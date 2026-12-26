@@ -23,6 +23,8 @@ fun agentName(agent: String): String = when (agent) {
     "grok" -> "Grok"
     "opencode" -> "OpenCode"
     "omp" -> "omp"
+    "pi" -> "pi"
+    "agy" -> "Antigravity"
     "copilot" -> "GitHub Copilot"
     "cursor" -> "Cursor"
     "amp" -> "Amp"

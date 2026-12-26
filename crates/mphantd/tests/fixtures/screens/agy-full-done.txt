@@ -1,0 +1,37 @@
+# agy 1.6.4, full: a turn is done
+reads Plain, input 26-29
+holds [null,{"about":["Gemini 4 Neon","high"]}]
+cursor 27 2 default
+alternate true
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> hello
+
+  Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                 Gemini 4 Neon · high

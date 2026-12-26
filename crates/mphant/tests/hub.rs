@@ -72,8 +72,10 @@ async fn as_the_hub() {
             claude: user.join(".claude/projects"),
             codex: user.join(".codex/sessions"),
             omp: user.join(".omp/agent/sessions"),
+            pi: user.join(".pi/agent/sessions"),
             opencode: user.join(".local/share/opencode/opencode.db"),
             grok: user.join(".grok/agent-host/sessions"),
+            agy: user.join(".gemini/antigravity-cli"),
             claude_state: user.join(".claude.json"),
         },
     };

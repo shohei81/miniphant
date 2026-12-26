@@ -1,0 +1,5 @@
+provider  model     context  max-out  thinking  images
+local     scripted  200K     8.2K     no        no    
+local     thinker   200K     8.2K     yes       no    
+mine      coder     128K     4.1K     yes       yes   
+other     thinker   1M       8.2K     yes       no    

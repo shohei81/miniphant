@@ -36,15 +36,7 @@ fn omp_transcript_reads_as_a_chat() {
 
 /// The fixture's lines up to and including the one with `id`.
 fn omp_tree_until(id: &str) -> String {
-    omp_until("omp-tree.jsonl", id)
-}
-
-/// The lines of fixture `name` up to and including the one with `id`.
-fn omp_until(name: &str, id: &str) -> String {
-    let text = fixture(name);
-    let at = text.find(&format!(r#""id":"{id}""#)).unwrap();
-    let end = text[at..].find('\n').unwrap() + at + 1;
-    text[..end].to_owned()
+    until("omp-tree.jsonl", id)
 }
 
 #[test]
@@ -80,7 +72,7 @@ fn omp_shows_only_the_branch_it_is_on() {
 fn omp_shows_compactions_as_steps_and_starts_over_after_a_clear() {
     // "say one", a compaction, "say two", `/clear` and "say three",
     // then `/tree` back to "two." with a summary and "say four".
-    let read = |id| shown(&read_all(Format::Omp, &omp_until("omp-clear.jsonl", id)));
+    let read = |id| shown(&read_all(Format::Omp, &until("omp-clear.jsonl", id)));
     let before = [
         line(Role::User, "say one"),
         line(Role::Agent, "one."),
@@ -113,7 +105,7 @@ fn an_omp_clear_takes_out_messages_whose_entries_were_forgotten() {
     transcript.apply(put("old".into(), 0, Role::User, "long ago".into()));
     let mut reader = Reader::new(Format::Omp);
     let mut events = Vec::new();
-    let text = omp_until("omp-clear.jsonl", "c0000009");
+    let text = until("omp-clear.jsonl", "c0000009");
     let says = |line: &str| line.contains(r#""type":"message""#) || line.contains("compaction");
     for line in text.lines().filter(|line| {
         !says(line) || line.contains(r#""id":"c0000008""#) || line.contains(r#""id":"c0000009""#)
@@ -140,8 +132,8 @@ fn an_omp_clear_reaches_a_follower_as_cleared_then_what_follows() {
     };
     let path = roots.omp.join("-work-proj/2026_01c4d5e6.jsonl");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let text = omp_until("omp-clear.jsonl", "c0000009");
-    let cut = omp_until("omp-clear.jsonl", "c0000006").len();
+    let text = until("omp-clear.jsonl", "c0000009");
+    let cut = until("omp-clear.jsonl", "c0000006").len();
     fs::write(&path, &text[..cut]).unwrap();
     let reference = Reference {
         session: Some(AgentSession {

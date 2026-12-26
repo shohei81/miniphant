@@ -1,0 +1,37 @@
+# agy 1.6.4, main: a turn is done and its command goes on
+reads Plain, input 18-23
+holds [null,{"about":["Gemini 4 Neon","high"]}]
+cursor 19 2 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> run sleep 60
+
+● Running (sleep 60) (ctrl+o to expand)
+
+  Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [23:42:52] sleep 60 running
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                            Gemini 4 Neon · high · 1 task(s) · /tasks
+
+
+
+
+
+

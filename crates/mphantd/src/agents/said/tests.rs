@@ -30,6 +30,7 @@ fn a_version_is_found_in_what_each_prints() {
         ("2.1.358 (Claude Code)\n", Some("2.1.358")),
         ("codex-cli 0.178.0\n", Some("0.178.0")),
         ("omp/19.8.14\n", Some("19.8.14")),
+        ("1.11.0\n", Some("1.11.0")),
         ("\n  opencode v1.2.3\u{1b}[0m\n", Some("1.2.3")),
         (
             "grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]",
@@ -168,6 +169,54 @@ fn omp_lists_the_models_of_its_providers() {
 }
 
 #[test]
+fn pi_says_what_each_model_can_do_and_lists_those_of_extensions_too() {
+    let driven = || Some(fixture!("pi-driven.jsonl").as_bytes().to_vec());
+    let listed = || Some(fixture!("pi-models.txt").to_owned());
+    let (account, models) = pi_models(driven(), listed(), Value::Null);
+    assert_eq!(with(account).as_deref(), Some("3 providers"));
+    let models = models.unwrap();
+    assert_eq!(
+        ids(&models.list),
+        [
+            "local/scripted",
+            "local/thinker",
+            "other/thinker",
+            "mine/coder"
+        ]
+    );
+    let efforts: Vec<String> = models.list.iter().map(|m| m.efforts.join(" ")).collect();
+    assert_eq!(
+        efforts,
+        [
+            "",
+            "off minimal low medium high",
+            // It always thinks, and more than others.
+            "minimal low medium high xhigh",
+            "off minimal low medium high",
+        ]
+    );
+    assert_eq!(models.list[2].title, "Other Thinker");
+    assert_eq!(models.default.as_deref(), Some("local/thinker"));
+    assert_eq!(models.default_effort.as_deref(), Some("low"));
+    let short = ("thinker".to_owned(), "other/thinker".to_owned());
+    assert!(models.names.contains(&short));
+
+    // Without its extensions pi begins with another one than it will.
+    let set = serde_json::json!({
+        "defaultProvider": "mine", "defaultModel": "coder", "defaultThinkingLevel": "high",
+    });
+    let (_, models) = pi_models(driven(), listed(), set);
+    let models = models.unwrap();
+    assert_eq!(models.default.as_deref(), Some("mine/coder"));
+    assert_eq!(models.default_effort.as_deref(), Some("high"));
+
+    let none = "No models available. Use /login to log into a provider.\n".to_owned();
+    let (account, _) = pi_models(None, Some(none), Value::Null);
+    assert_eq!(account, AgentAccount::SignedOut);
+    assert_eq!(pi_models(None, None, Value::Null).0, AgentAccount::Unknown);
+}
+
+#[test]
 fn opencode_lists_models_with_their_variants() {
     let list = opencode_models(fixture!("opencode-models.txt"));
     assert_eq!(
@@ -290,6 +339,60 @@ fn stand_in(test: &str, name: &str, script: &str) -> PathBuf {
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+#[test]
+fn antigravity_lists_a_model_once_for_each_effort() {
+    let listed = "Fetching available models...\n\
+        gemini-4-neon-high\tGemini 4 Neon (High)\n\
+        gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+        gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+        other-model-thinking\tOther Model (Thinking)\n\
+        plain\tPlain\n";
+    let models = agy_models(listed, Some("Gemini 4 Neon (Low)")).unwrap();
+    let told: Vec<_> = models
+        .list
+        .iter()
+        .map(|model| (&*model.id, &*model.title, model.efforts.join(" ")))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (
+                "gemini-4-neon",
+                "Gemini 4 Neon",
+                "low high xhigh".to_owned()
+            ),
+            (
+                "other-model-thinking",
+                "Other Model (Thinking)",
+                String::new()
+            ),
+            ("plain", "Plain", String::new()),
+        ]
+    );
+    assert_eq!(models.default.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(models.default_effort.as_deref(), Some("low"));
+    let slug = ("gemini-4-neon-xhigh".to_owned(), "gemini-4-neon".to_owned());
+    assert!(models.names.contains(&slug));
+    assert_eq!(agy_models(listed, None).unwrap().default, None);
+    assert_eq!(agy_models("Fetching available models...\n", None), None);
+}
+
+#[test]
+fn antigravity_says_whether_it_is_signed_in_and_not_as_whom() {
+    let with = |said: &str| agy_account(true, said.as_bytes());
+    assert_eq!(
+        with("Signed in via Gemini API key (GEMINI_API_KEY).\n"),
+        signed_in("API key")
+    );
+    assert_eq!(with("Signed in as me@example.com\n"), signed_in("Google"));
+    let refused = |said: &str| agy_account(false, said.as_bytes());
+    assert_eq!(
+        refused("Error: not signed in; run 'agy login' to sign in\n"),
+        AgentAccount::SignedOut
+    );
+    assert_eq!(refused("Error: no network\n"), AgentAccount::Unknown);
 }
 
 #[tokio::test]

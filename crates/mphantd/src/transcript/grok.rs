@@ -13,89 +13,13 @@ use super::messages::{
 };
 use super::reader::Read;
 use super::step::{self, Lines, Record, text};
-use super::{MAX_LINE, Source, open_read_only, patch};
+use super::{MAX_LINE, Source, open_read_only, patch, wire};
 
-/// One field of a protobuf message: a number, or bytes (a string, a nested
-/// message or a hash).
-pub(super) enum Wire<'a> {
-    Int(u64),
-    Bytes(&'a [u8]),
-}
-
-fn varint(bytes: &mut &[u8]) -> Option<u64> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let (&byte, rest) = bytes.split_first()?;
-        *bytes = rest;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte < 0x80 {
-            return Some(value);
-        }
-    }
-    None
-}
-
-/// The fields of a protobuf message, as far as they can be read.
-pub(super) fn proto(mut bytes: &[u8]) -> Vec<(u64, Wire<'_>)> {
-    let mut fields = Vec::new();
-    while let Some(key) = varint(&mut bytes) {
-        let value = match key & 7 {
-            0 => match varint(&mut bytes) {
-                Some(value) => Wire::Int(value),
-                None => break,
-            },
-            2 => match varint(&mut bytes).and_then(|len| usize::try_from(len).ok()) {
-                Some(len) if len <= bytes.len() => {
-                    let (value, rest) = bytes.split_at(len);
-                    bytes = rest;
-                    Wire::Bytes(value)
-                }
-                _ => break,
-            },
-            wide @ (1 | 5) => {
-                let len = if wide == 1 { 8 } else { 4 };
-                match bytes.get(len..) {
-                    Some(rest) => bytes = rest,
-                    None => break,
-                }
-                continue;
-            }
-            _ => break,
-        };
-        fields.push((key >> 3, value));
-    }
-    fields
-}
-
-fn bytes_of<'a>(fields: &[(u64, Wire<'a>)], number: u64) -> Option<&'a [u8]> {
-    fields.iter().find_map(|(n, value)| match value {
-        Wire::Bytes(bytes) if *n == number => Some(*bytes),
-        _ => None,
-    })
-}
-
-fn int_of(fields: &[(u64, Wire<'_>)], number: u64) -> Option<u64> {
-    fields.iter().find_map(|(n, value)| match value {
-        Wire::Int(int) if *n == number => Some(*int),
-        _ => None,
-    })
-}
-
-/// The blob hashes a Grok Build root lists under `number`, in order.
-pub(super) fn hashes<'a>(
-    fields: &'a [(u64, Wire<'_>)],
-    number: u64,
-) -> impl Iterator<Item = String> + 'a {
-    fields.iter().filter_map(move |(n, value)| match value {
-        Wire::Bytes(hash) if *n == number && hash.len() == 32 => {
-            Some(hash.iter().fold(String::with_capacity(64), |mut hex, b| {
-                use std::fmt::Write;
-                let _ = write!(hex, "{b:02x}");
-                hex
-            }))
-        }
-        _ => None,
-    })
+/// The blob hashes the `root` of a Grok Build store lists under `number`, in
+/// order.
+pub(super) fn hashes(root: &[u8], number: u64) -> impl Iterator<Item = String> {
+    let hashes = wire::each(root, number).filter(|hash| hash.len() == 32);
+    hashes.map(mphant_protocol::hex::encode)
 }
 
 /// What Grok Build's record of one turn says: the request it answered,
@@ -110,21 +34,18 @@ struct Turn {
 /// {2: outcome, 3: reason, 9: ended ms}}}}`, the outcome 1 when it
 /// finished, 2 when it was cancelled and 3 on an error.
 fn turn_record(blob: &[u8]) -> Option<Turn> {
-    let turn = proto(bytes_of(&proto(blob), 1)?);
-    let request = std::str::from_utf8(bytes_of(&turn, 3)?).ok()?.to_owned();
-    let started = bytes_of(&turn, 17).and_then(|status| int_of(&proto(status), 3));
-    let outcome = bytes_of(&turn, 1000)
-        .and_then(|meta| bytes_of(&proto(meta), 5))
-        .map(proto)
-        .unwrap_or_default();
+    let turn = wire::bytes(blob, &[1])?;
+    let request = wire::text(turn, &[3])?.to_owned();
+    let started = wire::int(turn, &[17, 3]);
+    let outcome = wire::bytes(turn, &[1000, 5]).unwrap_or_default();
     let secs = |ms: u64| i64::try_from(ms / 1000).unwrap_or_default();
-    let ended = int_of(&outcome, 9);
+    let ended = wire::int(outcome, &[9]);
     let at = ended.or(started).map_or_else(now, secs);
     let key = format!("{request}:end");
-    let end = match int_of(&outcome, 2) {
+    let end = match wire::int(outcome, &[2]) {
         Some(2) => Some(stopped(key, at)),
         Some(3) => {
-            let reason = bytes_of(&outcome, 3).and_then(|r| std::str::from_utf8(r).ok());
+            let reason = wire::text(outcome, &[3]);
             Some(failure(key, at, reason.unwrap_or("The agent failed.")))
         }
         _ => None,
@@ -411,11 +332,10 @@ impl Reading {
         let Some(top) = blob(db, &latest)? else {
             return Ok(changes.read());
         };
-        let fields = proto(&top);
         // The messages the root lists, by blob, each with its key:
         // the same message twice is two messages.
         let mut times: HashMap<String, usize> = HashMap::new();
-        let keyed: Vec<(String, String)> = hashes(&fields, 1)
+        let keyed: Vec<(String, String)> = hashes(&top, 1)
             .map(|hash| {
                 let time = times.entry(hash.clone()).or_default();
                 let key = match *time {
@@ -455,7 +375,7 @@ impl Reading {
             *listed = keyed.iter().map(|(_, key)| key.clone()).collect();
         }
         let mut records = HashMap::new();
-        for hash in hashes(&fields, 8) {
+        for hash in hashes(&top, 8) {
             let turn = match turns.remove(&hash) {
                 Some(turn) => turn,
                 None => blob(db, &hash)?.and_then(|blob| turn_record(&blob)),

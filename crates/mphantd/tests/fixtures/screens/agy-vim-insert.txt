@@ -1,0 +1,37 @@
+# agy 1.6.4, vim: insert mode
+reads Insert, input 7-10
+holds [null,{"about":["Gemini 4 Neon","high"]}]
+cursor 8 2 bar
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+-- INSERT -- ? for shortcuts                                                    Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

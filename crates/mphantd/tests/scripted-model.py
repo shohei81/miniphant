@@ -9,6 +9,10 @@ What the last prompt begins with decides the answer:
     slow    a word five times a second for a minute
     run     a call of `bash` that makes a file, for the agent to ask about
     ask     a call of omp's `ask`, with one question; `ask two` with two
+    call    a call of the tool that follows, `call read {"path": "a.txt"}`
+    rich    a sentence and a call of `bash`, then a text with all of Markdown,
+            whose end is a word a second for a minute
+    fail    an error in place of an answer
     else    a short text with a list
 """
 
@@ -18,6 +22,38 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHORT = "Hi there. This is **bold**.\n\n1. one\n2. two\n3. three"
+RICH = """\
+Here is **what** I found in `main.rs`, and it is a sentence that is long enough \
+to be wrapped by every terminal that is narrower than this one line of text is.
+
+## A heading
+
+これは日本語の長い段落です。端末の幅よりも長いので、途中で折り返されますが、\
+元の文章では一行のままになっています。だから、つなげて表示する必要があります。
+
+- first item with `code` in it
+- second item, which is long enough that it has to go on in a second row of the \
+terminal when that is only about a hundred cells wide
+  - nested item
+
+1. one
+2. two
+
+```rust
+fn main() {
+    let a = 1 * 2;
+    println!("{a}");
+}
+```
+
+| Name | Value |
+| --- | --- |
+| alpha | 1 |
+| beta | 2 |
+
+> A quoted line.
+
+See the [docs](https://example.com/docs) for *more* of this."""
 
 
 def options(*labels):
@@ -62,9 +98,9 @@ class Scripted(BaseHTTPRequestHandler):
     def do_GET(self):
         self.reply({"object": "list", "data": [{"id": "scripted", "object": "model"}]})
 
-    def reply(self, value):
+    def reply(self, value, status=200):
         body = json.dumps(value).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
@@ -76,6 +112,8 @@ class Scripted(BaseHTTPRequestHandler):
         # Titles and suggestions are asked for without tools.
         if not asked.get("tools"):
             return self.says(asked, ["Short title"])
+        if prompt.startswith("fail"):
+            return self.reply({"error": {"message": "No such thing."}}, 400)
         if prompt.startswith("slow"):
             return self.says(asked, ["word "] * 300, 0.2)
         if prompt.startswith("run") and not ran:
@@ -84,15 +122,25 @@ class Scripted(BaseHTTPRequestHandler):
         if prompt.startswith("ask") and not ran:
             questions = [ONE, TWO] if prompt == "ask two" else [ONE]
             return self.calls(asked, "ask", {"i": "Asking", "questions": questions})
+        if prompt.startswith("call ") and not ran:
+            _, tool, arguments = prompt.split(" ", 2)
+            return self.calls(asked, tool, json.loads(arguments))
+        if prompt.startswith("rich"):
+            if ran:
+                return self.says(asked, [RICH] + [" word"] * 60, 1)
+            before = "I will look at the **files** first."
+            return self.calls(asked, "bash", {"command": "echo one"}, before)
         self.says(asked, [SHORT])
 
     def says(self, asked, pieces, pause=0.0):
         self.stream(asked, ({"content": piece} for piece in pieces), "stop", pause)
 
-    def calls(self, asked, tool, arguments):
+    def calls(self, asked, tool, arguments, before=""):
         function = {"name": tool, "arguments": json.dumps(arguments)}
-        call = {"index": 0, "id": "call_1", "type": "function", "function": function}
-        self.stream(asked, [{"tool_calls": [call]}], "tool_calls")
+        name = f"call_{len(asked['messages'])}"
+        call = {"index": 0, "id": name, "type": "function", "function": function}
+        deltas = [{"content": before}] if before else []
+        self.stream(asked, [*deltas, {"tool_calls": [call]}], "tool_calls")
 
     def stream(self, asked, deltas, reason, pause=0.0):
         usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}

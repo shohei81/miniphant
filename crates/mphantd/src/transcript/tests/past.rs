@@ -33,8 +33,10 @@ impl Harnesses {
             claude: home.join("claude/projects"),
             codex: home.join("codex/sessions"),
             omp: home.join("omp/agent/sessions"),
+            pi: home.join("pi/agent/sessions"),
             opencode: home.join("opencode/opencode.db"),
             grok: home.join("grok/agent-host/sessions"),
+            agy: home.join("agy"),
             claude_state: home.join("claude.json"),
         };
         Self { home, roots }
@@ -274,6 +276,58 @@ fn omp_and_grok_conversations_are_listed_without_those_of_their_subagents() {
     );
     assert_eq!(has.past().find("omp", "a-1").unwrap(), kept[2]);
     assert_eq!(has.past().find("grok", "sub"), None);
+}
+
+#[test]
+fn a_conversation_of_pis_has_the_name_the_user_gave_it() {
+    let has = Harnesses::new("past-pi");
+    let write_at = |place: &str, id: &str, lines: &[Value]| {
+        let head = json!({ "type": "session", "version": 3, "id": id, "timestamp": minute(0), "cwd": "/work" });
+        let path = has.roots.pi.join(place).join(format!("2026_{id}.jsonl"));
+        write(&path, [&[head], lines].concat())
+    };
+    let summary = json!({ "type": "compaction", "id": "c", "parentId": "m1", "timestamp": minute(1), "summary": "They said hello." });
+    let named = |name: &str| json!({ "type": "session_info", "id": "n", "parentId": "m1", "timestamp": minute(1), "name": name });
+    write_at(
+        "--work--",
+        "a-1",
+        &[omp_said("user", 1, "hello"), summary, named("")],
+    );
+    // Far from either end.
+    let long = omp_said("assistant", 3, &"word ".repeat(20_000));
+    let path = write_at(
+        "--work--",
+        "b-2",
+        &[
+            omp_said("user", 2, "it fails"),
+            long.clone(),
+            named("x"),
+            long,
+        ],
+    );
+    // As pi writes it: the kind first.
+    let text = fs::read_to_string(&path).unwrap();
+    let given = r#"{"type":"session_info","id":"n","parentId":"m2","timestamp":"2026-12-20T10:02:00.000Z","name":"Fix the build"}"#;
+    let text = text.replace(&named("x").to_string(), given);
+    fs::write(&path, text).unwrap();
+    write_at("", "c-3", &[omp_said("user", 4, "in a place of its own")]);
+    write_at("--work--", "d-4", &[]);
+
+    let kept = has.list(10);
+    assert_eq!(
+        titles(&kept),
+        [
+            ("c-3", "in a place of its own"),
+            ("b-2", "Fix the build"),
+            ("a-1", "hello"),
+        ]
+    );
+    assert!(
+        kept.iter()
+            .all(|one| one.agent == "pi" && one.cwd == "/work")
+    );
+    assert_eq!(has.past().find("pi", "b-2").unwrap(), kept[1]);
+    assert_eq!(has.past().find("pi", "d-4"), None);
 }
 
 /// Codex's list of threads: id, name, first message, source, when, archived.

@@ -1,7 +1,7 @@
 use rusqlite::params;
 
 use super::*;
-use crate::transcript::grok::{hashes, proto};
+use crate::transcript::grok::hashes;
 
 /// A Grok Build session store holding the fixture's blobs, its root at
 /// `root`.
@@ -170,9 +170,8 @@ fn a_grok_rewind_takes_out_what_its_root_no_longer_lists() {
             .collect()
     };
     let top = hex(fixture["protos"][end].as_str().unwrap());
-    let fields = proto(&top);
-    let listed: Vec<String> = hashes(&fields, 1).collect();
-    let turns: Vec<String> = hashes(&fields, 8).collect();
+    let listed: Vec<String> = hashes(&top, 1).collect();
+    let turns: Vec<String> = hashes(&top, 8).collect();
     let blob = |hash: &str, value: &[u8]| {
         db.execute(
             "INSERT INTO cursorDiskKV VALUES (?1, ?2)",

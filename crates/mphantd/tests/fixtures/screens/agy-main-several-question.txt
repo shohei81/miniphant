@@ -1,0 +1,37 @@
+# agy 1.6.4, main: asks a question with several answers, one of them ticked
+reads Plain, input 13-23 dialog
+holds [null,null]
+cursor 19 15 default hidden
+alternate false
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> ask two
+
+? Which database?
+? Which regions?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 2/2: Which regions?
+
+  1. [ ] Tokyo
+> 2. [x] Oregon
+  3. Write-in...
+
+  ↑/↓ Navigate · ← Back · space Toggle · enter Submit All · esc Skip
+esc to cancel                                    Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents
+
+
+
+
+
+

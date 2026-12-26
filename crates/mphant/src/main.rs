@@ -62,8 +62,9 @@ const USAGE: &str = "usage: mph <command>
                              with what it does
   model <session> [model] [--effort E] [--json]
                              print the model and effort the agent uses, or have it go
-                             on with others from what `agents` lists. Claude Code and
-                             Grok Build use them for new sessions too
+                             on with others from what `agents` lists. Claude Code,
+                             Grok Build and Antigravity use them for new sessions
+                             too
   files <session> [path] [--json]
                              list a session's folder or one in it, or print a file
   diff <session> [turn] [--json]
@@ -384,7 +385,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["hook", "claude", ..] => {
             hook::claude();
         }
-        ["hook", "omp", ..] => {
+        ["hook", "omp" | "pi", ..] => {
             hook::pieces();
         }
         _ => return Ok(None),

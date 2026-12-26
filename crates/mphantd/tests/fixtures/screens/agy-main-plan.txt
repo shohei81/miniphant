@@ -1,0 +1,37 @@
+# agy 1.6.4, main: in plan mode
+reads Plain, input 7-10
+holds [null,{"about":["Gemini 4 Neon","high","plan"]}]
+cursor 8 2 default faint
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Plan mode: research & plan only (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                          plan · Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

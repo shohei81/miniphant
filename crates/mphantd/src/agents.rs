@@ -17,7 +17,7 @@ pub(crate) use offers::{Choice, Offers, limit, switches};
 #[cfg(test)]
 pub(crate) use said::Models;
 pub(crate) use said::{Asked, Env};
-pub(crate) use uses::{Listed, Uses};
+pub(crate) use uses::{Listed, Uses, is_level, with_effort};
 
 /// A coding agent the hub knows.
 #[derive(Debug, PartialEq, Eq)]
@@ -43,8 +43,10 @@ pub(crate) const KNOWN: &[Known] = &[
     known("claude", "Claude Code", "claude"),
     known("codex", "Codex", "codex"),
     known("omp", "omp", "omp"),
+    known("pi", "pi", "pi"),
     known("opencode", "opencode", "opencode"),
     known("grok", "Grok Build", "grok"),
+    known("agy", "Antigravity", "agy"),
     known("gemini", "Gemini CLI", "gemini"),
     known("copilot", "GitHub Copilot", "copilot"),
     known("cursor", "Cursor", "cursor-agent"),
@@ -154,7 +156,7 @@ fn agent(args: &[String]) -> Option<&'static Known> {
     let first = base(args.first()?);
     let by_program = |name: &str| KNOWN.iter().find(|known| known.program == name);
     if let Some(agent) = by_program(first) {
-        return interactive(&args[1..]).then_some(agent);
+        return interactive(agent, &args[1..]).then_some(agent);
     }
     if !WRAPPERS.contains(&first) {
         return None;
@@ -180,17 +182,18 @@ fn agent(args: &[String]) -> Option<&'static Known> {
         ("/@github/copilot/", "copilot"),
         ("/@sourcegraph/amp/", "amp"),
         ("/cursor-agent/", "cursor"),
+        ("/@earendil-works/pi-coding-agent/", "pi"),
     ];
     let agent = by_program(name).or_else(|| {
         let (_, name) = package.iter().find(|(part, _)| path.contains(part))?;
         named(name)
     })?;
-    interactive(&args[script + 1..]).then_some(agent)
+    interactive(agent, &args[script + 1..]).then_some(agent)
 }
 
-/// Whether an agent with these arguments talks in its terminal, and does not
+/// Whether `agent` with these arguments talks in its terminal, and does not
 /// just print an answer or manage its settings.
-fn interactive(args: &[String]) -> bool {
+fn interactive(agent: &Known, args: &[String]) -> bool {
     const PRINTS: &[&str] = &[
         "-p",
         "--print",
@@ -234,12 +237,28 @@ fn interactive(args: &[String]) -> bool {
         "features",
         "inspect",
     ];
+    // Words with which the others may be given a prompt.
+    let own: &[&str] = match agent.name {
+        "agy" => &[
+            "--prompt",
+            "--hub",
+            "agent",
+            "agents",
+            "changelog",
+            "conversations",
+            "help",
+            "mic-serve",
+            "remote-control",
+            "server",
+            "usage",
+        ],
+        _ => &[],
+    };
     let mut after_flag = false;
     for arg in args {
         let flag = arg.starts_with('-');
-        if PRINTS.contains(&arg.as_str())
-            || !flag && !after_flag && COMMANDS.contains(&arg.as_str())
-        {
+        let is = |words: &[&str]| words.contains(&arg.as_str());
+        if is(PRINTS) || (flag || !after_flag) && is(own) || !flag && !after_flag && is(COMMANDS) {
             return false;
         }
         // A flag's value is no command.
@@ -284,34 +303,38 @@ pub(crate) fn start_shell(shell: &str) -> Start {
 
 /// Whether [`start`] has the harness tell what it writes while it does.
 pub(crate) fn tells_writing(agent: &str) -> bool {
-    matches!(agent, "claude" | "omp")
+    matches!(agent, "claude" | "omp" | "pi")
 }
 
 /// The extension that has omp tell what it writes: the text of each message
 /// as it comes, a few times a second, to one `mph hook omp` that runs as long
 /// as omp does. The prompt too: of a conversation's first turn omp writes
 /// nothing down before it has an answer. Whatever goes wrong there is nothing
-/// to omp.
-const OMP_WRITES: &str = r#"import { spawn } from "node:child_process";
+/// to omp. pi takes the same one, with [`PI_SESSION`] in it.
+const WRITES: &str = r#"import { spawn } from "node:child_process";
 const CLI = __CLI__;
+const HARNESS = "__HARNESS__";
+const BEGAN = Date.now().toString(36);
 const PAUSE = 80;
 export default function (pi) {
   let child, message = 0, index = 0, text = "", timer;
-  const send = (end, prompt) => {
-    clearTimeout(timer);
-    timer = undefined;
-    if (!text && !(end && index)) return;
+  const tell = (what) => {
     try {
       if (!child) {
-        child = spawn(CLI, ["hook", "omp"], { stdio: ["pipe", "ignore", "ignore"] });
+        child = spawn(CLI, ["hook", HARNESS], { stdio: ["pipe", "ignore", "ignore"] });
         child.on("error", () => {});
         child.stdin.on("error", () => {});
         child.unref();
       }
-      const name = `${process.pid}-${message}`;
-      const piece = { message: name, index, text, end: !!end, prompt: !!prompt };
-      child.stdin.write(JSON.stringify(piece) + "\n");
+      child.stdin.write(JSON.stringify(what) + "\n");
     } catch {}
+  };
+  const send = (end, prompt) => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!text && !(end && index)) return;
+    const name = `${process.pid}-${BEGAN}-${message}`;
+    tell({ message: name, index, text, end: !!end, prompt: !!prompt });
     index += 1;
     text = "";
   };
@@ -335,8 +358,30 @@ export default function (pi) {
     }
     next(role === "user");
   });
-}
+__SESSION__}
 "#;
+
+/// pi tells which conversation it shows, at the start and after `/new`,
+/// `/resume` and `/fork`, each of which loads its extensions anew.
+const PI_SESSION: &str = r#"  pi.on("session_start", (_, ctx) => tell({ session: ctx.sessionManager.getSessionId() }));
+  pi.on("session_shutdown", () => {
+    send();
+    child?.stdin.end();
+  });
+"#;
+
+/// Writes the extension with which `harness` tells what it writes to `cli`,
+/// and returns where it is.
+fn writes(harness: &str, dir: &Path, cli: &Path) -> Result<String> {
+    let session = if harness == "pi" { PI_SESSION } else { "" };
+    let text = WRITES
+        .replace("__CLI__", &json!(cli.to_string_lossy()).to_string())
+        .replace("__HARNESS__", harness)
+        .replace("__SESSION__", session);
+    let path = dir.join(format!("{harness}-writes.js"));
+    store::write_private(&path, text.as_bytes())?;
+    Ok(path.to_string_lossy().into_owned())
+}
 
 /// Runs `agent` in the user's login shell, so that it has their `PATH` and
 /// environment, and leaves such a shell behind when it ends. With `vim`, it
@@ -365,10 +410,11 @@ pub(crate) fn start(
     const SESSION: &str = "MPHANT_START_SESSION";
     const MODEL: &str = "MPHANT_START_MODEL";
     const EFFORT: &str = "MPHANT_START_EFFORT";
+    const EXTENSION: &str = "MPHANT_START_EXTENSION";
     if let Some(id) = resume {
         let how = match agent.name {
             "codex" => "resume",
-            "opencode" => "--session",
+            "opencode" | "pi" => "--session",
             _ => "--resume",
         };
         give(&mut command, how, SESSION, id.to_owned());
@@ -411,29 +457,40 @@ pub(crate) fn start(
                     path.to_string_lossy().into_owned(),
                 );
             }
-            let path = dir.join("omp-writes.js");
-            let cli = json!(cli.to_string_lossy()).to_string();
-            store::write_private(&path, OMP_WRITES.replace("__CLI__", &cli).as_bytes())?;
+            give(&mut command, "-e", EXTENSION, writes("omp", dir, cli)?);
+        }
+        "pi" => give(&mut command, "-e", EXTENSION, writes("pi", dir, cli)?),
+        "codex" if vim => command.push_str(" -c tui.vim_mode_default=true"),
+        "agy" => {
+            // These count over the user's own, and are never saved. A server
+            // that several share would have the conversation instead of the
+            // process in the terminal, by which it is found.
+            let mut settings = json!({ "sharedServer": "off" });
+            if vim {
+                settings["editorMode"] = "vim".into();
+                settings["vimInsertFirst"] = true.into();
+            }
+            let path = dir.join(if vim { "agy-vim.json" } else { "agy.json" });
+            store::write_private(&path, settings.to_string().as_bytes())?;
             give(
                 &mut command,
-                "-e",
-                "MPHANT_START_EXTENSION",
+                "--settings",
+                SETTINGS,
                 path.to_string_lossy().into_owned(),
             );
         }
-        "codex" if vim => command.push_str(" -c tui.vim_mode_default=true"),
         // Grok's Vim mode is in its own settings only, and the others have
         // none that is known.
         _ => {}
     }
-    if session.is_none() && matches!(agent.name, "claude" | "omp") {
+    if session.is_none() && matches!(agent.name, "claude" | "omp" | "pi") {
         let id = uuid()?;
         give(&mut command, "--session-id", SESSION, id.clone());
         session = Some(id);
     }
     if let Some(model) = &choice.model {
         let flag = match agent.name {
-            "claude" | "omp" => Some("--model"),
+            "claude" | "omp" | "pi" | "agy" => Some("--model"),
             "codex" | "grok" => Some("-m"),
             // Its flag would make it the model of every later start.
             _ => None,
@@ -444,8 +501,8 @@ pub(crate) fn start(
     }
     if let Some(effort) = &choice.effort {
         let given = match agent.name {
-            "claude" => Some(("--effort", effort.clone())),
-            "omp" => Some(("--thinking", effort.clone())),
+            "claude" | "agy" => Some(("--effort", effort.clone())),
+            "omp" | "pi" => Some(("--thinking", effort.clone())),
             "codex" => Some(("-c", format!("model_reasoning_effort={effort}"))),
             // Grok's flag writes it into the user's settings.
             _ => None,
@@ -550,6 +607,7 @@ fn set_up_command(agent: &Known, step: SetUpStep) -> Option<&'static str> {
             r#"s=$(curl -fsSL https://chatgpt.com/codex/install.sh) && sh -c "$s""#
         }
         (SetUpStep::Install, "omp") => r#"s=$(curl -fsSL https://omp.sh/install) && sh -c "$s""#,
+        (SetUpStep::Install, "pi") => r#"s=$(curl -fsSL https://pi.dev/install.sh) && sh -c "$s""#,
         // The first version, whose models can be chosen, where it is to be
         // had; the script gets the second.
         (SetUpStep::Install, "opencode") => {
@@ -561,11 +619,21 @@ fi"#
         (SetUpStep::Install, "grok") => {
             r#"s=$(curl -fsSL https://x.ai/cli/install.sh) && bash -c "$s""#
         }
+        (SetUpStep::Install, "agy") => {
+            r#"s=$(curl -fsSL https://antigravity.google/cli/install.sh) && bash -c "$s""#
+        }
         (SetUpStep::SignIn, "claude") => "claude auth login",
         (SetUpStep::SignIn, "codex") => "codex login --device-auth",
         (SetUpStep::SignIn, "omp") => "omp login",
+        // It signs in to a provider, and names those it knows when it is given
+        // none of them.
+        (SetUpStep::SignIn, "pi") => {
+            r#"pi auth login '?' 2>&1 | grep '^Providers: '
+printf '\nWhich one? ' && read -r provider && pi auth login --no-browser "$provider""#
+        }
         (SetUpStep::SignIn, "opencode") => "opencode auth login",
         (SetUpStep::SignIn, "grok") => "grok login --device-auth",
+        (SetUpStep::SignIn, "agy") => "agy login --no-browser",
         _ => return None,
     })
 }
@@ -637,7 +705,7 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, process};
+pub(crate) use system::{folder, foreground, open_files, process};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
@@ -713,6 +781,57 @@ mod system {
         let path = unsafe { CStr::from_ptr(path.as_ptr()) };
         let path = std::ffi::OsStr::from_bytes(path.to_bytes());
         (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    /// The files it has open.
+    pub(crate) fn open_files(pid: u32) -> Vec<PathBuf> {
+        /// `PROC_PIDFDVNODEPATHINFO` of `<sys/proc_info.h>`, and what it fills.
+        const PATH: c_int = 2;
+        #[repr(C)]
+        struct Open {
+            /// `proc_fileinfo`
+            about: [u64; 3],
+            file: libc::vnode_info_path,
+        }
+        const EACH: usize = size_of::<libc::proc_fdinfo>();
+        let pid = pid as c_int;
+        // SAFETY: without a buffer it only says how large one has to be.
+        let size =
+            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        let mut list: Vec<libc::proc_fdinfo> =
+            Vec::with_capacity(usize::try_from(size).unwrap_or(0) / EACH);
+        // SAFETY: the buffer is as large as said, and as much of it is used as
+        // the system says it filled.
+        unsafe {
+            let size = (list.capacity() * EACH) as c_int;
+            let into = list.as_mut_ptr().cast();
+            let filled = libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, into, size);
+            let count = usize::try_from(filled).unwrap_or(0) / EACH;
+            list.set_len(count.min(list.capacity()));
+        }
+        let files = list
+            .iter()
+            .filter(|open| open.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32);
+        files
+            .filter_map(|open| {
+                let mut file = MaybeUninit::<Open>::uninit();
+                let size = size_of::<Open>() as c_int;
+                // SAFETY: the buffer is as large as said, and only read when
+                // the system filled all of it with plain integers and a path
+                // that ends in NUL.
+                let path = unsafe {
+                    let into = file.as_mut_ptr().cast();
+                    let read = libc::proc_pidfdinfo(pid, open.proc_fd, PATH, into, size);
+                    (read == size).then(|| {
+                        let file = file.assume_init_ref();
+                        let path = file.file.vip_path.as_flattened();
+                        CStr::from_ptr(path.as_ptr()).to_bytes().to_vec()
+                    })?
+                };
+                let path = std::ffi::OsStr::from_bytes(&path);
+                (!path.is_empty()).then(|| PathBuf::from(path))
+            })
+            .collect()
     }
 
     /// Who leads the group in the foreground of its terminal.
@@ -843,6 +962,14 @@ mod system {
         fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
+    /// The files it has open.
+    pub(crate) fn open_files(pid: u32) -> Vec<PathBuf> {
+        let open = fs::read_dir(format!("/proc/{pid}/fd"));
+        let open = open.into_iter().flatten().flatten();
+        open.filter_map(|open| fs::read_link(open.path()).ok())
+            .collect()
+    }
+
     /// Who leads the group in the foreground of its terminal.
     pub(crate) fn foreground(pid: u32) -> Option<u32> {
         stat(pid)?.get(5)?.parse().ok()
@@ -918,7 +1045,16 @@ mod tests {
             ("node /x/@anthropic-ai/claude-code/cli.js", "claude"),
             ("bash /home/me/bin/claude --session-id 1", "claude"),
             ("bun /x/bin/omp", "omp"),
+            ("/bin/sh /home/me/.local/bin/pi --model a/b", "pi"),
+            (
+                "node /x/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+                "pi",
+            ),
+            // It writes over its own command line.
+            ("pi  ", "pi"),
             ("cursor-agent", "cursor"),
+            ("agy --resume 1 --settings /x/server.json", "agy"),
+            ("codex usage", "codex"),
         ] {
             assert_eq!(runs(line), Some(name), "{line}");
         }
@@ -926,7 +1062,11 @@ mod tests {
             "claude -p hello",
             "codex exec fix",
             "omp --version",
+            "node /x/node_modules/.bin/pi --list-models",
             "opencode serve",
+            "agy --prompt hello",
+            "agy conversations list",
+            "agy usage",
             "bash -l -i -c claude",
             "node server.js",
             "vim claude",
@@ -1016,6 +1156,16 @@ mod tests {
             "tui:\n  vimMode: true\n"
         );
         assert_eq!(settings(&start("omp", false)), None);
+        // Its conversation is found by its process, whatever the user set.
+        assert_eq!(
+            settings(&start("agy", false)).unwrap(),
+            r#"{"sharedServer":"off"}"#
+        );
+        let agy: Value = serde_json::from_str(&settings(&start("agy", true)).unwrap()).unwrap();
+        assert_eq!(
+            agy,
+            json!({ "sharedServer": "off", "editorMode": "vim", "vimInsertFirst": true })
+        );
         assert!(start("codex", true).argv[4].starts_with("codex -c tui.vim_mode_default=true;"));
         assert!(start("codex", false).argv[4].starts_with("codex;"));
         std::fs::remove_dir_all(dir).unwrap();
@@ -1041,6 +1191,11 @@ mod tests {
                 "omp --resume \"$MPHANT_START_SESSION\" --config \"$MPHANT_START_SETTINGS\" -e \"$MPHANT_START_EXTENSION\";",
             ),
             (
+                "pi",
+                Some("a/b"),
+                "pi --session \"$MPHANT_START_SESSION\" -e \"$MPHANT_START_EXTENSION\" --model \"$MPHANT_START_MODEL\";",
+            ),
+            (
                 "opencode",
                 None,
                 "opencode --session \"$MPHANT_START_SESSION\";",
@@ -1049,6 +1204,11 @@ mod tests {
                 "grok",
                 Some("grok-5"),
                 "grok --resume \"$MPHANT_START_SESSION\" -m \"$MPHANT_START_MODEL\";",
+            ),
+            (
+                "agy",
+                Some("gemini"),
+                "agy --resume \"$MPHANT_START_SESSION\" --settings \"$MPHANT_START_SETTINGS\" --model \"$MPHANT_START_MODEL\";",
             ),
         ] {
             let choice = Choice {
@@ -1090,6 +1250,16 @@ mod tests {
             (
                 "omp",
                 " --model \"$MPHANT_START_MODEL\" --thinking \"$MPHANT_START_EFFORT\";",
+                "high",
+            ),
+            (
+                "pi",
+                " --session-id \"$MPHANT_START_SESSION\" --model \"$MPHANT_START_MODEL\" --thinking \"$MPHANT_START_EFFORT\";",
+                "high",
+            ),
+            (
+                "agy",
+                "agy --settings \"$MPHANT_START_SETTINGS\" --model \"$MPHANT_START_MODEL\" --effort \"$MPHANT_START_EFFORT\";",
                 "high",
             ),
             (
@@ -1153,6 +1323,27 @@ mod tests {
             let plain = chosen(name, &Choice::default()).unwrap();
             assert!(plain.argv[4].starts_with(&format!("{name};")));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn omp_and_pi_get_an_extension_that_tells_what_they_write() {
+        let dir = std::env::temp_dir().join(format!("mphd-writes-{}", std::process::id()));
+        let written = |harness: &str| {
+            let path = writes(harness, &dir, Path::new("/It's \"here\"/mph")).unwrap();
+            assert!(path.ends_with(&format!("/{harness}-writes.js")));
+            std::fs::read_to_string(path).unwrap()
+        };
+        let (omp, pi) = (written("omp"), written("pi"));
+        for (harness, text) in [("omp", &omp), ("pi", &pi)] {
+            assert!(
+                text.contains(r#"const CLI = "/It's \"here\"/mph";"#),
+                "{text}"
+            );
+            assert!(text.contains(&format!("const HARNESS = \"{harness}\";")));
+            assert!(!text.contains("__"), "{text}");
+        }
+        assert!(pi.contains("session_start") && !omp.contains("session_start"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

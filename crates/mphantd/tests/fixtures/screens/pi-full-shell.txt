@@ -1,0 +1,37 @@
+# pi 1.11.0, full: a command for the shell
+reads Plain, input 25-29
+holds [null,{"text":"!ls","about":["scripted","0.0%"]}]
+cursor 26 3 default hidden
+alternate true
+title π - work
+---
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+!ls
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.0%/200k (auto)                                                                            scripted

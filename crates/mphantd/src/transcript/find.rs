@@ -13,7 +13,7 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, open_read_only};
+use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, agy, open_read_only};
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
 pub(super) fn plain_id(id: &str) -> bool {
@@ -27,7 +27,7 @@ pub(super) fn plain_id(id: &str) -> bool {
 /// Whether the reference names a transcript of a kind the hub reads.
 pub(super) fn readable(session: &AgentSession) -> bool {
     match (session.agent.as_str(), session.kind.as_str()) {
-        ("claude" | "codex" | "opencode" | "grok", "id") => plain_id(&session.value),
+        ("claude" | "codex" | "opencode" | "grok" | "pi" | "agy", "id") => plain_id(&session.value),
         ("omp", "path") => session.value.starts_with('/') && session.value.ends_with(".jsonl"),
         _ => false,
     }
@@ -195,12 +195,14 @@ pub(super) fn locate(roots: &Roots, session: &AgentSession, cwd: Option<&str>) -
             claude_path(&roots.claude, value, cwd).map(|path| Source::File(Format::Claude, path))
         }
         "codex" => codex_path(&roots.codex, value).map(|path| Source::File(Format::Codex, path)),
+        "pi" => pi_path(&roots.pi, value).map(|path| Source::File(Format::Omp, path)),
         "opencode" => roots.opencode.is_file().then(|| Source::Opencode {
             db: roots.opencode.clone(),
             session: value.to_owned(),
         }),
         "grok" => inside(&roots.grok, &roots.grok.join(value).join("session.sqlite"))
             .map(|db| Source::Grok { db }),
+        "agy" => inside(&roots.agy, &agy::place(&roots.agy, value)).map(|db| Source::Agy { db }),
         _ => None,
     }
 }
@@ -340,7 +342,8 @@ pub(super) fn choose(
 /// The conversation a harness noted for the terminal or the process it runs
 /// in: Claude Code in `sessions/<process>.json`; omp in
 /// `agent/terminal-sessions/<terminal>`, the folder and then the transcript a
-/// line each; Grok Build in `active_sessions.json`, the latest last.
+/// line each; Grok Build in `active_sessions.json`, the latest last;
+/// Antigravity by the lock it holds.
 fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
     match writer.agent {
         "claude" => {
@@ -387,6 +390,7 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
                 .then(|| reference("grok", "id", &own.session_id))
                 .filter(readable)
         }
+        "agy" => agy::noted(&roots.agy, writer.pid),
         _ => None,
     }
 }
@@ -400,7 +404,7 @@ pub(crate) fn id_of(session: &AgentSession) -> Option<&str> {
     }
 }
 
-/// The id in the name of omp's transcript at `path`.
+/// The id in the name of omp's or pi's transcript at `path`.
 pub(super) fn omp_id(path: &Path) -> Option<&str> {
     let (_, id) = path.file_stem()?.to_str()?.split_once('_')?;
     plain_id(id).then_some(id)
@@ -415,6 +419,26 @@ pub(super) fn omp_path(root: &Path, id: &str) -> Option<String> {
         .flat_map(|dir| newest_first(dir))
         .find(|file| file.to_string_lossy().ends_with(&end))?;
     Some(file.to_string_lossy().into_owned())
+}
+
+/// What pi calls the folder `cwd` in its own.
+pub(super) fn pi_folder(cwd: &str) -> String {
+    let cwd = cwd.strip_prefix('/').unwrap_or(cwd);
+    format!("--{}--", cwd.replace(['/', ':', '\\'], "-"))
+}
+
+/// The transcript pi keeps under `id`, named like omp's. Where its settings
+/// name the place, all lie there, without a folder for each folder worked in.
+pub(super) fn pi_path(root: &Path, id: &str) -> Option<PathBuf> {
+    let end = format!("_{id}.jsonl");
+    let is = |file: &PathBuf| file.to_string_lossy().ends_with(&end);
+    let entries = newest_first(root);
+    let file = entries.iter().find(|file| is(file)).cloned();
+    let file = file.or_else(|| {
+        let mut files = entries.iter().flat_map(|dir| newest_first(dir));
+        files.find(is)
+    })?;
+    inside(root, &file)
 }
 
 /// The transcripts written since `writer` started for conversations in its
@@ -449,6 +473,18 @@ fn candidates(roots: &Roots, writer: &Writer) -> Vec<Candidate> {
                 (codex_cwd(path)?.as_path() == writer.cwd).then_some(found)
             })
             .collect(),
+        "pi" => {
+            let folder = pi_folder(&writer.cwd.to_string_lossy());
+            let mut files = newest_first(&roots.pi.join(folder));
+            files.extend(newest_first(&roots.pi));
+            let written = files.iter().filter_map(|path| {
+                let found = file(path, reference("pi", "id", omp_id(path)?))?;
+                let cwd = first_line(path)?["cwd"].as_str().map(PathBuf::from)?;
+                let cwd = cwd.canonicalize().unwrap_or(cwd);
+                (cwd == writer.cwd).then_some(found)
+            });
+            written.collect()
+        }
         "opencode" => opencode_since(roots, writer).unwrap_or_default(),
         _ => Vec::new(),
     }

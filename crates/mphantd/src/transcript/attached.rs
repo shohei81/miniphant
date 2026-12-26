@@ -70,6 +70,7 @@ pub(super) fn file(path: &str) -> MessageFile {
     let own = at.file_name().unwrap_or(at.as_os_str()).to_string_lossy();
     // A copy a harness made of what was pasted says nothing by its name.
     let copy = own.starts_with("codex-clipboard-")
+        || own.starts_with("pi-clipboard-")
         || own.len() > "image-".len() + 36 && own.starts_with("image-");
     MessageFile {
         name: match transfer::uploaded_as(at) {

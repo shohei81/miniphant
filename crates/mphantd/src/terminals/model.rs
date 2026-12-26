@@ -11,7 +11,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::live::{Agent, Live};
-use super::{PASTE, TAKES, Terminal, Terminals, fill, insert, unix_millis};
+use super::{PASTE, SETTLES, TAKES, Terminal, Terminals, fill, insert, unix_millis};
 use crate::agents::{self, Listed, Uses, switches};
 use crate::transcript::Reference;
 use crate::typing;
@@ -46,6 +46,14 @@ impl Before {
 /// The agent has something in the place of its text field, for the user.
 fn asks(live: &Live) -> bool {
     live.field.has_dialog() || live.asks()
+}
+
+/// Whether the harness `name` runs in `terminal`.
+fn runs_in(terminal: &Terminal, name: &str) -> bool {
+    let live = terminal.live();
+    live.agent
+        .as_ref()
+        .is_some_and(|agent| agent.name() == name)
 }
 
 /// The agent's text field can be read.
@@ -147,7 +155,9 @@ impl Terminals {
         let read = |live: &Live| !live.shows_field() || asks(live) || shows_text(live);
         terminal.shows(TAKES, read).await;
         *before = Some(Before::of(&terminal.live())?);
+        let mut was = None;
         if let Some(agent) = &mut terminal.live().agent {
+            was = Some(agent.using.clone());
             agent.using.asked(Some(id));
         }
         let told = match known.name {
@@ -158,8 +168,14 @@ impl Terminals {
                     .await
             }
         };
+        // pi has its list open: it still uses what it did, even where its
+        // screen would say the same of both.
+        let listing = told.is_err() && runs_in(terminal, "pi") && asks(&terminal.live());
         if let Some(agent) = &mut terminal.live().agent {
             agent.using.asked(None);
+            if let Some(was) = was.filter(|_| listing) {
+                agent.using = was;
+            }
         }
         told
     }
@@ -199,8 +215,18 @@ impl Terminals {
             if !terminal.shows(TAKES, done).await {
                 self.takes(terminal, &part)?;
             }
+            // pi has the list open only after its text field is empty again,
+            // and may name two models alike.
+            if command.starts_with("/model ") && runs_in(terminal, "pi") {
+                let opens = |live: &Live| live.field.has_dialog();
+                terminal.shows(SETTLES, opens).await;
+            }
             // What it asks back is the user's to answer.
             if asks(&terminal.live()) {
+                if runs_in(terminal, "pi") {
+                    // The user's settings leave only some to choose from.
+                    bail!("It has its list open instead: its settings leave that model out.");
+                }
                 if last {
                     return Ok(());
                 }
@@ -388,9 +414,19 @@ fn commands(
         }
         ("omp", Some(model), Some(effort)) => vec![format!("/switch {model}:{effort}")],
         ("omp", Some(model), None) => vec![format!("/switch {model}")],
+        ("pi", ..) => {
+            let model = model.map(|model| format!("/model {model}"));
+            let effort = effort.map(|effort| format!("/thinking {effort}"));
+            model.into_iter().chain(effort).collect()
+        }
         ("codex", ..) => vec![match kept {
             Some(effort) => format!("/model {id} --reasoning={effort}"),
             None => format!("/model {id}"),
+        }],
+        // Without one its menu would choose the effort.
+        ("agy", Some(model), _) => vec![match kept {
+            Some(effort) => format!("/model {model}-{effort}"),
+            None => format!("/model {model}"),
         }],
         ("grok", Some(model), _) => vec![match kept {
             Some(effort) => format!("/model {model} {effort}"),
@@ -659,6 +695,8 @@ done
             ("omp", Some("a/b"), Some("high"), None, "/switch a/b:high"),
             ("omp", Some("a/b"), None, Some("low"), "/switch a/b"),
             ("omp", None, Some("high"), None, "/effort high"),
+            ("pi", Some("a/b"), None, Some("low"), "/model a/b"),
+            ("pi", None, Some("high"), None, "/thinking high"),
             (
                 "codex",
                 Some("b"),
@@ -674,6 +712,9 @@ done
                 "/model b --reasoning=high",
             ),
             ("codex", Some("b"), None, None, "/model b"),
+            ("agy", Some("b"), None, Some("low"), "/model b-low"),
+            ("agy", Some("b"), None, None, "/model b"),
+            ("agy", None, Some("high"), Some("high"), "/effort high"),
             ("grok", Some("b"), None, Some("low"), "/model b low"),
             ("grok", None, Some("high"), Some("high"), "/effort high"),
         ] {
@@ -684,5 +725,9 @@ done
                 "{harness}"
             );
         }
+        assert_eq!(
+            commands("pi", Some("a/b"), "a/b", Some("high"), Some("high")),
+            ["/model a/b", "/thinking high"]
+        );
     }
 }

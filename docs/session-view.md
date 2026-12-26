@@ -13,9 +13,9 @@ it ([below](#while-an-answer-is-written)). What you type still goes to the
 agent's terminal.
 
 The formats below were recorded from real agents (Claude Code 2.1.345,
-codex-cli 0.174.0, opencode 1.19.6, omp 19.4.11, Grok Build 2.0.21, macOS,
-December 2026) with throwaway homes and, for rewinds and Grok Build, a
-scripted endpoint in place of the model. Sanitised copies are the test
+codex-cli 0.174.0, opencode 1.19.6, omp 19.4.11, pi 1.11.0, Grok Build 2.0.21,
+Antigravity 1.6.4, macOS, December 2026) with throwaway homes and, for rewinds,
+Grok Build and Antigravity, a scripted endpoint in place of the model. Sanitised copies are the test
 fixtures in `crates/mphantd/tests/fixtures/sessions/`.
 
 ## Which transcript
@@ -26,14 +26,23 @@ this order the hub takes
 1. what the agent's own hook reported. Claude Code is started with a
    `SessionStart` hook, given for that start only, that runs `mph hook
    claude`; it tells the terminal's host the conversation's id, at the start
-   and again after `/clear` and `/resume`. Then what an agent notes itself of
-   its process or terminal: Claude Code in `~/.claude/sessions/<pid>.json`, omp
-   in `~/.omp/agent/terminal-sessions/<tty>`, Grok Build in
-   `~/.grok/active_sessions.json`;
+   and again after `/clear` and `/resume`. pi tells it in the same way, through
+   the extension that also tells [what it writes](#while-an-answer-is-written):
+   at the start and after `/new`, `/resume`, `/fork` and `/clone`. Then what an
+   agent notes itself of its process or terminal: Claude Code in
+   `~/.claude/sessions/<pid>.json`, omp in
+   `~/.omp/agent/terminal-sessions/<tty>`, Grok Build in
+   `~/.grok/active_sessions.json`. Antigravity holds a lock on
+   `presence/<id>.lock` for the conversation it shows: the hub looks which of
+   these files the process has open;
 2. the id the agent was started with (`claude --session-id`, `omp
-   --session-id`, or the one it goes on with);
+   --session-id`, `pi --session-id`, or the one it goes on with);
 3. the newest transcript in the agent's own directory for that working
    folder, written since the program started and not taken by another session.
+
+The third rule is not for Antigravity. One that you started by hand with
+a shared server (`sharedServer`, off by default) holds no lock itself, so the hub
+shows its terminal only.
 
 So an agent you started by hand in a shell has a conversation too, by the
 third rule. The user's own configuration is not touched.
@@ -166,6 +175,35 @@ third rule. The user's own configuration is not touched.
   tool. The `toolCall` was written as the question appeared, the
   `toolResult` ("User answers: …") when enter was pressed.
 
+### pi
+
+- **Where**: `~/.pi/agent/sessions/--<folder, / as ->--/<time>_<id>.jsonl`.
+  `PI_CODING_AGENT_DIR` moves `~/.pi/agent`; `PI_CODING_AGENT_SESSION_DIR` and
+  `sessionDir` in `settings.json` name another place, where all files lie side by
+  side. The hub knows the variables only if it was started with them, and the
+  setting only when it is a whole path or begins with `~/`; a project's own
+  setting it does not see. The file appears with the first prompt.
+- **Format**: the one omp's comes from, read by the same code. What differs:
+  `model_change` has `provider` and `modelId`; `session_info` the name given with
+  `/name`; a `thinking` part has the signature of the model's API
+  (`thinkingSignature`), which tells what a Claude model said between two steps
+  as in Claude Code's; a result has `durationMs`, and an edit's `details` a
+  numbered `diff`. A message with the role `system` holds the prompt and the
+  tools, one with `bashExecution` a command of the user's own (`!ls`), which
+  shows as a step.
+- **The user's words** hold what pi put in their place: a skill's whole text
+  shows as `/skill:name words` again, the files of `pi @file` beside the message.
+  A prompt template shows as the text it stands for: nothing says that it was
+  one. What an extension adds (`custom_message`) is left out.
+- **Timing**: each entry within a few ms of its event; the prompt at once, an
+  assistant message whole when it ends.
+- **Branches**: `/tree` writes nothing until the next prompt, which names what it
+  follows; from then on the conversation is that branch. `/fork`, `/clone` and
+  `/new` begin another file.
+- **Interruption**: `stopReason` `aborted`, with what was written so far.
+- **Errors**: `stopReason` `error` with `errorMessage`. pi tries again up to three
+  times, and each failure shows.
+
 ### Grok Build
 
 - **Where**: `$GROK_HOME/agent-host/sessions/<id>/session.sqlite`
@@ -210,25 +248,56 @@ third rule. The user's own configuration is not touched.
   the message "API error (status 400 Bad Request): …"; a 503 was retried
   without end until cancelled.
 
+### Antigravity
+
+- **Where**: `~/.gemini/antigravity-cli/conversations/<id>.db`, SQLite in WAL
+  mode, there with the first prompt.
+- **Format**: the table `steps`, a row for each step with `idx`, `step_type`,
+  `status` and `step_payload`, a protobuf message. Types: 14 what the user said,
+  15 an answer, 17 an error, 23 a compaction, 101 a message of the system, 132 a
+  tool. The payload has the time in field 5, with a tool call's name and JSON
+  arguments and the id of the turn (`execution`); the user's words in 19, the
+  answer in 20, the error in 24, a tool's result in 140, with its exit code or
+  the lines of an edit. The message is `gemini_coder.Step`,
+  whose descriptors the program itself holds. The table `gen_metadata` names the model of each
+  answer, `executor_metadata` how a turn ended.
+- **Timing**: rows are **updated in place**. An answer is written about every
+  0.3 s while it grows, in its own Markdown. A tool is there from its call on,
+  also while it asks. A command that goes on in the background keeps its step
+  open until it ends.
+- **Permission**: the step stayed open while it asked. "No" to a command ends the
+  turn, and so reads as `Stopped`.
+- **Interruption**: the partial answer stays, and the turn's end says that the user
+  cancelled it.
+- **Compaction** (`/compact`): a step of type 23. It shows as a `compact` step; the
+  summary is not part of the chat.
+- **Rewind** (`/rewind`, or esc twice): the rows from that prompt on are gone at
+  once, and so are the messages. `/new`, `/clear` and `/fork` begin another
+  database.
+- **Errors**: the message shown to the user, or else the short one; never the
+  stack trace beside it.
+
 ### Earlier conversations
 
 `Command::Conversations` lists the conversations that can be gone on with
-(looked at with Claude Code 2.1.358, Codex 0.178, omp 19.8.14, opencode 1.19.0
-and Grok Build 2.0.25):
+(looked at with Claude Code 2.1.358, Codex 0.178, omp 19.8.14, pi 1.11.0,
+opencode 1.19.0, Grok Build 2.0.25 and Antigravity 1.6.4):
 
 | | Read from | Title | Left out, beside those in which the user said nothing |
 | --- | --- | --- | --- |
 | Claude Code | the start and the last 64 KiB of `projects/*/*.jsonl` | `custom-title`, `ai-title`, `summary` entries, the latest of each; Claude Code writes them again near the end as the file grows | those in which every `entrypoint` begins with `sdk-` (`claude -p`), sidechains |
 | Codex | the table `threads` in the newest `~/.codex/state_<n>.sqlite`; the rollouts may be packed | `name` | `source` other than `cli` and `vscode` (`codex exec`, reviews, subagents), archived ones, those whose rollout is gone |
 | omp | the start and the end of `sessions/*/*.jsonl` | the first line, `title`, which omp writes again in its place | subagents': their transcripts lie a folder deeper |
+| pi | the start of `sessions/*/*.jsonl`, the names in the rest of it, and the end | the latest `session_info` | none: those of subagents that an extension starts are listed, unless it starts them with `--no-session` |
 | opencode | the tables `session`, `message`, `part` | `title`, unless it is `New session - <time>` | those with a `parent_id`, archived ones, those whose `permission` denies `question` (`opencode run`) |
 | Grok Build | `meta.json` in the conversation's folder | `title`: the first prompt, later one Grok makes | those without a title (subagents'), archived ones, those with a file `grok-headless` beside it (`grok -p`) |
+| Antigravity | `conversation_summaries.db` | `title`, once it made one | subagents' and those of `agy -p` (`non_top_level`), archived ones, those of other Antigravity programs, which have no database here |
 
 - **Without a title** it is the user's first words, on one line: without files
   sent along, `<system-reminder>` and the like, and the part Codex's app and
   extension put before `## My request`. A command such as `/review` counts when
   the agent answered it; `/model` and `/clear` alone are nothing said.
-- **`omp -p`** writes the same as omp does with a user, so those are listed.
+- **`omp -p`** and `pi -p` write the same as with a user, so those are listed.
 - **The folder** is the one the agent was started in, as the transcript says it.
   Claude Code files a conversation under it and looks for it from there, also
   when it worked elsewhere later.
@@ -259,6 +328,8 @@ makes at most one message (`ChatMessage`):
   is an error, a failure (non-zero exit) or rejected. A cancelled turn ends
   in `Stopped` and a failed one in its error, where the next prompt starts.
   Messages carry their turn's start time.
+- Antigravity: what its other commands (`/model`, `/effort`) said is not in its
+  database, so neither is it here.
 
 ### While an answer is written
 
@@ -272,7 +343,9 @@ nothing came, it is taken away. A prompt sent meanwhile moves above it.
 | --- | --- |
 | Claude Code, started by the hub | its `MessageDisplay` hook, given for that start only, which runs `mph hook claude` beside it. Whole lines, in its own Markdown |
 | omp, started by the hub | an extension given for that start only (`-e`), which passes on its `message_update` events through one `mph hook omp`. Every word, in its own Markdown. The prompt comes this way too: omp writes nothing of a conversation's first turn down before it has an answer |
-| Codex, opencode, Grok Build, and any agent you started by hand | its screen |
+| pi, started by the hub | the same extension with `mph hook pi`, which also tells which conversation pi shows |
+| Antigravity | its database, which has the answer as it grows, also when you started it by hand. In steps of about 0.3 s, in its own Markdown |
+| Codex, opencode, Grok Build, and any other agent you started by hand | its screen |
 
 From the screen the hub takes the last text written since your last prompt: not
 tool calls, their output or thoughts. It puts lines together that were wrapped,
@@ -390,13 +463,13 @@ asked for, stopping when none does.
 
 ## Failure modes
 
-- No transcript yet (opencode and Codex before their first prompt), or an
+- No transcript yet (opencode, Codex and Antigravity before their first prompt), or an
   agent the hub has no reader for: `chat` false, terminal only.
 - Another conversation in the terminal: `SessionCleared`, then the new
   transcript.
 - Transcript cut short, or another file put in its place: `SessionCleared`,
   read again from the start.
-- A rewind (Claude Code, Codex, Grok Build) or an omp branch switch:
+- A rewind (Claude Code, Codex, Grok Build, Antigravity) or a branch switch (omp, pi):
   `SessionCleared`, then the latest 200 messages that are still the
   conversation, with their old numbers (Codex: the new chain of rollouts,
   read from the start).
@@ -412,7 +485,7 @@ asked for, stopping when none does.
 - Grok Build: messages its root drops other than by a rewind (as above)
   stay in the chat until it is followed again. Its older `updates.jsonl`
   sessions are not read.
-- omp: its entries form a tree too (`id`, `parentId`); the chat is the path
+- omp and pi: their entries form a tree too (`id`, `parentId`); the chat is the path
   from the root to the active leaf: the last entry, or the one its
   `activeLeafId` names (`null`: no leaf; unknown: the last entry without
   one). Going on from an entry off that path (`/tree`) is a branch switch,
@@ -423,5 +496,6 @@ asked for, stopping when none does.
   (`reset_boundary`) ends the conversation before it on its branch:
   `SessionCleared`, then what follows it, even messages whose entries the
   hub no longer holds. Back on a branch without that `/clear`, what came
-  before it is the conversation again. Read from omp's published format and
-  synthetic fixtures; a branch switch was not recorded live.
+  before it is the conversation again. Read from omp's published format,
+  synthetic fixtures and a recorded branch switch of pi's; one of omp's was not
+  recorded live.

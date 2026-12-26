@@ -36,12 +36,13 @@ const NEEDED: Duration = Duration::from_secs(15);
 const NAMED: usize = 12;
 
 /// How long a harness has for each of its commands. Claude Code, signed in
-/// with only a key and offline, would go on trying for long. opencode loads
-/// the user's plugins first, which takes two seconds and more.
+/// with only a key and offline, would go on trying for long. opencode and pi
+/// load the user's plugins first, which takes two seconds and more, and
+/// Antigravity asks its server for the models.
 pub(crate) fn limit(harness: &Known) -> Duration {
     Duration::from_millis(match harness.name {
         "claude" => 1500,
-        "opencode" => 6000,
+        "opencode" | "pi" | "agy" => 6000,
         _ => 2000,
     })
 }
@@ -51,7 +52,7 @@ pub(crate) fn limit(harness: &Known) -> Duration {
 pub(crate) fn switches(harness: &Known) -> bool {
     matches!(
         harness.name,
-        "claude" | "codex" | "omp" | "opencode" | "grok"
+        "claude" | "codex" | "omp" | "pi" | "opencode" | "grok" | "agy"
     )
 }
 

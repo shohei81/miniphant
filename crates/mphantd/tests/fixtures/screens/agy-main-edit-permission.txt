@@ -1,0 +1,37 @@
+# agy 1.6.4, main: asks whether it may change a file
+reads Plain, input 12-26 dialog
+holds [null,null]
+cursor 26 0 default hidden faint
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> edit out
+
+● Edited 1 file (mph-recorded-agy.txt) (ctrl+o to expand)
+
+Pending edit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/private/var/tmp/mph-recorded-agy.txt  +2 -1
+  1  -  one
+  1  +  one
+  2  +  two
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                                   Gemini 4 Neon · high
+
+
+

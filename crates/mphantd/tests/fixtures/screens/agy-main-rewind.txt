@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the list of prompts to go back to
+reads Plain, input 19-28 dialog
+holds [null,null]
+cursor 28 99 default hidden faint
+alternate true
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> hello
+
+  Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Rewind Conversation
+
+  hello
+    (just now)
+
+> (current)
+
+Keyboard: ↑/↓ Navigate  enter Select  esc Cancel
+
+                                                                                Gemini 4 Neon · high
+

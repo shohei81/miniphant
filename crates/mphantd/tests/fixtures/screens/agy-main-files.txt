@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the menu of files under @
+reads Plain, input 7-19 open
+holds [null,{"text":"see @n","about":["Gemini 4 Neon","high"]}]
+cursor 8 8 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> see @n
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> notes.txt  File        /private/tmp/mph-recorded-agy/work/notes.txt
+  long.txt   File        /private/tmp/mph-recorded-agy/work/long.txt
+
+
+
+
+
+
+  ↑/↓ Navigate · enter Select · tab Complete
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+

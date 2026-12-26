@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the menu of commands further down
+reads Plain, input 7-19 open
+holds [null,{"text":"/","about":["Gemini 4 Neon","high"]}]
+cursor 8 3 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   ↑ 5 more
+  /clear (new)         Clear conversation and start a new one
+  /config (settings)   Open settings panel
+> /context             Visualize current context usage
+  /copy                Copy the last planner response to the clipboard, the n-th with '/copy n', ...
+  /detach              Detach from the shared CLI server, leaving active sessions running
+   ↓ 35 more
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                   Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+

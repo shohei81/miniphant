@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 /// comes in pieces.
 const MAX_INPUT: u64 = 1 << 20;
 
-/// The label a Claude Code conversation's id is kept under.
-const CLAUDE_SESSION: &str = "claude-session";
+/// The label the id of an agent's conversation is kept under. Claude Code was
+/// the first to tell it.
+const CONVERSATION: &str = "claude-session";
 /// The label a piece of an answer is told with. The hub takes it off again.
 const SAYS: &str = "says";
 
@@ -55,7 +56,7 @@ pub fn claude() -> Option<()> {
         return terminal.report(SAYS, &piece(&input)?);
     }
     let id = input["session_id"].as_str().filter(|id| !id.is_empty())?;
-    terminal.report(CLAUDE_SESSION, id)
+    terminal.report(CONVERSATION, id)
 }
 
 /// The lines Claude Code just showed of a message, as the hub takes them.
@@ -73,7 +74,8 @@ fn piece(input: &Value) -> Option<String> {
     Some(piece.to_string())
 }
 
-/// Passes on pieces of answers, one on each line, for as long as they come.
+/// Passes on pieces of answers, one on each line, for as long as they come,
+/// and between them which conversation the agent shows now.
 pub fn pieces() -> Option<()> {
     let terminal = Terminal::here()?;
     let mut input = BufReader::new(std::io::stdin().lock());
@@ -83,8 +85,22 @@ pub fn pieces() -> Option<()> {
         if read == 0 {
             return None;
         }
-        terminal.report(SAYS, line.trim_end());
+        let line = line.trim_end();
+        match conversation(line) {
+            Some(id) => terminal.report(CONVERSATION, &id),
+            None => terminal.report(SAYS, line),
+        };
     }
+}
+
+/// The id in a line that tells of a conversation, `{"session":"…"}`.
+fn conversation(line: &str) -> Option<String> {
+    if !line.starts_with("{\"session\":") {
+        return None;
+    }
+    let line: Value = serde_json::from_str(line).ok()?;
+    let id = line["session"].as_str().filter(|id| !id.is_empty())?;
+    Some(id.to_owned())
 }
 
 #[cfg(test)]
@@ -107,5 +123,13 @@ mod tests {
         assert_eq!(told, expected);
         shown["agent_id"] = "a".into();
         assert_eq!(piece(&shown), None);
+    }
+
+    #[test]
+    fn a_line_of_pis_tells_a_piece_or_its_conversation() {
+        assert_eq!(conversation(r#"{"session":"a-1"}"#).as_deref(), Some("a-1"));
+        let piece = r#"{"message":"m","index":0,"text":"{\"session\":\"b\"}"}"#;
+        assert_eq!(conversation(piece), None);
+        assert_eq!(conversation(r#"{"session":""}"#), None);
     }
 }

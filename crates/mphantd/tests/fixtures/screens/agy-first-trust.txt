@@ -1,0 +1,37 @@
+# agy 1.6.4, first: whether to trust the folder
+reads Plain, input 0-12 dialog
+holds [null,null]
+cursor 12 99 default hidden faint
+alternate true
+title 
+---
+Accessing workspace:
+
+/private/tmp/mph-recorded-agy/work
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -10,10 +10,13 @@ use mphant_protocol::{AgentCommand, AgentField, InputArea, Typing};
 use mphant_term::{Color, Cursor, CursorShape, Run, Screen, Size};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod agy;
 mod list;
 mod omp;
+mod pi;
 mod uses;
 
+pub(crate) use agy::asks as agy_asks;
 pub(crate) use list::list;
 pub(crate) use uses::uses;
 
@@ -309,9 +312,11 @@ pub(crate) fn read(agent: &str, look: &Look, vim: bool) -> Field {
     match agent {
         "claude" => claude(look, vim),
         "omp" => omp::read(look),
+        "pi" => pi::read(look),
         "codex" => codex(look, vim),
         "opencode" => opencode(look),
         "grok" => grok(look),
+        "agy" => agy::read(look),
         _ => Field::unknown(),
     }
 }
@@ -871,6 +876,15 @@ pub(crate) fn writing(
         let queue = (start..last).rev().find(|&row| look.row(row).is_empty());
         bottom = (start..queue.unwrap_or(start)).rev().find(shows);
     }
+    if agent == "pi"
+        && let Some(last) = bottom
+        && look.row(last).starts_with(" ↳ ")
+        && look.row(last).ends_with(" queued messages")
+    {
+        // What is queued: a row for each, ` Steering: and then`.
+        let queue = (start..last).rev().find(|&row| look.row(row).is_empty());
+        bottom = (start..queue.unwrap_or(start)).rev().find(shows);
+    }
     if agent == "opencode"
         && let Some(last) = bottom
         && look.row(last).trim_start().starts_with("▣  ")
@@ -934,6 +948,8 @@ pub(crate) fn menu(agent: &str, look: &Look, field: &Field) -> Menu {
         let marked = match agent {
             // Its signs may be marks themselves.
             "omp" => row.starts_with('❯'),
+            "pi" => row[..begin].contains('→'),
+            "agy" => row.starts_with('>'),
             _ => row[..begin].contains(['❯', '›']),
         };
         if marked {
@@ -953,6 +969,10 @@ pub(crate) fn menu(agent: &str, look: &Look, field: &Field) -> Menu {
             _ => row[..row.len() - detail.len()].width(),
         };
         let name = name.split(' ').next().unwrap_or(name);
+        let (name, detail) = match agent {
+            "pi" => pi::entry(name, detail),
+            _ => (name.into(), detail),
+        };
         menu.commands.push(AgentCommand {
             name: format!("/{}", name.trim_start_matches('/')),
             detail: detail.to_owned(),
@@ -970,6 +990,11 @@ fn command(agent: &str, row: &str) -> Option<usize> {
         let name = words(rest);
         let sign = rest[..rest.len() - name.len()].trim_end();
         return (!name.is_empty() && !sign.contains(' ')).then(|| row.len() - name.len());
+    }
+    match agent {
+        "pi" => return pi::command(row),
+        "agy" => return agy::command(row),
+        _ => {}
     }
     if agent == "opencode" && !row.trim_start().starts_with('┃') {
         // Below its text is the folder, which begins with a `/` as well.
@@ -1290,6 +1315,27 @@ mod tests {
         assert!(!faint(&mut screen, "> written \x1b[1;11H"));
     }
 
+    #[test]
+    fn a_dialog_of_pis_is_told_from_a_text_that_looks_like_one() {
+        let field = |rows: &[&str], cursor: (usize, usize)| {
+            let mut look = screens::one("pi-regular-plain");
+            let top = look.rows.iter().position(|row| rule(row)).unwrap();
+            let rows = rows.iter().map(|&row| row.to_owned());
+            look.rows.splice(top + 1..top + 2, rows);
+            look.cursor.row = top + 1 + cursor.0;
+            look.cursor.col = cursor.1;
+            read("pi", &look, false)
+        };
+        let quoted = field(&["> a quote", "", "and an answer"], (2, 13));
+        assert_eq!(quoted.text(), Some("> a quote\n\nand an answer"));
+        assert_eq!(field(&["> a quote"], (0, 9)).text(), Some("> a quote"));
+        assert!(field(&["", " Name", "", "> it", "", " enter submit"], (3, 4)).has_dialog());
+        // The cursor was left where something was drawn last.
+        assert!(field(&["", " Name", "", " → Yes", "   No", ""], (3, 99)).has_dialog());
+        // Something else has the keyboard, and hides more than it shows.
+        assert_eq!(field(&[""], (9, 99)).area, None);
+    }
+
     /// An extension of omp's may draw the text field in a shape of its own.
     #[test]
     fn a_text_field_in_an_unknown_shape_still_takes_input() {
@@ -1367,6 +1413,38 @@ mod tests {
         ] {
             assert_eq!(read(&format!("omp-{look}-menu")), first, "{look}");
         }
+        let pi = read("pi-full-menu");
+        assert_eq!((pi.commands.len(), pi.mark), (5, Some(0)));
+        assert_eq!(command(&pi, "/settings"), "Open settings menu");
+        assert_eq!(command(&pi, "/thinking"), "Set thinking level");
+        assert_eq!(read("pi-regular-menu"), pi);
+        assert_eq!(read("pi-roomy-menu").commands.len(), 10);
+        let middle = read("pi-full-middle-menu");
+        assert_eq!(middle.commands[middle.mark.unwrap()].name, "/share");
+        // Its longest names are cut, and nothing says so.
+        let mut look = screens::one("pi-full-menu");
+        let settings = look.rows.iter().position(|row| row.starts_with("→ "));
+        look.rows[settings.unwrap()] =
+            "→ skill:a-name-that-goes-on-and-o  A skill of my own".to_owned();
+        let field = super::read("pi", &look, false);
+        let cut = menu("pi", &look, &field);
+        assert_eq!(
+            command(&cut, "/skill:a-name-that-goes-on-and-o…"),
+            "A skill of my own"
+        );
+        let agy = read("agy-main-menu");
+        assert_eq!((agy.commands.len(), agy.mark), (5, Some(0)));
+        assert_eq!(
+            command(&agy, "/add-dir"),
+            "Add a directory to the workspace"
+        );
+        for look in ["full", "vim"] {
+            assert_eq!(read(&format!("agy-{look}-menu")), agy, "{look}");
+        }
+        let middle = read("agy-main-middle-menu");
+        assert_eq!(middle.commands[middle.mark.unwrap()].name, "/context");
+        // What may follow a command is none.
+        assert_eq!(read("agy-main-arguments"), Menu::default());
         let codex = read("codex-middle-menu");
         assert_eq!((codex.commands.len(), codex.mark), (8, Some(7)));
         assert_eq!(

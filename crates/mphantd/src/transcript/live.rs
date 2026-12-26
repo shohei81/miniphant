@@ -10,7 +10,7 @@ use mphant_protocol::{ChatMessage, Role};
 
 use super::messages::{Transcript, now};
 use super::step::shorten;
-use super::{MAX_TEXT, attached};
+use super::{MAX_TEXT, attached, omp};
 use crate::terminals::Text;
 use crate::written::same;
 
@@ -173,7 +173,8 @@ impl Live {
 /// Whether `text` is what the transcript has as `message`.
 fn is(text: &Text, message: &ChatMessage) -> bool {
     if text.prompt {
-        let (said, _) = attached::cut(&text.text, true);
+        let said = omp::typed(&text.text);
+        let (said, _) = attached::cut(&said, true);
         return message.role == Role::User && same(said, &message.text);
     }
     message.role == Role::Agent && same(&text.text, &message.text)
@@ -181,8 +182,9 @@ fn is(text: &Text, message: &ChatMessage) -> bool {
 
 /// The message that shows `text`, which began at `at` or just now.
 fn message(seq: u64, text: &Text, at: Option<i64>) -> ChatMessage {
+    let typed = omp::typed(&text.text);
     let (said, paths) = match text.prompt {
-        true => attached::cut(&text.text, true),
+        true => attached::cut(&typed, true),
         false => (text.text.trim_end(), Vec::new()),
     };
     ChatMessage {

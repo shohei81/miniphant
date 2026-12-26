@@ -1,0 +1,31 @@
+# pi 1.11.0, narrow: the list of models
+reads Plain, input 5-23 dialog
+holds [null,null]
+cursor 10 2 default hidden
+alternate true
+title π - work
+---
+
+[Extensions]
+  asks.js
+
+
+────────────────────────────────────────────
+
+Only showing models from configured
+providers. Use /login to add providers.
+
+>
+
+→ ✓ scripted [local] · default
+    thinker [local]
+
+  Model Name: Scripted
+
+  Model catalogs refreshed.
+
+  Enter to select · Ctrl+S to set as default
+· Escape/Ctrl+C to cancel
+────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.0%/200k (auto)                    scripted

@@ -1,6 +1,6 @@
 //! The model and effort an agent's screen says it uses.
 
-use super::{Field, Look, rule};
+use super::{Field, Look, pi, rule};
 use crate::agents::Uses;
 
 /// What the screen of the harness `agent` says of them now, in its words, and
@@ -28,6 +28,15 @@ pub(crate) fn uses(agent: &str, look: &Look, field: &Field) -> (Uses, Uses) {
             model: first(),
             effort: field.effort.clone(),
         },
+        "agy" => {
+            let model = first();
+            let effort = model.as_ref().map(|_| field.effort.clone());
+            Uses {
+                effort: effort.map(Option::unwrap_or_default),
+                model,
+            }
+        }
+        "pi" => pi::uses(look),
         // Neither says that no effort is chosen.
         "grok" => {
             let model = first();
@@ -129,6 +138,12 @@ mod tests {
             ("codex-insert", "scripted default", "?"),
             ("omp-insert", "Scripted", "?"),
             ("opencode-insert", "Scripted Local", ""),
+            ("pi-full-plain", "scripted", ""),
+            ("pi-thinker-plain", "thinker", "low"),
+            ("agy-main-plan", "Gemini 4 Neon", "high"),
+            ("agy-main-background", "Gemini 4 Neon", "high"),
+            // The user has a program of their own write that row.
+            ("agy-own-done", "?", "?"),
         ] {
             let look = screens::one(name);
             assert_eq!(
@@ -139,6 +154,46 @@ mod tests {
         }
         let look = screens::one("grok-middle-menu");
         assert_eq!(read(&look, "grok"), says("Scripted", ""));
+    }
+
+    #[test]
+    fn antigravity_names_a_model_far_to_the_right() {
+        for (row, model, effort) in [
+            (
+                "? for shortcuts          Some Model (Thinking)",
+                "Some Model (Thinking)",
+                "",
+            ),
+            (
+                "          accept-edits · Some Model · max",
+                "Some Model",
+                "max",
+            ),
+            ("? for shortcuts · Some Model", "?", "?"),
+            ("esc to cancel", "?", "?"),
+        ] {
+            let mut look = screens::one("agy-main-plain");
+            let end = look.end().unwrap();
+            look.rows[end] = row.to_owned();
+            assert_eq!(read(&look, "agy"), says(model, effort), "{row}");
+        }
+    }
+
+    #[test]
+    fn pi_names_the_provider_where_there_are_several_and_room_for_it() {
+        let last = "0.0%/200k (auto)";
+        for (row, model, effort) in [
+            ("     (a) b/thinker • high", "a/b/thinker", "high"),
+            ("     thinker • thinking off", "thinker", "off"),
+            ("     (a) router • low → thinker • high", "a/router", "low"),
+            // Perhaps cut off.
+            ("  (a) think", "?", "?"),
+            ("", "?", "?"),
+        ] {
+            let mut look = screens::one("pi-full-plain");
+            *look.rows.last_mut().unwrap() = format!("{last}{row}");
+            assert_eq!(read(&look, "pi"), says(model, effort), "{row}");
+        }
     }
 
     #[test]

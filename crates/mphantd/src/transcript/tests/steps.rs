@@ -23,8 +23,10 @@ impl Followed {
             claude: home.join("claude/projects"),
             codex: home.join("codex/sessions"),
             omp: home.join("omp/agent/sessions"),
+            pi: home.join("pi/agent/sessions"),
             opencode: home.join("opencode.db"),
             grok: home.join("grok/agent-host/sessions"),
+            agy: home.join("agy"),
             claude_state: home.join("claude.json"),
         };
         let reference = Reference {
@@ -51,6 +53,7 @@ impl Followed {
             "codex" => roots
                 .codex
                 .join("2026/12/11/rollout-2026-12-11T10-01-37-aaaa-1.jsonl"),
+            "pi" => roots.pi.join("--work-proj--/2026_aaaa-1.jsonl"),
             _ => roots.omp.join("-work-proj/2026_aaaa-1.jsonl"),
         };
         let (kind, value): (_, fn(PathBuf) -> String) = match agent {
@@ -428,6 +431,45 @@ fn omp_steps() {
         )
     );
     assert_eq!(followed.detail(steps[2].0).0, NEW_FILE);
+}
+
+#[test]
+fn pi_steps() {
+    let (followed, _) = Followed::lines("pi", "pi", &until("pi.jsonl", "57dc515a"));
+    let steps = followed.steps();
+    let shown: Vec<_> = steps.iter().map(|(_, step, ..)| step.clone()).collect();
+    assert_eq!(
+        shown,
+        [
+            step(StepKind::Read, "read", "notes.txt", Some(4)),
+            edit(step(StepKind::Edit, "edit", "notes.txt", Some(6)), 2, 1),
+            edit(step(StepKind::Edit, "write", "new.txt", Some(4)), 2, 0),
+            step(StepKind::Run, "bash", "echo out; exit 3", Some(14)),
+            step(StepKind::Run, "bash", "echo mine", None),
+            Step {
+                target: None,
+                ..step(StepKind::Compact, "compact", "", None)
+            },
+        ]
+    );
+    let failed: Vec<bool> = steps.iter().map(|step| step.3).collect();
+    assert_eq!(failed, [false, false, false, true, false, false]);
+    assert!(steps.iter().all(|step| step.2));
+    let detail = |at: usize| followed.detail(steps[at].0);
+    assert_eq!(
+        detail(1),
+        (
+            "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,3 @@\n alpha line one\n-beta\n+gamma\n+delta".into(),
+            Some("Successfully replaced 1 block(s) in notes.txt.".into()),
+            false
+        )
+    );
+    let said = |at: usize| detail(at).1.unwrap();
+    assert_eq!(said(3), "out\n\n\nCommand exited with code 3");
+    // A command of the user's own.
+    assert_eq!(detail(4).0, "echo mine");
+    assert_eq!(said(4).trim(), "mine");
+    assert!(said(5).starts_with("Short title"));
 }
 
 #[test]

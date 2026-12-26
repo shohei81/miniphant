@@ -93,6 +93,9 @@ pub(super) struct Live {
     noted: Option<Noted>,
     /// The harness the hub started, until it runs, and the id it gave it.
     given: Option<(String, Option<String>)>,
+    /// With what the hub started it, until it runs: pi writes over its own
+    /// command line.
+    pub chosen: Uses,
     pub field: Field,
     pub status: Status,
     /// Since when it asks something.
@@ -324,7 +327,7 @@ impl Live {
         let mut noted: Option<Noted> =
             label(AGENT).and_then(|noted| serde_json::from_str(&noted).ok());
         // It may have reported another one while no hub was there.
-        if let (Some(noted), Some(hooked)) = (&mut noted, label(super::CLAUDE_SESSION))
+        if let (Some(noted), Some(hooked)) = (&mut noted, label(super::CONVERSATION))
             && noted.given.is_some()
         {
             noted.hooked = Some(hooked);
@@ -355,6 +358,7 @@ impl Live {
             parked: None,
             noted,
             given,
+            chosen: Uses::default(),
             field: Field::default(),
             status: Status::new(status),
             asking: None,
@@ -483,7 +487,7 @@ impl Live {
                 agent.hooked = Some(id);
             }
         } else if let Some((name, given)) = &mut self.given
-            && name == "claude"
+            && matches!(&**name, "claude" | "pi")
         {
             *given = Some(id);
         }
@@ -871,6 +875,8 @@ impl Live {
             agent.watched = true;
             agent.ours = true;
             agent.given = id;
+            let chosen = std::mem::take(&mut self.chosen);
+            agent.using.began(chosen);
         }
         self.agent = Some(agent);
         true
@@ -1096,6 +1102,14 @@ fn clean(title: &str, agent: Option<&Known>) -> Option<String> {
         None => title.to_owned(),
         // `π > folder`
         Some("omp") => unsigned(title.strip_prefix("π ").unwrap_or(title)).to_owned(),
+        // `π - conversation - folder`
+        Some("pi") => title.strip_prefix("π - ").unwrap_or(title).to_owned(),
+        // `⚑ 1 needs you · Antigravity CLI · conversation`
+        Some("agy") => {
+            let own = title.split_once("Antigravity CLI");
+            let title = own.map_or(title, |(_, rest)| rest);
+            title.strip_prefix(" · ").unwrap_or(title).to_owned()
+        }
         // `[ ! ] Action Required | conversation | folder`
         Some("codex") => {
             let title = unsigned(title);
@@ -1177,6 +1191,12 @@ mod tests {
             ("π ⠸ Fix the build", "omp", Some("Fix the build")),
             ("π ! Fix the build", "omp", Some("Fix the build")),
             ("π > work", "omp", Some("work")),
+            ("π - work", "pi", Some("work")),
+            (
+                "π - Fix the build - work",
+                "pi",
+                Some("Fix the build - work"),
+            ),
             ("◐ Claude Code", "claude", None),
             ("✳ Fix the build", "claude", Some("Fix the build")),
             ("⠸ go | work", "codex", Some("go | work")),
@@ -1193,6 +1213,14 @@ mod tests {
                 Some("run it"),
             ),
             ("run it - grok", "grok", Some("run it")),
+            ("Antigravity CLI", "agy", None),
+            ("Antigravity CLI · Run it", "agy", Some("Run it")),
+            (
+                "⚑ 1 needs you · Antigravity CLI · Run it",
+                "agy",
+                Some("Run it"),
+            ),
+            ("my own title", "agy", Some("my own title")),
             ("grok", "grok", None),
             ("OpenCode", "opencode", None),
             ("OC | Fix the build", "opencode", Some("Fix the build")),

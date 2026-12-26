@@ -155,9 +155,9 @@ Nothing is lost when you end an agent: it keeps its conversation.
   you had written and not sent; a shell starts anew in its folder. A shell you
   left with `exit` stays away. What ended while the app was closed comes back
   too.
-- `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp,
-  opencode and Grok Build on your machines, also those you had outside of
-  Miniphant, the one used last first. Type what it was about, the folder or the
+- `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp, pi,
+  opencode, Grok Build and Antigravity on your machines, also those you had
+  outside of Miniphant, the one used last first. Type what it was about, the folder or the
   agent. One that a session has open leads there. `<leader>fb` has them below
   the sessions.
 
@@ -173,8 +173,8 @@ and after one with several efforts those:
 | `Ctrl-o`, `Ctrl-e`, `Ctrl-a` | The models, the efforts of this one, the other agents |
 | `Esc` | Back, then never mind |
 
-It counts for this session. Claude Code and Grok Build also take it for their
-new ones, as they do when you type `/model` yourself.
+It counts for this session. Claude Code, Grok Build and Antigravity also take it
+for their new ones, as they do when you type `/model` yourself.
 
 Another agent takes the work over: it starts in the same folder, gets the
 conversation so far as a file, and a message to go on with it stands in the

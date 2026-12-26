@@ -14,8 +14,10 @@ fn transcripts_are_found_only_inside_the_harness_directory() {
         claude: home.join("claude/projects"),
         codex: home.join("codex/sessions"),
         omp: home.join("omp/sessions"),
+        pi: home.join("pi/sessions"),
         opencode: home.join("opencode.db"),
         grok: home.join("grok/agent-host/sessions"),
+        agy: home.join("agy"),
         claude_state: home.join("claude.json"),
     };
     let claude_file = roots.claude.join("-work-proj/d8282b37-d2b0.jsonl");
@@ -228,8 +230,10 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         claude: home.join("claude/projects"),
         codex: home.join("codex/sessions"),
         omp: home.join("omp/agent/sessions"),
+        pi: home.join("pi/agent/sessions"),
         opencode: home.join("opencode.db"),
         grok: home.join("grok/agent-host/sessions"),
+        agy: home.join("agy"),
         claude_state: home.join("claude.json"),
     };
     let write = |path: PathBuf, text: &str| {

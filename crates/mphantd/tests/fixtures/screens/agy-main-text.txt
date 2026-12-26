@@ -1,0 +1,37 @@
+# agy 1.6.4, main: a text in the field
+reads Plain, input 7-10
+holds [null,{"text":"fix the build","about":["Gemini 4 Neon","high"]}]
+cursor 8 15 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> fix the build
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

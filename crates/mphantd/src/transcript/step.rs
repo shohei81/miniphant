@@ -262,9 +262,9 @@ fn kind_of(tool: &str) -> StepKind {
         .collect();
     match name.as_str() {
         "bash" | "shell" | "exec" | "execcommand" | "localshell" | "localshellcall"
-        | "powershell" | "runcommand" | "runterminalcmd" | "terminal" | "eval" | "python"
-        | "writestdin" | "bashoutput" | "killshell" | "killbash" | "taskoutput" | "taskstop"
-        | "monitor" | "awaitshell" => StepKind::Run,
+        | "powershell" | "codemode" | "runcommand" | "runterminalcmd" | "terminal" | "eval"
+        | "python" | "writestdin" | "bashoutput" | "killshell" | "killbash" | "taskoutput"
+        | "taskstop" | "monitor" | "awaitshell" | "managetask" => StepKind::Run,
         "read" | "readfile" | "readmanyfiles" | "view" | "viewimage" | "ls" | "list"
         | "listdir" | "listdirectory" | "listfiles" | "notebookread" => StepKind::Read,
         "edit"
@@ -287,14 +287,15 @@ fn kind_of(tool: &str) -> StepKind {
         | "astedit" => StepKind::Edit,
         "grep" | "glob" | "search" | "find" | "searchfiles" | "searchfilecontent" | "grepfiles"
         | "codebasesearch" | "codesearch" | "semanticsearch" | "semsearch" | "filesearch"
-        | "astgrep" | "ripgrep" => StepKind::Search,
+        | "astgrep" | "ripgrep" | "toolsearch" => StepKind::Search,
         "webfetch" | "websearch" | "webrun" | "fetch" | "browser" | "openurl"
-        | "googlewebsearch" => StepKind::Web,
+        | "googlewebsearch" | "searchweb" => StepKind::Web,
         "task" | "agent" | "subagent" | "spawnagent" | "sendinput" | "sendmessage"
-        | "waitagent" | "resumeagent" | "closeagent" | "hub" => StepKind::Agent,
+        | "waitagent" | "resumeagent" | "closeagent" | "hub" | "invokesubagent"
+        | "definesubagent" | "managesubagents" => StepKind::Agent,
         "todo" | "todowrite" | "todoread" | "updateplan" | "createplan" | "enterplanmode"
         | "exitplanmode" | "planenter" | "planexit" | "taskcreate" | "taskupdate" | "tasklist"
-        | "taskget" | "updatetodos" | "readtodos" => StepKind::Plan,
+        | "taskget" | "updatetodos" | "readtodos" | "updatesteps" => StepKind::Plan,
         "ask" | "askquestion" | "askuserquestion" | "askuser" | "question" | "requestuserinput" => {
             StepKind::Ask
         }
@@ -375,7 +376,7 @@ fn subject(kind: StepKind, input: &Value) -> Option<String> {
                 .or_else(|| legend(input["html"].as_str()?));
         }
         StepKind::Plan => {
-            let items = ["todos", "plan", "items"]
+            let items = ["todos", "plan", "items", "steps"]
                 .iter()
                 .find_map(|name| input[*name].as_array());
             return items

@@ -1,0 +1,41 @@
+# agy 1.6.4, narrow: asks whether a command may run
+reads Plain, input 16-33 dialog
+holds [null,null]
+cursor 33 0 default hidden faint
+alternate false
+title 
+---
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.4
+  Gemini API key
+  Gemini 4 Neon (High)
+  /private/tmp/mph-recorded-agy/work
+
+───────────────────────────────────────────
+> run touch made.txt
+
+● Ran (touch made.txt) (ctrl+o to expand)
+
+Command
+──────────────────────────────────────────────
+
+Requesting permission for:
+   touch made.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this
+conversation for commands that start with
+'touch'
+  3. Yes, and always allow for commands that
+start with 'touch' (Persist to
+settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expan
+esc to cancel             Gemini 4 Neon · high

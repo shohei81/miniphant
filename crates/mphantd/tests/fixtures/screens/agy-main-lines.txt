@@ -1,0 +1,37 @@
+# agy 1.6.4, main: a long line, a short one and an empty one
+reads Plain, input 7-14
+holds [null,{"text":"a text that is so long that it has to go on in the next row of the field, whatever its shape, and then a little more\ntwo\n\nfour","about":["Gemini 4 Neon","high"]}]
+cursor 12 6 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> a text that is so long that it has to go on in the next row of the field, whatever its shape,
+  and then a little more
+  two
+
+  four
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -53,6 +53,20 @@ fn level(words: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether `word` names an effort.
+pub(crate) fn is_level(word: &str) -> bool {
+    word == "none" || LEVELS.contains(&word)
+}
+
+/// `Gemini 4 Neon (High)` as the name of the model and its effort. None for a
+/// name with something else in brackets, or nothing.
+pub(crate) fn with_effort(title: &str) -> Option<(&str, &'static str)> {
+    let (model, word) = title.strip_suffix(')')?.rsplit_once(" (")?;
+    let mut levels = LEVELS.iter();
+    let level = levels.find(|level| word.eq_ignore_ascii_case(level))?;
+    Some((model, level))
+}
+
 /// What follows `name` in `said`, which begins with it.
 fn after<'a>(said: &'a str, name: &str) -> Option<&'a str> {
     let begins = said.get(..name.len())?.eq_ignore_ascii_case(name);
@@ -177,10 +191,12 @@ impl<'a> Listed<'a> {
                 };
             }
         };
-        // omp's counts for whatever model it uses.
+        // omp's and pi's count for whatever model they use.
         let usual = self.harness.default_effort.as_deref();
         let usual = usual
-            .filter(|_| default == Some(model.id.as_str()) || self.harness.name == "omp")
+            .filter(|_| {
+                default == Some(model.id.as_str()) || matches!(&*self.harness.name, "omp" | "pi")
+            })
             .filter(|usual| model.efforts.iter().any(|known| known == usual))
             .or(model.default_effort.as_deref());
         Uses {
@@ -203,10 +219,13 @@ pub(super) fn given(harness: &str, args: &[String]) -> Uses {
         };
         let mut value = || joined.or_else(|| args.next()).map(str::to_owned);
         match (harness, flag) {
-            ("claude" | "omp" | "codex" | "grok", "--model") | ("codex" | "grok", "-m") => {
+            ("claude" | "omp" | "pi" | "codex" | "grok" | "agy", "--model")
+            | ("codex" | "grok", "-m") => {
                 uses.model = value();
             }
-            ("claude" | "grok", "--effort") | ("omp", "--thinking") => uses.effort = value(),
+            ("claude" | "grok" | "agy", "--effort") | ("omp" | "pi", "--thinking") => {
+                uses.effort = value();
+            }
             ("codex", "-c" | "--config") => {
                 let set = value().unwrap_or_default();
                 let set = set.split_once('=').unwrap_or_default();
@@ -353,6 +372,19 @@ mod tests {
     }
 
     #[test]
+    fn an_effort_in_brackets_is_no_part_of_a_models_name() {
+        let apart = [
+            ("Some Model (High)", Some(("Some Model", "high"))),
+            ("Some Model (XHigh)", Some(("Some Model", "xhigh"))),
+            ("Some Model (Thinking)", None),
+            ("Some Model", None),
+        ];
+        for (title, parts) in apart {
+            assert_eq!(with_effort(title), parts, "{title}");
+        }
+    }
+
+    #[test]
     fn a_command_line_names_model_and_effort() {
         for (harness, line, model, effort) in [
             (
@@ -363,6 +395,8 @@ mod tests {
             ),
             ("claude", "claude --effort=low --model=opus", "opus", "low"),
             ("omp", "omp --thinking low --model a/b", "a/b", "low"),
+            ("pi", "pi --model a/b --thinking low", "a/b", "low"),
+            ("agy", "agy --model=a --effort low -c", "a", "low"),
             (
                 "codex",
                 "codex -m gpt-6-sol -c model_reasoning_effort=high -c tui.vim_mode_default=true",

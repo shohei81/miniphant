@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::find::{codex_newer, locate};
 use super::messages::millis;
-use super::{FIRST_READ, Format, Reference, Roots, Source, open_read_only};
+use super::{FIRST_READ, Format, Reference, Roots, Source, agy, open_read_only};
 
 /// What was said last of each, in the agent's words, and when, in
 /// milliseconds since the Unix epoch. An empty effort is none.
@@ -62,6 +62,7 @@ impl Watch {
             Some(Source::File(format, path)) => lines(*format, path, &mut self.at, &mut self.wrote),
             Some(Source::Opencode { db, session }) => opencode(db, session, &mut self.wrote),
             Some(Source::Grok { db }) => grok(db, &mut self.wrote),
+            Some(Source::Agy { db }) => agy::uses(db, &mut self.wrote),
         };
         if read.is_err() {
             // It is looked for anew.
@@ -195,7 +196,7 @@ fn codex(line: &str, wrote: &mut Wrote) {
     }
 }
 
-/// omp: an entry for each change, once there is a file.
+/// omp and pi: an entry for each change, once there is a file.
 fn omp(line: &str, wrote: &mut Wrote) {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -204,6 +205,9 @@ fn omp(line: &str, wrote: &mut Wrote) {
         #[serde(rename = "type")]
         kind: String,
         model: Option<Value>,
+        /// pi has the two parts of its name apart.
+        provider: Option<String>,
+        model_id: Option<String>,
         thinking_level: Option<String>,
         /// What the user chose, where that is not the level itself.
         configured: Option<String>,
@@ -216,7 +220,12 @@ fn omp(line: &str, wrote: &mut Wrote) {
     };
     let at = at(entry.timestamp.as_deref());
     match entry.kind.as_str() {
-        "model_change" => wrote.model(entry.model.as_ref().and_then(Value::as_str), at),
+        "model_change" => {
+            let parts = entry.provider.zip(entry.model_id);
+            let named = parts.map(|(provider, id)| format!("{provider}/{id}"));
+            let model = entry.model.as_ref().and_then(Value::as_str);
+            wrote.model(named.as_deref().or(model), at);
+        }
         "thinking_level_change" => {
             // `auto` comes to another level with each turn.
             let auto = entry.configured.filter(|configured| configured == "auto");
@@ -345,9 +354,18 @@ mod tests {
             (
                 Format::Omp,
                 &[
+                    r#"{"type":"model_change","id":"p","timestamp":"2026-12-26T10:00:02Z","provider":"local","modelId":"a/thinker"}"#,
+                    r#"{"type":"thinking_level_change","id":"q","timestamp":"2026-12-26T10:00:02Z","thinkingLevel":"high"}"#,
+                ],
+                "local/a/thinker",
+                "high",
+            ),
+            (
+                Format::Omp,
+                &[
                     r#"{"type":"thinking_level_change","id":"d","timestamp":"2026-12-26T10:00:03Z","thinkingLevel":null,"configured":null}"#,
                 ],
-                "local/thinker",
+                "local/a/thinker",
                 "off",
             ),
         ];
@@ -387,6 +405,7 @@ mod tests {
         let roots = Roots {
             opencode: home.join("opencode.db"),
             grok: home.join("grok"),
+            agy: home.join("agy"),
             ..Roots::of(&home)
         };
         let read = |agent: &str, id: &str| {

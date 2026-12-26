@@ -1,0 +1,40 @@
+# pi 1.11.0, roomy: working on a turn
+reads Plain, input 25-29
+holds [null,{"about":["scripted","0.7%"],"activity":"Working"}]
+cursor 26 2 default
+alternate true
+title π - work
+bands 10=0 11=0 12=0
+writes 14-14
+says "word word word"
+---
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+slow
+
+
+word word word
+
+
+
+
+
+
+
+
+
+
+── ⠇ Working ───────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.7%/200k (auto)                                                                            scripted

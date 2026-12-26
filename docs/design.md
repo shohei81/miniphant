@@ -109,11 +109,12 @@ less than the agent's own interface, and a session begun in one could not simply
 go on in the other. So what a conversation shows is read from what the agent
 writes down itself, and its terminal is always one key away.
 
-- **What can be started** (`StartOptions`): for Claude Code, Codex, omp,
-  opencode and Grok Build the version, whether you are signed in, the models,
-  their efforts and what is used when nothing is chosen. The hub asks each
-  agent's own commands, all at once and in the background: when it starts, after
-  a sign-in, and when somebody asks and the answers are older than a minute.
+- **What can be started** (`StartOptions`): for Claude Code, Codex, omp, pi,
+  opencode, Grok Build and Antigravity the version, whether you are signed in,
+  the models, their efforts and what is used when nothing is chosen. The hub
+  asks each agent's own commands, all at once and in the background: when it
+  starts, after a sign-in, and when somebody asks and the answers are older than
+  a minute.
   Names, addresses and keys in what they print are neither passed on nor logged.
 - **A model and an effort** count for the session they were chosen for. The
   agent's settings stay as they are; opencode alone remembers by itself which
@@ -425,7 +426,8 @@ deleted; [upgrading.md](upgrading.md) says which.
   agents draw, and agents change weekly. The terminal itself never depends on
   it; the fixtures in `crates/mphantd/tests` are recorded from real screens, so
   a new version is a new recording. `crates/mphantd/src/typing/record.rs` makes
-  them, and `crates/mphantd/tests/record-omp.py` those of every look omp has.
+  them, and `crates/mphantd/tests/record-omp.py` and `record-pi.py` those of every
+  look omp and pi have.
 - **Transcripts** are the agents' private formats. One that cannot be read
   leaves the terminal.
 - **libghostty's embedding API** is internal to Ghostty and may change. The

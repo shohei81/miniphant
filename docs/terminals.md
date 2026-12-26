@@ -76,6 +76,11 @@ leaves it as you have it:
 | omp | `--config <file>` with `tui: {vimMode: true}` |
 | Claude Code | `--settings` with `"editorMode": "vim"` |
 | Codex | `-c tui.vim_mode_default=true` |
+| Antigravity | `--settings <file>` with `"editorMode": "vim"`, `"vimInsertFirst": true` |
+
+Antigravity gets that file with or without Vim mode, for one more setting of
+that start: `"sharedServer": "off"`. With a shared server one process keeps the
+conversations of all of them, and none could be told to be this terminal's.
 
 The first message, when you give one, is typed into the agent's own field
 once it is ready. If the agent asks something first (whether to trust the
@@ -89,8 +94,8 @@ hub can read, or 15 seconds end that, so that you see what the agent wants, and
 so does a shell that is left because the agent did not start.
 
 **Going on with an earlier conversation** (`NewSession::resume`, `mph new
---resume`). `Command::Conversations` lists what Claude Code, Codex, omp,
-opencode and Grok Build kept, whoever started them, the one used last first
+--resume`). `Command::Conversations` lists what Claude Code, Codex, omp, pi,
+opencode, Grok Build and Antigravity kept, whoever started them, the one used last first
 ([where from](session-view.md#earlier-conversations)). While a session has an
 agent with something of yours in its conversation, `Session::conversation` is
 its id there. The session may end: the agent keeps the conversation.
@@ -100,8 +105,10 @@ its id there. The session may end: the agent keeps the conversation.
 | Claude Code | `claude --resume <id>` | as at any start |
 | Codex | `codex resume <id>` | as at any start |
 | omp | `omp --resume <id>` | as at any start |
+| pi | `pi --session <id>` | as at any start |
 | opencode | `opencode --session <id>` | the conversation's, whatever it is started with; the hub changes them once it runs, before the first message |
 | Grok Build | `grok --resume <id>` | the model as at any start; the effort stays the conversation's, and another one is refused |
+| Antigravity | `agy --resume <id>` | as at any start |
 
 The conversation keeps its id. It goes on in the folder it was begun in,
 whatever folder the device names, because some agents find it only from there.
@@ -148,6 +155,24 @@ may draw the field in a shape of its own: then the hub knows that omp takes
 input and not what is written there, so a draft that stands in the field goes
 out with the next message.
 
+pi 1.11.0 has no Vim mode of its own: its field is always `Plain`. It has the
+same look on the main screen and on its own one (`tuiMode`), in every theme and
+with any padding. The field is what stands between the last two rules across the
+screen, with the `/` menu below; the upper rule says what pi does. pi keeps the
+terminal's cursor in the field, hidden, and draws one itself. Its lists and
+questions stand between the same rules, in the place of the field. An editor
+that an extension puts there is read only if it keeps the rules.
+
+Antigravity 1.6.4 (`agy`) draws on the main screen or on its own one, with the
+field between two rules and the `/` menu below. In Vim mode the cursor is a bar
+in Insert, with `-- INSERT --` in the row below, and a block in Normal. Without
+Vim mode the cursor is the terminal's own. That row has the model and its effort
+at the right. A `statusLine` command of your own takes the row's place; then the
+model comes from the conversation alone. How full the context is stands on the
+screen only when you have set it so. Its
+questions and lists take the field's place. Its first pages, for the colours and
+the terms, read as questions without choices: answer them in the terminal.
+
 **The input area** (`InputArea`) is the rows where the agent takes input, with
 whatever menu, picker or question is open there. It is `open` with any of
 them, and a `dialog` when that stands in place of the text field: then a
@@ -188,11 +213,21 @@ the list flicker. A new version of an agent may draw differently: then a
 status or an input area may be wrong until the hub learns it, but the
 terminal itself always works.
 
+pi asks nothing before it runs a tool. What it asks is whether to trust a folder
+that brings settings or extensions for pi, before it starts, and what
+extensions ask with `ctx.ui.select`, `confirm` and `input`; those read as
+questions, also while pi has nothing to do. A text of several lines (`editor`)
+and whatever an extension draws itself (`custom`) are answered in the terminal.
+While a list that you opened hides what pi says it does, its status stays as it
+was.
+
 **Sending** (`Command::Prompt`) replaces what stands in the agent's field,
 whatever its Vim mode, and is refused while it asks something or has a dialog
 open. A command such as `/model` is typed, so that the agent knows it for one;
 other text is pasted. **Stopping** (`Command::Stop`) presses what that agent
-wants, and only while it does something.
+wants, and only while it does something. For Antigravity that is `Esc`, once more
+where it only left Insert mode or a question; what you had sent during the turn
+is then in its field again.
 
 **The model** (`Session.model`, `Session.effort`). What an agent uses is known
 from its command line, else from what its harness begins with. After that the
@@ -203,8 +238,10 @@ source that changed what it says last is right:
 | Claude Code | above the text field what `/model` and `/effort` said, and `◐ medium · /effort`; the banner until anything else was heard, and when it changes | in each answer; `/model` and `/effort` as they are used at rest |
 | Codex | the row below the text field | `turn_context`, at the start of each turn |
 | omp | the status line, unless the user left the model out | `model_change` and `thinking_level_change`, once the file is there (with the first answer) |
+| pi | the last row, unless an extension draws another one: the model's id, its provider where there are several and room | `model_change` and `thinking_level_change`, once the file is there (with the first prompt) |
 | opencode | the row below the text | each prompt in its database |
 | Grok Build | the lower edge of the text field | `grok-session-model` and `grok-session-effort` beside its store |
+| Antigravity | the row below the text field, unless a `statusLine` of yours stands there | each answer in the conversation's database |
 
 A name is matched to the harness's list, so `Opus 5.6` is told as `opus`. What
 several providers call the same is told by that name until a file says which it
@@ -219,14 +256,18 @@ person would, also while it works:
 | Claude Code | `/model <model>`, then `/effort <effort>` | its default for new sessions too |
 | Codex | `/model <model> --reasoning=<effort>` | no |
 | omp | `/switch <model>:<effort>`, `/effort <effort>` | no |
+| pi | `/model <provider>/<model>`, then `/thinking <effort>` | no |
 | opencode | `/models` and `/variants`, whose lists are searched | it remembers the model used last and the effort of each |
 | Grok Build | `/model <model> <effort>`, `/effort <effort>` | its default for new sessions too |
+| Antigravity | `/model <model>-<effort>`, `/effort <effort>` | its default for new sessions too |
 
 The hub presses Enter in a list of opencode's only when that very entry is
-marked; else the list stays open and the device hears so. In a conversation
-under way Claude Code asks whether to change the model: that question stands in
-the session like any other, and an effort chosen along with the model is then
-not set. Models and efforts the harness does not list are refused.
+marked; else the list stays open and the device hears so. pi opens its list,
+too, for a model that the user's `enabledModels` leave out: the device hears
+that. In a conversation under way Claude Code asks whether to change the model:
+that question stands in the session like any other, and an effort chosen along
+with the model is then not set. Models and efforts the harness does not list are
+refused.
 
 A change is made as a whole: a message sent meanwhile goes out after it, a
 second change waits for the first, and it goes on when the device that asked

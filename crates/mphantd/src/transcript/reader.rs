@@ -13,7 +13,7 @@ use super::find::{codex_history, codex_newer};
 use super::messages::{Changes, Event, Place, Spot, Transcript};
 use super::step::Detail;
 use super::{FIRST_READ, Format, LOOK_AGAIN, MAX_LINE, STEP_READ, Source};
-use super::{claude, codex, grok, omp, opencode};
+use super::{agy, claude, codex, grok, omp, opencode};
 
 /// What one read of a transcript found.
 #[derive(Debug, PartialEq)]
@@ -71,6 +71,7 @@ pub(super) enum Follow {
     Lines(Lines),
     Opencode(opencode::Reading),
     Grok(grok::Reading),
+    Agy(agy::Reading),
 }
 
 impl Follow {
@@ -79,6 +80,7 @@ impl Follow {
             Source::File(format, path) => Self::Lines(Lines::new(format, path)),
             Source::Opencode { db, session } => Self::Opencode(opencode::Reading::new(db, session)),
             Source::Grok { db } => Self::Grok(grok::Reading::new(db)),
+            Source::Agy { db } => Self::Agy(agy::Reading::new(db)),
         }
     }
 
@@ -89,6 +91,7 @@ impl Follow {
             Self::Lines(lines) => lines.read(transcript),
             Self::Opencode(reading) => reading.read(transcript),
             Self::Grok(reading) => reading.read(transcript),
+            Self::Agy(reading) => reading.read(transcript),
         }
     }
 
@@ -103,6 +106,7 @@ impl Follow {
             Self::Lines(lines) => Source::File(lines.format, lines.path.clone()),
             Self::Opencode(reading) => reading.source(),
             Self::Grok(reading) => reading.source(),
+            Self::Agy(reading) => reading.source(),
         })
     }
 
@@ -116,6 +120,7 @@ impl Follow {
             },
             Self::Opencode(reading) => Store::Other(reading.source()),
             Self::Grok(reading) => Store::Other(reading.source()),
+            Self::Agy(reading) => Store::Other(reading.source()),
         }
     }
 }
@@ -157,6 +162,7 @@ impl Store {
             }
             Self::Other(Source::Opencode { db, session }) => opencode::record(db, session, key)?,
             Self::Other(Source::Grok { db }) => grok::record(db, step)?,
+            Self::Other(Source::Agy { db }) => agy::record(db, key)?,
             Self::Other(Source::File(..)) => None,
         };
         Ok(record.map(|record| record.detail(cwd)))

@@ -218,8 +218,10 @@ fn usual_agents() -> Vec<Row> {
         ("claude", "Claude Code"),
         ("codex", "Codex"),
         ("omp", "omp"),
+        ("pi", "pi"),
         ("opencode", "opencode"),
         ("grok", "Grok Build"),
+        ("agy", "Antigravity"),
     ]
     .map(|(name, title)| Row {
         quiet: true,

@@ -1,14 +1,16 @@
-//! omp's transcripts.
+//! omp's transcripts, and those of pi, which omp comes from: what either has
+//! alone does not get in the way of the other.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use mphant_protocol::Role;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::messages::{
-    Event, Spot, acted, compacted, ended, failure, place, present, put, stopped, summarized,
-    text_of, time,
+    Event, Spot, acted, compacted, ended, failure, is_narration, place, present, put, stopped,
+    summarized, text_of, time,
 };
 use super::step::{self, Call, Record, text};
 use super::{CHAIN_KEPT, MAX_TEXT, patch};
@@ -268,6 +270,39 @@ impl Tree {
     }
 }
 
+/// What the user typed for the prompt `said`: pi puts the text of a skill in
+/// the place of `/skill:name`, and what was said of it below that.
+pub(super) fn typed(said: &str) -> Cow<'_, str> {
+    let skill = || {
+        let (name, rest) = said
+            .strip_prefix("<skill name=\"")?
+            .split_once("\" location=\"")?;
+        let (_, words) = rest.split_once("\n</skill>")?;
+        Some(
+            format!("/skill:{name} {}", words.trim())
+                .trim_end()
+                .to_owned(),
+        )
+    };
+    skill().map_or(Cow::Borrowed(said), Cow::Owned)
+}
+
+/// The files that `pi @file` puts in front of a prompt, whole ones if they
+/// are no pictures, and what follows them.
+fn files(said: &str) -> (Vec<String>, &str) {
+    let mut paths = Vec::new();
+    let mut rest = said;
+    while let Some((path, inside)) = rest
+        .strip_prefix("<file name=\"")
+        .and_then(|rest| rest.split_once("\">"))
+        && let Some((_, after)) = inside.split_once("</file>\n")
+    {
+        paths.push(path.to_owned());
+        rest = after;
+    }
+    (paths, rest)
+}
+
 /// The messages one omp entry makes. A compaction and the summary of a
 /// branch left by `/tree` show as steps, in place of the summary omp wrote.
 fn messages(entry: &Entry, events: &mut Vec<Event>) {
@@ -288,14 +323,13 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
     match message["role"].as_str() {
         Some("user") => {
             let text = text_of(&message["content"], &["text"]);
+            let (mut paths, text) = files(&text);
             // The picture itself is in `content`; where it was is only here.
             let shown = message["richText"].as_array().into_iter().flatten();
-            let paths: Vec<String> = shown
-                .filter(|part| part["type"] == "image")
-                .filter_map(|part| Some(part["link"].as_str()?.to_owned()))
-                .collect();
+            let shown = shown.filter(|part| part["type"] == "image");
+            paths.extend(shown.filter_map(|part| Some(part["link"].as_str()?.to_owned())));
             if !text.trim().is_empty() || !paths.is_empty() {
-                events.push(put(id.clone(), at, Role::User, text));
+                events.push(put(id.clone(), at, Role::User, typed(text).into_owned()));
             }
             if !paths.is_empty() {
                 events.push(Event::Attach { key: id, paths });
@@ -312,8 +346,11 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                 let says = match part["type"].as_str() {
                     Some("text") => part["text"].as_str(),
                     // What a Claude model told the user between two steps is
-                    // among its thoughts, and omp marks it.
-                    Some("thinking") if part["narration"] == true => {
+                    // among its thoughts. omp marks it.
+                    Some("thinking")
+                        if part["narration"] == true
+                            || part["thinkingSignature"].as_str().is_some_and(is_narration) =>
+                    {
                         part["thinking"].as_str().map(str::trim_end)
                     }
                     Some("toolCall") => {
@@ -358,11 +395,26 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                 _ => {}
             }
         }
+        // A command of the user's own, `!ls`.
+        Some("bashExecution") => {
+            let input = json!({ "command": message["command"] });
+            let failed = message["cancelled"] == true
+                || message["exitCode"].as_i64().is_some_and(|code| code != 0);
+            let mut ran = acted(id, stamp, "bash", &input);
+            if let Event::Put {
+                done, failed: is, ..
+            } = &mut ran
+            {
+                (*done, *is) = (true, failed);
+            }
+            events.push(ran);
+        }
         Some("toolResult") => {
             if let Some(call) = message["toolCallId"].as_str() {
                 let details = &message["details"];
                 let failed = message["isError"].as_bool().unwrap_or(false);
-                let took_ms = details["wallTimeMs"].as_f64().map(|ms| ms as u64);
+                let took = details["wallTimeMs"].as_f64();
+                let took_ms = took.or(message["durationMs"].as_f64()).map(|ms| ms as u64);
                 let lines = patch::count(&patch::of_details(details, Some("")));
                 events.push(ended(call, stamp, failed, took_ms, lines));
             }
@@ -379,7 +431,16 @@ pub(super) fn record(key: &str, call: &Value, result: Option<&Value>) -> Option<
             ..Record::default()
         });
     }
-    let parts = call["message"]["content"].as_array()?;
+    let message = &call["message"];
+    if message["role"] == "bashExecution" {
+        return (call["id"] == key).then(|| Record {
+            tool: "bash".to_owned(),
+            input: json!({ "command": message["command"] }),
+            said: message["output"].as_str().map(str::to_owned),
+            ..Record::default()
+        });
+    }
+    let parts = message["content"].as_array()?;
     let (_, made) = parts.iter().enumerate().find(|(i, part)| {
         part["type"] == "toolCall"
             && match part["id"].as_str() {

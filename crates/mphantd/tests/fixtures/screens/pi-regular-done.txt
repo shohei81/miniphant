@@ -1,0 +1,37 @@
+# pi 1.11.0, regular: a turn is done
+reads Plain, input 20-24
+holds [null,{"about":["scripted","0.0%"]}]
+cursor 21 0 default hidden
+alternate false
+title π - work
+---
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+ hello
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+↑10 ↓5 0.0%/200k (auto)                                                                     scripted
+
+
+
+
+

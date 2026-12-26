@@ -11,6 +11,7 @@
 //! sent. An answer is written down when it
 //! is complete: [`live`] shows it until then.
 
+mod agy;
 mod attached;
 mod claude;
 mod codex;
@@ -28,6 +29,7 @@ mod step;
 #[cfg(test)]
 mod tests;
 mod uses;
+mod wire;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -82,11 +84,15 @@ pub struct Roots {
     pub codex: PathBuf,
     /// omp's `agent/sessions` directory.
     pub omp: PathBuf,
+    /// pi's `agent/sessions` directory, or the one its settings name.
+    pub pi: PathBuf,
     /// opencode's database.
     pub opencode: PathBuf,
     /// Grok Build's `agent-host/sessions` directory, one directory with a
     /// SQLite store per session.
     pub grok: PathBuf,
+    /// Antigravity's own folder, with a database for each conversation.
+    pub agy: PathBuf,
     /// Claude Code's state file, `.claude.json`, where it keeps the last
     /// usage it read. Only that is read out of it ([`crate::usage`]).
     pub claude_state: PathBuf,
@@ -114,14 +120,36 @@ impl Roots {
                 .unwrap_or_else(|| home.join(".codex"))
                 .join("sessions"),
             omp: home.join(".omp/agent/sessions"),
+            pi: var("PI_CODING_AGENT_SESSION_DIR").unwrap_or_else(|| {
+                let agent = var("PI_CODING_AGENT_DIR");
+                pi_sessions(&agent.unwrap_or_else(|| home.join(".pi/agent")), home)
+            }),
             opencode: var("XDG_DATA_HOME")
                 .unwrap_or_else(|| home.join(".local/share"))
                 .join("opencode/opencode.db"),
             grok: var("GROK_HOME")
                 .unwrap_or_else(|| home.join(".grok"))
                 .join("agent-host/sessions"),
+            agy: home.join(".gemini/antigravity-cli"),
         }
     }
+}
+
+/// Where pi, whose own folder is `agent`, keeps its transcripts: the settings
+/// may name another place, which counts from the folder it is started in if it
+/// is not a whole path, and then cannot be known here.
+fn pi_sessions(agent: &Path, home: &Path) -> PathBuf {
+    let set = || {
+        let settings = std::fs::read(agent.join("settings.json")).ok()?;
+        let settings: serde_json::Value = serde_json::from_slice(&settings).ok()?;
+        let dir = settings["sessionDir"].as_str()?;
+        let dir = match dir.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(dir),
+        };
+        dir.is_absolute().then_some(dir)
+    };
+    set().unwrap_or_else(|| agent.join("sessions"))
 }
 
 /// A harness's own conversation: the path of its transcript (`kind` `path`)
@@ -138,6 +166,7 @@ pub(crate) struct AgentSession {
 pub(crate) enum Format {
     Claude,
     Codex,
+    /// omp's, and that of pi, which omp comes from.
     Omp,
 }
 
@@ -153,10 +182,14 @@ pub(crate) enum Source {
     Grok {
         db: PathBuf,
     },
+    /// Antigravity keeps each conversation in a database of its own.
+    Agy {
+        db: PathBuf,
+    },
 }
 
 /// The harnesses whose conversations the hub reads.
-pub(crate) const AGENTS: &[&str] = &["claude", "codex", "omp", "opencode", "grok"];
+pub(crate) const AGENTS: &[&str] = &["claude", "codex", "omp", "pi", "opencode", "grok", "agy"];
 
 fn open_read_only(path: &Path) -> Result<Connection> {
     Connection::open_with_flags(

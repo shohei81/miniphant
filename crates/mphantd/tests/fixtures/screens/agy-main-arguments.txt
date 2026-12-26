@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the menu of what follows /model
+reads Plain, input 7-15 open
+holds [null,{"text":"/model gemini-4-a","about":["Gemini 4 Neon","high"]}]
+cursor 8 19 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /model gemini-4-a
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Gemini 4 Argon (High)       gemini-4-argon-high
+  Gemini 4 Argon (Medium)     gemini-4-argon-medium
+  Gemini 4 Argon (Low)        gemini-4-argon-low
+
+  ↑/↓ Navigate · enter Select · tab Complete
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+

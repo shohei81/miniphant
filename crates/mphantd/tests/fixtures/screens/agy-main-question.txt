@@ -1,0 +1,37 @@
+# agy 1.6.4, main: asks a question
+reads Plain, input 12-22 dialog
+holds [null,null]
+cursor 22 0 default hidden faint
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> ask
+
+? Which database?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which database?
+
+> 1. Postgres
+  2. SQLite
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                   Gemini 4 Neon · high
+
+
+
+
+
+
+

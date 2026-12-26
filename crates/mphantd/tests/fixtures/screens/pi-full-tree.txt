@@ -1,0 +1,37 @@
+# pi 1.11.0, full: the tree of the conversation
+reads Plain, input 15-29 dialog
+holds [null,null]
+cursor 19 18 default hidden
+alternate true
+title π - work
+---
+
+[Extensions]
+  asks.js
+
+
+ hello
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Session Tree
+  ↑/↓ move · ←/→ page · option+←/→ branch · ctrl+x copy · shift+l label · shift+t label time
+  filters ctrl+d/t/u/l/a · cycle ctrl+o/shift+ctrl+o
+  Type to search:
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  • [system]
+  • user: hello
+› • assistant: Hi there. This is **bold**.  1. one 2. two 3. three
+  (3/3)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+↑10 ↓5 0.0%/200k (auto)                                                                     scripted

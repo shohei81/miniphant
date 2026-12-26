@@ -59,6 +59,9 @@ pub(crate) fn last(agent: &str, rows: &[Row], cols: usize, prompt: bool) -> Opti
     let mut fenced = false;
     let mut before_blank = true;
     let mut kinds = Vec::with_capacity(rows.len());
+    // pi's `outputPad` takes the margin away.
+    let begins = |row: &Row| row.first().is_some_and(|run| !run.text.starts_with(' '));
+    let margin = usize::from(agent == "pi" && !rows.iter().any(begins));
     for (at, row) in rows.iter().enumerate() {
         let next = rows.get(at + 1);
         let kind = match agent {
@@ -68,6 +71,7 @@ pub(crate) fn last(agent: &str, rows: &[Row], cols: usize, prompt: bool) -> Opti
             "omp" => omp(row, &mut fenced),
             "opencode" => opencode(row),
             "grok" => grok(row),
+            "pi" => pi(row, margin),
             _ => return None,
         };
         before_blank = matches!(kind, Kind::Blank);
@@ -286,6 +290,27 @@ fn grok(row: &Row) -> Kind {
     match own || inner.starts_with('◆') || !text.starts_with("     ") {
         true => Kind::Other,
         false => Kind::Goes(5),
+    }
+}
+
+/// A text behind a margin of so many cells. Calls and what came of them stand
+/// on a ground of their own, thoughts are grey and italic, and errors have the
+/// colour of those.
+fn pi(row: &Row, margin: usize) -> Kind {
+    if row.first().is_some_and(|run| run.bg != Color::Default) {
+        return Kind::Other;
+    }
+    let text = plain(row);
+    if text.is_empty() {
+        return Kind::Blank;
+    }
+    let mut shown = row.iter().filter(|run| !run.text.trim().is_empty());
+    let thought = shown.clone().all(|run| run.italic && grey(run));
+    let inner = text.trim_start();
+    let own = inner.starts_with("Error: ") || inner == "Operation aborted";
+    match thought || own && shown.all(|run| chromatic(run.fg)) {
+        true => Kind::Other,
+        false => Kind::Goes(margin),
     }
 }
 
@@ -576,7 +601,13 @@ pub(crate) fn markdown(agent: &str, rows: &[Row], cols: usize) -> String {
         if plain(&rows[at]).starts_with("```") {
             let close = (at + 1..rows.len()).find(|&row| plain(&rows[row]) == "```");
             let end = close.unwrap_or(rows.len());
-            let inner: Vec<String> = rows[at + 1..end].iter().map(|row| plain(row)).collect();
+            let mut inner: Vec<String> = rows[at + 1..end].iter().map(|row| plain(row)).collect();
+            // pi's `codeBlockIndent`.
+            let indented = |line: &String| line.is_empty() || line.starts_with("  ");
+            if agent == "pi" && inner.iter().all(indented) {
+                let cut = |line: &mut String| drop(line.drain(..2.min(line.len())));
+                inner.iter_mut().for_each(cut);
+            }
             part(
                 &mut out,
                 &format!("{}\n{}\n```", plain(&rows[at]), inner.join("\n")),
@@ -981,7 +1012,7 @@ mod tests {
     #[test]
     fn a_text_in_colours_gets_its_markdown_back() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/written");
-        for agent in ["claude", "codex", "omp", "opencode", "grok"] {
+        for agent in ["claude", "codex", "omp", "opencode", "grok", "pi"] {
             let mut screen = Screen::new(
                 Size {
                     cols: 100,

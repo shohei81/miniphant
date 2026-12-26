@@ -1,0 +1,37 @@
+# agy 1.6.4, main: working on a turn
+reads Plain, input 12-15
+holds [null,{"about":["Gemini 4 Neon","high"],"activity":"Generating..."}]
+cursor 13 2 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> slow
+
+  word word word
+⣽ Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                   Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+

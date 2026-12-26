@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use super::{Known, isolate};
+use super::{Known, isolate, with_effort};
 
 /// The most of an answer that is read. omp's two hundred models are 80 kB.
 const MOST: u64 = 8 << 20;
@@ -39,7 +39,7 @@ impl Said {
     pub fn is_whole(&self, harness: &Known) -> bool {
         let told = matches!(
             harness.name,
-            "claude" | "codex" | "omp" | "opencode" | "grok"
+            "claude" | "codex" | "omp" | "pi" | "opencode" | "grok" | "agy"
         );
         let models = self.models.is_some() || self.account == AgentAccount::SignedOut;
         self.version.is_some() && (models || !told)
@@ -131,6 +131,7 @@ impl Asked<'_> {
             // It is only asked: no time to look for a newer one.
             .env("DISABLE_AUTOUPDATER", "1")
             .env("GROK_DISABLE_AUTOUPDATER", "1")
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
             .env("NO_COLOR", "1")
             // Not in a project, whose settings are not everybody's.
             .current_dir(self.env.folder("HOME", ""))
@@ -187,8 +188,10 @@ impl Asked<'_> {
             "claude" => self.claude().await,
             "codex" => self.codex().await,
             "omp" => self.omp().await,
+            "pi" => self.pi().await,
             "opencode" => self.opencode().await,
             "grok" => self.grok().await,
+            "agy" => self.agy().await,
             _ => Said {
                 version: self.version().await,
                 ..Said::default()
@@ -269,6 +272,36 @@ impl Asked<'_> {
         }
     }
 
+    async fn pi(&self) -> Said {
+        // It answers a program that drives it, and ends with its input.
+        // Without the user's extensions, which would take that for a session:
+        // the models they bring are only on its list.
+        const DRIVEN: &[&str] = &["--mode", "rpc", "--no-session", "--offline", "-ne"];
+        const QUESTIONS: &str = concat!(
+            r#"{"type":"get_available_models"}"#,
+            "\n",
+            r#"{"type":"get_state"}"#,
+            "\n",
+        );
+        let (version, driven, listed) = tokio::join!(
+            self.version(),
+            self.run(DRIVEN, QUESTIONS),
+            self.printed(&["--list-models", "--offline"]),
+        );
+        let agent = self.env.folder("PI_CODING_AGENT_DIR", ".pi/agent");
+        let settings = std::fs::read(agent.join("settings.json")).unwrap_or_default();
+        let (account, models) = pi_models(
+            driven.filter(|said| said.ok).map(|said| said.out),
+            listed.map(|out| String::from_utf8_lossy(&out).into_owned()),
+            serde_json::from_slice(&settings).unwrap_or_default(),
+        );
+        Said {
+            version,
+            account,
+            models,
+        }
+    }
+
     async fn opencode(&self) -> Said {
         let version = self.version().await;
         let major = version.as_deref().and_then(|v| v.split('.').next());
@@ -328,6 +361,33 @@ impl Asked<'_> {
             version,
             account,
             models,
+        }
+    }
+}
+
+impl Asked<'_> {
+    async fn agy(&self) -> Said {
+        let (version, status, listed) = tokio::join!(
+            self.version(),
+            self.run(&["login", "--status"], ""),
+            // Signed out it says so, and no more.
+            self.printed(&["models"]),
+        );
+        let settings = self.env.folder("HOME", "");
+        let settings = settings.join(".gemini/antigravity-cli/settings.json");
+        let settings = std::fs::read(settings).unwrap_or_default();
+        let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
+        Said {
+            version,
+            account: status.map_or(AgentAccount::Unknown, |said| {
+                agy_account(said.ok, &[said.out, said.err].concat())
+            }),
+            models: listed.and_then(|listed| {
+                agy_models(
+                    &String::from_utf8_lossy(&listed),
+                    settings["model"].as_str(),
+                )
+            }),
         }
     }
 }
@@ -613,6 +673,111 @@ fn omp_models(
     (account, Some(models))
 }
 
+// ── pi ─────────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PiModel {
+    id: String,
+    name: String,
+    provider: String,
+    #[serde(default)]
+    reasoning: bool,
+    /// What the provider calls a level; null for one the model has not.
+    #[serde(default)]
+    thinking_level_map: BTreeMap<String, Value>,
+}
+
+impl PiModel {
+    fn efforts(&self) -> Vec<String> {
+        const LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+        let has = |level: &&&str| match self.thinking_level_map.get(**level) {
+            Some(named) => !named.is_null(),
+            None => !matches!(**level, "xhigh" | "max"),
+        };
+        let levels = LEVELS.iter().filter(|_| self.reasoning).filter(has);
+        levels.map(|&level| level.to_owned()).collect()
+    }
+}
+
+/// What pi `driven` by a program said, the table it prints for
+/// `--list-models`, and the user's settings, which name what is used where
+/// only an extension has it.
+fn pi_models(
+    driven: Option<Vec<u8>>,
+    listed: Option<String>,
+    settings: Value,
+) -> (AgentAccount, Option<Models>) {
+    if driven.is_none() && listed.is_none() {
+        return (AgentAccount::Unknown, None);
+    }
+    let mut known: Vec<PiModel> = Vec::new();
+    let mut state = Value::Null;
+    for line in driven.unwrap_or_default().split(|&b| b == b'\n') {
+        let Ok(mut line) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        match line["command"].as_str() {
+            Some("get_available_models") => {
+                let models = line["data"]["models"].take();
+                known = serde_json::from_value(models).unwrap_or_default();
+            }
+            Some("get_state") => state = line["data"].take(),
+            _ => {}
+        }
+    }
+    let id = |model: &PiModel| format!("{}/{}", model.provider, model.id);
+    let named: BTreeSet<String> = known.iter().map(id).collect();
+    // `provider  model  context  max-out  thinking  images`
+    let rows = listed.iter().flat_map(|listed| listed.lines());
+    let rows = rows.skip_while(|row| !row.starts_with("provider ")).skip(1);
+    known.extend(rows.filter_map(|row| {
+        let mut row = row.split_whitespace();
+        let (provider, id) = (row.next()?.to_owned(), row.next()?.to_owned());
+        let reasoning = row.nth(2)? == "yes";
+        (!named.contains(&format!("{provider}/{id}"))).then(|| PiModel {
+            name: id.clone(),
+            id,
+            provider,
+            reasoning,
+            thinking_level_map: BTreeMap::new(),
+        })
+    }));
+
+    let word = |value: &Value| value.as_str().map(str::to_owned);
+    let both = |of: &Value, provider: &str, id: &str| {
+        Some(format!("{}/{}", of[provider].as_str()?, of[id].as_str()?))
+    };
+    let set = both(&settings, "defaultProvider", "defaultModel");
+    let set = set.filter(|set| !named.contains(set) && known.iter().any(|m| id(m) == *set));
+    let (default, default_effort) = match set {
+        Some(set) => (Some(set), word(&settings["defaultThinkingLevel"])),
+        None => (
+            both(&state["model"], "provider", "id"),
+            word(&state["thinkingLevel"]),
+        ),
+    };
+    let providers_of: BTreeSet<&str> = known.iter().map(|m| m.provider.as_str()).collect();
+    let account = providers(providers_of.len());
+    let models = Models {
+        // Its last row leaves out the provider where there is only one.
+        names: known.iter().map(|m| (m.id.clone(), id(m))).collect(),
+        list: (known.iter())
+            .map(|model| AgentModel {
+                id: id(model),
+                title: model.name.clone(),
+                detail: Some(model.provider.clone()),
+                efforts: model.efforts(),
+                default_effort: None,
+            })
+            .collect(),
+        default,
+        default_effort,
+        ..Models::default()
+    };
+    (account, Some(models))
+}
+
 // ── opencode ───────────────────────────────────────────────────────────
 
 /// Its own provider, some of whose models need no account.
@@ -657,20 +822,23 @@ fn opencode_models(said: &str) -> Vec<AgentModel> {
 /// The names of the variants that are not turned off, the smallest first as
 /// far as they are known.
 fn in_order(variants: impl Iterator<Item = (String, Value)>) -> Vec<String> {
-    const ORDER: &[&str] = &[
-        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-    ];
     let mut names: Vec<String> = variants
         .filter(|(_, about)| about["disabled"] != true)
         .map(|(name, _)| name)
         .collect();
-    names.sort_by_key(|name| {
-        ORDER
-            .iter()
-            .position(|known| known == name)
-            .unwrap_or(ORDER.len())
-    });
+    names.sort_by_key(|name| rank(name));
     names
+}
+
+/// How much thought an effort stands for, beside others.
+fn rank(effort: &str) -> usize {
+    const ORDER: &[&str] = &[
+        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ];
+    let mut order = ORDER.iter();
+    order
+        .position(|known| *known == effort)
+        .unwrap_or(ORDER.len())
 }
 
 /// `auth` is its file of keys, of which only the providers are read.
@@ -840,6 +1008,70 @@ fn grok_models(
         ..Models::default()
     };
     (account, Some(models))
+}
+
+// ── Antigravity ────────────────────────────────────────────────────────
+
+/// What `agy login --status` says may name the account, so none of its words
+/// is passed on.
+fn agy_account(ok: bool, said: &[u8]) -> AgentAccount {
+    let said = String::from_utf8_lossy(said);
+    if !ok {
+        return match said.contains("not signed in") {
+            true => AgentAccount::SignedOut,
+            false => AgentAccount::Unknown,
+        };
+    }
+    signed_in(if said.contains("API key") {
+        "API key"
+    } else if said.contains("LLM Gateway") {
+        "an LLM gateway"
+    } else {
+        "Google"
+    })
+}
+
+/// The lines of `agy models`, a slug such as `gemini-4-neon-high`, a tab and
+/// the title `Gemini 4 Neon (High)`: one for each effort of a model, which `--model` and `--effort` name apart.
+/// `set` is the title in the user's settings.
+fn agy_models(listed: &str, set: Option<&str>) -> Option<Models> {
+    let mut models = Models::default();
+    for line in listed.lines() {
+        let Some((slug, title)) = line.split_once('\t') else {
+            continue;
+        };
+        let (slug, title) = (slug.trim(), title.trim());
+        let apart = with_effort(title).and_then(|(name, effort)| {
+            let id = slug.strip_suffix(effort)?.strip_suffix('-')?;
+            Some((id, name, effort))
+        });
+        let (id, name, effort) = match apart {
+            Some((id, name, effort)) => (id, name, Some(effort)),
+            None => (slug, title, None),
+        };
+        let known = models.list.iter().position(|model| model.id == id);
+        let at = known.unwrap_or_else(|| {
+            models.list.push(AgentModel {
+                id: id.to_owned(),
+                title: name.to_owned(),
+                ..AgentModel::default()
+            });
+            models.list.len() - 1
+        });
+        let model = &mut models.list[at];
+        if let Some(effort) = effort {
+            model.efforts.push(effort.to_owned());
+            models.names.push((slug.to_owned(), id.to_owned()));
+        }
+        if set == Some(title) {
+            models.default = Some(id.to_owned());
+            models.default_effort = effort.map(str::to_owned);
+        }
+    }
+    for model in &mut models.list {
+        model.efforts.sort_by_key(|effort| rank(effort));
+    }
+    (!models.list.is_empty()).then_some(models)
 }
 
 #[cfg(test)]

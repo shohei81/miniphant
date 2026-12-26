@@ -200,8 +200,8 @@ recognise:
 
 | | Starts in Vim mode | As a conversation |
 | --- | --- | --- |
-| Claude Code, Codex, omp | yes | yes |
-| opencode, Grok Build | as you configured it | yes |
+| Claude Code, Codex, omp, Antigravity | yes | yes |
+| pi, opencode, Grok Build | as you configured it | yes |
 | Gemini CLI, GitHub Copilot, Cursor, Amp | as you configured it | no, as its terminal |
 
 The agents' names and marks belong to their owners, who neither made nor

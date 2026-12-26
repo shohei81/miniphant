@@ -92,6 +92,12 @@ impl Using {
         }
     }
 
+    /// It was started with this, as far as that was chosen.
+    pub fn began(&mut self, with: Uses) {
+        self.model.now = with.model.or(self.model.now.take());
+        self.effort.now = with.effort.or(self.effort.now.take());
+    }
+
     /// Its screen says this now, as far as it does, and its `banner` that. A
     /// banner may go on saying what the agent began with: it counts until
     /// anything else was heard, and when it changes.
@@ -207,6 +213,26 @@ mod tests {
             since,
             ..One::default()
         }
+    }
+
+    #[test]
+    fn what_it_was_started_with_counts_until_something_says_else() {
+        let mut using = Using::new(Uses::default(), 10);
+        using.began(Uses {
+            model: some("b"),
+            effort: None,
+        });
+        assert_eq!((&using.model, &using.effort.now), (&one("b", 10), &None));
+        using.model.shows(some("a"), 20, false);
+        assert_eq!(using.model.now, some("a"));
+        // One known from its command line, which tells the effort only.
+        let effort = Uses {
+            model: None,
+            effort: some("high"),
+        };
+        let mut using = Using::new(effort, 10);
+        using.began(Uses::default());
+        assert_eq!(using.effort, one("high", 10));
     }
 
     #[test]

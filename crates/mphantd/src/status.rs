@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use mphant_protocol::SessionStatus;
+use mphant_protocol::{AgentField, SessionStatus};
 
 use crate::question;
-use crate::typing::{Field, Look, claude_works};
+use crate::typing::{Field, Look, agy_asks, claude_works};
 
 /// What a screen shows that its program does at this moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +19,10 @@ pub(crate) enum Doing {
 /// Whether a harness's screen can tell what it does. Of another one, only
 /// that its screen changes by itself does.
 pub(crate) fn tells(agent: &str) -> bool {
-    matches!(agent, "claude" | "omp" | "codex" | "opencode" | "grok")
+    matches!(
+        agent,
+        "claude" | "omp" | "codex" | "opencode" | "grok" | "pi" | "agy"
+    )
 }
 
 /// What the harness `agent` does. `working` says whether it was in the
@@ -32,6 +35,8 @@ pub(crate) fn doing(agent: &str, look: &Look, field: &Field, working: bool) -> D
         "codex" => codex(look, field),
         "opencode" => opencode(look, field),
         "grok" => grok(look),
+        "pi" => pi(look, field, working),
+        "agy" => agy(look, field),
         _ => (false, false),
     };
     if asks {
@@ -154,6 +159,23 @@ fn grok(look: &Look) -> (bool, bool) {
     let title = &look.title;
     let asks = title.starts_with("⚠ ") || title.contains(" - Waiting for answers");
     (asks, title.starts_with(spins))
+}
+
+/// pi asks nothing itself but whether to trust a folder; its extensions do. A
+/// dialog hides what pi says it does, so while one the user opened is there,
+/// it goes on with what it did.
+fn pi(look: &Look, field: &Field, working: bool) -> (bool, bool) {
+    let asks = field.has_dialog() && question::pi_asks(dialog(look, field));
+    let does = |field: &AgentField| field.activity.is_some();
+    let works = field.agent.as_ref().is_some_and(does) || working && field.has_dialog();
+    (asks, works)
+}
+
+/// Its title counts what other conversations of its ask, too.
+fn agy(look: &Look, field: &Field) -> (bool, bool) {
+    let asks = field.has_dialog() && agy_asks(dialog(look, field));
+    let does = |field: &AgentField| field.activity.is_some();
+    (asks, field.agent.as_ref().is_some_and(does))
 }
 
 /// How long a change must last before it is told, so that a list does not

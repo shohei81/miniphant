@@ -32,7 +32,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
-use crate::agents::{Choice, Offers};
+use crate::agents::{Choice, Offers, Uses};
 use crate::git::{Place, Places, Tallies};
 use crate::status::Doing;
 use crate::transcript::Past;
@@ -99,9 +99,9 @@ const ESCAPE: Duration = Duration::from_millis(60);
 /// something first, such as whether to trust the folder.
 const ASKS_FIRST: &str = "It is asking something first. Answer it, then send.";
 
-/// What `mph hook claude` labels its terminal with
-/// ([`mphant_term::report`]): the id of the session Claude Code has now.
-const CLAUDE_SESSION: &str = "claude-session";
+/// What `mph hook` labels its terminal with ([`mphant_term::report`]): the id
+/// of the conversation the agent has now. Claude Code was the first to tell.
+const CONVERSATION: &str = "claude-session";
 /// What `mph hook` labels it with while the agent writes: a piece of its
 /// answer. Only a hub that hears it at that moment has a use for it.
 const SAYS: &str = "says";
@@ -345,6 +345,7 @@ impl Terminals {
         // started with, and is told once it runs.
         let told_later = new.resume.is_some() && new.harness.as_deref() == Some("opencode");
         let (model, effort) = (new.model.as_deref(), new.effort.as_deref());
+        let mut chosen = Uses::default();
         let start = match agent {
             Some(agent) => {
                 if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
@@ -358,6 +359,8 @@ impl Terminals {
                 if told_later {
                     how = Choice::default();
                 }
+                chosen.model.clone_from(&how.model);
+                chosen.effort.clone_from(&how.effort);
                 let resume = new.resume.as_deref();
                 agents::start(
                     agent,
@@ -394,6 +397,7 @@ impl Terminals {
         }
 
         let terminal = self.terminal(&session)?;
+        terminal.live().chosen = chosen;
         let ready = match agent {
             Some(_) => terminal.shows(STARTUP, Live::ready).await,
             None => terminal.shows(FIRST, Live::printed).await,
@@ -603,6 +607,19 @@ impl Terminals {
         let sent = |live: &Live| {
             live.field.has_dialog() || live.field.text().is_none_or(|text| text.is_empty())
         };
+        // In Antigravity's menu enter completes a command that may have words
+        // behind it, and only the next one sends it.
+        let completed = |live: &Live| {
+            let agent = live.agent.as_ref().map(live::Agent::name);
+            agent == Some("agy")
+                && command(text) == Some(text)
+                && live.field.text() == Some(text)
+                && live.field.area.is_some_and(|area| !area.open)
+        };
+        let either = |live: &Live| sent(live) || completed(live);
+        if terminal.shows(SENDS, either).await && completed(&terminal.live()) {
+            write(terminal.key("enter"));
+        }
         if !terminal.shows(SENDS, sent).await {
             bail!("It did not send the text, which stands in its text field.");
         }
@@ -644,6 +661,10 @@ impl Terminals {
                 Some("grok") => (&["ctrl+c"], if asks { 1 } else { 2 }),
                 Some("opencode") if !asks => (&["esc", "esc"], 2),
                 Some("codex" | "omp") if !asks => (&["esc"], 3),
+                // Two that come after it has stopped open its tree.
+                Some("pi") if !asks => (&["esc"], 2),
+                // It goes on when a question is skipped.
+                Some("agy") => (&["esc"], 3),
                 Some(_) => (&["esc"], 1),
                 None => (&["ctrl+c"], 1),
             }
@@ -1121,7 +1142,7 @@ impl Terminals {
                     };
                     let mut live = terminal.live();
                     match key.as_str() {
-                        CLAUDE_SESSION => {
+                        CONVERSATION => {
                             live.hooked(value);
                             self.stir();
                         }

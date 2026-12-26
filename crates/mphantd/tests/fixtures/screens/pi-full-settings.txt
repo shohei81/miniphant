@@ -1,0 +1,37 @@
+# pi 1.11.0, full: the settings
+reads Plain, input 9-29 dialog
+holds [null,null]
+cursor 27 99 default hidden faint
+alternate true
+title π - work
+---
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+
+→ Auto-compact                      true
+  Auto-resize images                true
+  Block images                      false
+  Skill commands                    true
+  Show hardware cursor              false
+  Editor padding                    0
+  Output padding                    1
+  Autocomplete max items            5
+  Clear on shrink                   false
+  Terminal progress                 false
+  (1/33)
+
+  Automatically compact context when it gets too large
+
+  Type to search · enter/space to change · escape/ctrl+c to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.0%/200k (auto)                                                                            scripted

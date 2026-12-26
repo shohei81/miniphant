@@ -763,7 +763,9 @@ fn install_hint(name: &str, title: &str, program: &str) -> String {
         "claude" => "npm install -g @anthropic-ai/claude-code".to_owned(),
         "codex" => "npm install -g @openai/codex".to_owned(),
         "opencode" => "npm install -g opencode-ai".to_owned(),
+        "pi" => "npm install -g --ignore-scripts @earendil-works/pi-coding-agent".to_owned(),
         "gemini" => "npm install -g @google/gemini-cli".to_owned(),
+        "agy" => "curl -fsSL https://antigravity.google/cli/install.sh | bash".to_owned(),
         _ => format!("install {title} and put `{program}` on the PATH the hub runs with"),
     }
 }

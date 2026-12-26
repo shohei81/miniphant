@@ -1,0 +1,37 @@
+# pi 1.11.0, full: the list of models
+reads Plain, input 13-29 dialog
+holds [null,null]
+cursor 17 2 default hidden
+alternate true
+title π - work
+---
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Only showing models from configured providers. Use /login to add providers.
+
+>
+
+→ ✓ scripted [local] · default
+    thinker [local]
+
+  Model Name: Scripted
+
+  Model catalogs refreshed.
+
+  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.0%/200k (auto)                                                                            scripted

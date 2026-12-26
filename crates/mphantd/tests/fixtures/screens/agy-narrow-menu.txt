@@ -1,0 +1,41 @@
+# agy 1.6.4, narrow: the menu of commands under /
+reads Plain, input 12-23 open
+holds [null,{"text":"/","about":["Gemini 4 Neon","high"]}]
+cursor 13 3 default
+alternate false
+title 
+---
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.4
+  Gemini API key
+  Gemini 4 Neon (High)
+  /private/tmp/mph-recorded-agy/work
+
+──────────────────────────────────────────────
+> /
+──────────────────────────────────────────────
+> /add-dir             Add a directory to t...
+  /agents              Inspect subagents an...
+  /artifact            View and review arti...
+  /btw                 Ask a side question ...
+  /changelog           Show release notes a...
+   ↓ 40 more
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel             Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,37 @@
+# pi 1.11.0, full: whether to trust the folder
+reads Plain, input 0-16 dialog
+holds [null,null]
+cursor 16 99 default hidden faint
+alternate false
+title 
+---
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Trust project folder?
+ /private/tmp/mph-recorded-pi/own
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute
+ project extensions.
+
+ → Trust
+   Trust parent folder (/private/tmp/mph-recorded-pi)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,3 +1,4 @@
+mod agy;
 mod attached;
 mod claude;
 mod codex;
@@ -6,6 +7,7 @@ mod grok;
 mod omp;
 mod opencode;
 mod past;
+mod pi;
 mod steps;
 
 use std::fs;
@@ -36,6 +38,14 @@ impl Read {
 
 /// For lines that are read from no file.
 const NOWHERE: Spot = Spot::Line { at: 0, len: 0 };
+
+/// The lines of fixture `name` up to and including the one with `id`.
+fn until(name: &str, id: &str) -> String {
+    let text = fixture(name);
+    let at = text.find(&format!(r#""id":"{id}""#)).unwrap();
+    let end = text[at..].find('\n').unwrap() + at + 1;
+    text[..end].to_owned()
+}
 
 /// Every message the lines make, in the end.
 fn read_all(format: Format, text: &str) -> Vec<ChatMessage> {

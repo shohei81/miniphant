@@ -1,0 +1,31 @@
+# pi 1.11.0, narrow: an extension asks whether a command may run
+reads Plain, input 7-23 dialog
+holds [null,null]
+cursor 23 43 default hidden faint
+alternate true
+title π - work
+---
+ run it
+
+
+
+ $ touch made.txt
+
+
+────────────────────────────────────────────
+
+ Dangerous command:
+
+   touch made.txt
+
+ Allow?
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c
+ cancel
+
+────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+↑10 ↓5 0.0%/200k (auto)             scripted

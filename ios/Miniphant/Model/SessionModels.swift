@@ -38,6 +38,7 @@ func agentTitle(_ name: String) -> String {
     case "claude": "Claude Code"
     case "codex": "Codex"
     case "grok": "Grok Build"
+    case "agy": "Antigravity"
     case "gemini": "Gemini CLI"
     case "copilot": "GitHub Copilot"
     case "cursor": "Cursor"
@@ -49,7 +50,7 @@ func agentTitle(_ name: String) -> String {
 /// The agents a hub can start, as Settings offers them before any machine
 /// was asked.
 let knownAgents = [
-    "claude", "codex", "omp", "opencode", "grok", "gemini", "copilot", "cursor", "amp",
+    "claude", "codex", "omp", "pi", "opencode", "grok", "agy", "gemini", "copilot", "cursor", "amp",
 ]
 
 /// `path` with the home directory of whoever it belongs to as `~`.

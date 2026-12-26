@@ -16,6 +16,7 @@
 //! | `until ╰─` | waits until a row holds this |
 //! | `still 300` | waits until nothing was printed for so many milliseconds |
 //! | `into /tmp/new` | where `save` writes, other than beside the fixtures there are |
+//! | `ansi omp` | writes the whole terminal, colours and all, as `written/omp.ansi` |
 //! | `save omp-done a turn is done` | writes the fixture of that name; with `says` in place of `save` also what the agent wrote |
 //!
 //! `tests/scripted-model.py` answers in place of a model, so that a turn is
@@ -200,6 +201,10 @@ async fn records_screens() {
             "still" => {
                 let quiet = Duration::from_millis(rest.parse().unwrap());
                 terminal.follow(step, |_, since| since >= quiet).await;
+            }
+            "ansi" => {
+                let written = screens::folder().join(format!("../written/{rest}.ansi"));
+                std::fs::write(written, terminal.screen.checkpoint(0)).unwrap();
             }
             "save" | "says" => {
                 let (name, about) = rest.split_once(' ').unwrap();

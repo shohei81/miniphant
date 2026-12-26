@@ -1,0 +1,37 @@
+# pi 1.11.0, full: an extension asks whether to do something
+reads Plain, input 17-29 dialog
+holds [null,null]
+cursor 27 99 default hidden faint
+alternate true
+title π - work
+---
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  asks.js
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Clear it?
+ All messages will be deleted.
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+0.0%/200k (auto)                                                                            scripted

@@ -1,8 +1,8 @@
 //! The conversations the harnesses kept, to list them and go on with one.
 //!
-//! Claude Code and omp have a file for each, Grok Build a folder with a note
-//! of it, Codex and opencode a row in a database. Of a file only the start and
-//! the end are read, and only once as long as it stays the same.
+//! Claude Code, omp and pi have a file for each, Grok Build a folder with a note
+//! of it, Codex, opencode and Antigravity a row in a database. Of a file only
+//! the start and the end are read, and only once as long as it stays the same.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -19,11 +19,11 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::find::{claude_folder, claude_path, omp_id, omp_path, plain_id};
+use super::find::{claude_folder, claude_path, omp_id, omp_path, pi_path, plain_id};
 use super::messages::{Event, Spot};
 use super::reader::Reader;
 use super::step::shorten;
-use super::{Format, MAX_LINE, MAX_TITLE, Roots, attached, open_read_only};
+use super::{Format, MAX_LINE, MAX_TITLE, Roots, agy, attached, open_read_only};
 
 /// How much of a transcript's start is read for how the user began, at most,
 /// and how much of its end for its title and its time. Pictures the user began
@@ -65,6 +65,7 @@ struct Note {
 enum Kind {
     Claude,
     Omp,
+    Pi,
     /// `meta.json` in the folder of a conversation.
     Grok,
 }
@@ -82,8 +83,9 @@ impl Note {
 
     fn read(&self) -> Option<Kept> {
         match self.kind {
-            Kind::Claude => transcript(Format::Claude, self),
-            Kind::Omp => transcript(Format::Omp, self),
+            Kind::Claude => transcript("claude", Format::Claude, self),
+            Kind::Omp => transcript("omp", Format::Omp, self),
+            Kind::Pi => transcript("pi", Format::Omp, self),
             Kind::Grok => grok(self),
         }
     }
@@ -104,6 +106,7 @@ impl Past {
         for (whose, rows) in [
             ("Codex", codex(&self.roots, limit)),
             ("opencode", opencode(&self.roots, limit)),
+            ("Antigravity", antigravity(&self.roots, limit)),
         ] {
             match rows {
                 Ok(rows) => found.extend(rows),
@@ -156,8 +159,10 @@ impl Past {
         let (kind, path) = match agent {
             "codex" => return codex_one(roots, id).ok()?,
             "opencode" => return opencode_one(roots, id).ok()?,
+            "agy" => return antigravity_row(agy::one(&roots.agy, id).ok()??),
             "claude" => (Kind::Claude, claude_path(&roots.claude, id, None)?),
             "omp" => (Kind::Omp, omp_path(&roots.omp, id)?.into()),
+            "pi" => (Kind::Pi, pi_path(&roots.pi, id)?),
             "grok" => (Kind::Grok, roots.grok.join(id).join("meta.json")),
             _ => return None,
         };
@@ -173,15 +178,20 @@ impl Past {
             let entries = fs::read_dir(dir).into_iter().flatten().flatten();
             entries.map(|entry| entry.path())
         };
+        let is_transcript = |path: &PathBuf| path.extension().is_some_and(|end| end == "jsonl");
         let transcripts = |kind, root: &Path| {
             entries(root)
                 .flat_map(|folder| entries(&folder))
-                .filter(|path| path.extension().is_some_and(|end| end == "jsonl"))
+                .filter(is_transcript)
                 .filter_map(move |path| Note::at(kind, path))
                 .collect::<Vec<_>>()
         };
         let mut notes = transcripts(Kind::Claude, &self.roots.claude);
         notes.extend(transcripts(Kind::Omp, &self.roots.omp));
+        notes.extend(transcripts(Kind::Pi, &self.roots.pi));
+        // Where pi's settings name the place, they lie there side by side.
+        let own = entries(&self.roots.pi).filter(is_transcript);
+        notes.extend(own.filter_map(|path| Note::at(Kind::Pi, path)));
         notes.extend(
             entries(&self.roots.grok)
                 .filter_map(|folder| Note::at(Kind::Grok, folder.join("meta.json"))),
@@ -257,9 +267,9 @@ fn first_of<const N: usize>(titles: [Option<String>; N]) -> Option<String> {
     titles.find(|title| !title.is_empty())
 }
 
-// ── Claude Code and omp ────────────────────────────────────────────────
+// ── Claude Code, omp and pi ────────────────────────────────────────────
 
-/// What a line of either tells beside what was said.
+/// What a line of theirs tells beside what was said.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Line {
@@ -276,6 +286,8 @@ struct Line {
     summary: Option<String>,
     /// omp's, in the first line, which it writes again in its place.
     title: Option<String>,
+    /// pi's, where the user gave it one; none takes it away again.
+    name: Option<String>,
 }
 
 #[derive(Default)]
@@ -322,14 +334,20 @@ impl About {
         for (title, is) in [
             (&mut self.custom_title, line.custom_title),
             (&mut self.ai_title, line.ai_title),
-            (&mut self.summary, line.summary),
+            // omp and pi keep one of what they left out, for the model.
+            (
+                &mut self.summary,
+                line.summary.filter(|_| line.kind == "summary"),
+            ),
         ] {
             if is.is_some() {
                 *title = is;
             }
         }
-        if line.kind == "title" {
-            self.title = line.title;
+        match line.kind.as_str() {
+            "title" => self.title = line.title,
+            "session_info" => self.title = line.name,
+            _ => {}
         }
     }
 }
@@ -373,11 +391,11 @@ impl Beginning {
     }
 }
 
-fn transcript(format: Format, note: &Note) -> Option<Kept> {
+fn transcript(agent: &str, format: Format, note: &Note) -> Option<Kept> {
     let name = note.path.file_stem()?.to_str()?;
-    let (agent, id) = match format {
-        Format::Claude => ("claude", Some(name).filter(|id| plain_id(id))?),
-        _ => ("omp", omp_id(&note.path)?),
+    let id = match format {
+        Format::Claude => Some(name).filter(|id| plain_id(id))?,
+        _ => omp_id(&note.path)?,
     };
     let folder = note.path.parent()?.file_name()?.to_str()?;
     let mut about = About::default();
@@ -390,11 +408,14 @@ fn transcript(format: Format, note: &Note) -> Option<Kept> {
     };
     let mut start = BufReader::new((&file).take(START));
     let mut line = Vec::new();
+    let mut at = 0;
     let words = loop {
         line.clear();
-        if start.read_until(b'\n', &mut line).ok()? == 0 {
+        let read = start.read_until(b'\n', &mut line).ok()?;
+        if read == 0 {
             return None;
         }
+        at += read as u64;
         about.note(&line, folder);
         if let Some(words) = beginning.see(&line) {
             break words;
@@ -402,6 +423,21 @@ fn transcript(format: Format, note: &Note) -> Option<Kept> {
     };
 
     let from = note.len.saturating_sub(END);
+    if matches!(note.kind, Kind::Pi) {
+        // It notes a name where that was given, and not again at the end.
+        const NAMED: &[u8] = br#"{"type":"session_info""#;
+        start.get_mut().set_limit(note.len);
+        while at < from {
+            line.clear();
+            match start.read_until(b'\n', &mut line).ok()? {
+                0 => break,
+                read => at += read as u64,
+            }
+            if line.starts_with(NAMED) {
+                about.note(&line, folder);
+            }
+        }
+    }
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut end = Vec::new();
     file.take(END).read_to_end(&mut end).ok()?;
@@ -465,7 +501,7 @@ fn grok(note: &Note) -> Option<Kept> {
 // ── The databases ──────────────────────────────────────────────────────
 
 /// Opens a harness's database to read it, whether or not the harness runs.
-fn open(path: &Path) -> Result<Connection> {
+pub(super) fn open(path: &Path) -> Result<Connection> {
     let mut log = path.as_os_str().to_owned();
     log.push("-wal");
     if Path::new(&log).exists() {
@@ -554,6 +590,24 @@ fn codex_one(roots: &Roots, id: &str) -> Result<Option<Conversation>> {
     };
     let row = db.query_row(&format!("{THREADS} AND id = ?1"), [id], codex_row);
     Ok(row.optional()?.flatten())
+}
+
+/// None when there is nothing of the user's in it.
+fn antigravity_row(row: agy::Listed) -> Option<Conversation> {
+    Some(Conversation {
+        agent: "agy".to_owned(),
+        title: first_of([row.title]).or_else(|| words(&row.words))?,
+        id: row.id,
+        cwd: row.cwd,
+        used_at: row.used_at,
+        session: None,
+    })
+}
+
+/// The user's own conversations, not those of subagents and `agy -p`.
+fn antigravity(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
+    let rows = agy::all(&roots.agy, limit)?;
+    Ok(rows.into_iter().filter_map(antigravity_row).collect())
 }
 
 /// opencode's conversations with when something was last said in them.

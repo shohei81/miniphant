@@ -1,0 +1,37 @@
+# agy 1.6.4, main: a command runs
+reads Plain, input 12-15
+holds [null,{"about":["Gemini 4 Neon","high"],"activity":"Running command..."}]
+cursor 13 2 default
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> run sleep 9
+
+○ Running (sleep 9) (ctrl+o to expand)
+⡿ Running command...
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                   Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+

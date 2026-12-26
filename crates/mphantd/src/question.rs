@@ -38,6 +38,8 @@ pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Question> 
                 "codex" => codex(rows),
                 "opencode" => opencode(look, rows),
                 "grok" => grok(rows),
+                "pi" => pi(rows),
+                "agy" => agy(rows),
                 _ => anything(rows),
             }
         }
@@ -51,7 +53,7 @@ pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Question> 
         return None;
     }
     // Digits would be written into the text field, too.
-    if takes_words(agent, look) && dialog.is_some() && agent != "omp" {
+    if takes_words(agent, look) && dialog.is_some() && !matches!(agent, "omp" | "pi") {
         question.choices.clear();
     }
     question.seen = fingerprint(&question);
@@ -75,6 +77,8 @@ pub(crate) fn takes_words(agent: &str, look: &Look) -> bool {
                 .is_some_and(|row| row.trim_start_matches(BUTTONS).starts_with("Other: "))
         }),
         "opencode" | "grok" => look.cursor.visible,
+        "pi" => look.row(look.cursor.row).starts_with('>'),
+        "agy" => look.cursor.visible && look.rows.iter().any(|row| row.trim() == "Your answer:"),
         _ => false,
     }
 }
@@ -432,6 +436,206 @@ fn grok(rows: &[String]) -> Question {
     question
 }
 
+/// What the keys do that a dialog of pi's names in its last row, from the
+/// rule above it: `↑↓ navigate  enter select  escape/ctrl+c cancel`. And the
+/// rows of the dialog above that row.
+fn pi_keys(rows: &[String]) -> (Vec<String>, &[String]) {
+    let lower = rows.iter().rposition(|row| rule(row)).unwrap_or(0);
+    let last = rows[..lower].iter().rposition(|row| !row.is_empty());
+    let last = last.map_or(0, |last| last + 1);
+    let first = rows[..last].iter().rposition(String::is_empty);
+    let first = first.map_or(last, |blank| blank + 1);
+    let keys: Vec<&str> = rows[first..last].iter().map(|row| row.trim()).collect();
+    let keys = keys.join(" ");
+    let does = |key: &str| key.rsplit(' ').next().unwrap_or_default().to_owned();
+    (keys.split("  ").map(does).collect(), &rows[..first])
+}
+
+/// Whether a dialog of pi's is one in which a program asks the user: an
+/// extension, or pi itself before it reads what a folder brings. The user's
+/// own pickers name other keys.
+pub(crate) fn pi_asks(rows: &[String]) -> bool {
+    let (keys, _) = pi_keys(rows);
+    let has = |does: &str| keys.iter().any(|key| key == does);
+    has("cancel") && (has("select") || has("submit"))
+}
+
+/// What is asked, and below it a list with an arrow at one of its rows, or a
+/// line to write in.
+fn pi(rows: &[String]) -> Question {
+    let (keys, rows) = pi_keys(rows);
+    let lines: Vec<&str> = rows.iter().skip(1).map(String::as_str).collect();
+    let above = |to: usize| {
+        let text = tidy(&lines[..to]);
+        // It may count the seconds that are left.
+        let timed = text.strip_suffix("s)").and_then(|text| {
+            let (text, seconds) = text.rsplit_once(" (")?;
+            seconds.parse::<u32>().is_ok().then(|| text.to_owned())
+        });
+        timed.unwrap_or(text)
+    };
+    let writes = |line: &&str| line.starts_with('>');
+    if !keys.iter().any(|key| key == "select") {
+        let line = lines.iter().rposition(writes);
+        // Several lines are written in the terminal.
+        let choice = line.map(|_| Choice {
+            writes: true,
+            ..step("Answer in words", &[])
+        });
+        let to = line.unwrap_or(lines.len());
+        return asks(above(to), choice.into_iter().collect());
+    }
+    let marked = |line: &&str| line.starts_with(" → ");
+    let Some(at) = lines.iter().rposition(marked) else {
+        return asks(above(lines.len()), Vec::new());
+    };
+    let shown = |line: &&&str| !line.is_empty();
+    let top = at - lines[..at].iter().rev().take_while(shown).count();
+    let end = at + lines[at..].iter().take_while(shown).count();
+
+    let mut choices: Vec<Choice> = Vec::new();
+    let mut mark = 0;
+    // Which one is marked, of how many: `  (7/12)`.
+    let mut counted = None;
+    for line in &lines[top..end] {
+        let count = line
+            .strip_prefix("  (")
+            .and_then(|rest| rest.strip_suffix(')'));
+        if let Some((now, all)) = count.and_then(|count| count.split_once('/')) {
+            counted = now.parse::<usize>().ok().zip(all.parse::<usize>().ok());
+        } else if let Some(label) = line.strip_prefix(" → ").or(line.strip_prefix("   ")) {
+            if marked(line) {
+                mark = choices.len();
+            }
+            choices.push(step(label.trim(), &[]));
+        } else if let Some(choice) = choices.last_mut() {
+            // The rest of one that has no room in a row.
+            choice.label.push(' ');
+            choice.label.push_str(line.trim());
+        }
+    }
+    let rows = choices.len();
+    for (row, choice) in choices.iter_mut().enumerate() {
+        let arrow = if row < mark { "up" } else { "down" };
+        choice.keys = vec![arrow.to_owned(); row.abs_diff(mark)];
+        choice.keys.push("enter".to_owned());
+    }
+    let mut question = asks(above(top), choices);
+    approve(&mut question);
+    if let Some((now, all)) = counted {
+        // Those that do not show come up when the arrow goes there.
+        let before = now.saturating_sub(mark + 1);
+        if before > 0 {
+            question
+                .choices
+                .push(step("Earlier answers", &vec!["up"; mark + 1]));
+        }
+        if before + rows < all {
+            question
+                .choices
+                .push(step("More answers", &vec!["down"; rows - mark]));
+        }
+    }
+    question
+}
+
+/// A title and a rule below it: `Command`, `Pending edit` or `Question`, then
+/// what it is about, the choices, the keys that work there, and the last row of
+/// the screen. What it asks before it starts has neither title nor rule.
+fn agy(rows: &[String]) -> Question {
+    let titled = rows.get(1).is_some_and(|row| rule(row));
+    let (title, rest) = match titled {
+        true => (Some(rows[0].as_str()), &rows[2..rows.len() - 1]),
+        // Below its logo.
+        false => {
+            let first = rows
+                .iter()
+                .position(|row| row.contains(char::is_alphabetic));
+            (None, &rows[first.unwrap_or(0)..])
+        }
+    };
+    // Its first pages have a list or a box to tick, and buttons to go on: they
+    // are answered in the terminal.
+    if title.is_none()
+        && rest
+            .iter()
+            .any(|row| row.contains("[Next]") || row.contains("[Done]"))
+    {
+        return asks(rest[0].trim().to_owned(), Vec::new());
+    }
+    let mut shown: Vec<String> = Vec::with_capacity(rest.len());
+    for row in rest {
+        match (row.strip_prefix("> "), shown.last_mut()) {
+            (Some(row), _) => shown.push(format!("❯ {row}")),
+            // What a choice has no room for goes on at the very left.
+            (_, Some(choice))
+                if row.starts_with(|c: char| !c.is_whitespace())
+                    && line_choices(choice).is_some() =>
+            {
+                choice.push(' ');
+                choice.push_str(row);
+            }
+            _ => shown.push(row.clone()),
+        }
+    }
+    let lines: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let List {
+        top, choices, mark, ..
+    } = List::of(&lines, widest(rows));
+    let above = &lines[..top];
+    let mut question = asks(tidy(above), choices);
+    if title == Some("Question") {
+        // `Question 1/2: Which database?`
+        if let Some((number, text)) = question.text.split_once(": ") {
+            question.title = (!number.ends_with(" 1/1")).then(|| number.to_owned());
+            question.text = text.to_owned();
+        }
+        for choice in &mut question.choices {
+            choice.writes = choice.label.starts_with("Write-in");
+        }
+        // `space Toggle · enter Submit All · esc Skip`
+        let keys = lines[top..].iter().flat_map(|line| line.split(" · "));
+        let sends = keys
+            .filter_map(|key| key.trim().strip_prefix("enter "))
+            .next();
+        several(&mut question, None, |rows| {
+            // Where one's own words are marked, it would ask for them.
+            let writes = mark == Some(rows - 1);
+            let keys = writes.then_some("up").into_iter().chain(["enter"]);
+            Some((sends?.to_owned(), keys.map(str::to_owned).collect()))
+        });
+        return question;
+    }
+    // The command is indented, and a change stands between the file and a hint.
+    let quoted = |line: &&str| line.starts_with("   ");
+    let edits = title == Some("Pending edit");
+    let hint = above
+        .iter()
+        .position(|line| line.contains(" to auto-approve "));
+    let code = match (above.iter().position(quoted), hint) {
+        (_, Some(hint)) if edits => {
+            let file = above.iter().position(|line| !line.trim().is_empty());
+            file.map(|file| (file + 1, hint))
+        }
+        (Some(from), _) if title == Some("Command") => {
+            let to = above[from..].iter().position(|line| !quoted(line));
+            Some((from, to.map_or(top, |len| from + len)))
+        }
+        _ => None,
+    };
+    if let Some((from, to)) = code {
+        let after = if edits { to + 1 } else { to };
+        question.code = Some(tidy(&above[from..to]));
+        // What stands above a command only says that it asks.
+        let file = if edits { from } else { 0 };
+        let text = [&above[..file], &above[after..]].concat();
+        question.text = tidy(&text);
+    }
+    question.title = title.map(str::to_owned);
+    approve(&mut question);
+    question
+}
+
 /// The row without the bar in front of it.
 fn unbarred(row: &str) -> &str {
     let inner = row.trim_start();
@@ -536,7 +740,7 @@ fn kind(label: &str) -> ChoiceKind {
     match first.unwrap_or_default() {
         "no" | "deny" | "reject" | "never" | "decline" | "don" | "do" => ChoiceKind::Deny,
         _ if MORE.iter().any(|more| label.contains(more)) => ChoiceKind::AllowMore,
-        "yes" | "allow" | "approve" | "accept" | "proceed" => ChoiceKind::Allow,
+        "yes" | "allow" | "approve" | "accept" | "proceed" | "trust" => ChoiceKind::Allow,
         _ => ChoiceKind::Pick,
     }
 }
@@ -1014,6 +1218,193 @@ mod tests {
         read(agent, &look, &field).unwrap()
     }
 
+    #[test]
+    fn what_a_program_asks_in_pi_is_told_from_a_list_the_user_opened() {
+        let database = [
+            "Question",
+            "text Which database?",
+            "Pick Postgres: enter",
+            "Pick SQLite: down enter",
+            "Pick None of them, and a word on why that is so: down down enter",
+        ];
+        for name in [
+            "pi-full-question",
+            "pi-regular-question",
+            "pi-narrow-question",
+        ] {
+            assert_eq!(told(&recorded(name)), database, "{name}");
+        }
+        let command = [
+            "Approval",
+            "text Dangerous command: /  /   touch made.txt /  / Allow?",
+            "Allow Yes: enter",
+            "Deny No: down enter",
+        ];
+        for name in [
+            "pi-full-permission",
+            "pi-regular-permission",
+            "pi-narrow-permission",
+        ] {
+            assert_eq!(told(&recorded(name)), command, "{name}");
+        }
+        assert_eq!(
+            told(&recorded("pi-full-confirm-question"))[1],
+            "text Clear it? / All messages will be deleted."
+        );
+        let trust = told(&recorded("pi-full-trust"));
+        assert_eq!(trust[0], "Approval");
+        assert!(trust[1].starts_with("text Trust project folder? / /private/tmp/"));
+        assert_eq!(trust[4], "Allow Trust (this session only): down down enter");
+        assert_eq!(trust[5], "Deny Do not trust: down down down enter");
+
+        // Words are written where the cursor is, those of several lines in
+        // the terminal.
+        let words = [
+            "Question",
+            "text What is it called?",
+            "Pick Answer in words:  + words",
+        ];
+        for name in ["pi-full-writes-question", "pi-roomy-writes-question"] {
+            assert_eq!(told(&recorded(name)), words, "{name}");
+            assert!(takes_words("pi", &screens::one(name)));
+        }
+        let several = told(&recorded("pi-full-edits-question"));
+        assert_eq!(several.len(), 2, "{several:?}");
+        for name in ["settings", "models", "resume", "tree", "fork"] {
+            let look = screens::one(&format!("pi-full-{name}"));
+            let area = typing::read("pi", &look, false).area.unwrap();
+            assert!(!pi_asks(&look.rows[area.top.into()..]), "{name}");
+        }
+    }
+
+    #[test]
+    fn of_a_long_list_in_pi_the_rest_can_be_reached_and_its_seconds_do_not_count() {
+        let mut look = screens::one("pi-full-question");
+        let row = |look: &Look, word: &str| {
+            let mut rows = look.rows.iter();
+            rows.position(|row| row.contains(word)).unwrap()
+        };
+        let postgres = row(&look, "Postgres");
+        look.rows[postgres] = "   Postgres".to_owned();
+        look.rows[postgres + 1] = " → SQLite".to_owned();
+        look.rows.insert(postgres + 3, "  (4/9)".to_owned());
+        let asked = |look: &Look| {
+            let field = typing::read("pi", look, false);
+            read("pi", look, &field).unwrap()
+        };
+        let list = asked(&look);
+        assert_eq!(
+            told(&list)[2..],
+            [
+                "Pick Postgres: up enter",
+                "Pick SQLite: enter",
+                "Pick None of them, and a word on why that is so: down enter",
+                "Pick Earlier answers: up up",
+                "Pick More answers: down down",
+            ]
+        );
+        let title = row(&look, "Which database?");
+        look.rows[title] = " Which database? (12s)".to_owned();
+        assert_eq!(asked(&look).seen, list.seen);
+    }
+
+    #[test]
+    fn antigravity_asks_below_a_title() {
+        let approves = |name: &str| {
+            reads(
+                name,
+                &[
+                    "Approval",
+                    "title Command",
+                    "text Run this command?",
+                    "code touch made.txt",
+                    "Allow Yes, run command: 1",
+                    "AllowMore Yes, and always allow in this conversation for commands that start with 'touch': 2",
+                    "AllowMore Yes, and always allow for commands that start with 'touch' (Persist to settings.json): 3",
+                    "Deny No, cancel: 4",
+                ],
+            );
+        };
+        for look in ["main", "full", "narrow", "own"] {
+            approves(&format!("agy-{look}-permission"));
+        }
+        reads(
+            "agy-main-edit-permission",
+            &[
+                "Approval",
+                "title Pending edit",
+                "text /private/var/tmp/mph-recorded-agy.txt  +2 -1 / Accept this file edit?",
+                "code 1  -  one / 1  +  one / 2  +  two",
+                "Allow Yes, accept this change: 1",
+                "Deny No, reject this change: 2",
+            ],
+        );
+        for look in ["main", "full", "narrow"] {
+            reads(
+                &format!("agy-{look}-question"),
+                &[
+                    "Question",
+                    "text Which database?",
+                    "Pick Postgres: 1",
+                    "Pick SQLite: 2",
+                    "Pick Write-in...: 3 + words",
+                ],
+            );
+        }
+        reads(
+            "agy-main-first-question",
+            &[
+                "Question",
+                "title Question 1/2",
+                "text Which database?",
+                "Pick Postgres: 1",
+                "Pick SQLite: 2",
+                "Pick Write-in...: 3 + words",
+            ],
+        );
+        reads(
+            "agy-main-several-question",
+            &[
+                "Question",
+                "title Question 2/2",
+                "text Which regions?",
+                "Pick ☐ Tokyo: 1",
+                "Pick ☑ Oregon: 2",
+                "Pick Submit All: enter",
+            ],
+        );
+        // Enter would ask for words where the mark is.
+        let mut look = screens::one("agy-main-several-question");
+        for row in &mut look.rows {
+            *row = row.replace("> 2. ", "  2. ").replace("  3. ", "> 3. ");
+        }
+        let field = typing::read("agy", &look, false);
+        let told = told(&read("agy", &look, &field).unwrap());
+        assert_eq!(told.last().unwrap(), "Pick Submit All: up enter");
+        reads(
+            "agy-first-trust",
+            &[
+                "Approval",
+                "text Accessing workspace: /  / /private/tmp/mph-recorded-agy/work /  / Do you trust the contents of this project? /  / Antigravity CLI requires permission to read, edit, and execute files here.",
+                "Allow Yes, I trust this folder: enter",
+                "Deny No, exit: down enter",
+            ],
+        );
+        reads(
+            "agy-first-login-question",
+            &[
+                "Question",
+                "text Welcome to the Antigravity CLI. You are currently not signed in. /  / Select login method:",
+                "Pick Continue with Google: 1",
+                "Pick Use enterprise SSO: 2",
+            ],
+        );
+        reads(
+            "agy-first-colors-question",
+            &["Question", "text Welcome to Antigravity CLI!"],
+        );
+    }
+
     #[track_caller]
     fn reads(name: &str, expected: &[&str]) {
         assert_eq!(told(&recorded(name)), expected, "{name}");
@@ -1324,6 +1715,7 @@ mod tests {
             "claude-writes-question",
             "opencode-writes-question",
             "grok-writes-question",
+            "agy-main-writes-question",
         ] {
             assert!(
                 takes_words(screens::agent(name), &screens::one(name)),
