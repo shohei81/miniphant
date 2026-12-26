@@ -135,8 +135,12 @@ async fn a_shell_without_a_hub_is_drawn_and_typed_into_like_a_session() {
     assert_eq!(screen.state().unwrap().rows, 9);
     screen.text("stty size\n".into());
     shows(&screen, &mut drawn, "9 50").await;
-    screen.text("sleep 60\n".into());
+    // Ctrl-C once the program runs, and more once the shell asks again: the
+    // terminal throws away what was typed ahead of a Ctrl-C.
+    screen.text("sh -c 'echo on; exec sleep 60'\n".into());
+    shows(&screen, &mut drawn, "on").await;
     screen.press("c".into(), true, false, false);
+    shows(&screen, &mut drawn, "$").await;
     screen.text("exit\n".into());
     let ended = timeout(WAIT, async {
         loop {

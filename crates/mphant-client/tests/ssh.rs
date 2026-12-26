@@ -293,13 +293,12 @@ async fn a_shell_that_is_let_go_of_ends_and_the_connection_with_the_last() {
     let test = Test::new("letgo");
     let machine = machine(test.sshd.target(), test.sshd.key());
     let (first, screen) = shell(&machine).await;
-    let gone = test.dir.join("gone");
-    first.write(format!("trap 'touch {}' EXIT; echo rea''dy\r", gone.display()).into_bytes());
-    screen.shows("ready").await;
+    screen.shows("hello").await;
     let (second, screen) = shell(&machine).await;
     assert_eq!(test.sshd.connections(), 1);
     drop(first);
-    until(|| gone.exists()).await;
+    // Said once the shell's process has ended.
+    until(|| test.sshd.log().contains("Close session")).await;
     // The other goes on.
     second.write(b"echo he''re\r".to_vec());
     screen.shows("here").await;
