@@ -163,7 +163,8 @@ hub() {
         ;;
     esac
 }
-hub macos-arm64 'Mach-O 64-bit executable arm64'
+# Linux's `file` says "arm64 executable", that of macOS "executable arm64".
+hub macos-arm64 'Mach-O 64-bit.*arm64'
 hub linux-x86_64 'ELF 64-bit LSB.*x86-64'
 hub linux-arm64 'ELF 64-bit LSB.*aarch64'
 
