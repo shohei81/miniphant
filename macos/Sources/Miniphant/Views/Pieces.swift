@@ -713,11 +713,10 @@ private struct OverlayScrollers: NSViewRepresentable {
 }
 
 /// Moves the AppKit scroll view that `ScrollerProbe` is in by a distance, which
-/// SwiftUI cannot, and tells of the user's own scrolling.
+/// SwiftUI cannot.
 @MainActor
 final class Scroller {
     fileprivate weak var probe: NSView?
-    var onScroll: (() -> Void)?
 
     /// Half of what is on show, for the keys that move by that much.
     var half: CGFloat { (probe?.enclosingScrollView?.contentView.bounds.height ?? 0) / 2 }
@@ -748,7 +747,6 @@ final class Scroller {
         guard abs(y - clip.bounds.minY) >= Space.x4 else { return false }
         clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
         view.reflectScrolledClipView(clip)
-        onScroll?()
         return true
     }
 }
@@ -756,29 +754,13 @@ final class Scroller {
 struct ScrollerProbe: NSViewRepresentable {
     let scroller: Scroller
 
-    func makeNSView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.scroller = scroller
+    func makeNSView(context: Context) -> NSView {
+        let probe = NSView()
         scroller.probe = probe
         return probe
     }
 
-    func updateNSView(_ probe: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        weak var scroller: Scroller?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
-            guard window != nil, let view = enclosingScrollView else { return }
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(scrolled),
-                name: NSScrollView.didLiveScrollNotification, object: view)
-        }
-
-        @objc private func scrolled() { scroller?.onScroll?() }
-    }
+    func updateNSView(_ probe: NSView, context: Context) {}
 }
 
 // MARK: - Codes

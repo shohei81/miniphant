@@ -13,8 +13,8 @@ struct DeskStepsView<Detail: View>: View {
     let opened: [UInt64]
     /// A click on a step; `open` when it shows or hides what is in it.
     let onClick: (_ step: UInt64, _ open: Bool) -> Void
-    /// Where the row of a step is in the scroll view around it; nowhere once
-    /// it is gone.
+    /// Where the row of a step is in the conversation; nowhere once it is
+    /// gone.
     let onPlace: (_ step: UInt64, _ frame: CGRect?) -> Void
     @ViewBuilder let detail: (DeskStep) -> Detail
 
@@ -26,7 +26,7 @@ struct DeskStepsView<Detail: View>: View {
                     onClick(step.seq, $0)
                 }
                 .onGeometryChange(for: CGRect.self) {
-                    $0.frame(in: .scrollView)
+                    $0.frame(in: .named(conversationDocument))
                 } action: {
                     onPlace(step.seq, $0)
                 }

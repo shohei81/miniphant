@@ -3,10 +3,8 @@ import LayoutRules
 import MphantFFI
 import SwiftUI
 
-/// What was said in a session, from its harness's transcript: one centred
-/// column that follows its end while the end is in view. The desk's cursor
-/// stands on one block of it, or on a step in one. As the session's execution
-/// it is the steps alone, all of them in full.
+/// What was said in a session, from its harness's transcript. As the session's
+/// execution it is the steps alone, all of them in full.
 struct ConversationView: View {
     let model: AppModel
     let machine: HubSession
@@ -16,38 +14,13 @@ struct ConversationView: View {
     var execution = false
 
     @Environment(\.appLanguage) private var lang
-    /// Whether the end is in view; only then does new text scroll it.
-    @ViewState private var atBottom = true
-    @ViewState private var viewport: CGFloat = 0
-    @ViewState private var extent: CGFloat = 0
-    /// Where the blocks near the view are, for the one in the middle.
-    @ViewState private var places = Places()
-    @ViewState private var scroller = Scroller()
-
-    /// Not observed: it changes with every point scrolled.
-    private final class Places {
-        var frames: [UInt64: CGRect] = [:]
-        var steps: [UInt64: CGRect] = [:]
-        var height: CGFloat = 0
-
-        /// The step in the middle, or else the block.
-        var middle: UInt64? { nearest(steps, within: 0) ?? nearest(frames, within: .infinity) }
-
-        private func nearest(_ frames: [UInt64: CGRect], within distance: CGFloat) -> UInt64? {
-            func away(_ frame: CGRect) -> CGFloat {
-                abs(frame.midY - height / 2) - frame.height / 2
-            }
-            return frames.min { away($0.value) < away($1.value) }
-                .flatMap { away($0.value) <= distance ? $0.key : nil }
-        }
-    }
+    @ViewState private var known = KnownEntries()
 
     var body: some View {
         let chat = machine.sessionChat(for: ref.session)
         let running = machine.session(id: ref.session)?.status == .working
-        let entries = Entry.grouping(chat.messages, running: running)
+        let entries = known.entries(of: chat.messages, running: running)
         let shown = execution ? entries.filter { !$0.block.steps.isEmpty } : entries
-        let turns = execution ? Turn.starting(in: entries) : [:]
         let sent =
             execution
             ? []
@@ -67,7 +40,13 @@ struct ConversationView: View {
                         "Nothing was said in this session yet", "このセッションではまだ何も発言されていません"
                     ))
             } else {
-                column(shown, sent: sent, turns: turns)
+                ConversationColumn(
+                    entries: shown, sent: sent,
+                    turns: execution ? Turn.starting(in: entries) : [:],
+                    cursor: ConversationCursor(window), move: model.desk.moves[window.id],
+                    execution: execution, actions: actions
+                )
+                .equatable()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,6 +68,13 @@ struct ConversationView: View {
             MarkdownImages { [machine, session = ref.session] path in
                 try? await machine.download(session: session, path: path)
             })
+    }
+
+    private var actions: ConversationActions {
+        ConversationActions(
+            click: { model.desk.click($0) },
+            scrolled: { model.desk.scrolled(window.id, to: $0) },
+            detail: { model.desk.detail(of: $0, in: ref) })
     }
 
     /// A link of the agent's: a page goes to the browser, and a file of the
@@ -115,203 +101,248 @@ struct ConversationView: View {
         model.desk.click(.file(window: window.id, path: path, line: line))
         return .handled
     }
+}
 
-    /// A file of a message, beside the conversation.
-    private func show(_ file: TileFile) {
-        model.desk.click(.attachment(window: window.id, path: file.path))
+/// The entries of a conversation, made anew only where a message changed: an
+/// agent that writes changes the last one many times a second.
+@MainActor
+private final class KnownEntries {
+    private var messages: [ChatMessage] = []
+    private var running = false
+    private var entries: [Entry] = []
+
+    func entries(of messages: [ChatMessage], running: Bool) -> [Entry] {
+        if messages != self.messages || running != self.running {
+            entries = Entry.grouping(messages, running: running, known: entries)
+            (self.messages, self.running) = (messages, running)
+        }
+        return entries
+    }
+}
+
+/// What the column tells the desk, and asks it.
+struct ConversationActions {
+    let click: (DeskClick) -> Void
+    /// The block or step in the middle now.
+    let scrolled: (UInt64) -> Void
+    let detail: (UInt64) -> StepDetail?
+}
+
+/// What of a window its conversation is drawn by. Not all of it: the text of
+/// the composer changes with every key.
+struct ConversationCursor: Equatable {
+    var window: UInt32 = 0
+    /// Whether the cursor is drawn: the user went to it, or copied there.
+    var shows = false
+    var block: UInt64?
+    var step: UInt64?
+    var unfolded: [UInt64] = []
+    var opened: [UInt64] = []
+    var whole: [UInt64] = []
+}
+
+extension ConversationCursor {
+    init(_ window: DeskWindow) {
+        self.init(
+            window: window.id,
+            shows: window.marked && window.focused && window.part == .reading,
+            block: window.block, step: window.step, unfolded: window.unfolded,
+            opened: window.opened, whole: window.whole)
+    }
+}
+
+/// One centred column that follows its end while the end is on show. The
+/// desk's cursor stands on one block of it, or on a step in one.
+struct ConversationColumn: View, Equatable {
+    let entries: [Entry]
+    var sent: [DeskModel.SentMessage] = []
+    var turns: [UInt64: Turn] = [:]
+    let cursor: ConversationCursor
+    var move: DeskModel.ConversationMove?
+    var execution = false
+    let actions: ConversationActions
+
+    @ViewState private var scroll = ConversationScroll()
+    /// What is drawn since the user left the end.
+    @ViewState private var part: DrawnPart?
+
+    /// The actions do the same as before.
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.entries == other.entries && one.sent == other.sent && one.turns == other.turns
+            && one.cursor == other.cursor && one.move == other.move
+            && one.execution == other.execution
     }
 
-    private func column(
-        _ entries: [Entry], sent: [DeskModel.SentMessage], turns: [UInt64: Turn]
-    ) -> some View {
+    var body: some View {
+        let drawn = part ?? .end(of: rows)
         GeometryReader { pane in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: execution ? 0 : Space.x12) {
-                            ForEach(entries) { entry in
-                                if let turn = turns[entry.id] {
-                                    TurnHead(turn: turn)
-                                        .padding(
-                                            .top, entry.id == entries.first?.id ? 0 : Space.x16
-                                        )
-                                        .padding(.bottom, Space.x4)
-                                }
-                                row(entry)
+            ScrollView {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: execution ? 0 : Space.x12) {
+                        ForEach(entries.filter { shows($0, in: drawn) }) { entry in
+                            if let turn = turns[entry.id] {
+                                TurnHead(turn: turn)
+                                    .padding(.top, entry.id == entries.first?.id ? 0 : Space.x16)
+                                    .padding(.bottom, Space.x4)
                             }
+                            row(entry, in: drawn)
+                        }
+                        if drawn.to == nil {
                             ForEach(sent, id: \.at) { message in
-                                UserMessage(text: message.text, files: message.files, open: show)
-                            }
-                        }
-                        .readingColumn()
-                        .padding(.top, execution ? Space.x20 : Space.x14)
-                        .padding(.bottom, execution ? Space.x16 : 0)
-                        Color.clear
-                            .frame(height: Size.line)
-                            .id(ConversationMarks.bottom)
-                            .onGeometryChange(for: ConversationPosition.self) { marker in
-                                let viewport = marker.bounds(of: .scrollView)?.height ?? 0
-                                return ConversationPosition(
-                                    below: marker.frame(in: .scrollView).maxY - viewport,
-                                    viewport: viewport,
-                                    extent: marker.frame(in: .named(ConversationMarks.content)).maxY
-                                )
-                            } action: { position in
-                                let moved =
-                                    position.viewport != viewport || position.extent != extent
-                                viewport = position.viewport
-                                extent = position.extent
-                                if atBottom, moved, position.below > 1 {
-                                    // It grew past its end, or what lies below
-                                    // it grew; nobody scrolled away.
-                                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
-                                } else {
-                                    // Within a line or two counts as at the end.
-                                    atBottom = position.below <= Space.x48
+                                UserMessage(text: message.text, files: message.files) {
+                                    show($0.path)
                                 }
                             }
-                    }
-                    .coordinateSpace(.named(ConversationMarks.content))
-                    // A short conversation rests on the composer.
-                    .frame(
-                        maxWidth: .infinity, minHeight: pane.size.height,
-                        alignment: execution ? .top : .bottom
-                    )
-                    .overlayScrollers()
-                    .background(ScrollerProbe(scroller: scroller))
-                }
-                .clipped()
-                .onAppear {
-                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
-                    scroller.onScroll = { follow() }
-                }
-                .onChange(of: pane.size.height, initial: true) { places.height = $1 }
-                .onChange(of: sent) { _, now in
-                    // What was just sent is looked at, wherever one was.
-                    guard !now.isEmpty else { return }
-                    atBottom = true
-                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
-                }
-                .onChange(of: Progress(entries)) {
-                    if atBottom { proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom) }
-                }
-                .onChange(of: window.opened + window.whole) {
-                    // What a step opened to is read from its start.
-                    guard let step = window.step, window.opened.contains(step) else { return }
-                    atBottom = false
-                    DispatchQueue.main.async {
-                        guard let row = places.steps[step], row.minY < 0 || row.maxY > places.height
-                        else { return }
-                        proxy.scrollTo(StepID(seq: step), anchor: .top)
-                    }
-                }
-                .onChange(of: model.desk.moves[window.id]) { _, move in
-                    guard let move else { return }
-                    switch move.goal {
-                    case .reveal(let seq):
-                        let last = entries.last?.id == seq || entries.last?.lastStep == seq
-                        atBottom = last
-                        // A step is meant only when it is not all of its block.
-                        let step = window.step == seq ? places.steps[seq] : nil
-                        if let frame = step ?? places.frames[seq], frame.minY >= 0,
-                            frame.maxY <= places.height
-                        {
-                            return
-                        }
-                        if last {
-                            proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
-                        } else if step != nil {
-                            proxy.scrollTo(StepID(seq: seq), anchor: UnitPoint.center)
-                        } else {
-                            proxy.scrollTo(
-                                entries.last { $0.id <= seq }?.id ?? seq, anchor: UnitPoint.center)
-                        }
-                    case .by(.top):
-                        atBottom = false
-                        if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) }
-                    case .by(.bottom):
-                        atBottom = true
-                        proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
-                    case .by(.lines(let count)):
-                        if scroller.scroll(by: CGFloat(count) * TextStyle.chat.lineHeight) {
-                            atBottom = false
-                        } else {
-                            step(by: Int(count), in: entries)
-                        }
-                    case .by(.halfPages(let count)):
-                        if scroller.scroll(by: CGFloat(count) * places.height / 2) {
-                            atBottom = false
-                        } else {
-                            step(by: count > 0 ? entries.count : -entries.count, in: entries)
                         }
                     }
+                    .readingColumn()
+                    .padding(.top, execution ? Space.x20 : Space.x14)
+                    .padding(.bottom, execution ? Space.x16 : 0)
+                    Color.clear.frame(height: Size.line)
                 }
+                // A short conversation rests on the composer.
+                .frame(
+                    maxWidth: .infinity, minHeight: pane.size.height,
+                    alignment: execution ? .top : .bottom
+                )
+                .coordinateSpace(.named(conversationDocument))
+                .overlayScrollers()
+                .background(ConversationScrollProbe(scroll: scroll, onScroll: scrolled))
+            }
+            .clipped()
+        }
+        .onChange(of: rows) {
+            // At the end the rows that went out of sight are let go.
+            if scroll.atEnd { part = nil }
+        }
+        .onChange(of: sent) { _, now in
+            // What was just sent is looked at, wherever one was.
+            if !now.isEmpty { toEnd() }
+        }
+        .onChange(of: cursor.opened + cursor.whole) {
+            // What a step opened to is read from its start.
+            guard let step = cursor.step, cursor.opened.contains(step) else { return }
+            keep(drawn)
+            DispatchQueue.main.async {
+                scroll.reveal(.init(seq: step, step: true, top: true))
+            }
+        }
+        .onChange(of: move) { _, move in
+            if let move { go(move.goal) }
+        }
+    }
+
+    // MARK: - What is drawn
+
+    /// The rows there are, by their numbers: a message, a folded line, a step.
+    private var rows: [UInt64] {
+        entries.flatMap { isOpen($0) ? $0.block.steps.map(\.seq) : [$0.id] }
+    }
+
+    /// Its steps are on show.
+    private func isOpen(_ entry: Entry) -> Bool {
+        !entry.block.steps.isEmpty
+            && (execution || !entry.block.folds || cursor.unfolded.contains(entry.id))
+    }
+
+    /// Any of its rows is in that part.
+    private func shows(_ entry: Entry, in drawn: DrawnPart) -> Bool {
+        isOpen(entry) ? entry.block.steps.contains { drawn.has($0.seq) } : drawn.has(entry.id)
+    }
+
+    private func row(_ entry: Entry, in drawn: DrawnPart) -> some View {
+        let steps = isOpen(entry) ? entry.block.steps.filter { drawn.has($0.seq) } : []
+        func isOne(_ seq: UInt64) -> Bool { steps.contains { $0.seq == seq } }
+        return EntryView(
+            entry: entry, steps: steps,
+            isHere: cursor.shows && cursor.block == entry.id && cursor.step == nil,
+            step: cursor.shows ? cursor.step.flatMap { isOne($0) ? $0 : nil } : nil,
+            opened: cursor.opened.filter(isOne), whole: cursor.whole.filter(isOne),
+            execution: execution, window: cursor.window, actions: actions,
+            onPlace: { scroll.put(step: $0, at: $1) }
+        )
+        .equatable()
+        .id(entry.id)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(conversationDocument))
+        } action: {
+            scroll.put(block: entry.id, at: $0)
+        }
+        .onDisappear { scroll.put(block: entry.id, at: nil) }
+    }
+
+    /// A file of a message, beside the conversation.
+    private func show(_ path: String) {
+        actions.click(.attachment(window: cursor.window, path: path))
+    }
+
+    // MARK: - Moving through it
+
+    /// The user reads here: what is drawn stays, and grows at the edges.
+    private func keep(_ drawn: DrawnPart) {
+        if part == nil { part = drawn }
+    }
+
+    private func toEnd() {
+        part = nil
+        scroll.toEnd()
+    }
+
+    private func go(_ goal: DeskModel.ConversationMove.Goal) {
+        switch goal {
+        case .reveal(let seq):
+            if entries.last?.id == seq || entries.last?.lastStep == seq { return toEnd() }
+            let drawn = part ?? .end(of: rows)
+            part = drawn.has(seq) ? drawn : .around(seq, in: rows)
+            // A step is meant only when it is not all of its block.
+            let block = entries.last { $0.id <= seq }?.id ?? seq
+            let isStep = cursor.step == seq
+            scroll.reveal(.init(seq: isStep ? seq : block, step: isStep))
+        case .by(.top):
+            part = .start(of: rows)
+            scroll.toTop()
+        case .by(.bottom):
+            toEnd()
+        case .by(.lines(let count)):
+            if !scroll.scroll(by: CGFloat(count) * TextStyle.chat.lineHeight) {
+                step(by: Int(count))
+            }
+        case .by(.halfPages(let count)):
+            if !scroll.scroll(by: CGFloat(count) * scroll.shown.height / 2) {
+                step(by: count > 0 ? entries.count : -entries.count)
             }
         }
     }
 
-    /// Tells the desk which block is in the middle now, once the rows that
-    /// came into view are laid out.
-    private func follow() {
-        DispatchQueue.main.async {
-            guard let seq = places.middle, seq != window.step ?? window.block else { return }
-            model.desk.scrolled(window.id, to: seq)
+    /// Draws more where one comes near an edge, and tells the desk which block
+    /// is in the middle now.
+    private func scrolled() {
+        let near = scroll.shown.height
+        let drawn = part ?? .end(of: rows)
+        if !scroll.atEnd || drawn.to != nil { keep(drawn) }
+        if scroll.above < near, let more = drawn.earlier(in: rows) {
+            scroll.holdPlace()
+            part = more
+        } else if scroll.below < near, let more = drawn.later(in: rows) {
+            part = more
         }
+        guard let seq = scroll.middle, seq != cursor.step ?? cursor.block else { return }
+        actions.scrolled(seq)
     }
 
     /// Where nothing is left to scroll the cursor goes on by itself, so that
     /// every message can be reached, also in a conversation that fits.
-    private func step(by count: Int, in entries: [Entry]) {
-        guard let at = entries.firstIndex(where: { $0.id == window.block }) else { return }
+    private func step(by count: Int) {
+        guard let at = entries.firstIndex(where: { $0.id == cursor.block }) else { return }
         let to = min(max(0, at + count), entries.count - 1)
         guard to != at else { return }
-        DispatchQueue.main.async { model.desk.scrolled(window.id, to: entries[to].id) }
+        DispatchQueue.main.async { actions.scrolled(entries[to].id) }
     }
-
-    private func row(_ entry: Entry) -> some View {
-        EntryView(
-            model: model, entry: entry, window: window, ref: ref, execution: execution
-        ) { seq, frame in places.steps[seq] = frame }
-        .id(entry.id)
-        .onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .scrollView)
-        } action: {
-            places.frames[entry.id] = $0
-        }
-        .onDisappear { places.frames[entry.id] = nil }
-    }
-
-    /// What grows as a conversation moves on; a change means "follow it".
-    private struct Progress: Equatable {
-        let count: Int
-        let length: Int
-
-        init(_ entries: [Entry]) {
-            count = entries.count
-            let last = entries.last?.block
-            length = (last?.text.utf8.count ?? 0) + (last?.steps.count ?? 0)
-        }
-    }
-}
-
-/// Names in a conversation's scroll view, outside the view so the layout
-/// code that runs off the main actor can read them.
-private enum ConversationMarks {
-    static let bottom = "bottom"
-    nonisolated static let content = "content"
-}
-
-/// Where the end of a conversation is, in a list of this height.
-private struct ConversationPosition: Equatable {
-    /// How far it is below what is in view.
-    let below: CGFloat
-    let viewport: CGFloat
-    let extent: CGFloat
 }
 
 /// One thing in the column: a message, or the steps an agent took in a row
 /// (`chatBlocks`, the rule every app shows a conversation by).
-struct Entry: Identifiable {
+struct Entry: Identifiable, Equatable {
     /// None for steps.
     let message: ChatMessage?
     /// What the desk knows of it.
@@ -340,15 +371,24 @@ struct Entry: Identifiable {
             folds: tookMs != nil, tookMs: tookMs, code: [], files: [])
     }
 
-    /// `running`: the conversation's last turn still runs.
-    static func grouping(_ messages: [ChatMessage], running: Bool) -> [Entry] {
+    /// `running`: the conversation's last turn still runs. Of `known`, those
+    /// whose message is the same are taken over.
+    static func grouping(
+        _ messages: [ChatMessage], running: Bool, known: [Entry] = []
+    ) -> [Entry] {
+        let known = Dictionary(
+            known.compactMap { $0.message == nil ? nil : ($0.id, $0) }, uniquingKeysWith: { $1 })
+        func made(_ message: ChatMessage) -> Entry {
+            if let old = known[message.seq], old.message == message { return old }
+            return Entry(message)
+        }
         let lines = messages.map {
             StepLine(role: $0.role, done: $0.done, failed: $0.failed, at: $0.at)
         }
         return chatBlocks(lines: lines, running: running).map { block in
             switch block {
             case .message(let index):
-                Entry(messages[Int(index)])
+                made(messages[Int(index)])
             case .steps(let start, let end):
                 Entry(steps: messages[Int(start)..<Int(end)], tookMs: nil, running: running)
             case .folded(let start, let end, _, let seconds):
@@ -371,26 +411,37 @@ extension DeskStep {
     }
 }
 
-private struct EntryView: View {
-    let model: AppModel
+private struct EntryView: View, Equatable {
     let entry: Entry
-    let window: DeskWindow
-    let ref: SessionRef
+    /// Those of its steps that are on show.
+    let steps: [DeskStep]
+    /// The cursor is drawn on it, and not on one of its steps.
+    let isHere: Bool
+    /// The step the cursor is drawn on.
+    let step: UInt64?
+    /// Its steps that are open, and those that show all lines.
+    let opened: [UInt64]
+    let whole: [UInt64]
     let execution: Bool
+    let window: UInt32
+    let actions: ConversationActions
     /// Where a step on show is.
     let onPlace: (_ step: UInt64, _ frame: CGRect?) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
+    /// The actions do the same as before.
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.entry == other.entry && one.steps == other.steps && one.isHere == other.isHere
+            && one.step == other.step && one.opened == other.opened && one.whole == other.whole
+            && one.execution == other.execution && one.window == other.window
+    }
+
     var body: some View {
-        // The user went to it, or copied it, and not one of its steps.
-        let here =
-            window.marked && window.focused && window.part == .reading
-            && window.block == entry.id && window.step == nil
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if here {
+                if isHere {
                     // Around the text and beyond the column, so nothing moves.
                     RoundedRectangle(cornerRadius: Radius.field)
                         .fill(theme.fill)
@@ -401,11 +452,11 @@ private struct EntryView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { click(fold: false) })
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(here ? .isSelected : [])
+            .accessibilityAddTraits(isHere ? .isSelected : [])
     }
 
     private func click(fold: Bool) {
-        model.desk.click(.block(window: window.id, seq: entry.id, fold: fold))
+        actions.click(.block(window: window, seq: entry.id, fold: fold))
     }
 
     @ViewBuilder private var content: some View {
@@ -415,35 +466,31 @@ private struct EntryView: View {
                     Date(timeIntervalSince1970: TimeInterval(message.at))
                         .formatted(date: .abbreviated, time: .shortened))
         } else if entry.block.folds, !execution {
-            let open = window.unfolded.contains(entry.id)
             VStack(alignment: .leading, spacing: Space.x6) {
                 FoldLine(
                     summary: deskStepsSummary(
                         steps: entry.block.steps, tookMs: entry.block.tookMs, japanese: lang == .ja),
-                    open: open
+                    open: !steps.isEmpty
                 ) { click(fold: true) }
-                if open { steps }
+                if !steps.isEmpty { list }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            steps
+            list
         }
     }
 
-    private var steps: some View {
+    private var list: some View {
         DeskStepsView(
-            steps: entry.block.steps, unbroken: execution,
-            here: window.marked && window.focused && window.part == .reading
-                ? window.step : nil,
-            opened: window.opened,
+            steps: steps, unbroken: execution, here: step, opened: opened,
             onClick: { seq, open in
-                model.desk.click(.step(window: window.id, seq: seq, open: open))
+                actions.click(.step(window: window, seq: seq, open: open))
             }, onPlace: onPlace
         ) { step in
             DetailOfStep(
-                model: model, step: step, ref: ref, whole: window.whole.contains(step.seq)
+                step: step, whole: whole.contains(step.seq), detail: actions.detail
             ) {
-                model.desk.click(.step(window: window.id, seq: step.seq, open: true))
+                actions.click(.step(window: window, seq: step.seq, open: true))
             }
         }
     }
@@ -453,7 +500,7 @@ private struct EntryView: View {
         switch message.role {
         case .user:
             UserMessage(text: message.text, files: message.files.map(TileFile.init)) { file in
-                model.desk.click(.attachment(window: window.id, path: file.path))
+                actions.click(.attachment(window: window, path: file.path))
             }
         case .agent:
             if message.text.isEmpty, !message.done {
@@ -476,15 +523,13 @@ private struct EntryView: View {
 
 /// A view of its own, as only it is to follow what the desk hears of a step.
 private struct DetailOfStep: View {
-    let model: AppModel
     let step: DeskStep
-    let ref: SessionRef
     let whole: Bool
+    let detail: (UInt64) -> StepDetail?
     let more: () -> Void
 
     var body: some View {
-        StepDetailView(
-            step: step, detail: model.desk.detail(of: step.seq, in: ref), whole: whole, more: more)
+        StepDetailView(step: step, detail: detail(step.seq), whole: whole, more: more)
     }
 }
 
