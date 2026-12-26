@@ -790,10 +790,12 @@ private struct SecurityPage: View {
         CardPage {
             CardSection(title: String(localized: "This phone")) {
                 CardGroup {
+                    // A closure, because the compiler of Xcode 26.6 crashes on
+                    // `set: setLock`.
                     SwitchRow(
                         symbol: AppLock.symbol, title: String(localized: "Lock the app"),
                         detail: String(localized: "Opens with \(AppLock.name) or the passcode"),
-                        isOn: Binding(get: { preferences.locksApp }, set: setLock))
+                        isOn: Binding(get: { preferences.locksApp }, set: { setLock($0) }))
                     SwitchRow(
                         symbol: .eyeOff, title: String(localized: "Hide content in notifications"),
                         detail: String(localized: "Only which session it is, not what it asks"),
