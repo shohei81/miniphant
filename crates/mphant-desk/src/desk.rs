@@ -178,6 +178,8 @@ impl Land {
 #[derive(Debug, Clone, Default)]
 struct Pane {
     content: Content,
+    /// What a file of a message is called, whose path says nothing.
+    name: Option<String>,
     /// The session a text stands over: closing the text goes back to it.
     under: Option<SessionRef>,
     /// What the session was called while an agent ran in it, to say what
@@ -195,6 +197,8 @@ struct Pane {
     reading: bool,
     frozen: bool,
     text: Option<Reader>,
+    /// How many cells the list of keys was written for.
+    cells: Option<usize>,
     land: Option<Land>,
     /// The cursor's block in a conversation; none for the last one, also
     /// when more follow.
@@ -364,6 +368,8 @@ struct Saved {
 #[derive(Default, Serialize, Deserialize)]
 struct SavedPane {
     content: Content,
+    #[serde(default)]
+    name: Option<String>,
     under: Option<SessionRef>,
     agent: Option<String>,
 }
@@ -398,6 +404,7 @@ impl Desk {
                 let saved = panes.remove(&window).unwrap_or_default();
                 let pane = Pane {
                     content: saved.content,
+                    name: saved.name,
                     under: saved.under,
                     agent: saved.agent,
                     ..Pane::default()
@@ -476,6 +483,7 @@ impl Desk {
                 .and_then(|session| self.info(session));
             let saved = SavedPane {
                 content: pane.content.clone(),
+                name: pane.name.clone(),
                 under: pane.under.clone(),
                 agent: info.map_or_else(|| pane.agent.clone(), agent_label),
             };
@@ -989,6 +997,7 @@ impl Desk {
                 text.set_view(text.top(), rows);
             }
         }
+        self.fit_help();
     }
 }
 

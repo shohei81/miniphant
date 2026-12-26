@@ -9,7 +9,9 @@ use super::{Content, Desk, Land};
 use crate::key::written;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
-use crate::{Effect, LineKind, Paint, SessionRef, Span, Target, Text, TextLine, View, command};
+use crate::{
+    Effect, LineKind, Paint, SessionRef, Span, Target, Text, TextLine, View, WindowId, command,
+};
 
 /// How far a page goes in the sidebar, whose height the desk does not know.
 const PAGE: i64 = 20;
@@ -420,19 +422,53 @@ impl Desk {
 
     /// Writes [`View::Help`] into the windows that show it.
     pub(super) fn write_help(&mut self) {
+        for pane in self.panes.values_mut() {
+            pane.cells = None;
+        }
+        self.fit_help();
+    }
+
+    /// Writes it anew where the window has got another width since.
+    pub(super) fn fit_help(&mut self) {
         let windows: Vec<_> = self
             .panes
             .iter()
             .filter(|(_, pane)| pane.content == Content::Text(View::Help))
-            .map(|(window, _)| *window)
+            .map(|(window, pane)| (*window, pane.cells, self.cells(*window)))
+            .filter(|(_, written, cells)| *written != Some(*cells))
             .collect();
-        for window in windows {
-            let help = self.help();
+        for (window, _, cells) in windows {
+            let help = self.help(cells);
             self.set_text(window, help);
+            if let Some(pane) = self.panes.get_mut(&window) {
+                pane.cells = Some(cells);
+            }
         }
     }
 
-    fn help(&self) -> Text {
+    /// How many cells of a line fit in a window, whichever app draws it.
+    fn cells(&self, window: WindowId) -> usize {
+        let width = self.layout.frame(window).width - 2.0 * EDGE;
+        (width / self.layout.space().cell_width).max(0.0) as usize
+    }
+
+    fn help(&self, cells: usize) -> Text {
+        let rows: Vec<(String, &command::Spec)> = command::ALL
+            .iter()
+            .map(|spec| {
+                let keys = self.keymap.bound(spec.name).into_iter().map(written);
+                (keys.collect::<Vec<_>>().join("  "), spec)
+            })
+            .collect();
+        let widest = |texts: &mut dyn Iterator<Item = &str>| {
+            texts.map(UnicodeWidthStr::width).max().unwrap_or_default()
+        };
+        // Each column as wide as it has to be, with two cells after it.
+        let first = 2 + widest(&mut rows.iter().map(|(keys, _)| keys.as_str()));
+        let titles = 2 + widest(&mut rows.iter().map(|(_, spec)| spec.title(self.japanese)));
+        let names = widest(&mut rows.iter().map(|(_, spec)| spec.name));
+        let has_names = first + titles + names <= cells;
+        let room = cells.saturating_sub(first).max(LEAST);
         let mut lines = Vec::new();
         let heading =
             |english, japanese| painted(&[(self.tr(english, japanese), 0, Some(Paint::Heading))]);
@@ -463,10 +499,11 @@ impl Desk {
                 "ターミナルのプログラムがすべてのキーを受け取る",
             ),
         ] {
-            lines.push(painted(&[
-                (mode, KEYS, Some(paint)),
-                (self.tr(english, japanese), 0, None),
-            ]));
+            let mut mode = (mode, first, Some(paint));
+            for part in wrapped(self.tr(english, japanese), room) {
+                lines.push(painted(&[mode, (part, 0, None)]));
+                mode = ("", first, None);
+            }
         }
         lines.push(TextLine::default());
         lines.push(heading(
@@ -474,7 +511,7 @@ impl Desk {
             "アプリのキーが使えるとき",
         ));
         let mut last = "";
-        for spec in command::ALL {
+        for (keys, spec) in &rows {
             let family = spec.name.split('.').next().unwrap_or_default();
             if last != family {
                 lines.push(TextLine::default());
@@ -486,17 +523,17 @@ impl Desk {
                 }
             }
             last = family;
-            let keys: Vec<String> = self
-                .keymap
-                .bound(spec.name)
-                .into_iter()
-                .map(written)
-                .collect();
-            lines.push(painted(&[
-                (&keys.join("  "), KEYS, Some(Paint::Key)),
-                (spec.title(self.japanese), TITLES, None),
-                (spec.name, 0, Some(Paint::Command)),
-            ]));
+            let mut keys = (keys.as_str(), first, Some(Paint::Key));
+            let title = spec.title(self.japanese);
+            if has_names {
+                let name = (spec.name, 0, Some(Paint::Command));
+                lines.push(painted(&[keys, (title, titles, None), name]));
+                continue;
+            }
+            for part in wrapped(title, room) {
+                lines.push(painted(&[keys, (part, 0, None)]));
+                keys = ("", first, None);
+            }
         }
         // `]]` goes from one part to the next.
         for line in &mut lines {
@@ -508,9 +545,26 @@ impl Desk {
     }
 }
 
-/// How many cells the keys and what they do take in the list of keys.
-const KEYS: usize = 28;
-const TITLES: usize = 46;
+/// What the apps keep free at both sides of a text, in points.
+const EDGE: f64 = 16.0;
+/// What stands right of the keys has at least so many cells.
+const LEAST: usize = 16;
+
+/// A text in pieces of at most so many cells, broken between words.
+fn wrapped(text: &str, cells: usize) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut width) = (0, 0);
+    for (at, word) in text.split_word_bound_indices() {
+        let wide = word.width();
+        if width + wide > cells && !word.trim().is_empty() && at > start {
+            parts.push(text[start..at].trim_end());
+            (start, width) = (at, 0);
+        }
+        width += wide;
+    }
+    parts.push(&text[start..]);
+    parts
+}
 
 /// A line of columns: the text of each, how many cells it takes with the
 /// space after it, and what it is painted as.
@@ -528,11 +582,7 @@ fn painted(columns: &[(&str, usize, Option<Paint>)]) -> TextLine {
                 paint,
             });
         }
-        // Two columns never touch.
-        let gap = match cells {
-            0 => 0,
-            cells => cells.saturating_sub(text.width()).max(2),
-        };
+        let gap = cells.saturating_sub(text.width());
         line.text.push_str(text);
         line.text.extend(std::iter::repeat_n(' ', gap));
         at = end + gap as u32;

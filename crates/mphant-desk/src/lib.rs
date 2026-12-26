@@ -474,8 +474,8 @@ pub struct Block {
     pub took_ms: Option<u64>,
     /// The code blocks in it, for `yc`.
     pub code: Vec<String>,
-    /// The paths of the files sent with it, as [`View::File`] takes them.
-    pub files: Vec<String>,
+    /// The files sent with it.
+    pub files: Vec<Attachment>,
 }
 
 /// Something an agent did.

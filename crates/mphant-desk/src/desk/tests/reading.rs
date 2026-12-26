@@ -1,7 +1,7 @@
 //! Moving through texts, conversations and a shell's text.
 
 use super::*;
-use crate::Paint;
+use crate::{Attachment, Paint};
 use crate::{Block, Position, Scroll, Step, StepDetail, StepKind, Target};
 
 const JAPANESE: &[&str] = &[
@@ -445,6 +445,7 @@ fn the_keys_are_listed_in_a_window_of_their_own() {
         lines.into_iter().any(|line| line.text.contains(text))
     };
     assert!(find(&app, "<C-w>l"));
+    app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
     let lines = app.desk.lines(app.focus(), 0, 1000);
     let line = lines
         .iter()
@@ -479,6 +480,33 @@ fn the_keys_are_listed_in_a_window_of_their_own() {
     app.types("タブを閉じる");
     app.keys("<CR>q");
     assert_eq!(app.views(), ["1*"]);
+}
+
+#[test]
+fn the_list_of_keys_fits_its_window() {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.keys("<Space>?");
+    let lines = |app: &App| app.desk.lines(app.focus(), 0, 1000);
+    let has_names = |app: &App| lines(app).iter().any(|l| l.text.ends_with("window.vsplit"));
+    for japanese in [false, true] {
+        app.desk.set_japanese(japanese);
+        // 58 cells beside the conversation, then plenty.
+        app.desk.set_area(1200.0, 600.0, 10.0, 20.0);
+        assert!(!has_names(&app));
+        for line in lines(&app) {
+            assert!(line.text.width() <= 58, "{}", line.text);
+        }
+        app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
+        assert!(has_names(&app));
+        // One window for a while: wider without a new area.
+        app.desk.set_area(1200.0, 600.0, 10.0, 20.0);
+        app.runs("window.zoom");
+        assert!(has_names(&app));
+        app.runs("window.zoom");
+        assert!(!has_names(&app));
+    }
 }
 
 // ── Conversations ──────────────────────────────────────────────────────
@@ -555,10 +583,27 @@ fn a_message_is_marked_where_a_key_led_and_for_a_moment_when_copied() {
 fn enter_on_a_message_with_files_opens_them_beside_it() {
     let mut app = talking();
     let mut sent = block(40, true, "これは？");
-    sent.files = vec!["/up/a.png".into(), "/up/b.png".into()];
+    let file = |name: &str, path: &str| Attachment {
+        name: name.into(),
+        path: path.into(),
+        ..Attachment::default()
+    };
+    sent.files = vec![file("猫.png", "/up/a.png"), file("b.png", "/up/b.png")];
     app.desk.set_blocks(&mac("1"), vec![sent]);
     app.keys("<CR>");
     assert_eq!(app.views(), ["1 chat", "file /up/a.png*"]);
+    // It goes by its own name, also the next time the app starts.
+    let titles = |shown: Shown| {
+        let head = shown.windows[1].head.clone().unwrap();
+        [
+            shown.tabs[0].title.clone(),
+            head.detail,
+            shown.status.detail,
+        ]
+    };
+    assert_eq!(titles(app.shown()), ["猫.png  mac"; 3]);
+    let again = App::from(Desk::new(Some(&app.desk.save())));
+    assert_eq!(titles(again.shown()), ["猫.png  mac"; 3]);
     app.keys("<C-w>h2<CR>");
     assert_eq!(app.views(), ["1 chat", "file /up/b.png*"]);
 }

@@ -811,6 +811,17 @@ impl Desk {
         });
     }
 
+    /// What a file of a message, sent or not, is called.
+    pub(super) fn file_name(&self, session: &SessionRef, path: &str) -> Option<String> {
+        let written = self.drafts.get(session).into_iter();
+        let written = written.flat_map(|draft| &draft.files);
+        let sent = self.blocks.get(session).into_iter().flatten();
+        written
+            .chain(sent.flat_map(|block| &block.files))
+            .find(|file| file.path == path)
+            .map(|file| file.name.clone())
+    }
+
     pub(super) fn attach(&mut self, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         if self.writes_own(self.pane()) {

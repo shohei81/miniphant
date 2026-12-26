@@ -451,13 +451,13 @@ impl Desk {
     fn split_view(&mut self, place: Where, out: &mut Vec<Effect>) {
         let pane = self.pane();
         let copy = match &pane.content {
-            Content::Text(view) => Some((view.clone(), pane.text.clone())),
+            Content::Text(view) => Some((view.clone(), pane.text.clone(), pane.name.clone())),
             _ => None,
         };
         let Some(window) = self.window_for(place) else {
             return;
         };
-        if let Some((view, text)) = copy {
+        if let Some((view, text, name)) = copy {
             if text.is_none() && !matches!(view, View::Execution { .. }) {
                 out.push(Effect::Load {
                     window,
@@ -466,6 +466,7 @@ impl Desk {
             }
             let pane = Pane {
                 text,
+                name,
                 ..Pane::showing(Content::Text(view))
             };
             self.panes.insert(window, pane);
@@ -573,7 +574,14 @@ impl Desk {
             }
             None => Where::Right,
         };
-        self.open_view(View::File { session, path }, None, place, out);
+        let name = self.file_name(&session, &path);
+        let view = View::File { session, path };
+        self.open_view(view.clone(), None, place, out);
+        // It did not open where there was no room.
+        let pane = self.pane_mut();
+        if pane.content == Content::Text(view) {
+            pane.name = name;
+        }
     }
 
     fn show_help(&mut self) {

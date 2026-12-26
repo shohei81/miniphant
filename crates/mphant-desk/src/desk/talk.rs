@@ -420,7 +420,7 @@ impl Desk {
     fn file_of(&self, spot: Spot, number: usize) -> Option<String> {
         let (block, _) = self.block_and_step(spot)?;
         let last = block.files.len().checked_sub(1)?;
-        Some(block.files[(number - 1).min(last)].clone())
+        Some(block.files[(number - 1).min(last)].path.clone())
     }
 
     /// The file a step read or changed.

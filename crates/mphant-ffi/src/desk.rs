@@ -486,8 +486,8 @@ pub struct DeskBlock {
     pub took_ms: Option<u64>,
     /// The code blocks in it, for `yc`.
     pub code: Vec<String>,
-    /// The paths of the files sent with it, as [`DeskView::File`] takes them.
-    pub files: Vec<String>,
+    /// The files sent with it.
+    pub files: Vec<DeskAttachment>,
 }
 
 /// Something an agent did.

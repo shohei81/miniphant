@@ -254,7 +254,7 @@ impl Desk {
                 self.tr("files", "ファイル").into()
             }
             Content::Text(View::Files { path, .. }) => format!("{path}/"),
-            Content::Text(View::File { path, .. }) => path.clone(),
+            Content::Text(View::File { path, .. }) => pane.name.as_ref().unwrap_or(path).clone(),
             Content::Text(View::Diff { .. }) => self.tr("changes", "変更").into(),
             Content::Text(View::Execution { .. }) => self.tr("steps", "実行内容").into(),
         };
