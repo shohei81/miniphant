@@ -1,7 +1,12 @@
-# The terminal widget for GTK 4; the runtime has none. A module of both
-# dev.miniphant.Miniphant.yml and dev.miniphant.Miniphant.prebuilt.yml.
+# The terminal widget for GTK 4; the runtime has none. A module of
+# dev.miniphant.Miniphant.yml, and of the manifest that
+# packaging/linux/flatpak-x86_64.sh writes.
 name: vte
 buildsystem: meson
+build-options:
+  # Meson would copy the SDK's lib64, where neither pkg-config nor the
+  # Flatpak's loader looks.
+  libdir: /app/lib
 config-opts:
   - -Dgtk3=false
   - -Dgtk4=true
