@@ -453,21 +453,31 @@ impl Desk {
     }
 
     fn help(&self, cells: usize) -> Text {
-        let rows: Vec<(String, &command::Spec)> = command::ALL
+        let rows: Vec<(Vec<String>, &command::Spec)> = command::ALL
             .iter()
             .map(|spec| {
                 let keys = self.keymap.bound(spec.name).into_iter().map(written);
-                (keys.collect::<Vec<_>>().join("  "), spec)
+                (keys.collect(), spec)
             })
             .collect();
         let widest = |texts: &mut dyn Iterator<Item = &str>| {
             texts.map(UnicodeWidthStr::width).max().unwrap_or_default()
         };
-        // Each column as wide as it has to be, with two cells after it.
-        let first = 2 + widest(&mut rows.iter().map(|(keys, _)| keys.as_str()));
+        // Each column as wide as it has to be, with two cells after it. Where
+        // that is too much, a command's keys stand below each other.
+        let beside = |keys: &Vec<String>| {
+            let all: usize = keys.iter().map(|key| key.width() + 2).sum();
+            all.max(2)
+        };
+        let all = rows.iter().map(|(keys, _)| beside(keys)).max();
+        let one = 2 + widest(&mut rows.iter().flat_map(|(keys, _)| keys).map(String::as_str));
         let titles = 2 + widest(&mut rows.iter().map(|(_, spec)| spec.title(self.japanese)));
         let names = widest(&mut rows.iter().map(|(_, spec)| spec.name));
+        let mut first = all.unwrap_or(one);
         let has_names = first + titles + names <= cells;
+        if first + titles > cells {
+            first = (cells * 2 / 5).clamp(one, first);
+        }
         let room = cells.saturating_sub(first).max(LEAST);
         let mut lines = Vec::new();
         let heading =
@@ -523,16 +533,18 @@ impl Desk {
                 }
             }
             last = family;
-            let mut keys = (keys.as_str(), first, Some(Paint::Key));
             let title = spec.title(self.japanese);
-            if has_names {
-                let name = (spec.name, 0, Some(Paint::Command));
-                lines.push(painted(&[keys, (title, titles, None), name]));
-                continue;
-            }
-            for part in wrapped(title, room) {
-                lines.push(painted(&[keys, (part, 0, None)]));
-                keys = ("", first, None);
+            let keys = packed(keys, first - 2);
+            let parts = wrapped(title, room);
+            for at in 0..keys.len().max(parts.len()) {
+                let keys = keys.get(at).map_or("", String::as_str);
+                let part = parts.get(at).copied().unwrap_or_default();
+                let mut columns = vec![(keys, first, Some(Paint::Key)), (part, 0, None)];
+                if has_names {
+                    columns[1].1 = titles;
+                    columns.push((spec.name, 0, Some(Paint::Command)));
+                }
+                lines.push(painted(&columns));
             }
         }
         // `]]` goes from one part to the next.
@@ -549,6 +561,21 @@ impl Desk {
 const EDGE: f64 = 16.0;
 /// What stands right of the keys has at least so many cells.
 const LEAST: usize = 16;
+
+/// Keys beside each other, in lines of at most so many cells.
+fn packed(keys: &[String], cells: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for key in keys {
+        match lines.last_mut() {
+            Some(line) if line.width() + 2 + key.width() <= cells => {
+                line.push_str("  ");
+                line.push_str(key);
+            }
+            _ => lines.push(key.clone()),
+        }
+    }
+    lines
+}
 
 /// A text in pieces of at most so many cells, broken between words.
 fn wrapped(text: &str, cells: usize) -> Vec<&str> {

@@ -498,6 +498,17 @@ fn the_list_of_keys_fits_its_window() {
         for line in lines(&app) {
             assert!(line.text.width() <= 58, "{}", line.text);
         }
+        // Several keys for one command take nothing from what it does.
+        let title = if japanese {
+            "右に分割"
+        } else {
+            "Split right"
+        };
+        let split = lines(&app)
+            .into_iter()
+            .find(|l| l.text.contains(title))
+            .unwrap();
+        assert!(split.text.find(title).unwrap() <= 26, "{}", split.text);
         app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
         assert!(has_names(&app));
         // One window for a while: wider without a new area.
