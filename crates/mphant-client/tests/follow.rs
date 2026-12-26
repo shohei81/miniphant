@@ -57,6 +57,7 @@ fn message(seq: u64, text: &str, done: bool) -> ChatMessage {
         done,
         failed: false,
         step: None,
+        files: Vec::new(),
     }
 }
 

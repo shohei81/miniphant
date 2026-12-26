@@ -1,3 +1,4 @@
+mod agents;
 mod commands;
 mod explain;
 mod files;
@@ -24,14 +25,18 @@ const USAGE: &str = "usage: mph <command>
                              scripts
   sessions [--watch | --json]
                              list sessions, and with --watch each change
-  new [harness] [folder] [--text T] [--no-vim] [--attach]
+  new [harness] [folder] [--model M] [--effort E] [--text T] [--no-vim] [--attach]
                              start a session with an agent such as claude, codex or
                              omp, or a shell without one, in the current folder
                              unless you name another, and print its number. A
-                             folder alone is written as a path: ./web. --text is
-                             submitted once it is ready, --no-vim leaves the Vim
-                             mode of the agent's text field as you configured it,
-                             and --attach shows the session here
+                             folder alone is written as a path: ./web. --model and
+                             --effort are for this session only, from what `agents`
+                             lists. --text is submitted once it is ready, --no-vim
+                             leaves the Vim mode of the agent's text field as you
+                             configured it, and --attach shows the session here
+  agents [agent] [--json]    list the agents of the hub's machine, whether you are
+                             signed in to them, and the models and efforts `new` can
+                             start them with
   attach <session>           show the session's terminal in this one; Ctrl-\\ Ctrl-n
                              leaves it, and it goes on
   close <session>            end a session and every program in it
@@ -61,6 +66,9 @@ const USAGE: &str = "usage: mph <command>
 --json prints one JSON object for scripts, and notices one per line as they come:
 status     {machine, sessions: <count>, needs_you, waiting: [session]}
 sessions   {machine, sessions: [session]}
+agents     {agents: [{agent, title, installed, version, signed_in, account,
+           default_model, default_effort, models: [{id, title, detail, efforts,
+           default_effort}], detail}]}, signed_in null when it does not say
 inbox      {machine, waiting: [screen]}
 read       screen
 commands   {commands: [{name, detail}]}
@@ -323,6 +331,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             return Err(misuse("--json prints one answer, so not with --watch"));
         }
         ["new", ref rest @ ..] => open::new(rest).await?,
+        ["agents", ref rest @ ..] => agents::run(rest).await?,
         // For the desktop apps, whose terminal surfaces run a command.
         ["attach", "--pipe", path] => tty::pipe(Path::new(path)).await?,
         ["attach", session] if !session.starts_with('-') => open::attach(session).await?,

@@ -7,6 +7,7 @@
 //! [`Command::Download`]: mphant_protocol::Command::Download
 //! [`stream`]: mphant_protocol::stream
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
+use mphant_protocol::ask::shown_name;
 use mphant_protocol::stream::{MAX_DATA, WINDOW};
 use mphant_protocol::{MAX_TRANSFER_BYTES, hex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -40,6 +42,8 @@ pub(crate) struct Upload {
     /// Where it is written, and where it goes once whole.
     part: PathBuf,
     path: PathBuf,
+    /// What the device calls it.
+    called: Option<String>,
     left: u64,
 }
 
@@ -52,6 +56,7 @@ impl Upload {
         store::create_private_dir(&folder)?;
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).context("no system randomness")?;
+        let called = shown_name(name);
         let name = format!("{}{}", hex::encode(&random), extension(name));
         let part = folder.join(format!(".{name}"));
         let file = File::options()
@@ -65,6 +70,7 @@ impl Upload {
             file,
             part,
             path: folder.join(name),
+            called,
             left: size,
         })
     }
@@ -86,6 +92,9 @@ impl Upload {
 
     /// Puts the whole file in its place and says where that is.
     pub(crate) fn finish(self) -> Result<String> {
+        if let Some(called) = &self.called {
+            store::write_private(&name_file(&self.path), called.as_bytes())?;
+        }
         fs::rename(&self.part, &self.path)
             .with_context(|| format!("cannot create {}", self.path.display()))?;
         self.path
@@ -100,6 +109,35 @@ impl Drop for Upload {
         // Nothing is there any more once it is in its place.
         let _ = fs::remove_file(&self.part);
     }
+}
+
+/// Where it is kept what the device calls the upload at `path`. An agent gets
+/// a path without anything odd in it.
+fn name_file(path: &Path) -> PathBuf {
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(".name");
+    path.with_file_name(name)
+}
+
+/// What the device that sent the file at `path` calls it, if one did.
+pub(crate) fn uploaded_as(path: &Path) -> Option<String> {
+    is_upload(path.to_str()?)
+        .then(|| fs::read_to_string(name_file(path)).ok())
+        .flatten()
+}
+
+/// Whether [`Upload`] made this path, though the file may be gone by now.
+pub(crate) fn is_upload(path: &str) -> bool {
+    let Some((folder, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
+    folder.starts_with('/')
+        && folder.ends_with("/uploads")
+        && stem.len() == 16
+        && hex::decode(stem).is_some()
+        && extension.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The extension of the device's `name`, with its dot, by which an agent
@@ -246,12 +284,14 @@ mod tests {
         upload.take(b"hi").unwrap();
         let path = PathBuf::from(upload.finish().unwrap());
         assert_eq!(path.extension().unwrap(), "jpg");
+        assert_eq!(uploaded_as(&path).as_deref(), Some("photo.JPG"));
 
         let day = Duration::from_secs(24 * 60 * 60);
         sweep(&home, SystemTime::now() + 6 * day).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"hi");
         sweep(&home, SystemTime::now() + 8 * day).unwrap();
         assert!(!path.exists());
+        assert_eq!(fs::read_dir(folder(&home)).unwrap().count(), 0);
         fs::remove_dir_all(home).unwrap();
     }
 

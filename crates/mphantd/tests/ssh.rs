@@ -382,13 +382,11 @@ async fn a_session_and_a_shell_share_a_connection_and_the_session_outlives_it() 
         rows: 24,
         dark: true,
     };
-    let open = Command::NewSession {
+    let open = Command::NewSession(NewSession {
         cwd: remote.home.project().to_str().unwrap().into(),
-        harness: None,
-        text: None,
         viewport: Some(viewport),
-        vim: false,
-    };
+        ..NewSession::default()
+    });
     let ServerMessage::SessionOpened { session, .. } = client.call(open).await.unwrap() else {
         panic!("no session opened");
     };

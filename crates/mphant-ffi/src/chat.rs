@@ -166,6 +166,7 @@ mod tests {
                 target: Some(target.into()),
                 ..Step::default()
             }),
+            files: Vec::new(),
         };
         let steps = vec![
             step(StepKind::Read, "a.rs", false),

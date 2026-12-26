@@ -2,6 +2,29 @@
 # A stand-in for Claude Code: it draws its text field between two rules,
 # writes its transcript, and does what the line it is given says.
 
+# What it is asked before it is started for a conversation.
+case "$1 $2" in
+'--version ') echo '2.1.358 (Claude Code)'; exit ;;
+'auth status')
+  [ -e "$HOME/signed-in" ] || { echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; }
+  echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","email":"someone@example.com"}'
+  exit
+  ;;
+'auth login')
+  echo 'Paste code here:'
+  IFS= read -r code
+  [ "$code" = right ] || exit 1
+  touch "$HOME/signed-in"
+  exit
+  ;;
+'-p --safe-mode')
+  cat >/dev/null
+  echo '{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"default","displayName":"Default"},{"value":"opus","displayName":"Opus 5.6","supportedEffortLevels":["low","high"]}]}}}'
+  exit
+  ;;
+esac
+echo "$*" >"$HOME/started-with"
+
 id=none
 while [ $# -gt 0 ]; do
   if [ "$1" = --session-id ]; then

@@ -285,8 +285,17 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
     match message["role"].as_str() {
         Some("user") => {
             let text = text_of(&message["content"], &["text"]);
-            if !text.trim().is_empty() {
-                events.push(put(id, at, Role::User, text));
+            // The picture itself is in `content`; where it was is only here.
+            let shown = message["richText"].as_array().into_iter().flatten();
+            let paths: Vec<String> = shown
+                .filter(|part| part["type"] == "image")
+                .filter_map(|part| Some(part["link"].as_str()?.to_owned()))
+                .collect();
+            if !text.trim().is_empty() || !paths.is_empty() {
+                events.push(put(id.clone(), at, Role::User, text));
+            }
+            if !paths.is_empty() {
+                events.push(Event::Attach { key: id, paths });
             }
         }
         Some("assistant") => {

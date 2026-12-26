@@ -30,6 +30,10 @@ fn part_event(id: &str, created: i64, role: &str, data: &str) -> Option<Event> {
             Role::User,
             part["text"].as_str()?.to_owned(),
         )),
+        ("file", "user") => Some(Event::Attach {
+            key: id.to_owned(),
+            paths: vec![part["source"]["path"].as_str()?.to_owned()],
+        }),
         // A reply shows once it has words; the row exists before them.
         ("text", "assistant") if part["text"].as_str().is_none_or(|t| t.trim().is_empty()) => None,
         ("text", "assistant") => Some(Event::Put {

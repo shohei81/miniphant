@@ -151,6 +151,17 @@ fn user_query(text: &str) -> Option<&str> {
     Some(text[start..end].trim())
 }
 
+/// Where Grok put the pictures of a prompt, as it tells the model in
+/// `<image_files>`: `1. /home/me/.grok/…/image-….png`, a line each.
+fn pictures(text: &str) -> impl Iterator<Item = String> {
+    let listed = text.trim_start().strip_prefix("<image_files>");
+    listed.into_iter().flat_map(str::lines).filter_map(|line| {
+        let (number, path) = line.split_once(". ")?;
+        let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        (numbered && path.starts_with('/')).then(|| path.to_owned())
+    })
+}
+
 /// Whether a Grok Build tool message reports a step that failed, was
 /// rejected or was declined.
 fn failed(message: &Value) -> bool {
@@ -246,7 +257,7 @@ pub(super) fn record(path: &Path, place: &Place) -> Result<Option<Record>> {
 /// One message of the conversation Grok Build keeps, as the model sees it:
 /// `{"role":"user"|"assistant"|"tool","content":[…]}`. The context and
 /// reminders Grok adds to the user's turn are left out.
-fn message_events(key: &str, at: i64, message: &Value, events: &mut Vec<Event>) {
+pub(super) fn message_events(key: &str, at: i64, message: &Value, events: &mut Vec<Event>) {
     let parts = message["content"]
         .as_array()
         .map(Vec::as_slice)
@@ -260,6 +271,12 @@ fn message_events(key: &str, at: i64, message: &Value, events: &mut Vec<Event>) 
                 .collect();
             if !typed.is_empty() {
                 events.push(put(key.to_owned(), at, Role::User, typed.join("\n")));
+                let texts = parts.iter().filter_map(|part| part["text"].as_str());
+                let paths: Vec<String> = texts.flat_map(pictures).collect();
+                if !paths.is_empty() {
+                    let key = key.to_owned();
+                    events.push(Event::Attach { key, paths });
+                }
             }
         }
         Some("assistant") => {

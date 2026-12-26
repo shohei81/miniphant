@@ -119,6 +119,8 @@ pub struct Device {
     pulse: watch::Sender<Pulse>,
     /// What the codes it was paired with seal other machines with.
     pub(crate) shares: introduce::Shares,
+    /// The hub on this computer, or that there is none, once the app said it.
+    pub(crate) own_hub: watch::Sender<Option<Option<String>>>,
 }
 
 /// Where an endpoint sends and hears.
@@ -322,7 +324,20 @@ impl Device {
                 beat: 0,
             }),
             shares: Default::default(),
+            own_hub: watch::Sender::new(None),
         })
+    }
+
+    /// Says which hub runs on this computer, by its certificate's fingerprint
+    /// in hex, or that none does. Every machine this device is connected to
+    /// hears it, now and later, and shows the two as one
+    /// ([`mphant_protocol::DeviceInfo::machine`]).
+    pub fn set_machine(&self, hub: Option<String>) {
+        self.own_hub.send_if_modified(|said| {
+            let news = said.as_ref() != Some(&hub);
+            *said = Some(hub);
+            news
+        });
     }
 
     /// What a hub knows this device by.

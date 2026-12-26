@@ -39,6 +39,9 @@ pub struct Device {
     /// from this machine only, over SSH or because it is here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+    /// The hub on its own computer, as it says: [`DeviceInfo::machine`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_hub: Option<String>,
 }
 
 /// Who may connect: the digests of the devices' secrets, and by the keys of
@@ -113,8 +116,11 @@ pub fn enroll(
     let _held = lock(home)?;
     let mut devices = list(home)?;
     let before = devices.iter().position(|d| d.keys.contains(&peer));
-    let name = match before {
-        Some(before) => devices.remove(before).name,
+    let (name, own_hub) = match before {
+        Some(before) => {
+            let before = devices.remove(before);
+            (before.name, before.own_hub)
+        }
         None => {
             let asked = shown_name(&asks.name).filter(|name| check_name(name).is_ok());
             let name = asked.unwrap_or_else(|| {
@@ -125,7 +131,7 @@ pub fn enroll(
                 };
                 kind.to_owned()
             });
-            free_name(&devices, name)
+            (free_name(&devices, name), None)
         }
     };
     // Its other keys are only its word: one that is another device's stays
@@ -146,6 +152,7 @@ pub fn enroll(
         kind: asks.kind,
         platform: asks.platform.as_deref().and_then(shown_name),
         keys,
+        own_hub,
     };
     devices.push(device.clone());
     save(home, &devices)?;
@@ -196,6 +203,7 @@ pub fn join(home: &Path, name: &str, kind: DeviceKind, control: bool) -> Result<
         kind,
         platform: None,
         keys: Vec::new(),
+        own_hub: None,
     });
     save(home, &devices)?;
     Ok(secret)
@@ -229,6 +237,23 @@ pub fn rename(home: &Path, from: &str, to: &str) -> Result<()> {
         .find(|d| d.name == from)
         .with_context(|| format!("no device named `{from}`"))?;
     device.name = to.to_owned();
+    save(home, &devices)
+}
+
+/// Keeps what the device with this digest says of the hub on its own
+/// computer. One that is not in the registry, as `mphd` itself, is on this
+/// one.
+pub fn set_own_hub(home: &Path, token_sha256: &str, hub: Option<String>) -> Result<()> {
+    if hub.as_deref().is_some_and(|hub| key_of(hub).is_none()) {
+        bail!("that is no hub's fingerprint");
+    }
+    let _held = lock(home)?;
+    let mut devices = list(home)?;
+    let mut all = devices.iter_mut();
+    match all.find(|d| d.token_sha256 == token_sha256 && d.own_hub != hub) {
+        Some(device) => device.own_hub = hub,
+        None => return Ok(()),
+    }
     save(home, &devices)
 }
 
@@ -297,6 +322,9 @@ pub fn info(home: &Path, this: &str, connected: impl Fn(&str) -> bool) -> Result
         last_seen: seen.get(&device.token_sha256).copied(),
         connected: connected(&device.token_sha256),
         this: device.token_sha256 == this,
+        // Any of its processes may have come first here.
+        id: device.keys.iter().min().map(|key| digest(key)),
+        machine: device.own_hub,
         name: device.name,
         kind: device.kind,
         platform: device.platform,
@@ -451,6 +479,30 @@ mod tests {
         let kept = fs::read_to_string(path(&home)).unwrap();
         assert!(!kept.contains("bot:"), "{kept}");
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_device_is_the_same_one_on_every_machine_whichever_key_it_came_with() {
+        let ids = ["here", "there"].map(|machine| {
+            let home = home(machine);
+            let peer = if machine == "here" { 2 } else { 3 };
+            let mut mph = asks("mph");
+            mph.keys = [2, 3].map(|n| hex::encode(&[n; 32])).to_vec();
+            let (device, _) = enroll(&home, [peer; 32], &mph, true).unwrap();
+            enroll(&home, [9; 32], &asks("other"), true).unwrap();
+            let own = "ab".repeat(32);
+            set_own_hub(&home, &device.token_sha256, Some(own.clone())).unwrap();
+            assert!(set_own_hub(&home, &device.token_sha256, Some("ab".into())).is_err());
+            // Paired anew, it does not have to say it again.
+            enroll(&home, [peer; 32], &mph, true).unwrap();
+            let listed = info(&home, "", |_| false).unwrap();
+            let (mine, other): (Vec<_>, Vec<_>) = listed.iter().partition(|d| d.name == "mph");
+            assert_eq!(mine[0].machine, Some(own));
+            assert_ne!(mine[0].id, other[0].id);
+            fs::remove_dir_all(&home).unwrap();
+            mine[0].id.clone().unwrap()
+        });
+        assert_eq!(ids[0], ids[1]);
     }
 
     #[test]

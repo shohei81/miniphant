@@ -13,7 +13,7 @@ From a phone the same sessions can be read, answered and started, by touch.
 
 | Area | Decision |
 | --- | --- |
-| Agents | Any coding agent that runs in a terminal. It always runs in its own interface there. The apps keep no list of any agent's menus, models or commands: they ask the hub, which reads the agent's screen, and show the real terminal for the rest. |
+| Agents | Any coding agent that runs in a terminal. It always runs in its own interface there. The apps keep no list of any agent's menus, models or commands: they ask the hub, which asks the agent's own commands or reads its screen, and show the real terminal for the rest. |
 | Terminals | The hub's own. A small process holds them, so agents outlive the hub, its updates and every app ([terminals.md](terminals.md)). |
 | Hub | `mphd`, one per machine, Rust, one binary, plain files. Everything devices know comes from it. |
 | Keyboard | One model for both desktop apps, in Rust (`crates/mphant-desk`): windows, tabs, keys, commands, pickers, texts with a cursor. The apps draw what it says ([keys.md](keys.md)). |
@@ -81,11 +81,35 @@ files, on one connection; the types and their meaning are in
   new list before the answer.
 - A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
   status or kind read as "unknown".
-- The hub says its version in `Welcome`. This is protocol **17**. It speaks to
+- The hub says its version in `Welcome`. This is protocol **18**. It speaks to
   17 and later only: a client that meets an older hub says that Miniphant must
   be updated there, and tries again slowly.
 - Read-only devices can see everything a session shows. What types, starts,
   ends, renames, or looks at folders beyond the sessions' own needs control.
+
+### How agents are run
+
+The hub starts the program its maker ships, in a terminal, and nothing sits
+between you and it: what an agent can do there on the day it is released works
+in Miniphant too, with your own settings, plugins and sign-in. A protocol made
+for editors, such as ACP, would put another program in its place, which knows
+less than the agent's own interface, and a session begun in one could not simply
+go on in the other. So what a conversation shows is read from what the agent
+writes down itself, and its terminal is always one key away.
+
+- **What can be started** (`StartOptions`): for Claude Code, Codex, omp,
+  opencode and Grok Build the version, whether you are signed in, the models,
+  their efforts and what is used when nothing is chosen. The hub asks each
+  agent's own commands, all at once and in the background: when it starts, after
+  a sign-in, and when somebody asks and the answers are older than a minute.
+  Names, addresses and keys in what they print are neither passed on nor logged.
+- **A model and an effort** count for the session they were chosen for. The
+  agent's settings stay as they are; opencode alone remembers by itself which
+  effort a model was used with last. Only what the agent lists is taken.
+- **Installing and signing in** (`SetUpAgent`) runs the maker's own command in a
+  session that ends with it, with a code to type elsewhere where there is one.
+  Grok Build is not started while you are signed out: it would open a browser by
+  itself.
 
 ### What the hub reads for a device
 
@@ -113,8 +137,10 @@ files, on one connection; the types and their meaning are in
   of one when asked ([session-view.md](session-view.md#steps)).
 - **Usage**: how much of an account's limits is used, as the agents recorded
   it on that machine. Nothing is asked of their services.
-- **Uploads**: a photo or file a phone sends for an agent to read lands in the
-  hub's directory and is deleted after a week.
+- **Uploads**: a photo or file a device sends for an agent to read lands in the
+  hub's directory and is deleted after a week. The agent gets its path in front
+  of the message; in the conversation it is a file of that message again, under
+  the name it had on the device, also where the agent made a picture of it.
 
 ### Connections
 

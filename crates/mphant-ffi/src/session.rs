@@ -149,6 +149,9 @@ pub struct StartOptions {
     /// The folders sessions were last started in, the latest first, then
     /// those the hub knows from elsewhere, the likeliest first.
     pub folders: Vec<KnownFolder>,
+    /// The harnesses are being asked now: what is said of them may be old
+    /// or missing. Ask again after a second.
+    pub more: bool,
 }
 
 /// A coding agent the hub can start.
@@ -161,6 +164,87 @@ pub struct Harness {
     pub title: String,
     /// Whether its program is on the machine.
     pub installed: bool,
+    /// Its version, e.g. `2.1.358`. Like all that follows absent while the
+    /// hub has not asked it yet, when it did not answer, and for a harness
+    /// the hub only knows how to start.
+    pub version: Option<String>,
+    pub account: AgentAccount,
+    /// The models a session can be started with, in the harness's order.
+    pub models: Vec<AgentModel>,
+    /// What it uses when no model is chosen: an [`AgentModel::id`], also one
+    /// that is not listed.
+    pub default_model: Option<String>,
+    /// The effort it uses when none is chosen, when that is not simply the
+    /// model's own ([`AgentModel::default_effort`]).
+    pub default_effort: Option<String>,
+    /// Why no model can be chosen, in a sentence, when there is a reason.
+    pub detail: Option<String>,
+    /// What [`Hub::set_up_agent`] can do for it.
+    pub steps: Vec<SetUpStep>,
+}
+
+/// Whether the user is signed in to a harness.
+#[uniffi::remote(Enum)]
+pub enum AgentAccount {
+    SignedOut,
+    SignedIn {
+        /// With what, in two or three words without a name or an address:
+        /// `Claude Max`, `ChatGPT`, `API key`, `3 providers`. May be empty.
+        with: String,
+    },
+    /// The hub cannot tell, or not yet.
+    Unknown,
+}
+
+/// A model a harness offers.
+#[uniffi::remote(Record)]
+pub struct AgentModel {
+    /// What [`NewSession::model`] takes.
+    pub id: String,
+    /// What people call it, e.g. `Opus 5.6`.
+    pub title: String,
+    /// What tells it from others, in a few words, e.g. its provider.
+    pub detail: Option<String>,
+    /// The efforts it can work with, for [`NewSession::effort`], the
+    /// smallest first where the harness has an order: its own words, such as
+    /// `high`. Empty when it has none to choose.
+    pub efforts: Vec<String>,
+    /// The one of them it uses when none is chosen, when that is known.
+    pub default_effort: Option<String>,
+}
+
+/// What a harness needs before it can be used: [`Hub::set_up_agent`].
+#[uniffi::remote(Enum)]
+pub enum SetUpStep {
+    Install,
+    SignIn,
+}
+
+/// A session to open: [`Hub::new_session`].
+#[uniffi::remote(Record)]
+pub struct NewSession {
+    /// An existing folder of the machine, absolute or starting with `~`.
+    pub cwd: String,
+    /// A [`Harness::name`]; a shell without one.
+    #[uniffi(default = None)]
+    pub harness: Option<String>,
+    /// An [`AgentModel::id`] the harness lists, for this session; without
+    /// one the harness decides.
+    #[uniffi(default = None)]
+    pub model: Option<String>,
+    /// One of the model's [`AgentModel::efforts`], or of the default model's
+    /// without `model`; without one the harness decides.
+    #[uniffi(default = None)]
+    pub effort: Option<String>,
+    /// What is submitted first, once it takes input.
+    #[uniffi(default = None)]
+    pub text: Option<String>,
+    /// The size of its terminal until a device shows it with another.
+    #[uniffi(default = None)]
+    pub viewport: Option<Viewport>,
+    /// The harness's text field starts in its Vim mode, this once.
+    #[uniffi(default = false)]
+    pub vim: bool,
 }
 
 /// A folder the hub proposes for a new session.
@@ -291,6 +375,23 @@ pub struct ChatMessage {
     pub failed: bool,
     /// What the action was, for [`ChatRole::Action`].
     pub step: Option<Step>,
+    /// The files the user sent with it, in their order. `text` does not name
+    /// them. Only the user's messages have any.
+    #[uniffi(default = [])]
+    pub files: Vec<MessageFile>,
+}
+
+/// A file that goes with a [`ChatMessage`].
+#[uniffi::remote(Record)]
+pub struct MessageFile {
+    /// What to call it, e.g. `sketch.png`.
+    pub name: String,
+    /// For [`Hub::download`]: absolute, on the machine.
+    pub path: String,
+    /// It is a picture a device can show.
+    pub picture: bool,
+    /// In bytes; absent when the file is not there any more.
+    pub size: Option<u64>,
 }
 
 /// Something an agent did.
@@ -385,24 +486,24 @@ impl Hub {
         reply(self.client.folders(path).await)
     }
 
-    /// Opens a terminal in `cwd`, running `harness` ([`Harness::name`]) or a
-    /// shell without one, and submits `text` to it first. Returns once it
-    /// takes input or asks something. With `vim`, the harness's text field
-    /// starts in its Vim mode, this once. The terminal has the size of
-    /// `viewport` until a device shows it with another.
-    pub async fn new_session(
+    /// Opens a terminal, running a harness or a shell. Returns once it takes
+    /// input or asks something. Refused with a model or an effort the
+    /// harness does not list, and for a harness whose start would sign the
+    /// user in.
+    pub async fn new_session(&self, new: NewSession) -> Result<OpenedSession, HubError> {
+        reply(self.client.new_session(new).await)
+    }
+
+    /// Opens a session in which the harness's own command installs it or
+    /// signs the user in ([`Harness::steps`]). It ends with that command;
+    /// ask for [`start_options`](Self::start_options) again then.
+    pub async fn set_up_agent(
         &self,
-        cwd: String,
-        harness: Option<String>,
-        text: Option<String>,
+        harness: String,
+        step: SetUpStep,
         viewport: Option<Viewport>,
-        vim: bool,
     ) -> Result<OpenedSession, HubError> {
-        reply(
-            self.client
-                .new_session(cwd, harness, text, viewport, vim)
-                .await,
-        )
+        reply(self.client.set_up_agent(harness, step, viewport).await)
     }
 
     /// Ends the session: its terminal and every program in it.

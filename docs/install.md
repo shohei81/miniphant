@@ -298,7 +298,9 @@ runs until the machine is restarted, or until you end it with
 `mphd doctor` tells which coding agents the hub can start on this machine and
 what is in the way of the others. It looks at
 
-- **the agents**: whether each one's program is found, and its version;
+- **the agents**: whether each one's program is found, its version, whether you
+  are signed in, and how many models it has and which it uses, as `mph agents`
+  lists them;
 - **the hub's service**: the installer's launch agent `dev.miniphant.hub`, the
   Mac app's `dev.miniphant.app.hub`, or the systemd user unit
   `mphd.service`, and the `PATH` it starts the hub with;

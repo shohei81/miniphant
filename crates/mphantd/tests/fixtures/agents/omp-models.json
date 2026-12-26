@@ -1,0 +1,138 @@
+{
+ "models": [
+  {
+   "provider": "anthropic",
+   "kind": "chat",
+   "id": "claude-haiku-4-5",
+   "selector": "anthropic/claude-haiku-4-5",
+   "name": "Claude Haiku 4.5",
+   "contextWindow": 200000,
+   "maxTokens": 64000,
+   "reasoning": true,
+   "thinking": [
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "cacheRead": 0.1,
+    "cacheWrite": 1.25,
+    "input": 1,
+    "output": 5
+   },
+   "pricingStatus": "fixed",
+   "compat": null
+  },
+  {
+   "provider": "anthropic",
+   "kind": "chat",
+   "id": "claude-opus-5-6",
+   "selector": "anthropic/claude-opus-5-6",
+   "name": "Claude Opus 5.6",
+   "contextWindow": 1000000,
+   "maxTokens": 128000,
+   "reasoning": true,
+   "thinking": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 4,
+    "output": 20,
+    "cacheRead": 0.2,
+    "cacheWrite": 5
+   },
+   "pricingStatus": "fixed",
+   "compat": null
+  },
+  {
+   "provider": "openai-codex",
+   "kind": "chat",
+   "id": "gpt-6.3-astra",
+   "selector": "openai-codex/gpt-6.3-astra",
+   "name": "GPT-6.3 Astra",
+   "contextWindow": 272000,
+   "maxTokens": 128000,
+   "reasoning": true,
+   "thinking": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "persistent"
+   ],
+   "input": [
+    "text",
+    "image",
+    "audio"
+   ],
+   "cost": {
+    "input": 8,
+    "output": 40,
+    "cacheRead": 0.4,
+    "cacheWrite": 0
+   },
+   "pricingStatus": "fixed",
+   "compat": null
+  },
+  {
+   "provider": "antigravity-cli",
+   "kind": "chat",
+   "id": "gpt-oss-120b-medium",
+   "selector": "antigravity-cli/gpt-oss-120b-medium",
+   "name": "GPT-OSS 120B (Medium)",
+   "contextWindow": 131072,
+   "maxTokens": 32768,
+   "reasoning": false,
+   "thinking": null,
+   "input": [
+    "text"
+   ],
+   "cost": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 0.09,
+    "output": 0.36
+   },
+   "pricingStatus": "fixed",
+   "compat": null
+  },
+  {
+   "provider": "local",
+   "kind": "transcription",
+   "id": "claude-haiku-4-5",
+   "selector": "local/whisper",
+   "name": "Whisper",
+   "contextWindow": 200000,
+   "maxTokens": 64000,
+   "reasoning": true,
+   "thinking": null,
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "cacheRead": 0.1,
+    "cacheWrite": 1.25,
+    "input": 1,
+    "output": 5
+   },
+   "pricingStatus": "fixed",
+   "compat": null
+  }
+ ]
+}

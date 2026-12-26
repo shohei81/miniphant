@@ -9,6 +9,7 @@
 //! its entries mean, [`messages`] keeps what they made, and [`step`] and
 //! [`patch`] make out what the agent did.
 
+mod attached;
 mod claude;
 mod codex;
 mod find;

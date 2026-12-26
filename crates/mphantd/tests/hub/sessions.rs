@@ -149,13 +149,12 @@ impl Device {
     }
 
     async fn open(&mut self, folder: &Path, harness: Option<&str>) -> String {
-        let open = Command::NewSession {
+        let open = Command::NewSession(NewSession {
             cwd: folder.to_str().unwrap().into(),
             harness: harness.map(str::to_owned),
-            text: None,
             viewport: Some(viewport(80, 24)),
-            vim: false,
-        };
+            ..NewSession::default()
+        });
         match self.ask(open).await {
             ServerMessage::SessionOpened {
                 session,
@@ -164,6 +163,24 @@ impl Device {
             } => session,
             answer => panic!("{answer:?}"),
         }
+    }
+
+    /// What the hub says of Claude Code, once that is as `wanted`.
+    async fn claude(&mut self, wanted: impl Fn(&Harness) -> bool) -> Harness {
+        for _ in 0..300 {
+            let ServerMessage::StartOptions { harnesses, .. } =
+                self.ask(Command::StartOptions).await
+            else {
+                panic!("nothing to start");
+            };
+            let mut harnesses = harnesses.into_iter();
+            let claude = harnesses.find(|harness| harness.name == "claude").unwrap();
+            if wanted(&claude) {
+                return claude;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("Claude Code never said it");
     }
 
     async fn attach(&mut self, session: &str, viewport: Option<Viewport>) {
@@ -234,13 +251,10 @@ async fn a_shell_opens_is_typed_into_named_and_closed() {
     let hub = Hub::start(&home).await;
     let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
     let refused = laptop
-        .refused(Command::NewSession {
+        .refused(Command::NewSession(NewSession {
             cwd: "relative/proj".into(),
-            harness: None,
-            text: None,
-            viewport: None,
-            vim: false,
-        })
+            ..NewSession::default()
+        }))
         .await;
     assert!(refused.contains("relative/proj"), "{refused}");
 
@@ -670,13 +684,13 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
 
     // With the first message given along, and right after it opened.
     for early in [true, false] {
-        let open = Command::NewSession {
+        let open = Command::NewSession(NewSession {
             cwd: folder.to_str().unwrap().into(),
             harness: Some("claude".into()),
             text: early.then(|| "hello again".into()),
             viewport: Some(viewport(80, 24)),
-            vim: false,
-        };
+            ..NewSession::default()
+        });
         let ServerMessage::SessionOpened {
             session,
             unsent: None,
@@ -781,13 +795,10 @@ async fn a_read_only_device_changes_nothing() {
     for refused in [
         Command::StartOptions,
         Command::Folders { path: "~".into() },
-        Command::NewSession {
+        Command::NewSession(NewSession {
             cwd: "~".into(),
-            harness: None,
-            text: None,
-            viewport: None,
-            vim: false,
-        },
+            ..NewSession::default()
+        }),
         Command::CloseSession { session: id() },
         Command::RenameSession {
             session: id(),
@@ -870,6 +881,46 @@ async fn files_go_to_the_hub_and_back() {
         .refused(upload(MAX_TRANSFER_BYTES as usize + 1))
         .await;
     assert_eq!(refused, "a file has at most 32 MiB");
+
+    // In the conversation it is a file again, called as it was.
+    let wide = Command::NewSession(NewSession {
+        cwd: home.project().to_str().unwrap().into(),
+        harness: Some("claude".into()),
+        // The stand-in's text field has one row.
+        viewport: Some(viewport(250, 24)),
+        ..NewSession::default()
+    });
+    let ServerMessage::SessionOpened {
+        session: claude, ..
+    } = laptop.ask(wide).await
+    else {
+        panic!("no session opened");
+    };
+    laptop.done(prompt(&claude, &path)).await;
+    let chat = Command::SessionChat {
+        session: claude.clone(),
+        limit: 10,
+    };
+    let sent = timeout(WAIT, async {
+        loop {
+            let ServerMessage::SessionHistory { messages, .. } = laptop.ask(chat.clone()).await
+            else {
+                panic!("no history");
+            };
+            if let Some(sent) = messages.into_iter().find(|m| m.role == Role::User) {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let sent = sent.await.expect("the message is in the conversation");
+    let file = MessageFile {
+        name: "photo.PNG".into(),
+        path: path.clone(),
+        picture: true,
+        size: Some(photo.len() as u64),
+    };
+    assert_eq!((sent.text.as_str(), sent.files), ("", vec![file]));
 
     // An absolute path only for a device that may type anyway.
     let download = |path: &str| Command::Download {

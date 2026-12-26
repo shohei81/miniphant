@@ -83,8 +83,16 @@ fn messages(line: &[u8], events: &mut Vec<Event>, turns: &mut Turns) {
                 _ => return,
             };
             let text = text_of(&item["content"], &["text", "Text"]);
-            if !text.trim().is_empty() {
-                events.push(put(key, at, role, text));
+            let parts = item["content"].as_array().into_iter().flatten();
+            let paths: Vec<String> = parts
+                .filter(|part| part["type"] == "local_image")
+                .filter_map(|part| Some(part["path"].as_str()?.to_owned()))
+                .collect();
+            if !text.trim().is_empty() || !paths.is_empty() {
+                events.push(put(key.clone(), at, role, text));
+            }
+            if !paths.is_empty() {
+                events.push(Event::Attach { key, paths });
             }
         }
         ("event_msg", "thread_rolled_back") => {

@@ -6,6 +6,8 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::{Home, Step, start_fake_hub, welcome};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use mphant_protocol::{
     AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, Request,
     ServerMessage, Session, UsageWindow,
@@ -44,11 +46,40 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             text: SCREEN.into(),
         },
         Command::Read { .. } => failed("the session ended"),
-        Command::NewSession { text, .. } => ServerMessage::SessionOpened {
+        Command::NewSession(NewSession { text, .. }) => ServerMessage::SessionOpened {
             id,
             session: "5".into(),
             unsent: text.map(|_| "it asks something first".into()),
         },
+        Command::StartOptions => {
+            // Every other answer is a first one, before the agents were heard.
+            static ASKED: AtomicUsize = AtomicUsize::new(0);
+            let more = ASKED.fetch_add(1, Ordering::Relaxed).is_multiple_of(2);
+            let mut harnesses = json!([
+                { "name": "claude", "title": "Claude Code", "installed": true },
+                { "name": "grok", "title": "Grok Build", "installed": false },
+            ]);
+            if !more {
+                harnesses[0] = json!({
+                    "name": "claude", "title": "Claude Code", "installed": true,
+                    "version": "2.1.358",
+                    "account": { "state": "signed_in", "with": "Claude Max" },
+                    "models": [
+                        { "id": "opus", "title": "Opus 5.6", "efforts": ["low", "high"] },
+                        { "id": "haiku", "title": "Haiku 5.5" },
+                    ],
+                    "default_model": "opus",
+                    "default_effort": "high",
+                });
+            }
+            ServerMessage::StartOptions {
+                id,
+                home: "/home/me".into(),
+                harnesses: serde_json::from_value(harnesses).unwrap(),
+                folders: vec![],
+                more,
+            }
+        }
         Command::AgentCommands { session } => {
             let command = |name: &str, detail: &str| AgentCommand {
                 name: name.into(),
@@ -249,6 +280,13 @@ async fn a_new_session_starts_here_and_prints_its_number() {
         last(&got),
         new(&format!("{here}/src"), Some("codex"), false)
     );
+    home.ok(&["new", "claude", "--model", "opus", "--effort", "high"]);
+    let sent = last(&got);
+    assert!(
+        matches!(&sent, Command::NewSession(NewSession { model: Some(model), effort: Some(effort), .. })
+            if model == "opus" && effort == "high"),
+        "{sent:?}"
+    );
     home.ok(&["new", "~/web"]);
     assert_eq!(last(&got), new("~/web", None, false));
 
@@ -263,7 +301,7 @@ async fn a_new_session_starts_here_and_prints_its_number() {
     );
     let sent = last(&got);
     assert!(
-        matches!(&sent, Command::NewSession { text: Some(text), .. } if text == "fix it"),
+        matches!(&sent, Command::NewSession(NewSession { text: Some(text), .. }) if text == "fix it"),
         "{sent:?}"
     );
 }

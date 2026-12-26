@@ -8,7 +8,8 @@
 
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, DeviceInfo, DiffTurn, EngineUsage, FileBody, FileDiff,
-    FileEntry, FolderEntry, Harness, KnownFolder, Question, ServerMessage, TextMatch, Viewport,
+    FileEntry, FolderEntry, Harness, KnownFolder, NewSession, Question, ServerMessage, SetUpStep,
+    TextMatch, Viewport,
 };
 
 use crate::{Client, Error, Result};
@@ -23,6 +24,8 @@ pub struct StartOptions {
     /// The folders sessions were last started in, the latest first, then
     /// those the hub knows from elsewhere, the likeliest first.
     pub folders: Vec<KnownFolder>,
+    /// The harnesses are being asked now: ask again after a second.
+    pub more: bool,
 }
 
 /// The folders in one of the hub's machine, from [`Client::folders`].
@@ -148,20 +151,22 @@ impl Client {
     }
 
     /// Opens a session: see [`Command::NewSession`].
-    pub async fn new_session(
+    pub async fn new_session(&self, new: NewSession) -> Reply<Opened> {
+        opened(self.call(Command::NewSession(new)).await?)
+    }
+
+    /// Opens a session that installs a harness or signs in to it: see
+    /// [`Command::SetUpAgent`].
+    pub async fn set_up_agent(
         &self,
-        cwd: String,
-        harness: Option<String>,
-        text: Option<String>,
+        harness: String,
+        step: SetUpStep,
         viewport: Option<Viewport>,
-        vim: bool,
     ) -> Reply<Opened> {
-        let command = Command::NewSession {
-            cwd,
+        let command = Command::SetUpAgent {
             harness,
-            text,
+            step,
             viewport,
-            vim,
         };
         opened(self.call(command).await?)
     }
@@ -425,11 +430,13 @@ pub fn start_options(answer: ServerMessage) -> Reply<StartOptions> {
             home,
             harnesses,
             folders,
+            more,
             ..
         } => Ok(StartOptions {
             home,
             harnesses,
             folders,
+            more,
         }),
         other => Err(Box::new(other)),
     })
@@ -452,7 +459,7 @@ pub fn folders(answer: ServerMessage) -> Reply<Folders> {
     })
 }
 
-/// The answer to [`Command::NewSession`].
+/// The answer to [`Command::NewSession`] and [`Command::SetUpAgent`].
 pub fn opened(answer: ServerMessage) -> Reply<Opened> {
     read(answer, "a new session", |answer| match answer {
         ServerMessage::SessionOpened {

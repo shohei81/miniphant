@@ -28,6 +28,13 @@ pub struct DeviceInfo {
     pub connected: bool,
     /// It is this one.
     pub this: bool,
+    /// The same for one device on every machine it is paired with. Absent for
+    /// one that has no key, as it came over SSH or runs there.
+    pub id: Option<String>,
+    /// The hub on the device's own computer, by its
+    /// [`crate::device::login_machine_id`], as the device says
+    /// ([`crate::Device::set_machine`]).
+    pub machine: Option<String>,
 }
 
 pub type DeviceInvited = mphant_client::Invited;

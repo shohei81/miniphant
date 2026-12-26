@@ -9,7 +9,6 @@ use mphant_protocol::{Command, MAX_MESSAGE_BYTES, ServerMessage};
 use tokio::task::spawn_blocking;
 
 use crate::devices::Device;
-use crate::terminals::NewSession;
 use crate::worktree::Reader;
 use crate::{Hub, files, transcript, usage, worktree};
 
@@ -38,10 +37,12 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::Download { .. }
         | Command::Diff { .. }
         | Command::Usage
+        | Command::OwnHub { .. }
         | Command::SeenNotice { .. } => true,
         Command::StartOptions
         | Command::Folders { .. }
-        | Command::NewSession { .. }
+        | Command::NewSession(_)
+        | Command::SetUpAgent { .. }
         | Command::CloseSession { .. }
         | Command::RenameSession { .. }
         | Command::Prompt { .. }
@@ -109,12 +110,13 @@ impl Hub {
         let mut notice = None;
         match command {
             Command::StartOptions => {
-                let (home, harnesses, folders) = terminals.start_options().await;
+                let (home, harnesses, folders, more) = terminals.start_options().await;
                 return Ok(ServerMessage::StartOptions {
                     id,
                     home,
                     harnesses,
                     folders,
+                    more,
                 });
             }
             Command::Folders { path } => {
@@ -127,25 +129,24 @@ impl Hub {
                     truncated,
                 });
             }
-            Command::NewSession {
-                cwd,
-                harness,
-                text,
-                viewport,
-                vim,
-            } => {
-                let new = NewSession {
-                    cwd,
-                    harness,
-                    text,
-                    viewport,
-                    vim,
-                };
+            Command::NewSession(new) => {
                 let (session, unsent) = terminals.open(new).await?;
                 return Ok(ServerMessage::SessionOpened {
                     id,
                     session,
                     unsent,
+                });
+            }
+            Command::SetUpAgent {
+                harness,
+                step,
+                viewport,
+            } => {
+                let session = terminals.set_up(&harness, step, viewport).await?;
+                return Ok(ServerMessage::SessionOpened {
+                    id,
+                    session,
+                    unsent: None,
                 });
             }
             Command::CloseSession { session } => terminals.close(&session).await?,
@@ -251,6 +252,7 @@ impl Hub {
             | Command::Devices
             | Command::RenameDevice { .. }
             | Command::RevokeDevice { .. }
+            | Command::OwnHub { .. }
             | Command::Introduce { .. }
             | Command::Visible { .. }
             | Command::AnswerAsk { .. } => unreachable!("carried out by the connection"),

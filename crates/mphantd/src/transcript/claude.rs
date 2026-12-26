@@ -215,9 +215,29 @@ pub(super) fn parse(line: &[u8], spot: &Spot, events: &mut Vec<Event>, chain: &m
     }
 }
 
+/// The paths in `[Image: source: /tmp/a.png]`, one a part.
+fn pictures(content: &Value) -> Vec<String> {
+    let parts = content.as_array().into_iter().flatten();
+    parts
+        .filter_map(|part| {
+            let path = part["text"].as_str()?.strip_prefix("[Image: source: ")?;
+            Some(path.strip_suffix(']')?.to_owned())
+        })
+        .collect()
+}
+
 /// The messages one Claude Code entry makes.
 fn messages(entry: &Entry, events: &mut Vec<Event>) {
-    if entry.is_meta || entry.is_compact_summary {
+    if entry.is_meta {
+        // Beside a prompt with pictures: where each of them was.
+        let paths = pictures(&entry.message["content"]);
+        if !paths.is_empty() {
+            let key = entry.uuid.clone();
+            events.push(Event::Attach { key, paths });
+        }
+        return;
+    }
+    if entry.is_compact_summary {
         return;
     }
     let at = time(entry.timestamp.as_deref());

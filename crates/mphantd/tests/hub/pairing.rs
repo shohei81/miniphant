@@ -9,7 +9,7 @@ use mphant_client::{
     Status,
 };
 use mphant_protocol::login::Login;
-use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, ServerMessage};
+use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, NewSession, ServerMessage};
 use mphantd::devices;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -274,13 +274,10 @@ async fn what_one_device_saw_clears_the_notifications_of_all() {
         matches!(&refused, ServerMessage::Failed { message, .. } if message == "no such session"),
         "{refused:?}"
     );
-    let open = Command::NewSession {
+    let open = Command::NewSession(NewSession {
         cwd: home.project().to_str().unwrap().into(),
-        harness: None,
-        text: None,
-        viewport: None,
-        vim: false,
-    };
+        ..NewSession::default()
+    });
     let ServerMessage::SessionOpened { session, .. } = laptop.call(open).await.unwrap() else {
         panic!("no session opened");
     };
@@ -415,13 +412,10 @@ async fn a_device_that_may_only_watch_reads_no_files_of_a_session_at_home() {
         .await
         .unwrap();
     let opened = laptop
-        .call(Command::NewSession {
+        .call(Command::NewSession(NewSession {
             cwd: home.user().to_str().unwrap().into(),
-            harness: None,
-            text: None,
-            viewport: None,
-            vim: false,
-        })
+            ..NewSession::default()
+        }))
         .await
         .unwrap();
     let ServerMessage::SessionOpened { session, .. } = opened else {
@@ -508,13 +502,10 @@ async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
     let login = pair(&home.0, "laptop", true);
     let mut laptop = Connection::open(&login, None).await.unwrap();
     let opened = laptop
-        .call(Command::NewSession {
+        .call(Command::NewSession(NewSession {
             cwd: folder.to_str().unwrap().into(),
-            harness: None,
-            text: None,
-            viewport: None,
-            vim: false,
-        })
+            ..NewSession::default()
+        }))
         .await
         .unwrap();
     let ServerMessage::SessionOpened { session, .. } = opened else {

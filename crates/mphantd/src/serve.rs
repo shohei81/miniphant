@@ -613,6 +613,13 @@ impl Connection {
                 Ok(()) => self.done(id),
                 Err(e) => self.answer(&failed(id, &e)),
             },
+            Command::OwnHub { hub } => {
+                let (home, digest) = (&self.hub.config.home, &self.device.token_sha256);
+                match devices::set_own_hub(home, digest, hub) {
+                    Ok(()) => self.done(id),
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
             Command::Visible { on } => {
                 // What comes through SSH looks like this machine too: there the
                 // client takes no machine that is let in both ways.
@@ -664,7 +671,8 @@ impl Connection {
             Command::StartOptions
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
-            | Command::NewSession { .. }
+            | Command::NewSession(_)
+            | Command::SetUpAgent { .. }
             | Command::CloseSession { .. }
             | Command::Prompt { .. }
             | Command::Files { .. }
@@ -1193,6 +1201,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         kind: DeviceKind::Computer,
         platform: None,
         keys: Vec::new(),
+        own_hub: None,
     };
     let peer = Peer::new(&config.home)?;
     let terminals = Terminals::start(Setup {

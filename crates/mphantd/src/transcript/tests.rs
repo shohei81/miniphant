@@ -1,3 +1,4 @@
+mod attached;
 mod claude;
 mod codex;
 mod find;

@@ -126,26 +126,32 @@ pub fn used(home: &Path, folder: &str, now: u64) -> Result<()> {
     store::write_private(&recent_path(home), &serde_json::to_vec(&all)?)
 }
 
-/// The folders to propose for a new session: those sessions were started
-/// in, then what zoxide and ghq know, where they are on `path`. Each once,
-/// and only those that are there.
-pub async fn known(home: &Path, path: &OsStr) -> Vec<KnownFolder> {
-    known_within(ASKING, home, path).await
+/// The folders zoxide and ghq know, where these are on `path`.
+pub async fn elsewhere(path: &OsStr) -> Vec<String> {
+    elsewhere_within(ASKING, path).await
 }
 
-/// [`known`], where each program has as long as `limit` to answer.
-async fn known_within(limit: Duration, home: &Path, path: &OsStr) -> Vec<KnownFolder> {
+/// [`elsewhere`], where each program has as long as `limit` to answer.
+async fn elsewhere_within(limit: Duration, path: &OsStr) -> Vec<String> {
     let (visited, cloned) = tokio::join!(
         ask(limit, path, "zoxide", &["query", "-l"]),
         ask(limit, path, "ghq", &["list", "-p"]),
     );
+    visited
+        .lines()
+        .chain(cloned.lines())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The folders to propose for a new session: those sessions were started
+/// in, then those known `elsewhere`. Each once, and only those that are
+/// there.
+pub fn known(home: &Path, elsewhere: Vec<String>) -> Vec<KnownFolder> {
     let recent = recent(home)
         .into_iter()
         .map(|known| (known.path, Some(known.used_at)));
-    let listed = visited
-        .lines()
-        .chain(cloned.lines())
-        .map(|line| (line.to_owned(), None));
+    let listed = elsewhere.into_iter().map(|path| (path, None));
     let mut told = HashSet::new();
     recent
         .chain(listed)
@@ -232,7 +238,8 @@ mod tests {
         // A machine with neither zoxide nor ghq, and no session yet.
         let bare = root.join("bare");
         fs::create_dir_all(&bare).unwrap();
-        assert_eq!(known(&home, bare.as_os_str()).await, []);
+        let none = elsewhere(bare.as_os_str()).await;
+        assert_eq!(known(&home, none), []);
 
         used(&home, &a, 10).unwrap();
         used(&home, &b, 20).unwrap();
@@ -242,21 +249,21 @@ mod tests {
             used_at: Some(at),
         };
         let expected = vec![recent(&a, 30), recent(&b, 20)];
-        assert_eq!(known(&home, bare.as_os_str()).await, expected);
+        assert_eq!(known(&home, Vec::new()), expected);
 
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         script(&bin.join("zoxide"), &format!("{c}\n{a}\n/gone/away"));
         script(&bin.join("ghq"), &format!("{d}\n{c}"));
         let path = std::env::join_paths([bin.as_path(), Path::new("/bin")]).unwrap();
-        let elsewhere = |path: &str| KnownFolder {
+        let listed = |path: &str| KnownFolder {
             path: path.to_owned(),
             used_at: None,
         };
-        let expected = vec![recent(&a, 30), recent(&b, 20), elsewhere(&c), elsewhere(&d)];
+        let expected = vec![recent(&a, 30), recent(&b, 20), listed(&c), listed(&d)];
         // A busy machine may take long to start them.
-        let found = known_within(Duration::from_secs(60), &home, &path).await;
-        assert_eq!(found, expected);
+        let found = elsewhere_within(Duration::from_secs(60), &path).await;
+        assert_eq!(known(&home, found), expected);
         fs::remove_dir_all(root).unwrap();
     }
 

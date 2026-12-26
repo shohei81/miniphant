@@ -697,6 +697,15 @@ async fn pump(
     });
     let mut incoming = hub.incoming;
     let mut out = Outbox::new(hub.sink, hub.next_id);
+    // An older hub would take it for a broken connection.
+    let mut own_hub = shares
+        .filter(|_| protocol >= 18)
+        .map(|device| device.own_hub.subscribe());
+    if let Some(own_hub) = &mut own_hub
+        && let Some(hub) = own_hub.borrow_and_update().clone()
+    {
+        out.request(Command::OwnHub { hub });
+    }
     // What to say to the app once the hub answered.
     let mut making_visible: Option<u64> =
         visible.then(|| out.request(Command::Visible { on: true }));
@@ -785,6 +794,13 @@ async fn pump(
                 relayed.changed().await.ok()?;
                 Some(*relayed.borrow_and_update())
             } => say_route(Route::Peer { relayed }),
+            Some(hub) = async {
+                let own_hub = own_hub.as_mut()?;
+                own_hub.changed().await.ok()?;
+                own_hub.borrow_and_update().clone()
+            } => {
+                out.request(Command::OwnHub { hub });
+            }
             received = incoming.next(sent) => match received {
                 Err(e) => return lost(e),
                 Ok(Received::Data { channel, bytes }) => {

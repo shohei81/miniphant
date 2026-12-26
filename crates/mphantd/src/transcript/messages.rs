@@ -9,6 +9,7 @@ use mphant_protocol::{ChatMessage, Role};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::attached;
 use super::reader::Read;
 use super::step::{self, Call, Lines, shorten};
 use super::{KEPT, MAX_TEXT, MAX_TITLE};
@@ -51,6 +52,9 @@ pub(super) enum Event {
         lines: Option<Lines>,
         spot: Option<Spot>,
     },
+    /// Pictures of the user's latest message, which its text only has marks
+    /// for. `key` stands for this entry, which may be read more than once.
+    Attach { key: String, paths: Vec<String> },
     /// The harness went back to before the earliest of the messages these
     /// keys made: that one and every later one are gone.
     Rewind { keys: Vec<String> },
@@ -213,6 +217,10 @@ struct Kept {
     place: Place,
     /// When a step began, in milliseconds since the Unix epoch.
     began: Option<i64>,
+    /// What the transcript has for a message of the user, files and all.
+    said: String,
+    /// The entries that told of its pictures.
+    attached: Vec<String>,
 }
 
 /// Where a step is in its transcript.
@@ -256,13 +264,30 @@ impl Transcript {
                 call,
                 spot,
             } => {
-                let text = shorten(&text, MAX_TEXT);
+                let mut said = String::new();
+                let mut files = Vec::new();
+                let text = if role == Role::User {
+                    // Read again, it would lose its pictures.
+                    if self.find(&key).is_some_and(|kept| kept.said == text) {
+                        return None;
+                    }
+                    let (rest, paths) = attached::cut(&text, false);
+                    files.extend(paths.into_iter().map(attached::file));
+                    let rest = shorten(rest, MAX_TEXT);
+                    said = text;
+                    rest
+                } else {
+                    shorten(&text, MAX_TEXT)
+                };
                 let began = call.as_ref().and_then(|call| call.began);
                 let step = call.map(|call| call.shown(self.cwd.as_deref()));
                 if let Some(kept) = self.find(&key) {
                     let message = &mut kept.message;
                     let before = message.clone();
                     message.text = text;
+                    message.files = files;
+                    kept.said = said;
+                    kept.attached.clear();
                     // A call read again after its end tells nothing new.
                     if done || !message.done || role != Role::Action {
                         message.step = step;
@@ -282,6 +307,7 @@ impl Transcript {
                     done,
                     failed,
                     step,
+                    files,
                 };
                 self.seqs.insert(key.clone(), message.seq);
                 self.messages.push_back(Kept {
@@ -292,6 +318,8 @@ impl Transcript {
                         result: None,
                     },
                     began,
+                    said,
+                    attached: Vec::new(),
                 });
                 if self.messages.len() > KEPT
                     && let Some(oldest) = self.messages.pop_front()

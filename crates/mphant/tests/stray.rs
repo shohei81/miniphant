@@ -18,7 +18,7 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             text: "shown".into(),
         },
         // A command that opens something answered as if it had only run.
-        Command::NewSession { .. } => ServerMessage::Done { id, notice: None },
+        Command::NewSession(_) => ServerMessage::Done { id, notice: None },
         other => panic!("the fake hub was not meant to get {other:?}"),
     };
     vec![Step::send(&reply)]

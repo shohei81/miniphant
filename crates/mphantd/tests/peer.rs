@@ -281,6 +281,34 @@ async fn a_code_pairs_a_phone_that_then_reaches_the_hub_directly() {
     assert!(refused.is_err(), "it may only watch");
 }
 
+#[tokio::test]
+async fn a_computer_says_which_hub_is_on_it_now_and_when_that_changes() {
+    let studio = Studio::new("own-hub", None).await;
+    let laptop = Device::on_this_machine(DeviceKey::generate());
+    let own = "ab".repeat(32);
+    // Before there is a connection.
+    laptop.set_machine(Some(own.clone()));
+    let enrolled = studio.pair(&laptop, "laptop").await;
+    let _app = App::open(enrolled.login, Some(laptop.clone())).await;
+    let says = async |wanted: Option<String>| {
+        let heard = async {
+            loop {
+                let devices = studio.app.client.devices().await.unwrap().unwrap();
+                let laptop = devices.iter().find(|d| d.name == "laptop").unwrap();
+                assert!(laptop.id.is_some());
+                if laptop.machine == wanted {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(WAIT, heard).await.expect("the hub heard of it");
+    };
+    says(Some(own)).await;
+    laptop.set_machine(None);
+    says(None).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_carries_what_finds_no_direct_way() {
     let relay = Relay::start(Some("s3cret")).await;

@@ -301,6 +301,14 @@ impl Device {
         self.0.network_changed();
     }
 
+    /// Says which hub runs on this computer, by its
+    /// [`login_machine_id`], or that none does: when the app starts, and
+    /// whenever that changes. Every machine this device is connected to hears
+    /// it, and names it in its [`crate::devices::DeviceInfo::machine`].
+    pub fn set_machine(&self, id: Option<String>) {
+        self.0.set_machine(id);
+    }
+
     /// Gets a login with an invitation: what a scanned code holds, or a link
     /// that was pasted or opened; for links other machines wrote there is
     /// [`enroll_with_all`](Self::enroll_with_all). `name` is what the machine is to call this

@@ -1,9 +1,9 @@
 //! `mphd doctor`: which coding agents the hub finds on this machine, and
 //! what keeps its terminals, its service or its relay from working, with a
 //! line on how to fix each. It only looks: it writes nothing, not even the
-//! hub's home, starts no terminal host and reaches no network. A harness
-//! asked for its version may set up its own cache directories, as OpenCode
-//! does. What it knows of the services also starts them, for `mphd join`
+//! hub's home, and starts no terminal host. A harness asked for its version
+//! and models may set up its own cache directories, as OpenCode does, and
+//! look for newer models. What it knows of the services also starts them, for `mphd join`
 //! alone ([`start_service`]).
 //!
 //! A harness needs its program on `PATH`. One this shell finds may still be
@@ -18,27 +18,19 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mphant_protocol::login::RelayAt;
+use mphant_protocol::{AgentAccount, AgentModel};
 use mphant_term::Incompatible;
 use serde::Serialize;
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use crate::agents::KNOWN;
+use crate::agents::{self, Asked, Env, KNOWN};
 use crate::peer;
 
-/// How long a harness has to print its version.
-const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the firewall has to say what it blocks.
+const FIREWALL_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long launchd or systemd has to take a service on.
 const MANAGER_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Harnesses not asked for `--version`, which may do more than print it:
-/// Grok Build updates itself when it starts unless told not to, and Hermes
-/// looks for a newer release.
-const NO_VERSION: &[&str] = &["grok", "hermes"];
-
-/// The most of a `--version` answer read.
-const VERSION_BYTES: u64 = 4096;
 
 /// Programs that know folders to propose for a new session, and where they
 /// come from. The hub does without them.
@@ -65,8 +57,13 @@ struct Check {
     program: &'static str,
     /// Where that program was found on `PATH`.
     path: Option<PathBuf>,
-    /// The first line it printed for `--version`, when asked.
     version: Option<String>,
+    /// Whether the user is signed in to it, and what sessions can be started
+    /// with, as the apps show it.
+    account: AgentAccount,
+    models: Vec<AgentModel>,
+    default_model: Option<String>,
+    default_effort: Option<String>,
     /// What is wrong, when something is.
     problem: Option<String>,
     /// One line on how to fix it.
@@ -240,7 +237,7 @@ async fn firewalled() -> bool {
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
-    let Ok(Ok(output)) = tokio::time::timeout(VERSION_TIMEOUT, asked).await else {
+    let Ok(Ok(output)) = tokio::time::timeout(FIREWALL_TIMEOUT, asked).await else {
         return false;
     };
     let said = String::from_utf8_lossy(&output.stdout);
@@ -251,7 +248,10 @@ async fn firewalled() -> bool {
 struct Machine {
     /// `PATH`, as the hub would search it.
     path: Option<OsString>,
-    version_timeout: Duration,
+    /// What the harnesses are asked with.
+    env: Env,
+    /// How long they have to answer; as long as the hub gives them if none.
+    limit: Option<Duration>,
     /// The hub services installed, whose PATH is compared with `path`.
     services: Vec<Service>,
 }
@@ -289,7 +289,8 @@ pub async fn run(args: &[&str]) -> Result<()> {
     };
     let machine = Machine {
         path: std::env::var_os("PATH"),
-        version_timeout: VERSION_TIMEOUT,
+        env: Env::own(),
+        limit: None,
         services,
     };
     let mut relay = relay(&home);
@@ -327,14 +328,28 @@ async fn check(machine: &Machine) -> Vec<Check> {
             program,
             path: None,
             version: None,
+            account: AgentAccount::Unknown,
+            models: Vec::new(),
+            default_model: None,
+            default_effort: None,
             problem: None,
             hint: None,
             warnings: Vec::new(),
         };
         match find(machine.path.as_deref(), program) {
             Found::Runnable(path) => {
-                if !NO_VERSION.contains(&harness.name) {
-                    check.version = version(&path, machine.version_timeout).await;
+                let asked = Asked {
+                    program: &path,
+                    env: &machine.env,
+                    limit: machine.limit.unwrap_or_else(|| agents::limit(harness)),
+                };
+                let said = asked.ask(harness).await;
+                check.version = said.version;
+                check.account = said.account;
+                if let Some(models) = said.models {
+                    check.models = models.list;
+                    check.default_model = models.default;
+                    check.default_effort = models.default_effort;
                 }
                 check
                     .warnings
@@ -775,54 +790,26 @@ pub(crate) fn find(path: Option<&std::ffi::OsStr>, program: &str) -> Found {
     found
 }
 
-/// The first line `program --version` prints, if it answers in time and
-/// succeeds. Whatever it started is killed with it.
-async fn version(program: &Path, timeout: Duration) -> Option<String> {
-    let mut child = Command::new(program)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let group = i32::try_from(child.id()?).ok()?;
-    let mut stdout = child.stdout.take()?.take(VERSION_BYTES);
-    let mut stderr = child.stderr.take()?.take(VERSION_BYTES);
-    let answer = async {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let (read_out, read_err) =
-            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
-        read_out.ok()?;
-        read_err.ok()?;
-        if !child.wait().await.ok()?.success() {
-            return None;
-        }
-        first_line(&out).or_else(|| first_line(&err))
+/// Whether the user is signed in, and what there is to choose from.
+fn usable(check: &Check) -> Option<String> {
+    let account = match &check.account {
+        AgentAccount::Unknown => None,
+        AgentAccount::SignedOut => Some("not signed in".to_owned()),
+        AgentAccount::SignedIn { with } if with.is_empty() => Some("signed in".to_owned()),
+        AgentAccount::SignedIn { with } => Some(format!("signed in: {with}")),
     };
-    let answered = tokio::time::timeout(timeout, answer).await;
-    if answered.is_err() {
-        // SAFETY: the group's leader was not waited for, so its number is
-        // still this group's.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
-    }
-    answered.ok().flatten()
-}
-
-/// The first line with something on it, without control characters, which
-/// could otherwise drive the terminal.
-fn first_line(bytes: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .map(|line| {
-            line.chars()
-                .filter(|c| !c.is_control())
-                .take(120)
-                .collect::<String>()
-        })
-        .map(|line| line.trim().to_owned())
-        .find(|line| !line.is_empty())
+    let models = match check.models.len() {
+        0 => None,
+        1 => Some("1 model".to_owned()),
+        n => Some(format!("{n} models")),
+    };
+    let used = check.default_model.as_ref().map(|model| {
+        let effort = check.default_effort.as_ref();
+        let effort = effort.map_or(String::new(), |effort| format!(" with effort {effort}"));
+        format!("uses {model}{effort}")
+    });
+    let said: Vec<String> = [account, models, used].into_iter().flatten().collect();
+    (!said.is_empty()).then(|| said.join("; "))
 }
 
 fn text(report: &Report) -> String {
@@ -849,6 +836,9 @@ fn text(report: &Report) -> String {
             "  {state:<8} {:<10} {:<14} {detail}",
             check.name, check.title
         );
+        if let Some(usable) = usable(check) {
+            let _ = writeln!(out, "  {:<8} {usable}", "");
+        }
         if let Some(hint) = &check.hint {
             let _ = writeln!(out, "  {:<8} fix: {hint}", "");
         }
@@ -994,7 +984,8 @@ mod tests {
     fn machine(path: &[&Path]) -> Machine {
         Machine {
             path: Some(std::env::join_paths(path).unwrap()),
-            version_timeout: Duration::from_secs(20),
+            env: Env::own(),
+            limit: Some(Duration::from_secs(20)),
             services: Vec::new(),
         }
     }
@@ -1192,8 +1183,6 @@ mod tests {
             0o755,
         );
         script(&second, "codex", "echo 10.9.2 >&2", 0o755);
-        // Grok is never asked: its version would fail the test.
-        script(&second, "grok", "exit 1", 0o755);
         script(&second, "omp", "exit 3", 0o755);
         script(&first, "claude", "echo 1", 0o600);
         let checks = check(&machine(&[&first, &second])).await;
@@ -1204,10 +1193,8 @@ mod tests {
             opencode.path.as_deref(),
             Some(second.join("opencode").as_path())
         );
-        assert_eq!(opencode.version.as_deref(), Some("opencode 1.2.3[0m"));
+        assert_eq!(opencode.version.as_deref(), Some("1.2.3"));
         assert_eq!(get(&checks, "codex").version.as_deref(), Some("10.9.2"));
-        let grok = get(&checks, "grok");
-        assert!(grok.ok && grok.version.is_none());
         // On PATH but its version failed: usable all the same.
         let omp = get(&checks, "omp");
         assert!(omp.ok && omp.version.is_none());
@@ -1228,7 +1215,7 @@ mod tests {
         script(&dir, "opencode", "sleep 30", 0o755);
         let started = std::time::Instant::now();
         let mut machine = machine(&[&dir]);
-        machine.version_timeout = Duration::from_millis(500);
+        machine.limit = Some(Duration::from_millis(500));
         let checks = check(&machine).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         let opencode = get(&checks, "opencode");

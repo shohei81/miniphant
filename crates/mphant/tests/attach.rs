@@ -165,7 +165,7 @@ async fn serve(
             Some(Ok(Message::Text(text))) => {
                 let Request { id, command } = serde_json::from_str(&text).unwrap();
                 match &command {
-                    Command::NewSession { .. } => {
+                    Command::NewSession(_) => {
                         answers.push(send(&ServerMessage::SessionOpened {
                             id,
                             session: "3".into(),
@@ -339,7 +339,7 @@ async fn a_new_session_can_be_shown_at_once() {
     let mut pty = Pty::start(home.command(&["new", "claude", "--attach"]));
     let started = hub.hear().await;
     assert!(
-        matches!(started, Heard::Command(Command::NewSession { .. })),
+        matches!(started, Heard::Command(Command::NewSession(_))),
         "{started:?}"
     );
     assert_eq!(hub.attached().await, Some((80, 24)));

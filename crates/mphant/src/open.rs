@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 use anyhow::{Context, Result, bail};
 use mphant_client::replies;
 use mphant_client::tty::{self, Ended};
-use mphant_protocol::Command;
+use mphant_protocol::{Command, NewSession};
 
 use crate::explain::misuse;
 use crate::login::{self, connect};
@@ -19,6 +19,8 @@ use crate::{own_session, reply};
 struct New {
     harness: Option<String>,
     folder: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
     text: Option<String>,
     no_vim: bool,
     attach: bool,
@@ -35,9 +37,16 @@ fn parse(args: &[&str]) -> Result<New> {
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
         match arg {
-            "--text" => {
-                let text = args.next().ok_or_else(|| misuse("--text needs a value"))?;
-                new.text = Some(text.to_owned());
+            "--text" | "--model" | "--effort" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| misuse(format!("{arg} needs a value")))?;
+                let to = match arg {
+                    "--text" => &mut new.text,
+                    "--model" => &mut new.model,
+                    _ => &mut new.effort,
+                };
+                *to = Some(value.to_owned());
             }
             "--no-vim" => new.no_vim = true,
             "--attach" => new.attach = true,
@@ -73,8 +82,8 @@ fn absolute(folder: &str) -> Result<String> {
         .map_err(|path| anyhow::anyhow!("{} is not UTF-8", path.display()))
 }
 
-/// `new [harness] [folder] [--text T] [--no-vim] [--attach]`, given the
-/// words after `new`. Prints the new session's number, for scripts, unless
+/// `new [harness] [folder] [--model M] [--effort E] [--text T] [--no-vim]
+/// [--attach]`, given the words after `new`. Prints the new session's number, for scripts, unless
 /// it is shown here.
 pub async fn new(args: &[&str]) -> Result<()> {
     let new = parse(args)?;
@@ -82,13 +91,15 @@ pub async fn new(args: &[&str]) -> Result<()> {
         // Before there is a session nobody sees.
         needs_terminal()?;
     }
-    let start = Command::NewSession {
+    let start = Command::NewSession(NewSession {
         cwd: absolute(new.folder.as_deref().unwrap_or("."))?,
         vim: new.harness.is_some() && !new.no_vim,
         harness: new.harness,
+        model: new.model,
+        effort: new.effort,
         text: new.text,
-        viewport: None,
-    };
+        ..NewSession::default()
+    });
     let opened = {
         let mut hub = connect().await?;
         reply(replies::opened(hub.call(start).await?))?

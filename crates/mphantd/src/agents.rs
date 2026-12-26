@@ -1,15 +1,11 @@
-//! Which coding agent runs in a terminal, and how each is started.
+//! Which coding agent runs in a terminal, how each is started, and with what.
 
-use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::Stdio;
-use std::time::Duration;
 
-use anyhow::Result;
-use serde_json::json;
+use anyhow::{Context, Result};
+use mphant_protocol::SetUpStep;
+use serde_json::{Value, json};
 use tokio::process::Command;
-use tokio::time::timeout;
 
 use crate::store;
 

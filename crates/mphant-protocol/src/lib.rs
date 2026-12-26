@@ -17,7 +17,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///
 /// - 17: the hub keeps the terminals of its machine itself and sends them
 ///   as they are ([`Command::Attach`]).
-pub const PROTOCOL_VERSION: u32 = 17;
+/// - 18: harnesses say what they can be started with ([`Harness::models`])
+///   and are set up from a device ([`Command::SetUpAgent`]); a device says
+///   which hub is on its own computer ([`Command::OwnHub`]).
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -304,6 +307,31 @@ pub struct Harness {
     pub title: String,
     /// Whether its program is on the hub's machine.
     pub installed: bool,
+    /// Its version, e.g. `2.1.358`. Like all that follows absent while the
+    /// hub has not asked it yet, when it did not answer, and for a harness
+    /// the hub only knows how to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub account: AgentAccount,
+    /// The models a session can be started with, in the harness's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<AgentModel>,
+    /// What it uses when no model is chosen: an [`AgentModel::id`], also one
+    /// that is not listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// The effort it uses when none is chosen, when that is not simply the
+    /// model's own ([`AgentModel::default_effort`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// Why no model can be chosen, in a sentence to show, when there is a
+    /// reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// What [`Command::SetUpAgent`] can do for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<SetUpStep>,
 }
 
 /// A folder the hub proposes for a new session.
@@ -381,6 +409,25 @@ pub struct ChatMessage {
     /// actions have one, and every one does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<Step>,
+    /// The files the user sent with it, in their order. `text` does not name
+    /// them. Only the user's messages have any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<MessageFile>,
+}
+
+/// A file that goes with a [`ChatMessage`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MessageFile {
+    /// What to call it, e.g. `sketch.png`.
+    pub name: String,
+    /// For [`Command::Download`]: absolute, on the hub's machine.
+    pub path: String,
+    /// It is a picture a device can show.
+    #[serde(default)]
+    pub picture: bool,
+    /// In bytes; absent when the file is not there any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 /// Something an agent did, as a list of steps shows it.
@@ -480,7 +527,8 @@ pub struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     /// What a session can be started with on this machine. Answered with
-    /// [`ServerMessage::StartOptions`].
+    /// [`ServerMessage::StartOptions`], at once with what is known: when
+    /// that says there is `more` on its way, ask again after a second.
     StartOptions,
     /// Lists the folders in `path`, for choosing where a session works: an
     /// absolute folder of the hub's machine, `~` for the home folder.
