@@ -2072,7 +2072,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@にメッセージ"
+            "value" : "%1$@へのメッセージ"
           }
         }
       }

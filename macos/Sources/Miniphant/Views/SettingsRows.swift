@@ -708,8 +708,8 @@ struct AgentRows {
 
     /// What stands there until a hub says what there is.
     private static let usual = [
-        ("claude", "Claude Code"), ("codex", "Codex"), ("omp", "omp"), ("grok", "Grok"),
-        ("opencode", "opencode"),
+        ("claude", "Claude Code"), ("codex", "Codex"), ("omp", "omp"),
+        ("opencode", "opencode"), ("grok", "Grok Build"),
     ]
 
     func rows(on machine: HubSession?) -> [PageRow] {

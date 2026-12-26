@@ -39,9 +39,9 @@ MAC = (
     "connect-add connect-reaching connect-number connect-confirm connect-confirm-both connect-terminal connect-install connect-asks"
 ).split()
 PHONE = (
-    "sessions machines machine connect-add connect-scan connect-old connect-done connect-asks add-ssh ssh-trust ssh-no-hub new-session new-session-agent new-session-model "
+    "sessions machines machine connect-add connect-scan connect-old connect-done connect-asks add-ssh ssh-trust ssh-no-hub new-session new-session-agent new-session-model new-session-models "
     "chat chat-files compose-files menu plus commands approval question other dialog execution step terminal "
-    "settings settings-appearance settings-agents settings-prompts settings-conversation settings-terminal settings-keys "
+    "settings settings-appearance settings-appearance-theme settings-colours settings-agents settings-prompts settings-conversation settings-terminal settings-keys "
     "settings-notifications settings-security settings-ssh settings-about"
 ).split()
 

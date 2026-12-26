@@ -326,7 +326,9 @@ struct Entry: Identifiable {
             seq: message.seq, user: message.role == .user, text: message.text, steps: [],
             folds: false, tookMs: nil,
             code: message.role == .agent ? Markdown.code(in: message.text) : [],
-            files: message.files.map(\.path))
+            files: message.files.map {
+                DeskAttachment(name: $0.name, path: $0.path, picture: $0.picture, size: $0.size)
+            })
     }
 
     private init(steps: ArraySlice<ChatMessage>, tookMs: UInt64?, running: Bool) {

@@ -322,3 +322,7 @@ table: the one of the screen counts.
 | This machine | このマシン |
 | Remove from this phone | このスマートフォンから削除 |
 | Its sessions go on. Only this phone forgets it. | セッションは続きます。このスマートフォンの登録だけが消えます。 |
+| New sessions in {name} | 新しいセッションは {name} |
+| New sessions in the folder used last | 新しいセッションは前回のフォルダ |
+| The agent's own command for it runs in a terminal on {name}. | {name}のターミナルで、エージェント公式のコマンドを実行します。 |
+| Cancel | キャンセル |

@@ -1684,6 +1684,15 @@ body:not(.light) .swatch.lt {
   display: none;
 }
 
+.samples .swatch {
+  height: 28px;
+  border-radius: 8px;
+}
+
+.samples .cell+.cell::before {
+  left: 78px;
+}
+
 .themes {
   right: 40px;
   top: 84px;
