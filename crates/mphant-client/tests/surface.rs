@@ -94,6 +94,7 @@ impl Stage {
             typing: Typing::Insert,
             input: None,
             agent: None,
+            starting: false,
         };
         send(&mut self.ws, &ServerMessage::Terminal { channel, state }).await;
         assert_eq!(self.heard().await, Heard::Size(cols, rows));

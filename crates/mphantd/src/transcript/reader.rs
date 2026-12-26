@@ -92,6 +92,11 @@ impl Follow {
         }
     }
 
+    /// Whether the next read has more, though nothing is written meanwhile.
+    pub(super) fn is_behind(&self) -> bool {
+        matches!(self, Self::Lines(lines) if lines.behind)
+    }
+
     /// The same transcript, from its start: after [`Read::Again`].
     pub(super) fn again(&self) -> Self {
         Self::new(match self {
@@ -198,6 +203,8 @@ pub(super) struct Lines {
     before: Vec<(PathBuf, u64)>,
     /// Where reading goes on, `before` counted first.
     offset: Option<u64>,
+    /// There is more to read than was read at once.
+    behind: bool,
     partial: Vec<u8>,
     /// Until the next line: the read began inside a line, or the line is
     /// too long.
@@ -216,6 +223,7 @@ impl Lines {
             reader: Reader::new(format),
             before: Vec::new(),
             offset: None,
+            behind: false,
             partial: Vec::new(),
             skipping: false,
             identity: None,
@@ -239,6 +247,7 @@ impl Lines {
             reader,
             before,
             offset,
+            behind,
             partial,
             skipping,
             identity: first,
@@ -261,6 +270,12 @@ impl Lines {
         let (from, most) = match *offset {
             Some(at) if len < at => return Ok(Read::Again),
             Some(at) => (at, STEP_READ),
+            None if transcript.is_whole() => {
+                if let Reader::Omp(tree) = reader {
+                    tree.whole = true;
+                }
+                (0, STEP_READ)
+            }
             None => {
                 let at = len.saturating_sub(FIRST_READ);
                 *skipping = at > 0;
@@ -287,6 +302,7 @@ impl Lines {
             file.take(to - at).read_to_end(&mut bytes)?;
         }
         *offset = Some(from + bytes.len() as u64);
+        *behind = to < len;
         let mut events = Vec::new();
         let mut rest = bytes.as_slice();
         while let Some(end) = rest.iter().position(|&b| b == b'\n') {

@@ -672,6 +672,9 @@ impl Connection {
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
             | Command::NewSession(_)
+            | Command::Conversations { .. }
+            | Command::SetModel { .. }
+            | Command::WriteConversation { .. }
             | Command::SetUpAgent { .. }
             | Command::CloseSession { .. }
             | Command::Prompt { .. }

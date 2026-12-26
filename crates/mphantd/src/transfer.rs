@@ -111,6 +111,14 @@ impl Drop for Upload {
     }
 }
 
+/// Keeps `bytes` as if a device had sent them in a file called `name`, and
+/// says where.
+pub(crate) fn keep(home: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    let mut upload = Upload::start(home, 0, name, bytes.len() as u64)?;
+    upload.take(bytes)?;
+    upload.finish()
+}
+
 /// Where it is kept what the device calls the upload at `path`. An agent gets
 /// a path without anything odd in it.
 fn name_file(path: &Path) -> PathBuf {
@@ -292,6 +300,22 @@ mod tests {
         sweep(&home, SystemTime::now() + 8 * day).unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read_dir(folder(&home)).unwrap().count(), 0);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_the_hub_writes_is_private_and_called_what_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = home("keep");
+        let path = keep(&home, "conversation.md", b"# hi").unwrap();
+        assert!(is_upload(&path) && path.ends_with(".md"), "{path}");
+        assert_ne!(path, keep(&home, "conversation.md", b"# hi").unwrap());
+        let path = Path::new(&path);
+        assert_eq!(uploaded_as(path).as_deref(), Some("conversation.md"));
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         fs::remove_dir_all(home).unwrap();
     }
 

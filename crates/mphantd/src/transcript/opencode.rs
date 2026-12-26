@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::messages::{Changes, Event, Transcript, failure, put, stopped};
 use super::reader::Read;
 use super::step::{self, Call, Lines, Record, text};
-use super::{KEPT, Source, open_read_only, patch};
+use super::{Source, open_read_only, patch};
 
 /// One part of an opencode message, as its row holds it.
 fn part_event(id: &str, created: i64, role: &str, data: &str) -> Option<Event> {
@@ -251,6 +251,7 @@ impl Reading {
             shown,
         } = self;
         let session = session.as_str();
+        let most = transcript.most();
         let mut changes = Changes::default();
         let db = match db {
             Some(db) => db,
@@ -270,7 +271,11 @@ impl Reading {
                 PartRow::COLUMNS
             ))?
             .query_map(
-                params![session, parts.since, KEPT as i64 * 4],
+                params![
+                    session,
+                    parts.since,
+                    i64::try_from(most.saturating_mul(4)).unwrap_or(i64::MAX)
+                ],
                 PartRow::read,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -297,7 +302,7 @@ impl Reading {
             .find(|place| {
                 shown.last().is_some_and(|last| *place < last)
                     // Older than all that is kept, it is not missed.
-                    && (shown.len() < KEPT || shown.first() < Some(*place))
+                    && (shown.len() < most || shown.first() < Some(*place))
             })
             .cloned();
         if let Some(late) = late {
@@ -322,7 +327,7 @@ impl Reading {
         // Marking goes by update time.
         let mut read: Vec<(String, i64)> = Vec::with_capacity(rows.len());
         for row in rows {
-            let kept = shown.len() < KEPT || shown.first() < Some(&row.place);
+            let kept = shown.len() < most || shown.first() < Some(&row.place);
             if kept
                 && parts.fresh(&row.place.2, row.updated)
                 && let Some(event) = row.event()
@@ -332,7 +337,7 @@ impl Reading {
             }
             read.push((row.place.2, row.updated));
         }
-        while shown.len() > KEPT {
+        while shown.len() > most {
             shown.pop_first();
         }
         read.sort_by_key(|(_, updated)| *updated);

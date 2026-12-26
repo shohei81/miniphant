@@ -132,6 +132,9 @@ async fn serve(
             branch: None,
             changes: None,
             active_at: None,
+            conversation: None,
+            model: None,
+            effort: None,
         }],
     };
     let Step::Send(greeting) = welcome() else {

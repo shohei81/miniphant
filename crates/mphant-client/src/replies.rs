@@ -7,9 +7,9 @@
 //! answer of another kind for [`Error::Protocol`].
 
 use mphant_protocol::{
-    AgentCommand, ChatMessage, Command, DeviceInfo, DiffTurn, EngineUsage, FileBody, FileDiff,
-    FileEntry, FolderEntry, Harness, KnownFolder, NewSession, Question, ServerMessage, SetUpStep,
-    TextMatch, Viewport,
+    AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, EngineUsage, FileBody,
+    FileDiff, FileEntry, FolderEntry, Harness, KnownFolder, NewSession, Question, ServerMessage,
+    SetUpStep, TextMatch, Viewport,
 };
 
 use crate::{Client, Error, Result};
@@ -169,6 +169,35 @@ impl Client {
             viewport,
         };
         opened(self.call(command).await?)
+    }
+
+    /// What the harnesses on the hub's machine kept of earlier conversations:
+    /// see [`Command::Conversations`].
+    pub async fn conversations(&self, limit: u32) -> Reply<Vec<Conversation>> {
+        conversations(self.call(Command::Conversations { limit }).await?)
+    }
+
+    /// Has the session's agent go on with another model or effort: see
+    /// [`Command::SetModel`].
+    pub async fn set_model(
+        &self,
+        session: String,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Reply<()> {
+        let command = Command::SetModel {
+            session,
+            model,
+            effort,
+        };
+        done(self.call(command).await?)
+    }
+
+    /// Writes the session's conversation into a file on the hub's machine,
+    /// for another agent to read, and returns where that is: see
+    /// [`Command::WriteConversation`].
+    pub async fn write_conversation(&self, session: String) -> Reply<String> {
+        uploaded(self.call(Command::WriteConversation { session }).await?)
     }
 
     /// Ends the session: its terminal and every program in it.
@@ -572,6 +601,14 @@ pub fn found_text(answer: ServerMessage) -> Reply<FoundText> {
 pub fn uploaded(answer: ServerMessage) -> Reply<String> {
     read(answer, "an upload", |answer| match answer {
         ServerMessage::Uploaded { path, .. } => Ok(path),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::Conversations`].
+pub fn conversations(answer: ServerMessage) -> Reply<Vec<Conversation>> {
+    read(answer, "conversations", |answer| match answer {
+        ServerMessage::Conversations { conversations, .. } => Ok(conversations),
         other => Err(Box::new(other)),
     })
 }

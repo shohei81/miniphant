@@ -18,7 +18,8 @@ fn sessions() -> Vec<Session> {
     serde_json::from_value(json!([
         { "id": "1", "name": "api", "status": "idle", "cwd": "/src/api" },
         { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
-          "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main" },
+          "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main",
+          "model": "opus", "effort": "high" },
         { "id": "4", "agent": "codex", "name": "docs", "status": "blocked" },
     ]))
     .unwrap()
@@ -50,6 +51,16 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             id,
             session: "5".into(),
             unsent: text.map(|_| "it asks something first".into()),
+        },
+        Command::Conversations { .. } => ServerMessage::Conversations {
+            id,
+            conversations: serde_json::from_value(json!([
+                { "agent": "codex", "id": "b-2", "title": "Fix the parser",
+                  "cwd": "/src/parser", "used_at": 1_700_000_000, "session": "4" },
+                { "agent": "omp", "id": "a-1", "title": "Fix the login",
+                  "cwd": "/src/web", "used_at": 1_600_000_000 },
+            ]))
+            .unwrap(),
         },
         Command::StartOptions => {
             // Every other answer is a first one, before the agents were heard.
@@ -258,6 +269,54 @@ async fn listings_print_every_session_and_the_waiting_ones() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_conversation_is_listed_and_gone_on_with() {
+    let (home, got) = start("history").await;
+    let shown = home.ok(&["history"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].ends_with("codex  b-2  Fix the parser (/src/parser), open in session 4"),
+        "{shown}"
+    );
+    assert!(lines[1].ends_with("omp    a-1  Fix the login (/src/web)"));
+    let kept = home.json(&["history", "--json"]);
+    assert_eq!(kept["conversations"][0]["session"], "4");
+    assert_eq!(kept["conversations"][1]["session"], Value::Null);
+    assert_eq!(kept["conversations"][1]["used_at"], 1_600_000_000);
+
+    let resumed = |vim| {
+        Command::NewSession(NewSession {
+            cwd: "/src/web".into(),
+            harness: Some("omp".into()),
+            vim,
+            resume: Some("a-1".into()),
+            ..NewSession::default()
+        })
+    };
+    assert_eq!(home.ok(&["new", "--resume", "a-1"]), "5\n");
+    assert_eq!(last(&got), resumed(true));
+    home.ok(&["new", "omp", "/src/web", "--resume", "a-1", "--no-vim"]);
+    assert_eq!(last(&got), resumed(false));
+    for (args, why) in [
+        (
+            &["new", "--resume", "c-3"][..],
+            "mph: no conversation `c-3`; see `mph history`\n",
+        ),
+        (
+            &["new", "claude", "--resume", "a-1"],
+            "mph: claude has no conversation `a-1`; see `mph history`\n",
+        ),
+        (
+            &["new", "omp", "/src", "--resume", "a-1"],
+            "mph: this conversation goes on in /src/web\n",
+        ),
+    ] {
+        let out = home.mph(args);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), why);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_session_starts_here_and_prints_its_number() {
     let (home, got) = start("new").await;
     let here = std::fs::canonicalize(".").unwrap();
@@ -379,6 +438,36 @@ async fn an_agents_commands_are_listed_in_its_own_order() {
         home.json(&["commands", "1", "--json"]),
         json!({ "commands": [] })
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_prints_what_an_agent_uses_or_changes_it() {
+    let (home, got) = start("model").await;
+    assert_eq!(home.ok(&["model", "3"]), "opus with effort high\n");
+    assert_eq!(home.ok(&["model", "4"]), "Its model is not known.\n");
+    assert_eq!(home.ok(&["model", "1"]), "A shell has no model.\n");
+    assert_eq!(
+        home.json(&["model", "3", "--json"]),
+        json!({ "session": "3", "model": "opus", "effort": "high" })
+    );
+    assert!(got.lock().unwrap().is_empty(), "nothing was changed");
+    for (args, model, effort) in [
+        (&["model", "3", "haiku"][..], Some("haiku"), None),
+        (&["model", "3", "--effort", "low"], None, Some("low")),
+        (
+            &["model", "3", "opus", "--effort", "low"],
+            Some("opus"),
+            Some("low"),
+        ),
+    ] {
+        assert_eq!(home.ok(args), "", "{args:?}");
+        let sent = Command::SetModel {
+            session: "3".into(),
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        assert_eq!(last(&got), sent, "{args:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

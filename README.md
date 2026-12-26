@@ -267,6 +267,8 @@ mph login <link>                      # or another one, with a link from `mphd p
 mph new claude ~/src/api --text "Fix the failing test"
 mph agents                            # which agents there are, with their models
 mph new codex . --model gpt-6-luna --effort high         # for this session only
+mph history                           # what the agents kept of earlier conversations
+mph new --resume <id>                 # go on with one
 mph sessions --watch
 mph attach 3                          # its terminal, here; Ctrl-\ Ctrl-n leaves it
 mph inbox                             # what waits for an answer
@@ -274,14 +276,17 @@ mph keys 3 1                          # answer it
 mph prompt 3 now run all tests
 mph stop 3                            # stop what it does
 mph commands 3                        # what it offers under /
+mph model 3                           # the model and effort it uses
+mph model 3 gpt-6-sol --effort high   # go on with others
 mph diff 3                            # what it changed, as a patch
 mph notify "Build" "It is done"       # on every device
 ```
 
-`mph --help` has the rest. `status`, `sessions`, `agents`, `inbox`, `read`,
-`commands`, `files`, `diff`, `notify`, `notices` and `usage` take `--json`; the shapes are
-in the help. `mph` exits 0 when it did what was asked, 1 when it could not, and
-2 for a command it does not take, with the reason on standard error.
+`mph --help` has the rest. `status`, `sessions`, `agents`, `history`, `inbox`,
+`read`, `commands`, `model`, `files`, `diff`, `notify`, `notices` and `usage` take
+`--json`; the shapes are in the help. `mph` exits 0 when it did what was asked,
+1 when it could not, and 2 for a command it does not take, with the reason on
+standard error.
 
 `mphd` is for the hub's own machine: `pair`, `devices`, `rename` and `revoke`,
 `relay`, `doctor`, which says which agents it can start and what is in the

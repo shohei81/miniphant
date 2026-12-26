@@ -164,7 +164,7 @@ pub(super) fn now() -> i64 {
 }
 
 /// A time as transcripts write it, in milliseconds since the Unix epoch.
-fn millis(stamp: Option<&str>) -> Option<i64> {
+pub(super) fn millis(stamp: Option<&str>) -> Option<i64> {
     let time: Timestamp = stamp?.parse().ok()?;
     Some(time.as_millisecond())
 }
@@ -207,6 +207,8 @@ pub(super) struct Transcript {
     cwd: Option<String>,
     /// Oldest first.
     messages: VecDeque<Kept>,
+    /// All of it is kept, and not only the end as for a device.
+    whole: bool,
     seqs: HashMap<String, u64>,
     next: u64,
 }
@@ -243,6 +245,24 @@ pub(super) enum Change {
 }
 
 impl Transcript {
+    /// Of a conversation in `cwd` that is read once, from its start.
+    pub(super) fn whole(cwd: Option<&str>) -> Self {
+        Self {
+            cwd: cwd.map(str::to_owned),
+            whole: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_whole(&self) -> bool {
+        self.whole
+    }
+
+    /// How many messages are kept.
+    pub(super) fn most(&self) -> usize {
+        if self.whole { usize::MAX } else { KEPT }
+    }
+
     /// Forgets every message, for a conversation in `cwd`. Numbers go on, so
     /// that none ever stands for another message.
     pub(super) fn restart(&mut self, cwd: Option<String>) {
@@ -264,6 +284,7 @@ impl Transcript {
                 call,
                 spot,
             } => {
+                let longest = if self.whole { usize::MAX } else { MAX_TEXT };
                 let mut said = String::new();
                 let mut files = Vec::new();
                 let text = if role == Role::User {
@@ -273,11 +294,11 @@ impl Transcript {
                     }
                     let (rest, paths) = attached::cut(&text, false);
                     files.extend(paths.into_iter().map(attached::file));
-                    let rest = shorten(rest, MAX_TEXT);
+                    let rest = shorten(rest, longest);
                     said = text;
                     rest
                 } else {
-                    shorten(&text, MAX_TEXT)
+                    shorten(&text, longest)
                 };
                 let began = call.as_ref().and_then(|call| call.began);
                 let step = call.map(|call| call.shown(self.cwd.as_deref()));
@@ -321,7 +342,7 @@ impl Transcript {
                     said,
                     attached: Vec::new(),
                 });
-                if self.messages.len() > KEPT
+                if self.messages.len() > self.most()
                     && let Some(oldest) = self.messages.pop_front()
                 {
                     self.seqs.remove(&oldest.place.key);

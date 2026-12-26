@@ -33,6 +33,7 @@ fn state(cols: u16, rows: u16) -> TerminalState {
         typing: Typing::Insert,
         input: None,
         agent: None,
+        starting: false,
     }
 }
 

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use mphant_client::{Answered, Folders, Opened, StartOptions, StepDetail};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
-    EngineUsage, FolderEntry, Harness, InputArea, KnownFolder, MessageFile, NewSession, Question,
-    QuestionKind, Session, SessionStatus, SetUpStep, Step, StepKind, TerminalState, Typing,
-    UsageWindow, Viewport,
+    Conversation, EngineUsage, FolderEntry, Harness, InputArea, KnownFolder, MessageFile,
+    NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step, StepKind,
+    TerminalState, Typing, UsageWindow, Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -38,6 +38,16 @@ pub struct Session {
     pub active_at: Option<u64>,
     /// What its working tree has changed; absent outside a repository.
     pub changes: Option<WorkingChanges>,
+    /// What [`NewSession::resume`] takes to go on with its conversation once
+    /// it has ended; absent while there is nothing to go on with.
+    #[uniffi(default = None)]
+    pub conversation: Option<String>,
+    /// The model the agent uses now, an [`AgentModel::id`] where the harness
+    /// lists it, and the effort; absent when the hub cannot tell.
+    #[uniffi(default = None)]
+    pub model: Option<String>,
+    #[uniffi(default = None)]
+    pub effort: Option<String>,
 }
 
 pub type WorkingChanges = mphant_protocol::Changes;
@@ -88,6 +98,9 @@ pub struct TerminalState {
     /// What the agent's own text field and status rows say; none for a
     /// shell, or when it cannot be read.
     pub agent: Option<AgentField>,
+    /// A harness is on its way and there is nothing of it to see yet.
+    #[uniffi(default = false)]
+    pub starting: bool,
 }
 
 /// What an agent shows around its text field.
@@ -182,6 +195,13 @@ pub struct Harness {
     pub detail: Option<String>,
     /// What [`Hub::set_up_agent`] can do for it.
     pub steps: Vec<SetUpStep>,
+    /// Its earlier conversations can be gone on with
+    /// ([`NewSession::resume`]), and it takes another model while it runs
+    /// ([`Hub::set_model`]).
+    #[uniffi(default = false)]
+    pub resumes: bool,
+    #[uniffi(default = false)]
+    pub switches: bool,
 }
 
 /// Whether the user is signed in to a harness.
@@ -252,6 +272,27 @@ pub struct NewSession {
     /// The harness's text field starts in its Vim mode, this once.
     #[uniffi(default = false)]
     pub vim: bool,
+    /// A [`Conversation::id`] or [`Session::conversation`] of the harness: it
+    /// goes on with that one, in the folder it has.
+    #[uniffi(default = None)]
+    pub resume: Option<String>,
+}
+
+/// What a harness kept of a conversation on the machine.
+#[uniffi::remote(Record)]
+pub struct Conversation {
+    /// A [`Harness::name`].
+    pub agent: String,
+    /// The harness's own for it: what [`NewSession::resume`] takes.
+    pub id: String,
+    /// What it is about, in one line.
+    pub title: String,
+    /// The folder the harness worked in, absolute.
+    pub cwd: String,
+    /// When something was last said in it, in seconds since the Unix epoch.
+    pub used_at: u64,
+    /// The session that has it open now.
+    pub session: Option<String>,
 }
 
 /// A folder the hub proposes for a new session.
@@ -511,6 +552,30 @@ impl Hub {
         viewport: Option<Viewport>,
     ) -> Result<OpenedSession, HubError> {
         reply(self.client.set_up_agent(harness, step, viewport).await)
+    }
+
+    /// What the harnesses on the machine kept of earlier conversations and can
+    /// go on with, the one used last first, at most `limit` of them. Needs
+    /// control access.
+    pub async fn conversations(&self, limit: u32) -> Result<Vec<Conversation>, HubError> {
+        reply(self.client.conversations(limit).await)
+    }
+
+    /// Has the session's agent go on with another model, or another effort of
+    /// the one it then has. Only for a harness that [`Harness::switches`].
+    pub async fn set_model(
+        &self,
+        session: String,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<(), HubError> {
+        reply(self.client.set_model(session, model, effort).await)
+    }
+
+    /// Writes the session's conversation into a file on the machine, as
+    /// Markdown, for another agent to read, and returns its absolute path.
+    pub async fn write_conversation(&self, session: String) -> Result<String, HubError> {
+        reply(self.client.write_conversation(session).await)
     }
 
     /// Ends the session: its terminal and every program in it.

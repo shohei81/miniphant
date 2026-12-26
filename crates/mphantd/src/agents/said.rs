@@ -53,6 +53,8 @@ pub(crate) struct Models {
     pub default_effort: Option<String>,
     /// Why there are none to choose from.
     pub detail: Option<String>,
+    /// Other names it has for them ([`super::Listed::names`]).
+    pub names: Vec<(String, String)>,
 }
 
 /// The environment programs have in the user's terminals.
@@ -436,8 +438,13 @@ fn claude_models(said: &[u8]) -> Option<Models> {
             .map_or(used, |row| &row.value)
             .to_owned()
     });
+    let names = rows().filter_map(|row| Some((row.resolved_model.as_deref()?, &row.value)));
+    let names = names.flat_map(|(model, id)| {
+        [model.to_owned(), claude_name(model)].map(|name| (name, id.clone()))
+    });
     Some(Models {
         default,
+        names: names.collect(),
         default_effort: applied["effort"].as_str().map(str::to_owned),
         list: rows()
             .map(|row| AgentModel {
@@ -450,6 +457,15 @@ fn claude_models(said: &[u8]) -> Option<Models> {
             .collect(),
         detail: None,
     })
+}
+
+/// What Claude Code's screen calls the model `claude-opus-5-6`: `opus 5.6`.
+fn claude_name(model: &str) -> String {
+    let is_date = |part: &&str| part.len() == 8 && part.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = model.trim_start_matches("claude-").split('-');
+    let first = parts.next().unwrap_or_default();
+    let number: Vec<&str> = parts.filter(|part| !is_date(part)).collect();
+    format!("{first} {}", number.join("."))
 }
 
 // ── Codex ──────────────────────────────────────────────────────────────
@@ -520,7 +536,7 @@ fn codex_default(list: Vec<AgentModel>, config: &str) -> Models {
         default: set("model").or_else(|| Some(list.first()?.id.clone())),
         default_effort: set("model_reasoning_effort"),
         list,
-        detail: None,
+        ..Models::default()
     }
 }
 
@@ -586,7 +602,7 @@ fn omp_models(
         list,
         default,
         default_effort: effort,
-        detail: None,
+        ..Models::default()
     };
     (account, Some(models))
 }
@@ -815,7 +831,7 @@ fn grok_models(
         list,
         default,
         default_effort: effort.map(str::to_owned),
-        detail: None,
+        ..Models::default()
     };
     (account, Some(models))
 }

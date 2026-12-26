@@ -20,7 +20,12 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 18: harnesses say what they can be started with ([`Harness::models`])
 ///   and are set up from a device ([`Command::SetUpAgent`]); a device says
 ///   which hub is on its own computer ([`Command::OwnHub`]).
-pub const PROTOCOL_VERSION: u32 = 18;
+/// - 19: what the harnesses kept of earlier conversations is listed
+///   ([`Command::Conversations`]) and gone on with ([`NewSession::resume`]);
+///   a session says which model it uses and takes another
+///   ([`Session::model`], [`Command::SetModel`]), and its conversation can be
+///   handed to another harness ([`Command::WriteConversation`]).
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -45,6 +50,14 @@ pub const MAX_TRANSFER_BYTES: u64 = 32 * 1024 * 1024;
 /// The most of a step's output, and of its input, that
 /// [`ServerMessage::StepDetail`] carries, in bytes.
 pub const MAX_STEP_BYTES: usize = 64 * 1024;
+
+/// The most entries [`ServerMessage::Conversations`] lists, whatever the
+/// device asked for.
+pub const MAX_CONVERSATIONS: u32 = 1000;
+
+/// The most of a conversation [`Command::WriteConversation`] writes down, in
+/// bytes: its end.
+pub const MAX_WRITTEN_BYTES: usize = 200 * 1024;
 
 /// The most entries [`ServerMessage::FoundFiles`] and
 /// [`ServerMessage::FoundText`] name, whatever the device asked for.
@@ -190,6 +203,20 @@ pub struct Session {
     /// the age a list shows. Absent when the hub cannot tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_at: Option<u64>,
+    /// What [`NewSession::resume`] takes to go on with the agent's
+    /// conversation once this session has ended. Absent while there is
+    /// nothing to go on with: for a shell, before the first message, and for
+    /// a harness that cannot ([`Harness::resumes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// The model the agent uses now: an [`AgentModel::id`] where the harness
+    /// lists it, else its own name for it. Absent when the hub cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort it uses now, one of [`AgentModel::efforts`]. Absent when the
+    /// hub cannot tell or the model has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// How much a working tree has changed: see [`Session::changes`].
@@ -246,6 +273,11 @@ pub struct TerminalState {
     /// when the hub cannot read it, as while a dialog stands in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentField>,
+    /// The harness the hub started here takes no input yet, and there is
+    /// nothing to see of it so far or it is still drawing: a device has
+    /// nothing to show but that it starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starting: bool,
 }
 
 /// An agent's text field and what its screen says beside it, for a device
@@ -341,6 +373,12 @@ pub struct Harness {
     /// What [`Command::SetUpAgent`] can do for it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<SetUpStep>,
+    /// Its earlier conversations can be gone on with: [`NewSession::resume`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// It takes another model or effort while it runs: [`Command::SetModel`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switches: bool,
 }
 
 /// Whether the user is signed in to a harness.
@@ -418,6 +456,30 @@ pub struct NewSession {
     /// once: its own settings stay as the user left them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vim: bool,
+    /// A [`Conversation::id`] of this harness, or a [`Session::conversation`]:
+    /// it goes on with that one. `cwd` is then the one the conversation has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+}
+
+/// What a harness kept of a conversation on the hub's machine, whoever
+/// started it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    /// A [`Harness::name`].
+    pub agent: String,
+    /// The harness's own for it: what [`NewSession::resume`] takes.
+    pub id: String,
+    /// What it is about, in one line: the title the harness gave it, else
+    /// how the user began.
+    pub title: String,
+    /// The folder the harness worked in. Absolute; it need not exist any more.
+    pub cwd: String,
+    /// When something was last said in it, in seconds since the Unix epoch.
+    pub used_at: u64,
+    /// The [`Session::id`] that has it open now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// A folder the hub proposes for a new session.
@@ -637,7 +699,13 @@ pub enum Command {
     /// asks something. Refused with a model or an effort the harness does
     /// not list, and for a harness whose start would sign the user in.
     NewSession(NewSession),
-    /// Ends the session: its terminal and every program in it.
+    /// The conversations the harnesses on this machine kept that can be gone
+    /// on with, the one used last first, at most `limit` of them and
+    /// [`MAX_CONVERSATIONS`]. Answered with [`ServerMessage::Conversations`].
+    /// Needs control access: it looks beyond the sessions there are.
+    Conversations { limit: u32 },
+    /// Ends the session: its terminal and every program in it. Its
+    /// conversation stays with the harness ([`Session::conversation`]).
     CloseSession { session: String },
     /// Gives the session a name of the user's choosing, or takes it back
     /// ([`Session::name`]).
@@ -656,6 +724,27 @@ pub enum Command {
     /// something ([`SessionStatus::Blocked`]) or has a dialog open
     /// ([`InputArea::dialog`]).
     Prompt { session: String, text: String },
+    /// Has the session's agent go on with another model, an
+    /// [`AgentModel::id`] of its harness, or another effort of the model it
+    /// then has; what is absent stays. Only for a harness that
+    /// [`Harness::switches`]. Refused while the agent asks something, and,
+    /// by a harness that takes no command meanwhile, while it works. Answered
+    /// with [`ServerMessage::Done`] once the agent was told; what it then
+    /// uses is in [`Session::model`] and [`Session::effort`].
+    SetModel {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+    /// Writes the session's conversation into a file on the hub's machine,
+    /// for another agent to read: as Markdown, what was said in full and what
+    /// was done a line each, at most [`MAX_WRITTEN_BYTES`] of its end.
+    /// Answered with [`ServerMessage::Uploaded`]; the file is kept as long as
+    /// one that [`Command::Upload`] brought. Only for a session whose
+    /// [`Session::chat`] is true.
+    WriteConversation { session: String },
     /// Stops what the agent does now, the way its harness wants it, whatever
     /// its Vim mode. Nothing happens when it does nothing.
     Stop { session: String },
@@ -923,6 +1012,11 @@ pub enum ServerMessage {
         #[serde(default)]
         truncated: bool,
     },
+    /// Answers [`Command::Conversations`], the one used last first.
+    Conversations {
+        id: u64,
+        conversations: Vec<Conversation>,
+    },
     /// The state of the terminal shown as `channel`: sent first of all, and
     /// whenever it changes. After another device changed the size, the
     /// terminal is drawn anew behind it.
@@ -1020,7 +1114,7 @@ pub enum ServerMessage {
         id: u64,
         size: u64,
     },
-    /// Answers [`Command::Upload`].
+    /// Answers [`Command::Upload`] and [`Command::WriteConversation`].
     Uploaded {
         id: u64,
         /// Where the file is, absolute.
@@ -1385,6 +1479,7 @@ impl ServerMessage {
             | Self::Text { id, .. }
             | Self::StartOptions { id, .. }
             | Self::Folders { id, .. }
+            | Self::Conversations { id, .. }
             | Self::SessionOpened { id, .. }
             | Self::Question { id, .. }
             | Self::SessionHistory { id, .. }
@@ -1493,6 +1588,7 @@ mod tests {
                     dialog: false,
                 }),
                 agent: None,
+                starting: false,
             },
         };
         let json = serde_json::to_string(&normal).unwrap();
@@ -1523,6 +1619,7 @@ mod tests {
                 about: vec!["Opus 5.6".into(), "auto mode on".into()],
                 activity: None,
             }),
+            starting: false,
         };
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(

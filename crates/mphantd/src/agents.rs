@@ -11,9 +11,13 @@ use crate::store;
 
 mod offers;
 mod said;
+mod uses;
 
-pub(crate) use offers::{Choice, Offers, limit};
+pub(crate) use offers::{Choice, Offers, limit, switches};
+#[cfg(test)]
+pub(crate) use said::Models;
 pub(crate) use said::{Asked, Env};
+pub(crate) use uses::{Listed, Uses};
 
 /// A coding agent the hub knows.
 #[derive(Debug, PartialEq, Eq)]
@@ -92,6 +96,13 @@ const WRAPPERS: &[&str] = &[
 /// How deep an agent is looked for below the process that leads the
 /// foreground.
 const DEPTH: usize = 4;
+
+/// The model and effort the agent `running` was started with, as far as its
+/// command line says.
+pub(crate) fn given(running: Running) -> Uses {
+    let args = system::args(running.pid).unwrap_or_default();
+    uses::given(running.agent.name, &args)
+}
 
 /// The agent in the process group that `leader` leads.
 pub(crate) fn running(leader: u32) -> Option<Running> {
@@ -244,7 +255,8 @@ fn interactive(args: &[String]) -> bool {
 pub(crate) struct Start {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// The id the harness was told to keep the conversation under.
+    /// The id of the conversation the harness was told to begin, or to go on
+    /// with.
     pub session: Option<String>,
 }
 
@@ -329,20 +341,22 @@ export default function (pi) {
 /// Runs `agent` in the user's login shell, so that it has their `PATH` and
 /// environment, and leaves such a shell behind when it ends. With `vim`, it
 /// starts in its Vim mode if it has one that can be asked for this once; the
-/// model and effort of `choice` count this once too. What the harness is told
-/// is in files in `dir` and in the environment, so that no shell has to quote
-/// it. `cli` is the `mph` its hook runs.
+/// model and effort of `choice` count this once too. With `resume` it goes on
+/// with the conversation of that id. What the harness is told is in files in
+/// `dir` and in the environment, so that no shell has to quote it. `cli` is the
+/// `mph` its hook runs.
 pub(crate) fn start(
     agent: &Known,
     vim: bool,
     choice: &Choice,
+    resume: Option<&str>,
     shell: &str,
     dir: &Path,
     cli: &Path,
 ) -> Result<Start> {
     let mut env = vec![("SHELL".to_owned(), shell.to_owned())];
     let mut command = agent.program.to_owned();
-    let mut session = None;
+    let mut session = resume.map(str::to_owned);
     let mut give = |command: &mut String, flag: &str, name: &str, value: String| {
         command.push_str(&format!(" {flag} \"${name}\""));
         env.push((name.to_owned(), value));
@@ -351,6 +365,14 @@ pub(crate) fn start(
     const SESSION: &str = "MPHANT_START_SESSION";
     const MODEL: &str = "MPHANT_START_MODEL";
     const EFFORT: &str = "MPHANT_START_EFFORT";
+    if let Some(id) = resume {
+        let how = match agent.name {
+            "codex" => "resume",
+            "opencode" => "--session",
+            _ => "--resume",
+        };
+        give(&mut command, how, SESSION, id.to_owned());
+    }
     match agent.name {
         "claude" => {
             // Settings given like this add to the user's own.
@@ -377,9 +399,6 @@ pub(crate) fn start(
                 SETTINGS,
                 path.to_string_lossy().into_owned(),
             );
-            let id = uuid()?;
-            give(&mut command, "--session-id", SESSION, id.clone());
-            session = Some(id);
         }
         "omp" => {
             if vim {
@@ -401,14 +420,16 @@ pub(crate) fn start(
                 "MPHANT_START_EXTENSION",
                 path.to_string_lossy().into_owned(),
             );
-            let id = uuid()?;
-            give(&mut command, "--session-id", SESSION, id.clone());
-            session = Some(id);
         }
         "codex" if vim => command.push_str(" -c tui.vim_mode_default=true"),
         // Grok's Vim mode is in its own settings only, and the others have
         // none that is known.
         _ => {}
+    }
+    if session.is_none() && matches!(agent.name, "claude" | "omp") {
+        let id = uuid()?;
+        give(&mut command, "--session-id", SESSION, id.clone());
+        session = Some(id);
     }
     if let Some(model) = &choice.model {
         let flag = match agent.name {
@@ -934,6 +955,7 @@ mod tests {
                 named(name).unwrap(),
                 vim,
                 &Choice::default(),
+                None,
                 "/bin/zsh",
                 &dir,
                 cli,
@@ -976,11 +998,59 @@ mod tests {
     }
 
     #[test]
+    fn each_harness_goes_on_with_a_conversation_in_its_own_way() {
+        let dir = std::env::temp_dir().join(format!("mphd-resumes-{}", std::process::id()));
+        for (name, model, command) in [
+            (
+                "claude",
+                Some("opus"),
+                "claude --resume \"$MPHANT_START_SESSION\" --settings \"$MPHANT_START_SETTINGS\" --model \"$MPHANT_START_MODEL\";",
+            ),
+            (
+                "codex",
+                Some("gpt"),
+                "codex resume \"$MPHANT_START_SESSION\" -c tui.vim_mode_default=true -m \"$MPHANT_START_MODEL\";",
+            ),
+            (
+                "omp",
+                None,
+                "omp --resume \"$MPHANT_START_SESSION\" --config \"$MPHANT_START_SETTINGS\" -e \"$MPHANT_START_EXTENSION\";",
+            ),
+            (
+                "opencode",
+                None,
+                "opencode --session \"$MPHANT_START_SESSION\";",
+            ),
+            (
+                "grok",
+                Some("grok-5"),
+                "grok --resume \"$MPHANT_START_SESSION\" -m \"$MPHANT_START_MODEL\";",
+            ),
+        ] {
+            let choice = Choice {
+                model: model.map(str::to_owned),
+                ..Choice::default()
+            };
+            let agent = named(name).unwrap();
+            let cli = Path::new("/mph");
+            let start = start(agent, true, &choice, Some("a-1"), "/bin/zsh", &dir, cli).unwrap();
+            let given = &start.argv[4];
+            assert!(given.starts_with(command), "{given}");
+            assert!(!given.contains("--session-id"), "{given}");
+            assert_eq!(start.session.as_deref(), Some("a-1"));
+            let id = ("MPHANT_START_SESSION".to_owned(), "a-1".to_owned());
+            assert!(start.env.contains(&id));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_choice_goes_to_each_harness_the_way_it_keeps_for_this_once() {
         let dir = std::env::temp_dir().join(format!("mphd-choices-{}", std::process::id()));
         let chosen = |name: &str, choice: &Choice| {
             let agent = named(name).unwrap();
-            start(agent, false, choice, "/bin/zsh", &dir, Path::new("/mph"))
+            let cli = Path::new("/mph");
+            start(agent, false, choice, None, "/bin/zsh", &dir, cli)
         };
         let choice = Choice {
             model: Some("a/b c".into()),

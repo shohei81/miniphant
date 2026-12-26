@@ -17,14 +17,17 @@ mod codex;
 mod find;
 mod grok;
 mod live;
+mod markdown;
 mod messages;
 mod omp;
 mod opencode;
+mod past;
 mod patch;
 mod reader;
 mod step;
 #[cfg(test)]
 mod tests;
+mod uses;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -36,11 +39,14 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::terminals::Text;
 use find::locate;
-pub(crate) use find::{Writer, find};
+pub(crate) use find::{Writer, find, id_of};
 use live::Live;
+pub(crate) use markdown::markdown;
 use messages::Transcript;
+pub(crate) use past::Past;
 use reader::{Follow, Read};
 pub(crate) use step::Detail;
+pub(crate) use uses::{Watch, Wrote};
 
 /// Messages of one session the hub keeps; older ones are dropped.
 pub(crate) const KEPT: usize = 1000;

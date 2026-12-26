@@ -95,6 +95,8 @@ pub(super) struct Tree {
     /// The place after the latest `/clear` on `path`, where what is said
     /// starts; at most `first` without one.
     cleared: usize,
+    /// The texts are kept as long as they are.
+    pub whole: bool,
 }
 
 impl Tree {
@@ -119,7 +121,8 @@ impl Tree {
         };
         // Kept as long as the hub keeps a message.
         for event in &mut made {
-            if let Event::Put { text, .. } = event
+            if !self.whole
+                && let Event::Put { text, .. } = event
                 && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
             {
                 text.truncate(end);

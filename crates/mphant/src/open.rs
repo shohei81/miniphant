@@ -12,7 +12,7 @@ use mphant_protocol::{Command, NewSession};
 
 use crate::explain::misuse;
 use crate::login::{self, connect};
-use crate::{own_session, reply};
+use crate::{history, own_session, reply};
 
 /// What `mph new` was asked for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -22,6 +22,7 @@ struct New {
     model: Option<String>,
     effort: Option<String>,
     text: Option<String>,
+    resume: Option<String>,
     no_vim: bool,
     attach: bool,
 }
@@ -37,13 +38,14 @@ fn parse(args: &[&str]) -> Result<New> {
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
         match arg {
-            "--text" | "--model" | "--effort" => {
+            "--text" | "--model" | "--effort" | "--resume" => {
                 let value = args
                     .next()
                     .ok_or_else(|| misuse(format!("{arg} needs a value")))?;
                 let to = match arg {
                     "--text" => &mut new.text,
                     "--model" => &mut new.model,
+                    "--resume" => &mut new.resume,
                     _ => &mut new.effort,
                 };
                 *to = Some(value.to_owned());
@@ -82,26 +84,37 @@ fn absolute(folder: &str) -> Result<String> {
         .map_err(|path| anyhow::anyhow!("{} is not UTF-8", path.display()))
 }
 
-/// `new [harness] [folder] [--model M] [--effort E] [--text T] [--no-vim]
-/// [--attach]`, given the words after `new`. Prints the new session's number, for scripts, unless
-/// it is shown here.
+/// `new [harness] [folder] [--model M] [--effort E] [--text T] [--resume ID]
+/// [--no-vim] [--attach]`, given the words after `new`. Prints the new
+/// session's number, for scripts, unless it is shown here.
 pub async fn new(args: &[&str]) -> Result<()> {
     let new = parse(args)?;
     if new.attach {
         // Before there is a session nobody sees.
         needs_terminal()?;
     }
-    let start = Command::NewSession(NewSession {
-        cwd: absolute(new.folder.as_deref().unwrap_or("."))?,
-        vim: new.harness.is_some() && !new.no_vim,
-        harness: new.harness,
-        model: new.model,
-        effort: new.effort,
-        text: new.text,
-        ..NewSession::default()
-    });
+    let folder = new.folder.as_deref().map(absolute).transpose()?;
     let opened = {
         let mut hub = connect().await?;
+        let (harness, cwd) = match (&new.resume, folder) {
+            (Some(id), folder) => {
+                let (harness, folder) = (new.harness.as_deref(), folder.as_deref());
+                let (harness, cwd) = history::find(&mut hub, id, harness, folder).await?;
+                (Some(harness), cwd)
+            }
+            (None, Some(folder)) => (new.harness, folder),
+            (None, None) => (new.harness, absolute(".")?),
+        };
+        let start = Command::NewSession(NewSession {
+            cwd,
+            vim: harness.is_some() && !new.no_vim,
+            harness,
+            model: new.model,
+            effort: new.effort,
+            text: new.text,
+            resume: new.resume,
+            ..NewSession::default()
+        });
         reply(replies::opened(hub.call(start).await?))?
     };
     let shown = if new.attach {

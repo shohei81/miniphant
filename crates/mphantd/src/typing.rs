@@ -10,7 +10,12 @@ use mphant_protocol::{AgentCommand, AgentField, InputArea, Typing};
 use mphant_term::{Color, Cursor, CursorShape, Run, Screen};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod list;
 mod omp;
+mod uses;
+
+pub(crate) use list::list;
+pub(crate) use uses::uses;
 
 /// A terminal's screen, as the rules look at it.
 pub(crate) struct Look {
@@ -34,6 +39,11 @@ impl Look {
     /// The screen of the harness `agent`, as its rules know it.
     pub fn of(agent: &str, screen: &Screen) -> Self {
         Self::at(screen).normal(agent)
+    }
+
+    /// Nothing is on it.
+    pub fn is_bare(&self) -> bool {
+        self.end().is_none()
     }
 
     fn normal(mut self, agent: &str) -> Self {
@@ -161,6 +171,8 @@ pub(crate) struct Field {
     pub agent: Option<AgentField>,
     /// The model it uses, where it says so only now and then.
     pub model: Option<String>,
+    /// The effort omp says beside its model.
+    pub effort: Option<String>,
 }
 
 impl Field {
@@ -422,7 +434,8 @@ fn claude_model(look: &Look) -> Option<String> {
             let banner = at > 0 && look.row(at - 1).contains("Claude Code v");
             banner.then(|| words(row)).filter(|row| row.contains(" · "))
         })?;
-        let name = named.split(['·', '(']).next()?.trim();
+        let name = named.split(['·', '(']).next()?;
+        let name = name.split(" and saved as ").next()?.trim();
         (!name.is_empty()).then(|| name.to_owned())
     })
 }

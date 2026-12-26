@@ -11,11 +11,16 @@ use tokio::time::sleep;
 use crate::Hub;
 use crate::terminals::Text;
 use crate::transcript::{self, Follower};
+use crate::transfer;
 
 /// How often a followed session's transcript is read, and how often what its
 /// agent is writing.
 const POLL: Duration = Duration::from_millis(300);
 const WRITES: Duration = Duration::from_millis(100);
+
+/// Why a shell's conversation is not there, nor that of an agent the hub has
+/// no reader for.
+const UNREADABLE: &str = "this session's conversation cannot be read; read its terminal instead";
 
 /// A change in a followed session's conversation, for the connections that
 /// follow it.
@@ -40,9 +45,7 @@ impl Hub {
     /// The follower of a session's transcript, started if no connection
     /// follows it yet. It stops once no connection holds it.
     fn follower(self: &Arc<Self>, session: &str) -> Result<Arc<Follower>> {
-        self.terminals
-            .transcript(session)?
-            .context("this session's conversation cannot be read; read its terminal instead")?;
+        self.terminals.transcript(session)?.context(UNREADABLE)?;
         let mut followers = self.followers.lock().expect("followers lock");
         if let Some(follower) = followers.get(session).and_then(Weak::upgrade) {
             return Ok(follower);
@@ -134,6 +137,19 @@ impl Hub {
             .and_then(Weak::upgrade)
             .context("Open this session's conversation first.")?;
         tokio::task::spawn_blocking(move || follower.detail(seq)).await?
+    }
+
+    /// Writes the session's conversation into a file for another agent to read
+    /// ([`mphant_protocol::Command::WriteConversation`]). Returns its path.
+    pub(crate) async fn write_conversation(&self, session: &str) -> Result<String> {
+        const NONE: &str = "There is no conversation in this session yet.";
+        let (reference, title) = self.terminals.conversation(session)?.context(UNREADABLE)?;
+        let (home, roots) = (self.config.home.clone(), self.config.transcripts.clone());
+        tokio::task::spawn_blocking(move || {
+            let text = transcript::markdown(&reference, &roots, title)?.context(NONE)?;
+            transfer::keep(&home, "conversation.md", text.as_bytes())
+        })
+        .await?
     }
 
     /// Starts following a session and reads its history: at most `limit`

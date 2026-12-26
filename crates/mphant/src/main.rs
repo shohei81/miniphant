@@ -2,8 +2,10 @@ mod agents;
 mod commands;
 mod explain;
 mod files;
+mod history;
 mod hook;
 mod login;
+mod model;
 mod open;
 mod status;
 mod windows;
@@ -25,18 +27,25 @@ const USAGE: &str = "usage: mph <command>
                              scripts
   sessions [--watch | --json]
                              list sessions, and with --watch each change
-  new [harness] [folder] [--model M] [--effort E] [--text T] [--no-vim] [--attach]
+  new [harness] [folder] [--model M] [--effort E] [--text T] [--resume ID] [--no-vim]
+      [--attach]
                              start a session with an agent such as claude, codex or
                              omp, or a shell without one, in the current folder
                              unless you name another, and print its number. A
                              folder alone is written as a path: ./web. --model and
                              --effort are for this session only, from what `agents`
-                             lists. --text is submitted once it is ready, --no-vim
-                             leaves the Vim mode of the agent's text field as you
-                             configured it, and --attach shows the session here
+                             lists. --text is submitted once it is ready, --resume
+                             goes on with a conversation `history` lists, with its
+                             agent and in its folder, --no-vim leaves the Vim mode
+                             of the agent's text field as you configured it, and
+                             --attach shows the session here
   agents [agent] [--json]    list the agents of the hub's machine, whether you are
                              signed in to them, and the models and efforts `new` can
                              start them with
+  history [--json]           list the conversations the agents kept, the one used
+                             last first, for `new --resume`: how long ago that was,
+                             the agent, the id, what it is about, its folder, and
+                             the session that has it open
   attach <session>           show the session's terminal in this one; Ctrl-\\ Ctrl-n
                              leaves it, and it goes on
   close <session>            end a session and every program in it
@@ -51,6 +60,10 @@ const USAGE: &str = "usage: mph <command>
   commands <session> [--json]
                              list the commands the agent offers under `/`, each
                              with what it does
+  model <session> [model] [--effort E] [--json]
+                             print the model and effort the agent uses, or have it go
+                             on with others from what `agents` lists. Claude Code and
+                             Grok Build use them for new sessions too
   files <session> [path] [--json]
                              list a session's folder or one in it, or print a file
   diff <session> [turn] [--json]
@@ -69,9 +82,12 @@ sessions   {machine, sessions: [session]}
 agents     {agents: [{agent, title, installed, version, signed_in, account,
            default_model, default_effort, models: [{id, title, detail, efforts,
            default_effort}], detail}]}, signed_in null when it does not say
+history    {conversations: [{agent, id, title, cwd, used_at, session}]}, session
+           null unless one has it open
 inbox      {machine, waiting: [screen]}
 read       screen
 commands   {commands: [{name, detail}]}
+model      {session, model, effort}, null what is not known
 files      {path, truncated, entries: [{name, kind, size}]}, or for a file
            {path, size, text}
 diff       {files: [{path, old_path, added, removed, binary, too_large, hunks}],
@@ -332,6 +348,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         }
         ["new", ref rest @ ..] => open::new(rest).await?,
         ["agents", ref rest @ ..] => agents::run(rest).await?,
+        ["history", ref rest @ ..] => history::run(rest).await?,
         // For the desktop apps, whose terminal surfaces run a command.
         ["attach", "--pipe", path] => tty::pipe(Path::new(path)).await?,
         ["attach", session] if !session.starts_with('-') => open::attach(session).await?,
@@ -353,6 +370,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         }
         ["stop", id] => run(id, |session| Command::Stop { session }).await?,
         ["commands", ref rest @ ..] => commands::run(rest).await?,
+        ["model", ref rest @ ..] => model::run(rest).await?,
         ["files", ref rest @ ..] => files::files(rest).await?,
         ["diff", ref rest @ ..] => files::diff(rest).await?,
         ["notify", "--json"] => return Err(misuse("missing <title>")),

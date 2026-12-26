@@ -89,6 +89,7 @@ impl Phone {
             typing: Typing::Insert,
             input: None,
             agent: None,
+            starting: false,
         };
         let channel = self.channel;
         send(&mut self.ws, &ServerMessage::Terminal { channel, state }).await;

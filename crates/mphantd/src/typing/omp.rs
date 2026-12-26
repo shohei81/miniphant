@@ -249,6 +249,14 @@ fn full(part: &str) -> Option<String> {
     (!number.is_empty() && number.chars().all(is_number)).then(|| format!("{number}%"))
 }
 
+/// How omp calls its efforts in the status line, some of them shortened.
+fn is_effort(word: &str) -> bool {
+    const EFFORTS: &[&str] = &[
+        "off", "min", "minimal", "low", "med", "medium", "high", "xhigh", "max",
+    ];
+    EFFORTS.contains(&word)
+}
+
 pub(super) fn read(look: &Look) -> Field {
     let Some(end) = look.end() else {
         return Field::unknown();
@@ -318,11 +326,19 @@ pub(super) fn read(look: &Look) -> Field {
         let row = row(at);
         row.starts_with(['❯', '─']) || row.starts_with("  ") && !row.starts_with("   ")
     });
-    let model = status.iter().find_map(|part| {
+    let signed = |part: &String| {
         let sign = |sign: &&str| part.strip_prefix(sign);
         let name = MODEL.iter().find_map(sign)?.trim();
         (!name.is_empty()).then(|| name.to_owned())
-    });
+    };
+    let named = status.iter().position(|part| signed(part).is_some());
+    let model = named.and_then(|at| signed(&status[at]));
+    // The part behind it, if that is one: `⬢ Thinker · ◑ med`.
+    let effort = named
+        .and_then(|at| status.get(at + 1))
+        .map(|part| words(part))
+        .filter(|word| is_effort(word))
+        .map(str::to_owned);
     let full = status.iter().find_map(|part| full(part));
     let does = (field.top.saturating_sub(2)..field.top)
         .rev()
@@ -347,6 +363,7 @@ pub(super) fn read(look: &Look) -> Field {
                     .to_owned()
             }),
         }),
+        effort,
         ..Field::new(typing, field.top, end, open)
     }
 }

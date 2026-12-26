@@ -4,9 +4,13 @@
 
 # What it is asked before it is started for a conversation.
 case "$1 $2" in
-'--version ') echo '2.1.358 (Claude Code)'; exit ;;
+'--version ')
+  echo '2.1.358 (Claude Code)'; exit
+  ;;
 'auth status')
-  [ -e "$HOME/signed-in" ] || { echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; }
+  [ -e "$HOME/signed-in" ] || {
+    echo '{"loggedIn":false,"authMethod":"none"}'; exit 1
+  }
   echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","email":"someone@example.com"}'
   exit
   ;;
@@ -27,7 +31,7 @@ echo "$*" >"$HOME/started-with"
 
 id=none
 while [ $# -gt 0 ]; do
-  if [ "$1" = --session-id ]; then
+  if [ "$1" = --session-id ] || [ "$1" = --resume ]; then
     id=$2
     shift
   fi
@@ -36,12 +40,13 @@ done
 folder="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
 mkdir -p "$folder"
 transcript="$folder/$id.jsonl"
-count=0
+# It goes on where an earlier one stopped.
+count=$(cat "$transcript" 2>/dev/null | wc -l)
 
 note() { # role, content
   count=$((count + 1))
-  printf '{"type":"%s","uuid":"u%s","parentUuid":%s,"timestamp":"2026-12-25T00:00:00Z","message":{"role":"%s","content":[{"type":"text","text":"%s"}]}}\n' \
-    "$1" "$count" "$([ "$count" = 1 ] && echo null || echo "\"u$((count - 1))\"")" "$1" "$2" >>"$transcript"
+  printf '{"type":"%s","uuid":"u%s","parentUuid":%s,"timestamp":"2026-12-25T00:00:00Z","cwd":"%s","entrypoint":"cli","message":{"role":"%s","content":[{"type":"text","text":"%s"}]}}\n' \
+    "$1" "$count" "$([ "$count" = 1 ] && echo null || echo "\"u$((count - 1))\"")" "$(pwd)" "$1" "$2" >>"$transcript"
 }
 
 entry() { # role, content

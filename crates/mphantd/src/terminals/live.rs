@@ -12,14 +12,15 @@ use serde::{Deserialize, Serialize};
 
 use super::commands::{Reading, Source};
 use super::shape::{Healing, Heals, Settling};
+use super::using::Using;
 use super::window::Window;
 use super::writes::Writes;
 use super::{SCROLLBACK, SETTLED, STARTUP, folder_name, unix_now};
-use crate::agents::{self, Known};
+use crate::agents::{self, Known, Listed, Uses};
 use crate::git::Place;
 use crate::question;
 use crate::status::{self, Changes, Doing, Status};
-use crate::transcript::{self, AgentSession, Roots, Writer};
+use crate::transcript::{self, AgentSession, Reference, Roots, Watch, Writer};
 use crate::typing::{self, Field};
 use crate::worktree::Turns;
 use crate::written;
@@ -112,6 +113,8 @@ pub(super) struct Live {
     pub unread: Option<Instant>,
     /// Since when it is in the middle of drawing.
     drawing: Option<Instant>,
+    /// Nothing is on its screen.
+    bare: bool,
     labelled: HashMap<&'static str, String>,
 }
 
@@ -125,6 +128,11 @@ pub(super) struct Agent {
     vim: bool,
     /// The model it uses, as it said last.
     model: Option<String>,
+    /// What it uses, as a device is told.
+    pub using: Using,
+    /// Reads what its transcript says of that, and when it did so last.
+    watch: Option<Watch>,
+    read: Option<Instant>,
     /// It repeats the prompts it is sent in a way the hub knows, so that one
     /// that does not show has scrolled away.
     repeats: bool,
@@ -142,6 +150,8 @@ pub(super) struct Agent {
     /// The one its own hook reported last.
     hooked: Option<String>,
     found: Option<AgentSession>,
+    /// The conversation that is known to have something of the user's in it.
+    kept: Option<String>,
     /// When its latest turn began.
     turn: Option<SystemTime>,
     /// It was seen to take up a prompt.
@@ -161,9 +171,11 @@ struct Noted {
     given: Option<String>,
     hooked: Option<String>,
     found: Option<(String, String)>,
+    #[serde(default)]
+    using: Option<Using>,
 }
 
-fn millis(time: SystemTime) -> u64 {
+pub(super) fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
 }
@@ -178,6 +190,9 @@ impl Agent {
             tty: process.tty,
             vim: false,
             model: None,
+            using: Using::new(agents::given(running), millis(process.started)),
+            watch: None,
+            read: None,
             repeats: false,
             ready: false,
             reads: false,
@@ -186,6 +201,7 @@ impl Agent {
             given: None,
             hooked: None,
             found: None,
+            kept: None,
             turn: None,
             took: false,
             changes: Changes::default(),
@@ -194,6 +210,10 @@ impl Agent {
 
     pub fn name(&self) -> &'static str {
         self.known.name
+    }
+
+    pub fn known(&self) -> &'static Known {
+        self.known
     }
 
     /// Whether the hub reads its conversation.
@@ -211,6 +231,13 @@ impl Agent {
         hooked.or_else(|| self.found.clone())
     }
 
+    /// The id it goes on with that conversation by.
+    fn conversation_id(&self) -> Option<&str> {
+        let found = || self.found.as_ref().and_then(transcript::id_of);
+        let known = self.hooked.as_deref().or_else(found);
+        known.or(self.given.as_deref())
+    }
+
     fn note(&self) -> Noted {
         Noted {
             name: self.known.name.to_owned(),
@@ -221,6 +248,7 @@ impl Agent {
             given: self.given.clone(),
             hooked: self.hooked.clone(),
             found: self.found.clone().map(|found| (found.kind, found.value)),
+            using: Some(self.using.clone()),
         }
     }
 
@@ -232,6 +260,9 @@ impl Agent {
         self.vim = noted.vim;
         self.model.clone_from(&noted.model);
         self.ready = true;
+        if let Some(using) = &noted.using {
+            self.using.clone_from(using);
+        }
         self.given.clone_from(&noted.given);
         self.hooked.clone_from(&noted.hooked);
         self.found = noted.found.clone().map(|(kind, value)| AgentSession {
@@ -328,6 +359,7 @@ impl Live {
             printed: (held.offset > 0).then(|| now.checked_sub(QUIET).unwrap_or(now)),
             unread: None,
             drawing: None,
+            bare: false,
             labelled: labelled(&held.labels),
         };
         live.shown = live.state();
@@ -383,7 +415,28 @@ impl Live {
             typing,
             input: field.area,
             agent,
+            starting: self.has_nothing_yet(),
         }
+    }
+
+    /// A harness is on its way and takes no input yet, nor is there anything
+    /// of it to look at: no screen, or one it is still drawing.
+    fn has_nothing_yet(&self) -> bool {
+        let Some(agent) = &self.agent else {
+            return self.given.is_some() && !self.left();
+        };
+        let is_young = || agent.started.elapsed().is_ok_and(|age| age < STARTUP);
+        status::tells(agent.known.name)
+            && agent.watched
+            && !agent.ready
+            && self.status.told() != SessionStatus::Blocked
+            && (self.bare || !self.is_quiet())
+            && is_young()
+    }
+
+    /// It has printed nothing for a while.
+    fn is_quiet(&self) -> bool {
+        self.printed.is_some_and(|at| at.elapsed() >= QUIET)
     }
 
     /// `bytes` are typed into it.
@@ -521,7 +574,7 @@ impl Live {
     pub fn ready(&self) -> bool {
         match &self.agent {
             Some(agent) if status::tells(agent.known.name) => agent.ready || self.asks(),
-            Some(_) => self.printed.is_some_and(|at| at.elapsed() >= QUIET),
+            Some(_) => self.is_quiet(),
             None => self.left(),
         }
     }
@@ -606,6 +659,7 @@ impl Live {
         let settled = quiet && !drawing;
         let changed = self.find_agent(now);
         let look = self.sees();
+        self.bare = look.is_bare();
         let mut field = self.read(&look);
         let shell = self.agent.is_none();
         if let Some(agent) = &mut self.agent {
@@ -614,6 +668,10 @@ impl Live {
             }
             if field.model.is_some() {
                 agent.model.clone_from(&field.model);
+            }
+            if settled {
+                let says = typing::uses(agent.known.name, &look, &field);
+                agent.using.sees(says, millis(SystemTime::now()));
             }
             agent.ready |= field.area.is_some_and(|area| !area.dialog);
             agent.reads |= field.text().is_some();
@@ -685,6 +743,7 @@ impl Live {
             self.status.wait(shell, now),
             guesses.unwrap_or(false).then_some(GUESS),
             starts.then_some(PROBE),
+            self.shown.starting.then_some(PROBE),
             (!quiet).then_some(SETTLED),
             tell,
             heals.again,
@@ -884,6 +943,74 @@ impl Live {
         }
     }
 
+    /// The harness and the id of the conversation that is open in it, or is
+    /// about to be.
+    pub fn conversation(&self) -> Option<(&str, &str)> {
+        match &self.agent {
+            Some(agent) => Some((agent.name(), agent.conversation_id()?)),
+            None => {
+                let (name, id) = self.given.as_ref().filter(|_| !self.left())?;
+                Some((name, id.as_deref()?))
+            }
+        }
+    }
+
+    /// The conversation of its agent, as long as nobody knows of anything in it.
+    pub fn unsure(&self) -> Option<(&'static str, String)> {
+        let agent = self.agent.as_ref().filter(|agent| agent.chats())?;
+        let id = agent.conversation_id()?;
+        (agent.kept.as_deref() != Some(id)).then(|| (agent.name(), id.to_owned()))
+    }
+
+    /// The conversation `id` of its agent has something of the user's in it.
+    pub fn keeps(&mut self, id: String) {
+        if let Some(agent) = &mut self.agent {
+            agent.kept = Some(id);
+        }
+    }
+
+    /// What reads the model its agent wrote down last, if it did something
+    /// since that was read.
+    pub fn watch(&mut self) -> Option<Watch> {
+        let agent = self.agent.as_mut().filter(|agent| agent.chats())?;
+        let session = Some(agent.conversation()?);
+        if agent
+            .read
+            .is_some_and(|read| self.printed.is_none_or(|at| at < read))
+        {
+            return None;
+        }
+        agent.read = Some(Instant::now());
+        let known = agent.watch.take();
+        let known = known.filter(|watch| watch.reference.session == session);
+        Some(known.unwrap_or_else(|| {
+            Watch::new(Reference {
+                session,
+                cwd: self.cwd.clone(),
+            })
+        }))
+    }
+
+    /// What came of [`Self::watch`]. Returns whether it is new.
+    pub fn watched(&mut self, watch: Watch, listed: Listed) -> bool {
+        let Some(agent) = &mut self.agent else {
+            return false;
+        };
+        if agent.conversation() != watch.reference.session {
+            return false;
+        }
+        let new = agent.using.reads(listed, &watch.wrote);
+        agent.watch = Some(watch);
+        new
+    }
+
+    /// Whether its agent uses what is `wanted`.
+    pub fn uses(&self, wanted: &Uses) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|agent| agent.using.has(wanted))
+    }
+
     /// The session as every device sees it.
     pub fn session(&self, id: u64, user: &Path, places: &HashMap<String, Place>) -> Session {
         let agent = self.agent.as_ref();
@@ -912,6 +1039,11 @@ impl Live {
             // Counted beside it.
             changes: None,
             active_at: Some(self.active),
+            conversation: agent
+                .filter(|agent| agent.kept.as_deref() == agent.conversation_id())
+                .and_then(|agent| agent.kept.clone()),
+            model: agent.and_then(|agent| agent.using.told.model.clone()),
+            effort: agent.and_then(|agent| agent.using.told.effort.clone()),
         }
     }
 }

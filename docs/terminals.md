@@ -81,6 +81,27 @@ The first message, when you give one, is typed into the agent's own field
 once it is ready. If the agent asks something first (whether to trust the
 folder, say), it is not typed, and the app says so.
 
+**Going on with an earlier conversation** (`NewSession::resume`, `mph new
+--resume`). `Command::Conversations` lists what Claude Code, Codex, omp,
+opencode and Grok Build kept, whoever started them, the one used last first
+([where from](session-view.md#earlier-conversations)). While a session has an
+agent with something of yours in its conversation, `Session::conversation` is
+its id there. The session may end: the agent keeps the conversation.
+
+| Agent | Goes on with | Model and effort |
+| --- | --- | --- |
+| Claude Code | `claude --resume <id>` | as at any start |
+| Codex | `codex resume <id>` | as at any start |
+| omp | `omp --resume <id>` | as at any start |
+| opencode | `opencode --session <id>` | the conversation's, whatever it is started with; the hub changes them once it runs, before the first message |
+| Grok Build | `grok --resume <id>` | the model as at any start; the effort stays the conversation's, and another one is refused |
+
+The conversation keeps its id. It goes on in the folder it was begun in,
+whatever folder the device names, because some agents find it only from there.
+The hub refuses when that folder is gone, when the agent has no such
+conversation, and when a session has it open already. That a program outside
+Miniphant has it open the hub does not see.
+
 The folders the hub proposes are the ones you started sessions in, the latest
 first, then those `zoxide` and `ghq` know, when they are installed.
 
@@ -165,6 +186,45 @@ whatever its Vim mode, and is refused while it asks something or has a dialog
 open. A command such as `/model` is typed, so that the agent knows it for one;
 other text is pasted. **Stopping** (`Command::Stop`) presses what that agent
 wants, and only while it does something.
+
+**The model** (`Session.model`, `Session.effort`). What an agent uses is known
+from its command line, else from what its harness begins with. After that the
+source that changed what it says last is right:
+
+| Agent | On its screen | In its files |
+| --- | --- | --- |
+| Claude Code | the banner; above the text field what `/model` and `/effort` said, and `◐ medium · /effort` | in each answer; `/model` and `/effort` as they are used at rest |
+| Codex | the row below the text field | `turn_context`, at the start of each turn |
+| omp | the status line, unless the user left the model out | `model_change` and `thinking_level_change`, once the file is there (with the first answer) |
+| opencode | the row below the text | each prompt in its database |
+| Grok Build | the lower edge of the text field | `grok-session-model` and `grok-session-effort` beside its store |
+
+A name is matched to the harness's list, so `Opus 5.6` is told as `opus`. What
+several providers call the same is told by that name until a file says which it
+is. The files are read about once a second, and only when the session printed
+something since.
+
+**Another model** (`Command::SetModel`, `mph model`) is told to the agent as a
+person would, also while it works:
+
+| Agent | What is typed | Beyond this session |
+| --- | --- | --- |
+| Claude Code | `/model <model>`, then `/effort <effort>` | its default for new sessions too |
+| Codex | `/model <model> --reasoning=<effort>` | no |
+| omp | `/switch <model>:<effort>`, `/effort <effort>` | no |
+| opencode | `/models` and `/variants`, whose lists are searched | it remembers the model used last and the effort of each |
+| Grok Build | `/model <model> <effort>`, `/effort <effort>` | its default for new sessions too |
+
+The hub presses Enter in a list of opencode's only when that very entry is
+marked; else the list stays open and the device hears so. In a conversation
+under way Claude Code asks whether to change the model: that question stands in
+the session like any other, and an effort chosen along with the model is then
+not set. Models and efforts the harness does not list are refused.
+
+**Handing over** (`Command::WriteConversation`) writes the whole conversation as
+Markdown beside the uploads, where it is deleted after a week like them: what
+was said in full, what was done a line for each step, nothing of what tools
+printed. Of one that is longer than 200 KiB the first message and the end stay.
 
 **Questions** (`Command::Question`) are read from the screen, by rules for each
 agent. There are two kinds: an **approval**, whether the agent may do

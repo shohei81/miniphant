@@ -26,9 +26,12 @@ this order the hub takes
 1. what the agent's own hook reported. Claude Code is started with a
    `SessionStart` hook, given for that start only, that runs `mph hook
    claude`; it tells the terminal's host the conversation's id, at the start
-   and again after `/clear` and `/resume`;
+   and again after `/clear` and `/resume`. Then what an agent notes itself of
+   its process or terminal: Claude Code in `~/.claude/sessions/<pid>.json`, omp
+   in `~/.omp/agent/terminal-sessions/<tty>`, Grok Build in
+   `~/.grok/active_sessions.json`;
 2. the id the agent was started with (`claude --session-id`, `omp
-   --session-id`);
+   --session-id`, or the one it goes on with);
 3. the newest transcript in the agent's own directory for that working
    folder, written since the program started and not taken by another session.
 
@@ -89,7 +92,9 @@ third rule. The user's own configuration is not touched.
 ### Codex
 
 - **Where**: `~/.codex/sessions/YYYY/MM/DD/rollout-<local time>-<id>.jsonl`
-  (`CODEX_HOME` moves `~/.codex`).
+  (`CODEX_HOME` moves `~/.codex`). One that was not used for a while Codex
+  packs into `….jsonl.zst`; `codex resume` unpacks it as it starts, before
+  anything is said.
 - **Format**: JSON lines `{timestamp, type, payload}`. In 0.174
   `event_msg`/`item_completed` carries the conversation as items:
   `UserMessage` (what the user typed, nothing else), `AgentMessage` (with
@@ -200,6 +205,36 @@ third rule. The user's own configuration is not touched.
 - **Errors**: an HTTP 400 from the model ended the turn with outcome 3 and
   the message "API error (status 400 Bad Request): …"; a 503 was retried
   without end until cancelled.
+
+### Earlier conversations
+
+`Command::Conversations` lists the conversations that can be gone on with
+(looked at with Claude Code 2.1.358, Codex 0.178, omp 19.8.14, opencode 1.19.0
+and Grok Build 2.0.25):
+
+| | Read from | Title | Left out, beside those in which the user said nothing |
+| --- | --- | --- | --- |
+| Claude Code | the start and the last 64 KiB of `projects/*/*.jsonl` | `custom-title`, `ai-title`, `summary` entries, the latest of each; Claude Code writes them again near the end as the file grows | those in which every `entrypoint` begins with `sdk-` (`claude -p`), sidechains |
+| Codex | the table `threads` in the newest `~/.codex/state_<n>.sqlite`; the rollouts may be packed | `name` | `source` other than `cli` and `vscode` (`codex exec`, reviews, subagents), archived ones, those whose rollout is gone |
+| omp | the start and the end of `sessions/*/*.jsonl` | the first line, `title`, which omp writes again in its place | subagents': their transcripts lie a folder deeper |
+| opencode | the tables `session`, `message`, `part` | `title`, unless it is `New session - <time>` | those with a `parent_id`, archived ones, those whose `permission` denies `question` (`opencode run`) |
+| Grok Build | `meta.json` in the conversation's folder | `title`: the first prompt, later one Grok makes | those without a title (subagents'), archived ones, those with a file `grok-headless` beside it (`grok -p`) |
+
+- **Without a title** it is the user's first words, on one line: without files
+  sent along, `<system-reminder>` and the like, and the part Codex's app and
+  extension put before `## My request`. A command such as `/review` counts when
+  the agent answered it; `/model` and `/clear` alone are nothing said.
+- **`omp -p`** writes the same as omp does with a user, so those are listed.
+- **The folder** is the one the agent was started in, as the transcript says it.
+  Claude Code files a conversation under it and looks for it from there, also
+  when it worked elsewhere later.
+- **The time** is that of the last message, for Codex of the user's last one
+  (`recency_at`): opening a conversation again changes the files' times, too.
+- What was read of a file is remembered until its size or time changes, and
+  files older than all that are asked for are not opened.
+- SQLite can open a database in WAL mode only to read it while another program
+  has it open. After that the hub opens it as one that does not change
+  (`immutable`), so that nothing is written beside it.
 
 ## What the hub makes of them
 
@@ -337,8 +372,10 @@ set shows as its source. Pictures a message names are fetched from the hub
 ## Privacy and bounds
 
 Transcripts stay on the hub's machine; devices get only the derived
-messages, never paths of transcripts or raw entries. The hub reads only
-the transcript of a session it keeps, only inside the harness's own
+messages, never paths of transcripts or raw entries. Of conversations no
+session has open, a device with control gets the title, the folder, the time
+and the id. Else the hub reads only the transcript of a session it keeps, only
+inside the harness's own
 directory (resolved, so `..` and symlinks out are refused), ids only of
 letters, digits, `-` and `_`, files and the database read-only. It reads at
 most the last 8 MiB of a file when following starts (Claude Code's

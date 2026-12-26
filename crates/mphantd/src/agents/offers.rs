@@ -2,7 +2,7 @@
 //! said it. They are asked in the background, all at once, so that nobody
 //! waits for one that takes its time.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -16,8 +16,9 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use super::said::{Asked, Env, Models, Said, opencode_effort};
+use super::uses::Listed;
 use super::{KNOWN, Known, isolate, plain, set_up_command};
-use crate::files;
+use crate::{files, transcript};
 
 /// How long an answer waits for what is being asked.
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -45,6 +46,15 @@ pub(crate) fn limit(harness: &Known) -> Duration {
     })
 }
 
+/// Whether `harness` can be told to use another model while it runs
+/// (`terminals/model.rs`).
+pub(crate) fn switches(harness: &Known) -> bool {
+    matches!(
+        harness.name,
+        "claude" | "codex" | "omp" | "opencode" | "grok"
+    )
+}
+
 #[derive(Clone)]
 pub(crate) struct Offers(Arc<Inner>);
 
@@ -58,6 +68,10 @@ struct Told {
     env: Option<Arc<Env>>,
     /// In the order of [`KNOWN`].
     harnesses: Vec<Harness>,
+    /// The other names a harness has for its models ([`Listed::names`]).
+    names: HashMap<&'static str, Vec<(String, String)>>,
+    /// Counts what was heard of their models.
+    number: u64,
     /// Folders other programs know.
     folders: Vec<String>,
     /// Harnesses somebody installed from here.
@@ -114,6 +128,8 @@ impl Offers {
                 default_effort: None,
                 detail: None,
                 steps: Vec::new(),
+                resumes: transcript::AGENTS.contains(&known.name),
+                switches: switches(known),
             })
             .collect();
         find(&mut harnesses, &own, &HashSet::new());
@@ -122,6 +138,8 @@ impl Offers {
             told: watch::Sender::new(Told {
                 env: None,
                 harnesses,
+                names: HashMap::new(),
+                number: 0,
                 folders: Vec::new(),
                 installed: HashSet::new(),
                 asking: Asking::No,
@@ -204,6 +222,7 @@ impl Offers {
         self.0.told.send_modify(|told| {
             find(&mut told.harnesses, &env, &told.installed);
             told.env = Some(env.clone());
+            told.number += 1;
             told.missed.clear();
         });
         let mut asked = JoinSet::new();
@@ -252,7 +271,10 @@ impl Offers {
                     default,
                     default_effort,
                     detail,
+                    names,
                 } = models;
+                told.names.insert(known.name, names);
+                told.number += 1;
                 harness.models = list;
                 harness.default_model = default;
                 harness.default_effort = default_effort;
@@ -301,6 +323,35 @@ impl Offers {
             used,
             settings,
         })
+    }
+
+    /// Hands on what `harness` lists, with the number of the list: another
+    /// one means that it may have changed.
+    pub fn listed<T>(&self, harness: &Known, take: impl FnOnce(Listed, u64) -> T) -> T {
+        let told = self.0.told.borrow();
+        let listed = Listed {
+            harness: &told.harnesses[index(harness)],
+            names: told.names.get(harness.name).map_or(&[], Vec::as_slice),
+        };
+        take(listed, told.number)
+    }
+
+    /// Has `harness` say that it has these models.
+    #[cfg(test)]
+    pub fn tell(&self, harness: &Known, models: Models) {
+        let said = Said {
+            models: Some(models),
+            ..Said::default()
+        };
+        self.heard(index(harness), said);
+    }
+
+    /// Waits until the lists have another number than `before`, and returns
+    /// it.
+    pub async fn changed(&self, before: u64) -> u64 {
+        let mut told = self.0.told.subscribe();
+        let told = told.wait_for(|told| told.number != before).await;
+        told.expect("the sender is kept here").number
     }
 
     fn of(&self, harness: &Known) -> Harness {

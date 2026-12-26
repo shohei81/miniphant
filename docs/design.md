@@ -81,7 +81,7 @@ files, on one connection; the types and their meaning are in
   new list before the answer.
 - A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
   status or kind read as "unknown".
-- The hub says its version in `Welcome`. This is protocol **18**. It speaks to
+- The hub says its version in `Welcome`. This is protocol **19**. It speaks to
   17 and later only: a client that meets an older hub says that Miniphant must
   be updated there, and tries again slowly.
 - Read-only devices can see everything a session shows. What types, starts,
@@ -105,7 +105,14 @@ writes down itself, and its terminal is always one key away.
   Names, addresses and keys in what they print are neither passed on nor logged.
 - **A model and an effort** count for the session they were chosen for. The
   agent's settings stay as they are; opencode alone remembers by itself which
-  effort a model was used with last. Only what the agent lists is taken.
+  effort a model was used with last. Only what the agent lists is taken. While
+  it runs, another one is told to it as you would (`SetModel`), with what that
+  agent makes of it for its new sessions
+  ([terminals.md](terminals.md#what-the-hub-makes-out)).
+- **Earlier conversations** (`Conversations`, `NewSession.resume`) are the
+  agents' own: the hub lists what they keep and starts them with one of them. It
+  stores none itself, so one begun outside of Miniphant goes on in it, and the
+  other way round.
 - **Installing and signing in** (`SetUpAgent`) runs the maker's own command in a
   session that ends with it, with a code to type elsewhere where there is one.
   Grok Build is not started while you are signed out: it would open a browser by

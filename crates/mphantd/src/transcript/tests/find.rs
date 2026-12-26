@@ -271,6 +271,14 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
     let cleared = find(&roots, &given, Some(&first), &taken).unwrap();
     assert_eq!(cleared.value, "cccc-3");
 
+    // Claude Code notes which one a process has, also before it is written to.
+    write(
+        home.join("claude/sessions/1.json"),
+        r#"{"sessionId":"dddd-0"}"#,
+    );
+    let noted = find(&roots, &writer("claude"), Some(&second), &nobody).unwrap();
+    assert_eq!(noted.value, "dddd-0");
+
     // Codex says in the file where it works.
     let day = ZonedDateTime::try_from(now)
         .unwrap()

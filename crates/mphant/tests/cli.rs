@@ -153,6 +153,20 @@ fn a_misused_command_says_why_with_its_own_lines() {
         (&["stop"], "mph stop: missing <session>"),
         (&["commands"], "mph commands: missing <session>"),
         (&["commands", "3", "4"], "mph commands: unexpected `4`"),
+        (&["model"], "mph model: missing <session>"),
+        (&["model", "3", "a", "b"], "mph model: unexpected `b`"),
+        (
+            &["model", "3", "--effort"],
+            "mph model: --effort needs a value",
+        ),
+        (
+            &["model", "3", "--fast"],
+            "mph model: unknown option `--fast`",
+        ),
+        (
+            &["model", "3", "opus", "--json"],
+            "mph model: --json prints what it uses, so not with another model or effort",
+        ),
         (&["files"], "mph files: missing <session>"),
         (&["files", "3", "a", "b"], "mph files: unexpected `b`"),
         (&["diff", "3", "last"], "mph diff: turn must be a number"),

@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, open_read_only};
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
-fn plain_id(id: &str) -> bool {
+pub(super) fn plain_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -61,7 +61,7 @@ pub(super) fn claude_folder(cwd: &str) -> String {
 
 /// Claude Code keeps `<projects>/<directory as a name>/<id>.jsonl`, the
 /// directory being where the session started.
-fn claude_path(root: &Path, id: &str, cwd: Option<&str>) -> Option<PathBuf> {
+pub(super) fn claude_path(root: &Path, id: &str, cwd: Option<&str>) -> Option<PathBuf> {
     let name = format!("{id}.jsonl");
     let guess = cwd.map(|cwd| root.join(claude_folder(cwd)).join(&name));
     guess.and_then(|path| inside(root, &path)).or_else(|| {
@@ -338,11 +338,26 @@ pub(super) fn choose(
 }
 
 /// The conversation a harness noted for the terminal or the process it runs
-/// in: omp in `agent/terminal-sessions/<terminal>`, the folder and then the
-/// transcript a line each; Grok Build in `active_sessions.json`, the latest
-/// last.
+/// in: Claude Code in `sessions/<process>.json`; omp in
+/// `agent/terminal-sessions/<terminal>`, the folder and then the transcript a
+/// line each; Grok Build in `active_sessions.json`, the latest last.
 fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
     match writer.agent {
+        "claude" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Running {
+                session_id: String,
+            }
+            let note = format!("sessions/{}.json", writer.pid);
+            let note = roots.claude.parent()?.join(note);
+            // Processes' numbers are used again.
+            if !since(fs::metadata(&note).ok()?.modified().ok()?, writer.started) {
+                return None;
+            }
+            let own: Running = serde_json::from_slice(&fs::read(note).ok()?).ok()?;
+            Some(reference("claude", "id", &own.session_id)).filter(readable)
+        }
         "omp" => {
             let note = roots
                 .omp
@@ -376,9 +391,24 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
     }
 }
 
+/// The id a harness goes on with a conversation by. omp's is in the name of
+/// its transcript.
+pub(crate) fn id_of(session: &AgentSession) -> Option<&str> {
+    match session.kind.as_str() {
+        "path" => omp_id(Path::new(&session.value)),
+        _ => Some(&session.value),
+    }
+}
+
+/// The id in the name of omp's transcript at `path`.
+pub(super) fn omp_id(path: &Path) -> Option<&str> {
+    let (_, id) = path.file_stem()?.to_str()?.split_once('_')?;
+    plain_id(id).then_some(id)
+}
+
 /// The transcript omp keeps under `id`:
 /// `<sessions>/<folder as a name>/<time>_<id>.jsonl`.
-fn omp_path(root: &Path, id: &str) -> Option<String> {
+pub(super) fn omp_path(root: &Path, id: &str) -> Option<String> {
     let end = format!("_{id}.jsonl");
     let file = newest_first(root)
         .iter()

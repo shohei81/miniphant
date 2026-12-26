@@ -62,6 +62,9 @@ fn claude_says_its_models_and_what_it_uses() {
     assert!(models.list[2].efforts.is_empty());
     assert_eq!(models.default.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(models.default_effort.as_deref(), Some("medium"));
+    let called = |name: &str| models.names.iter().any(|(n, id)| n == name && id == "opus");
+    assert!(called("claude-opus-5-6") && called("opus 5.6"));
+    assert_eq!(claude_name("claude-haiku-4-5-20251001"), "haiku 4.5");
     // An alias is what the list calls the model in use.
     let alias = fixture!("claude-hosted.jsonl").replace(
         r#""applied": {"model": "claude-opus-5-5""#,

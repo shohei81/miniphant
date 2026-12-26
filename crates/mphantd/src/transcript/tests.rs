@@ -5,6 +5,7 @@ mod find;
 mod grok;
 mod omp;
 mod opencode;
+mod past;
 mod steps;
 
 use std::fs;
@@ -17,7 +18,7 @@ use super::messages::{Changes, Spot};
 use super::reader::Reader;
 use super::*;
 
-fn fixture(name: &str) -> String {
+pub(super) fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sessions")
         .join(name);
@@ -66,7 +67,7 @@ fn texts(messages: &[ChatMessage]) -> Vec<String> {
 }
 
 /// A scratch directory of the test's own.
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mphantd-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();

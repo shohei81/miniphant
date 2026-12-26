@@ -10,7 +10,9 @@
 
 mod commands;
 mod live;
+mod model;
 mod shape;
+mod using;
 mod window;
 mod writes;
 
@@ -22,17 +24,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{
-    DiffTurn, FileDiff, Harness, KnownFolder, NewSession, Question, QuestionKind, Session,
-    SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
+    Conversation, DiffTurn, FileDiff, Harness, KnownFolder, NewSession, Question, QuestionKind,
+    Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
 };
 use mphant_term::{Host, HostEvent, Incompatible, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
-use crate::agents::Offers;
+use crate::agents::{Choice, Offers};
 use crate::git::{Place, Places, Tallies};
 use crate::status::Doing;
+use crate::transcript::Past;
 use crate::{agents, files, status, transcript, worktree};
 use commands::Offered;
 use live::{Live, Look, Told};
@@ -129,6 +132,11 @@ struct Inner {
     stir: Notify,
     /// What sessions can be started with.
     offers: Offers,
+    /// What the harnesses kept.
+    past: Past,
+    /// Held while a session goes on with a conversation, until it is listed: so
+    /// that none is opened twice.
+    resuming: tokio::sync::Mutex<()>,
 }
 
 /// The connection to the host, or why there is none.
@@ -181,6 +189,10 @@ pub(crate) fn unix_now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+pub(crate) fn unix_millis() -> u64 {
+    live::millis(SystemTime::now())
+}
+
 impl Terminals {
     /// Connects to the host and takes over the terminals it holds. Without
     /// a host there are none, until one can be reached.
@@ -194,6 +206,8 @@ impl Terminals {
     async fn with(setup: Setup, shell: String, user: PathBuf) -> Self {
         let (look, looks) = mpsc::unbounded_channel();
         let inner = Inner {
+            past: Past::new(setup.transcripts.clone()),
+            resuming: tokio::sync::Mutex::default(),
             setup,
             user,
             host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
@@ -212,6 +226,7 @@ impl Terminals {
         let (first, there) = oneshot::channel();
         tokio::spawn(this.clone().tend(looks, first));
         tokio::spawn(this.clone().keep());
+        tokio::spawn(this.clone().relearn());
         let _ = timeout(FIRST, there).await;
         this
     }
@@ -299,14 +314,44 @@ impl Terminals {
             None => None,
         };
         let host = self.host()?;
-        let folder = files::folder(&new.cwd, &self.0.user)?;
+        let mut resuming = None;
+        let folder = match &new.resume {
+            Some(id) => {
+                resuming = Some(self.0.resuming.lock().await);
+                let folder = self.resumable(agent, id).await?;
+                files::folder(&folder, &self.0.user).map_err(|_| {
+                    anyhow!("The folder of this conversation is not there any more: {folder}")
+                })?
+            }
+            None => files::folder(&new.cwd, &self.0.user)?,
+        };
+        // opencode goes on with the model the conversation had, whatever it is
+        // started with, and is told once it runs.
+        let told_later = new.resume.is_some() && new.harness.as_deref() == Some("opencode");
+        let (model, effort) = (new.model.as_deref(), new.effort.as_deref());
         let start = match agent {
             Some(agent) => {
+                if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
+                    bail!(
+                        "Grok Build goes on with the effort the conversation had. Leave the effort out, and change it there."
+                    );
+                }
                 let setup = &self.0.setup;
                 let dir = setup.home.join("terminals");
-                let (model, effort) = (new.model.as_deref(), new.effort.as_deref());
-                let how = self.0.offers.check(agent, model, effort).await?;
-                agents::start(agent, new.vim, &how, &self.0.shell, &dir, &setup.cli)?
+                let mut how = self.0.offers.check(agent, model, effort).await?;
+                if told_later {
+                    how = Choice::default();
+                }
+                let resume = new.resume.as_deref();
+                agents::start(
+                    agent,
+                    new.vim,
+                    &how,
+                    resume,
+                    &self.0.shell,
+                    &dir,
+                    &setup.cli,
+                )?
             }
             None if new.model.is_some() || new.effort.is_some() => {
                 bail!("a shell has no model and no effort to choose")
@@ -327,6 +372,7 @@ impl Terminals {
         let session = self
             .launch(&host, start, folder.clone(), new.viewport, labels)
             .await?;
+        drop(resuming);
         if let Err(e) = files::used(&self.0.setup.home, &folder.to_string_lossy(), unix_now()) {
             eprintln!("mphd: {e:#}");
         }
@@ -337,6 +383,12 @@ impl Terminals {
             None => terminal.shows(FIRST, Live::printed).await,
         };
         let runs = terminal.live().agent.is_some();
+        if told_later && ready && runs && (model.is_some() || effort.is_some()) {
+            // What is said first is meant for the model that was chosen.
+            if let Err(e) = self.set_model(&session, model, effort).await {
+                return Ok((session, Some(format!("{e:#}"))));
+            }
+        }
         // The session is open whatever becomes of the first message, so the
         // answer names it either way: asked again, the client would open a
         // second one.
@@ -358,6 +410,44 @@ impl Terminals {
                 }),
             };
         Ok((session, unsent))
+    }
+
+    /// What the harnesses kept that can be gone on with, and which of it a
+    /// session has open: see [`mphant_protocol::Command::Conversations`].
+    pub async fn kept_conversations(&self, limit: usize) -> Result<Vec<Conversation>> {
+        let this = self.clone();
+        let mut kept = spawn_blocking(move || this.0.past.list(limit)).await?;
+        for terminal in self.all() {
+            let live = terminal.live();
+            let has = live.conversation();
+            let open = has.and_then(|(agent, id)| {
+                let mut kept = kept.iter_mut();
+                kept.find(|one| one.agent == agent && one.id == id)
+            });
+            if let Some(open) = open {
+                open.session = Some(terminal.id.to_string());
+            }
+        }
+        Ok(kept)
+    }
+
+    /// The folder in which `agent` goes on with the conversation `id`, or why
+    /// it cannot.
+    async fn resumable(&self, agent: Option<&'static agents::Known>, id: &str) -> Result<String> {
+        let agent = agent.context("A shell has no conversation to go on with.")?;
+        let title = agent.title;
+        if !transcript::AGENTS.contains(&agent.name) {
+            bail!("Miniphant does not know how {title} goes on with a conversation.");
+        }
+        let has =
+            |terminal: &Arc<Terminal>| terminal.live().conversation() == Some((agent.name, id));
+        if let Some(open) = self.all().iter().find(|terminal| has(terminal)) {
+            bail!("Session {} has this conversation open.", open.id);
+        }
+        let (this, wanted) = (self.clone(), id.to_owned());
+        let kept = spawn_blocking(move || this.0.past.find(agent.name, &wanted)).await?;
+        let kept = kept.with_context(|| format!("{title} has no conversation `{id}`."))?;
+        Ok(kept.cwd)
     }
 
     /// Ends the session, with every program in it.
@@ -1094,6 +1184,9 @@ impl Terminals {
             size,
             again,
         } = live.look(now);
+        if let Some(agent) = &mut live.agent {
+            self.learn(agent);
+        }
         if let Some(size) = size {
             host.resize(id, size);
         }
@@ -1159,6 +1252,7 @@ impl Terminals {
                 self.0.stir.notified().await;
             }
             self.find_transcripts().await;
+            self.read_uses().await;
             let folders: HashSet<String> = self
                 .all()
                 .iter()
@@ -1180,18 +1274,26 @@ impl Terminals {
     /// than was known.
     async fn find_transcripts(&self) {
         for terminal in self.all() {
-            let Some(search) = terminal.live().search() else {
-                continue;
-            };
-            let taken = self.conversations(terminal.id);
-            let this = self.clone();
-            let found = spawn_blocking(move || {
-                let found = search.find(&this.0.setup.transcripts, &taken);
-                (search, found)
-            });
-            if let Ok((search, found)) = found.await {
-                terminal.live().found(&search, found);
-                let _ = self.0.look.send(terminal.id);
+            let search = terminal.live().search();
+            if let Some(search) = search {
+                let taken = self.conversations(terminal.id);
+                let this = self.clone();
+                let found = spawn_blocking(move || {
+                    let found = search.find(&this.0.setup.transcripts, &taken);
+                    (search, found)
+                });
+                if let Ok((search, found)) = found.await {
+                    terminal.live().found(&search, found);
+                    let _ = self.0.look.send(terminal.id);
+                }
+            }
+            let unsure = terminal.live().unsure();
+            if let Some((agent, id)) = unsure {
+                let this = self.clone();
+                let kept = spawn_blocking(move || this.0.past.find(agent, &id));
+                if let Ok(Some(kept)) = kept.await {
+                    terminal.live().keeps(kept.id);
+                }
             }
         }
     }
@@ -1499,7 +1601,12 @@ mod tests {
     use super::*;
 
     /// Sessions of a user whose shell is `sh`, on a host of their own.
-    async fn sessions(name: &str) -> (Terminals, PathBuf) {
+    pub(super) async fn sessions(name: &str) -> (Terminals, PathBuf) {
+        sessions_in(name, |_| "/bin/sh".to_owned()).await
+    }
+
+    /// The same with the shell that `shell` puts into the home folder.
+    async fn sessions_in(name: &str, shell: fn(&Path) -> String) -> (Terminals, PathBuf) {
         let home = std::env::temp_dir().join(format!("mphd-t-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("proj")).unwrap();
@@ -1519,11 +1626,138 @@ mod tests {
             cli: "/nowhere/mph".into(),
             host: vec!["/usr/bin/false".into()],
         };
-        let terminals = Terminals::with(setup, "/bin/sh".to_owned(), home.clone()).await;
+        let terminals = Terminals::with(setup, shell(&home), home.clone()).await;
         (terminals, home)
     }
 
-    fn viewport(cols: u16, rows: u16) -> Option<Viewport> {
+    /// A shell that finds the stand-in for Claude Code, and nothing of the
+    /// user who runs the tests.
+    fn with_claude(home: &Path) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = home.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let at = bin.display();
+        let shell = format!(
+            "#!/bin/sh\nHOME={} PATH={at}:/usr/bin:/bin exec /bin/sh \"$@\"\n",
+            home.display()
+        );
+        for (name, script) in [
+            ("sh", shell.as_str()),
+            ("claude", include_str!("../tests/common/claude.sh")),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // The system's own profile puts other folders first.
+        std::fs::write(home.join(".profile"), format!("PATH={at}:$PATH\n")).unwrap();
+        bin.join("sh").to_string_lossy().into_owned()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_conversation_is_gone_on_with_after_its_session_ended() {
+        let (terminals, home) = sessions_in("resumes", with_claude).await;
+        let proj = home.join("proj");
+        let new = |resume: Option<&str>, text: Option<&str>| NewSession {
+            cwd: proj.to_string_lossy().into_owned(),
+            harness: Some("claude".to_owned()),
+            viewport: viewport(80, 24),
+            resume: resume.map(str::to_owned),
+            text: text.map(str::to_owned),
+            ..NewSession::default()
+        };
+        let refused = |new: NewSession| {
+            let terminals = terminals.clone();
+            async move { terminals.open(new).await.unwrap_err().to_string() }
+        };
+
+        let (first, _) = terminals.open(new(None, None)).await.unwrap();
+        sleep(KEEP * 2).await;
+        let empty = listed(&terminals, |s| s.agent.is_some()).await;
+        assert_eq!(empty.conversation, None, "nothing was said yet");
+        terminals.prompt(&first, "hello").await.unwrap();
+        let session = listed(&terminals, |s| s.conversation.is_some()).await;
+        let id = session.conversation.unwrap();
+        let kept = terminals.kept_conversations(10).await.unwrap();
+        let [one] = &kept[..] else {
+            panic!("{kept:?}");
+        };
+        assert_eq!((&one.id, one.title.as_str()), (&id, "hello"));
+        assert_eq!(
+            (one.agent.as_str(), one.cwd.as_str()),
+            ("claude", proj.to_str().unwrap())
+        );
+        assert_eq!(one.session.as_ref(), Some(&first));
+        let open = format!("Session {first} has this conversation open.");
+        assert_eq!(refused(new(Some(&id), None)).await, open);
+
+        terminals.close(&first).await.unwrap();
+        let kept = terminals.kept_conversations(10).await.unwrap();
+        assert_eq!((kept.len(), &kept[0].session), (1, &None));
+        // Two devices at once: one of them gets it. It goes on in its own
+        // folder, whatever the device takes that for.
+        let mut again = new(Some(&id), Some("again"));
+        again.cwd = "/".to_owned();
+        let (one, other) = tokio::join!(terminals.open(again.clone()), terminals.open(again));
+        let (opened, late) = match (one, other) {
+            (Ok(opened), Err(late)) | (Err(late), Ok(opened)) => (opened, late),
+            both => panic!("{both:?}"),
+        };
+        let (second, unsent) = opened;
+        assert_eq!(unsent, None);
+        assert_eq!(
+            late.to_string(),
+            format!("Session {second} has this conversation open.")
+        );
+        let session = listed(&terminals, |s| s.conversation.is_some()).await;
+        assert_eq!(
+            (&session.id, session.conversation.as_ref()),
+            (&second, Some(&id))
+        );
+        let reference = terminals.transcript(&second).unwrap();
+        let follower = transcript::Follower::default();
+        let said = async {
+            loop {
+                follower.poll(
+                    reference.as_ref(),
+                    &terminals.0.setup.transcripts,
+                    |_, _| {},
+                );
+                let said: Vec<String> = follower.history(9).1.into_iter().map(|m| m.text).collect();
+                if said.len() == 4 {
+                    return said;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let said = timeout(Duration::from_secs(10), said).await.unwrap();
+        assert_eq!(said, ["hello", "you said hello", "again", "you said again"]);
+
+        terminals.close(&second).await.unwrap();
+        let shell = NewSession {
+            harness: None,
+            ..new(Some(&id), None)
+        };
+        assert_eq!(
+            refused(shell).await,
+            "A shell has no conversation to go on with."
+        );
+        let gemini = NewSession {
+            harness: Some("gemini".to_owned()),
+            ..new(Some(&id), None)
+        };
+        assert!(refused(gemini).await.contains("Gemini CLI"));
+        for unknown in ["nobody", "../secret"] {
+            let why = refused(new(Some(unknown), None)).await;
+            assert_eq!(why, format!("Claude Code has no conversation `{unknown}`."));
+        }
+        std::fs::remove_dir(&proj).unwrap();
+        let why = refused(new(Some(&id), None)).await;
+        assert!(why.contains("not there any more"), "{why}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    pub(super) fn viewport(cols: u16, rows: u16) -> Option<Viewport> {
         Some(Viewport {
             cols,
             rows,
@@ -1531,7 +1765,11 @@ mod tests {
         })
     }
 
-    async fn open(terminals: &Terminals, home: &Path, viewport: Option<Viewport>) -> String {
+    pub(super) async fn open(
+        terminals: &Terminals,
+        home: &Path,
+        viewport: Option<Viewport>,
+    ) -> String {
         let new = NewSession {
             cwd: home.join("proj").to_string_lossy().into_owned(),
             viewport,
@@ -1564,7 +1802,10 @@ mod tests {
         (state, text)
     }
 
-    async fn listed(terminals: &Terminals, wanted: impl Fn(&Session) -> bool) -> Session {
+    pub(super) async fn listed(
+        terminals: &Terminals,
+        wanted: impl Fn(&Session) -> bool,
+    ) -> Session {
         let mut list = terminals.sessions();
         let found = timeout(
             Duration::from_secs(10),

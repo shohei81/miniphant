@@ -22,6 +22,8 @@ fn harness(name: &str, account: AgentAccount) -> Harness {
         default_effort: None,
         detail: None,
         steps: Vec::new(),
+        resumes: false,
+        switches: false,
     }
 }
 

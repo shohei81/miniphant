@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, ServerMessage};
+use mphant_protocol::{Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage};
 use tokio::task::spawn_blocking;
 
 use crate::devices::Device;
@@ -42,9 +42,12 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         Command::StartOptions
         | Command::Folders { .. }
         | Command::NewSession(_)
+        | Command::Conversations { .. }
         | Command::SetUpAgent { .. }
         | Command::CloseSession { .. }
         | Command::RenameSession { .. }
+        | Command::SetModel { .. }
+        | Command::WriteConversation { .. }
         | Command::Prompt { .. }
         | Command::Stop { .. }
         | Command::Keys { .. }
@@ -148,6 +151,23 @@ impl Hub {
                     session,
                     unsent: None,
                 });
+            }
+            Command::Conversations { limit } => {
+                let limit = limit.min(MAX_CONVERSATIONS) as usize;
+                let conversations = terminals.kept_conversations(limit).await?;
+                return Ok(ServerMessage::Conversations { id, conversations });
+            }
+            Command::WriteConversation { session } => {
+                let path = self.write_conversation(&session).await?;
+                return Ok(ServerMessage::Uploaded { id, path });
+            }
+            Command::SetModel {
+                session,
+                model,
+                effort,
+            } => {
+                let (model, effort) = (model.as_deref(), effort.as_deref());
+                terminals.set_model(&session, model, effort).await?;
             }
             Command::CloseSession { session } => terminals.close(&session).await?,
             Command::RenameSession { session, name } => terminals.rename(&session, name)?,

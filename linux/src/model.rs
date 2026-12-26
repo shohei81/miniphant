@@ -490,6 +490,9 @@ mod tests {
             branch: None,
             changes: None,
             active_at: None,
+            conversation: None,
+            model: None,
+            effort: None,
         }
     }
 

@@ -208,6 +208,7 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 about: agent.about,
                 activity: agent.activity,
             }),
+            starting: false,
         }
     }
 
@@ -2162,6 +2163,7 @@ mod tests {
                 about: vec!["Opus 5.6".into()],
                 activity: Some("Catapulting… 2s".into()),
             }),
+            starting: false,
         };
         let info = DeskTerminalInfo::desk(state.clone());
         assert_eq!(info.hub(), state);
