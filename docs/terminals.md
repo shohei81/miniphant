@@ -81,6 +81,12 @@ The first message, when you give one, is typed into the agent's own field
 once it is ready. If the agent asks something first (whether to trust the
 folder, say), it is not typed, and the app says so.
 
+Until the agent takes input, and as long as it has printed nothing or still
+draws, its terminal is `starting`: the apps say that it starts, and what you
+write meanwhile waits in their field. A question, a screen that has come to rest
+without a field the hub can read, or 15 seconds end that, so that you see what
+the agent wants.
+
 **Going on with an earlier conversation** (`NewSession::resume`, `mph new
 --resume`). `Command::Conversations` lists what Claude Code, Codex, omp,
 opencode and Grok Build kept, whoever started them, the one used last first

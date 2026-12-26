@@ -60,7 +60,7 @@ SECTIONS = {"connect-phone": "Sheet", "connect-asks": "Card", "settings": "Setti
 
 # Background, foreground, then red, green, blue, magenta (1, 2, 4, 5) and bright yellow (11).
 THEMES = {
-    "light": ("ffffff", "0f1115", "dc2626", "15803d", "3d70de", "9333c7", "d97706"),
+    "light": ("ffffff", "0f1115", "dc2626", "15803d", "3d70de", "9333c7", "b26205"),
     "dark": ("151517", "f5f7fa", "f25a5a", "4ed17e", "7aaaff", "c99bf5", "f7ad31"),
     "tokyo": ("1a1b26", "c0caf5", "f7768e", "9ece6a", "7aa2f7", "bb9af7", "e0af68"),
 }
@@ -70,97 +70,132 @@ def channels(color):
     return [int(color[i : i + 2], 16) for i in (0, 2, 4)]
 
 
-def mix(start, end, percent):
+def mix(start, end, thousandths):
     pairs = zip(channels(start), channels(end))
-    return "".join(f"{int(a + (b - a) * percent / 100 + 0.5):02x}" for a, b in pairs)
+    return "".join(f"{(a * (1000 - thousandths) + b * thousandths + 500) // 1000:02x}" for a, b in pairs)
+
+
+def luminance(color):
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in channels(color))]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def ratio(a, b):
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
 def contrast(a, b):
-    def luminance(color):
-        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in channels(color))]
-        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-    high, low = sorted((luminance(a) + 0.05, luminance(b) + 0.05), reverse=True)
-    return high / low
+    return ratio(luminance(a), luminance(b))
 
 
-def readable(color, background, foreground, least=4.5):
-    end = "000000" if contrast("000000", background) > contrast("ffffff", background) else "ffffff"
-    for to in (foreground, end):
-        for step in range(51):
-            mixed = mix(color, to, step * 2)
-            if contrast(mixed, background) >= least:
-                return mixed
-        color = to
-    return end
+# What a text has to reach on every ground it is drawn on, what one reads most, and a mark.
+TEXT, INK, MARK = 4.5, 7, 3
 
 
-def written_on(ground, background, foreground):
-    for pair in ((background, foreground), ("000000", "ffffff")):
+class Grounds:
+    """All that a colour is drawn on, by the luminance of the two that matter."""
+
+    def __init__(self, luminances):
+        self.darkest, self.lightest = min(luminances), max(luminances)
+
+    def and_on(self, *colors):
+        return Grounds([self.darkest, self.lightest, *map(luminance, colors)])
+
+    def reads(self, color):
+        """The contrast where it is least; none for a colour between them."""
+        own = luminance(color)
+        if own >= self.lightest:
+            return ratio(own, self.lightest)
+        return ratio(own, self.darkest) if own <= self.darkest else 1
+
+    def legible(self, color, least):
+        """The nearest colour of the same hue, lighter or darker, that reads; white or black when none does."""
+        end = "000000" if self.reads("000000") > self.reads("ffffff") else "ffffff"
+        steps = (mix(color, end, percent * 10) for percent in range(100))
+        return next((mixed for mixed in steps if self.reads(mixed) >= least), end)
+
+
+def written_on(ground, background, ink):
+    for pair in ((background, ink), ("000000", "ffffff")):
         best = max(pair, key=lambda c: contrast(c, ground))
-        if contrast(best, ground) >= 4.5:
+        if contrast(best, ground) >= TEXT:
             break
     return best
 
 
-def palette_over(theme, opacity):
-    """The colours on a ground that is `opacity` percent opaque: what stands on it reads over white and over black."""
-    colors = palette(*theme)
-    grounds = [mix(behind, theme[0], opacity) for behind in ("ffffff", "000000")]
-
-    def reads(color):
-        return min(contrast(color, ground) for ground in grounds)
-
-    end = max("000000", "ffffff", key=reads)
-    for token, least in {"fg": 7, "fg2": 4.5, "fg3": 3, "accent": 4.5, "attention": 3, "danger": 4.5, "added": 4.5, "visual": 4.5}.items():
-        steps = (mix(colors[token], end, step * 2) for step in range(51))
-        colors[token] = next((color for color in steps if reads(color) >= least), end)
-    colors["on-accent"] = written_on(colors["accent"], *theme[:2])
-    return colors
-
-
-def palette(background, foreground, red, green, blue, magenta, yellow):
+def palette(background, foreground, red, green, blue, magenta, yellow, opacity=1000):
+    """The colours on a ground of which `opacity` thousandths are opaque: what is written straight on it reads over white and over black."""
     dark = contrast("ffffff", background) > contrast("000000", background)
-
-    def text(color, least=4.5):
-        return readable(color, background, foreground, least)
-
-    def on(color):
-        return written_on(color, background, foreground)
 
     def toward(color, light, night):
         return mix(background, color, night if dark else light)
 
-    accent, danger, added, visual = text(blue), text(red), text(green), text(magenta)
+    solid = Grounds([luminance(background)])
+    red, green, blue, magenta = (solid.legible(hue, TEXT) for hue in (red, green, blue, magenta))
+    raised = toward(foreground, 0, 45)
+    card = toward(foreground, 25, 25)
+    code = toward(foreground, 45, 75)
+    fill = toward(foreground, 55, 90)
+    pressed = toward(foreground, 105, 150)
+    bubble = toward(blue, 100, 160)
+    accent_soft = toward(blue, 170, 240)
+    added_line = toward(green, 110, 160)
+    removed_line = toward(red, 110, 160)
+
+    behind = Grounds([luminance(mix(background, end, 1000 - opacity)) for end in ("000000", "ffffff")])
+    marks = behind.and_on(background, raised, card, code, fill, pressed)
+    texts = marks.and_on(accent_soft)
+    lines = texts.and_on(added_line, removed_line)
+
+    ink = lines.and_on(bubble).legible(foreground, INK)
+
+    def quiet(least, reads):
+        steps = (mix(background, ink, part) for part in range(least, 1000, 10))
+        return next((color for color in steps if lines.reads(color) >= reads), ink)
+
+    tertiary = quiet(520, TEXT)
+    # In the middle between the other two, where these are close.
+    secondary = quiet(780 if dark else 750, (lines.reads(tertiary) * min(lines.reads(ink), INK)) ** 0.5)
+
+    accent = texts.legible(blue, TEXT)
+    added = texts.and_on(added_line).legible(green, TEXT)
+    danger = texts.and_on(removed_line).legible(red, TEXT)
+    visual = texts.legible(magenta, TEXT)
+    attention = marks.legible(yellow, MARK)
+    program = texts.legible(attention, TEXT)
+
+    def on(color):
+        return written_on(color, background, ink)
+
     return {
         "bg": background,
-        "fg": text(foreground),
-        "fg2": text(toward(foreground, 65, 72)),
-        "fg3": text(toward(foreground, 52, 52), 3),
-        "raised": toward(foreground, 0, 4.5),
-        "card": toward(foreground, 2.5, 2.5),
-        "code": toward(foreground, 4.5, 7.5),
-        "fill": toward(foreground, 5.5, 9),
-        "pressed": toward(foreground, 10.5, 15),
-        "line": toward(foreground, 11, 12),
-        "bubble": toward(accent, 10, 16),
+        "fg": ink,
+        "fg2": secondary,
+        "fg3": tertiary,
+        "raised": raised,
+        "card": card,
+        "code": code,
+        "fill": fill,
+        "pressed": pressed,
+        "line": toward(foreground, 110, 120),
+        "bubble": bubble,
         "accent": accent,
         "on-accent": on(accent),
-        "accent-soft": toward(accent, 17, 24),
+        "accent-soft": accent_soft,
         "mode-normal": accent,
         "mode-insert": added,
         "mode-visual": visual,
-        "mode-program": yellow,
+        "mode-program": program,
         "on-mode-normal": on(accent),
         "on-mode-insert": on(added),
         "on-mode-visual": on(visual),
-        "on-mode-program": on(yellow),
-        "attention": yellow,
+        "on-mode-program": on(program),
+        "attention": attention,
         "danger": danger,
         "added": added,
         "visual": visual,
-        "added-line": toward(added, 11, 16),
-        "removed-line": toward(danger, 11, 16),
+        "added-line": added_line,
+        "removed-line": removed_line,
     }
 
 
@@ -172,10 +207,10 @@ def variables():
         values += f"--shadow:0 10px 24px rgba(0,0,0,{soft});--scrim:rgba(0,0,0,{scrim});"
         rules.append(f"body.{name} .frame{{{values}}}")
         # A window of which 70 % is opaque, over a white one and over a black one.
-        values = "".join(f"--{token}:#{color};" for token, color in palette_over(theme, 70).items())
+        values = "".join(f"--{token}:#{color};" for token, color in palette(*theme, opacity=700).items())
         rules.append(f"body.{name} .is-see-white,body.{name} .is-see-black{{{values}}}")
         for behind, color in (("white", "ffffff"), ("black", "000000")):
-            rules.append(f"body.{name} .is-see-{behind}{{background:#{mix(color, theme[0], 70)}}}")
+            rules.append(f"body.{name} .is-see-{behind}{{background:#{mix(color, theme[0], 700)}}}")
     return "\n".join(rules)
 
 

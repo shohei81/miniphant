@@ -47,6 +47,10 @@ too) or a path, completed with `Tab`. `Enter` starts what that folder ran last;
 `Ctrl-a` chooses another agent, `Ctrl-o` its model, `Ctrl-e` the effort.
 `Ctrl-v` starts it beside the current window, `Ctrl-x` below.
 
+**Change your mind.** `Space a m`, or the names below the text field, lists the
+models and efforts of an agent that runs. `Ctrl-a` in that list hands the work
+to another agent, which gets the conversation to read.
+
 A session is a conversation with a text field below it. What the agent writes
 appears in it as it is written.
 
@@ -97,7 +101,13 @@ yours in a shell.
 lets you walk through the output with Vim's motions and copy; `i` goes back.
 
 **Come back.** `Space a a` goes to the next session that waits for you,
-`Space f b` finds any session on any machine, `Space Tab Tab` makes a new tab.
+`Space f b` finds any session on any machine, `H` and `L` go through the tabs
+and `Space Tab Tab` makes a new one.
+
+**Close without a second thought.** `Space a k` ends a session, `Space a u`
+opens it again with its conversation, its model and what you had not sent.
+`Space f r` finds every earlier conversation of your agents, those from outside
+Miniphant too.
 
 All keys are in [docs/keys.md](docs/keys.md), and `Space ?` shows them in the
 app. The mouse works too, but nothing needs it.
