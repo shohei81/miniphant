@@ -43,6 +43,33 @@ fn claude_code_transcript_reads_as_a_chat() {
 }
 
 #[test]
+fn claude_code_shows_what_the_agent_tells_between_steps_and_not_its_thoughts() {
+    // The heads of recorded signatures.
+    const THOUGHT: &str = "CAQSjJ4BChAIExgCOAFCCHRoaW5raW5nEgxZbbJHgEDaXNHOXdEaDPRc7GRAZJQT";
+    const TOLD: &str = "CAQS+AcKEQgTGAI4AUIJbmFycmF0aW9uEgxWDpPLNsAdeinwHVQaDIjfehd8uOpe";
+    let block = |uuid: &str, text: &str, signature: &str| {
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": uuid,
+            "timestamp": "2026-12-18T10:00:00.000Z",
+            "message": {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": text, "signature": signature},
+            ]},
+        })
+        .to_string()
+    };
+    let lines = [
+        block("a1", "The user asks what is left.", THOUGHT),
+        block("a2", "Two tests are left.\n\n", &format!("{TOLD}+/A=")),
+        block("a3", "", TOLD),
+    ];
+    assert_eq!(
+        shown(&read_all(Format::Claude, &lines.join("\n"))),
+        [line(Role::Agent, "Two tests are left.")]
+    );
+}
+
+#[test]
 fn a_claude_code_rewind_takes_out_what_came_after_it() {
     // Recorded: three prompts, `/rewind` to the second and a new one,
     // `/compact`, then "Summarize from here" and "Summarize up to

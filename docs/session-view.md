@@ -49,7 +49,10 @@ third rule. The user's own configuration is not touched.
   conversation, each with `uuid`/`parentUuid`, `timestamp`, `isSidechain`
   (subagents) and `message` as in Anthropic's API; an assistant message is
   written as **one entry per content block** (thinking, text, tool use),
-  sharing `message.id`. Tool results are `user` entries with `tool_result`
+  sharing `message.id`. What a newer Claude model tells the user between two
+  steps is a `thinking` block too: the head of its `signature`, a protobuf
+  message, has `narration` in field 8 where a thought has `thinking`, whose text
+  is mostly empty. Tool results are `user` entries with `tool_result`
   parts (`tool_use_id`, `is_error`) and a `permissionDecision`. Everything
   else is Claude Code's bookkeeping and is skipped: `attachment` entries
   (tens of kilobytes each: the user's instructions, skills, hook output),
@@ -154,7 +157,8 @@ third rule. The user's own configuration is not touched.
   `custom`, `model_usage`, `credential_pin`, …); `message` entries carry
   `role` `user`, `assistant` (`content` parts `text`, `thinking`, `toolCall`
   with `id`, `name`, `arguments`; `stopReason`) or `toolResult`
-  (`toolCallId`, `isError`).
+  (`toolCallId`, `isError`). A `thinking` part with `narration: true` is what a
+  Claude model told the user between two steps.
 - **Timing**: each entry within a few ms of its event; an assistant message
   whole when it ends. The file appears with the first answer: until then the
   prompt is not in it either.
@@ -242,7 +246,7 @@ A transcript somebody looks at is read every 300 ms. For each entry the hub
 makes at most one message (`ChatMessage`):
 
 - what the user typed → `User`; text the agent wrote → `Agent` (Codex
-  commentary included, thinking never);
+  commentary and Claude's narration between steps included, thinking never);
 - a tool call → `Action` with a [step](#steps), not `done` until its result is
   read, `failed` on an error result or a non-zero exit code;
 - an interruption → `Stopped`; an error the agent wrote (Claude's API error

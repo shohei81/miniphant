@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::CHAIN_KEPT;
-use super::messages::{Event, Spot, acted, compacted, ended, failure, place, put, stopped, time};
+use super::messages::{
+    Event, Spot, acted, compacted, ended, failure, is_narration, place, put, stopped, time,
+};
 use super::patch::{self, FilePatch};
 use super::step::{self, Record, text};
 
@@ -291,6 +293,12 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                         if entry.is_api_error_message {
                             events.push(failure(key, at, text));
                         } else if !text.trim().is_empty() {
+                            events.push(put(key, at, Role::Agent, text.to_owned()));
+                        }
+                    }
+                    Some("thinking") if part["signature"].as_str().is_some_and(is_narration) => {
+                        let text = part["thinking"].as_str().unwrap_or_default().trim_end();
+                        if !text.is_empty() {
                             events.push(put(key, at, Role::Agent, text.to_owned()));
                         }
                     }

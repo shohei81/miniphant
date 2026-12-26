@@ -309,14 +309,12 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
             let mut said = String::new();
             let mut from = 0;
             for (i, part) in parts.iter().enumerate() {
-                match part["type"].as_str() {
-                    Some("text") => {
-                        if said.is_empty() {
-                            from = i;
-                        } else {
-                            said.push('\n');
-                        }
-                        said.push_str(part["text"].as_str().unwrap_or_default());
+                let says = match part["type"].as_str() {
+                    Some("text") => part["text"].as_str(),
+                    // What a Claude model told the user between two steps is
+                    // among its thoughts, and omp marks it.
+                    Some("thinking") if part["narration"] == true => {
+                        part["thinking"].as_str().map(str::trim_end)
                     }
                     Some("toolCall") => {
                         if !said.trim().is_empty() {
@@ -333,8 +331,17 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                             .as_str()
                             .map_or_else(|| format!("{id}:{i}"), str::to_owned);
                         events.push(acted(key, stamp, name, &part["arguments"]));
+                        None
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(text) = says {
+                    if said.is_empty() {
+                        from = i;
+                    } else {
+                        said.push('\n');
+                    }
+                    said.push_str(text);
                 }
             }
             if !said.trim().is_empty() {

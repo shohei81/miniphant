@@ -271,6 +271,30 @@ fn omp_said(id: &str, parent: Option<&str>, role: &str, text: &str) -> String {
 }
 
 #[test]
+fn omp_shows_what_the_agent_tells_between_steps_and_not_its_thoughts() {
+    let thought = |text: &str| serde_json::json!({"type": "thinking", "thinking": text});
+    let mut told = thought("Two tests are left.\n\n");
+    told["narration"] = true.into();
+    let message = serde_json::json!({"message": {"role": "assistant", "content": [
+        thought("The user asks what is left."),
+        told,
+        {"type": "toolCall", "id": "t1", "name": "read", "arguments": {"path": "a.txt"}},
+    ]}});
+    let lines = [
+        omp_said("u1", None, "user", "What is left?"),
+        omp_line("b1", Some("u1"), "message", message),
+    ];
+    assert_eq!(
+        shown(&read_all(Format::Omp, &lines.join("\n"))),
+        [
+            line(Role::User, "What is left?"),
+            line(Role::Agent, "Two tests are left."),
+            (Role::Action, "read: a.txt".to_owned(), false, false),
+        ]
+    );
+}
+
+#[test]
 fn omp_entries_off_the_tree_keep_the_conversation() {
     let read = |lines: &[String]| texts(&read_all(Format::Omp, &lines.join("\n")));
     let usage = |id: &str, parent: &str, leaf: Value| {

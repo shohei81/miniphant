@@ -4,6 +4,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
 use mphant_protocol::{ChatMessage, Role};
 use serde::Deserialize;
@@ -188,6 +190,19 @@ pub(super) fn text_of(content: &Value, kinds: &[&str]) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+/// Whether the thought with this `signature` is a narration: what a Claude
+/// model told the user between two steps, which its API gives among the
+/// thoughts. The signature is a protobuf message in base64, whose head has the
+/// kind in a field 8.
+pub(super) fn is_narration(signature: &str) -> bool {
+    const KIND: &[u8] = b"\x42\x09narration";
+    // Four characters are three bytes; the kind is among the first 30.
+    let head = signature.get(..64).unwrap_or(signature);
+    STANDARD
+        .decode(head)
+        .is_ok_and(|head| head.windows(KIND.len()).any(|field| field == KIND))
 }
 
 /// A field that can be left out or `null`: `None` when left out,
