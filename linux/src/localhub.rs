@@ -3,8 +3,8 @@
 //! command; inside a Flatpak, the host's.
 
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 
 use mphant_protocol::login::Login;
 use serde::Deserialize;
@@ -111,6 +111,83 @@ pub fn join(name: &str) -> Result<(Login, String), String> {
     }
     let login = joined.login.and_then(|login| login.parse().ok());
     Ok((login.ok_or_else(unknown)?, joined.machine))
+}
+
+/// What puts Miniphant on a machine, as it runs there.
+pub const INSTALL: &str =
+    "curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --no-app";
+
+/// As [`join`], with the hub installed first when there is none, and set to
+/// start at login where install.sh had it do so.
+pub fn set_up(name: &str) -> Result<(Login, String), String> {
+    if mphd().is_none() {
+        let output = host::command(Path::new("sh"))
+            .args(["-c", INSTALL])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| hub::sentence(&e.to_string()))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let last = said.lines().rfind(|line| !line.trim().is_empty());
+            let why = last.unwrap_or_default().trim_start_matches("install.sh: ");
+            return Err(tr(
+                format!("Miniphant's hub could not be installed: {why}"),
+                format!("Miniphantのハブをインストールできませんでした: {why}"),
+            ));
+        }
+    } else if at_login() == Some(false) {
+        start_at_login(true)?;
+    }
+    join(name)
+}
+
+/// The service install.sh makes.
+const SERVICE: &str = "mphd.service";
+
+fn systemctl(args: &[&str]) -> Option<Output> {
+    let systemctl = host::find("systemctl")?;
+    host::command(&systemctl)
+        .arg("--user")
+        .args(args)
+        .arg(SERVICE)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+}
+
+/// Whether the hub starts at login. None when it is no service here.
+pub fn at_login() -> Option<bool> {
+    let output = systemctl(&["is-enabled"])?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "enabled" => Some(true),
+        "disabled" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn start_at_login(on: bool) -> Result<(), String> {
+    told(systemctl(&[if on { "enable" } else { "disable" }]))
+}
+
+/// Ends the hub, now and at the next login. The process that holds the
+/// sessions goes on. One that is no service only loses this app.
+pub fn stop() -> Result<(), String> {
+    match at_login() {
+        Some(_) => told(systemctl(&["disable", "--now"])),
+        None => Ok(()),
+    }
+}
+
+fn told(output: Option<Output>) -> Result<(), String> {
+    match output {
+        Some(output) if output.status.success() => Ok(()),
+        Some(output) => Err(hub::sentence(&String::from_utf8_lossy(&output.stderr))),
+        None => Err(tr(
+            "systemctl could not be run.",
+            "systemctlを実行できませんでした。",
+        )
+        .to_owned()),
+    }
 }
 
 pub fn relay() -> Result<Relay, String> {

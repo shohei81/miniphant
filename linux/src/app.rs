@@ -5,8 +5,10 @@
 mod adding;
 mod effects;
 mod events;
+mod here;
 mod keyboard;
 mod machines;
+mod setup;
 mod windows;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -22,81 +24,108 @@ use mphant_client::Device;
 use mphant_client::nearby::{Found, Nearby};
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
-    Click, CommandInfo, ConnectState, Desk, Mode, Part, Response, SessionRef, Shown, View, WindowId,
+    Click, CommandInfo, ConnectState, Desk, Mode, Part, Response, SessionRef, Setting,
+    SettingValue, Shown, View, WindowId,
 };
+use mphant_protocol::hex;
 
 use crate::desk::connect::RequestCard;
 use crate::desk::head::WindowHead;
 use crate::desk::hints::Hints;
+use crate::desk::icon;
 use crate::desk::invite::InviteSheet;
 use crate::desk::picker::Picker;
+use crate::desk::set_class;
 use crate::desk::status::StatusBar;
 use crate::desk::tabs::TabBar;
 use crate::desk::theme;
+use crate::form::Form;
 use crate::ghostty::Ghostty;
 use crate::hub::Envelope;
 use crate::input::Input;
 use crate::l10n::{japanese, tr};
-use crate::model::{self, Machine, Theme};
+use crate::model::{self, Machine, MachineId, Tells};
 use crate::notify::{self, Target};
 use crate::panes::Area;
 use crate::terminal::Metrics;
+use crate::welcome::Welcome;
 use crate::{actions, config, settings, sidebar, store, widgets};
+use here::Here;
 use keyboard::{Held, Retyping};
 use windows::{Pane, SessionPane};
 
 /// How often the agents' limits are asked for.
 const USAGE: Duration = Duration::from_secs(300);
 
-/// The pages of the settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The pages of the settings, and those below them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsPage {
     General,
-    Machines,
+    Agents,
+    Appearance,
+    Keys,
+    Notifications,
     Devices,
-    Relay,
+    Permissions,
     About,
+    /// Below Devices: how this computer is reached.
+    Relay,
+    /// Below Devices: one of them, by its `Known::id`.
+    Device(String),
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 5] = [
-        SettingsPage::General,
-        SettingsPage::Machines,
-        SettingsPage::Devices,
-        SettingsPage::Relay,
-        SettingsPage::About,
-    ];
+    /// By the desk's id.
+    pub fn of(id: &str) -> Option<Self> {
+        [
+            Self::General,
+            Self::Agents,
+            Self::Appearance,
+            Self::Keys,
+            Self::Notifications,
+            Self::Devices,
+            Self::Permissions,
+            Self::About,
+        ]
+        .into_iter()
+        .find(|page| page.id() == id)
+    }
 
-    pub fn title(self) -> &'static str {
+    pub fn id(&self) -> &'static str {
         match self {
-            SettingsPage::General => tr("General", "一般"),
-            SettingsPage::Machines => tr("Machines", "マシン"),
-            SettingsPage::Devices => tr("Devices", "デバイス"),
-            SettingsPage::Relay => tr("Relay", "中継"),
-            SettingsPage::About => tr("About", "情報"),
+            Self::General => "general",
+            Self::Agents => "agents",
+            Self::Appearance => "appearance",
+            Self::Keys => "keys",
+            Self::Notifications => "notifications",
+            Self::Devices | Self::Relay | Self::Device(_) => "devices",
+            Self::Permissions => "permissions",
+            Self::About => "about",
         }
     }
 
-    pub fn icon(self) -> &'static str {
-        match self {
-            SettingsPage::General => "settings",
-            SettingsPage::Machines => "server",
-            SettingsPage::Devices => "smartphone",
-            SettingsPage::Relay => "waypoints",
-            SettingsPage::About => "info",
+    /// Whether another page leads there.
+    pub fn is_below(&self) -> bool {
+        matches!(self, Self::Relay | Self::Device(_))
+    }
+
+    /// The page the list has for it.
+    pub fn listed(&self) -> Self {
+        if self.is_below() {
+            Self::Devices
+        } else {
+            self.clone()
         }
     }
 }
 
 pub struct State {
     pub machines: Vec<Machine>,
-    pub theme: Theme,
-    /// Miniphant's own colours rather than the terminal's, as chosen in the
-    /// settings.
-    pub own_colors: bool,
+    pub here: Here,
+    pub tells: Tells,
     /// The width the user dragged the sidebar to, within its bounds.
     pub sidebar_width: i32,
-    /// Other computers on the network do not see this one.
+    /// Other computers on the network do not see this one, nor it them.
     pub hidden: bool,
     /// The settings page on show; `None` while the settings are closed.
     pub settings: Option<SettingsPage>,
@@ -118,6 +147,11 @@ impl State {
         model::listed_as(says, now, &others)
     }
 
+    /// Whether there is more than one machine to tell apart.
+    pub fn has_several(&self) -> bool {
+        self.machines.iter().filter(|m| m.shown).count() > 1
+    }
+
     pub fn machine_mut(&mut self, id: &str) -> Option<&mut Machine> {
         self.machines.iter_mut().find(|m| m.id == id)
     }
@@ -128,20 +162,69 @@ impl State {
     }
 }
 
+/// Brings a hidden sidebar back, and says while it is hidden that a session
+/// waits.
+struct Unfold {
+    root: gtk::Overlay,
+    button: gtk::Button,
+    dot: gtk::Box,
+}
+
+impl Unfold {
+    fn new() -> Self {
+        let button = widgets::icon_button("panel-left", tr("Show sidebar", "サイドバーを表示"));
+        let root = gtk::Overlay::new();
+        root.set_valign(gtk::Align::Center);
+        root.set_child(Some(&button));
+        let dot = widgets::dot();
+        dot.set_halign(gtk::Align::End);
+        dot.set_valign(gtk::Align::Start);
+        dot.set_can_target(false);
+        dot.add_css_class("on-icon");
+        root.add_overlay(&dot);
+        Self { root, button, dot }
+    }
+
+    fn show(&self, right: bool, waiting: bool, keys: &str) {
+        let mut says = tr("Show sidebar", "サイドバーを表示").to_owned();
+        if waiting {
+            says += tr(
+                ", a session waits for you",
+                "（セッションがあなたを待っています）",
+            );
+        }
+        icon::set_button(&self.button, sidebar::side_icon(right), &says);
+        if !keys.is_empty() {
+            self.button
+                .set_tooltip_text(Some(&format!("{says}  {keys}")));
+        }
+        self.dot.set_visible(waiting);
+    }
+}
+
+/// What the windows show.
+fn views(shown: &Shown) -> Vec<View> {
+    let windows = shown.windows.iter();
+    windows.map(|window| window.view.clone()).collect()
+}
+
 struct Ui {
     overlay: gtk::Overlay,
     /// The sidebar and the windows, side by side.
     split: gtk::Paned,
+    /// The windows with the bar over them and the status line.
+    main: gtk::Box,
     sidebar: Rc<sidebar::Sidebar>,
-    /// Brings a hidden sidebar back.
-    unfold: gtk::Button,
+    unfold: Unfold,
+    /// The desktop's buttons at both ends of the bar over the windows.
+    controls: [gtk::WindowControls; 2],
     tabs: Rc<TabBar>,
     /// The bar over the windows: the tabs or, with one, what the window with
     /// the keyboard shows, and the desktop's buttons.
     bar: gtk::WindowHandle,
     detail: gtk::Label,
     area: Area,
-    welcome: gtk::Box,
+    welcome: Welcome,
     status: Rc<StatusBar>,
     picker: Rc<Picker>,
     hints: Hints,
@@ -165,8 +248,12 @@ pub struct App {
     metrics: RefCell<Metrics>,
     /// The colours of the terminals, which the app's own are made from.
     colors: RefCell<TerminalColors>,
+    /// Of the ground.
+    opacity: Cell<f64>,
     /// What the user set for Ghostty, if they have it.
     ghostty: RefCell<Option<Ghostty>>,
+    /// The pictures that were sent, in small, by their paths.
+    thumbnails: RefCell<HashMap<(SessionRef, String), gtk::gdk::Texture>>,
     /// The windows on show that are no session's.
     panes: RefCell<HashMap<WindowId, Pane>>,
     /// The sessions of every tab's windows, on show or not, so that each is
@@ -182,6 +269,8 @@ pub struct App {
     waiting: RefCell<Option<glib::SourceId>>,
     /// Finished sessions the hubs were told were seen.
     seen: RefCell<HashSet<SessionRef>>,
+    /// The machines that are asked for their agents again in a moment.
+    asking: RefCell<HashSet<MachineId>>,
     refresh_queued: Cell<bool>,
     save_queued: Cell<bool>,
     saved_desk: RefCell<String>,
@@ -189,11 +278,20 @@ pub struct App {
     /// This end of every connection to another machine; none without the key
     /// it is known by.
     device: RefCell<Option<Arc<Device>>>,
-    /// The keyring was asked for that key.
-    is_ready: Cell<bool>,
-    /// A link the app was opened with before that.
-    opened_with: RefCell<Option<String>>,
+    logins: store::Logins,
+    /// The machine without a login that the user connects again.
+    again: RefCell<Option<MachineId>>,
     adding: RefCell<adding::Adding>,
+    /// An agent is being installed or signed in to, over the settings or the
+    /// first start.
+    setup: setup::Setup,
+    /// The setting the next key pressed is for.
+    awaited: RefCell<Option<String>>,
+    /// The first start is on show, over these windows: it goes when others
+    /// come.
+    welcoming: RefCell<Option<Vec<View>>>,
+    /// It was finished before.
+    welcomed: Cell<bool>,
     /// Looks for machines nearby while it is there.
     nearby: RefCell<Option<Nearby>>,
     found: RefCell<Vec<Found>>,
@@ -224,6 +322,12 @@ impl App {
                 machine.hub_name = r.hub_name.clone();
                 machine.answered = r.answered;
                 machine.ssh = r.ssh.clone();
+                machine.here = r.here;
+                machine.shown = !r.away;
+                machine.fingerprint = r
+                    .hub
+                    .as_deref()
+                    .and_then(|hub| hex::decode(hub)?.try_into().ok());
                 machine
             })
             .collect();
@@ -237,8 +341,8 @@ impl App {
             events,
             state: RefCell::new(State {
                 machines,
-                theme: saved.theme,
-                own_colors: saved.own_colors,
+                here: Here::default(),
+                tells: saved.tells,
                 sidebar_width: sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT)),
                 hidden: saved.hidden,
                 settings: None,
@@ -251,7 +355,9 @@ impl App {
             input: OnceCell::new(),
             metrics: RefCell::new(Metrics::of(FontDescription::new())),
             colors: RefCell::new(palette::own(false)),
+            opacity: Cell::new(1.0),
             ghostty: RefCell::new(None),
+            thumbnails: RefCell::default(),
             panes: RefCell::default(),
             sessions: RefCell::default(),
             dividers: RefCell::default(),
@@ -260,14 +366,19 @@ impl App {
             retyping: RefCell::default(),
             waiting: RefCell::new(None),
             seen: RefCell::default(),
+            asking: RefCell::default(),
             refresh_queued: Cell::new(false),
             save_queued: Cell::new(false),
             saved_desk: RefCell::new(saved.desk.unwrap_or_default()),
             generations: Cell::new(0),
             device: RefCell::new(None),
-            is_ready: Cell::new(false),
-            opened_with: RefCell::new(None),
+            logins: store::Logins::new(),
+            again: RefCell::new(None),
             adding: RefCell::default(),
+            setup: RefCell::new(None),
+            awaited: RefCell::new(None),
+            welcoming: RefCell::new(None),
+            welcomed: Cell::new(saved.welcomed),
             nearby: RefCell::new(None),
             found: RefCell::default(),
             own_peer: RefCell::new(None),
@@ -285,7 +396,11 @@ impl App {
                 app.handle(envelope);
             }
         });
-        this.load_logins(saved.machines.into_iter().map(|r| r.id).collect());
+        if this.state.borrow().machines.is_empty() && !this.welcomed.get() {
+            this.show_welcome();
+        }
+        this.load_logins();
+        this.look_here();
         // The agents record their limits as they work.
         let weak = Rc::downgrade(&this);
         glib::timeout_add_local(USAGE, move || match weak.upgrade() {
@@ -319,16 +434,18 @@ impl App {
         let strip = widgets::hbox(8);
         strip.add_css_class("strip");
         strip.add_css_class("top");
-        let unfold = widgets::icon_button("panel-left", tr("Show sidebar", "サイドバーを表示"));
-        sidebar::runs(self, &unfold, "sidebar.toggle");
-        strip.append(&unfold);
+        let controls = [gtk::PackType::Start, gtk::PackType::End].map(gtk::WindowControls::new);
+        strip.append(&controls[0]);
+        let unfold = Unfold::new();
+        sidebar::runs(self, &unfold.button, "sidebar.toggle");
+        strip.append(&unfold.root);
         let detail = widgets::label("", &["detail"]);
         detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
         strip.append(&detail);
         tabs.root.set_hexpand(true);
         strip.append(&tabs.root);
         strip.append(&widgets::spacer());
-        strip.append(&gtk::WindowControls::new(gtk::PackType::End));
+        strip.append(&controls[1]);
         let bar = gtk::WindowHandle::new();
         bar.set_child(Some(&strip));
 
@@ -343,10 +460,10 @@ impl App {
         area.set_overflow(gtk::Overflow::Hidden);
         area.set_hexpand(true);
         area.set_vexpand(true);
-        let welcome = self.welcome();
+        let welcome = Welcome::new(self);
         let windows = gtk::Overlay::new();
         windows.set_child(Some(&area));
-        windows.add_overlay(&welcome);
+        windows.add_overlay(&welcome.root);
         windows.add_overlay(&hints);
         windows.add_overlay(&picker.root);
 
@@ -357,12 +474,14 @@ impl App {
         let split = gtk::Paned::new(gtk::Orientation::Horizontal);
         split.add_css_class("sidebar-split");
         split.set_focusable(false);
-        split.set_start_child(Some(&sidebar.root));
-        split.set_end_child(Some(&main));
-        split.set_resize_start_child(false);
         split.set_shrink_start_child(false);
         split.set_shrink_end_child(false);
-        split.set_position(self.state.borrow().sidebar_width);
+        let weak = Rc::downgrade(self);
+        split.connect_max_position_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.place_sidebar();
+            }
+        });
         let weak = Rc::downgrade(self);
         split.connect_position_notify(move |split| {
             if let Some(app) = weak.upgrade() {
@@ -391,8 +510,10 @@ impl App {
         let _ = self.ui.set(Ui {
             overlay,
             split,
+            main,
             sidebar,
             unfold,
+            controls,
             tabs,
             bar,
             detail,
@@ -424,6 +545,8 @@ impl App {
         tabs.on_close(move |index| click(Click::CloseTab { index }));
         let click = with(App::click);
         picker.on_pick(move |index| click(Click::Pick { index }));
+        let click = with(App::click);
+        picker.on_strip(move |part| click(Click::Strip { part }));
         let click = with(App::click);
         picker.on_away(move || click(Click::Away));
         let click = with(App::click);
@@ -487,57 +610,6 @@ impl App {
                 app.dress();
             }
         });
-    }
-
-    /// What the window shows before any machine is paired.
-    fn welcome(self: &Rc<Self>) -> gtk::Box {
-        let page = widgets::vbox(12);
-        page.add_css_class("welcome");
-        page.set_visible(false);
-        let column = widgets::vbox(16);
-        column.set_valign(gtk::Align::Center);
-        column.set_halign(gtk::Align::Center);
-        column.set_vexpand(true);
-        column.set_hexpand(true);
-        // With a hub on this computer, it lets this app in by itself.
-        let local = crate::localhub::mphd().is_some();
-        let line = widgets::label(
-            if local {
-                tr(
-                    "No machines yet. Miniphant's hub is installed on this computer.",
-                    "まだマシンがありません。このパソコンにはMiniphantのハブが入っています。",
-                )
-            } else {
-                tr("No machines yet", "まだマシンがありません")
-            },
-            &["body", "detail"],
-        );
-        line.set_xalign(0.5);
-        column.append(&line);
-        let buttons = widgets::hbox(8);
-        buttons.set_halign(gtk::Align::Center);
-        if local {
-            let here = widgets::pill(
-                tr("Use this computer", "このパソコンを使う"),
-                widgets::Pill::Primary,
-            );
-            here.set_action_name(Some("win.join-local"));
-            buttons.append(&here);
-        }
-        let add = widgets::pill(
-            tr("Add a machine", "マシンを追加"),
-            if local {
-                widgets::Pill::Normal
-            } else {
-                widgets::Pill::Primary
-            },
-        );
-        sidebar::runs(self, &add, "machine.add");
-        add.set_focusable(true);
-        buttons.append(&add);
-        column.append(&buttons);
-        page.append(&column);
-        page
     }
 
     pub fn present(&self) {
@@ -630,6 +702,9 @@ impl App {
                 if let Some(settings) = settings {
                     settings.update(&app);
                 }
+                if app.welcoming.borrow().is_some() {
+                    app.ui().welcome.update(&app);
+                }
             }
             glib::ControlFlow::Break
         });
@@ -642,7 +717,7 @@ impl App {
     /// Draws what the desk shows now.
     fn show(self: &Rc<Self>) {
         let ui = self.ui();
-        let shown = self.desk.borrow().shown();
+        let mut shown = self.desk.borrow().shown();
         self.show_windows(&shown);
         ui.area.set(self.places(&shown));
         let focused = shown.windows.iter().find(|w| w.focused);
@@ -655,30 +730,49 @@ impl App {
             View::Empty | View::Help => None,
         });
 
+        self.set_side(shown.sidebar.right);
         ui.sidebar.root.set_visible(shown.sidebar.visible);
-        ui.unfold.set_visible(!shown.sidebar.visible);
+        let hidden = !shown.sidebar.visible;
+        ui.unfold.root.set_visible(hidden);
+        if hidden {
+            let keys = self.keys_of("sidebar.toggle");
+            ui.unfold
+                .show(shown.sidebar.right, shown.status.waiting > 0, &keys);
+        }
+        // Over the sidebar are those of its own side.
+        let [start, end] = &ui.controls;
+        start.set_visible(hidden || shown.sidebar.right);
+        end.set_visible(hidden || !shown.sidebar.right);
         ui.sidebar.show(self, &shown.sidebar, session);
         ui.sidebar.show_keys(&self.commands.borrow());
         ui.tabs.show(&shown.tabs);
         let one = shown.tabs.len() < 2;
         ui.bar
-            .set_visible(!one || !shown.sidebar.visible || self.has_buttons());
+            .set_visible(!one || hidden || self.has_buttons(shown.sidebar.right));
         ui.detail.set_visible(one);
         {
             let state = self.state.borrow();
             let detail = session
                 .and_then(|session| state.session(session))
                 .map(|(machine, session)| {
-                    let machine = (state.machines.len() > 1).then(|| machine.name());
+                    let machine = state.has_several().then(|| machine.name());
                     model::session_detail(session, machine.as_deref())
                 })
                 .unwrap_or_default();
             if ui.detail.text() != detail {
                 ui.detail.set_text(&detail);
             }
-            let picks = shown.picker.is_some();
-            ui.welcome.set_visible(state.machines.is_empty() && !picks);
         }
+        let is_left = {
+            let over = self.welcoming.borrow();
+            over.as_ref().is_some_and(|over| *over != views(&shown))
+        };
+        if is_left {
+            self.leave_welcome();
+        }
+        let welcomes = self.welcoming.borrow().is_some();
+        ui.welcome.root.set_visible(welcomes);
+        ui.area.set_opacity(if welcomes { 0.0 } else { 1.0 });
         let title = match shown.status.name.as_str() {
             "" => "Miniphant",
             title => title,
@@ -689,6 +783,9 @@ impl App {
         let view = focused.map_or(&View::Empty, |window| &window.view);
         ui.status
             .show(&shown.status, view, shown.mode, shown.prompt.as_ref());
+        if self.setup.borrow().is_some() {
+            ui.status.gives_keys_away();
+        }
         // What a new session can start with may have changed since.
         let opening = shown.picker.is_some()
             && self
@@ -696,6 +793,12 @@ impl App {
                 .borrow()
                 .as_ref()
                 .is_none_or(|before| before.picker.is_none());
+        if self.state.borrow().hidden
+            && let Some(picker) = &mut shown.picker
+        {
+            // Nobody looks for them.
+            picker.looking = None;
+        }
         ui.picker.show(shown.picker.as_ref());
         ui.hints.show(&shown.hints);
         ui.invite.show(shown.sheet.as_ref());
@@ -712,15 +815,15 @@ impl App {
         }
     }
 
-    /// Whether the desktop puts buttons such as Close at the window's right;
-    /// a tiling one has none.
-    fn has_buttons(&self) -> bool {
+    /// Whether the desktop puts buttons such as Close where the sidebar is
+    /// not: at the window's left when that is at the `right`. A tiling one
+    /// has none.
+    fn has_buttons(&self, right: bool) -> bool {
         gtk::Settings::default()
             .and_then(|settings| settings.gtk_decoration_layout())
             .is_some_and(|layout| {
-                layout
-                    .split_once(':')
-                    .is_some_and(|(_, end)| !end.is_empty())
+                let (start, end) = layout.split_once(':').unwrap_or((&layout, ""));
+                !if right { start } else { end }.is_empty()
             })
     }
 
@@ -731,6 +834,20 @@ impl App {
         let Some(shown) = shown.as_ref() else { return };
         let terminal = self.typing_into(shown);
         let input = self.input.get().expect("built");
+        if let Some(setup) = &*self.setup.borrow() {
+            let terminal = setup.terminal();
+            input.attend(Some(terminal));
+            if !terminal.vte.has_focus() {
+                terminal.vte.grab_focus();
+                let weak = Rc::downgrade(input);
+                glib::idle_add_local_once(move || {
+                    if let Some(input) = weak.upgrade() {
+                        input.refocus();
+                    }
+                });
+            }
+            return;
+        }
         // In an agent's Normal mode keys are commands, whatever the user
         // writes in.
         let writes = matches!(shown.mode, Mode::Insert | Mode::Program);
@@ -760,10 +877,9 @@ impl App {
             }
             return;
         }
-        // Before the first machine only the welcome's buttons do anything.
-        if ui.welcome.is_visible() {
-            if now.is_none_or(|now| !now.is_ancestor(&ui.welcome)) {
-                ui.welcome.child_focus(gtk::DirectionType::TabForward);
+        if ui.welcome.root.is_visible() && !shown.sidebar.focused {
+            if now.is_none_or(|now| !now.is_ancestor(&ui.welcome.root)) {
+                ui.welcome.form().focus();
             }
             return;
         }
@@ -877,6 +993,7 @@ impl App {
     // MARK: - Settings over the window
 
     pub fn open_settings(self: &Rc<Self>, page: SettingsPage) {
+        self.awaited.take();
         self.state.borrow_mut().settings = Some(page);
         let ui = self.ui();
         if ui.settings.borrow().is_none() {
@@ -898,6 +1015,7 @@ impl App {
     }
 
     pub fn close_settings(self: &Rc<Self>) {
+        self.awaited.take();
         self.state.borrow_mut().settings = None;
         let ui = self.ui();
         if let Some(settings) = ui.settings.take() {
@@ -949,61 +1067,102 @@ impl App {
         self.watching.replace(watching);
     }
 
-    /// The theme that counts: the configuration file's, when it has one.
-    pub fn theme(&self) -> Theme {
-        match self.desk.borrow().options().theme {
-            mphant_desk::config::Theme::System => self.state.borrow().theme,
-            mphant_desk::config::Theme::Light => Theme::Light,
-            mphant_desk::config::Theme::Dark => Theme::Dark,
+    // MARK: - The settings of the configuration file
+
+    pub fn settings(&self) -> mphant_desk::Settings {
+        self.desk.borrow().settings()
+    }
+
+    /// One of them, by its key.
+    pub fn setting(&self, key: &str) -> Option<Setting> {
+        let pages = self.settings().pages.into_iter();
+        let mut rows = pages
+            .flat_map(|page| page.groups)
+            .flat_map(|group| group.rows);
+        rows.find(|setting| setting.key == key)
+    }
+
+    /// Changes one with the desk, over what the file says now.
+    pub fn change(self: &Rc<Self>, change: impl FnOnce(&mut Desk) -> Response) {
+        if let Ok(text) = config::read() {
+            self.desk.borrow_mut().configure(&text);
+        }
+        let response = change(&mut self.desk.borrow_mut());
+        self.respond(response);
+        self.commands.replace(self.desk.borrow().commands());
+        self.dress();
+    }
+
+    /// Wears a setting without keeping it; with none, what is kept.
+    pub fn preview(self: &Rc<Self>, key: &str, value: Option<SettingValue>) {
+        match value {
+            Some(value) => self.desk.borrow_mut().preview_setting(key, value),
+            None => self.desk.borrow_mut().end_preview(),
+        }
+        self.dress();
+    }
+
+    /// While colours are tried out nothing lies between them and the user.
+    pub fn show_true_colours(&self, on: bool) {
+        if let Some(settings) = &*self.ui().settings.borrow() {
+            set_class(&settings.root, "clear", on);
         }
     }
 
-    pub fn set_theme(self: &Rc<Self>, theme: Theme) {
-        self.state.borrow_mut().theme = theme;
-        self.dress();
+    /// The next key pressed is the setting's.
+    pub fn await_key(self: &Rc<Self>, key: &str) {
+        self.awaited.replace(Some(key.to_owned()));
+        self.changed();
+    }
+
+    pub fn awaits(&self, key: &str) -> bool {
+        self.awaited.borrow().as_deref() == Some(key)
+    }
+
+    /// Whether a font setting is the desktop's: Ghostty says nothing of it.
+    pub fn is_the_desktops(&self, key: &str) -> bool {
+        let ghostty = self.ghostty.borrow();
+        let look = ghostty.as_ref().map(Ghostty::look).unwrap_or_default();
+        match key {
+            "appearance.font" => look.font.is_none(),
+            "appearance.font_size" => look.font_size.is_none(),
+            _ => false,
+        }
+    }
+
+    pub fn set_tells(self: &Rc<Self>, tells: Tells) {
+        self.state.borrow_mut().tells = tells;
         self.save();
+        self.changed();
     }
 
-    pub fn set_own_colors(self: &Rc<Self>, own: bool) {
-        self.state.borrow_mut().own_colors = own;
-        self.dress();
-        self.save();
-    }
-
-    /// Whether the user's terminal sets colours, which the app then takes
-    /// unless told otherwise.
-    pub fn has_terminal_colors(&self) -> bool {
-        self.desk.borrow().options().terminal_colors
-            && self
-                .ghostty
-                .borrow()
-                .as_ref()
-                .is_some_and(|ghostty| ghostty.colors(false).is_some())
-    }
-
-    /// Puts the colours and the font on that count now: those of the user's
-    /// terminal, or the app's own.
+    /// Puts the colours and the font on that count now.
     fn dress(self: &Rc<Self>) {
         let look = adw::StyleManager::default();
-        look.set_color_scheme(match self.theme() {
-            Theme::System => adw::ColorScheme::Default,
-            Theme::Light => adw::ColorScheme::ForceLight,
-            Theme::Dark => adw::ColorScheme::ForceDark,
+        look.set_color_scheme(match self.desk.borrow().options().theme {
+            mphant_desk::config::Theme::System => adw::ColorScheme::Default,
+            mphant_desk::config::Theme::Light => adw::ColorScheme::ForceLight,
+            mphant_desk::config::Theme::Dark => adw::ColorScheme::ForceDark,
         });
-        let dark = look.is_dark();
-        let own = self.state.borrow().own_colors || !self.desk.borrow().options().terminal_colors;
-        let ghostty = self.ghostty.borrow();
-        let theirs = ghostty.as_ref().filter(|_| !own);
-        let colors = theirs
-            .and_then(|ghostty| ghostty.colors(dark))
-            .unwrap_or_else(|| palette::own(dark));
-        theme::set(&palette::palette(&colors));
-        self.colors.replace(colors);
-        let font = look.monospace_font_name();
-        let font = ghostty.as_ref().map_or_else(
-            || FontDescription::from_string(&font),
-            |ghostty| ghostty.font(&font),
-        );
+        let own = FontDescription::from_string(&look.monospace_font_name());
+        let terminal = self.ghostty.borrow().as_ref().map(Ghostty::look);
+        let mut terminal = terminal.unwrap_or_default();
+        terminal
+            .font_size
+            .get_or_insert(f64::from(own.size()) / f64::from(gtk::pango::SCALE));
+        let worn = {
+            let mut desk = self.desk.borrow_mut();
+            desk.set_terminal_look(terminal);
+            desk.look(look.is_dark())
+        };
+        theme::set(&worn.palette, worn.opacity);
+        self.colors.replace(worn.colors);
+        self.opacity.set(worn.opacity);
+        let mut font = own;
+        if let Some(family) = &worn.font {
+            font.set_family(family);
+        }
+        font.set_size((worn.font_size * f64::from(gtk::pango::SCALE)) as i32);
         theme::set_font(&font);
         self.use_colors();
         if self.metrics.borrow().font != font {
@@ -1016,11 +1175,106 @@ impl App {
         self.changed();
     }
 
+    // MARK: - The first start
+
+    pub fn show_welcome(self: &Rc<Self>) {
+        self.close_settings();
+        let over = views(&self.desk.borrow().shown());
+        self.welcoming.replace(Some(over));
+        self.look_here();
+        self.load_start_options();
+        self.ui().welcome.update(self);
+        self.changed();
+    }
+
+    /// It is finished once there is a machine to work on.
+    pub fn leave_welcome(self: &Rc<Self>) {
+        self.welcoming.take();
+        if !self.state.borrow().machines.is_empty() && !self.welcomed.replace(true) {
+            self.save();
+        }
+        self.changed();
+    }
+
+    pub fn welcome_form(&self) -> Rc<Form> {
+        self.ui().welcome.form()
+    }
+
+    /// Puts the sidebar at the left or the right of the windows.
+    fn set_side(self: &Rc<Self>, right: bool) {
+        let ui = self.ui();
+        let sidebar: &gtk::Widget = ui.sidebar.root.upcast_ref();
+        let (split, main) = (&ui.split, ui.main.upcast_ref());
+        let (first, last) = if right {
+            (main, sidebar)
+        } else {
+            (sidebar, main)
+        };
+        if split.start_child().as_ref() == Some(first) {
+            return;
+        }
+        split.set_start_child(gtk::Widget::NONE);
+        split.set_end_child(gtk::Widget::NONE);
+        split.set_start_child(Some(first));
+        split.set_end_child(Some(last));
+        split.set_resize_start_child(right);
+        split.set_resize_end_child(!right);
+        ui.sidebar.set_side(right);
+        let (unfold, strip) = (&ui.unfold.root, ui.unfold.root.parent());
+        if let Some(strip) = strip.and_downcast::<gtk::Box>() {
+            let [start, end] = &ui.controls;
+            // Beside the desktop's buttons, which stay at the window's edge.
+            let before = if right {
+                end.prev_sibling().filter(|before| before != unfold)
+            } else {
+                Some(start.clone().upcast())
+            };
+            if before.is_some() {
+                strip.reorder_child_after(unfold, before.as_ref());
+            }
+        }
+        self.place_sidebar();
+    }
+
+    /// How wide the sidebar is while the line beside it stands at 0; counted
+    /// from the other end when it is at the right.
+    fn sidebar_edge(&self) -> Option<i32> {
+        let split = &self.ui.get()?.split;
+        let right = split.end_child().as_ref() == Some(self.ui().sidebar.root.upcast_ref());
+        // As far right as the line goes, the sidebar has its least width.
+        right.then(|| split.max_position().saturating_add(sidebar::LEAST))
+    }
+
+    /// Gives the sidebar the width the user gave it.
+    fn place_sidebar(&self) {
+        let Some(ui) = self.ui.get() else { return };
+        let width = self.state.borrow().sidebar_width;
+        ui.split.set_position(match self.sidebar_edge() {
+            // Not laid out yet.
+            Some(edge) if ui.split.width() == 0 || edge < width => return,
+            Some(edge) => edge - width,
+            None => width,
+        });
+    }
+
     /// Keeps a dragged sidebar within its bounds and remembers its width.
     fn sidebar_dragged(self: &Rc<Self>, split: &gtk::Paned) {
-        let wanted = sidebar::width(split.position());
-        if split.position() != wanted {
-            split.set_position(wanted);
+        if split.width() == 0 || self.ui.get().is_none() {
+            return;
+        }
+        let now = self
+            .sidebar_edge()
+            .map_or(split.position(), |edge| edge - split.position());
+        let wanted = sidebar::width(now);
+        if now != wanted {
+            split.set_position(
+                split.position()
+                    + if self.sidebar_edge().is_some() {
+                        now - wanted
+                    } else {
+                        wanted - now
+                    },
+            );
             return;
         }
         if self.state.borrow().sidebar_width != wanted {
@@ -1053,8 +1307,8 @@ impl App {
     pub fn save(&self) {
         let state = self.state.borrow();
         let saved = store::Saved {
-            theme: state.theme,
-            own_colors: state.own_colors,
+            tells: state.tells.clone(),
+            welcomed: self.welcomed.get(),
             machines: state
                 .machines
                 .iter()
@@ -1068,6 +1322,9 @@ impl App {
                         m.answered
                     },
                     ssh: m.ssh.clone(),
+                    hub: m.fingerprint.map(|hub| hex::encode(&hub)),
+                    here: m.is_local(),
+                    away: !m.shown,
                 })
                 .collect(),
             hidden: state.hidden,

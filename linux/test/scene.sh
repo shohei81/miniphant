@@ -6,103 +6,25 @@
 # theme, `scene.sh tokyo` in the colours of a Ghostty configuration.
 set -eu
 cd "$(dirname "$0")/.."
-bin=${CARGO_TARGET_DIR:-/target}/debug
 out=$PWD/target/scene${1:+-$1}
-rm -rf "$out" && mkdir -p "$out"
-cargo build --manifest-path ../Cargo.toml -q -p mphantd
-cargo build -q --bins --examples
-# shellcheck source=linux/test/session.sh
-. test/session.sh
-test/hub.sh
+# shellcheck source=linux/test/drive.sh
+. test/drive.sh
+start now "${1:-light}"
 
-mkdir -p "$XDG_CONFIG_HOME/miniphant"
-theme=${1:-light}
-rm -rf "$XDG_CONFIG_HOME/ghostty"
-if [ "$theme" = tokyo ]; then
-    theme=dark
-    mkdir -p "$XDG_CONFIG_HOME/ghostty/themes"
-    printf 'theme = Tokyo Night\nfont-family = DejaVu Sans Mono\n' >"$XDG_CONFIG_HOME/ghostty/config"
-    {
-        printf 'background = 1a1b26\nforeground = c0caf5\ncursor-color = c0caf5\n'
-        n=0
-        for colour in 15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 \
-            414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5; do
-            printf 'palette = %d=#%s\n' "$n" "$colour"
-            n=$((n + 1))
-        done
-    } >"$XDG_CONFIG_HOME/ghostty/themes/Tokyo Night"
-fi
-printf '{"theme": "%s"}' "$theme" >"$XDG_CONFIG_HOME/miniphant/app.json"
-rm -f "$XDG_CONFIG_HOME/miniphant/config.toml" /tmp/typed
-touch /tmp/typed
-
-number=0
-shot() {
-    sleep "${2:-0.6}"
-    number=$((number + 1))
-    import -window root "$out/$(printf %02d $number)-$1.png"
-}
-key() { xdotool key --delay 60 "$@"; }
-say() { xdotool type --delay 40 "$1"; }
-# What the agent read since the last look, as Python writes bytes.
-read_so_far() { python3 -c 'print(open("/tmp/typed", "rb").read())'; }
-expect() { # what is meant, the bytes expected at the end
-    sleep 0.5
-    if python3 -c 'import sys; sys.exit(not open("/tmp/typed","rb").read().endswith(eval("b\"" + sys.argv[1] + "\"")))' "$2"; then
-        echo "ok    $1"
-    else
-        echo "FAIL  $1: the agent read $(read_so_far)"
-        failed=1
-    fi
-}
-shows() { # what is meant, a text in the name of something on show
-    if python3 test/drive.py has "$2"; then
-        echo "ok    $1"
-    else
-        echo "FAIL  $1: nothing says “$2”"
-        failed=1
-    fi
-}
-hides() { # what is meant, a text that is not there
-    if python3 test/drive.py has "$2"; then
-        echo "FAIL  $1: something says “$2”"
-        failed=1
-    else
-        echo "ok    $1"
-    fi
-}
-holds() { # what is meant, a file, a pattern a line of it matches
-    if grep -q "$3" "$2"; then
-        echo "ok    $1"
-    else
-        echo "FAIL  $1: $(cat "$2")"
-        failed=1
-    fi
-}
-lacks() { # the same, for one that must not be there
-    if grep -q "$3" "$2"; then
-        echo "FAIL  $1: $(cat "$2")"
-        failed=1
-    else
-        echo "ok    $1"
-    fi
-}
-failed=0
-
-PATH="$HOME/bin:$PATH" "$bin/miniphant" >/tmp/app.log 2>&1 &
-app=$!
-trap 'kill $app 2>/dev/null || true' EXIT
-window=$(timeout 30 xdotool search --sync --onlyvisible --name Miniphant | head -1)
-xdotool windowsize "$window" 2560 1640
-xdotool windowfocus "$window"
-shot welcome 2
+# The first start's page is first.sh's: here only this computer's hub is
+# turned on.
+run_app
+sleep 2
 key Return
-shot empty 3
+shows "the agents have answered" "Claude Max"
+key space f c
+sleep 0.5
+key Escape
 
 # A new session: the folder is found by a few letters.
 key space a n
 shot picker 1
-say "cl mini"
+say "mini"
 shot picker-query
 key Return
 shot session 4
@@ -162,6 +84,11 @@ say "ask"
 key Return
 expect "typing goes on in the field" 'ask\x1b[201~\r'
 shot question 2
+# A hidden sidebar still says that somebody waits.
+key space b
+shot sidebar-hidden-waits 1
+key space b
+sleep 0.5
 key 2
 expect "a digit answers" "2"
 sleep 1
@@ -176,15 +103,34 @@ shot question-words 0.8
 key Return
 expect "own words reach the agent" 'Two files\r'
 sleep 1
-import -window root -crop 40x40+0+0 +repage /tmp/dot.png
-xclip -selection clipboard -t image/png -i /tmp/dot.png
+# A picture and a file are tiles until they are sent, and in the message.
+import -window root -crop 600x400+700+0 +repage /tmp/screen.png
+xclip -selection clipboard -t image/png -i /tmp/screen.png
 key ctrl+v
+sleep 1
+printf 'file:///tmp/home/src/miniphant/README.md\r\n' | xclip -selection clipboard -t text/uri-list
+key ctrl+v
+sleep 1
+key ctrl+v
+sleep 1
+key BackSpace
+sleep 0.3
+say "Look at this"
 shot attached 1.5
-key ctrl+u
+key Return
+sleep 6
+shot sent-files
 key Escape
 sleep 0.3
 key ctrl+w k
-key k k
+key braceleft
+shot message-marked
+key g f
+shot picture 1.5
+shows "a picture opens in a window of its own" ".png"
+key ctrl+w q
+sleep 0.5
+key j j
 shot reading
 
 # Its terminal instead, with the agent's own field.
@@ -253,24 +199,10 @@ key space Tab Tab
 shot tab 1
 key space a n
 sleep 0.7
-say "cl mini"
+say "mini"
 key Return
 shot twins 4
 key Escape
-key space comma
-shot settings 1
-python3 test/drive.py click Machines
-shot settings-machines 1
-python3 test/drive.py click "More for $(hostname)" "toggle button"
-shot settings-menu 1
-key Escape
-sleep 0.3
-python3 test/drive.py click About
-shot settings-about 1
-key Escape
-sleep 0.5
-hides "Escape closes the settings" "Close settings"
-
 # A phone reads the code of the sheet, whose link the sheet copies.
 device=$bin/examples/device
 key space m d
@@ -364,24 +296,36 @@ key Escape
 pkill -f 'studio/allow' || true
 key space comma
 sleep 0.5
-python3 test/drive.py click Machines
-shot settings-machines-three 1
 python3 test/drive.py click Devices
-shows "the devices of the machines are listed" "Ann's phone"
+shows "the phones are listed" "Ann's phone"
+key Tab
 shot settings-devices 1
-python3 test/drive.py click "More for iPad" "toggle button"
-shot settings-devices-menu 1
+until_row "Add a phone or computer"
+key Return
+shot settings-devices-add 0.8
 key Escape
-sleep 0.3
-python3 test/drive.py click Relay
-shows "the relay in use is said" "Only direct ways"
-shot settings-relay 1.5
-python3 test/drive.py click "My own"
+until_row studio
+key Return
+shot device-studio 1
+shows "what a machine may is said" "Its sessions show here"
+until_row "Its sessions show here"
+key h
+shot device-studio-away 1
+key l
+sleep 1
+key Escape
+until_row iPad
+key Return
+shot device-ipad 1
+until_row Remove
+key Return
+shot device-remove 0.8
+key Return
+hides "a device that was removed is gone" iPad
+shot settings-devices-after 1
+key Escape Escape Escape
 sleep 0.5
-python3 test/drive.py click Save
-shows "an address that is none is said to be one" "This is no address of a relay"
-shot settings-relay-own 0.5
-key Escape
+hides "Escape closes the settings" "Close settings"
 
 # Another machine wants in here, and offers the way back.
 wants_in() {
@@ -441,5 +385,13 @@ shows "a machine that is silent says since when" "No answer since"
 key ctrl+w o
 key space Tab d
 shot one-window 2
-[ "$failed" = 0 ] && echo "all as expected; photographs in $out"
-exit "$failed"
+
+# A configuration that is wrong is left alone, and says so.
+key Escape Escape
+printf '[appearance\ntheme = "dark"\n' >"$config"
+key space comma
+sleep 0.5
+python3 test/drive.py click Appearance
+shot settings-file-wrong 1
+holds "nothing is written into it" "$config" '^\[appearance$'
+finish

@@ -204,12 +204,21 @@ impl StatusBar {
     }
 
     /// `view` is what the focused window shows.
-    pub fn show(&self, status: &StatusLine, view: &View, mode: Mode, prompt: Option<&Prompt>) {
-        self.mode.set_text(&status.mode);
+    fn show_mode(&self, name: &str, mode: Mode) {
+        self.mode.set_text(name);
         let now = ground(mode);
         for ground in GROUNDS {
             set_class(&self.mode, ground, ground == now);
         }
+    }
+
+    /// Every key goes to a program that the desk does not know of.
+    pub fn gives_keys_away(&self) {
+        self.show_mode("PROGRAM", Mode::Program);
+    }
+
+    pub fn show(&self, status: &StatusLine, view: &View, mode: Mode, prompt: Option<&Prompt>) {
+        self.show_mode(&status.mode, mode);
         self.icon.set_or_hide(status.icon.as_deref());
         self.name.set_text(&status.name);
         // The branch of the session itself, or what of it is on show.

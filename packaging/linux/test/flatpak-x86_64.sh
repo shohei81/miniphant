@@ -25,7 +25,7 @@ trap 'docker rm -f "$name" >/dev/null' EXIT
 docker exec "$name" sh -c '
     dpkg --add-architecture arm64 && apt-get update -qq &&
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        flatpak bubblewrap:arm64 dbus xvfb xauth gnome-keyring pulseaudio pulseaudio-utils \
+        flatpak bubblewrap:arm64 dbus xvfb xauth pulseaudio pulseaudio-utils \
         python3 python3-gi gir1.2-glib-2.0 xdg-desktop-portal xdg-desktop-portal-gtk \
         imagemagick procps ca-certificates >/dev/null'
 docker exec -e bundle="$bundle" "$name" sh -c '

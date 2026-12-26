@@ -20,6 +20,14 @@ pub struct Theme {
     pub fill: RGBA,
     pub pressed: RGBA,
     pub line: RGBA,
+    pub accent: RGBA,
+    /// The second hue.
+    pub magenta: RGBA,
+    /// Of the modes' labels in the status line.
+    pub mode_normal: RGBA,
+    pub mode_insert: RGBA,
+    pub mode_visual: RGBA,
+    pub mode_program: RGBA,
     /// Behind selected text.
     pub accent_soft: RGBA,
     pub added: RGBA,
@@ -29,6 +37,8 @@ pub struct Theme {
     /// The family of everything monospaced.
     pub mono: String,
     palette: Palette,
+    /// Of the window's ground.
+    opacity: f64,
 }
 
 fn at(hex: u32, opacity: f32) -> RGBA {
@@ -61,20 +71,21 @@ pub fn now() -> Rc<Theme> {
     if let Some(theme) = NOW.with_borrow(Clone::clone) {
         return theme;
     }
-    let theme = Rc::new(Theme::new(palette(&own(false)), "monospace".into()));
+    let theme = Rc::new(Theme::new(palette(&own(false)), 1.0, "monospace".into()));
     NOW.set(Some(theme.clone()));
     theme
 }
 
-/// Draws the whole app in other colours.
-pub fn set(palette: &Palette) {
-    wear(Theme::new(*palette, now().mono.clone()));
+/// Draws the whole app in other colours, on a ground of this opacity.
+pub fn set(palette: &Palette, opacity: f64) {
+    wear(Theme::new(*palette, opacity, now().mono.clone()));
 }
 
 /// Writes everything monospaced in the terminals' font.
 pub fn set_font(font: &pango::FontDescription) {
     let family = font.family().map_or("monospace".into(), String::from);
-    wear(Theme::new(now().palette, family));
+    let now = now();
+    wear(Theme::new(now.palette, now.opacity, family));
 }
 
 fn wear(theme: Theme) {
@@ -123,7 +134,7 @@ pub fn watch<W: IsA<glib::Object>>(widget: &W, change: impl Fn(&W) + 'static) {
 }
 
 impl Theme {
-    fn new(palette: Palette, mono: String) -> Self {
+    fn new(palette: Palette, opacity: f64, mono: String) -> Self {
         Self {
             background: rgb(palette.background),
             ink: rgb(palette.ink),
@@ -132,6 +143,12 @@ impl Theme {
             fill: ground(palette.fill),
             pressed: ground(palette.pressed),
             line: rgb(palette.line),
+            accent: rgb(palette.accent),
+            magenta: rgb(palette.magenta),
+            mode_normal: rgb(palette.mode_normal),
+            mode_insert: rgb(palette.mode_insert),
+            mode_visual: rgb(palette.mode_visual),
+            mode_program: rgb(palette.mode_program),
             accent_soft: ground(palette.accent_soft),
             added: rgb(palette.added),
             added_line: ground(palette.added_line),
@@ -139,6 +156,7 @@ impl Theme {
             removed_line: ground(palette.removed_line),
             mono,
             palette,
+            opacity,
         }
     }
 
@@ -163,6 +181,7 @@ impl Theme {
             ("accent-soft", p.accent_soft),
             ("attention", p.attention),
             ("danger", p.danger),
+            ("magenta", p.magenta),
             ("added", p.added),
             ("removed", p.removed),
             ("mode-normal", p.mode_normal),
@@ -176,6 +195,9 @@ impl Theme {
         ] {
             let _ = writeln!(sheet, "  --{name}: #{colour:06x};");
         }
+        let ground = p.background;
+        let opacity = (self.opacity * 255.0).round() as u32;
+        let _ = writeln!(sheet, "  --ground: #{ground:06x}{opacity:02x};");
         let (shadow, scrim) = if p.dark { (0.45, 0.5) } else { (0.16, 0.25) };
         let _ = writeln!(sheet, "  --shadow: rgb(0 0 0 / {shadow});");
         let _ = writeln!(sheet, "  --scrim: rgb(0 0 0 / {scrim});");

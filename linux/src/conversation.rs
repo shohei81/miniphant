@@ -8,13 +8,14 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{glib, pango};
 use mphant_client::steps;
-use mphant_desk::{Block, Scroll, Step, StepDetail, StepKind, Window};
-use mphant_protocol::{ChatMessage, Role};
+use mphant_desk::{Attachment, Block, Scroll, Step, StepDetail, StepKind, Window};
+use mphant_protocol::{ChatMessage, MessageFile, Role};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
 use crate::desk::steps::Timeline;
+use crate::desk::tiles;
 use crate::l10n::{japanese, tr};
 use crate::markdown::{LoadImage, Markdown};
 use crate::panes::Column;
@@ -67,7 +68,8 @@ impl ChatLog {
                 .iter()
                 .find(|m| m.seq == message.seq)
                 .is_some_and(|known| {
-                    (known.done && !message.done) || known.text.len() > message.text.len()
+                    (known.done && !message.done)
+                        || (known.done == message.done && known.text.len() > message.text.len())
                 });
             if !stale {
                 self.put(message);
@@ -110,6 +112,7 @@ impl ChatLog {
                     steps: Vec::new(),
                     folds: false,
                     took_ms: None,
+                    files: message.files.iter().map(attachment).collect(),
                     code: if message.role == Role::Agent {
                         code_blocks(&message.text)
                     } else {
@@ -124,6 +127,7 @@ impl ChatLog {
                     folds: steps.folds,
                     took_ms: steps.took_ms,
                     code: Vec::new(),
+                    files: Vec::new(),
                 },
             })
             .collect()
@@ -353,11 +357,21 @@ pub enum Act<'a> {
     Step(u64),
     /// Clicked on a link, as it is written.
     Link(&'a str),
+    /// Clicked on a file that was sent, by its path.
+    File(String),
     /// Scrolled: the block or the step that is in the middle now.
     Middle(u64),
 }
 
 type Acts = Rc<dyn Fn(Act<'_>)>;
+
+/// Where a conversation's pictures come from.
+pub struct Images {
+    /// Those a reply shows.
+    pub whole: LoadImage,
+    /// Those that were sent, as tiles.
+    pub small: LoadImage,
+}
 
 pub struct Conversation {
     pub root: gtk::ScrolledWindow,
@@ -366,7 +380,7 @@ pub struct Conversation {
     column: gtk::Box,
     note: gtk::Box,
     drawn: RefCell<Vec<Drawn>>,
-    images: LoadImage,
+    images: Images,
     /// The end is on show, and stays so while the conversation grows.
     following: Cell<bool>,
     /// The number of what the user said last.
@@ -389,7 +403,7 @@ struct Spot {
 }
 
 impl Conversation {
-    pub fn new(images: LoadImage, only_steps: bool, acts: impl Fn(Act<'_>) + 'static) -> Rc<Self> {
+    pub fn new(images: Images, only_steps: bool, acts: impl Fn(Act<'_>) + 'static) -> Rc<Self> {
         let column = widgets::vbox(14);
         let note = widgets::vbox(0);
         let content = widgets::vbox(14);
@@ -500,7 +514,7 @@ impl Conversation {
                     drawn.push(new);
                 }
             }
-            let here = reading && window.block == Some(seq);
+            let here = window.marked && window.block == Some(seq);
             let step = window.step.filter(|_| here);
             let on_line = matches!(drawn[at].body, Body::Steps(_));
             set_class(&drawn[at].block, "cursor", here && !on_line);
@@ -583,9 +597,9 @@ impl Conversation {
 
     fn draw_message(&self, message: &ChatMessage) -> (gtk::Widget, Body) {
         let widget = match message.role {
-            Role::User => bubble(&message.text).upcast(),
+            Role::User => self.said_by_user(message).upcast(),
             Role::Agent => {
-                let reply = Markdown::new(self.images.clone());
+                let reply = Markdown::new(self.images.whole.clone());
                 let acts = self.acts.clone();
                 reply.on_link(move |link| acts(Act::Link(link)));
                 reply.set_source(&message.text);
@@ -610,6 +624,25 @@ impl Conversation {
             }
         };
         (widget, Body::Plain)
+    }
+
+    /// Your message at the right, the files that went with it over it.
+    fn said_by_user(&self, message: &ChatMessage) -> gtk::Box {
+        if message.files.is_empty() {
+            return bubble(&message.text);
+        }
+        let both = widgets::vbox(6);
+        let files: Vec<Attachment> = message.files.iter().map(attachment).collect();
+        let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+        let acts = self.acts.clone();
+        let open: tiles::Act = Rc::new(move |at| acts(Act::File(paths[at as usize].clone())));
+        let tiles = tiles::view(&files, Some(&self.images.small), &open, None);
+        tiles.set_align(1.0);
+        both.append(&tiles);
+        if !message.text.is_empty() {
+            both.append(&bubble(&message.text));
+        }
+        both
     }
 
     pub fn scroll(&self, by: Scroll) {
@@ -894,6 +927,16 @@ impl Folding {
     }
 }
 
+fn attachment(file: &MessageFile) -> Attachment {
+    Attachment {
+        name: file.name.clone(),
+        path: file.path.clone(),
+        // One that is gone can only be named.
+        picture: file.picture && file.size.is_some(),
+        size: file.size,
+    }
+}
+
 /// Your message: a fill bubble at the right.
 fn bubble(text: &str) -> gtk::Box {
     let label = widgets::text(text, &["chat"]);
@@ -918,6 +961,7 @@ mod tests {
             done: true,
             failed: false,
             step: None,
+            files: Vec::new(),
         }
     }
 

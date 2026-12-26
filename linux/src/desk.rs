@@ -24,6 +24,7 @@ pub mod tabs;
 pub mod talk;
 pub mod text;
 pub mod theme;
+pub mod tiles;
 
 #[cfg(test)]
 mod gallery;

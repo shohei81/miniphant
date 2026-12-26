@@ -44,24 +44,19 @@ fn action_with(
 
 pub fn install(app: &Rc<App>) {
     let window = &app.window;
-    action(app, window, "join-local", App::join_local);
     action(app, window, "close-settings", App::close_settings);
+    action_with(app, window, "run", |app, command| app.run(&command));
+    action_with(app, window, "connect-again", |app, machine| {
+        app.connect_again(&machine);
+    });
     action_with(app, window, "rename-machine", |app, machine| {
-        sheets::rename(app, &machine);
+        sheets::rename_machine(app, &machine);
     });
     action_with(app, window, "remove-machine", |app, machine| {
         sheets::remove_machine(app, &machine);
     });
     action_with(app, window, "check-machine", |app, machine| {
         sheets::check(app, &machine);
-    });
-    action_with(app, window, "rename-device", |app, name| {
-        sheets::rename_device(app, &name);
-    });
-    // The name, then the machine it is removed from; all without one.
-    action_with(app, window, "remove-device", |app, target| {
-        let (name, machine) = target.split_once('\n').unwrap_or((&target, ""));
-        sheets::remove_device(app, name, Some(machine).filter(|id| !id.is_empty()));
     });
     action_with(app, &app.app, "open", |app, target| {
         app.open(Target::decode(&target));

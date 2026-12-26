@@ -5,11 +5,13 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mphant_desk::{
-    AgentCommand, Choice, ChoiceKind, Effect, Folder, Found, Harness, Question, QuestionKind,
-    SessionRef, StartOptions, StepDetail, Text, TextLine, View, WindowId, palette,
+    AgentCommand, Choice, ChoiceKind, Effect, Folder, Found, Harness, HarnessState, Model,
+    Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine, View,
+    WindowId, palette,
 };
-use mphant_protocol::{Command, ServerMessage};
+use mphant_protocol::{AgentAccount, Command, NewSession, ServerMessage, Viewport};
 
+use super::windows::is_picture;
 use super::{App, SettingsPage};
 use crate::l10n::tr;
 use crate::{config, hub, texts};
@@ -74,7 +76,35 @@ impl App {
                 cwd,
                 harness,
                 vim,
-            } => self.start(window, machine, cwd, harness, vim),
+                model,
+                effort,
+            } => {
+                let new = NewSession {
+                    cwd,
+                    harness,
+                    model,
+                    effort,
+                    vim,
+                    ..NewSession::default()
+                };
+                self.start(window, machine, new);
+            }
+            Effect::SetUpAgent {
+                window,
+                machine,
+                harness,
+                step,
+            } => {
+                let command = Command::SetUpAgent {
+                    harness,
+                    step: match step {
+                        SetUpStep::Install => mphant_protocol::SetUpStep::Install,
+                        SetUpStep::SignIn => mphant_protocol::SetUpStep::SignIn,
+                    },
+                    viewport: self.viewport(window, false),
+                };
+                self.open_in(window, machine, command);
+            }
             Effect::Close(SessionRef { machine, session }) => {
                 self.report(&machine, Command::CloseSession { session });
             }
@@ -154,6 +184,18 @@ impl App {
             Effect::Attach { window } => self.choose_files(window),
             Effect::Copy(text) => self.window.clipboard().set_text(&text),
             Effect::OpenConfig => self.open_config(),
+            Effect::WriteConfig(text) => {
+                if let Err(e) = config::write(&text) {
+                    let why = tr(
+                        format!("The configuration file cannot be written: {e}"),
+                        format!("設定ファイルに書き込めません: {e}"),
+                    );
+                    self.say(&why, true);
+                }
+                self.commands.replace(self.desk.borrow().commands());
+                self.dress();
+            }
+            Effect::Welcome => self.show_welcome(),
             Effect::Settings => {
                 // From the sheet with the code only the relay leads here.
                 let shown = self.shown.borrow();
@@ -198,14 +240,17 @@ impl App {
         }
     }
 
-    fn start(
-        self: &Rc<Self>,
-        window: WindowId,
-        machine: String,
-        cwd: String,
-        harness: Option<String>,
-        vim: bool,
-    ) {
+    fn start(self: &Rc<Self>, window: WindowId, machine: String, new: NewSession) {
+        let chat = new.harness.is_some() && self.desk.borrow().options().chat;
+        let command = Command::NewSession(NewSession {
+            viewport: self.viewport(window, chat),
+            ..new
+        });
+        self.open_in(window, machine, command);
+    }
+
+    /// The size a terminal gets in a window, as a conversation or alone.
+    fn viewport(&self, window: WindowId, chat: bool) -> Option<Viewport> {
         let frame = self
             .desk
             .borrow()
@@ -214,22 +259,22 @@ impl App {
             .iter()
             .find(|w| w.id == window)
             .map(|w| w.frame);
-        let chat = harness.is_some() && self.desk.borrow().options().chat;
-        let command = Command::NewSession {
-            cwd,
-            harness,
-            text: None,
-            viewport: frame.map(|frame| {
-                let (width, height) = (frame.width as i32, frame.height as i32);
-                let size = self.terminal_size(width, height, chat);
-                mphant_protocol::Viewport {
-                    cols: size.cols,
-                    rows: size.rows,
-                    dark: palette::palette(&self.colors.borrow()).dark,
-                }
-            }),
-            vim,
-        };
+        frame.map(|frame| {
+            let size = self.terminal_size(frame.width as i32, frame.height as i32, chat);
+            self.viewport_of(size)
+        })
+    }
+
+    pub(super) fn viewport_of(&self, size: mphant_term::Size) -> Viewport {
+        Viewport {
+            cols: size.cols,
+            rows: size.rows,
+            dark: palette::palette(&self.colors.borrow()).dark,
+        }
+    }
+
+    /// Runs a command that opens a session, which the window then shows.
+    fn open_in(self: &Rc<Self>, window: WindowId, machine: String, command: Command) {
         let of = machine.clone();
         self.call(&machine, command, move |app, answer| {
             match answer {
@@ -382,6 +427,7 @@ impl App {
             state.machine(&pane.session.machine)?.client.clone()
         });
         let Some(client) = client else { return };
+        let size = data.len() as u64;
         let task = self.rt.spawn({
             let name = name.clone();
             async move { client.upload(name, data).await }
@@ -395,7 +441,7 @@ impl App {
             };
             let Some(app) = weak.upgrade() else { return };
             match uploaded {
-                Ok(path) => app.desk.borrow_mut().attached(window, &name, &path),
+                Ok(path) => app.desk.borrow_mut().attached(window, &name, &path, size),
                 Err(why) => app.desk.borrow_mut().say(&why, true),
             }
             app.changed();
@@ -407,6 +453,9 @@ impl App {
             View::Files { session, path } => {
                 let of = session.session.clone();
                 (session, Command::Files { session: of, path })
+            }
+            View::File { session, path } if is_picture(&path) => {
+                return self.load_picture(window, &session, &path);
             }
             View::File { session, path } => {
                 let of = session.session.clone();
@@ -447,6 +496,32 @@ impl App {
             }
             app.changed();
         });
+    }
+
+    fn load_picture(self: &Rc<Self>, window: WindowId, session: &SessionRef, path: &str) {
+        let weak = Rc::downgrade(self);
+        self.images(session)(
+            path,
+            Box::new(move |picture| {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut desk = app.desk.borrow_mut();
+                    match picture {
+                        Some(picture) => {
+                            // Nothing to move a cursor through.
+                            desk.set_text(window, Text::default());
+                            drop(desk);
+                            app.set_picture(window, &picture);
+                        }
+                        None => desk.failed(
+                            window,
+                            tr("The picture cannot be shown.", "画像を表示できません。"),
+                        ),
+                    }
+                }
+                app.changed();
+            }),
+        );
     }
 
     fn list_folders(self: &Rc<Self>, machine: String, path: String) {
@@ -511,7 +586,7 @@ impl App {
     }
 
     /// Asks every machine what sessions can be started with there.
-    pub(super) fn load_start_options(self: &Rc<Self>) {
+    pub fn load_start_options(self: &Rc<Self>) {
         let machines: Vec<String> = self
             .state
             .borrow()
@@ -521,27 +596,48 @@ impl App {
             .map(|m| m.id.clone())
             .collect();
         for machine in machines {
-            let of = machine.clone();
-            self.call(&machine, Command::StartOptions, move |app, answer| {
+            self.load_start_options_of(&machine);
+        }
+    }
+
+    /// The hub still asks the agents, and is asked again in a moment.
+    fn ask_options_again(self: &Rc<Self>, machine: &str) {
+        if !self.asking.borrow_mut().insert(machine.to_owned()) {
+            return;
+        }
+        let (weak, machine) = (Rc::downgrade(self), machine.to_owned());
+        glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
+            if let Some(app) = weak.upgrade() {
+                app.asking.borrow_mut().remove(&machine);
+                app.load_start_options_of(&machine);
+            }
+        });
+    }
+
+    pub(super) fn load_start_options_of(self: &Rc<Self>, machine: &str) {
+        {
+            let of = machine.to_owned();
+            self.call(machine, Command::StartOptions, move |app, answer| {
                 let Ok(ServerMessage::StartOptions {
                     home,
                     harnesses,
                     folders,
+                    more,
                     ..
                 }) = answer
                 else {
                     return;
                 };
+                if more {
+                    app.ask_options_again(&of);
+                }
+                if let Some(machine) = app.state.borrow_mut().machine_mut(&of) {
+                    machine.agents = Some(harnesses.clone());
+                }
                 let options = StartOptions {
                     home,
-                    harnesses: harnesses
-                        .into_iter()
-                        .filter(|harness| harness.installed)
-                        .map(|harness| Harness {
-                            name: harness.name,
-                            title: harness.title,
-                        })
-                        .collect(),
+                    harnesses: harnesses.into_iter().map(harness).collect(),
+                    more,
                     folders: folders
                         .into_iter()
                         .map(|folder| Folder {
@@ -551,6 +647,7 @@ impl App {
                         .collect(),
                 };
                 app.desk.borrow_mut().set_start_options(&of, options);
+                app.setup_done(&of);
                 app.changed();
             });
         }
@@ -612,6 +709,48 @@ impl App {
     /// Tells the hub that a notice was seen here.
     pub(super) fn seen_notice(self: &Rc<Self>, machine: &str, notice: u64) {
         self.call(machine, Command::SeenNotice { notice }, |_, _| {});
+    }
+}
+
+/// An agent a session can be started with, as the desk takes it.
+fn harness(harness: mphant_protocol::Harness) -> Harness {
+    let (state, account) = match harness.account {
+        _ if !harness.installed => (HarnessState::NotInstalled, None),
+        AgentAccount::SignedOut => (HarnessState::SignedOut, None),
+        AgentAccount::SignedIn { with } => (
+            HarnessState::Ready,
+            Some(with).filter(|with| !with.is_empty()),
+        ),
+        AgentAccount::Unknown => (HarnessState::Ready, None),
+    };
+    Harness {
+        name: harness.name,
+        title: harness.title,
+        state,
+        account,
+        models: harness
+            .models
+            .into_iter()
+            .map(|model| Model {
+                id: model.id,
+                title: model.title,
+                detail: model.detail.unwrap_or_default(),
+                efforts: model.efforts,
+                effort: model.default_effort,
+            })
+            .collect(),
+        model: harness.default_model,
+        effort: harness.default_effort,
+        detail: harness.detail,
+        set_up: harness.steps.iter().find_map(|step| match step {
+            mphant_protocol::SetUpStep::Install if state == HarnessState::NotInstalled => {
+                Some(SetUpStep::Install)
+            }
+            mphant_protocol::SetUpStep::SignIn if state == HarnessState::SignedOut => {
+                Some(SetUpStep::SignIn)
+            }
+            _ => None,
+        }),
     }
 }
 

@@ -16,6 +16,7 @@ use super::question::QuestionCard;
 use super::rows::{Kind, Rows};
 use super::{Callback, label};
 use crate::l10n::tr;
+use crate::markdown::LoadImage;
 
 /// Between a card's edge and the terminal in it.
 const INSET: i32 = 12;
@@ -82,11 +83,6 @@ impl Talk {
         activity.set_accessible_role(gtk::AccessibleRole::Status);
         doing.append(&activity);
 
-        let live = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        live.add_css_class("desk-panel");
-        live.add_css_class("desk-live");
-        live.set_overflow(gtk::Overflow::Hidden);
-
         let composer = Composer::new();
         let question = QuestionCard::new();
         let offers = Rows::new(OFFERS, Kind::Offer);
@@ -116,7 +112,6 @@ impl Talk {
         let parts = place::Parts {
             messages: messages.clone().upcast(),
             activity: doing.upcast(),
-            live: live.upcast(),
             composer: composer.root.clone().upcast(),
             question: question.root.clone().upcast(),
             offers: offers.root.clone().upcast(),
@@ -166,6 +161,11 @@ impl Talk {
     /// A picture was, which is no file.
     pub fn on_image(&self, action: impl Fn(gdk::Texture) + 'static) {
         *self.on_image.borrow_mut() = Some(Box::new(action));
+    }
+
+    /// Where the pictures in the field's tiles come from.
+    pub fn set_images(&self, images: LoadImage) {
+        self.composer.set_images(images);
     }
 
     pub fn field(&self) -> gtk::TextView {
@@ -218,19 +218,12 @@ impl Talk {
                 .update_property(&[gtk::accessible::Property::Label(&popup.title)]);
             self.place.imp().whole.set(popup.whole);
         }
-        let live = window.live.is_some() && window.popup.is_none();
-        let holder = if window.popup.is_some() {
-            Some(&parts.popup)
-        } else {
-            live.then_some(&parts.live)
-        };
-        self.hold_terminal(holder);
+        self.hold_terminal(window.popup.as_ref().map(|_| &parts.popup));
         parts.popup.set_visible(window.popup.is_some());
-        parts.live.set_visible(live);
         self.place.queue_allocate();
     }
 
-    /// Moves the terminal into a card, or out of all.
+    /// Moves the terminal into the popup, or out of it.
     fn hold_terminal(&self, holder: Option<&gtk::Widget>) {
         if self.terminal.parent().as_ref() == holder {
             return;
@@ -291,6 +284,13 @@ impl Talk {
         self.composer.on_detach(with(|talk, window, index| {
             talk.click(Click::Detach { window, index });
         }));
+        let weak = Rc::downgrade(self);
+        self.composer.on_open(move |path| {
+            if let Some(talk) = weak.upgrade() {
+                let window = talk.window.get();
+                talk.click(Click::Attachment { window, path });
+            }
+        });
         let send = with(|talk, window, _| talk.click(Click::Send { window }));
         self.composer.on_send(move || send(0));
         let attach = with(|talk, window, _| talk.click(Click::Attach { window }));
@@ -382,7 +382,6 @@ mod place {
     pub struct Parts {
         pub messages: gtk::Widget,
         pub activity: gtk::Widget,
-        pub live: gtk::Widget,
         pub composer: gtk::Widget,
         pub question: gtk::Widget,
         pub offers: gtk::Widget,
@@ -391,11 +390,10 @@ mod place {
 
     impl Parts {
         /// The last one on top.
-        pub fn all(&self) -> [&gtk::Widget; 7] {
+        pub fn all(&self) -> [&gtk::Widget; 6] {
             [
                 &self.messages,
                 &self.activity,
-                &self.live,
                 &self.composer,
                 &self.question,
                 &self.offers,
@@ -459,12 +457,7 @@ mod place {
             // From the bottom up; the messages get what is left.
             let bottom = height - MARGIN;
             let mut top = bottom;
-            for part in [
-                &parts.composer,
-                &parts.question,
-                &parts.live,
-                &parts.activity,
-            ] {
+            for part in [&parts.composer, &parts.question, &parts.activity] {
                 if part.should_layout() {
                     let tall = tall(part, wide);
                     put(part, x, top - tall, wide, tall);

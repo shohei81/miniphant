@@ -15,11 +15,12 @@ tried is at the end.
 | Keys to a program | Written by `mphant_term::keys`, not by VTE. | VTE does not know the kitty keyboard protocol, by which agents tell Shift+Enter from Enter. |
 | Input methods | One `GtkIMMulticontext` of the app's own (`src/input.rs`), off while an agent's text field is in Normal mode and wherever the app has the keyboard. | VTE's own cannot be switched off, nor asked whether it composes. On Wayland an input method gets the keys before the app does, so Normal mode only works with it off. Keys are read on a Latin layout: one the user has, or else the US one. |
 | Conversation | The app's own field for every agent (`src/desk/talk.rs`), a native text view with the desk's Vim keys over it. What the agent opens itself is its real terminal, the same VTE widget clipped to those rows (`Clip` in `src/panes.rs`), in a popup over the conversation. | One field in the app's design, whatever the agent's looks like, with nothing of the agent's lost. The terminal has the size of the popup's inside, so a popup never cuts a row. |
-| Colours | The terminal's theme, from Ghostty's configuration (`src/ghostty.rs`) or the app's own; `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. |
+| Colours | The theme chosen in the settings, or the one of Ghostty's configuration (`src/ghostty.rs`); `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. With an opacity below 1 the ground of the window lets the desktop through; what stands on it stays legible. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. GTK cannot blur what is behind a window, so the setting for it is not shown here. |
+| Settings | `mphant_desk` tells every setting as data; `src/settings/pages.rs` makes rows of it and `src/form.rs` draws them and works them from the keyboard. What is changed is written into the configuration file, whose comments stay. | One source for both apps and for the file. The first start (`src/welcome.rs`) has the same rows. |
 | Icons | One family, `design/icons`, written into `data/icons` as outlines by `design/icons/build.py` and drawn by `src/desk/icon.rs` in the colour of the text beside them. `build.rs` puts them into the program. | The agents' marks and the lines are the same in every Miniphant app. An icon theme's icons would be others on every desktop. |
 | Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. | One API for both. What is on screen in the focused window is not announced. |
 | Sounds | `GtkMediaFile`, for the files the configuration names. | GTK plays them through GStreamer, which the GNOME runtime and every distribution's GTK have; no sound library of our own. |
-| Keyring | The logins of the machines and the key this computer is known by (credentials) go to the Secret Service through `oo7`, which uses the secret portal inside a Flatpak and GNOME Keyring or KWallet over D-Bus outside one. The list of machines and the state of the window are `app.json` beside the configuration file. | `oo7` is pure Rust, which keeps libsecret out of the build. |
+| Logins | The logins of the machines and the key this computer is known by are files that only the user can read, in `~/.local/share/miniphant/logins` (`src/store.rs`). The list of machines and the state of the window are `app.json` beside the configuration file. | As SSH's keys and the hub's own files are. A keyring asks for its password at a moment when nobody expects it, is missing on small desktops, and any program of the user may read it once it is open. |
 | Other machines | `mphant-client` finds the way to them (`docs/relay.md`), looks for those nearby and runs the system's `ssh`; `src/app/adding.rs` carries out what the desk asks for on the way. What `ssh` needs a person for runs in a shell on this computer that ends once it is through. | No address, port or firewall rule to type, and the user's own SSH configuration, keys and agent. mDNS is spoken by the app itself, so neither Avahi nor a permission is needed. |
 | Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub, which `packaging/install.sh` installs. `mphd` of this computer runs on the host through `flatpak-spawn --host` (`src/host.rs`), to be let in and to choose its relay. | An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
 
@@ -31,12 +32,26 @@ tried is at the end.
   end: the spinner while it works, the orange dot while it waits for you, a
   dot in ink when it finished unseen, and else its age. Ctrl and a click
   open a session beside the window with the keyboard. At the bottom the
-  agents' usage and the settings.
+  agents' usage and the settings. It stands at the left or the right; hidden,
+  a button in its corner of the window brings it back, with the orange dot
+  while a session waits.
 - **Windows**: a session's terminal, its conversation, its steps alone
   (Execution), a folder, a file, the changes, the keys. Lines between them
   can be dragged. With several windows each has a head that names what it
   shows; the one with the keyboard has a line in the accent colour. Above
   them the tabs, or with one tab what the window with the keyboard shows.
+- **First start**: one page in place of the empty window, until a machine is
+  there or it was left: agents on this computer, each agent with its account
+  (`Sign in` and `Install` run the vendor's own command in a popup terminal,
+  which `Ctrl-w c` closes), colours, keys, permissions, other devices.
+  Nothing on it is required. The command `app.welcome` and Settings › About
+  show it again.
+- **New session**: a folder is chosen, and under the list stands what will
+  run in it: agent, model, effort and, with several, the machine, each with
+  its key.
+- **Conversation**: messages are marked only while the user goes through them
+  with keys. Attached files are tiles, in the text field and in the message
+  that was sent; Return or a click on one opens it in a window beside.
 - **Steps**: a line for each, with its icon, what it worked on, the lines it
   added and removed and how long it took. Return or a click opens what went
   in and came out below it: the lines that matter, then all of them.
@@ -45,10 +60,16 @@ tried is at the end.
 - **Status line**: the mode on its own colour, the session, what is shown or
   the branch with its changes, keys typed so far, how many sessions wait,
   and the place in a text.
-- **Settings**: General (theme, colours, the configuration file and what is
-  wrong in it), Machines (how each is reached, check, name, remove, and
-  whether others nearby see this computer), Devices (what may reach the
-  machines, on all of them), Relay (of the hub on this computer), About.
+- **Settings**: General, Agents, Appearance, Keys, Notifications, Devices,
+  Permissions, About, with `j` `k` between rows, `h` `l` to change a value,
+  Return to act and Tab between the pages and a page; `x` takes back what the
+  file sets. Going through the colours paints the whole app, Return keeps
+  them, Esc does not. While the file has an error nothing is written, and the
+  page says so.
+- **Devices**: this computer first (its hub, start at login, its relay), then
+  one row for each phone and computer, whichever way it is connected. Its own
+  page has its name, whether its sessions show here, which machines it may
+  use, and Remove, which ends all of it.
 - **A phone or computer is let in** with a code to scan, or its link. Once
   it is there, the app asks whether it gets the other machines too. While there is no phone, a row in the
   sidebar opens that sheet.
@@ -56,7 +77,9 @@ tried is at the end.
   the same six digits, the hosts of `~/.ssh/config`, or a link, pasted or
   opened with the app (`miniphant mphant://pair/…`), which waits for Return.
   A machine is known by its hub's certificate, never by its name. The hub on
-  this computer takes one button. A machine that wants in here is a card over everything.
+  this computer takes one switch, which installs it when it is missing; when
+  its login is lost it is made anew without a question. A machine that wants
+  in here is a card over everything.
 
 Keys and commands are the desk's: `docs/keys.md`. Beside them a terminal
 keeps what terminals on Linux have: Ctrl+Shift+C and Ctrl+Shift+V for the
@@ -85,14 +108,19 @@ Without a Linux desktop, in a container:
 just linux-check                          # format, clippy, tests
 linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
+linux/test/container.sh test/first.sh     # the first start, the settings
+linux/test/container.sh test/gallery.sh   # the desk's parts in every theme
 docker volume rm miniphant-linux-target; docker rmi miniphant-linux
 ```
 
-`test/session.sh` makes a desktop session (session bus, unlocked GNOME
-Keyring, accessibility bus, `test/notifications.py` as the notification
-server, a silent speaker, Xvfb), `test/hub.sh` a hub with a stand-in for
-Claude Code (`test/claude.py`), and `test/scene.sh` goes through the app
+`test/session.sh` makes a desktop session (session bus,
+accessibility bus, `test/notifications.py` as the notification server, a
+silent speaker, Xvfb), `test/hub.sh` a hub with stand-ins for Claude Code
+(`test/claude.py`) and Grok (`test/grok.py`), and `test/scene.sh` goes through the app
 with the keyboard, checks what reached the agent and what the app says to a
 screen reader (`test/drive.py`), and photographs it: in the light theme, or
 `test/scene.sh dark`, or `test/scene.sh tokyo` with the colours of a Ghostty
-configuration.
+configuration. `test/first.sh`, with the same choices and `ja` for Japanese,
+starts without a hub and goes through the first start and every page of the
+settings with the keyboard alone. `test/composing.sh` types Japanese with an input
+method.

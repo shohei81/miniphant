@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gtk::pango;
-use mphant_desk::{Code, Key, palette, palette::TerminalColors};
+use mphant_desk::{Code, Key, TerminalLook, palette};
 
 use crate::host;
 
@@ -38,14 +37,8 @@ impl Ghostty {
         bindings(self.values("keybind"))
     }
 
-    /// The colours it sets for a light or dark desktop, if it sets any.
-    pub fn colors(&self, dark: bool) -> Option<TerminalColors> {
-        palette::ghostty(&self.text, theme, dark)
-    }
-
-    /// The font it sets; what it leaves open is as in `font`.
-    pub fn font(&self, font: &str) -> pango::FontDescription {
-        let mut font = pango::FontDescription::from_string(font);
+    /// The colours, the ground and the font, as far as it sets them.
+    pub fn look(&self) -> TerminalLook {
         // An empty value takes back the ones before it; further families
         // stand in for characters the first one lacks.
         let mut families: Vec<&str> = Vec::new();
@@ -56,16 +49,17 @@ impl Ghostty {
                 families.push(family);
             }
         }
-        if !families.is_empty() {
-            font.set_family(&families.join(","));
+        let last = |name| self.values(name).last();
+        let number = |name| last(name).and_then(|value| value.parse::<f64>().ok());
+        TerminalLook {
+            light: palette::ghostty(&self.text, theme, false),
+            dark: palette::ghostty(&self.text, theme, true),
+            opacity: number("background-opacity").map(|opacity| opacity.clamp(0.0, 1.0)),
+            // Nothing blurs here.
+            blur: None,
+            font: (!families.is_empty()).then(|| families.join(",")),
+            font_size: number("font-size").filter(|points| (4.0..=72.0).contains(points)),
         }
-        let size = self.values("font-size").last();
-        if let Some(points) = size.and_then(|size| size.parse::<f64>().ok())
-            && (4.0..=72.0).contains(&points)
-        {
-            font.set_size((points * f64::from(pango::SCALE)) as i32);
-        }
-        font
     }
 
     fn values(&self, name: &str) -> impl Iterator<Item = &str> {
@@ -353,14 +347,14 @@ mod tests {
     }
 
     #[test]
-    fn the_font_is_ghosttys_where_it_sets_one() {
-        let font = |text: &str| Ghostty { text: text.into() }.font("DejaVu Sans Mono 11");
-        assert_eq!(font("").to_string(), "DejaVu Sans Mono 11");
-        let own = font(
-            "# font-size = 40\nfont-family = \"\"\nfont-family = JetBrains Mono\nfont-size=13.5",
+    fn the_look_is_ghosttys_where_it_sets_one() {
+        let look = |text: &str| Ghostty { text: text.into() }.look();
+        assert_eq!(look("").font, None);
+        let own = look(
+            "# font-size = 40\nfont-family = \"\"\nfont-family = JetBrains Mono\nfont-size=13.5\nbackground-opacity = 0.9",
         );
-        assert_eq!(own.family().as_deref(), Some("JetBrains Mono"));
-        assert_eq!(own.size(), 13824);
+        assert_eq!(own.font.as_deref(), Some("JetBrains Mono"));
+        assert_eq!((own.font_size, own.opacity), (Some(13.5), Some(0.9)));
     }
 
     #[test]

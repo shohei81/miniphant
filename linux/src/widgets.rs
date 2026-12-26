@@ -167,21 +167,6 @@ fn menu(items: Vec<MenuItem>) -> gtk::Popover {
     popover
 }
 
-/// A button that opens a menu; `says` tells what of.
-pub fn menu_button(says: &str, items: Vec<MenuItem>) -> gtk::MenuButton {
-    let button = gtk::MenuButton::new();
-    button.set_child(Some(&Icon::new("ellipsis", icon::LARGE)));
-    button.set_popover(Some(&menu(items)));
-    button.add_css_class("icon");
-    button.set_valign(gtk::Align::Center);
-    button.set_tooltip_text(Some(says));
-    // The button proper is inside, and has the keyboard.
-    if let Some(inside) = button.first_child() {
-        name(&inside, says);
-    }
-    button
-}
-
 /// Shows a menu on a right click on a widget.
 pub fn context_menu(widget: &impl IsA<gtk::Widget>, items: Vec<MenuItem>) {
     let popover = menu(items);
@@ -231,19 +216,6 @@ pub fn loading_line(what: &str) -> gtk::Box {
     line
 }
 
-/// A section of a settings page: a label above a hairline group of rows.
-pub fn settings_section(title: &str, rows: &[gtk::Widget]) -> gtk::Box {
-    let section = vbox(8);
-    section.append(&label(title, &["label"]));
-    let group = vbox(0);
-    group.add_css_class("group");
-    for row in rows {
-        group.append(row);
-    }
-    section.append(&group);
-    section
-}
-
 /// A row of a settings group: an icon, a label, optionally a second line, and
 /// one control at the right.
 pub fn settings_row(
@@ -253,7 +225,7 @@ pub fn settings_row(
     control: Option<&gtk::Widget>,
 ) -> gtk::Widget {
     let row = hbox(12);
-    row.add_css_class("settings-row");
+    row.add_css_class("settings-inner");
     row.append(&Icon::new(icon, icon::LARGE));
     let lines = vbox(2);
     lines.set_valign(gtk::Align::Center);
@@ -269,7 +241,11 @@ pub fn settings_row(
         control.set_valign(gtk::Align::Center);
         row.append(control);
     }
-    row.upcast()
+    row.set_hexpand(true);
+    let around = hbox(0);
+    around.add_css_class("settings-row");
+    around.append(&row);
+    around.upcast()
 }
 
 /// A control with its label above it and, optionally, a note below.

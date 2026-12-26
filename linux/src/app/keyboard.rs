@@ -4,9 +4,9 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gdk, glib};
-use mphant_desk::{Code, Key, Mode, WindowId};
+use mphant_desk::{Code, Key, Mode, SettingValue, WindowId};
 
 use super::App;
 use crate::input::Input;
@@ -97,18 +97,59 @@ impl App {
         if self.retyping.borrow_mut().holds(&event) {
             return Stop;
         }
-        // A sheet, the settings and a menu have the keyboard to themselves.
+        let awaited = self.awaited.borrow().clone();
+        if let Some(setting) = awaited {
+            let Some(key) = Press::new(event).and_then(|press| press.key) else {
+                return Stop;
+            };
+            self.awaited.take();
+            if key != Code::Esc.into() {
+                let value = SettingValue::Text(key.to_string());
+                self.change(|desk| desk.set_setting(&setting, value));
+            }
+            self.changed();
+            return Stop;
+        }
+        // A sheet and a menu have the keyboard to themselves.
         let on = gtk::prelude::GtkWindowExt::focus(&self.window);
         let in_menu = on
             .as_ref()
             .is_some_and(|on| on.ancestor(gtk::Popover::static_type()).is_some());
-        if self.is_covered() || in_menu {
+        if self.window.visible_dialog().is_some() || in_menu {
             return Proceed;
         }
         let ui = self.ui();
         let input = self.input.get().expect("built");
-        // While an input method composes, its keys are its own.
-        if input.composing() && input.filter(&event) {
+        let setup = self.setup.borrow().clone();
+        if let Some(setup) = setup {
+            if input.composing() {
+                input.filter(&event);
+            } else if let Some(press) = Press::new(event)
+                && !self.setup_key(&setup, press.key)
+                && !of_the_window(setup.terminal(), &press)
+            {
+                setup.terminal().type_key(&press, input);
+            }
+            return Stop;
+        }
+        let asked = {
+            let shown = self.shown.borrow();
+            shown.as_ref().is_some_and(|shown| shown.request.is_some())
+        };
+        let settings = ui.settings.borrow().clone();
+        if let Some(settings) = settings
+            && !asked
+        {
+            let press = Press::new(event);
+            return match press.and_then(|press| press.key) {
+                Some(key) if settings.key(self, key) => Stop,
+                _ => Proceed,
+            };
+        }
+        // While an input method composes, its keys are its own, also those it
+        // does nothing with.
+        if input.composing() {
+            input.filter(&event);
             return Stop;
         }
         let (writing, inserts) = {
@@ -126,17 +167,23 @@ impl App {
         let Some(press) = Press::new(event) else {
             return Proceed;
         };
-        // The welcome is a page of buttons.
-        if ui.welcome.is_visible()
-            && matches!(
-                press.key,
-                Some(Key {
-                    code: Code::Tab | Code::Enter | Code::Char(' '),
-                    ..
-                })
-            )
+        // The first start has a few keys of its own while no command is typed.
+        let is_free = {
+            let shown = self.shown.borrow();
+            shown.as_ref().is_some_and(|shown| {
+                shown.mode == Mode::Normal
+                    && shown.status.pending.is_empty()
+                    && !shown.sidebar.focused
+                    && shown.sheet.is_none()
+                    && shown.request.is_none()
+            })
+        };
+        if ui.welcome.root.is_visible()
+            && is_free
+            && let Some(key) = press.key
+            && ui.welcome.key(self, key)
         {
-            return Proceed;
+            return Stop;
         }
         // Switches an input method on and off, which the field knows.
         if writing.is_some() && inserts && press.key.is_some_and(|key| key == Key::ctrl(' ')) {

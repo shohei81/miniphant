@@ -7,11 +7,6 @@
   min-height: 14px;
 }
 
-/* A text, over whatever is behind it. */
-desk-text {
-  background: var(--bg);
-}
-
 /* Keys in symbols, a sequence on one cap. */
 .desk-keys {
   min-width: 8px;
@@ -32,7 +27,10 @@ desk-text {
   margin-right: 3px;
 }
 
-desk-hints .desk-keys,
+desk-hints .desk-keys {
+  color: var(--accent);
+}
+
 .desk-empty .desk-keys,
 .desk-question .desk-keys {
   color: var(--secondary);
@@ -135,21 +133,62 @@ desk-hints .desk-keys,
   color: var(--tertiary);
 }
 
-.desk-picker-lead {
-  min-height: 24px;
-  margin-left: -4px;
-  background: var(--fill);
-  border-radius: 8px;
-  padding: 0 8px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
 .desk-picker-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--secondary);
   padding: 12px 16px 0 16px;
+}
+
+/* An agent that has to be set up first. */
+.desk-row.away .desk-row-text,
+.desk-row.away desk-icon {
+  color: var(--tertiary);
+}
+
+.desk-row.away.chosen .desk-row-text {
+  color: var(--ink);
+}
+
+.desk-row.chosen .desk-row-detail {
+  color: var(--secondary);
+}
+
+/* A new session: the list keeps the room of 8 rows, so that what stands
+   under it does not move. */
+.desk-picker-rows.holds {
+  min-height: 256px;
+}
+
+/* What will be started, each with its key. */
+.desk-strip {
+  min-height: 44px;
+  padding: 0 8px;
+  border-top: 1px solid var(--line);
+}
+
+button.desk-strip-item {
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+button.desk-strip-item desk-icon {
+  color: var(--secondary);
+}
+
+button.desk-strip-item:hover,
+button.desk-strip-item.open {
+  background: var(--fill);
+}
+
+button.desk-strip-item.open .desk-keys {
+  background: var(--raised);
+  color: var(--secondary);
 }
 
 /* The heading of a group of rows. */
@@ -344,16 +383,8 @@ button.desk-answer.danger .desk-row-text {
   color: var(--secondary);
 }
 
-.desk-live,
 .desk-popup {
   background: var(--bg);
-}
-
-.desk-live {
-  padding: 12px;
-}
-
-.desk-popup {
   padding: 0 12px 12px 12px;
 }
 
@@ -410,20 +441,72 @@ button.desk-answer.danger .desk-row-text {
   margin-top: 8px;
 }
 
-.desk-chips {
+.desk-files {
   margin-bottom: 10px;
 }
 
-.desk-chip {
-  min-height: 28px;
-  padding: 0 2px 0 8px;
+/* A file that goes with a message; 56 tall. */
+button.desk-tile {
+  min-height: 56px;
+  min-width: 40px;
+  padding: 0;
+  border: none;
   border-radius: 8px;
+  background: var(--raised);
+  box-shadow: none;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  font-weight: 400;
+}
+
+button.desk-tile.file {
+  outline: none;
   background: var(--fill);
+}
+
+button.desk-tile.file:hover {
+  background: var(--fill-pressed);
+}
+
+.desk-tile-file {
+  padding: 0 16px 0 12px;
+}
+
+.desk-tile-file.removable {
+  padding-right: 32px;
+}
+
+.desk-tile-file desk-icon {
+  color: var(--secondary);
+}
+
+.desk-tile-name {
   font-size: 13px;
 }
 
-.desk-chip>desk-icon {
+.desk-tile-size {
+  font-size: 12px;
   color: var(--secondary);
+}
+
+button.desk-tile-away {
+  min-width: 18px;
+  min-height: 18px;
+  margin: 4px;
+  padding: 0;
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--secondary);
+}
+
+button.desk-tile-away:hover {
+  color: var(--ink);
+}
+
+/* A picture in a window of its own. */
+.desk-picture {
+  padding: 16px;
 }
 
 button.desk-icon-button {
@@ -439,11 +522,6 @@ button.desk-icon-button {
 button.desk-icon-button:hover {
   background: var(--fill-pressed);
   color: var(--ink);
-}
-
-.desk-chip button.desk-icon-button {
-  min-width: 24px;
-  min-height: 24px;
 }
 
 button.desk-icon-button.send {
@@ -547,11 +625,11 @@ desk-hints {
 .desk-hint-text {
   min-height: 24px;
   font-size: 13px;
-  color: var(--secondary);
 }
 
+/* A family of commands: more keys follow. */
 .desk-hint-text.more {
-  color: var(--ink);
+  color: var(--magenta);
 }
 
 desk-hints desk-icon {
@@ -563,7 +641,6 @@ desk-hints desk-icon {
 .desk-head {
   min-height: 27px;
   padding: 0 4px 0 12px;
-  background: var(--bg);
   border-bottom: 1px solid var(--line);
   font-size: 12px;
   color: var(--secondary);
@@ -615,7 +692,6 @@ button.desk-head-button:hover {
 .desk-status {
   min-height: 25px;
   padding: 0 12px 0 0;
-  background: var(--bg);
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--secondary);

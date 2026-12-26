@@ -13,7 +13,7 @@ use crate::hub::{self, Envelope, Event};
 use crate::l10n::tr;
 use crate::model::{self, Changes, ConnState};
 use crate::notify::{self, Target};
-use crate::{sound, store};
+use crate::sound;
 
 impl App {
     pub(super) fn handle(self: &Rc<Self>, (id, generation, event): Envelope) {
@@ -140,9 +140,10 @@ impl App {
             Event::Login(login) => {
                 let text = login.to_string();
                 machine.login = Some(login);
-                let name = machine.name();
                 drop(state);
-                self.rt.spawn(store::store_login(id, name, text));
+                if let Err(why) = self.logins.store(&id, &text) {
+                    self.say(&why, true);
+                }
             }
             Event::DeviceAdded(device) => {
                 drop(state);
@@ -176,6 +177,7 @@ impl App {
             .borrow()
             .machines
             .iter()
+            .filter(|machine| machine.shown)
             .map(crate::model::Machine::for_desk)
             .collect();
         let response = self.desk.borrow_mut().set_machines(machines);
@@ -196,8 +198,11 @@ impl App {
     fn announce(self: &Rc<Self>, machine: &str, machine_name: &str, changes: Changes) {
         self.withdraw(machine, changes.settled.iter().map(String::as_str));
         let options = self.desk.borrow().options().clone();
-        let several = self.state.borrow().machines.len() > 1;
-        let post = |session: &Session, title: String, sound: &Option<String>| {
+        let (several, tells) = {
+            let state = self.state.borrow();
+            (state.has_several(), state.tells.clone())
+        };
+        let post = |session: &Session, title: String, told: bool, sound: &Option<String>| {
             let at = SessionRef {
                 machine: machine.to_owned(),
                 session: session.id.clone(),
@@ -208,7 +213,9 @@ impl App {
             }
             let detail = crate::model::session_detail(session, several.then_some(machine_name));
             let id = notify::session_id(&at);
-            notify::post(&self.app, &id, &title, &detail, &Target::Session(at));
+            if tells.on && told {
+                notify::post(&self.app, &id, &title, &detail, &Target::Session(at));
+            }
             if let Some(sound) = sound {
                 sound::play(sound);
             }
@@ -219,12 +226,12 @@ impl App {
                 format!("{name} is waiting for you"),
                 format!("{name}があなたを待っています"),
             );
-            post(session, title, &options.sound_waiting);
+            post(session, title, tells.waiting, &options.sound_waiting);
         }
         for session in &changes.finished {
             let name = &session.name;
             let title = tr(format!("{name} is done"), format!("{name}が完了しました"));
-            post(session, title, &options.sound_done);
+            post(session, title, tells.finished, &options.sound_done);
         }
     }
 
@@ -236,7 +243,14 @@ impl App {
             self.seen_notice(machine, notice.id);
             return;
         }
-        let body = if self.state.borrow().machines.len() > 1 {
+        let (several, tells) = {
+            let state = self.state.borrow();
+            (state.has_several(), state.tells.on && state.tells.notices)
+        };
+        if !tells {
+            return;
+        }
+        let body = if several {
             format!("{machine_name}\n{}", notice.body)
         } else {
             notice.body

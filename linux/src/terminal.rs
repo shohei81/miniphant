@@ -117,7 +117,7 @@ impl Terminal {
     pub fn new(
         session: SessionRef,
         metrics: &Metrics,
-        colors: &TerminalColors,
+        (colors, solid): (&TerminalColors, bool),
         changed: impl Fn(&Rc<Terminal>, Change) + 'static,
     ) -> Rc<Self> {
         let vte = vte::Terminal::new();
@@ -144,7 +144,7 @@ impl Terminal {
             changed: Box::new(changed),
         });
         terminal.set_metrics(metrics);
-        terminal.set_colors(colors);
+        terminal.set_colors(colors, solid);
         // What VTE itself has to say: the mouse in a program that wants it.
         let weak = Rc::downgrade(&terminal);
         terminal.vte.connect_commit(move |_, text, _| {
@@ -355,11 +355,13 @@ impl Terminal {
         self.vte.set_font(Some(&metrics.font));
     }
 
-    pub fn set_colors(&self, colors: &TerminalColors) {
+    /// `solid`: the terminal has its own ground. Else that of the window
+    /// shows, which lets through what is behind it.
+    pub fn set_colors(&self, colors: &TerminalColors, solid: bool) {
         let ansi: Vec<gdk::RGBA> = colors.ansi.iter().map(|color| rgba(*color)).collect();
         self.vte.set_colors(
             Some(&rgba(colors.foreground)),
-            Some(&rgba(colors.background)),
+            Some(&rgba(colors.background).with_alpha(if solid { 1.0 } else { 0.0 })),
             &ansi.iter().collect::<Vec<_>>(),
         );
         self.vte.set_color_cursor(colors.cursor.map(rgba).as_ref());

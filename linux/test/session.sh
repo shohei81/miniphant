@@ -1,9 +1,8 @@
 #!/bin/sh
 # A desktop session without a desktop, for running the app in a container:
-# a session bus, an unlocked GNOME Keyring, the accessibility bus, a
-# notification server that logs what it is sent, PulseAudio with a speaker
-# that is a null sink, and Xvfb at twice the window's size, as a HiDPI
-# screen. Source it:
+# a session bus, the accessibility bus, a notification server that logs what
+# it is sent, PulseAudio with a speaker that is a null sink, and Xvfb at twice
+# the window's size, as a HiDPI screen. Source it:
 #
 #   . linux/test/session.sh
 export HOME=/tmp/home
@@ -26,16 +25,14 @@ mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/gtk-4.0" "$XDG_DATA_HOME"
 chmod 700 "$XDG_RUNTIME_DIR"
 if [ ! -S "$XDG_RUNTIME_DIR/bus" ]; then
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile
-    printf 'container-login' | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null
     Xvfb "$DISPLAY" -screen 0 2560x1640x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
     python3 /src/linux/test/notifications.py serve >/tmp/notifications.log 2>&1 &
     # The desktop's font, as GNOME sets it.
     printf '[Settings]\ngtk-font-name=Cantarell 11\ngtk-hint-font-metrics=true\n' >"$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
     # For the Flatpak: notifications through GTK's portal backend, which
-    # hands them to the server above, and secrets through GNOME Keyring.
+    # hands them to the server above.
     mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
-    printf '[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.Secret=gnome-keyring\n' \
-        >"$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
+    printf '[preferred]\ndefault=gtk\n' >"$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
     pulseaudio --daemonize --exit-idle-time=-1 -n --load=module-native-protocol-unix \
         --load="module-null-sink sink_name=speaker sink_properties=device.description=Speaker" 2>/dev/null
     pactl set-default-sink speaker

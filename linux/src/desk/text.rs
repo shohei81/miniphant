@@ -104,7 +104,7 @@ mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
     use std::time::Duration;
 
-    use mphant_desk::{LineKind, View};
+    use mphant_desk::{LineKind, Paint, Span, View};
 
     use super::*;
     use crate::desk::Callback;
@@ -182,6 +182,7 @@ mod imp {
                     && a.icon == b.icon
                     && (a.added, a.removed) == (b.added, b.removed)
                     && a.detail == b.detail
+                    && a.spans == b.spans
             };
             same(&self.line, line)
         }
@@ -225,6 +226,19 @@ mod imp {
         drag: Cell<Option<(f64, f64)>>,
         dragged: Cell<(u32, u32)>,
         dragging_on: RefCell<Option<glib::SourceId>>,
+    }
+
+    fn paint(theme: &Theme, paint: Paint) -> &gdk::RGBA {
+        match paint {
+            Paint::Heading => &theme.ink,
+            Paint::Key => &theme.accent,
+            Paint::Group => &theme.magenta,
+            Paint::Command => &theme.tertiary,
+            Paint::ModeNormal => &theme.mode_normal,
+            Paint::ModeInsert => &theme.mode_insert,
+            Paint::ModeVisual => &theme.mode_visual,
+            Paint::ModeProgram => &theme.mode_program,
+        }
     }
 
     impl Default for State {
@@ -469,7 +483,10 @@ mod imp {
                     }
                 };
                 if wanted != row.shaped {
-                    let weight = if row.line.kind == LineKind::Heading {
+                    let titles = |span: &Span| span.paint == Paint::Heading;
+                    let bold =
+                        row.line.kind == LineKind::Heading || row.line.spans.iter().any(titles);
+                    let weight = if bold {
                         pango::Weight::Semibold
                     } else {
                         pango::Weight::Normal
@@ -586,7 +603,30 @@ mod imp {
                     _ => &theme.ink,
                 };
                 let place = (at.x(0), f64::from(y) + state.baseline);
-                append(snapshot, &row.runs, colour, place, at.cell_width);
+                if row.line.spans.is_empty() {
+                    append(snapshot, &row.runs, colour, place, at.cell_width);
+                }
+                // Each piece in its colour, and what is between them.
+                let mut done = 0;
+                for span in &row.line.spans {
+                    let ends = (row.cells.cell(span.start), row.cells.cell(span.end));
+                    for (from, to, colour) in [
+                        (done, ends.0, colour),
+                        (ends.0, ends.1, paint(theme, span.paint)),
+                    ] {
+                        if from < to {
+                            snapshot.push_clip(&cells(from, to));
+                            append(snapshot, &row.runs, colour, place, at.cell_width);
+                            snapshot.pop();
+                        }
+                    }
+                    done = ends.1;
+                }
+                if done > 0 && done < row.cells.width() {
+                    snapshot.push_clip(&cells(done, row.cells.width()));
+                    append(snapshot, &row.runs, colour, place, at.cell_width);
+                    snapshot.pop();
+                }
 
                 let Some(cursor) = window.cursor.filter(|cursor| cursor.line == row.number) else {
                     continue;

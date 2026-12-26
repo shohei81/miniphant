@@ -20,14 +20,14 @@ use mphant_desk::{
     ConnectState, DeviceKind, JoinAnswer, JoinRequest, SessionRef, SshHost, WindowId,
 };
 use mphant_protocol::login::{self, InvalidLink, Invitation};
-use mphant_protocol::{AskAnswer, Command, Introduced, ServerMessage, hex};
+use mphant_protocol::{AskAnswer, Command, Introduced, NewSession, ServerMessage, hex};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use super::App;
 use super::machines::{New, nearby_port, no_key, own_name};
-use crate::hub;
 use crate::l10n::tr;
+use crate::{hub, localhub};
 
 /// The machines being added, by the desk's number.
 pub(super) type Adding = HashMap<u32, Way>;
@@ -68,10 +68,6 @@ enum Step {
 }
 
 type Steps = async_channel::Sender<Step>;
-
-/// What puts Miniphant on a machine, as it runs there.
-const INSTALL: &str =
-    "curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --no-app";
 
 /// What is found goes to the main loop through a channel.
 struct Seen(async_channel::Sender<Vec<Found>>);
@@ -215,30 +211,20 @@ impl App {
         glib::spawn_future_local(async move {
             let came = task.await.unwrap_or_default();
             let Some(app) = weak.upgrade() else { return };
-            let mut problems = Vec::new();
-            let (kept, names) = async_channel::unbounded();
+            let (mut added, mut problems) = (Vec::new(), Vec::new());
             for one in came {
                 match one.enrolled {
                     Ok(enrolled) => {
                         let is_new = !had.contains(&enrolled.login.fingerprint);
-                        let kept = kept.clone();
-                        app.keep(new(enrolled), move |_, name| {
-                            let _ = kept.try_send((is_new, name));
-                        });
+                        match app.keep(new(enrolled), None) {
+                            Ok(name) if is_new => added.push(name),
+                            Ok(_) => {}
+                            Err(why) => problems.push(why),
+                        }
                     }
                     Err(e) => problems.push(format!("{}: {}", one.machine, enrolling(&e))),
                 }
             }
-            drop((app, kept));
-            let mut added = Vec::new();
-            while let Ok((is_new, name)) = names.recv().await {
-                match name {
-                    Ok(name) if is_new => added.push(name),
-                    Ok(_) => {}
-                    Err(why) => problems.push(why),
-                }
-            }
-            let Some(app) = weak.upgrade() else { return };
             // In one line: the next one would take its place.
             let failed = !problems.is_empty();
             if !added.is_empty() {
@@ -272,7 +258,7 @@ impl App {
         let hosts = hosts.filter(|host| !has.contains(&host.name)).collect();
         self.desk.borrow_mut().set_ssh_hosts(hosts);
         self.changed();
-        if self.nearby.borrow().is_some() {
+        if self.nearby.borrow().is_some() || self.state.borrow().hidden {
             return;
         }
         let (seen, found) = async_channel::unbounded();
@@ -415,7 +401,7 @@ impl App {
                 // What the user would type; the options that are ours say
                 // nothing to them.
                 let line = if install {
-                    INSTALL.to_owned()
+                    localhub::INSTALL.to_owned()
                 } else {
                     format!("ssh {}", way.host)
                 };
@@ -427,14 +413,15 @@ impl App {
                 }
             }
             Step::Done { new, both } => {
-                self.keep(*new, move |app, kept| match kept {
+                let entry = self.is_again(&new);
+                match self.keep(*new, entry.as_deref()) {
                     Ok(name) => {
-                        app.adding.borrow_mut().remove(&ask);
-                        app.desk.borrow_mut().machine_added(ask, &name, both);
-                        app.changed();
+                        self.adding.borrow_mut().remove(&ask);
+                        self.desk.borrow_mut().machine_added(ask, &name, both);
+                        self.changed();
                     }
-                    Err(why) => app.not_added(ask, &why),
-                });
+                    Err(why) => self.not_added(ask, &why),
+                }
                 return;
             }
             Step::Failed(why) => return self.not_added(ask, &why),
@@ -524,13 +511,11 @@ impl App {
             let Some(way) = adding.get(&ask) else { return };
             format!("{} && exit", hosts::command_line(&way.command))
         };
-        let command = Command::NewSession {
+        let command = Command::NewSession(NewSession {
             cwd: signing_in(),
-            harness: None,
             text: Some(line),
-            viewport: None,
-            vim: false,
-        };
+            ..NewSession::default()
+        });
         let of = machine.clone();
         self.call(&machine, command, move |app, answer| {
             match answer {
@@ -605,11 +590,6 @@ impl App {
     /// The app was opened with a link. Anybody can have written it, so it only
     /// goes into the picker, where the user says whether to follow it.
     pub fn follow_link(self: &Rc<Self>, link: &str) {
-        // Without the key of this computer nothing can be added.
-        if !self.is_ready.get() {
-            self.opened_with.replace(Some(link.to_owned()));
-            return;
-        }
         if let Err(e) = link.trim().parse::<Invitation>() {
             return self.say(&no_invitation(e), true);
         }

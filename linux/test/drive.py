@@ -3,8 +3,8 @@
 screen reader would: `drive.py click <name> [role]` presses the first
 control with that accessible name, `drive.py has <text>` succeeds once
 something on show has the text in its name, `drive.py named <name>` once
-that is the whole of it, `drive.py tree` prints what the
-app exposes."""
+that is the whole of it, `drive.py focus` prints the name of what has the
+keyboard, `drive.py tree` what the app exposes."""
 import sys
 import time
 
@@ -70,6 +70,10 @@ def main():
         sys.exit(not has(*args))
     elif command == "named":
         sys.exit(not has(*args, whole=True))
+    elif command == "focus":
+        for node, _ in walk(app()):
+            if node.getState().contains(pyatspi.STATE_FOCUSED):
+                print(node.name)
     elif command == "click":
         node = find(*args)
         action = node.queryAction()

@@ -20,7 +20,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         ca-certificates curl file git procps python3 \
         libgtk-4-media-gstreamer gstreamer1.0-plugins-good gstreamer1.0-pulseaudio \
         xclip xdotool x11-utils imagemagick dbus dbus-x11 at-spi2-core \
-        python3-pyatspi gir1.2-atspi-2.0 gnome-keyring libsecret-tools \
+        python3-pyatspi gir1.2-atspi-2.0 \
         pulseaudio-utils pulseaudio fonts-cantarell fonts-symbola \
         fonts-ipafont-gothic fcitx5 fcitx5-anthy fcitx5-frontend-gtk4 \
     && rm -rf /var/lib/apt/lists/*
@@ -28,7 +28,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 # The x86_64 cross toolchain, which builds the hub and CLI for x86_64 on an
 # arm64 machine, whose emulator cannot run rustc itself, and Flatpak, to
 # build the app's bundle and run it in the same session: the portals that a
-# sandboxed app reaches its notifications and secrets through, and the
+# sandboxed app reaches its notifications through, and the
 # session helper behind `flatpak-spawn --host`.
 FROM app
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

@@ -1,4 +1,4 @@
-//! The dialogs over the window: what is set for a machine or a device, and
+//! The dialogs over the window: a device's name, a check of a machine, and
 //! the confirmations.
 
 mod confirm;
@@ -12,8 +12,8 @@ use crate::app::App;
 use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
 
-pub use confirm::{remove_device, remove_machine, rename_device};
-pub use machine::{check, rename};
+pub use confirm::{remove, remove_machine, rename, rename_machine, stop_here, take_away};
+pub use machine::check;
 
 /// A hub's refusal or failure, in its own words, for an action that has no
 /// form to show it in.

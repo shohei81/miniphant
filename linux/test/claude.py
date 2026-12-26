@@ -12,6 +12,9 @@ transcript. It answers by itself:
     long         answers with many lines
     /model       opens a picker in place, /config one on the whole screen
 
+Asked about itself, as the hub does, it names a version, an account and its
+models.
+
 Every byte it reads goes to /tmp/typed, for tests of the keyboard."""
 import datetime
 import json
@@ -85,6 +88,35 @@ ANSWERS = [("Postgres (Recommended)", "Runs on the server already; backups are s
            ("SQLite", "One file beside the service"), ("Type something else", "")]
 PICKER = ["Default (recommended) ✔  Opus 5.6", "Opus                     For complex work",
           "Sonnet                   For simpler tasks", "Haiku                    For quick answers"]
+
+
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+MODELS = [
+    {"value": "default", "displayName": "Default"},
+    {"value": "opus", "displayName": "Opus 5.6", "description": "For hard work", "supportedEffortLevels": EFFORTS},
+    {"value": "sonnet", "displayName": "Sonnet 5.6", "description": "For everyday work",
+     "supportedEffortLevels": EFFORTS[:3]},
+    {"value": "haiku", "displayName": "Haiku 5", "description": "Quickest answers"},
+]
+
+
+def about_itself(args):
+    """Answers for its version, its account and its models; false for a
+    start."""
+    if args == ["--version"]:
+        print("2.1.358 (Claude Code)")
+    elif args[:2] == ["auth", "status"]:
+        print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max"}))
+    elif "stream-json" in args:
+        for line in sys.stdin:
+            asked = json.loads(line)["request_id"]
+            said = {"models": {"models": MODELS},
+                    "settings": {"applied": {"model": "opus", "effort": "high"}}}[asked]
+            print(json.dumps({"type": "control_response", "response": {
+                "subtype": "success", "request_id": asked, "response": said}}), flush=True)
+    else:
+        return False
+    return True
 
 
 def width(text):
@@ -168,8 +200,10 @@ class Agent:
             mode = "  -- INSERT -- ⏸ manual mode on" if self.insert and self.vim else "  ⏸ manual mode on"
             bottom = [f"  {'❯ ' if first + i == self.chosen else '  '}{n:<24}{d}"[:cols]
                       for i, (n, d) in enumerate(menu[first:first + 5])]
-            bottom += [rule, "❯\xa0" + self.text, rule, mode]
-            place = (height - 2, 3 + width(self.text[:self.at]))
+            field = self.text.split("\n")
+            before = self.text[:self.at].split("\n")
+            bottom += [rule, "❯\xa0" + field[0], *("  " + line for line in field[1:]), rule, mode]
+            place = (height - 2 - len(field) + len(before), 3 + width(before[-1]))
         room = height - len(bottom)
         # What it does stands right over the field.
         shown, free = [], room - (3 if status else 0)
@@ -207,7 +241,8 @@ class Agent:
         self.title("✳ Claude Code")
 
     def prompt(self, text):
-        self.lines += ["❯ " + text, ""]
+        first, *others = text.split("\n")
+        self.lines += ["❯ " + first, *("  " + line for line in others), ""]
         if text in ("/model", "/config"):
             self.picking, self.config, self.chosen = text == "/model", text == "/config", 0
             return
@@ -289,7 +324,7 @@ class Agent:
                 self.text, self.at = self.text[:max(0, self.at - 1)] + self.text[self.at:], max(0, self.at - 1)
             elif key in ("\x15", "\x17"):
                 self.text, self.at = self.text[self.at:], 0
-            elif key >= " ":
+            elif key >= " " or key == "\n":
                 self.text = self.text[:self.at] + key + self.text[self.at:]
                 self.at += len(key)
         elif key in "iaIA":
@@ -338,4 +373,5 @@ class Agent:
             sys.stdout.write("\x1b[?1049l")
 
 
-Agent().run()
+if not about_itself(sys.argv[1:]):
+    Agent().run()

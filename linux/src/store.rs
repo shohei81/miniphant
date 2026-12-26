@@ -1,31 +1,30 @@
 //! What the app keeps between runs. The logins and the key of this device are
-//! credentials and go to the Secret Service (the secret portal inside a Flatpak); the list of
-//! machines and the state of the window go to a file of their own. What the
-//! user writes is the configuration file's ([`crate::config`]).
+//! credentials, each a file of its own ([`Logins`]); the list of machines and
+//! the state of the window go to another one. What the user writes is the
+//! configuration file's ([`crate::config`]).
 
-use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use mphant_protocol::hex;
 use serde::{Deserialize, Serialize};
 
-use crate::model::Theme;
+use crate::model::Tells;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Saved {
-    #[serde(default)]
-    pub theme: Theme,
-    /// The app's own colours, not the terminal's.
-    #[serde(default)]
-    pub own_colors: bool,
     #[serde(default)]
     pub machines: Vec<Record>,
     /// Other computers on the network do not see this one.
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default)]
+    pub tells: Tells,
+    /// The page of the first start was finished.
+    #[serde(default)]
+    pub welcomed: bool,
     /// The width the user dragged the sidebar to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<i32>,
@@ -51,6 +50,16 @@ pub struct Record {
     /// The host of the SSH configuration it is reached through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<String>,
+    /// The fingerprint of its hub's certificate, hex: what it is known by
+    /// when its login is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+    /// It is this computer.
+    #[serde(default)]
+    pub here: bool,
+    /// Its sessions do not show in this app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 fn path() -> PathBuf {
@@ -66,19 +75,23 @@ pub fn load() -> Saved {
         .unwrap_or_default()
 }
 
-/// Written beside and renamed over the old file, owner-only.
-pub fn save(saved: &Saved) -> std::io::Result<()> {
+pub fn save(saved: &Saved) -> io::Result<()> {
     let path = path();
-    let dir = path.parent().expect("the file has a directory");
-    fs::create_dir_all(dir)?;
-    let temporary = dir.join(".app.json.new");
+    fs::create_dir_all(path.parent().expect("the file has a directory"))?;
+    write(&path, &serde_json::to_vec_pretty(saved)?)
+}
+
+/// Written beside and renamed over the old file, for the user alone.
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = path.file_name().expect("a file").to_string_lossy();
+    let temporary = path.with_file_name(format!(".{name}.new"));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&temporary)?;
-    file.write_all(&serde_json::to_vec_pretty(saved)?)?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(temporary, path)
 }
@@ -90,78 +103,148 @@ pub fn new_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn attributes(id: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", crate::APP_ID), ("machine", id)])
+/// The logins of the machines and the key of this computer: whoever has them
+/// is this device. Each is a file only the user can read, in a folder only
+/// the user can enter, as SSH keeps its keys.
+#[derive(Clone)]
+pub struct Logins {
+    folder: PathBuf,
 }
 
-fn keyring_error(e: oo7::Error) -> String {
-    crate::l10n::tr(
-        format!("The keyring is not available: {e}"),
-        format!("キーリングを使えません: {e}"),
-    )
-}
+/// The file of the key other machines know this device by. No machine's id
+/// has a dash.
+const DEVICE_KEY: &str = "device-key";
 
-/// The login kept for a machine. Runs on the Tokio runtime, as the others do.
-pub async fn login(id: String) -> Result<Option<String>, String> {
-    read(&attributes(&id)).await
-}
-
-async fn read(attributes: &HashMap<&str, &str>) -> Result<Option<String>, String> {
-    let keyring = open().await?;
-    let items = keyring
-        .search_items(attributes)
-        .await
-        .map_err(keyring_error)?;
-    let Some(item) = items.first() else {
-        return Ok(None);
-    };
-    let secret = item.secret().await.map_err(keyring_error)?;
-    Ok(std::str::from_utf8(secret.as_bytes())
-        .ok()
-        .map(str::to_owned))
-}
-
-async fn open() -> Result<oo7::Keyring, String> {
-    let keyring = oo7::Keyring::new().await.map_err(keyring_error)?;
-    keyring.unlock().await.map_err(keyring_error)?;
-    Ok(keyring)
-}
-
-/// The key other machines know this device by, made when there is none yet.
-pub async fn device_key() -> Result<[u8; 32], String> {
-    let attributes = HashMap::from([("application", crate::APP_ID), ("device", "key")]);
-    let kept = read(&attributes).await?;
-    let kept = kept.and_then(|key| hex::decode(&key)?.try_into().ok());
-    if let Some(key) = kept {
-        return Ok(key);
+impl Logins {
+    /// Those of this app: in its data folder, which a Flatpak has for itself.
+    pub fn new() -> Self {
+        Self {
+            folder: gtk::glib::user_data_dir().join("miniphant/logins"),
+        }
     }
-    let key = mphant_client::DeviceKey::generate().to_bytes();
-    open()
-        .await?
-        .create_item(
-            "Miniphant: key of this computer",
-            &attributes,
-            hex::encode(&key).as_bytes(),
-            true,
+
+    /// The login kept for a machine.
+    pub fn login(&self, id: &str) -> Result<Option<String>, String> {
+        match fs::read_to_string(self.folder.join(id)) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(self.failed(&e)),
+        }
+    }
+
+    pub fn store(&self, id: &str, login: &str) -> Result<(), String> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.folder)
+            // One that was there before may be open to others.
+            .and_then(|()| fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o700)))
+            .and_then(|()| write(&self.folder.join(id), login.as_bytes()))
+            .map_err(|e| self.failed(&e))
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        match fs::remove_file(self.folder.join(id)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(self.failed(&e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The key other machines know this device by, made when there is none
+    /// yet.
+    pub fn device_key(&self) -> Result<[u8; 32], String> {
+        let kept = self.login(DEVICE_KEY)?;
+        if let Some(key) = kept.and_then(|key| hex::decode(key.trim())?.try_into().ok()) {
+            return Ok(key);
+        }
+        let key = mphant_client::DeviceKey::generate().to_bytes();
+        self.store(DEVICE_KEY, &hex::encode(&key))?;
+        Ok(key)
+    }
+
+    fn failed(&self, e: &io::Error) -> String {
+        let folder = self.folder.display();
+        crate::l10n::tr(
+            format!("The logins in {folder} are not available: {e}"),
+            format!("{folder}のログインを使えません: {e}"),
         )
-        .await
-        .map_err(keyring_error)?;
-    Ok(key)
+    }
 }
 
-pub async fn store_login(id: String, name: String, login: String) -> Result<(), String> {
-    let label = format!("Miniphant: {name}");
-    open()
-        .await?
-        .create_item(&label, &attributes(&id), login.as_bytes(), true)
-        .await
-        .map_err(keyring_error)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub async fn remove_login(id: String) -> Result<(), String> {
-    let keyring = oo7::Keyring::new().await.map_err(keyring_error)?;
-    keyring
-        .delete(&attributes(&id))
-        .await
-        .map_err(keyring_error)
+    /// A folder of its own for a test, gone at its end.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("miniphant-{}", new_id())))
+        }
+
+        fn logins(&self) -> Logins {
+            Logins {
+                folder: self.0.join("data/logins"),
+            }
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_login_is_kept_for_the_user_alone_until_it_is_removed() {
+        let folder = Folder::new();
+        let logins = folder.logins();
+        assert_eq!(logins.login("a"), Ok(None));
+        logins.store("a", "first").unwrap();
+        logins.store("a", "second").unwrap();
+        logins.store("b", "other").unwrap();
+        assert_eq!(logins.login("a"), Ok(Some("second".into())));
+        assert_eq!(mode(&logins.folder), 0o700);
+        assert_eq!(mode(&logins.folder.join("a")), 0o600);
+        assert_eq!(fs::read_dir(&logins.folder).unwrap().count(), 2);
+        logins.remove("a").unwrap();
+        logins.remove("a").unwrap();
+        assert_eq!(logins.login("a"), Ok(None));
+        assert_eq!(logins.login("b"), Ok(Some("other".into())));
+    }
+
+    #[test]
+    fn a_folder_open_to_others_is_closed() {
+        let folder = Folder::new();
+        let logins = folder.logins();
+        fs::create_dir_all(&logins.folder).unwrap();
+        fs::set_permissions(&logins.folder, fs::Permissions::from_mode(0o755)).unwrap();
+        logins.store("a", "x").unwrap();
+        assert_eq!(mode(&logins.folder), 0o700);
+    }
+
+    #[test]
+    fn this_computer_stays_the_same_device() {
+        let folder = Folder::new();
+        let key = folder.logins().device_key().unwrap();
+        assert_eq!(folder.logins().device_key(), Ok(key));
+        // One that cannot be read is no reason to become another device.
+        let unreadable = folder.logins().folder.join(DEVICE_KEY);
+        fs::remove_file(&unreadable).unwrap();
+        fs::create_dir(&unreadable).unwrap();
+        assert!(folder.logins().device_key().is_err());
+    }
+
+    #[test]
+    fn what_an_earlier_version_kept_is_read() {
+        let kept = r#"{"theme":"dark","machines":[{"id":"ab","hub_name":"studio"}],"desk":"{}"}"#;
+        let saved: Saved = serde_json::from_str(kept).unwrap();
+        assert_eq!(saved.machines[0].hub_name.as_deref(), Some("studio"));
+        assert!(!saved.machines[0].here && saved.machines[0].hub.is_none());
+    }
 }

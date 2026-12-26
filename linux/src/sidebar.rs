@@ -1,7 +1,7 @@
 //! The sidebar: every session, by machine, with a mark for what it is doing.
 //! Which are listed and where the cursor is, the desk says.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -16,10 +16,16 @@ use crate::model::{self, ConnState, Machine};
 use crate::widgets::{self, MenuItem, Pill};
 
 pub const DEFAULT: i32 = 280;
+pub const LEAST: i32 = 264;
 
-/// A sidebar width the user dragged to, kept within 264 to 420.
+/// A sidebar width the user dragged to, kept within its bounds.
 pub fn width(dragged: i32) -> i32 {
-    dragged.clamp(264, 420)
+    dragged.clamp(LEAST, 420)
+}
+
+/// The sidebar's icon, by the side it stands on.
+pub fn side_icon(right: bool) -> &'static str {
+    if right { "panel-right" } else { "panel-left" }
 }
 
 /// A row that runs a command, with the keys that do the same.
@@ -79,6 +85,8 @@ enum Item {
         failed: bool,
     },
     Connecting,
+    /// Its login is gone.
+    ConnectAgain(String),
     AddAgain,
     Session(Box<Session>),
 }
@@ -165,6 +173,12 @@ impl Session {
 
 pub struct Sidebar {
     pub root: gtk::Box,
+    /// The desktop's buttons and the button that hides the sidebar.
+    top: gtk::Box,
+    fold: gtk::Button,
+    controls: gtk::WindowControls,
+    /// It stands at the right of the windows.
+    right: Cell<bool>,
     list: gtk::Box,
     scroller: gtk::ScrolledWindow,
     drawn: RefCell<Vec<Item>>,
@@ -182,9 +196,11 @@ impl Sidebar {
     pub fn new(app: &Rc<App>) -> Rc<Self> {
         let root = widgets::vbox(0);
         root.add_css_class("sidebar");
+        root.set_size_request(LEAST, -1);
         let strip = widgets::hbox(0);
         strip.add_css_class("strip");
-        strip.append(&gtk::WindowControls::new(gtk::PackType::Start));
+        let controls = gtk::WindowControls::new(gtk::PackType::Start);
+        strip.append(&controls);
         strip.append(&widgets::spacer());
         let fold = widgets::icon_button("panel-left", tr("Hide sidebar", "サイドバーを隠す"));
         runs(app, &fold, "sidebar.toggle");
@@ -234,8 +250,29 @@ impl Sidebar {
             }
         });
         list.add_controller(click);
+        widgets::context_menu(
+            &root,
+            vec![
+                MenuItem::new(
+                    "arrow-left-right",
+                    tr("Move to the other side", "反対側に移す"),
+                    "win.run",
+                    "sidebar.side",
+                ),
+                MenuItem::new(
+                    "eye-off",
+                    tr("Hide sidebar", "サイドバーを隠す"),
+                    "win.run",
+                    "sidebar.toggle",
+                ),
+            ],
+        );
         Rc::new(Self {
             root,
+            top: strip,
+            fold,
+            controls,
+            right: Cell::new(false),
             list,
             scroller,
             drawn: RefCell::default(),
@@ -245,6 +282,33 @@ impl Sidebar {
             commands: [new, phone, settings],
             revealed: RefCell::new(None),
         })
+    }
+
+    /// Mirrors what stands on top: the desktop's buttons are at the window's
+    /// edge, the button that hides the sidebar at the windows'.
+    pub fn set_side(&self, right: bool) {
+        if self.right.replace(right) == right {
+            return;
+        }
+        let (fold, controls) = (self.fold.upcast_ref(), self.controls.upcast_ref());
+        let (first, last): (&gtk::Widget, &gtk::Widget) = if right {
+            (fold, controls)
+        } else {
+            (controls, fold)
+        };
+        self.top.reorder_child_after(first, gtk::Widget::NONE);
+        self.top
+            .reorder_child_after(last, self.top.last_child().as_ref());
+        self.controls.set_side(if right {
+            gtk::PackType::End
+        } else {
+            gtk::PackType::Start
+        });
+        icon::set_button(
+            &self.fold,
+            side_icon(right),
+            tr("Hide sidebar", "サイドバーを隠す"),
+        );
     }
 
     /// `current` is the session of the window with the keyboard.
@@ -375,6 +439,18 @@ impl Sidebar {
                     line.add_css_class("list-note");
                     line.upcast()
                 }
+                Item::ConnectAgain(machine) => {
+                    let title = tr("Connect it again", "もう一度接続");
+                    let button = widgets::small_pill(title, Pill::Normal);
+                    button.set_focusable(false);
+                    button.set_action_name(Some("win.connect-again"));
+                    button.set_action_target_value(Some(&machine.to_variant()));
+                    button.set_halign(gtk::Align::Start);
+                    button.set_margin_start(38);
+                    button.set_margin_top(6);
+                    button.set_margin_bottom(6);
+                    button.upcast()
+                }
                 Item::AddAgain => {
                     let button = widgets::small_pill(tr("Add again", "もう一度追加"), Pill::Normal);
                     runs(app, &button, "machine.add");
@@ -486,7 +562,7 @@ fn header(machine: &str, title: &str, detail: &str, local: bool, away: bool) -> 
 }
 
 /// What there is to do with a machine.
-pub fn machine_menu(machine: &str, local: bool) -> Vec<MenuItem> {
+fn machine_menu(machine: &str, local: bool) -> Vec<MenuItem> {
     let mut items = Vec::new();
     if !local {
         let check = tr("Check connection…", "接続を確認…");
@@ -504,8 +580,10 @@ pub fn machine_menu(machine: &str, local: bool) -> Vec<MenuItem> {
         "win.rename-machine",
         machine,
     ));
-    let remove = tr("Remove…", "削除…");
-    items.push(MenuItem::new("trash-2", remove, "win.remove-machine", machine).danger());
+    if !local {
+        let remove = tr("Remove…", "削除…");
+        items.push(MenuItem::new("trash-2", remove, "win.remove-machine", machine).danger());
+    }
     items
 }
 
@@ -517,7 +595,8 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
             failed: false,
         });
     }
-    let several = machines.len() > 1;
+    let machines = machines.iter().filter(|machine| machine.shown);
+    let several = machines.clone().count() > 1;
     for machine in machines {
         let listed: Vec<_> = machine
             .sessions
@@ -544,7 +623,11 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
         let note = |text: String, failed| Item::Note { text, failed };
         match &machine.state {
             ConnState::Connecting if machine.sessions.is_empty() => items.push(Item::Connecting),
-            ConnState::Rejected | ConnState::NoLogin(_) => {
+            ConnState::NoLogin(why) => {
+                items.extend(why.as_ref().map(|why| note(why.clone(), true)));
+                items.push(Item::ConnectAgain(machine.id.clone()));
+            }
+            ConnState::Rejected => {
                 items.push(note(
                     tr(
                         "This computer has to be added there again",

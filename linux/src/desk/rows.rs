@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::icon::{self, Icon};
 use super::{Callback, Mark, label, set_class, theme};
+use crate::l10n::tr;
 
 /// The rows of one click of a wheel.
 const WHEEL: f64 = 3.0;
@@ -54,8 +55,13 @@ struct Row {
     spinner: Icon,
     icon: Icon,
     text: gtk::Label,
+    why: gtk::Label,
     detail: gtk::Label,
     mark: Mark,
+    /// Beside the choice in force; the others keep its room.
+    tick: Icon,
+    /// In its place, on one that has to be set up first.
+    enter: gtk::Box,
 }
 
 impl Rows {
@@ -136,6 +142,7 @@ impl Rows {
         let first = self.first.get();
         // One slot for all rows, so that names stay on one line.
         let marks = rows.iter().any(|row| row.status.is_some());
+        let ticks = rows.iter().any(|row| row.current || row.action.is_some());
         for (index, row) in self.rows.iter().enumerate() {
             let content = rows.get(first + index).filter(|_| index < self.room.get());
             row.root.set_visible(content.is_some());
@@ -148,6 +155,10 @@ impl Rows {
             if let Some(content) = content {
                 let is_chosen = first + index == chosen;
                 row.show(content, self.kind, marks, is_chosen);
+                let acts = content.action.is_some() && is_chosen;
+                row.tick.set_visible(ticks && !acts);
+                row.tick
+                    .set_opacity(if content.current { 1.0 } else { 0.0 });
                 let busy = shown.busy && is_chosen;
                 row.spinner.set_visible(busy);
                 if busy {
@@ -232,6 +243,9 @@ impl Row {
         };
         let text = label(&["desk-row-text"], cut);
         root.append(&text);
+        let why = label(&["desk-row-detail"], pango::EllipsizeMode::End);
+        why.set_visible(false);
+        root.append(&why);
         let detail = label(&["desk-row-detail"], cut);
         detail.set_hexpand(true);
         match kind {
@@ -245,14 +259,22 @@ impl Row {
         root.append(&detail);
         let mark = Mark::new();
         root.append(&mark.root);
+        let enter = super::keys("⏎");
+        enter.set_visible(false);
+        root.append(&enter);
+        let tick = Icon::new("check", icon::SMALL);
+        root.append(&tick);
         Self {
             group,
             root,
             spinner,
             icon,
             text,
+            why,
             detail,
             mark,
+            tick,
+            enter,
         }
     }
 
@@ -269,10 +291,26 @@ impl Row {
         self.mark.root.set_visible(marks);
         self.mark.set(row.status);
         set_class(&self.root, "chosen", chosen);
+        set_class(&self.root, "away", row.quiet);
+        // Why it cannot be used stands beside its name, what to do about it
+        // at the right.
+        self.why.set_text(&row.detail);
+        self.why.set_visible(row.action.is_some());
+        if let Some(action) = &row.action {
+            self.detail.set_text(action);
+        }
+        self.enter.set_visible(row.action.is_some() && chosen);
         self.root
             .update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
         self.root
             .update_property(&[gtk::accessible::Property::Label(&row.text)]);
+        let detail = if row.current {
+            tr("in force", "現在の設定")
+        } else {
+            &row.detail
+        };
+        self.root
+            .update_property(&[gtk::accessible::Property::Description(detail)]);
     }
 }
 

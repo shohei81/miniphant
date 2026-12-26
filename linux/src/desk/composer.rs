@@ -8,11 +8,13 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
+use mphant_desk::Attachment;
 
 use super::icon::{self, Icon};
 use super::talk::Agent;
-use super::{Callback, label, theme};
+use super::{Callback, label, theme, tiles};
 use crate::l10n::tr;
+use crate::markdown::LoadImage;
 
 /// What was pasted into the field or dropped on it, and is no text.
 pub enum Given {
@@ -25,7 +27,9 @@ pub struct Composer {
     field: Field,
     scroller: gtk::ScrolledWindow,
     placeholder: gtk::Label,
-    chips: adw::WrapBox,
+    /// The files that go with the message.
+    files: gtk::Box,
+    images: RefCell<Option<LoadImage>>,
     mark: Icon,
     about: gtk::Label,
     send: gtk::Button,
@@ -42,6 +46,7 @@ pub struct Composer {
     on_send: Callback<dyn Fn()>,
     on_attach: Callback<dyn Fn()>,
     on_detach: Callback<dyn Fn(u32)>,
+    on_open: Callback<dyn Fn(String)>,
     on_given: Callback<dyn Fn(Given)>,
 }
 
@@ -51,11 +56,10 @@ impl Composer {
         root.add_css_class("desk-panel");
         root.add_css_class("desk-composer");
 
-        let chips = adw::WrapBox::new();
-        chips.set_child_spacing(6);
-        chips.set_line_spacing(6);
-        chips.add_css_class("desk-chips");
-        root.append(&chips);
+        let files = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        files.add_css_class("desk-files");
+        files.set_visible(false);
+        root.append(&files);
 
         let field: Field = glib::Object::new();
         field.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -108,7 +112,8 @@ impl Composer {
             field,
             scroller,
             placeholder,
-            chips,
+            files,
+            images: RefCell::default(),
             mark,
             about,
             send,
@@ -122,6 +127,7 @@ impl Composer {
             on_send: RefCell::default(),
             on_attach: RefCell::default(),
             on_detach: RefCell::default(),
+            on_open: RefCell::default(),
             on_given: RefCell::default(),
         });
         let weak = Rc::downgrade(&composer);
@@ -175,6 +181,16 @@ impl Composer {
         *self.on_detach.borrow_mut() = Some(Box::new(action));
     }
 
+    /// An attachment is to be shown: its path.
+    pub fn on_open(&self, action: impl Fn(String) + 'static) {
+        *self.on_open.borrow_mut() = Some(Box::new(action));
+    }
+
+    /// Where the pictures among the attachments come from.
+    pub fn set_images(&self, images: LoadImage) {
+        self.images.replace(Some(images));
+    }
+
     pub fn on_given(&self, action: impl Fn(Given) + 'static) {
         *self.on_given.borrow_mut() = Some(Box::new(action));
     }
@@ -199,9 +215,6 @@ impl Composer {
             return;
         }
         let old = self.shown.replace(Some(composer.clone()));
-        let changed = |part: fn(&mphant_desk::Composer) -> &[String]| {
-            old.as_ref().is_none_or(|old| part(old) != part(composer))
-        };
         self.field.imp().set_insert(composer.insert);
         if old
             .as_ref()
@@ -213,11 +226,12 @@ impl Composer {
         self.placeholder.set_text(&composer.placeholder);
         self.field
             .update_property(&[gtk::accessible::Property::Label(&composer.placeholder)]);
-        if changed(|composer| &composer.about) {
+        if old.as_ref().is_none_or(|old| old.about != composer.about) {
             self.about.set_text(&composer.about.join(" · "));
         }
-        if changed(|composer| &composer.attachments) {
-            self.show_chips(&composer.attachments);
+        let files = &composer.attachments;
+        if old.as_ref().is_none_or(|old| old.attachments != *files) {
+            self.show_files(files);
         }
         self.sync();
     }
@@ -240,33 +254,38 @@ impl Composer {
         self.field.scroll_to_iter(&mut cursor, 0.0, false, 0.0, 0.0);
     }
 
-    fn show_chips(self: &Rc<Self>, names: &[String]) {
-        while let Some(chip) = self.chips.first_child() {
-            self.chips.remove(&chip);
+    fn show_files(self: &Rc<Self>, files: &[Attachment]) {
+        if let Some(before) = self.files.first_child() {
+            self.files.remove(&before);
         }
-        for (index, name) in names.iter().enumerate() {
-            let chip = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            chip.add_css_class("desk-chip");
-            chip.append(&Icon::new(mphant_desk::icon::file(name), 14));
-            let text = label(&[], pango::EllipsizeMode::Middle);
-            text.set_text(name);
-            text.set_max_width_chars(32);
-            chip.append(&text);
-            let away = icon::button("x", 12, tr("Remove", "外す"));
-            away.add_css_class("desk-icon-button");
-            away.set_focusable(false);
-            let weak = Rc::downgrade(self);
-            away.connect_clicked(move |_| {
+        self.files.set_visible(!files.is_empty());
+        if files.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+        let weak = Rc::downgrade(self);
+        let open: tiles::Act = Rc::new(move |at| {
+            if let Some(composer) = weak.upgrade()
+                && let Some(open) = &*composer.on_open.borrow()
+            {
+                open(paths[at as usize].clone());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let detach: tiles::Act = Rc::new(move |at| {
+            // The tile goes with it: not while its button is still at work.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
                 if let Some(composer) = weak.upgrade()
                     && let Some(detach) = &*composer.on_detach.borrow()
                 {
-                    detach(index as u32);
+                    detach(at);
                 }
             });
-            chip.append(&away);
-            self.chips.append(&chip);
-        }
-        self.chips.set_visible(!names.is_empty());
+        });
+        let images = self.images.borrow();
+        self.files
+            .append(&tiles::view(files, images.as_ref(), &open, Some(&detach)));
     }
 
     /// What depends on whether there is text.

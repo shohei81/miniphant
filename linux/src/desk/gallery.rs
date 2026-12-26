@@ -14,14 +14,14 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
-    CardChoice, ChoiceKind, CommandInfo, Composer, Head, Hint, Line, LineKind, Message, Mode,
-    Offers, Part, PickerRow, Popup, Position, Prompt, QuestionCard, QuestionKind, SessionRef,
-    Status, StatusLine, Step, StepDetail, StepKind, Tab, View, Window,
+    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, Head, Hint, Line, LineKind, Message,
+    Mode, Offers, Part, PickerRow, Popup, Position, Prompt, QuestionCard, QuestionKind, SessionRef,
+    Status, StatusLine, Step, StepDetail, StepKind, StripItem, StripPart, Tab, View, Window,
 };
 
 use super::steps::Timeline;
 use super::{empty, head, hints, picker, status, tabs, talk, text, theme};
-use crate::markdown::Markdown;
+use crate::markdown::{LoadImage, Markdown};
 
 struct Gallery {
     folder: PathBuf,
@@ -52,7 +52,7 @@ impl Gallery {
             ("dark", own(true)),
             ("tokyo", tokyo_night()),
         ] {
-            theme::set(&palette(&colours));
+            theme::set(&palette(&colours), 1.0);
             let window = gtk::Window::new();
             window.set_decorated(false);
             window.set_default_size(width, height);
@@ -119,6 +119,7 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         problem: None,
         block: None,
         step: None,
+        marked: false,
         opened: Vec::new(),
         whole: Vec::new(),
         unfolded: Vec::new(),
@@ -129,7 +130,6 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         composer: None,
         question: None,
         activity: None,
-        live: None,
         popup: None,
     }
 }
@@ -145,6 +145,7 @@ fn line(gutter: &str, kind: LineKind, text: &str) -> Line {
         added: None,
         removed: None,
         detail: String::new(),
+        spans: Vec::new(),
     }
 }
 
@@ -311,15 +312,19 @@ fn file() -> gtk::Widget {
     view(lines, shown)
 }
 
-fn picker(query: &str, ghost: &str, chosen: u32, rows: Vec<PickerRow>) -> gtk::Widget {
+fn picker(
+    query: &str,
+    ghost: &str,
+    chosen: u32,
+    rows: Vec<PickerRow>,
+    strip: Vec<StripItem>,
+) -> gtk::Widget {
     let picker = picker::Picker::new();
     let over = gtk::Overlay::new();
     over.set_child(Some(&file()));
     over.add_overlay(&picker.root);
     picker.show(Some(&mphant_desk::Picker {
         title: "New session".into(),
-        lead: "omp".into(),
-        lead_icon: Some("agent-omp".into()),
         query: query.into(),
         ghost: ghost.into(),
         placeholder: "Folder".into(),
@@ -328,6 +333,7 @@ fn picker(query: &str, ghost: &str, chosen: u32, rows: Vec<PickerRow>) -> gtk::W
         busy: false,
         looking: None,
         connect: None,
+        strip,
     }));
     picker.field().connect_map(|field| {
         field.grab_focus_without_selecting();
@@ -353,7 +359,50 @@ fn row(text: &str, detail: &str, matched: &[u32], status: Option<Status>) -> Pic
             None => "folder-git-2".into(),
         }),
         status,
+        ..PickerRow::default()
     }
+}
+
+/// What a new session starts with, while `open` is chosen.
+fn strip(open: Option<StripPart>) -> Vec<StripItem> {
+    [
+        (StripPart::Agent, Some("agent-claude"), "Claude Code", "^a"),
+        (StripPart::Model, None, "Opus 5.6", "^o"),
+        (StripPart::Effort, None, "High", "^e"),
+        (StripPart::Machine, Some("laptop"), "研究室のパソコン", "^r"),
+    ]
+    .map(|(part, icon, text, key)| StripItem {
+        part,
+        icon: icon.map(str::to_owned),
+        text: text.into(),
+        key: key.into(),
+        open: open == Some(part),
+    })
+    .into()
+}
+
+fn agents() -> gtk::Widget {
+    let agent = |name: &str, title: &str, detail: &str, action: Option<&str>| PickerRow {
+        icon: Some(format!("agent-{name}")),
+        text: title.into(),
+        detail: detail.into(),
+        current: name == "claude",
+        quiet: action.is_some(),
+        action: action.map(str::to_owned),
+        ..PickerRow::default()
+    };
+    let rows = vec![
+        agent("claude", "Claude Code", "Claude Max", None),
+        agent("codex", "Codex", "ChatGPT", None),
+        agent("grok", "Grok", "Not signed in", Some("Sign in")),
+        agent(
+            "opencode",
+            "opencode",
+            "未インストール",
+            Some("インストール"),
+        ),
+    ];
+    picker("", "", 2, rows, strip(Some(StripPart::Agent)))
 }
 
 fn folders() -> gtk::Widget {
@@ -375,7 +424,7 @@ fn folders() -> gtk::Widget {
             None,
         ));
     }
-    picker("mini", "phant", 1, rows)
+    picker("mini", "phant", 1, rows, strip(None))
 }
 
 fn sessions() -> gtk::Widget {
@@ -399,6 +448,7 @@ fn sessions() -> gtk::Widget {
             row("6 codex  site", "Fix the build", &[], Some(Status::Done)),
             row("7 shell  ~", "", &[], Some(Status::Idle)),
         ],
+        Vec::new(),
     )
 }
 
@@ -571,8 +621,9 @@ fn empties() -> gtk::Widget {
     root.upcast()
 }
 
-fn markdown(source: &str) -> gtk::Widget {
-    let view = Markdown::new(Rc::new(|address, answer| {
+/// There is one, and no other.
+fn pictures() -> LoadImage {
+    Rc::new(|address, answer| {
         let icon = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/data/dev.miniphant.Miniphant.png"
@@ -581,7 +632,11 @@ fn markdown(source: &str) -> gtk::Widget {
             "icon.png" => gdk::Texture::from_filename(icon).ok(),
             _ => None,
         });
-    }));
+    })
+}
+
+fn markdown(source: &str) -> gtk::Widget {
+    let view = Markdown::new(pictures());
     view.set_source(source);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     for margin in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
@@ -629,6 +684,7 @@ fn conversation(change: impl Fn(&mut Window) + 'static, rows: &'static [&str]) -
         ..Composer::default()
     });
     change(&mut shown);
+    talk.set_images(pictures());
     let agent = talk::Agent {
         title: "Claude Code".into(),
         icon: Some("agent-claude".into()),
@@ -714,13 +770,6 @@ fn timeline() -> gtk::Widget {
     page.upcast()
 }
 
-const LIVE: &[&str] = &[
-    "● Bash(cargo test -p mphantd)",
-    "  ⎿  running 28 tests",
-    "     test 端末の大きさが変わる ... ok",
-    "     test paired_device_sees_offline_machine ... ok",
-];
-
 const MODELS: &[&str] = &[
     "Select model",
     "Switch between Claude models. Applies to this session and later ones.",
@@ -802,6 +851,7 @@ fn gallery() {
     gallery.shoot("folder", 560, 260, folder);
     gallery.shoot("steps", 760, 760, timeline);
     gallery.shoot("folders", 860, 560, folders);
+    gallery.shoot("agents", 860, 560, agents);
     gallery.shoot("sessions", 860, 560, sessions);
     gallery.shoot("bars", 860, 440, bars);
     gallery.shoot("empty", 1200, 360, empties);
@@ -812,7 +862,21 @@ fn gallery() {
             let composer = written(window);
             composer.text = "ビルドが遅い理由を調べて、\nthen write a test for the path with a space.\n三行目もあります".into();
             composer.cursor = 3;
-            composer.attachments = vec!["screen.png".into(), "設計メモ.pdf".into()];
+            let file = |name: &str, size| Attachment {
+                name: name.into(),
+                path: name.into(),
+                picture: name.ends_with("png"),
+                size: Some(size),
+            };
+            composer.attachments = vec![
+                file("icon.png", 48_000),
+                file("missing.png", 212_000),
+                file("設計メモ.pdf", 1_240_000),
+                file(
+                    "a-very-long-name-of-a-file-that-is-cut-in-the-middle.tar.zst",
+                    900,
+                ),
+            ];
         }),
         ("visual", |window| {
             let composer = written(window);
@@ -892,17 +956,16 @@ fn gallery() {
     ];
     for (name, change) in talks {
         gallery.shoot(&format!("talk-{name}"), 960, 520, || {
-            conversation(change, LIVE)
+            conversation(change, &[])
         });
     }
     gallery.shoot("talk-working", 960, 620, || {
         conversation(
             |window| {
                 window.activity = Some("Catapulting… 12s · ↓ 240 tokens".into());
-                window.live = Some(mphant_desk::Rows::default());
                 written(window).working = true;
             },
-            LIVE,
+            &[],
         )
     });
     for whole in [false, true] {

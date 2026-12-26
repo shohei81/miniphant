@@ -5,13 +5,56 @@
 #
 #   cargo build --manifest-path ../Cargo.toml -p mphantd && cargo build
 #   . test/session.sh && test/hub.sh && /target/debug/miniphant
+#
+# With `later` there is no hub on this computer yet: what the app downloads to
+# install it is a stand-in, too, and so is the systemd that starts it.
 set -eu
 bin=${CARGO_TARGET_DIR:-/target}/debug
 mkdir -p "$HOME/.local/bin" "$HOME/.ssh" "$HOME/bin" "$HOME/src/miniphant/scripts" "$HOME/src/dotfiles" "$HOME/研究/論文"
 install -m 755 "$(dirname "$0")/claude.py" "$HOME/bin/claude"
 install -m 755 "$(dirname "$0")/ssh.py" "$HOME/bin/ssh"
 printf 'Host gpu-01\n  User ann\n  HostName gpu-01.example.net\n' >"$HOME/.ssh/config"
+install -m 755 "$(dirname "$0")/grok.py" "$HOME/bin/grok"
+cat >"$HOME/bin/systemctl" <<SYSTEMCTL
+#!/bin/sh
+# systemctl --user <verb> [--now] mphd.service
+state=$HOME/.mphd-service
+[ -e "\$state" ] || exit 1
+stop() { [ ! -e "\$state.pid" ] || kill "\$(cat "\$state.pid")" 2>/dev/null || true; }
+start() {
+    [ ! -e "\$state.pid" ] || ! kill -0 "\$(cat "\$state.pid")" 2>/dev/null || return 0
+    setsid "$bin/mphd" >/tmp/hub.log 2>&1 </dev/null &
+    echo \$! >"\$state.pid"
+}
+case "\$2 \$3" in
+is-enabled*) cat "\$state" ;;
+enable*) echo enabled >"\$state" ;;
+"disable --now") echo disabled >"\$state"; stop ;;
+disable*) echo disabled >"\$state" ;;
+start*) start ;;
+restart*) stop; sleep 0.5; start ;;
+esac
+SYSTEMCTL
+cat >"$HOME/bin/curl" <<CURL
+#!/bin/sh
+# What install.sh would do, without its downloads; an agent's installer only
+# says that it ran.
+case "\$*" in
+*miniphant*) ;;
+*) echo "echo Installed."; exit ;;
+esac
+cat <<INSTALL
+sleep 2
+mkdir -p "$HOME/.local/bin"
 ln -sf "$bin/mphd" "$HOME/.local/bin/mphd"
+"$bin/mphd" relay off >/dev/null
+echo enabled >"$HOME/.mphd-service"
+mkdir -p "$XDG_CONFIG_HOME/systemd/user"
+printf '[Service]\nExecStart=$bin/mphd\n' >"$XDG_CONFIG_HOME/systemd/user/mphd.service"
+systemctl --user restart mphd.service
+INSTALL
+CURL
+chmod 755 "$HOME/bin/systemctl" "$HOME/bin/curl"
 # The folders zoxide would know.
 cat >"$HOME/bin/zoxide" <<ZOXIDE
 #!/bin/sh
@@ -36,7 +79,10 @@ printf '{"cachedUsageUtilization": {"fetchedAtMs": %s000, "utilization": {
     "seven_day": {"utilization": 18, "resets_at": "2099-01-01T00:00:00+00:00"}}}}' "$(date +%s)" >"$HOME/.claude.json"
 export SHELL=/bin/bash MPHANT_HOME="$HOME/.mphant" MPHANT_LISTEN=127.0.0.1:4747
 cd "$HOME"
-if ! pgrep -x mphd >/dev/null; then
+if [ "${1:-}" = later ]; then
+    rm -f "$HOME/.local/bin/mphd"
+elif ! pgrep -x mphd >/dev/null; then
+    ln -sf "$bin/mphd" "$HOME/.local/bin/mphd"
     # Nothing here talks to a relay.
     "$bin/mphd" relay off >/dev/null
     setsid "$bin/mphd" >/tmp/hub.log 2>&1 </dev/null &

@@ -38,6 +38,31 @@ pub fn ensure() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Puts `text` in the file's place in one go. One that is a link, as dotfiles
+/// often are, stays one: what it leads to is replaced.
+pub fn write(text: &str) -> io::Result<()> {
+    write_to(&path(), text)
+}
+
+fn write_to(path: &Path, text: &str) -> io::Result<()> {
+    let target = match fs::canonicalize(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            path.to_owned()
+        }
+        target => target?,
+    };
+    let temporary = target.with_extension("toml.new");
+    fs::write(&temporary, text)?;
+    if let Ok(known) = fs::metadata(&target) {
+        fs::set_permissions(&temporary, known.permissions())?;
+    }
+    fs::File::open(&temporary)?.sync_all()?;
+    fs::rename(&temporary, &target)
+}
+
 /// Editors write a file in several steps; it is read once they are done.
 const SETTLED: Duration = Duration::from_millis(150);
 

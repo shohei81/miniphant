@@ -42,8 +42,10 @@
    Rows, buttons and fields have radius 8, keys and code in text 4. Lines are
    hairlines: the thinnest pixel GTK draws. */
 
+/* The ground, which may let through what is behind the window. All that
+   stands on it has none of its own. */
 window.background {
-  background-color: var(--bg);
+  background-color: var(--ground);
   color: var(--ink);
 }
 
@@ -126,7 +128,6 @@ floating-sheet>sheet:focus-visible {
 /* The regions of the window. */
 
 .sidebar {
-  background-color: var(--bg);
   padding: 0 10px 10px 10px;
 }
 
@@ -189,10 +190,6 @@ progressbar>trough>progress {
 
 /* The windows, and the lines between them. */
 
-area {
-  background: var(--bg);
-}
-
 area:focus-visible {
   outline: none;
 }
@@ -229,18 +226,27 @@ vte-terminal {
   color: var(--danger);
 }
 
-.welcome {
-  background: var(--bg);
+/* The first start: its rows over a bar with the way on. */
+.welcome-bar {
+  border-top: 1px solid var(--line);
 }
 
-/* A conversation's blocks, the one with the cursor marked at its left. */
-
-.block {
-  padding: 0 12px;
+.welcome-foot {
+  min-height: 56px;
 }
+
+.welcome button.pill:disabled {
+  opacity: 1;
+  color: var(--tertiary);
+}
+
+/* A conversation's blocks. The one the user went to with a key, or copied a
+   moment ago, has the ground that chosen rows have. */
 
 .block.cursor {
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--fill);
+  border-radius: 4px;
+  box-shadow: -4px 0 0 8px var(--fill), 4px 0 0 8px var(--fill);
 }
 
 .row .slot {
@@ -369,6 +375,12 @@ button.row.cursor {
   background: var(--attention);
 }
 
+/* Over a corner of an icon, set off from it by the ground. */
+.dot.on-icon {
+  margin: 1px 1px 0 0;
+  box-shadow: 0 0 0 2px var(--ground);
+}
+
 .dot.unseen {
   background: var(--ink);
 }
@@ -414,8 +426,7 @@ button.pill:disabled {
   opacity: 0.5;
 }
 
-button.icon,
-menubutton.icon>button {
+button.icon {
   background: none;
   min-width: 28px;
   min-height: 28px;
@@ -425,8 +436,7 @@ menubutton.icon>button {
   box-shadow: none;
 }
 
-button.icon:hover,
-menubutton.icon>button:hover {
+button.icon:hover {
   background: var(--fill);
   color: var(--ink);
 }
@@ -458,11 +468,10 @@ button.fold {
 }
 
 button.fold.cursor {
-  margin-left: -12px;
-  padding-left: 12px;
-  border-radius: 0;
+  border-radius: 4px;
   color: var(--ink);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--fill);
+  box-shadow: -4px 0 0 4px var(--fill), 4px 0 0 4px var(--fill);
 }
 
 button.fold desk-icon {
@@ -492,6 +501,11 @@ button.copy:focus-visible {
 
 .settings-page {
   padding: 16px 16px 24px 24px;
+}
+
+/* Colours are tried out: they are seen as they are. */
+.scrim.clear {
+  background: none;
 }
 
 /* The settings sheet: 840 × 660 at most, radius 28, raised, on a scrim. */
@@ -536,12 +550,13 @@ button.theme-tile {
   color: var(--accent);
 }
 
-button.theme-tile.selected {
+button.theme-tile:checked {
+  background: none;
   color: var(--ink);
   font-weight: 500;
 }
 
-button.theme-tile.selected .theme-face {
+button.theme-tile:checked .theme-face {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
@@ -551,13 +566,151 @@ button.theme-tile.selected .theme-face {
   border-radius: 16px;
 }
 
+/* The lines between rows begin at their text. */
 .group>.settings-row:not(:first-child) {
-  border-top: 1px solid var(--line);
+  background-image: linear-gradient(var(--line), var(--line));
+  background-size: calc(100% - 16px) 1px;
+  background-position: right top;
+  background-repeat: no-repeat;
 }
 
+/* A row has the keyboard as a whole: the ground inside of it says so. */
 .settings-row {
-  min-height: 56px;
-  padding: 0 16px;
+  min-height: 48px;
+  padding: 4px;
+  outline: none;
+}
+
+.settings-inner {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+}
+
+.settings-row.tiles,
+.settings-row.tiles>.settings-inner {
+  padding: 0;
+}
+
+.settings-row:focus>.settings-inner {
+  background: var(--fill-pressed);
+}
+
+/* What it would do is asked once more, on a button in full colour. */
+.settings-row button.pill.danger {
+  background: var(--fill);
+  color: var(--danger);
+}
+
+.settings-row.tiles:focus>.settings-inner {
+  background: none;
+}
+
+.settings-row.tiles:focus button.theme-tile:checked .theme-face {
+  box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px var(--fill-pressed);
+}
+
+.settings-row:focus button.pill:not(.primary),
+.settings-row:focus .segments,
+.settings-row:focus .stepper,
+.settings-row:focus entry,
+.settings-row:focus .desk-keys {
+  background: var(--raised);
+}
+
+.settings-row:focus switch:not(:checked),
+.settings-row:focus scale>trough {
+  background: var(--tertiary);
+}
+
+.settings-row.quiet-row .body,
+.settings-row.quiet-row desk-icon {
+  color: var(--tertiary);
+}
+
+.settings-row .says {
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.settings-row .amount {
+  min-width: 36px;
+  font-feature-settings: "tnum";
+}
+
+.settings-row desk-icon.leads {
+  color: var(--tertiary);
+}
+
+button.icon.small {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+button.icon.back {
+  margin-left: -8px;
+}
+
+/* A number between two buttons. */
+.stepper {
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.stepper button.icon.small {
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.stepper .number {
+  min-width: 24px;
+  font-size: 13px;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+}
+
+/* The next key pressed is its value. */
+button.pill.awaits {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+scale {
+  padding: 0;
+  min-height: 18px;
+}
+
+scale>trough {
+  min-height: 4px;
+  border: none;
+  border-radius: 2px;
+  background: var(--fill-pressed);
+  box-shadow: none;
+}
+
+scale>trough>highlight {
+  min-height: 4px;
+  border: none;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+scale>trough>slider {
+  min-width: 18px;
+  min-height: 18px;
+  margin: -7px 0;
+  border: none;
+  border-radius: 9px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+.secondary {
+  color: var(--secondary);
+}
+
+.rule.apart {
+  margin: 6px 10px;
 }
 
 /* Fields: a hairline box, the prompt in tertiary. */
@@ -619,17 +772,16 @@ switch slider {
   border: none;
 }
 
-button.settings-row.act,
-button.settings-row.choice {
+button.settings-row {
   border-radius: 0;
-  background: none;
+  background-color: transparent;
   box-shadow: none;
   font-weight: 400;
-  color: var(--accent);
 }
 
-button.settings-row.choice {
-  color: var(--ink);
+button.settings-row.act,
+button.settings-row.act desk-icon:not(.leads) {
+  color: var(--accent);
 }
 
 .radio {
@@ -645,14 +797,7 @@ button.settings-row.choice {
   border: 5px solid var(--accent);
 }
 
-/* Under the words of its choice. */
-.own-relay {
-  border-top: none;
-  padding: 0 16px 12px 44px;
-}
-
-button.settings-row.choice:hover,
-button.settings-row.act:hover {
+button.settings-row:hover:not(:focus)>.settings-inner {
   background: var(--fill);
 }
 

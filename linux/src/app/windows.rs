@@ -9,13 +9,13 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use mphant_desk::{
-    AgentField, Click, Divider, InputArea, Part, Rect, Rows, SessionRef, Shown, TerminalInfo, View,
+    AgentField, Click, Divider, InputArea, Part, Rect, SessionRef, Shown, TerminalInfo, View,
     Window, WindowId,
 };
 use mphant_protocol::{Command, ServerMessage, Session, SessionStatus};
 
 use super::App;
-use crate::conversation::{Act, ChatLog, Conversation, file_link};
+use crate::conversation::{Act, ChatLog, Conversation, Images, file_link};
 use crate::desk::empty::EmptyWindow;
 use crate::desk::head::{self, WindowHead};
 use crate::desk::icon::{self, Icon};
@@ -40,6 +40,8 @@ pub(super) enum Pane {
     Starting(Rc<Talk>),
     /// The steps of a session's conversation.
     Steps(SessionRef, Rc<Conversation>),
+    /// A picture of a session's folder, or one that was sent.
+    Picture(gtk::Widget, gtk::Picture),
 }
 
 pub(super) struct SessionPane {
@@ -195,8 +197,12 @@ impl App {
                 }
                 View::Execution { .. } => self.show_empty(window, false),
                 View::Files { .. } | View::File { .. } | View::Diff { .. } | View::Help => {
+                    let picture =
+                        matches!(&window.view, View::File { path, .. } if is_picture(path));
                     if window.problem.is_some() {
                         self.show_empty(window, false);
+                    } else if picture {
+                        self.show_picture(window.id);
                     } else {
                         self.show_text(window);
                     }
@@ -318,6 +324,28 @@ impl App {
         });
         drop(panes);
         text.show(window);
+    }
+
+    fn show_picture(self: &Rc<Self>, window: WindowId) {
+        let mut panes = self.panes.borrow_mut();
+        if matches!(panes.get(&window), Some(Pane::Picture(..))) {
+            return;
+        }
+        let picture = gtk::Picture::new();
+        picture.set_content_fit(gtk::ContentFit::ScaleDown);
+        let around = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        around.add_css_class("desk-picture");
+        picture.set_vexpand(true);
+        around.append(&picture);
+        self.focuses(around.upcast_ref(), window);
+        panes.insert(window, Pane::Picture(around.upcast(), picture));
+    }
+
+    /// What a window that shows a picture was waiting for.
+    pub(super) fn set_picture(&self, window: WindowId, texture: &gdk::Texture) {
+        if let Some(Pane::Picture(_, picture)) = self.panes.borrow().get(&window) {
+            picture.set_paintable(Some(texture));
+        }
     }
 
     /// A press anywhere in it gives the window the keyboard.
@@ -442,7 +470,7 @@ impl App {
         Terminal::new(
             session.clone(),
             &metrics,
-            &colors,
+            (&colors, self.opacity.get() >= 1.0),
             move |terminal, change| {
                 if let Some(app) = weak.upgrade() {
                     app.terminal_changed(terminal, change);
@@ -568,7 +596,11 @@ impl App {
                     "The machine wants you to sign in.",
                     "マシンへのサインインが必要です。",
                 )),
-                Some(ConnState::Rejected | ConnState::NoLogin(_)) => not(tr(
+                Some(ConnState::NoLogin(_)) => not(tr(
+                    "Connect the machine again.",
+                    "マシンをもう一度接続してください。",
+                )),
+                Some(ConnState::Rejected) => not(tr(
                     "This computer has to be added there again.",
                     "このパソコンをもう一度追加する必要があります。",
                 )),
@@ -593,7 +625,7 @@ impl App {
         if chat {
             pane.stage.set_terminal(None);
             let rows = window.popup.as_ref().map(|popup| popup.rows);
-            pane.rows.set(rows.or(window.live).map(|rows| {
+            pane.rows.set(rows.map(|rows| {
                 let first = rows.top as i32;
                 (first, rows.bottom as i32 + 1 - first)
             }));
@@ -627,6 +659,8 @@ impl App {
         } else if pane.frozen.take().is_some() {
             pane.stage.set_cover(None);
         }
+        // Its text takes its place, not its ground.
+        pane.clip.set_opacity(if window.frozen { 0.0 } else { 1.0 });
         pane.note.say(&note, comes);
         set_class(&pane.note.root, "trouble", !comes);
         pane.stage
@@ -657,6 +691,7 @@ impl App {
         let (talk, conversation) = pane.talk.get_or_init(|| {
             let conversation = self.new_conversation(pane.window, &pane.session, false);
             let talk = self.new_talk(pane.window, &conversation.root, &pane.clip);
+            talk.set_images(self.thumbnails(&pane.session));
             (talk, conversation)
         });
         pane.stage.set_cover(Some(&talk.root));
@@ -726,7 +761,11 @@ impl App {
         only_steps: bool,
     ) -> Rc<Conversation> {
         let (weak, of) = (Rc::downgrade(self), session.clone());
-        Conversation::new(self.images(session), only_steps, move |act| {
+        let images = Images {
+            whole: self.images(session),
+            small: self.thumbnails(session),
+        };
+        Conversation::new(images, only_steps, move |act| {
             let Some(app) = weak.upgrade() else { return };
             match act {
                 Act::Block { seq, fold } => app.click(Click::Block { window, seq, fold }),
@@ -736,6 +775,7 @@ impl App {
                     open: true,
                 }),
                 Act::Link(link) => app.open_link(window, &of, link),
+                Act::File(path) => app.click(Click::Attachment { window, path }),
                 Act::Middle(seq) => {
                     app.desk.borrow_mut().scrolled(window, seq);
                     app.changed();
@@ -770,7 +810,43 @@ impl App {
     /// Pictures a message names in the session's folder, through its hub.
     /// One from the network stays a link: a message must not make this
     /// computer call anyone.
-    fn images(self: &Rc<Self>, session: &SessionRef) -> LoadImage {
+    pub(super) fn images(self: &Rc<Self>, session: &SessionRef) -> LoadImage {
+        self.loads(session, |bytes| {
+            gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
+        })
+    }
+
+    /// The files that go with messages, as small as their tiles show them.
+    /// Each is fetched once.
+    fn thumbnails(self: &Rc<Self>, session: &SessionRef) -> LoadImage {
+        let load = self.loads(session, thumbnail);
+        let (weak, session) = (Rc::downgrade(self), session.clone());
+        Rc::new(move |path: &str, done| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = (session.clone(), path.to_owned());
+            if let Some(known) = app.thumbnails.borrow().get(&key) {
+                return done(Some(known.clone()));
+            }
+            let weak = weak.clone();
+            load(
+                path,
+                Box::new(move |picture| {
+                    if let (Some(app), Some(picture)) = (weak.upgrade(), &picture) {
+                        app.thumbnails.borrow_mut().insert(key, picture.clone());
+                    }
+                    done(picture);
+                }),
+            );
+        })
+    }
+
+    /// Fetches files through a session's hub; `read` makes the picture, away
+    /// from the interface.
+    fn loads(
+        self: &Rc<Self>,
+        session: &SessionRef,
+        read: fn(Vec<u8>) -> Option<gdk::Texture>,
+    ) -> LoadImage {
         let (weak, session) = (Rc::downgrade(self), session.clone());
         Rc::new(move |path: &str, done| {
             let client = weak.upgrade().and_then(|app| {
@@ -786,8 +862,7 @@ impl App {
                 let (session, path) = (session.session.clone(), path.to_owned());
                 async move {
                     let bytes = client.download(session, path).await.ok()?.ok()?;
-                    // Taken apart here, away from the interface.
-                    gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
+                    read(bytes)
                 }
             });
             glib::spawn_future_local(async move {
@@ -875,6 +950,7 @@ impl App {
                     (None, Some(Pane::Empty(empty))) => empty.root.clone(),
                     (None, Some(Pane::Starting(talk))) => talk.root.clone(),
                     (None, Some(Pane::Steps(_, steps))) => steps.root.clone().upcast(),
+                    (None, Some(Pane::Picture(around, _))) => around.clone(),
                     (None, None) => return None,
                 };
                 Some((widget, window.frame))
@@ -978,7 +1054,8 @@ impl App {
 
     pub(super) fn use_colors(&self) {
         for pane in self.sessions.borrow().iter() {
-            pane.terminal.set_colors(&self.colors.borrow());
+            pane.terminal
+                .set_colors(&self.colors.borrow(), self.opacity.get() >= 1.0);
         }
     }
 
@@ -1008,6 +1085,10 @@ impl App {
         let Some(input) = self.input.get() else {
             return;
         };
+        if let Some(setup) = &*self.setup.borrow() {
+            let cursor = setup.place(self, input.preedit.upcast_ref(), input.composing());
+            return input.set_cursor(&cursor);
+        }
         let window = self.shown.borrow().as_ref().and_then(|shown| {
             let window = shown.windows.iter().find(|w| w.focused)?;
             Some(window.id)
@@ -1025,6 +1106,32 @@ impl App {
             input.set_cursor(&pane.clip.cursor());
         }
     }
+}
+
+/// Whether the app shows a file as a picture, by its name.
+pub(super) fn is_picture(path: &str) -> bool {
+    let known = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif"];
+    let path = path.to_lowercase();
+    known.iter().any(|end| path.ends_with(end))
+}
+
+/// A picture no larger than a tile on a screen with two pixels a point.
+fn thumbnail(bytes: Vec<u8>) -> Option<gdk::Texture> {
+    use gtk::gdk_pixbuf::Pixbuf;
+    use gtk::gio;
+    let bytes = glib::Bytes::from_owned(bytes);
+    let file = gio::MemoryInputStream::from_bytes(&bytes);
+    let small = Pixbuf::from_stream_at_scale(&file, -1, 112, true, gio::Cancellable::NONE).ok()?;
+    let small = small.apply_embedded_orientation().unwrap_or(small);
+    let format = if small.has_alpha() {
+        gdk::MemoryFormat::R8g8b8a8
+    } else {
+        gdk::MemoryFormat::R8g8b8
+    };
+    let rows = small.rowstride() as usize;
+    let pixels = small.read_pixel_bytes();
+    let texture = gdk::MemoryTexture::new(small.width(), small.height(), format, &pixels, rows);
+    Some(texture.upcast())
 }
 
 /// The session whose terminal a window shows.
@@ -1099,10 +1206,6 @@ fn info(state: mphant_protocol::TerminalState) -> TerminalInfo {
             text: agent.text,
             about: agent.about,
             activity: agent.activity,
-            writing: agent.writing.map(|rows| Rows {
-                top: rows.top.into(),
-                bottom: rows.bottom.into(),
-            }),
         }),
     }
 }

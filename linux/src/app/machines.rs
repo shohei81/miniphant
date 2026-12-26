@@ -1,4 +1,4 @@
-//! The machines this app has: their logins in the keyring, their hub
+//! The machines this app has: their logins, their hub
 //! connections, renaming and removing them, and the devices of their hubs.
 
 use std::rc::Rc;
@@ -10,13 +10,14 @@ use mphant_client::entry::hub_of;
 use mphant_client::hosts::Host;
 use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive};
 use mphant_protocol::login::{InvalidLink, Login, Reach};
-use mphant_protocol::{Command, ServerMessage};
+use mphant_protocol::{Command, ServerMessage, hex};
 
 use super::App;
 use crate::hub::{self, Forward};
 use crate::l10n::tr;
 use crate::model::{ConnState, Machine, MachineId};
-use crate::{localhub, sheets, store};
+use crate::settings::devices::Known;
+use crate::{localhub, store};
 
 /// A login that was just given, with what comes with it.
 pub(super) struct New {
@@ -40,60 +41,94 @@ pub(super) fn own_name() -> String {
 
 impl App {
     /// Reads the key this device is known by, then the logins, which are
-    /// worth nothing elsewhere without it.
-    pub(super) fn load_logins(self: &Rc<Self>, machines: Vec<MachineId>) {
-        let key = self.rt.spawn(store::device_key());
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let key = key.await.unwrap_or_else(|e| Err(e.to_string()));
-            let Some(app) = weak.upgrade() else { return };
-            match key {
-                Ok(key) => {
-                    let _inside = app.rt.enter();
-                    let key = DeviceKey::from_bytes(key);
-                    let device = match nearby_port() {
-                        Some(_) => Device::on_this_machine(key),
-                        None => Device::new(key),
-                    };
-                    app.device.replace(Some(device));
-                }
-                // Each machine says it for itself.
-                Err(why) => app.say(&why, true),
+    /// worth nothing elsewhere without it, and connects.
+    pub(super) fn load_logins(self: &Rc<Self>) {
+        match self.logins.device_key() {
+            Ok(key) => {
+                let _inside = self.rt.enter();
+                let key = DeviceKey::from_bytes(key);
+                let device = match nearby_port() {
+                    Some(_) => Device::on_this_machine(key),
+                    None => Device::new(key),
+                };
+                self.device.replace(Some(device));
             }
-            for id in machines {
-                app.load_login(id);
+            // Each machine says it for itself.
+            Err(why) => self.say(&why, true),
+        }
+        let machines: Vec<MachineId> = {
+            let state = self.state.borrow();
+            state.machines.iter().map(|m| m.id.clone()).collect()
+        };
+        for id in machines {
+            if self.state.borrow().machine(&id).is_some_and(|m| m.shown)
+                && let Err(state) = self.load_login(&id)
+            {
+                self.set_state(&id, state);
             }
-            app.is_ready.set(true);
-            if let Some(link) = app.opened_with.take() {
-                app.follow_link(&link);
-            }
-        });
+        }
+        self.join_again();
     }
 
-    fn load_login(self: &Rc<Self>, id: MachineId) {
-        let task = self.rt.spawn(store::login(id.clone()));
+    fn load_login(self: &Rc<Self>, id: &str) -> Result<(), ConnState> {
+        let because = |why| ConnState::NoLogin(Some(why));
+        let text = self.logins.login(id).map_err(because)?;
+        let text = text.ok_or(ConnState::NoLogin(None))?;
+        if let Some(hub) = hub_of(&text)
+            && let Some(machine) = self.state.borrow_mut().machine_mut(id)
+        {
+            machine.fingerprint = Some(hub);
+        }
+        let login = text.parse::<Login>().map_err(|e| match e {
+            InvalidLink::Newer => because(hub::sentence(&e.to_string())),
+            // From before machines were reached by their keys.
+            _ => ConnState::NoLogin(None),
+        })?;
+        self.connect(id, login).map_err(because)
+    }
+
+    /// The hub on this computer lets the app in by itself, so nobody has to
+    /// do anything when its login is gone.
+    fn join_again(self: &Rc<Self>) {
+        let name = own_name();
+        let short = name.split('.').next().unwrap_or_default().to_owned();
+        let of = {
+            let state = self.state.borrow();
+            let mut machines = state.machines.iter();
+            let lost = machines.find(|m| m.is_lost_local(&short));
+            lost.map(|m| m.id.clone())
+        };
+        let Some(id) = of else { return };
+        self.set_state(&id, ConnState::Connecting);
+        let task = self.rt.spawn_blocking(move || localhub::join(&name));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let found = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let joined = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let Some(app) = weak.upgrade() else { return };
-            if let Ok(Some(text)) = &found
-                && let Some(machine) = app.state.borrow_mut().machine_mut(&id)
-            {
-                machine.fingerprint = hub_of(text);
-            }
-            let state = match found.map(|text| text.map(|text| text.parse::<Login>())) {
-                Ok(Some(Ok(login))) => match app.connect(&id, login) {
-                    Ok(()) => return,
-                    Err(why) => ConnState::NoLogin(Some(why)),
-                },
-                Ok(Some(Err(InvalidLink::Newer))) => {
-                    ConnState::NoLogin(Some(hub::sentence(&InvalidLink::Newer.to_string())))
+            let kept = joined.and_then(|(login, machine)| {
+                let is_it = {
+                    let state = app.state.borrow();
+                    state
+                        .machine(&id)
+                        .is_some_and(|m| m.is_lost_local(&machine))
+                };
+                if !is_it {
+                    return Err(tr(
+                        "It is not the hub on this computer.",
+                        "このパソコンのハブではありません。",
+                    )
+                    .to_owned());
                 }
-                // From before machines were reached by their keys.
-                Ok(Some(Err(_)) | None) => ConnState::NoLogin(None),
-                Err(why) => ConnState::NoLogin(Some(why)),
-            };
-            app.set_state(&id, state);
+                let new = New {
+                    login,
+                    machine,
+                    ssh: None,
+                };
+                app.keep(new, Some(&id))
+            });
+            if let Err(why) = kept {
+                app.set_state(&id, ConnState::NoLogin(Some(why)));
+            }
         });
     }
 
@@ -138,56 +173,156 @@ impl App {
             client.set_visible(is_visible);
         }
         drop(state);
+        self.name_own_hub();
         self.machines_changed();
         Ok(())
     }
 
-    /// Takes a new login into the keyring and connects with it: for a machine
-    /// the app has already, in place of the old one. It is stored before
-    /// anything connects, so a machine never exists without it. `done` gets
-    /// the machine's name.
-    pub(super) fn keep(
-        self: &Rc<Self>,
-        new: New,
-        done: impl FnOnce(&Rc<App>, Result<String, String>) + 'static,
-    ) {
+    /// Tells the machines which hub runs on the computer of this app, so that
+    /// they list the two as one device.
+    fn name_own_hub(&self) {
+        let state = self.state.borrow();
+        let own = state.machines.iter().find(|m| m.is_local());
+        let own = own.and_then(|m| m.fingerprint);
+        if let Some(device) = &*self.device.borrow() {
+            device.set_machine(own.map(|hub| hex::encode(&hub)));
+        }
+    }
+
+    /// Whether a machine's sessions show here. The app stays paired with it.
+    pub fn show_machine(self: &Rc<Self>, id: &str, shown: bool) {
+        let gone = {
+            let mut state = self.state.borrow_mut();
+            let Some(machine) = state.machine_mut(id) else {
+                return;
+            };
+            machine.shown = shown;
+            if shown {
+                Vec::new()
+            } else {
+                machine.stop(ConnState::Connecting)
+            }
+        };
+        self.withdraw(id, gone.iter().map(|s| s.id.as_str()));
+        if shown && let Err(state) = self.load_login(id) {
+            self.set_state(id, state);
+        }
+        self.save();
+        self.machines_changed();
+    }
+
+    /// Ends all there is with a device: what it may use, and that its own
+    /// sessions show here, on both sides.
+    pub fn remove_known(self: &Rc<Self>, known: &Known) {
+        for used in &known.uses {
+            let (device, machine) = (known.name.clone(), used.machine_name.clone());
+            let command = Command::RevokeDevice {
+                name: used.name.clone(),
+            };
+            self.change_devices(&used.machine, command, move |app, done| {
+                if let Err(why) = done {
+                    let said = tr(
+                        format!("{device} may still use {machine}: {why}"),
+                        format!("{device}はまだ{machine}を使えます: {why}"),
+                    );
+                    app.say(&said, true);
+                }
+            });
+        }
+        let Some(id) = &known.machine else { return };
+        let (client, name) = {
+            let state = self.state.borrow();
+            let machine = state.machine(id);
+            let own = machine.and_then(|m| {
+                let mut devices = m.devices.iter().flatten();
+                devices.find(|d| d.this).map(|d| d.name.clone())
+            });
+            let client = machine.filter(|m| m.connected() && m.control);
+            (client.and_then(|m| m.client.clone()), own)
+        };
+        let task = client.zip(name).map(|(client, name)| {
+            self.rt
+                .spawn(async move { client.call(Command::RevokeDevice { name }).await })
+        });
+        let (weak, id, name) = (Rc::downgrade(self), id.clone(), known.name.clone());
+        glib::spawn_future_local(async move {
+            let ended = match task {
+                // A hub hangs up on a device it does not know any more.
+                Some(task) => matches!(
+                    task.await,
+                    Ok(Ok(ServerMessage::Devices { .. }) | Err(Error::Rejected))
+                ),
+                None => false,
+            };
+            let Some(app) = weak.upgrade() else { return };
+            app.remove_machine(&id);
+            if !ended {
+                let said = tr(
+                    format!(
+                        "Removed here. {name} could not be reached; it still lists this computer."
+                    ),
+                    format!(
+                        "ここからは削除しました。{name}につながらないため、相手側にはこのパソコンの登録が残っています。"
+                    ),
+                );
+                app.say(&said, true);
+            }
+        });
+    }
+
+    /// Keeps a new login and connects with it: for a machine the app has
+    /// already, in place of the old one, and else for `entry`, one without a
+    /// login that the user or this computer's own hub says it is. It is
+    /// stored before anything connects, so a machine never exists without
+    /// it. Answers with the machine's name.
+    pub(super) fn keep(self: &Rc<Self>, new: New, entry: Option<&str>) -> Result<String, String> {
         let hub = Some(new.login.fingerprint);
         let known = {
             let state = self.state.borrow();
             let mut machines = state.machines.iter();
-            machines
-                .find(|m| m.fingerprint == hub)
-                .map(|m| m.id.clone())
+            let known = machines.find(|m| m.fingerprint == hub);
+            known.map(|m| m.id.clone())
         };
+        let known = known.or_else(|| entry.map(str::to_owned));
         let id = known.clone().unwrap_or_else(store::new_id);
-        let stored = store::store_login(id.clone(), new.machine.clone(), new.login.to_string());
-        let task = self.rt.spawn(stored);
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let stored = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let Some(app) = weak.upgrade() else { return };
-            if let Err(why) = stored {
-                return done(&app, Err(why));
+        self.logins.store(&id, &new.login.to_string())?;
+        let name = {
+            let mut state = self.state.borrow_mut();
+            if known.is_none() {
+                state.machines.push(Machine::new(id.clone(), None));
             }
-            let name = {
-                let mut state = app.state.borrow_mut();
-                if known.is_none() {
-                    state.machines.push(Machine::new(id.clone(), None));
-                }
-                let called = state.listed_as(&id, &new.machine);
-                let Some(machine) = state.machine_mut(&id) else {
-                    return;
-                };
-                machine.ssh = new.ssh;
-                if !called.is_empty() {
-                    machine.hub_name = Some(called);
-                }
-                machine.name()
-            };
-            let connected = app.connect(&id, new.login);
-            app.save();
-            done(&app, connected.map(|()| name));
-        });
+            let called = state.listed_as(&id, &new.machine);
+            let machine = state.machine_mut(&id).expect("it is among them");
+            machine.ssh = new.ssh;
+            machine.shown = true;
+            if !called.is_empty() {
+                machine.hub_name = Some(called);
+            }
+            machine.name()
+        };
+        let connected = self.connect(&id, new.login);
+        self.save();
+        connected.map(|()| name)
+    }
+
+    /// The user goes about connecting this machine again, whose login is
+    /// gone: what is added next takes its place if it is called the same.
+    pub fn connect_again(self: &Rc<Self>, id: &str) {
+        self.again.replace(Some(id.to_owned()));
+        self.run("machine.add");
+    }
+
+    /// The machine without a login that `new` is, by [`connect_again`].
+    ///
+    /// [`connect_again`]: Self::connect_again
+    pub(super) fn is_again(&self, new: &New) -> Option<MachineId> {
+        let state = self.state.borrow();
+        let id = self.again.borrow();
+        let machine = state.machine(id.as_deref()?)?;
+        let is_it = machine.login.is_none()
+            && machine.fingerprint.is_none()
+            && machine.hub_name.as_deref() == Some(new.machine.as_str());
+        is_it.then(|| machine.id.clone())
     }
 
     pub fn rename(self: &Rc<Self>, id: &str, name: &str) {
@@ -199,11 +334,15 @@ impl App {
         self.machines_changed();
     }
 
-    /// Whether other computers on the network see this one.
+    /// Whether other computers on the network see this one, and it them.
     pub fn set_hidden(self: &Rc<Self>, hidden: bool) {
         {
             let mut state = self.state.borrow_mut();
             state.hidden = hidden;
+            if hidden {
+                self.nearby.take();
+                self.found.borrow_mut().clear();
+            }
             for machine in state.machines.iter().filter(|m| m.is_local()) {
                 if let Some(client) = &machine.client {
                     client.set_visible(!hidden);
@@ -266,36 +405,12 @@ impl App {
         drop(state);
         self.withdraw(id, machine.sessions.iter().map(|s| s.id.as_str()));
         drop(machine);
-        self.rt.spawn(store::remove_login(id.to_owned()));
+        if let Err(why) = self.logins.remove(id) {
+            self.say(&why, true);
+        }
         self.save();
+        self.name_own_hub();
         self.machines_changed();
-    }
-
-    /// Has the hub on this computer let this app in, through its `mphd`,
-    /// which starts it if need be.
-    pub fn join_local(self: &Rc<Self>) {
-        let name = own_name();
-        let task = self.rt.spawn_blocking(move || localhub::join(&name));
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let joined = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let Some(app) = weak.upgrade() else { return };
-            match joined {
-                Ok((login, machine)) => {
-                    let new = New {
-                        login,
-                        machine,
-                        ssh: None,
-                    };
-                    app.keep(new, |app, kept| {
-                        if let Err(why) = kept {
-                            sheets::failure(app, &why);
-                        }
-                    });
-                }
-                Err(why) => sheets::failure(&app, &why),
-            }
-        });
     }
 
     /// The network came back, or is another one.
@@ -366,8 +481,8 @@ fn unreached(miss: Miss, detail: String) -> Checked {
 
 pub(super) fn no_key() -> String {
     tr(
-        "The key of this computer is not in the keyring.",
-        "キーリングにこのパソコンの鍵がありません。",
+        "The key of this computer cannot be read.",
+        "このパソコンの鍵を読み込めません。",
     )
     .to_owned()
 }

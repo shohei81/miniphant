@@ -30,6 +30,14 @@ pub fn expand(path: &str) -> PathBuf {
     }
 }
 
+/// The other way round.
+pub fn shorten(path: &Path) -> String {
+    match path.strip_prefix(glib::home_dir()) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 /// Where `program` is: `PATH` first, then the usual install places, since
 /// an app started from a desktop menu may not have the shell's `PATH`.
 pub fn find(program: &str) -> Option<PathBuf> {

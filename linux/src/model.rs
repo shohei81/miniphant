@@ -8,7 +8,7 @@ use mphant_client::entry::free_name;
 use mphant_client::{Client, Route};
 use mphant_desk::{Changes as Edits, SessionInfo, SessionRef, Status};
 use mphant_protocol::login::{Login, Reach};
-use mphant_protocol::{DeviceInfo, DeviceKind, EngineUsage, Session, SessionStatus};
+use mphant_protocol::{DeviceInfo, DeviceKind, EngineUsage, Harness, Session, SessionStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::ChatLog;
@@ -16,14 +16,26 @@ use crate::l10n::tr;
 
 pub type MachineId = String;
 
-/// Which theme the app wears: the system's, or one chosen in Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
+/// What the user is told with notifications on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tells {
+    /// Any of it.
+    pub on: bool,
+    pub waiting: bool,
+    pub finished: bool,
+    pub notices: bool,
+}
+
+impl Default for Tells {
+    fn default() -> Self {
+        Self {
+            on: true,
+            waiting: true,
+            finished: true,
+            notices: true,
+        }
+    }
 }
 
 /// Where a machine's connection stands.
@@ -220,6 +232,10 @@ pub struct Changes {
 /// One paired machine: its hub connection and what the hub reported.
 pub struct Machine {
     pub id: MachineId,
+    /// Its sessions show in this app; else it is only paired.
+    pub shown: bool,
+    /// It was this computer when its login was last read.
+    pub here: bool,
     /// The name the user gave it here; the hub's own otherwise.
     pub custom_name: Option<String>,
     pub client: Option<Arc<Client>>,
@@ -244,6 +260,8 @@ pub struct Machine {
     pub devices: Option<Vec<DeviceInfo>>,
     pub control: bool,
     pub sessions: Vec<Session>,
+    /// The agents its hub knows, once it has said so.
+    pub agents: Option<Vec<Harness>>,
     /// How much of its agents' limits is used, as they last recorded it.
     pub usage: Vec<EngineUsage>,
     /// The conversations windows show, by session id.
@@ -256,6 +274,8 @@ impl Machine {
     pub fn new(id: MachineId, custom_name: Option<String>) -> Self {
         Self {
             id,
+            shown: true,
+            here: false,
             custom_name,
             client: None,
             generation: 0,
@@ -269,6 +289,7 @@ impl Machine {
             devices: None,
             control: true,
             sessions: Vec::new(),
+            agents: None,
             usage: Vec::new(),
             chats: HashMap::new(),
             known: None,
@@ -285,8 +306,19 @@ impl Machine {
 
     /// True when the hub runs on this computer.
     pub fn is_local(&self) -> bool {
-        let reach = self.login.as_ref().map(|login| &login.reach);
-        self.ssh.is_none() && matches!(reach, Some(Reach::Local(_)))
+        self.ssh.is_none()
+            && match &self.login {
+                Some(login) => matches!(login.reach, Reach::Local(_)),
+                None => self.here,
+            }
+    }
+
+    /// Whether it is this computer, called `name`, without the login of its
+    /// hub. One kept by an earlier version is told by its name: the app asks
+    /// nobody but this computer's hub for that login.
+    pub fn is_lost_local(&self, name: &str) -> bool {
+        let is_called = || self.fingerprint.is_none() && self.hub_name.as_deref() == Some(name);
+        self.login.is_none() && self.ssh.is_none() && (self.here || is_called())
     }
 
     pub fn connected(&self) -> bool {
@@ -405,7 +437,9 @@ impl Machine {
         mphant_desk::Machine {
             id: self.id.clone(),
             name: self.name(),
-            connected: self.connected(),
+            // Only once it has told its sessions: before, those of the windows
+            // would count as ended.
+            connected: self.connected() && self.known.is_some(),
             control: self.control,
             here: self.is_local(),
             has_phone: self.has_phone(),
@@ -474,12 +508,15 @@ mod tests {
         let mut m = Machine::new("m".into(), None);
         use SessionStatus::*;
         // What waited before the app came is not news.
+        m.state = ConnState::Connected;
+        assert!(!m.for_desk().connected, "its sessions are not known yet");
         let first = m.apply(update(vec![
             session("1", Some("omp"), Blocked),
             session("2", Some("omp"), Working),
             session("3", None, Working),
         ]));
         assert_eq!(first, Changes::default());
+        assert!(m.for_desk().connected);
         let next = m.apply(update(vec![
             session("1", Some("omp"), Working),
             session("2", Some("omp"), Done),

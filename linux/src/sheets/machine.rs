@@ -1,4 +1,4 @@
-//! A machine: its name, and a check of the connection to it.
+//! A check of the connection to a machine.
 
 use std::rc::Rc;
 
@@ -10,41 +10,6 @@ use mphant_client::check::{Checked, Hint};
 use crate::app::App;
 use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
-
-pub fn rename(app: &Rc<App>, machine: &str) {
-    let current = app
-        .state
-        .borrow()
-        .machine(machine)
-        .and_then(|m| m.custom_name.clone())
-        .unwrap_or_default();
-    let sheet = Sheet::new(
-        tr("Rename machine", "マシンの名前を変更"),
-        tr(
-            "The name is only used in this app. Leave it empty to use the hub's name.",
-            "名前はこのアプリの中だけで使います。空にするとハブの名前になります。",
-        ),
-        380,
-    );
-    let name = widgets::entry("");
-    name.set_text(&current);
-    sheet
-        .content
-        .append(&widgets::field(tr("Name", "名前"), &name, None));
-    sheet.cancel(tr("Cancel", "キャンセル"));
-    let button = widgets::pill(tr("Rename", "変更"), Pill::Primary);
-    let (weak, dialog, id) = (Rc::downgrade(app), sheet.dialog.clone(), machine.to_owned());
-    let renaming = name.clone();
-    button.connect_clicked(move |_| {
-        if let Some(app) = weak.upgrade() {
-            app.rename(&id, &renaming.text());
-        }
-        dialog.close();
-    });
-    widgets::submits(&button, &[name.upcast_ref()]);
-    sheet.actions.append(&button);
-    sheet.present(&app.window);
-}
 
 /// Connects to a machine once from the network this computer is on now and
 /// says whether that reached the paired hub, by which route and with what
@@ -204,8 +169,8 @@ fn hint_text(hint: Hint, name: &str) -> String {
             format!("{name}がスリープしておらず、ハブが動いていること。"),
         ),
         Hint::NoRelay => (
-            format!("The relay of {name}. It uses none, so only its own network leads to it: choose one there in Settings › Relay."),
-            format!("{name}の中継。使わない設定のため、同じネットワークからしかつながりません。そのマシンの設定 › 中継で選べます。"),
+            format!("The relay of {name}. It uses none, so only its own network leads to it: choose one there in Settings › Devices › How it is reached."),
+            format!("{name}の中継。使わない設定のため、同じネットワークからしかつながりません。そのマシンの設定 › デバイス › 接続方法で選べます。"),
         ),
         Hint::Offline => (
             "That this computer is online, on a network that lets it out.".to_owned(),
@@ -216,8 +181,8 @@ fn hint_text(hint: Hint, name: &str) -> String {
             format!("{name}の中継が動いていて、このネットワークから届くこと。"),
         ),
         Hint::NotAdmitted => (
-            format!("The token of the relay. It does not let this computer in: set it on {name} in Settings › Relay."),
-            format!("中継のトークン。中継がこのパソコンを通していません。{name}の設定 › 中継で設定してください。"),
+            format!("The token of the relay. It does not let this computer in: set it on {name} in Settings › Devices › How it is reached."),
+            format!("中継のトークン。中継がこのパソコンを通していません。{name}の設定 › デバイス › 接続方法で設定してください。"),
         ),
     };
     tr(english, japanese)

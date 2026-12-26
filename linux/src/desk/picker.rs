@@ -7,25 +7,24 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, pango};
-use mphant_desk::{ConnectAnswer, ConnectState, PickerRow};
+use mphant_desk::{ConnectAnswer, ConnectState, PickerRow, StripItem, StripPart};
 
 use super::icon::{self, Icon};
 use super::rows::{Kind, Rows};
-use super::{Callback, label};
+use super::{Callback, label, set_class};
 use crate::l10n::tr;
+use crate::widgets;
 
 /// How many rows are on show at most.
 const ROWS: usize = 12;
+/// How many there are over what a new session starts with, whose place the
+/// list keeps also while it has fewer.
+const HELD: usize = 8;
 
 pub struct Picker {
     /// Covers the windows; hidden while nothing is picked.
     pub root: gtk::Widget,
     field: gtk::Text,
-    /// What stands before the query, or a glass while nothing does.
-    lead: gtk::Box,
-    lead_icon: Icon,
-    lead_text: gtk::Label,
-    glass: Icon,
     title: gtk::Label,
     ghost: gtk::Label,
     spinner: Icon,
@@ -33,6 +32,8 @@ pub struct Picker {
     list: gtk::Box,
     rows: Rc<Rows>,
     none: gtk::Label,
+    /// What a new session starts with, each with its key.
+    strip: gtk::Box,
     /// A machine that is being added, in place of the field and the rows.
     connect: gtk::Box,
     shown: RefCell<Option<mphant_desk::Picker>>,
@@ -41,6 +42,7 @@ pub struct Picker {
     filling: Cell<bool>,
     on_typed: Callback<dyn Fn(&str)>,
     on_away: Callback<dyn Fn()>,
+    on_strip: Rc<Callback<dyn Fn(StripPart)>>,
     on_connect: Rc<Callback<dyn Fn(ConnectAnswer)>>,
 }
 
@@ -54,14 +56,6 @@ impl Picker {
         card.append(&title);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         top.add_css_class("desk-picker-top");
-        let lead = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        lead.add_css_class("desk-picker-lead");
-        lead.set_valign(gtk::Align::Center);
-        let lead_icon = Icon::new("agent-shell", 14);
-        lead.append(&lead_icon);
-        let lead_text = label(&[], pango::EllipsizeMode::None);
-        lead.append(&lead_text);
-        top.append(&lead);
         let glass = Icon::new("search", icon::SMALL);
         glass.add_css_class("desk-picker-glass");
         top.append(&glass);
@@ -87,6 +81,9 @@ impl Picker {
         none.set_text(tr("Nothing found", "見つかりません"));
         list.append(&none);
         card.append(&list);
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        strip.add_css_class("desk-strip");
+        card.append(&strip);
         let connect = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.append(&connect);
 
@@ -97,10 +94,6 @@ impl Picker {
         let picker = Rc::new(Self {
             root: area.upcast(),
             field,
-            lead,
-            lead_icon,
-            lead_text,
-            glass,
             title,
             ghost,
             spinner,
@@ -108,12 +101,14 @@ impl Picker {
             list,
             rows,
             none,
+            strip,
             connect,
             shown: RefCell::new(None),
             composing: Rc::default(),
             filling: Cell::new(false),
             on_typed: RefCell::new(None),
             on_away: RefCell::new(None),
+            on_strip: Rc::default(),
             on_connect: Rc::default(),
         });
         picker.listen(&card);
@@ -143,6 +138,59 @@ impl Picker {
     /// The click was beside the picker.
     pub fn on_away(&self, action: impl Fn() + 'static) {
         *self.on_away.borrow_mut() = Some(Box::new(action));
+    }
+
+    /// One of the choices below the rows was clicked.
+    pub fn on_strip(&self, action: impl Fn(StripPart) + 'static) {
+        *self.on_strip.borrow_mut() = Some(Box::new(action));
+    }
+
+    fn show_strip(&self, items: &[StripItem]) {
+        let before = self.shown.borrow();
+        if before.as_ref().is_some_and(|before| before.strip == items) {
+            return;
+        }
+        while let Some(child) = self.strip.first_child() {
+            self.strip.remove(&child);
+        }
+        for item in items {
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            content.append(&super::keys(&item.key));
+            if let Some(icon) = &item.icon {
+                content.append(&Icon::new(icon, 14));
+            }
+            let text = label(&[], pango::EllipsizeMode::End);
+            text.set_text(&item.text);
+            content.append(&text);
+            let button = gtk::Button::builder()
+                .child(&content)
+                .focusable(false)
+                .valign(gtk::Align::Center)
+                .css_classes(["desk-strip-item"])
+                .build();
+            set_class(&button, "open", item.open);
+            let says = match item.part {
+                StripPart::Agent => tr("Agent", "エージェント"),
+                StripPart::Model => tr("Model", "モデル"),
+                StripPart::Effort => tr("Effort", "エフォート"),
+                StripPart::Machine => tr("Machine", "マシン"),
+            };
+            widgets::name(&button, &format!("{says}: {}", item.text));
+            button.update_state(&[gtk::accessible::State::Expanded(Some(item.open))]);
+            let (part, on_strip) = (item.part, self.on_strip.clone());
+            button.connect_clicked(move |_| {
+                // The button goes with it: not while it is still at work.
+                let on_strip = on_strip.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(open) = &*on_strip.borrow() {
+                        open(part);
+                    }
+                });
+            });
+            self.strip.append(&button);
+        }
+        self.strip.set_visible(!items.is_empty());
+        set_class(&self.list, "holds", !items.is_empty());
     }
 
     /// The user goes on with a machine that is being added, or gives up.
@@ -187,10 +235,7 @@ impl Picker {
             self.fill("");
             return;
         };
-        self.lead_icon.set_or_hide(picker.lead_icon.as_deref());
-        self.lead_text.set_text(&picker.lead);
-        self.lead.set_visible(!picker.lead.is_empty());
-        self.glass.set_visible(picker.lead.is_empty());
+        self.show_strip(&picker.strip);
         self.title.set_text(&picker.title);
         self.field.set_placeholder_text(Some(&picker.placeholder));
         self.field
@@ -206,11 +251,18 @@ impl Picker {
         groups.dedup();
         groups.retain(|group| !group.is_empty());
         let heads = groups.len() as i32 * area::GROUP;
+        // What stands under the rows never moves.
+        let (strip, most) = if picker.strip.is_empty() {
+            (0, ROWS)
+        } else {
+            (area::STRIP, HELD)
+        };
         let room = room(if height > 0 {
-            (height - heads).max(1)
+            (height - heads - strip).max(1)
         } else {
             0
-        });
+        })
+        .min(most);
         let state = picker.connect.as_ref().map(|connect| &connect.state);
         let connects = state == Some(&ConnectState::Connecting);
         // No error tells of a firewall that keeps the others' words out.
@@ -228,8 +280,9 @@ impl Picker {
         let nothing = picker.rows.is_empty() && !picker.busy && !picker.query.is_empty();
         self.none.set_visible(nothing);
         let has_rows = looking.is_some() || !picker.rows.is_empty();
+        let holds = !picker.strip.is_empty();
         self.list
-            .set_visible((state.is_none() || connects) && (nothing || has_rows));
+            .set_visible((state.is_none() || connects) && (nothing || has_rows || holds));
         self.name_chosen();
         self.root.set_visible(true);
         self.place_ghost();
@@ -372,6 +425,8 @@ mod area {
     pub const ROW: i32 = 32;
     /// The heading of a group of rows.
     pub const GROUP: i32 = 32;
+    /// The choices of a new session.
+    pub const STRIP: i32 = 45;
 
     pub fn top(height: i32) -> i32 {
         (height * 14 / 100).max(MARGIN)
