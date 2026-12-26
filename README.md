@@ -34,7 +34,7 @@ a diff and answering a question each take a few keys and never the mouse.
 There is no Miniphant server and no account. One scan connects a phone, and
 nobody in between can read what passes.
 
-Coming from 0.1? It was another product: read
+Coming from 0.1.6 or earlier? That was another product: read
 [what changed and what to do](docs/upgrading.md).
 
 ## A tour by keyboard
@@ -362,7 +362,7 @@ flowchart LR
 | [visual-design.md](docs/visual-design.md) | How the apps look |
 | [relay.md](docs/relay.md) | What a relay sees and costs, and running your own |
 | [packaging.md](docs/packaging.md), [releasing.md](docs/releasing.md) | How releases are built and published |
-| [upgrading.md](docs/upgrading.md) | Coming from 0.1 |
+| [upgrading.md](docs/upgrading.md) | Coming from 0.1.6 or earlier |
 
 ## Status
 

@@ -357,8 +357,8 @@ the project runs none.
 | `device-key`, `device-locks/` | the key `mph` has for hubs on other machines, and which of its family are in use |
 | `hub.log` | what a hub that `mphd join` started without a service has to say |
 
-Directories of Miniphant 0.1 that nothing reads any more stay where they are
-([upgrading.md](upgrading.md#what-went) says which).
+Directories of Miniphant 0.1.6 and earlier that nothing reads any more stay
+where they are ([upgrading.md](upgrading.md#what-went) says which).
 
 ## Risks
 

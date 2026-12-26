@@ -1,8 +1,8 @@
-# Coming from 0.1
+# Coming from 0.1.6 or earlier
 
-Miniphant 0.1 was a home for bots, with coding sessions from herdr beside
-them. It is now an environment for coding agents, worked from the keyboard,
-that keeps its own terminals.
+Up to 0.1.6, Miniphant was a home for bots, with coding sessions from herdr
+beside them. Since 0.1.7 it is an environment for coding agents, worked from
+the keyboard, that keeps its own terminals.
 
 ## What to do
 

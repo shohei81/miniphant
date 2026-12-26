@@ -6,7 +6,7 @@ first launch of the unsigned Mac app, and connecting phones and other
 computers.
 
 The releases so far are pre-releases: early, and not yet used day to day. If
-you have Miniphant 0.1, read [upgrading.md](upgrading.md) first.
+you have Miniphant 0.1.6 or earlier, read [upgrading.md](upgrading.md) first.
 
 ## Which machine gets what
 
