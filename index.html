@@ -143,8 +143,9 @@
         can be answered from the notification.</p>
 
       <h3>Connected with one scan</h3>
-      <p>Point the phone at the code your computer shows, and it has that machine, and your others once you say yes. No
-        address, no open port, no VPN. For a server you sign in to with SSH, the phone can do that too.</p>
+      <p>Point the phone at the code your computer shows, and it has that machine, and your others once you say yes. On
+        the same network there is nothing to set up. With <a href="https://tailscale.com">Tailscale</a> on at both ends
+        it works from anywhere. For a server you sign in to with SSH, the phone can do that too.</p>
     </section>
 
     <picture class="shot">
@@ -179,13 +180,13 @@
     <section class="text">
       <h2>Security, in plain words</h2>
       <ul class="list">
-        <li><b>No server, no account.</b> Your devices connect to your own machines.</li>
+        <li><b>No server, no account.</b> Your devices connect to your own machines, and Miniphant runs nothing in
+          between. Tailscale, if you want to connect from anywhere, is a service of its own with an account of its own,
+          and cannot read what it carries.</li>
         <li><b>Encrypted and pinned.</b> Every connection is TLS 1.3. The code tells a device the exact certificate of
-          your hub, and it accepts no other.</li>
-        <li><b>Relays that cannot read.</b> Devices connect directly where they can, with <a
-            href="https://www.iroh.computer">iroh</a>. Where they cannot, a relay passes their data along: a public
-          one of iroh's makers, your own, or none, as you choose. It sees the addresses of your devices, when they talk
-          and how much, never what. The public ones are free for hobby use and come without a promise.</li>
+          your hub, and it accepts no other. The device proves a key of its own, so a copied login is worth nothing.</li>
+        <li><b>Closed unless you use it.</b> The hub opens one port for other machines, only while one is paired, a code
+          is shown, or you let computers nearby find it. It does not answer the internet.</li>
         <li><b>SSH with care.</b> The phone asks you before it trusts a machine's key, and warns you if that key ever
           changes. Keys and passwords lie in the phone's secure storage, and a private key never leaves it.</li>
         <li><b>Your devices only.</b> A code lets in one device and works for ten minutes. A computer nearby is let in
@@ -202,12 +203,12 @@
     <section class="text" id="download">
       <h2>Download</h2>
       <p>On a Mac or Linux, one command installs the hub and, on a desktop, the app. The hub runs where your coding
-        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.8): Miniphant is
+        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.9): Miniphant is
         early, and nobody uses it day to day yet.</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>It checks every download against the release's checksums and installs for your user only. <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">The install guide</a> covers its
-        options and how to connect phones and other computers. If you have 0.1.6 or earlier, read <a
+        options and how to connect phones and other computers. If you have an earlier version, read <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/upgrading.md">what changed</a> first.</p>
 
       <div class="dl">
@@ -218,7 +219,7 @@
             <kbd>a</kbd>, <kbd>n</kbd>.
           </p>
           <p>Or download the <a
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.8/Miniphant-0.1.8.dmg">disk image</a>
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.9/Miniphant-0.1.9.dmg">disk image</a>
             and drag Miniphant to Applications. It is not notarized,
             so macOS refuses it the first time: try to open it, then choose <b>Open Anyway</b> in System Settings ›
             Privacy &amp; Security (on macOS 14, Control-click it and choose Open).</p>
@@ -227,7 +228,7 @@
           <h3>Android</h3>
           <p class="sub">Android 8 or later.</p>
           <p class="actions"><a class="btn"
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.8/Miniphant-0.1.8.apk">Download
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.9/Miniphant-0.1.9.apk">Download
               the APK</a></p>
           <img class="qr" src="apk-qr.svg" width="132" height="132" alt="A QR code for the APK's download address.">
           <p>Scan it with the phone, open the file, and allow the browser to install it. Then choose <b>Add a phone</b>
@@ -275,7 +276,7 @@
       <a href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">Install guide</a>
       <a href="https://github.com/shohei81/miniphant/blob/main/docs/keys.md">Keys</a>
       <a href="https://github.com/shohei81/miniphant/blob/main/docs/design.md">Design and protocol</a>
-      <a href="https://github.com/shohei81/miniphant/blob/main/docs/relay.md">Relay</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/reach.md">Reaching a machine</a>
       <a href="https://github.com/shohei81/miniphant/releases">Releases</a>
     </nav>
     <p>Miniphant is open source under the Apache-2.0 license. The agents' names and marks belong to their owners, who
