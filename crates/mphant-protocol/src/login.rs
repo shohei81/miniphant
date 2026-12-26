@@ -497,7 +497,7 @@ mod tests {
     fn address() -> Address {
         Address {
             port: 4748,
-            name: Some("shoheis-macbook-air.local".into()),
+            name: Some("annas-macbook-air.local".into()),
             ips: ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::7"]
                 .map(|ip| ip.parse().unwrap())
                 .to_vec(),
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_hub_is_found_only_by_names_of_the_network_both_are_on() {
-        for name in ["studio.local", "a.local", "Shoheis-MacBook-Air.local"] {
+        for name in ["studio.local", "a.local", "Annas-MacBook-Air.local"] {
             assert!(is_local_name(name), "{name}");
         }
         let long = format!("{}.local", "a".repeat(64));
