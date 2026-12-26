@@ -5,15 +5,6 @@
   <span></span>
 </div>
 <div class="body v set" style="padding-top:8px">
-  <div class="segs"><span class="on">mac-mini</span><span>studio</span></div>
-  <div class="sec" style="padding-top:16px">Agent</div>
-  <div class="agents">
-    <div class="on">{{@claude:20}}Claude Code</div>
-    <div>{{@codex:20}}Codex</div>
-    <div>{{@omp:20}}omp</div>
-    <div>{{@shell:20}}Shell</div>
-  </div>
-  <div class="sec">Folder</div>
   <div class="field">{{search:18}}Search, or type a path</div>
   <div class="cells" style="margin-top:8px">
     <div class="cell">{{folder-git-2:20}}<div class="grow">miniphant<small>~/src · 2 h</small></div><span
@@ -22,6 +13,12 @@
     <div class="cell">{{folder:20}}<div class="grow">請求書<small>~/Documents · 1 d</small></div></div>
     <div class="cell">{{folder-search:20}}<div class="grow">Browse folders</div><span
         class="chev">{{chevron-right:18}}</span></div>
+  </div>
+  <div class="cells" style="margin-top:16px">
+    <div class="cell">{{bot:20}}<div class="grow">Agent</div><span class="val">{{@claude}}Claude Code{{chevrons-up-down:16}}</span></div>
+    <div class="cell">{{sliders-horizontal:20}}<div class="grow">Model</div><span class="val">Opus 5.6{{chevrons-up-down:16}}</span></div>
+    <div class="cell">{{gauge:20}}<div class="grow">Effort</div><span class="val">High{{chevrons-up-down:16}}</span></div>
+    <div class="cell">{{server:20}}<div class="grow">Machine</div><span class="val">mac-mini{{chevrons-up-down:16}}</span></div>
   </div>
   <span class="grow"></span>
   <div class="btn primary" style="margin-bottom:8px">Start in miniphant</div>

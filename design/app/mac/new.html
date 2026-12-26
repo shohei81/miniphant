@@ -1,18 +1,26 @@
 {{part:sidebar:none}}
 <div class="main">
-  <div class="windows">
-      </div>
+  <div class="windows"></div>
   <div class="statusline"><span class="mode">PICK</span><span class="grow"></span><span><i
         class="dot att"></i>1</span></div>
   <div class="picker panel over">
-    <div class="ptitle">New session on mac-mini</div>
-    <div class="query"><span class="lead">{{@claude:14}}Claude Code</span><span>mini</span><i class="caret"></i><span
-        class="fg3">phant</span></div>
-    <div class="rows">
-      <div class="on">{{folder-git-2}}<span><b>mini</b>phant</span><span class="det">~/src · 2h</span></div>
-      <div>{{folder-git-2}}<span><b>mini</b>phant-site</span><span class="det">~/src · 4d</span></div>
-      <div>{{folder-git-2}}<span>ge<b>mini</b>-tools</span><span class="det">~/ghq/github.com/ann</span></div>
-      <div>{{folder}}<span>ad<b>mini</b>stration</span><span class="det">~/Documents</span></div>
+    <div class="ptitle">New session</div>
+    <div class="query">{{search}}<i class="caret"></i><span class="fg3">Search, or type a path</span></div>
+    <div class="rows hold">
+      <div class="on">{{folder-git-2}}<span class="fg">miniphant</span><span class="det">~/src · 2h</span></div>
+      <div>{{folder-git-2}}<span class="fg">api</span><span class="det">~/src · 5h</span></div>
+      <div>{{folder}}<span class="fg">請求書</span><span class="det">~/Documents · 1d</span></div>
+      <div>{{folder-git-2}}<span class="fg">miniphant-site</span><span class="det">~/src · 4d</span></div>
+      <div>{{folder-git-2}}<span class="fg">dotfiles</span><span class="det">~ · 6d</span></div>
+      <div>{{folder-git-2}}<span class="fg">gemini-tools</span><span class="det">~/ghq/github.com/ann</span></div>
+      <div>{{folder}}<span class="fg">実験ノート</span><span class="det">~/Documents</span></div>
+      <div>{{folder}}<span class="fg">administration</span><span class="det">~/Documents</span></div>
+    </div>
+    <div class="strip">
+      <span><kbd>⌃a</kbd>{{@claude:14}}Claude Code</span>
+      <span><kbd>⌃o</kbd>Opus 5.6</span>
+      <span><kbd>⌃e</kbd>High</span>
+      <span><kbd>⌃r</kbd>{{laptop:14}}This Mac</span>
     </div>
   </div>
 </div>

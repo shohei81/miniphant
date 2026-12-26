@@ -33,21 +33,30 @@ HERE = pathlib.Path(__file__).resolve().parent
 ICONS = HERE.parent / "icons"
 
 MAC = (
-    "chat compose approval question split modes hints files changes picker new popup execution empty settings settings-machines settings-devices settings-relay "
+    "chat chat-files chat-marked compose compose-files approval question split modes hints keys sidebar-right sidebar-hidden sidebar-hidden-right see-white see-black files changes picker new new-typed new-agent new-model new-effort popup execution empty welcome welcome-agents welcome-sign-in settings settings-file-wrong settings-agents settings-appearance settings-colours settings-keys settings-notifications settings-devices settings-devices-add settings-device settings-relay settings-permissions settings-about "
+    ""
     "connect-sidebar connect-phone connect-phone-asks connect-phone-done connect-phone-old "
     "connect-add connect-reaching connect-number connect-confirm connect-confirm-both connect-terminal connect-install connect-asks"
 ).split()
 PHONE = (
-    "sessions machines machine connect-add connect-scan connect-old connect-done connect-asks add-ssh ssh-trust ssh-no-hub new-session "
-    "chat menu plus commands approval question other dialog execution step terminal "
+    "sessions machines machine connect-add connect-scan connect-old connect-done connect-asks add-ssh ssh-trust ssh-no-hub new-session new-session-agent new-session-model "
+    "chat chat-files compose-files menu plus commands approval question other dialog execution step terminal "
     "settings settings-appearance settings-agents settings-prompts settings-conversation settings-terminal settings-keys "
     "settings-notifications settings-security settings-ssh settings-about"
 ).split()
 
-TRANSLATED = re.compile(r"connect-|settings-(machines|devices|relay)$|^machine$")
+TRANSLATED = re.compile(r"mac/(connect-|settings|welcome|new)|phone/(connect-|new-session|machine$)")
+
+# What stands in the screens in every language: names, versions, paths, addresses, keys and what a program prints.
+NAMES = re.compile(
+    r"Codex|Grok|Shell|zsh|esc|ChatGPT|Claude Max|High|Medium|Extra high|(Opus|Sonnet|Haiku) .*|For .*|Quickest answers|JetBrains Mono|office"
+    r"|Tokyo Night|Catppuccin|Gruvbox|Rosé Pine|Everforest|Solarized|Kanagawa|Nord|Dracula"
+    r"|miniphant-site|gemini-tools|administration|phant-site|-tools|stration|kitchen-mini|gpu-0\d|nas|studio, build-01"
+    r"|.*(~|://|@|\.mp3|github\.com|curl |\$ |\d\.\d|(Mac|iP)[a-z]+).*|To sign in, .*|and enter this code:|Waiting for you to sign in…"
+)
 
 # The table of words.md a screen has its words from, by how its name begins.
-SECTIONS = {"connect-phone": "Sheet", "connect-asks": "Card", "settings-": "Settings", "machine": "Phones"}
+SECTIONS = {"connect-phone": "Sheet", "connect-asks": "Card", "settings": "Settings", "welcome": "First start", "machine": "Phones"}
 
 # Background, foreground, then red, green, blue, magenta (1, 2, 4, 5) and bright yellow (11).
 THEMES = {
@@ -86,6 +95,30 @@ def readable(color, background, foreground, least=4.5):
     return end
 
 
+def written_on(ground, background, foreground):
+    for pair in ((background, foreground), ("000000", "ffffff")):
+        best = max(pair, key=lambda c: contrast(c, ground))
+        if contrast(best, ground) >= 4.5:
+            break
+    return best
+
+
+def palette_over(theme, opacity):
+    """The colours on a ground that is `opacity` percent opaque: what stands on it reads over white and over black."""
+    colors = palette(*theme)
+    grounds = [mix(behind, theme[0], opacity) for behind in ("ffffff", "000000")]
+
+    def reads(color):
+        return min(contrast(color, ground) for ground in grounds)
+
+    end = max("000000", "ffffff", key=reads)
+    for token, least in {"fg": 7, "fg2": 4.5, "fg3": 3, "accent": 4.5, "attention": 3, "danger": 4.5, "added": 4.5, "visual": 4.5}.items():
+        steps = (mix(colors[token], end, step * 2) for step in range(51))
+        colors[token] = next((color for color in steps if reads(color) >= least), end)
+    colors["on-accent"] = written_on(colors["accent"], *theme[:2])
+    return colors
+
+
 def palette(background, foreground, red, green, blue, magenta, yellow):
     dark = contrast("ffffff", background) > contrast("000000", background)
 
@@ -93,11 +126,7 @@ def palette(background, foreground, red, green, blue, magenta, yellow):
         return readable(color, background, foreground, least)
 
     def on(color):
-        for pair in ((background, foreground), ("000000", "ffffff")):
-            best = max(pair, key=lambda c: contrast(c, color))
-            if contrast(best, color) >= 4.5:
-                break
-        return best
+        return written_on(color, background, foreground)
 
     def toward(color, light, night):
         return mix(background, color, night if dark else light)
@@ -118,13 +147,18 @@ def palette(background, foreground, red, green, blue, magenta, yellow):
         "accent": accent,
         "on-accent": on(accent),
         "accent-soft": toward(accent, 17, 24),
+        "mode-normal": accent,
+        "mode-insert": added,
+        "mode-visual": visual,
+        "mode-program": yellow,
+        "on-mode-normal": on(accent),
+        "on-mode-insert": on(added),
+        "on-mode-visual": on(visual),
+        "on-mode-program": on(yellow),
         "attention": yellow,
-        "on-attention": on(yellow),
         "danger": danger,
         "added": added,
-        "on-added": on(added),
         "visual": visual,
-        "on-visual": on(visual),
         "added-line": toward(added, 11, 16),
         "removed-line": toward(danger, 11, 16),
     }
@@ -137,6 +171,11 @@ def variables():
         soft, scrim = (".16", ".25") if name == "light" else (".45", ".5")
         values += f"--shadow:0 10px 24px rgba(0,0,0,{soft});--scrim:rgba(0,0,0,{scrim});"
         rules.append(f"body.{name} .frame{{{values}}}")
+        # A window of which 70 % is opaque, over a white one and over a black one.
+        values = "".join(f"--{token}:#{color};" for token, color in palette_over(theme, 70).items())
+        rules.append(f"body.{name} .is-see-white,body.{name} .is-see-black{{{values}}}")
+        for behind, color in (("white", "ffffff"), ("black", "000000")):
+            rules.append(f"body.{name} .is-see-{behind}{{background:#{mix(color, theme[0], 70)}}}")
     return "\n".join(rules)
 
 
@@ -201,7 +240,8 @@ def words(screen):
     found = []
     for section in (HERE / "words.md").read_text().split("\n## ")[1:]:
         for english, translation in re.findall(r"^\| (.+?) \| (.+?) \|$", section, re.M):
-            pattern = re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>.+?)", re.escape(english))
+            pattern = re.escape(english).replace(r"\{n\}", r"(?P<n>[\d.,]+)")
+            pattern = re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>.+?)", pattern)
             length = len(re.sub(r"\{\w+\}", "", english))
             # What is said word for word comes first, then the sentence with the most words of
             # its own; of two the one in the screen's own table.
@@ -210,7 +250,7 @@ def words(screen):
     return [row[1:] for row in sorted(found, key=lambda row: row[0])]
 
 
-def japanese(source, name):
+def japanese(source, kind, name):
     # The window behind a sheet speaks for itself; only the screen's own words count.
     around = re.sub(r"\s+", " ", "".join(file.read_text() for file in (HERE / "parts").glob("*.html")))
     table = words(name)
@@ -219,8 +259,9 @@ def japanese(source, name):
         said = html.unescape(re.sub(r"\s+", " ", match.group(1)).strip())
         for pattern, translation in table:
             if found := pattern.fullmatch(said):
-                return ">" + html.escape(translation.format(**found.groupdict()), quote=False) + "<"
-        if TRANSLATED.search(name) and said not in around and re.search(r"[a-z]{2} ?[a-z]", said):
+                filled = {key: value.replace(" and ", "と") for key, value in found.groupdict().items()}
+                return ">" + html.escape(translation.format(**filled), quote=False) + "<"
+        if TRANSLATED.match(f"{kind}/{name}") and not NAMES.fullmatch(said) and said not in around and re.search(r"[a-z]{2} ?[a-z]", said):
             print(f"{name}: {said}", file=sys.stderr)
         return match.group(0)
 
@@ -230,7 +271,7 @@ def japanese(source, name):
 def frame(kind, name, screen, ios=True):
     content = expand(screen.read_text(), ios)
     if JAPANESE:
-        content = japanese(content, screen.stem)
+        content = japanese(content, screen.parent.name, screen.stem)
     return f'<div class="frame {kind}" data-shot="{name}">{content}</div>'
 
 

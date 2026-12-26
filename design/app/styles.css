@@ -165,7 +165,6 @@ kbd svg,
 }
 
 /* Where the key is what one looks for. */
-.hints kbd,
 .empty kbd,
 .answers kbd {
   color: var(--fg2);
@@ -215,12 +214,6 @@ kbd svg,
 
 .panel.over {
   box-shadow: 0 0 0 var(--hair) var(--line), var(--shadow);
-}
-
-.panel.live {
-  flex: none;
-  padding: 12px;
-  background: var(--bg);
 }
 
 .tag {
@@ -465,24 +458,89 @@ kbd svg,
   box-shadow: inset 0 0 0 1px var(--fg3);
 }
 
-.chips {
+/* What is sent along: pictures in their own proportions, other files with name and size. */
+.files {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.chips span {
+.col>.files,
+.log>.files {
+  justify-content: flex-end;
+  margin-bottom: -6px;
+}
+
+.files>div {
+  position: relative;
+  height: 56px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.files .pic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 var(--hair) var(--line);
+}
+
+.files .doc {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
+  gap: 10px;
+  max-width: 220px;
+  padding: 0 32px 0 12px;
   background: var(--fill);
-  font-size: 13px;
 }
 
-.chips svg {
+.files .doc.plain {
+  padding-right: 14px;
+}
+
+.files .doc>svg {
   color: var(--fg2);
+}
+
+.files b {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.files small {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg2);
+}
+
+.files .off {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--fg2);
+  box-shadow: 0 0 0 var(--hair) var(--line);
+}
+
+/* The message the user moved to with a key. */
+.mark {
+  display: flex;
+  flex-direction: column;
+  margin: -8px -12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--fill);
 }
 
 .ask .title {
@@ -906,6 +964,41 @@ kbd svg,
   border-top: var(--hair) solid var(--line);
 }
 
+/* Over the windows while no sidebar stands on the left: the place of the window's buttons. */
+.toprow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 8px 0 18px;
+  flex: none;
+}
+
+.toprow .ibtn {
+  position: relative;
+}
+
+.toprow .ibtn .dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.is-sidebar-right .side {
+  border-right: 0;
+  border-left: var(--hair) solid var(--line);
+}
+
+.is-sidebar-right .side .lights {
+  display: none;
+}
+
+.is-sidebar-right .stop {
+  flex-direction: row-reverse;
+  padding: 0 2px;
+}
+
 /* Only where a tab has two windows or more. */
 .whead {
   display: flex;
@@ -973,25 +1066,25 @@ kbd svg,
   justify-content: center;
   min-width: 92px;
   padding: 0 12px;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--mode-normal);
+  color: var(--on-mode-normal);
   font-weight: 600;
   letter-spacing: .02em;
 }
 
 .mode.insert {
-  background: var(--added) !important;
-  color: var(--on-added) !important;
+  background: var(--mode-insert) !important;
+  color: var(--on-mode-insert) !important;
 }
 
 .mode.visual {
-  background: var(--visual) !important;
-  color: var(--on-visual) !important;
+  background: var(--mode-visual) !important;
+  color: var(--on-mode-visual) !important;
 }
 
 .mode.program {
-  background: var(--attention) !important;
-  color: var(--on-attention) !important;
+  background: var(--mode-program) !important;
+  color: var(--on-mode-program) !important;
 }
 
 .statusline .mono {
@@ -1046,9 +1139,71 @@ kbd svg,
   margin-right: -2px;
 }
 
+.hints kbd {
+  color: var(--accent);
+}
+
+.hints div {
+  color: var(--fg);
+}
+
+.hints svg {
+  color: var(--fg2);
+}
+
 .hints b {
   font-weight: 400;
-  color: var(--fg);
+  color: var(--visual);
+}
+
+/* The list of keys. */
+.keys .n {
+  width: 24px;
+}
+
+.keys .ks {
+  display: flex;
+  gap: 16px;
+  width: 208px;
+  color: var(--accent);
+}
+
+.keys .ks svg {
+  color: inherit;
+  margin-right: 3px;
+}
+
+.keys .k {
+  display: flex;
+  align-items: center;
+}
+
+.keys .w {
+  width: 360px;
+}
+
+.keys .c {
+  color: var(--fg3);
+}
+
+.keys .gr {
+  color: var(--visual);
+}
+
+.keys b {
+  font-weight: 600;
+}
+
+.keys .mn {
+  color: var(--accent);
+}
+
+.keys .mi {
+  color: var(--added);
+}
+
+.keys .mv {
+  color: var(--visual);
 }
 
 .empty {
@@ -1101,19 +1256,6 @@ kbd svg,
   color: var(--fg3);
 }
 
-.query .lead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px;
-  margin: 0 8px 0 -4px;
-  border-radius: 8px;
-  background: var(--fill);
-  font-size: 13px;
-  font-weight: 500;
-}
-
 .rows {
   padding: 6px;
   border-top: var(--hair) solid var(--line);
@@ -1142,6 +1284,67 @@ kbd svg,
   margin-left: auto;
   font-size: 12px;
   color: var(--fg3);
+}
+
+/* A new session: the list keeps the room of 8 rows, so that what stands under it does not move. */
+.rows.hold {
+  height: 268px;
+}
+
+.rows .why {
+  font-size: 12px;
+  color: var(--fg3);
+}
+
+.rows .tick {
+  display: flex;
+  justify-content: flex-end;
+  width: 24px;
+  flex: none;
+}
+
+.rows .on .det,
+.rows .on .why {
+  color: var(--fg2);
+}
+
+.rows .no {
+  color: var(--fg3);
+}
+
+/* What will be started, each with its key. */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 8px;
+  border-top: var(--hair) solid var(--line);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.strip>span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.strip svg {
+  color: var(--fg2);
+}
+
+.strip .on {
+  background: var(--fill);
+}
+
+.strip .on kbd,
+.rows .on kbd {
+  background: var(--raised);
+  color: var(--fg2);
 }
 
 /* A text: files, changes, folders. */
@@ -1237,6 +1440,7 @@ kbd svg,
 }
 
 .spage {
+  overflow: hidden;
   flex: 1;
   min-width: 0;
   position: relative;
@@ -1292,6 +1496,272 @@ kbd svg,
   font-size: 12px;
   line-height: 16px;
   color: var(--fg2);
+}
+
+/* The row that has the keyboard. */
+.group>.cur {
+  position: relative;
+  isolation: isolate;
+}
+
+.group>.cur::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px 4px 4px -12px;
+  border-radius: 12px;
+  background: var(--pressed);
+}
+
+.group>.cur .btn,
+.group>.cur .seg2,
+.group>.cur kbd {
+  background: var(--raised);
+}
+
+.group .val {
+  color: var(--fg2);
+  font-size: 13px;
+}
+
+.group>.dim,
+.group>.dim>svg {
+  color: var(--fg3);
+}
+
+.btn.off {
+  color: var(--fg3);
+}
+
+.group>.cur .sw:not(.on) {
+  background: var(--fg3);
+}
+
+.spage>.away {
+  opacity: .5;
+}
+
+/* Reset, play: 24. */
+.group .ibtn {
+  position: static;
+  width: 24px;
+  height: 24px;
+  margin: 0 -4px;
+}
+
+.group .amount {
+  min-width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A slider with steps. */
+.mini {
+  position: relative;
+  width: 140px;
+  height: 18px;
+  flex: none;
+}
+
+.mini::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent) var(--at), var(--pressed) var(--at));
+}
+
+.cur .mini::before {
+  background: linear-gradient(90deg, var(--accent) var(--at), var(--fg3) var(--at));
+}
+
+.mini::after {
+  content: "";
+  position: absolute;
+  left: var(--at);
+  top: 0;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 13px;
+}
+
+.step i {
+  display: flex;
+  justify-content: center;
+  width: 28px;
+  color: var(--fg2);
+}
+
+.step b {
+  min-width: 24px;
+  text-align: center;
+  font-weight: 500;
+}
+
+/* A key is awaited. */
+.group .btn.rec {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.spage .ttl {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.spage .ttl .back {
+  position: static;
+  margin-left: -8px;
+}
+
+.spage .note {
+  padding: 8px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The configuration file cannot be read. */
+.wrong+.label {
+  padding-top: 20px;
+}
+
+.wrong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: var(--removed-line);
+}
+
+.wrong svg {
+  color: var(--danger);
+}
+
+.wrong .btn {
+  background: var(--raised);
+}
+
+/* A theme in small: its ground and five of its colours. */
+.swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 64px;
+  height: 20px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 var(--hair) var(--line);
+  flex: none;
+}
+
+.swatch i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+body.light .swatch.dk,
+body:not(.light) .swatch.lt {
+  display: none;
+}
+
+.themes {
+  right: 40px;
+  top: 84px;
+  width: 304px;
+}
+
+.hello.big {
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 24px;
+  text-align: center;
+}
+
+/* The first start. */
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wpage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  width: 640px;
+  align-self: center;
+  padding: 24px 0;
+  line-height: 20px;
+}
+
+.hello {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hello b {
+  display: block;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.hello small {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg2);
+}
+
+.wfoot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  border-top: var(--hair) solid var(--line);
+}
+
+.wfoot>div {
+  display: flex;
+  align-items: center;
+  width: 640px;
+  height: 56px;
+  font-size: 12px;
+  color: var(--fg2);
+}
+
+.popup.mid {
+  left: 50%;
+  bottom: auto;
+  top: 50%;
+  width: 640px;
+  transform: translate(-50%, -50%);
+}
+
+.mac.is-welcome-agents {
+  height: 1290px;
 }
 
 .tiles {
@@ -2060,9 +2530,18 @@ kbd svg,
   color: var(--fg2);
 }
 
+.menu>div {
+  white-space: nowrap;
+}
+
 .menu>div>span {
   margin-left: auto;
   font-size: 14px;
+  color: var(--fg3);
+}
+
+.menu>.quiet,
+.menu>.quiet>svg:first-child {
   color: var(--fg3);
 }
 
@@ -2261,31 +2740,6 @@ kbd svg,
 
 .use span:nth-child(4n) {
   text-align: right;
-}
-
-.agents {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.agents>div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 52px;
-  padding: 0 14px;
-  border-radius: 12px;
-  background: var(--card);
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
-  color: var(--fg2);
-  font-size: 15px;
-}
-
-.agents .on {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  color: var(--fg);
-  font-weight: 500;
 }
 
 /* ---------- connecting ---------- */
@@ -2491,6 +2945,26 @@ kbd svg,
   padding: 0 10px;
   border-radius: 8px;
   white-space: nowrap;
+}
+
+.pop .on {
+  background: var(--pressed);
+}
+
+.pop .on kbd {
+  background: var(--raised);
+}
+
+.pop .det {
+  font-size: 12px;
+  color: var(--fg3);
+}
+
+.pop hr {
+  height: var(--hair);
+  margin: 6px 10px;
+  border: 0;
+  background: var(--line);
 }
 
 .pop svg {

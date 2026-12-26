@@ -24,10 +24,9 @@ node design/app/shots.mjs all.html pictures [part of a name]
 
 The first makes one page of all; the keys 1, 2 and 3 change it to light, dark
 and Tokyo Night, which stands for the theme of a user. `words.md` has what the
-screens for connecting say, in English and Japanese; with `--ja` the page is
-in Japanese. The second takes a
-picture of every screen in all three at twice its size, and names what is cut
-or leaves its frame.
+screens for starting, connecting and the settings say, in English and Japanese;
+with `--ja` the page is in Japanese. The second takes a picture of every screen
+in all three at twice its size, and names what is cut or leaves its frame.
 
 ## Rules
 
@@ -52,10 +51,10 @@ or leaves its frame.
 
 The sidebar, the tab bar, the title bar, the windows, the terminals and the
 status line all stand on `background` and are divided by hairlines alone. No
-wash, grain, gradient or vibrancy of any part. On the Mac the ground takes the
-`background-opacity` and blur of the user's Ghostty configuration, evenly for
-the whole window; text and panels stay opaque. With `colors = "miniphant"` the
-ground is opaque too.
+wash, grain, gradient or vibrancy of any part. The ground is as opaque
+as `opacity` says, and what is behind it as blurred as `blur` says; while they
+are not set, they are Ghostty's. Both count evenly for the whole window; text
+and panels stay opaque.
 
 Around a terminal there is room of 8 on each side on the Mac, whatever
 Ghostty's `window-padding` says.
@@ -63,18 +62,20 @@ Ghostty's `window-padding` says.
 ## One kind of panel
 
 The picker, the offers, the hints, the composer, the question card, the popup,
-the live card, menus and sheets are the same panel: radius 16, a hairline in `line`,
-on `raised`. The two that hold a terminal, the popup and the live card, are on
-`background`, so its cells have no edge. Only what floats over other content
+menus and sheets are the same panel: radius 16, a hairline in `line`,
+on `raised`. The popup holds a terminal and is on `background`, so that its cells
+have no edge. Only what floats over other content
 has a shadow: picker, offers, popup, menus, sheets. The hints span the windows and
 meet the status line, so they have no radius and only their upper hairline.
 
 A row in a panel or in the sidebar is 32 tall, radius 8, 10 from the text to
 its sides, 6 between the row and the panel's edge. Selected, or under the
-pointer: `fill`. Chosen by the keyboard: `pressed`.
+pointer: `fill`. Chosen by the keyboard: `pressed`, and on it keys and buttons
+are on `raised`, quiet words `secondary`.
 
 A page of settings, and a machine on the phones, has cards instead: radius 16,
-a hairline, on `card`, their rows divided by hairlines that begin at the text.
+a hairline, on `card`, their rows divided by hairlines that begin at the icon.
+The row the keyboard is on has `pressed`, 4 inside the card, radius 12.
 
 ## Colours
 
@@ -134,6 +135,13 @@ moved towards the foreground, and if that does not do, on to black or white,
 until it reads: `ink`, `secondary`, `accent`, `danger`, `added` and `magenta`
 at least 4.5 : 1 on the background, `tertiary` 3 : 1.
 
+On a ground that lets through what is behind it, what stands on it has to read
+over a white window and over a black one. So below an opacity of 1 the colours
+of text are moved once more, straight to black or white, whichever reads better
+on both, until the worse of the two is enough: `ink` 7 : 1, `secondary`,
+`accent`, `danger`, `added` and `magenta` 4.5 : 1, `tertiary` and `attention`
+3 : 1. Fills, panels, the bubble and the grounds of the modes stay as they are.
+
 ### Our own terminal theme
 
 For users without a terminal theme, with `colors = "miniphant"`, and on the
@@ -155,7 +163,7 @@ selection `accent soft`.
 
 The theme follows the system; `[appearance]` in the configuration file, and
 Settings, choose light, dark or the system's, and whether the colours are the
-terminal's or our own.
+terminal's, our own or those of a theme that comes with the app.
 
 **Hairline**: one device pixel.
 
@@ -193,7 +201,7 @@ and Japanese ones, except around commands and paths.
 | radius | for |
 |---|---|
 | 4 | keys, inline code, tags |
-| 8 | rows, tabs, buttons, fields, chips, code blocks |
+| 8 | rows, tabs, buttons, fields, tiles, code blocks |
 | 12 | on the phones, what stands in a card or beside one: buttons, fields, switches of two, tiles |
 | 16 | panels, cards, your message |
 | half the height | on the phones: capsules in headers, filters, the agent's chip, send |
@@ -232,9 +240,9 @@ something, a row that is itself the button.
 | questions | `shield` an approval, `shield-alert` a host key, `message-circle-question` a question |
 | a session's views | `square-terminal` terminal, `activity` Execution, `folder` files, `file-diff` changes |
 | what one does to a session | `plus` new, `pencil` rename, `circle-stop` stop, `x` close |
-| windows | `columns-2` split to the right, `rows-2` split below, `maximize-2` zoom, `app-window`, `panels-top-left` tabs, `panel-left` sidebar |
-| the composer | `plus`, `paperclip` files, `camera`, `image` photos, `square-slash` commands, `zap` quick prompts, `arrow-up` send. While it stops: a square of 10, radius 3, drawn by the app |
-| settings | `palette`, `a-large-small` text size, `languages`, `bot`, `text-cursor-input` Vim mode, `scroll-text` live output, `corner-down-left` Return, `keyboard`, `sun` screen on, `bell`, `bell-ring` waiting, `circle-check` finished, `info` notices, `send` a test, `lock`, `scan-face`, `fingerprint`, `eye-off`, `key-round`, `scale` licences, `code-xml` source, `logs` |
+| windows | `columns-2` split to the right, `rows-2` split below, `maximize-2` zoom, `app-window`, `panels-top-left` tabs, `panel-left` sidebar, `panel-right` when it is on the right |
+| the composer | `plus`, `paperclip` attach, `camera`, `image` photos, `square-slash` commands, `zap` quick prompts, `arrow-up` send. While it stops: a square of 10, radius 3, drawn by the app |
+| settings | `palette`, `a-large-small` text size, `languages`, `bot`, `text-cursor-input` Vim mode, `corner-down-left` Return, `keyboard`, `sun` screen on, `bell`, `bell-ring` waiting, `circle-check` finished, `info` notices, `send` a test, `lock`, `scan-face`, `fingerprint`, `eye-off`, `key-round`, `monitor-smartphone` devices, `power` start at login, `blend` opacity, `droplet` blur, `type` font, `timer` the time before the hints, `volume-2` sounds, `play`, `rotate-ccw` reset, `minus` and `plus` beside a number, `scale` licences, `code-xml` source, `logs` |
 
 **Marks of the agents**: `agent-claude`, `agent-codex`, `agent-omp`,
 `agent-opencode`, `agent-grok`, `agent-gemini`, `agent-copilot`,
@@ -260,7 +268,8 @@ ourselves (see [Keys](#keys)). All others are stroked.
   of an approval, the button that confirms an ending.
 - An offline machine: `wifi-off` at the right of its header, why in words
   where there is room, its rows at half opacity.
-- No syntax colouring, tinted icons, avatars or coloured tags.
+- No syntax colouring, tinted icons, avatars or coloured tags. Only the hints and
+  the list of keys tell their parts apart by colour.
 
 ## Keys
 
@@ -271,7 +280,8 @@ font's `␣`, which reads as an underscore, but the icon `key-space`: filled,
 drawn at 12 on the middle of the cap, 3 before the next key. It takes the
 glyph's place wherever keys are shown, in the status line too. After a chord
 there is a space. `tertiary` where the key is a reminder, `secondary` where it
-is what one looks for: the hints, the empty window, the numbers of answers.
+is what one looks for: the empty window, the numbers of answers; `accent` in the
+hints and the list of keys.
 Vim's own notation stays in the documents and the configuration file.
 
 ## The desktop window
@@ -301,6 +311,13 @@ keyboard its cursor row has `pressed`. At the bottom, for each agent with
 limits, its mark and one bar for each of them, 3 tall, `secondary` on
 `pressed`, under its name and share; then Settings, a row too.
 
+`sidebar = "right"` mirrors it: the hairline at its left, the button that hides
+it at its inner end, the rows as they are. While no sidebar stands at the left,
+a strip of 44 over the windows has the window's own buttons. A hidden sidebar
+leaves its button there, 28, always visible: 12 beside the window's buttons, or 8
+from the right edge. When a session waits, the attention dot stands on its upper
+right corner with a ring of 2 in the ground.
+
 **Tabs.** A bar 36 tall, only with two tabs or more. Each at most 220 wide, 28
 tall, radius 8; the current one on the fill, medium. The mark (14) of its
 focused session stands before the name; a text has that of its session. The
@@ -328,17 +345,28 @@ the text. A message takes the place of the segments, an error with
 `circle-alert` in danger. A search or a new name is typed in this line.
 
 **Hints.** After a hesitation, a raised panel over the status line, as wide
-as the windows: columns 40 apart, read downwards, 24 a row; the key, an icon,
-then what it does in secondary, or a group's name and `…` in ink.
+as the windows: columns 40 apart, read downwards, 24 a row; the key in `accent`,
+an icon, then what it does in ink, or a group's name and `…` in `magenta`.
 
 **Picker.** A panel, 640 wide, its top at 14 % of the height so that it does
 not move while the list grows. Its title (12 semibold, secondary); the query,
-40 tall, led by one thing: a chip on the fill (24 tall, radius 8, the agent's
-mark and name) when something is set, else `search`; what is typed, and the
+40 tall, led by `search`; what is typed, and the
 likeliest completion behind it in tertiary; a hairline; at most 12 rows of 32:
 an icon or a session's mark, the text, its matched letters semibold and the
 others secondary, a quiet detail at the right. The chosen row has the pressed
 fill. No dimming behind it; an empty window shows nothing meanwhile.
+
+**New session.** The picker again, and it asks for a folder. The list keeps the
+room of 8 rows, 268, whatever it holds, so that what stands under it does not
+move: a strip of 44 after a hairline with what will be started, each on 32,
+radius 8, 4 apart, 8 at its sides, led by its key: `⌃a` the agent, `⌃o` the
+model, `⌃e` the effort where the model has some, `⌃r` the machine where there
+are several. A key turns the list into the choices: the title says of what, the
+item has the fill, and the one in force a `check` in a slot of 24 at the right.
+Agents have their mark and how one is signed in as detail; models and efforts no
+icon, and *Default* first with what that is. An agent that cannot be used is in
+tertiary, why beside its name, *Sign in* or *Install* at the right, and `⏎` in
+the slot when it is chosen.
 
 **Texts** (files, changes, folders, help, a shell's output). On a grid of
 cells, wide characters taking two; a gutter in tertiary, right aligned, 12
@@ -351,17 +379,26 @@ branch. A file's heading is 32 between hairlines: the icon, the path semibold,
 its counts in `added` and `danger` at the right. A hunk's head is tertiary on
 the fill, added and removed lines are on their line colours with the sign in
 the text colour. Long lines are not wrapped: they are cut with a tertiary `…`,
-and the text moves sideways with the cursor.
+and the text moves sideways with the cursor. The list of keys has three columns:
+the keys in `accent`, what they do in ink, the command's name in `tertiary`;
+over each group its name in `magenta`; the headings bold, led by the name of the
+mode in its colour.
 
 **Conversation.** One column in the middle of the window, `clamp(700, 64 %,
-880)` wide, less when the window is narrower. Messages, activity, live card,
-composer and question card all have its width; 12 between them, 16 under the
+880)` wide, less when the window is narrower. Messages, activity, composer
+and question card all have its width; 12 between them, 16 under the
 last. A conversation shorter than its window stands at the bottom, right over
 the composer. An agent the hub cannot read as a conversation is its terminal
 instead.
 
 - Your message at the right on the bubble colour, radius 16, at most 78 %.
-- A reply plain on the background, as Markdown. Code sits on its own surface
+- What was sent along stands above it, 6 apart, as **tiles** 56 high, radius 8, 8
+  apart, that wrap: pictures in their own proportions, 40 to 96 wide, a hairline
+  inside; other files on the fill, at most 220 wide, with the icon of the type
+  (20), the name 13 and `PDF · 1.2 MB` 12. A message without text has no bubble.
+  `Enter` or a click opens one in a window beside the conversation.
+- A reply plain on the background, as Markdown. While it is written it is a reply
+  like any other, and grows. Code sits on its own surface
   with the language in tertiary and a copy button. A table is a hairline card,
   its header on the fill; columns wrap before they scroll. Formulas stand on
   the baseline and SVG as pictures, in the theme's colours; a click copies the
@@ -379,11 +416,13 @@ instead.
 - An opened step shows its input and the end of its output below it, on
   `code`, radius 8, indented to its words, 12 / 20; the last line says how
   much is not shown and the key that shows it.
-- The block the cursor is on has a 2 pt accent line at its left; a step under
-  the cursor has `pressed`.
+- The message one moved to with a key stands on `fill`, radius 12, 8 above and
+  below it and 12 beyond the column at both sides; after a click nothing is
+  marked. A copied message shows the same for a moment. A step under the cursor
+  has `pressed`.
 - **Activity**: while the agent works, the spinner and what it says it does,
-  one line in secondary 13. Under it the **live card**: at most 10 rows of its
-  terminal, as they are, 12 inside, hairline, no title, no shadow.
+  one
+  line in secondary 13, under all that was written so far.
 
 **Execution.** Everything the agent ran in the session, in the conversation's
 column, newest last. It begins at the top, 20 from the edge, and opens at its
@@ -392,17 +431,17 @@ cut at one line, with its time, the number of steps and how long it took in
 tertiary at the right; under it the timeline.
 
 **Composer.** The last thing in the column, a panel without a shadow, 14
-inside. The attachments as chips on the fill (28 tall, the icon of the file's
-type, the name, a close button); the text, with the placeholder in tertiary;
-then one quiet row: the agent's mark (14), its name and what it says of itself
-in secondary 12, `Claude Code · Opus 5.6 · auto mode on`, cut at its end, and
-at the right two icon buttons of 28, attach and send. Send is on the accent
-when there is something to send, on the fill otherwise; while the agent works
-and the text is empty it is a stop square. The composer grows to two fifths of
-the window, then its text scrolls. In Insert mode it has the system's caret;
-in Normal mode a block cursor in ink, an outline when the window has not the
-keyboard; a selection in accent soft. Its hairline does not change with the
-mode: the status line says it.
+inside. The attachments as the tiles of a message, each with `x` (12) in a
+circle of 18 on `raised`, 4 from its upper right corner; the text, with the
+placeholder in tertiary; then one quiet row: the agent's mark (14), its name
+and what it says of itself in secondary 12, `Claude Code · Opus 5.6 · auto mode
+on`, cut at its end, and at the right two icon buttons of 28, attach and send.
+Send is on the accent when there is something to send, on the fill otherwise;
+while the agent works and the text is empty it is a stop square. The composer
+grows to two fifths of the window, then its text scrolls. In Insert mode it has
+the system's caret; in Normal mode a block cursor in ink, an outline when the
+window has not the keyboard; a selection in accent soft. Its hairline does not
+change with the mode: the status line says it.
 
 **Offers.** A panel with a shadow, 6 above the composer and as wide, at most 8
 rows: the name in ink with its matched letters semibold, in a column of 132,
@@ -431,6 +470,17 @@ it is dimmed.
 **Empty window.** Our mark, 72 in `pressed`, and under it the keys that start
 something, centred, in two columns: the keys right aligned, and what they do.
 A session that starts says so there, and why it did not.
+
+**First start.** In the place of the empty window, beside the sidebar: a column of
+640, 24 from the top, that scrolls. Our mark (32) and *Welcome to Miniphant*, 18
+semibold; then the rows of the settings in their cards: This Mac, Agents,
+Appearance, Keys, Permissions, Other devices. There are no steps, and each row
+counts at once. Until agents run on this Mac, theirs stand there in tertiary
+without a state, so that nothing moves when it comes. Under the page, after a
+hairline, a bar of 56 with *Start* and its key, filled as soon as there is a
+machine; before that a quiet line says what is missing. A sign-in or an
+installation is a popup of 640 in the middle of the window, titled *Sign in to
+Grok*; it goes when the program ends, and `⌃w c` closes it.
 
 **Add a phone or computer** is a sheet of 440 × 570 over a scrim, 24 inside,
 of the same size in each of its states. *Waiting*: the code, about 240 wide so
@@ -470,17 +520,46 @@ means on a second line. No answer is chosen from the start, so that a stray
 Enter allows nothing.
 
 **Settings** is a sheet, 840 × 660, over a scrim: at the left, 208 wide and
-before a hairline, the pages as rows with icons; at the right the page's name,
+before a hairline, the pages as rows with icons: General, Agents, Appearance,
+Keys, Notifications, Devices, Permissions, About. At the right the page's name,
 18 semibold, and its cards. A section's name stands above its card, 12 in
 secondary. Rows are at least 56 tall: icon, name, a second line where it needs
-one, and the control at the right. The theme is chosen from three tiles, 64
-tall with `Aa` in the theme's own colours: Automatic, Light, Dark; the chosen
-one has an accent outline of 2. They are off while the configuration file sets
-`theme`. Machines says at the right how each is reached: This Mac, Direct,
-Through a relay, SSH. Devices is one list for all machines, each with the
-machines it reaches; its menu removes it from one of them, or everywhere when
-there are more. Relay is a choice of three with a radio mark of 16 and a
-sentence each; the fields of one's own stand under it while it is chosen.
+one or where the value comes from elsewhere (*From Ghostty*), and the control at
+the right. What can be set back has `rotate-ccw` (14, in 24) left of the control,
+only while the configuration file sets it.
+
+| kind | control |
+|---|---|
+| on or off | a switch, 38 × 22 |
+| one of a few | segments of 28 on the fill, the chosen one on `pressed` |
+| light or dark | three tiles, 64 tall, `Aa` in their own colours, the chosen one with an accent outline of 2 |
+| a range | a slider with steps, 140 wide, the value at its right |
+| a number | the value between `minus` and `plus`, 28 tall |
+| a font, a language | a button with the value and `chevrons-up-down` that opens the list |
+| a key | a button with the key; while it waits for one, *Press a key…* in accent with an outline |
+| a sound | its name as second line, `play`, and *Choose…* |
+
+*Colours* opens a panel of 304 with the themes: 64 × 20 of each theme's ground
+with six of its colours as dots, its name, and *Dark only* where that is so. The
+one the cursor is on colours the whole app; for that the scrim is away while the
+list is open. When the configuration file cannot be read, a card on the removed
+line's colour says so on top of the page with *Open*, and the rows are at half
+opacity.
+
+**Devices** is one page. *This Mac*: whether agents run on it, start at login, how
+it is reached. *Your devices*: one row for each, whichever way it is connected:
+icon, name, what it may as second line (*Its sessions show here · May use this
+Mac*), and how it is connected or when it was seen, with a chevron. *Add a phone
+or computer* asks which way: *It uses this Mac* or *Its sessions show here*. A
+device opens in the page, its name as title behind `chevron-left`: its name, how
+it is reached, whether its sessions show here, the machines it may use, each with
+*Take away*, and *Remove* with a sentence that says what ends; its button asks
+once more, *Remove?*, in the same place. How it is reached opens in the same way:
+a choice of three with a radio mark of 16 and a sentence each; the fields of one's
+own relay stand under it while it is chosen.
+
+**Permissions** has a switch and one line why for each. Where the system has said
+no, the second line says so, and *Open System Settings* takes the switch's place.
 
 ## The phones
 
@@ -534,16 +613,20 @@ the fingerprint, how to see it on the machine, and *Trust and connect*. No hub
 there: a page that says so, with the line that installs it, *Try again*, and a
 terminal over SSH.
 
-**New session.** The machine, when there are several; the agents as tiles of
-52, two in a row, the chosen one with an accent outline; the folders in a
-card, the ones used last first, with a search and a row that browses. The
-button says where it starts.
+**New session.** The folders in a card, the ones used last first, with a search
+and a row that browses; under them a card with Agent, Model, Effort and, when
+there are several, Machine: the value and `chevrons-up-down`, which opens a menu,
+300 wide, the one in force with `check`. An agent that is not signed in or not
+installed is in tertiary and says so; a tap on it starts that. The button says
+where it starts.
 
 **A session.** The conversation has the screen. The header has mark and name
 over the agent and the folder's name, and `square-terminal` and `ellipsis`,
 whose menu has Terminal, Execution, Files, Changes, New shell here; Rename,
 Stop, Close. Steps as on the desktop, 36 a row; a tap opens one as a sheet.
-The composer is a panel of two rows: the text; `plus`, the agent's chip (its
+What is sent along are the desktop's
+tiles, in the message and in the composer. The composer is a panel of two rows,
+under them if there are any: the text; `plus`, the agent's chip (its
 mark and what it says of itself), and send or stop, 36 and round. The menu of
 `plus` has Camera, Photos, Files, Commands, Quick prompts. A text that begins
 with `/` offers the agent's commands above it, 52 a row. A dialog the agent

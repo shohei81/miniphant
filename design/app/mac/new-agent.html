@@ -1,0 +1,24 @@
+{{part:sidebar:none}}
+<div class="main">
+  <div class="windows"></div>
+  <div class="statusline"><span class="mode">PICK</span><span class="grow"></span><span><i
+        class="dot att"></i>1</span></div>
+  <div class="picker panel over">
+    <div class="ptitle">Agent</div>
+    <div class="query">{{search}}<i class="caret"></i><span class="fg3">Search</span></div>
+    <div class="rows hold">
+      <div>{{@claude}}<span class="fg">Claude Code</span><span class="det">Claude Max</span><span class="tick">{{check}}</span></div>
+      <div>{{@codex}}<span class="fg">Codex</span><span class="det">ChatGPT</span><span class="tick"></span></div>
+      <div>{{@omp}}<span class="fg">omp</span><span class="det">3 providers</span><span class="tick"></span></div>
+      <div class="on">{{@grok}}<span class="fg">Grok</span><span class="why">Not signed in</span><span class="det">Sign in</span><span class="tick"><kbd>⏎</kbd></span></div>
+      <div class="no">{{@opencode}}<span>opencode</span><span class="why">Not installed</span><span class="det">Install</span><span class="tick"></span></div>
+      <div>{{@shell}}<span class="fg">Shell</span><span class="det">zsh</span><span class="tick"></span></div>
+    </div>
+    <div class="strip">
+      <span class="on"><kbd>⌃a</kbd>{{@claude:14}}Claude Code</span>
+      <span><kbd>⌃o</kbd>Opus 5.6</span>
+      <span><kbd>⌃e</kbd>High</span>
+      <span><kbd>⌃r</kbd>{{laptop:14}}This Mac</span>
+    </div>
+  </div>
+</div>

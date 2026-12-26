@@ -1,0 +1,55 @@
+{{part:sidebar-fresh}}
+<div class="main">
+  <div class="welcome">
+    <div class="wpage" data-scrolls>
+      <div class="hello">{{miniphant:32}}<div class="grow"><b>Welcome to Miniphant</b><small>Nothing here is required. All of it is in Settings, too.</small></div></div>
+      <div class="label">This Mac</div>
+      <div class="group">
+        <div>{{laptop}}<span class="grow">Run agents on this Mac<small>They go on when Miniphant is closed</small></span><i class="sw on"></i></div>
+      </div>
+      <div class="label">Agents</div>
+      <div class="group">
+        <div>{{@claude}}<span class="grow">Claude Code<small>2.1.358</small></span><span class="val">Claude Max</span></div>
+        <div>{{@codex}}<span class="grow">Codex<small>0.178.0</small></span><span class="val">ChatGPT</span></div>
+        <div>{{@omp}}<span class="grow">omp<small>19.8.14</small></span><span class="val">3 providers</span></div>
+        <div class="cur">{{@grok}}<span class="grow">Grok<small>2.0.25 · Not signed in</small></span><div class="btn">Sign in</div></div>
+        <div>{{@opencode}}<span class="grow">opencode<small>Not installed</small></span><div class="btn">Install</div></div>
+      </div>
+      <div class="label">Appearance</div>
+      <div class="group">
+        <div>{{palette}}<span class="grow">Colours</span><div class="btn">Your Ghostty theme{{chevrons-up-down:14}}</div></div>
+        <div>{{sun-moon}}<span class="grow">Theme</span><div class="seg2"><span class="on">Automatic</span><span>Light</span><span>Dark</span></div></div>
+      </div>
+      <div class="label">Keys</div>
+      <div class="group">
+        <div>{{text-cursor-input}}<span class="grow">Vim mode<small>Normal and Insert in every text field, the agents&#39; own too</small></span><i class="sw on"></i></div>
+        <div>{{keyboard}}<span class="grow">Leader<small>Begins the app&#39;s own commands</small></span><div class="btn">Space</div></div>
+      </div>
+      <div class="label">Permissions</div>
+      <div class="group">
+        <div>{{bell}}<span class="grow">Notifications<small>When an agent waits for you or is done</small></span><i class="sw"></i></div>
+        <div>{{radio}}<span class="grow">Find devices nearby<small>Computers on the same network see each other</small></span><i class="sw"></i></div>
+      </div>
+      <div class="label">Other devices</div>
+      <div class="group">
+        <div>{{smartphone}}<span class="grow">Add a phone<small>Go on with your sessions from there</small></span><kbd>␣md</kbd></div>
+        <div>{{server}}<span class="grow">Add a machine<small>A computer whose sessions show here</small></span><kbd>␣ma</kbd></div>
+      </div>
+    </div>
+    <div class="wfoot"><div><span class="grow"></span><div class="btn primary">Start<kbd>␣an</kbd></div></div></div>
+  </div>
+  <div class="statusline"><span class="mode program">PROGRAM</span><span class="grow"></span></div>
+  <div class="panel over popup mid">
+    <div class="head">{{@grok:14}}Sign in to Grok<span class="grow"></span><kbd>⌃w c</kbd></div>
+    <div class="term"><span class="q">$ grok login --device-auth</span>
+<span> </span>
+<span>To sign in, open this page in any browser:</span>
+<span>  <span class="b">https://accounts.x.ai/device</span></span>
+<span> </span>
+<span>and enter this code:</span>
+<span>  <b>FJRW-KTQM</b></span>
+<span> </span>
+<span class="q">Waiting for you to sign in…</span>
+<span> </span></div>
+  </div>
+</div>

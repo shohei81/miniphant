@@ -1,6 +1,6 @@
-# Words of the screens for connecting
+# Words of the screens
 
-The apps take them from here. `{name}` stands for a machine or a device,
+For connecting, starting and the settings. The apps take them from here. `{name}` stands for a machine or a device,
 `{other}` for a second one. `python3 design/app/build.py --ja` draws the
 screens with the right column. Sentences in a table that no mockup shows are
 for the states it names. The same English may have another Japanese in another
@@ -89,44 +89,203 @@ table: the one of the screen counts.
 | Refuse | 拒否 |
 | Allowed, {name} may type in the sessions of {other}. Both ways, {third} also in those of {fourth}. | 許可すると、{name}から{other}のセッションを操作できます。双方向では、{other}からも{name}のセッションを操作できます。 |
 
-## Settings: Machines, Devices, Relay
+## Picker: New session
 
 | English | 日本語 |
 |---|---|
+| New session | 新しいセッション |
+| Search, or type a path | 検索、またはパスを入力 |
+| Search | 検索 |
+| Agent | エージェント |
+| Model | モデル |
+| Effort | エフォート |
+| Machine | マシン |
+| Shell | シェル |
+| Default | デフォルト |
+| Default model | デフォルトのモデル |
+| Default effort | デフォルトのエフォート |
+| {n} providers | プロバイダ{n}件 |
+| Not signed in | 未サインイン |
+| Sign in | サインイン |
+| Not installed | 未インストール |
+| Install | インストール |
+| Reading the models… | モデルを読み込み中… |
+| Nothing found | 見つかりません |
+| Folder | フォルダ |
+| Browse folders | フォルダを選ぶ |
+| Start in {name} | {name}で開始 |
+
+## First start
+
+| English | 日本語 |
+|---|---|
+| Welcome to Miniphant | Miniphantへようこそ |
+| Nothing here is required. All of it is in Settings, too. | どれも任意です。あとから「設定」で変更できます。 |
+| This Mac | このMac |
+| This computer | このパソコン |
+| Run agents on this Mac | このMacでエージェントを動かす |
+| Run agents on this computer | このパソコンでエージェントを動かす |
+| They go on when Miniphant is closed | Miniphantを閉じても動き続けます |
+| Setting up… | 準備中… |
+| Agents | エージェント |
+| {version} · Not signed in | {version} · 未サインイン |
+| Sign in to {name} | {name}にサインイン |
+| Install {name} | {name}をインストール |
+| Appearance | 外観 |
+| When an agent waits for you or is done | 回答待ちと完了をお知らせします |
+| Computers on the same network see each other | 同じネットワークのパソコンと互いに見つけられます |
+| Other devices | ほかのデバイス |
+| Go on with your sessions from there | セッションの続きをスマートフォンで |
+| A computer whose sessions show here | ほかのパソコンのセッションをここに表示 |
+| Run agents on this Mac, or add a machine, to start. | このMacでエージェントを動かすか、マシンを追加すると始められます。 |
+| Start | はじめる |
+
+## Settings
+
+| English | 日本語 |
+|---|---|
+| Settings | 設定 |
 | General | 一般 |
 | Keys | キー |
 | Notifications | 通知 |
+| Devices | デバイス |
+| App | アプリ |
+| Language | 言語 |
+| English | 日本語 |
+| Usage limits | 利用上限 |
+| What Claude and Codex have left, below the sessions | ClaudeとCodexの残量をセッションの下に表示 |
+| Configuration file | 設定ファイル |
+| Colours, keys, agents and sounds | 配色、キー、エージェント、通知音 |
+| Open | 開く |
+| The configuration file has a mistake in line {n}. Nothing can be changed here until it is put right. | 設定ファイルの{n}行目に誤りがあります。直すまで、ここでは変更できません。 |
+| Reset | デフォルトに戻す |
+| On {name} | {name} |
+| Sessions | セッション |
+| Conversation | 会話 |
+| Terminal | ターミナル |
+| Automatic | 自動 |
+| Light | ライト |
+| Dark | ダーク |
+| Window | ウィンドウ |
+| Colours | 配色 |
+| Miniphant | Miniphant |
+| Dark only | ダークのみ |
+| Light only | ライトのみ |
+| Theme | テーマ |
+| Vim | Vim |
+| Vim mode | Vimモード |
+| Normal and Insert in every text field, the agents' own too | 入力欄でVimのキー操作を使います（エージェントの入力欄も） |
+| Open as | 表示方法 |
+| From Ghostty | Ghosttyの設定 |
+| Your Ghostty theme | Ghosttyのテーマ |
+| Blur | 背景のぼかし |
+| Sidebar | サイドバー |
+| Terminals and code | ターミナルとコード |
+| Font | フォント |
+| Font size | 文字サイズ |
+| Esc at a shell's prompt | シェルでのEscキー |
+| To the app | アプリへ |
+| To the shell | シェルへ |
+| Begins the app's own commands | アプリのコマンドの最初に押すキー |
+| Hints after | キー候補を表示するまでの時間 |
+| How long to wait before the keys that may follow show | 続きのキーを待つ長さ |
+| Sounds | 通知音 |
+| When one waits | 回答待ちのとき |
+| When one is done | 完了したとき |
+| Permissions | 権限 |
 | About | 情報 |
-| Machines | マシン |
-| Your machines | 登録したマシン |
+| Opacity | 不透明度 |
+| Left | 左 |
+| Right | 右 |
+| Commands | コマンド |
+| Leader | リーダーキー |
+| Space | スペース |
+| Press a key… | キーを押してください… |
+| {n} ms | {n} ms |
+| All keys | キーの一覧 |
+| Show | 表示 |
+| Your own keys | キーの変更 |
+| In the configuration file | 設定ファイルで変更します |
+| Tell me about | 通知する項目 |
+| Sessions waiting for you | 回答待ちのセッション |
+| An agent needs your answer. | エージェントが回答を待っています。 |
+| Sessions that finished | 完了したセッション |
+| An agent finished its work. | エージェントが作業を終えました。 |
+| Notices | お知らせ |
+| Something an agent or a device wants you to see now. | エージェントやほかのデバイスが今すぐ伝えたいことです。 |
+| These switches are for this Mac; your other devices keep their own. | この設定はこのMacのみに適用されます。他のデバイスの設定は変わりません。 |
+| None | なし |
+| Choose… | 選択… |
+| Play | 再生 |
+| {name} · {n} sessions | {name} · {n}セッション |
+| {name} · 1 session | {name} · 1セッション |
 | 1 session | 1セッション |
 | {n} sessions | {n}セッション |
+| Start at login | ログイン時に起動 |
+| The sessions are there again after a restart | 再起動後もセッションが戻ります |
+| How it is reached | 接続方法 |
+| Directly, else through the public relay | 直接、または公開の中継経由 |
+| Directly, else through your own relay | 直接、または自分の中継経由 |
+| Only directly | 直接のみ |
+| Your devices | 登録したデバイス |
+| Its sessions show here | セッションをここに表示 |
+| May use this Mac | このMacを操作可能 |
+| May only watch this Mac | このMacを表示のみ可能 |
+| Its sessions show here · May use this Mac | セッションをここに表示 · このMacを操作可能 |
+| Its sessions show here · May only watch this Mac | セッションをここに表示 · このMacを表示のみ可能 |
 | Direct | 直接 |
 | Through a relay | 中継経由 |
-| No answer since Tuesday | 火曜日から応答なし |
-| Check | 確認 |
-| Visible nearby | 近くのパソコンに表示 |
-| Computers on the same network find it while Miniphant is open, and may ask to connect | Miniphantを開いているあいだ、同じネットワークのパソコンから見つけて接続を求められます |
-| Devices | デバイス |
-| What may reach your machines | マシンに接続できるデバイス |
-| Connected | 接続中 |
-| {name} · only watches | {name} · 表示のみ |
+| Not reachable | つながりません |
 | Yesterday | 昨日 |
 | 3 weeks ago | 3週間前 |
+| Bring its login over | 接続情報を引き継ぐ |
+| macOS may ask for your password once | macOSがパスワードを一度確認することがあります |
+| Add a phone or computer | スマートフォンやパソコンを追加 |
+| It uses this Mac | このMacにつなぐ |
+| Name | 名前 |
 | Rename | 名前を変更 |
-| Remove from {name} | {name}から削除 |
+| Here | このアプリ |
+| It may use | 使えるマシン |
+| May type in the sessions | セッションを操作可能 |
+| May only watch | 表示のみ |
+| Take away | 許可を取り消す |
 | Remove | 削除 |
-| Remove everywhere | すべてのマシンから削除 |
+| Remove? | 削除しますか？ |
+| Its sessions no longer show here, and it can no longer use {machines}. What runs on it goes on. | セッションはここに表示されなくなり、{machines}も使えなくなります。実行中のセッションは続きます。 |
+| It can no longer use {machines}. | {machines}を使えなくなります。 |
+| Its sessions no longer show here. What runs on it goes on. | セッションはここに表示されなくなります。実行中のセッションは続きます。 |
+| Removed here. {name} could not be reached; it still lists this Mac. | ここからは削除しました。{name}につながらないため、相手側にはこのMacの登録が残っています。 |
 | Relay | 中継 |
 | Devices connect directly where they can. Where they cannot, from another network for example, a relay passes their data along. It is encrypted: no relay can read it. | デバイスは、できるかぎり直接つながります。別のネットワークなどで直接つながらないときは、中継サーバーがデータを受け渡します。暗号化されているため、中継サーバーは中身を読めません。 |
-| Relay of {name} | {name}の中継 |
-| Public | 公開の中継 |
 | Free, run by n0. It sees the addresses of your devices, when they talk and how much, never what. | 無料。n0が運営しています。デバイスのアドレスと、通信の時刻と量は見えますが、中身は見えません。 |
-| My own | 自分の中継 |
 | Only this one is used, and no public service is asked for the way | この中継だけを使い、公開サービスには問い合わせません |
 | Token, if it has one | トークン（あれば） |
-| Off | 使わない |
 | Only direct ways. From some networks your devices will not reach this Mac. | 直接の接続だけを使います。ネットワークによっては、このMacにつながりません。 |
+| Public relay | 公開の中継 |
+| My own relay | 自分の中継 |
+| No relay | 中継を使わない |
+| macOS asks you only when you turn one of these on. | macOSの確認は、オンにしたときだけ表示されます。 |
+| macOS does not let Miniphant notify you | macOSで通知が許可されていません |
+| Open System Settings | システム設定を開く |
+| Find devices nearby | 近くのデバイスを探す |
+| Computers on the same network see each other and may ask to connect | 同じネットワークのパソコンと互いに見つけ、接続を求められます |
+| Version {n} | バージョン{n} |
+| First start | 初期設定 |
+| Agents, colours and permissions on one page | エージェント、配色、権限をまとめて設定 |
+| Licences | ライセンス |
+| Of the software in this app | このアプリに含まれるソフトウェア |
+| Source | ソースコード |
+
+## Conversation and sidebar
+
+| English | 日本語 |
+|---|---|
+| Message {name} | {name}へのメッセージ |
+| Remove {name} | {name}を外す |
+| Show sidebar | サイドバーを表示 |
+| Hide sidebar | サイドバーを隠す |
+| Move the sidebar to the other side | サイドバーを反対側に移す |
+| {n} sessions wait for you | {n}セッションが回答待ちです |
 
 ## Phones
 
