@@ -504,6 +504,7 @@ impl Machine {
                     conversation: s.conversation.clone(),
                     model: s.model.clone(),
                     effort: s.effort.clone(),
+                    pinned: s.pinned,
                 })
                 .collect(),
         }
@@ -548,6 +549,7 @@ mod tests {
             conversation: None,
             model: None,
             effort: None,
+            pinned: false,
         }
     }
 

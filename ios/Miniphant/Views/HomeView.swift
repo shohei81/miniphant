@@ -145,12 +145,14 @@ struct HomeView: View {
 
     // MARK: - By machine
 
-    /// Those that wait stand above already, unless the machine is gone.
+    /// The pinned ones come first. Those that wait stand above already, unless
+    /// the machine is gone.
     private func listed(_ machine: HubSession) -> [Session] {
-        machine.sessions.filter {
+        let shown = machine.sessions.filter {
             filter.admits($0.status) && $0.matches(query)
                 && ($0.status != .blocked || machine.state != .connected || !showsWaiting)
         }
+        return shown.filter(\.pinned) + shown.filter { !$0.pinned }
     }
 
     @ViewBuilder
@@ -199,8 +201,13 @@ struct HomeView: View {
         }
         .buttonStyle(SessionRowStyle())
         .contextMenu {
-            Button("Terminal", symbol: .squareTerminal) { open(ref, .terminal(ref), session) }
-            Button("Changes", symbol: .fileDiff) { open(ref, .changes(ref), session) }
+            PinButton(session: session, machine: machine, dialogs: dialogs).disabled(!controls)
+            // A shell is its terminal already.
+            if session.chat {
+                Button("Terminal", symbol: .squareTerminal) { openShell(beside: session, on: machine) }
+                    .disabled(!controls)
+            }
+            Button("Changes", symbol: .fileDiff) { model.path += [.session(ref), .changes(ref)] }
             Section {
                 Button("Rename", symbol: .pencil) { dialogs.rename(session, on: machine) }
                 Button("Close", symbol: .x, role: .destructive) { dialogs.close(session, on: machine) }
@@ -208,11 +215,21 @@ struct HomeView: View {
             .disabled(!controls)
         }
         .swipeActions(edge: .leading) {
-            Button { open(ref, .terminal(ref), session) } label: {
-                Image(symbol: .squareTerminal).accessibilityLabel("Terminal")
+            if controls {
+                Button {
+                    dialogs.run { try await machine.pin(session: session.id, !session.pinned) }
+                } label: {
+                    Image(symbol: .pin).accessibilityLabel(session.pinned ? "Unpin" : "Pin")
+                }
+                .modifier(SwipeTint(\.accent))
+                if session.chat {
+                    Button { openShell(beside: session, on: machine) } label: {
+                        Image(symbol: .squareTerminal).accessibilityLabel("Terminal")
+                    }
+                    .modifier(SwipeTint(\.secondary))
+                }
             }
-            .modifier(SwipeTint(\.accent))
-            Button { open(ref, .changes(ref), session) } label: {
+            Button { model.path += [.session(ref), .changes(ref)] } label: {
                 Image(symbol: .fileDiff).accessibilityLabel("Changes")
             }
             .modifier(SwipeTint(\.secondary))
@@ -231,13 +248,8 @@ struct HomeView: View {
         }
     }
 
-    /// The session under the page asked for, to come back to.
-    private func open(_ ref: SessionRef, _ screen: Screen, _ session: Session) {
-        if case .terminal = screen, !session.chat {
-            model.path.append(.session(ref))
-        } else {
-            model.path += [.session(ref), screen]
-        }
+    private func openShell(beside session: Session, on machine: HubSession) {
+        dialogs.run { try await model.openShell(beside: session, on: machine) }
     }
 }
 
@@ -274,7 +286,10 @@ private struct SessionRow: View {
         HStack(spacing: Space.x12) {
             AgentTile(agent: session.agent)
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: session.name).type(.contentStrong).foregroundStyle(Theme.ink)
+                HStack(spacing: Space.x4) {
+                    Text(verbatim: session.name).type(.contentStrong).foregroundStyle(Theme.ink)
+                    if session.pinned { Icon(.pin, size: 14).foregroundStyle(Theme.tertiary) }
+                }
                 Text(verbatim: session.about).type(.control).foregroundStyle(Theme.secondary)
             }
             .lineLimit(1)
@@ -284,7 +299,9 @@ private struct SessionRow: View {
         .frame(minHeight: Size.session)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue(mark.label)
+        .accessibilityValue(
+            [session.pinned ? String(localized: "Pinned") : "", mark.label]
+                .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 

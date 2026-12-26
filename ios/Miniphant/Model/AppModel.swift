@@ -69,6 +69,8 @@ final class AppModel {
     /// The session an agent is installed or signed in to in, and whether its
     /// machine has listed it yet.
     @ObservationIgnored private var setUp: (ref: SessionRef, listed: Bool)?
+    /// Two taps open one shell.
+    @ObservationIgnored private var openingShells: Set<SessionRef> = []
     @ObservationIgnored private let defaults: UserDefaults
 
     private static let machinesKey = "machines"
@@ -731,6 +733,31 @@ final class AppModel {
     func openShell(in folder: String = "~", on machine: HubSession) async throws {
         let shell = try await machine.newSession(in: folder, harness: nil, text: nil, vim: false)
         sessionOpened(shell.session, on: machine)
+    }
+
+    /// Shows the shell beside an agent's session, over that: the one it has, as
+    /// long as that runs, or else a new one in its folder.
+    func openShell(beside session: Session, on machine: HubSession) async throws {
+        let ref = SessionRef(machine: machine.id, session: session.id)
+        guard openingShells.insert(ref).inserted else { return }
+        defer { openingShells.remove(ref) }
+        func runs(_ id: String) -> Bool { machine.session(id: id) != nil }
+        let shell: String
+        if let known = preferences.shells[ref], runs(known) {
+            shell = known
+        } else {
+            shell = try await machine.newSession(
+                in: session.cwd ?? "~", harness: nil, text: nil, vim: false
+            ).session
+            // Those of sessions that have ended are forgotten.
+            var shells = preferences.shells.filter {
+                $0.key.machine != machine.id || runs($0.key.session)
+            }
+            shells[ref] = shell
+            preferences.shells = shells
+        }
+        if path.last != .session(ref) { path.append(.session(ref)) }
+        path.append(.session(SessionRef(machine: machine.id, session: shell)))
     }
 
     /// What the user has in front of them, so they are not notified about

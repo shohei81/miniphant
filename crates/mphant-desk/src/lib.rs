@@ -274,6 +274,8 @@ pub struct SessionInfo {
     /// can tell.
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// It stands before the others of its machine.
+    pub pinned: bool,
 }
 
 /// What a harness kept of a conversation.
@@ -757,6 +759,10 @@ pub enum Click {
     End {
         session: SessionRef,
     },
+    /// In the menu of a session: pins it, or lets it go when it is pinned.
+    Pin {
+        session: SessionRef,
+    },
     /// Beside the picker or the sheet: closes it.
     Away,
     /// On a button of the sheet.
@@ -897,6 +903,9 @@ pub enum Effect {
         session: SessionRef,
         name: Option<String>,
     },
+    /// Pins the session, or lets it go. It is shown so once
+    /// [`Desk::set_machines`] says it.
+    Pin { session: SessionRef, on: bool },
     /// Loads what the window shows and hands it in with [`Desk::set_text`].
     /// Also asked for again by `r`.
     Load { window: WindowId, view: View },
@@ -1313,6 +1322,8 @@ pub struct Listed {
     /// Lines changed in its working tree; none when there are none.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// The pinned ones of a machine come first.
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

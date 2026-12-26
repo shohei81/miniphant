@@ -47,6 +47,7 @@ fn machines() -> Vec<Machine> {
         conversation: None,
         model: None,
         effort: None,
+        pinned: false,
     };
     let machine = |id: &str, name: &str, sessions| Machine {
         id: id.into(),

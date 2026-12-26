@@ -45,6 +45,7 @@ enum Glyph: String, CaseIterable {
     case palette
     case paperclip
     case pencil
+    case pin
     case play
     case plus
     case power

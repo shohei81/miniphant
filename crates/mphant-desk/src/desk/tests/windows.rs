@@ -234,6 +234,73 @@ fn a_session_is_renamed_in_the_prompt() {
     assert_eq!(app.mode(), Mode::Normal);
 }
 
+/// `3` of `mac` and a second one of `lab`, `8`, are pinned.
+fn pinned() -> App {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let mut machines = machines();
+    let info = machines[1].sessions[0].clone();
+    machines[1].sessions.push(SessionInfo {
+        id: "8".into(),
+        pinned: true,
+        ..info
+    });
+    machines[0].sessions[2].pinned = true;
+    app.machines(machines);
+    app
+}
+
+#[test]
+fn pinned_sessions_come_first_on_their_machine() {
+    let mut app = pinned();
+    let listed = app.shown().sidebar.listed;
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|row| (row.session, row.pinned))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (mac("3"), true),
+            (mac("1"), false),
+            (mac("2"), false),
+            (lab("8"), true),
+            (lab("7"), false),
+        ]
+    );
+    app.runs("session.previous");
+    assert_eq!(app.views(), ["3*"]);
+    app.runs("session.previous");
+    assert_eq!(app.views(), ["7*"]);
+    app.runs("session.previous");
+    assert_eq!(app.views(), ["8 chat*"]);
+}
+
+#[test]
+fn a_session_is_pinned_and_let_go() {
+    let pin = |session, on| [Effect::Pin { session, on }];
+    let mut app = pinned();
+    // The one of the window. It is pinned once its hub says so.
+    assert_eq!(app.keys("<Space>aP"), pin(mac("1"), true));
+    assert!(!app.shown().sidebar.listed[1].pinned);
+    app.session(&mac("1"), |info| {
+        info.pinned = true;
+        true
+    });
+    assert_eq!(app.keys("<Space>aP"), pin(mac("1"), false));
+
+    // The one under the sidebar's cursor.
+    app.keys("<Space>sgg");
+    app.keys("j");
+    assert_eq!(app.keys("p"), pin(mac("3"), false));
+    app.keys("j");
+    assert_eq!(app.keys("p"), pin(mac("2"), true));
+
+    // The one whose menu it is in, wherever the keyboard is.
+    let session = lab("8");
+    assert_eq!(app.clicks(Click::Pin { session }), pin(lab("8"), false));
+    assert_eq!(app.views(), ["1*"]);
+}
+
 #[test]
 fn ending_a_session_that_works_is_asked_about_once() {
     let mut app = App::on(mac("1"), Typing::Normal);

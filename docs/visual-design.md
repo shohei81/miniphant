@@ -272,7 +272,7 @@ something, a row that is itself the button.
 | connecting | `qr-code` the code, `camera` scan, `link` a link, `clipboard-paste` paste one, `radio` visible nearby, `waypoints` how a machine is reached, and Tailscale, `globe` an address on the network |
 | questions | `shield` an approval, `shield-alert` a host key, `message-circle-question` a question |
 | a session's views | `square-terminal` terminal, `activity` Execution, `folder` files, `file-diff` changes |
-| what one does to a session | `plus` new, `pencil` rename, `circle-stop` stop, `x` close |
+| what one does to a session | `plus` new, `pencil` rename, `pin` pin and unpin, `circle-stop` stop, `x` close |
 | windows | `columns-2` split to the right, `rows-2` split below, `maximize-2` zoom, `app-window`, `panels-top-left` tabs, `panel-left` sidebar, `panel-right` when it is on the right |
 | the composer | `plus`, `paperclip` attach, `camera`, `image` photos, `square-slash` commands, `zap` quick prompts, `arrow-up` send. While it stops: a square of 10, radius 3, drawn by the app |
 | settings | `palette`, `a-large-small` text size, `languages`, `bot`, `text-cursor-input` Vim mode, `corner-down-left` Return, `keyboard`, `sun` screen on, `bell`, `bell-ring` waiting, `circle-check` finished, `info` notices, `send` a test, `lock`, `scan-face`, `fingerprint`, `eye-off`, `key-round`, `monitor-smartphone` devices, `power` start at login, `blend` opacity, `droplet` blur, `type` font, `timer` the time before the hints, `volume-2` sounds, `play`, `rotate-ccw` reset, `minus` and `plus` beside a number, `scale` licences, `code-xml` source, `logs` |
@@ -335,10 +335,12 @@ Vim's own notation stays in the documents and the configuration file.
 first rows are New session (`plus`) and Earlier conversations (`history`), rows
 like the others with their keys. Then
 a header per machine, 36 tall (12, tertiary, `laptop` or `server`), and its
-sessions. A row is 32 tall: the agent's mark, 16 in a slot of 20; 8; the name;
-quietly (12, tertiary) the session's title, led by its number when two rows
-would read the same; and one trailing slot, at least 28 wide, with the mark or
-the age or, under the pointer, `x`, which ends the session. A second line (12 / 16, secondary) makes it 48, only for what matters
+sessions, the pinned ones first. A row is 32 tall: the agent's mark, 16 in a
+slot of 20; 8; the name; quietly (12, tertiary) the session's title, led by its
+number when two rows would read the same; when it is pinned, `pin`, 14 and
+tertiary, at the end of the title's room; and one trailing slot, at least 28
+wide, with the mark or the age or, under the pointer, `x`, which ends the
+session. A second line (12 / 16, secondary) makes it 48, only for what matters
 now: what a waiting session asks, what a working one does. The session of the
 focused window has the fill and its mark `ink`; while the sidebar has the
 keyboard its cursor row has `pressed`. At the bottom, for each agent with
@@ -642,8 +644,9 @@ machine when there are several. *Needs you*: the session that waits longest is
 a card with its question and its answers on it, 44 tall; each other one a card
 of 52 with mark, name and question, that opens by a tap. Then the sessions by
 machine, on the ground, 60 each: the mark in a tile of 40, the name 16
-semibold, what it does or its title, and the trailing slot. A swipe or a long
-press offers terminal, changes, rename and close.
+semibold, what it does or its title, and the trailing slot. The pinned ones come
+first, with `pin` (14) in tertiary after the name. A swipe or a long press offers
+pin, terminal, changes, rename and close; a shell is its terminal already.
 
 **Machines.** A card each: name, a switch that leaves it out, the dot and
 words of its connection and how many sessions, the usage of its agents as bars
@@ -678,8 +681,11 @@ starts.
 
 **A session.** The conversation has the screen. The header has mark and name
 over the agent and the folder's name, and `square-terminal` and `ellipsis`,
-whose menu has Terminal, Execution, Files, Changes, New shell here; Rename,
-Stop, Close. Steps as on the desktop, 36 a row; a tap opens one as a sheet.
+whose menu has Terminal, Agent's screen, Execution, Files, Changes; Search, Pin,
+Rename, Stop, Close. *Terminal* is a shell in the session's folder, over the
+conversation: the same one each time, as long as it runs. *Agent's screen* is
+what the agent draws itself. The menu of a shell has *New shell here* in place of
+the first three. Steps as on the desktop, 36 a row; a tap opens one as a sheet.
 What is sent along are the desktop's
 tiles, in the message and in the composer. The composer is a panel of two rows,
 under them if there are any: the text; `plus`, the agent's chip (its

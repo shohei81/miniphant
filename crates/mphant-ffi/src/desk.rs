@@ -429,6 +429,9 @@ pub struct DeskSession {
     pub model: Option<String>,
     #[uniffi(default = None)]
     pub effort: Option<String>,
+    /// It stands before the others of its machine.
+    #[uniffi(default = false)]
+    pub pinned: bool,
 }
 
 /// A harness as the settings list it: whether a machine has it, and what for.
@@ -696,6 +699,10 @@ pub enum DeskClick {
     End {
         session: DeskSessionRef,
     },
+    /// In the menu of a session: pins it, or lets it go when it is pinned.
+    Pin {
+        session: DeskSessionRef,
+    },
     /// Beside the picker or the sheet: closes it.
     Away,
     /// On a button of the sheet.
@@ -839,6 +846,9 @@ pub enum DeskEffect {
         session: DeskSessionRef,
         name: Option<String>,
     },
+    /// Pins the session, or lets it go ([`crate::Hub::pin_session`]). It is
+    /// shown so once [`Desk::set_machines`] says it.
+    Pin { session: DeskSessionRef, on: bool },
     /// Loads what the window shows and hands it in with [`Desk::set_text`].
     /// Also asked for again by `r`.
     Load { window: u32, view: DeskView },
@@ -1244,6 +1254,8 @@ pub struct DeskListed {
     /// Lines changed in its working tree; none when there are none.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// The pinned ones of a machine come first.
+    pub pinned: bool,
 }
 
 #[uniffi::remote(Record)]

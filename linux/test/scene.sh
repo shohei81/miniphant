@@ -203,6 +203,10 @@ say "mini"
 key Return
 shot twins 4
 key Escape
+sleep 0.5
+key space a P
+shows "a pinned session says so" "pinned"
+shot pinned 1
 # A phone reads the code of the sheet, whose link the sheet copies.
 device=$bin/examples/device
 key space m d

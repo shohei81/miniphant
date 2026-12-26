@@ -26,6 +26,7 @@
 //! | `session.reopen`: what ended last | `<leader>au` |
 //! | `session.next` `session.previous` | `<leader>]` `<leader>[` |
 //! | `session.rename` `session.close` | `<leader>ar` `<leader>ak` |
+//! | `session.pin`: before the others of its machine, or no longer | `<leader>aP` |
 //! | `terminal.new` `terminal.toggle` `terminal.kill` | `<leader>tn` `<leader>tt` `<leader>tk` |
 //! | `file.find` `file.grep` `file.tree` | `<leader>ff` `<leader>fg` `<leader>e` |
 //! | `diff.show` | `<leader>gd` |
@@ -198,6 +199,7 @@ impl Spec {
             "session.next" => "arrow-down",
             "session.previous" => "arrow-up",
             "session.rename" => "pencil",
+            "session.pin" => "pin",
             "session.close" | "terminal.kill" | "window.close" | "tab.close" => "x",
             "terminal.new" => "square-terminal",
             "terminal.toggle" => "panel-bottom",
@@ -310,6 +312,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("session.next", &["<leader>]"], "Next session", "次のセッション"),
     spec("session.previous", &["<leader>["], "Previous session", "前のセッション"),
     spec("session.rename", &["<leader>ar"], "Rename session", "セッションの名前を変える"),
+    spec("session.pin", &["<leader>aP"], "Pin or unpin session", "セッションをピン留め・解除"),
     spec("session.close", &["<leader>ak"], "End session", "セッションを終了"),
     spec("session.reopen", &["<leader>au"], "Open what ended last again", "最後に終了したものを開き直す"),
     spec("session.resume", &["<leader>fr"], "Earlier conversations", "以前の会話"),
@@ -426,6 +429,7 @@ pub(crate) const SIDEBAR: &[(&str, &str)] = &[
     ("o", "read.open"),
     ("a", "agent.new"),
     ("r", "session.rename"),
+    ("p", "session.pin"),
     ("x", "session.close"),
     ("u", "session.reopen"),
 ];

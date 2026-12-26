@@ -146,6 +146,7 @@ pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage>
         Command::Conversations { .. }
         | Command::SetModel { .. }
         | Command::WriteConversation { .. } => 19,
+        Command::PinSession { .. } => 20,
         _ => return None,
     };
     (protocol < since).then(|| ServerMessage::Failed {
@@ -223,6 +224,11 @@ impl Client {
     /// Gives the session a name, or takes it back.
     pub async fn rename_session(&self, session: String, name: Option<String>) -> Reply<()> {
         done(self.call(Command::RenameSession { session, name }).await?)
+    }
+
+    /// Pins the session, on every device, or lets it go again.
+    pub async fn pin_session(&self, session: String, on: bool) -> Reply<()> {
+        done(self.call(Command::PinSession { session, on }).await?)
     }
 
     /// Says the session was on screen here, with the app in front.

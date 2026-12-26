@@ -393,6 +393,10 @@ class HubRepository(
     suspend fun renameSession(session: SessionKey, name: String?) =
         hub(session.machineId).renameSession(session.sessionId, name)
 
+    /** Keeps [session] before the others of its machine, on every device, or lets it go again. */
+    @Throws(HubException::class)
+    suspend fun pinSession(session: SessionKey, on: Boolean) = hub(session.machineId).pinSession(session.sessionId, on)
+
     /**
      * Tells the machine [session] was on screen here, so that one that
      * finished stops counting as news on every device.

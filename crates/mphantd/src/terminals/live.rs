@@ -26,10 +26,11 @@ use crate::worktree::Turns;
 use crate::written;
 
 /// The labels a terminal has for a later hub: the name the user gave it,
-/// the harness it was started with, until that runs, and the id that was
-/// told to use, that it is shown dark on light, its status, and the agent in
-/// it.
+/// that they pinned it, the harness it was started with, until that runs, and
+/// the id that was told to use, that it is shown dark on light, its status, and
+/// the agent in it.
 pub(super) const NAME: &str = "name";
+pub(super) const PINNED: &str = "pinned";
 pub(super) const GIVEN: &str = "given";
 pub(super) const LIGHT: &str = "light";
 pub(super) const TOLD: &str = "told";
@@ -84,6 +85,7 @@ pub(super) struct Live {
     fronted: Instant,
     probed: Option<Instant>,
     pub name: Option<String>,
+    pub pinned: bool,
     pub cwd: Option<String>,
     pub agent: Option<Agent>,
     /// The one before it, which comes back when the user had only stopped
@@ -353,6 +355,7 @@ impl Live {
             fronted: now,
             probed: None,
             name: label(NAME),
+            pinned: held.labels.contains_key(PINNED),
             cwd: None,
             agent: None,
             parked: None,
@@ -1052,6 +1055,7 @@ impl Live {
                 .clone()
                 .or_else(folder)
                 .unwrap_or_else(|| id.to_string()),
+            pinned: self.pinned,
             status: self.status.told(),
             title: self
                 .screen

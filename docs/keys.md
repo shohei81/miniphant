@@ -94,6 +94,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>al` | `session.last` | The session you were in before |
 | `<leader>]`, `<leader>[` | `session.next`, `session.previous` | |
 | `<leader>ar` | `session.rename` | |
+| `<leader>aP` | `session.pin` | Pin it, or unpin it: a pinned session stands before the others of its machine, on every device |
 | `<leader>ak` | `session.close` | End it, with every program in it; while it works, press it again to confirm |
 | `<leader>tn` | `terminal.new` | A new shell in the same folder, below |
 | `<leader>tt` | `terminal.toggle` | Show or hide the session's shell |
@@ -332,7 +333,7 @@ last; `q` goes back.
 | Keys | Command | |
 | --- | --- | --- |
 | `<leader>b` | `sidebar.toggle` | Show or hide the sidebar |
-| `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `l`, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `x` ends, `u` opens what ended last again, `r` renames, `a` starts one, `q` hides it, `Esc` goes back |
+| `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `l`, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `x` ends, `u` opens what ended last again, `r` renames, `p` pins or unpins, `a` starts one, `q` hides it, `Esc` goes back |
 | | `sidebar.side` | Move it to the other side of the window |
 | `<leader>fc` | `help.commands` | Find a command |
 | `<leader>?` | `help.keys` | All keys |

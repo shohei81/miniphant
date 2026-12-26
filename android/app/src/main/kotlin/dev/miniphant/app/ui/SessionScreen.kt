@@ -64,7 +64,10 @@ import uniffi.mphant_ffi.SessionStatus
 
 /** Where the menu of a session leads. */
 class SessionWays(
-    val terminal: () -> Unit,
+    /** The shell beside the agent, over this session. */
+    val terminal: suspend () -> Unit,
+    /** What the agent itself shows in its terminal. */
+    val agentScreen: () -> Unit,
     val execution: () -> Unit,
     val files: () -> Unit,
     val changes: () -> Unit,
@@ -139,7 +142,7 @@ fun SessionScreen(
     ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways)
 }
 
-/** The rest of what can be done with a session. A [conversation] can be searched, and has its terminal and steps behind it. */
+/** The rest of what can be done with a session. A [conversation] can be searched, and has a shell, its agent's screen and its steps behind it. */
 @Composable
 private fun SessionMenu(
     hubs: HubRepository,
@@ -163,7 +166,13 @@ private fun SessionMenu(
         IconAction(R.drawable.ic_ellipsis, stringResource(R.string.actions_for, session.name), onClick = { open = true })
         Menu(open, onDismiss = { open = false }) {
             if (conversation) {
-                MenuItem(stringResource(R.string.terminal), then(ways.terminal), icon = R.drawable.ic_square_terminal)
+                MenuItem(
+                    stringResource(R.string.terminal),
+                    then { commands.send(ways.terminal) },
+                    icon = R.drawable.ic_square_terminal,
+                    enabled = session.usable,
+                )
+                MenuItem(stringResource(R.string.agent_screen), then(ways.agentScreen), icon = R.drawable.ic_app_window)
                 MenuItem(
                     stringResource(R.string.execution),
                     then(ways.execution),
@@ -182,17 +191,26 @@ private fun SessionMenu(
                 enabled = session.known?.repo != null,
                 value = changes?.takeIf { it.files > 0u }?.let { { Counts(it.added.toInt(), it.removed.toInt()) } },
             )
-            MenuItem(
-                stringResource(R.string.new_shell_here),
-                then {
-                    val cwd = current?.cwd ?: return@then
-                    commands.send { ways.open(SessionKey(key.machineId, hubs.newSession(key.machineId, NewSession(cwd)))) }
-                },
-                icon = R.drawable.ic_plus,
-                enabled = session.usable && current?.cwd != null,
-            )
+            if (!conversation) {
+                MenuItem(
+                    stringResource(R.string.new_shell_here),
+                    then {
+                        val cwd = current?.cwd ?: return@then
+                        commands.send { ways.open(SessionKey(key.machineId, hubs.newSession(key.machineId, NewSession(cwd)))) }
+                    },
+                    icon = R.drawable.ic_plus,
+                    enabled = session.usable && current?.cwd != null,
+                )
+            }
             Line(Modifier.padding(horizontal = Theme.space.x18, vertical = Theme.space.x6))
             if (conversation) MenuItem(stringResource(R.string.search), then(onSearch), icon = R.drawable.ic_search)
+            val pinned = session.known?.pinned == true
+            MenuItem(
+                stringResource(if (pinned) R.string.unpin else R.string.pin),
+                then { commands.send { hubs.pinSession(key, !pinned) } },
+                icon = R.drawable.ic_pin,
+                enabled = session.usable,
+            )
             MenuItem(stringResource(R.string.rename), then { renaming = true }, icon = R.drawable.ic_pencil, enabled = session.usable)
             if (conversation) {
                 MenuItem(
@@ -426,7 +444,12 @@ private fun ConversationScreen(
                             second = listOfNotNull(agentTitle, session.known?.cwd?.let(::folderName)).joinToString(" · "),
                             mark = { AgentMark(session.agent, tint = Theme.colors.ink) },
                         ) {
-                            IconAction(R.drawable.ic_square_terminal, stringResource(R.string.terminal), ways.terminal)
+                            IconAction(
+                                R.drawable.ic_square_terminal,
+                                stringResource(R.string.terminal),
+                                onClick = { commands.send(ways.terminal) },
+                                enabled = session.usable,
+                            )
                             SessionMenu(hubs, session, commands, ways, steps, conversation = true, onSearch = search::show)
                         }
                     }
@@ -479,7 +502,7 @@ private fun ConversationScreen(
                                 if (asked == null) {
                                     Loading(stringResource(R.string.reading_question), rail = Theme.size.none)
                                 } else {
-                                    AskScrolling { Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.terminal() }, enabled = session.usable) }
+                                    AskScrolling { Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.agentScreen() }, enabled = session.usable) }
                                 }
                             }
                         }

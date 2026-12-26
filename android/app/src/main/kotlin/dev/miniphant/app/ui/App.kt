@@ -23,7 +23,7 @@ import dev.miniphant.app.Visible
 import uniffi.mphant_ffi.Status
 
 /** The pages of a session behind its conversation. */
-private enum class Part(val key: String) { Terminal("terminal"), Execution("execution"), Files("files"), Changes("changes") }
+private enum class Part(val key: String) { Screen("screen"), Execution("execution"), Files("files"), Changes("changes") }
 
 private sealed interface Screen {
     /** The sessions of every machine, and the machines. */
@@ -178,7 +178,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 Screen.Home -> Visible.Sessions.takeIf { page == HomePage.Sessions }
                 is Screen.Session -> Visible.Detail(screen.key)
                 is Screen.SetUp -> Visible.Detail(screen.key)
-                is Screen.SessionPart -> Visible.Detail(screen.key).takeIf { screen.part == Part.Terminal }
+                is Screen.SessionPart -> Visible.Detail(screen.key).takeIf { screen.part == Part.Screen }
                 else -> null
             },
         )
@@ -200,7 +200,8 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 { page = it },
                 HomeWays(
                     session = { open(Screen.Session(it)) },
-                    terminal = { open(Screen.SessionPart(Part.Terminal, it)) },
+                    terminal = { open(Screen.Session(app.shells.of(it))) },
+                    agentScreen = { open(Screen.SessionPart(Part.Screen, it)) },
                     changes = { open(Screen.SessionPart(Part.Changes, it)) },
                     machine = { open(Screen.Machine(it)) },
                     newSession = { open(Screen.NewSession()) },
@@ -231,7 +232,8 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 machines.find { it.id == screen.key.machineId },
                 screen.key,
                 SessionWays(
-                    terminal = { open(Screen.SessionPart(Part.Terminal, screen.key)) },
+                    terminal = { open(Screen.Session(app.shells.of(screen.key))) },
+                    agentScreen = { open(Screen.SessionPart(Part.Screen, screen.key)) },
                     execution = { open(Screen.SessionPart(Part.Execution, screen.key)) },
                     files = { open(Screen.SessionPart(Part.Files, screen.key)) },
                     changes = { open(Screen.SessionPart(Part.Changes, screen.key)) },
@@ -301,7 +303,7 @@ private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen:
     val hubs = app.hubs
     val session = rememberSession(hubs, machines.find { it.id == screen.key.machineId }, screen.key, onBack) ?: return
     when (screen.part) {
-        Part.Terminal -> TerminalScreen(
+        Part.Screen -> TerminalScreen(
             hubs, app.habits, app.drafts, session.machine, session.key, session.current, session.name, session.agent, rememberCommands(), onBack,
         )
         Part.Execution -> ExecutionScreen(hubs, session, onBack)

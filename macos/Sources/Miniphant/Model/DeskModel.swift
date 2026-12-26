@@ -297,7 +297,7 @@ final class DeskModel {
                     title: session.title, cwd: session.cwd, branch: session.branch,
                     status: session.status, chat: session.chat, changes: session.changes,
                     conversation: session.conversation, model: session.model,
-                    effort: session.effort)
+                    effort: session.effort, pinned: session.pinned)
             })
     }
 
@@ -631,6 +631,8 @@ final class DeskModel {
             command(on: session) { try await $0.close(session: session.session) }
         case .rename(let session, let name):
             command(on: session) { try await $0.rename(session: session.session, to: name) }
+        case .pin(let session, let on):
+            command(on: session) { try await $0.pin(session: session.session, on) }
         case .load(let window, let view):
             load(view, into: window)
         case .freeze(let window):

@@ -457,7 +457,7 @@ fun Spinner(modifier: Modifier = Modifier) {
 /**
  * A name, a second line, and one trailing slot, holding the mark or, when
  * there is none, the age of the last activity. [leading] is what the row
- * begins with.
+ * begins with. The name of a [pinned] one has a pin after it.
  */
 @Composable
 fun ListRow(
@@ -468,6 +468,7 @@ fun ListRow(
     mark: Mark = Mark.None,
     activeAt: ULong? = null,
     strong: Boolean = false,
+    pinned: Boolean = false,
     onLongClick: Pair<String, () -> Unit>? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
@@ -486,7 +487,18 @@ fun ListRow(
     ) {
         leading?.invoke()
         Column(Modifier.weight(1f)) {
-            Text(title, style = if (strong) Theme.type.strong else Theme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x4), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    Modifier.weight(1f, fill = false),
+                    style = if (strong) Theme.type.strong else Theme.type.body,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pinned) {
+                    Icon(painterResource(R.drawable.ic_pin), stringResource(R.string.pinned), Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
+                }
+            }
             if (!second.isNullOrEmpty()) {
                 Text(
                     second,

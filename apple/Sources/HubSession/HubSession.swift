@@ -316,6 +316,12 @@ public final class HubSession: Identifiable {
             session: session, name: name?.isEmpty == false ? name : nil)
     }
 
+    /// Keeps the session before the others of its machine, on every device,
+    /// or lets it go again.
+    public func pin(session: String, _ on: Bool) async throws {
+        try await liveHub().pinSession(session: session, on: on)
+    }
+
     /// Says the session is on screen here, with the app in front. Call it
     /// whenever that is so and something about the session changed; the hub
     /// hears it when that is news there: the session is done, or a notice

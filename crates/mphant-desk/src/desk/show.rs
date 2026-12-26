@@ -117,6 +117,7 @@ impl Desk {
                             note: self.note(&session, heard.contains(&&session)),
                             added,
                             removed,
+                            pinned: info.is_some_and(|info| info.pinned),
                             session,
                         }
                     })

@@ -69,6 +69,7 @@ struct Menus: Commands {
             Item(model: model, name: "session.last")
             Divider()
             Item(model: model, name: "session.rename")
+            Item(model: model, name: "session.pin")
             Item(model: model, name: "session.close")
             Divider()
             Item(model: model, name: "terminal.toggle")

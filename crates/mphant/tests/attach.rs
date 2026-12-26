@@ -124,6 +124,7 @@ async fn serve(
             id: "3".into(),
             agent: None,
             name: "web".into(),
+            pinned: false,
             status: SessionStatus::Idle,
             title: None,
             cwd: None,

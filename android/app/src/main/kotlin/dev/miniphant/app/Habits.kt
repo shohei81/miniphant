@@ -40,6 +40,13 @@ class Habits(context: Context) {
 
     // ---- terminal
 
+    /** The shells opened here, by the session each stands beside. */
+    val shells = Setting(
+        stored,
+        { getString(SHELLS, null)?.let(::decodeShells).orEmpty() },
+        { putString(SHELLS, JSONArray(it.map { (session, shell) -> JSONArray(listOf(session.machineId, session.sessionId, shell)) }).toString()) },
+    )
+
     /** Whether terminals take this phone's size while they are on screen. */
     val fits = stored.flag("fit", true)
 
@@ -98,9 +105,15 @@ class Habits(context: Context) {
         const val PROMPTS = "quick-prompts"
         const val TEXT = "terminal-points"
         const val KEYS = "row-keys"
+        const val SHELLS = "shells"
 
         fun SharedPreferences.list(key: String): List<String>? =
             getString(key, null)?.let { JSONArray(it) }?.let { saved -> List(saved.length(), saved::getString) }
+
+        fun decodeShells(json: String): Map<SessionKey, String> {
+            val saved = JSONArray(json)
+            return List(saved.length(), saved::getJSONArray).associate { SessionKey(it.getString(0), it.getString(1)) to it.getString(2) }
+        }
 
         fun decodePrompts(json: String): List<QuickPrompt> {
             val saved = JSONArray(json)

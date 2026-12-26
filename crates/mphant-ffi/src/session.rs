@@ -48,6 +48,10 @@ pub struct Session {
     pub model: Option<String>,
     #[uniffi(default = None)]
     pub effort: Option<String>,
+    /// The user keeps it at hand: lists have it before the others of its
+    /// machine.
+    #[uniffi(default = false)]
+    pub pinned: bool,
 }
 
 pub type WorkingChanges = mphant_protocol::Changes;
@@ -590,6 +594,11 @@ impl Hub {
         name: Option<String>,
     ) -> Result<(), HubError> {
         reply(self.client.rename_session(session, name).await)
+    }
+
+    /// Pins the session, on every device, or lets it go again.
+    pub async fn pin_session(&self, session: String, on: bool) -> Result<(), HubError> {
+        reply(self.client.pin_session(session, on).await)
     }
 
     /// Says the session was on screen here, with the app in front: one that

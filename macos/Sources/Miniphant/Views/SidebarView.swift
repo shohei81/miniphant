@@ -136,7 +136,7 @@ private struct SessionList: View {
                                     ) { split in
                                         model.desk.click(.session(session: ref, split: split))
                                     }
-                                    .contextMenu { menu(ref, on: machine) }
+                                    .contextMenu { menu(row, on: machine) }
                                     .id(ref)
                                 }
                             }
@@ -158,7 +158,8 @@ private struct SessionList: View {
     }
 
     @ViewBuilder
-    private func menu(_ ref: DeskSessionRef, on machine: HubSession) -> some View {
+    private func menu(_ row: DeskListed, on machine: HubSession) -> some View {
+        let ref = row.session
         MenuButton(.columns, lang.t("Open Beside", "横に開く")) {
             model.desk.click(.session(session: ref, split: true))
         }
@@ -166,6 +167,10 @@ private struct SessionList: View {
         MenuButton(.pencil, lang.t("Rename…", "名前を変更…")) {
             model.desk.click(.session(session: ref, split: false))
             model.desk.run("session.rename")
+        }
+        .disabled(!machine.control)
+        MenuButton(.pin, row.pinned ? lang.t("Unpin", "ピンを外す") : lang.t("Pin", "ピン留め")) {
+            model.desk.click(.pin(session: ref))
         }
         .disabled(!machine.control)
         MenuButton(.x, lang.t("End Session", "セッションを終了")) {
@@ -255,9 +260,10 @@ struct MachineActions: View {
     }
 }
 
-/// A session: the mark of its agent, its name, quietly what it is called, and
-/// one trailing mark or the age of what it last did. A second line only for
-/// what matters now: what it asks, or what it does.
+/// A session: the mark of its agent, its name, quietly what it is called, a
+/// pin when it is pinned, and one trailing mark or the age of what it last
+/// did. A second line only for what matters now: what it asks, or what it
+/// does.
 private struct SessionRow: View {
     let session: Session
     let row: DeskListed
@@ -293,6 +299,10 @@ private struct SessionRow: View {
                             .truncationMode(.tail)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if row.pinned {
+                        Icon(.pin, size: Size.smallIcon)
+                            .foregroundStyle(theme.tertiary)
+                    }
                     trailing
                         .frame(width: Size.rowSlot, alignment: .trailing)
                 }
@@ -322,7 +332,10 @@ private struct SessionRow: View {
                 .filter { !$0.isEmpty }.joined(separator: ", ")
         )
         .accessibilityValue(
-            [Mark(session.status).label(in: lang), row.note ?? ""].filter { !$0.isEmpty }
+            [
+                row.pinned ? lang.t("pinned", "ピン留め") : "",
+                Mark(session.status).label(in: lang), row.note ?? "",
+            ].filter { !$0.isEmpty }
                 .joined(separator: ", ")
         )
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

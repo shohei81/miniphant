@@ -491,6 +491,16 @@ impl Terminals {
         Ok(())
     }
 
+    /// Keeps the session at hand, on every device, or lets it go again.
+    pub fn pin(&self, session: &str, on: bool) -> Result<()> {
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        host.label(terminal.id, live::PINNED, on.then_some("yes"));
+        terminal.live().pinned = on;
+        self.publish();
+        Ok(())
+    }
+
     /// The user looked at the session: what is done is no news any more.
     pub fn seen(&self, session: &str) -> Result<()> {
         self.looked(session)?;
@@ -2045,6 +2055,8 @@ mod tests {
 
         terminals.rename(&id, Some(" Mine ".to_owned())).unwrap();
         assert_eq!(terminals.sessions().borrow()[0].name, "Mine");
+        terminals.pin(&id, true).unwrap();
+        assert!(terminals.sessions().borrow()[0].pinned);
         view.write(b"\n").unwrap();
         let session = listed(&terminals, |s| s.agent.is_none()).await;
         assert!(!session.chat && terminals.transcript(&id).unwrap().is_none());

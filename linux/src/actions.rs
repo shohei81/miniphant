@@ -77,6 +77,9 @@ pub fn install(app: &Rc<App>) {
         });
         app.run("session.rename");
     });
+    action_on_session(app, "pin-session", |app, session| {
+        app.click(Click::Pin { session });
+    });
     action_on_session(app, "end-session", |app, session| {
         app.click(Click::End { session });
     });

@@ -81,7 +81,10 @@ private val SessionFilter.label: Int
 /** Where the rows and cards of Home lead. */
 class HomeWays(
     val session: (SessionKey) -> Unit,
-    val terminal: (SessionKey) -> Unit,
+    /** The shell beside an agent. */
+    val terminal: suspend (SessionKey) -> Unit,
+    /** What the agent itself shows in its terminal. */
+    val agentScreen: (SessionKey) -> Unit,
     val changes: (SessionKey) -> Unit,
     val machine: (String) -> Unit,
     val newSession: () -> Unit,
@@ -184,7 +187,7 @@ private fun Sessions(
     }
 
     val chosen = machines.filter { machine -> machine.id == only || machines.none { it.id == only } }
-    val all = chosen.flatMap { machine -> machine.sessions.map { Placed(machine, it) } }
+    val all = chosen.flatMap { machine -> machine.sessions.sortedByDescending { it.pinned }.map { Placed(machine, it) } }
     val shown = all.filter { filter.takes(it.session) && it.session.matches(query) }
     val waiting = if (filter == SessionFilter.All || filter == SessionFilter.Waiting) {
         // Who waits longest comes first.
@@ -259,7 +262,7 @@ private fun Sessions(
                             placed.key,
                             now,
                             commands,
-                            onScreen = { ways.terminal(placed.key) },
+                            onScreen = { ways.agentScreen(placed.key) },
                             enabled = placed.machine.controllable,
                             compact = true,
                         )
@@ -437,11 +440,16 @@ private fun SessionRow(hubs: HubRepository, placed: Placed, commands: Commands, 
     var offering by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var closing by rememberSaveable { mutableStateOf(false) }
-    val terminal = SwipeAction(R.drawable.ic_square_terminal, stringResource(R.string.terminal)) { ways.terminal(key) }
+    val pin = SwipeAction(R.drawable.ic_pin, stringResource(if (session.pinned) R.string.unpin else R.string.pin)) {
+        commands.send { hubs.pinSession(key, !session.pinned) }
+    }.takeIf { placed.machine.controllable }
+    // A shell is its terminal already.
+    val terminal = SwipeAction(R.drawable.ic_square_terminal, stringResource(R.string.terminal)) { commands.send { ways.terminal(key) } }
+        .takeIf { session.agent != null && placed.machine.controllable }
     val changes = SwipeAction(R.drawable.ic_file_diff, stringResource(R.string.changes)) { ways.changes(key) }.takeIf { session.repo != null }
     val rename = SwipeAction(R.drawable.ic_pencil, stringResource(R.string.rename)) { renaming = true }.takeIf { placed.machine.controllable }
     val close = SwipeAction(R.drawable.ic_x, stringResource(R.string.close), danger = true) { closing = true }.takeIf { placed.machine.controllable }
-    SwipeRow(listOfNotNull(terminal, changes), listOfNotNull(rename, close), modifier) {
+    SwipeRow(listOfNotNull(pin, terminal, changes), listOfNotNull(rename, close), modifier) {
         ListRow(
             title = session.name,
             second = session.line(),
@@ -449,10 +457,11 @@ private fun SessionRow(hubs: HubRepository, placed: Placed, commands: Commands, 
             mark = session.mark,
             activeAt = session.activeAt,
             strong = true,
+            pinned = session.pinned,
             onLongClick = stringResource(R.string.actions_for, session.name) to { offering = true },
         ) { AgentTile(session.agent) }
         Menu(offering, onDismiss = { offering = false }) {
-            for (action in listOfNotNull(terminal, changes, rename, close)) {
+            for (action in listOfNotNull(pin, terminal, changes, rename, close)) {
                 MenuItem(
                     action.label,
                     onClick = {

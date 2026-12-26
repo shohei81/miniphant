@@ -145,6 +145,12 @@ impl App {
                 };
                 self.report(&session.machine, command);
             }
+            Effect::Pin {
+                session: SessionRef { machine, session },
+                on,
+            } => {
+                self.report(&machine, Command::PinSession { session, on });
+            }
             Effect::Load { window, view } => self.load(window, view),
             Effect::Freeze { window } => {
                 if let Some(pane) = self.session_pane(window) {

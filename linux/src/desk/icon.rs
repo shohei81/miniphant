@@ -149,6 +149,7 @@ pub fn meaning(name: &str) -> &str {
         "circle-alert" | "triangle-alert" => tr("problem", "問題"),
         "wifi-off" | "unplug" => tr("not connected", "接続していません"),
         "info" => tr("notice", "お知らせ"),
+        "pin" => tr("pinned", "ピン留め"),
         "loader-circle" => tr("working", "作業中"),
         _ => "",
     }

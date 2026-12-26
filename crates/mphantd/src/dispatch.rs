@@ -46,6 +46,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::SetUpAgent { .. }
         | Command::CloseSession { .. }
         | Command::RenameSession { .. }
+        | Command::PinSession { .. }
         | Command::SetModel { .. }
         | Command::WriteConversation { .. }
         | Command::Prompt { .. }
@@ -171,6 +172,7 @@ impl Hub {
             }
             Command::CloseSession { session } => terminals.close(&session).await?,
             Command::RenameSession { session, name } => terminals.rename(&session, name)?,
+            Command::PinSession { session, on } => terminals.pin(&session, on)?,
             Command::Seen { session } => self.seen(&session)?,
             Command::Prompt { session, text } => terminals.prompt(&session, &text).await?,
             Command::Stop { session } => terminals.stop(&session)?,

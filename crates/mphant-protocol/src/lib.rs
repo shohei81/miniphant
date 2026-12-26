@@ -25,7 +25,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   a session says which model it uses and takes another
 ///   ([`Session::model`], [`Command::SetModel`]), and its conversation can be
 ///   handed to another harness ([`Command::WriteConversation`]).
-pub const PROTOCOL_VERSION: u32 = 19;
+/// - 20: a session can be pinned ([`Session::pinned`],
+///   [`Command::PinSession`]).
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -173,6 +175,10 @@ pub struct Session {
     pub agent: Option<String>,
     /// What a list calls it: the name the user gave it, else its folder's.
     pub name: String,
+    /// The user keeps it at hand: lists have it before the others of its
+    /// machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     pub status: SessionStatus,
     /// The title the program in it set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -583,7 +589,9 @@ pub struct MessageFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub kind: StepKind,
-    /// What did it, in the harness's own word: `Bash`, `Read`, `apply_patch`.
+    /// What it was for, in the agent's words where its harness asks for some,
+    /// `Run the tests`; else what did it, in the harness's own word: `Bash`,
+    /// `Read`, `apply_patch`.
     pub title: String,
     /// What it was done to, on one line and cut when long: a command, a
     /// query, a path, which is relative to the working folder when it lies
@@ -714,6 +722,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Pins the session ([`Session::pinned`]), or lets it go again.
+    PinSession { session: String, on: bool },
     /// The session was on screen on this device, with the app in front. One
     /// that is [`SessionStatus::Done`] becomes idle for every device, which
     /// clear their notifications about it. Read-only devices may report.

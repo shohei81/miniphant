@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 fn sessions() -> Vec<Session> {
     serde_json::from_value(json!([
-        { "id": "1", "name": "api", "status": "idle", "cwd": "/src/api" },
+        { "id": "1", "name": "api", "pinned": true, "status": "idle", "cwd": "/src/api" },
         { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
           "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main",
           "model": "opus", "effort": "high" },
@@ -227,7 +227,7 @@ async fn listings_print_every_session_and_the_waiting_ones() {
     assert_eq!(
         home.ok(&["sessions"]),
         "testbox\n  \
-         1 [idle] shell (api)\n  \
+         1 [idle] shell (api, pinned)\n  \
          3 [blocked] claude (web) main  fix tests\n  \
          4 [blocked] codex (docs)\n"
     );
@@ -239,12 +239,13 @@ async fn listings_print_every_session_and_the_waiting_ones() {
 
     let listed = home.json(&["sessions", "--json"]);
     let shell = json!({
-        "session": "1", "agent": null, "name": "api", "title": null, "status": "idle",
-        "cwd": "/src/api", "repo": null, "branch": null,
+        "session": "1", "agent": null, "name": "api", "pinned": true, "title": null,
+        "status": "idle", "cwd": "/src/api", "repo": null, "branch": null,
     });
     let web = json!({
-        "session": "3", "agent": "claude", "name": "web", "title": "fix tests",
-        "status": "blocked", "cwd": "/src/web", "repo": "web", "branch": "main",
+        "session": "3", "agent": "claude", "name": "web", "pinned": false,
+        "title": "fix tests", "status": "blocked", "cwd": "/src/web", "repo": "web",
+        "branch": "main",
     });
     assert_eq!(listed["machine"], "testbox");
     assert_eq!(listed["sessions"][0], shell);
@@ -388,6 +389,20 @@ async fn commands_name_the_session_they_are_for() {
             Command::RenameSession {
                 session: session(),
                 name: None,
+            },
+        ),
+        (
+            &["pin", "3"],
+            Command::PinSession {
+                session: session(),
+                on: true,
+            },
+        ),
+        (
+            &["unpin", "3"],
+            Command::PinSession {
+                session: session(),
+                on: false,
             },
         ),
         (

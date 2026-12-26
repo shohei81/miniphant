@@ -6,6 +6,7 @@ import SwiftUI
 enum Symbol: String, CaseIterable, Sendable {
     case aLargeSmall = "a-large-small"
     case activity
+    case appWindow = "app-window"
     case archive
     case arrowDown = "arrow-down"
     case arrowLeft = "arrow-left"
@@ -68,6 +69,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case palette
     case paperclip
     case pencil
+    case pin
     case plug
     case plus
     case qrCode = "qr-code"

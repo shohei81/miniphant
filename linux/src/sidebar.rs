@@ -97,7 +97,7 @@ impl Item {
     fn goes_on_as(&self, now: &Self) -> bool {
         match (self, now) {
             (Self::Session(old), Self::Session(new)) => {
-                old.session == new.session && old.control == new.control
+                old.session == new.session && old.control == new.control && old.pinned == new.pinned
             }
             _ => self == now,
         }
@@ -105,7 +105,8 @@ impl Item {
 }
 
 /// For each of the lines there are `now`, which of those `before` goes on as
-/// it: a session's does whatever it says, and wherever it stands.
+/// it: a session's does whatever it says, and wherever it stands, while its
+/// menu has the same lines.
 fn kept(before: &[&Item], now: &[Item]) -> Vec<Option<usize>> {
     let mut free: Vec<usize> = (0..before.len()).collect();
     now.iter()
@@ -118,8 +119,9 @@ fn kept(before: &[&Item], now: &[Item]) -> Vec<Option<usize>> {
 }
 
 /// A session's row: its agent's mark, its name, after its number where
-/// another is just like it, its title, and one trailing slot for what it is
-/// doing, or else its age. Below, what matters now.
+/// another is just like it, its title, a pin when it is pinned, and one
+/// trailing slot for what it is doing, or else its age. Below, what matters
+/// now.
 #[derive(Debug, Clone, PartialEq)]
 struct Session {
     session: SessionRef,
@@ -132,8 +134,9 @@ struct Session {
     status: Status,
     age: Option<String>,
     offline: bool,
-    /// This computer may rename and end it.
+    /// This computer may rename, pin and end it.
     control: bool,
+    pinned: bool,
 }
 
 /// What draws a session, for as long as it is listed: its menu hangs from it,
@@ -178,10 +181,18 @@ impl Row {
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_hexpand(true);
         first.append(&title);
+        if item.pinned {
+            let pin = Icon::new("pin", 14);
+            pin.add_css_class("pin");
+            pin.set_valign(gtk::Align::Center);
+            first.append(&pin);
+        }
         let trailing = widgets::hbox(0);
         trailing.add_css_class("slot");
         trailing.set_valign(gtk::Align::Center);
-        // What it holds stands at its end; the slot itself never grows.
+        // What it holds stands at its end; the slot itself never grows, which
+        // the spacer in it would make it do.
+        trailing.set_hexpand(false);
         trailing.append(&widgets::spacer());
         let spinner = Icon::spinner();
         trailing.append(&spinner);
@@ -221,7 +232,7 @@ impl Row {
             });
         });
         over.add_overlay(&end);
-        widgets::context_menu(&whole, session_menu(&item.session, item.control));
+        widgets::context_menu(&whole, session_menu(item));
 
         let pointer = gtk::EventControllerMotion::new();
         whole.add_controller(pointer.clone());
@@ -277,7 +288,12 @@ impl Row {
         if self.button.tooltip_text().as_deref() != Some(&item.detail) {
             self.button.set_tooltip_text(Some(&item.detail));
         }
-        let parts = [&item.name, icon::meaning(&item.icon), says, note];
+        let pinned = if item.pinned {
+            icon::meaning("pin")
+        } else {
+            ""
+        };
+        let parts = [&item.name, icon::meaning(&item.icon), pinned, says, note];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         widgets::name(&self.button, &parts.join(", "));
         self.ends.set(item.control && !item.offline);
@@ -294,15 +310,15 @@ impl Row {
 }
 
 /// What there is to do with a session.
-fn session_menu(session: &SessionRef, control: bool) -> Vec<MenuItem> {
-    let target = Target::Session(session.clone()).encode();
+fn session_menu(item: &Session) -> Vec<MenuItem> {
+    let target = Target::Session(item.session.clone()).encode();
     let mut items = vec![MenuItem::new(
         "columns-2",
         tr("Open beside", "横に開く"),
         "win.open-beside",
         &target,
     )];
-    if control {
+    if item.control {
         let rename = tr("Rename…", "名前を変更…");
         items.push(MenuItem::new(
             "pencil",
@@ -310,6 +326,12 @@ fn session_menu(session: &SessionRef, control: bool) -> Vec<MenuItem> {
             "win.rename-session",
             &target,
         ));
+        let pin = if item.pinned {
+            tr("Unpin", "ピンを外す")
+        } else {
+            tr("Pin", "ピン留め")
+        };
+        items.push(MenuItem::new("pin", pin, "win.pin-session", &target));
         let end = tr("End session", "セッションを終了");
         items.push(MenuItem::new("x", end, "win.end-session", &target).danger());
     }
@@ -803,13 +825,14 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
     let machines = machines.iter().filter(|machine| machine.shown);
     let several = machines.clone().count() > 1;
     for machine in machines {
-        let listed: Vec<_> = machine
-            .sessions
-            .iter()
-            .filter_map(|session| {
-                let mut rows = shown.listed.iter();
-                let is_it = |of: &SessionRef| of.machine == machine.id && of.session == session.id;
-                Some((session, rows.find(|row| is_it(&row.session))?))
+        // In the order of the desk.
+        let rows = shown.listed.iter();
+        let listed: Vec<_> = rows
+            .filter(|row| row.session.machine == machine.id)
+            .filter_map(|row| {
+                let mut sessions = machine.sessions.iter();
+                let session = sessions.find(|session| session.id == row.session.session)?;
+                Some((session, row))
             })
             .collect();
         if !shown.filter.is_empty() && listed.is_empty() {
@@ -887,6 +910,7 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 age: session.active_at.map(model::age_of),
                 offline: !machine.connected(),
                 control: machine.control,
+                pinned: row.pinned,
             }))
         }));
     }
@@ -913,6 +937,7 @@ mod tests {
             age: None,
             offline: false,
             control: true,
+            pinned: false,
         }
     }
 
@@ -936,5 +961,10 @@ mod tests {
             ..session("1", "4 s")
         }));
         assert_eq!(kept(&before, &[watched]), [None]);
+        let pinned = Item::Session(Box::new(Session {
+            pinned: true,
+            ..session("1", "4 s")
+        }));
+        assert_eq!(kept(&before, &[pinned]), [None]);
     }
 }

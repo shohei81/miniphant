@@ -71,7 +71,11 @@ struct SessionMenu: View {
         let controls = machine.control && machine.state == .connected
         Menu {
             if session.chat {
-                Button("Terminal", symbol: .squareTerminal) { model.path.append(.terminal(ref)) }
+                Button("Terminal", symbol: .squareTerminal) {
+                    dialogs.run { try await model.openShell(beside: session, on: machine) }
+                }
+                .disabled(!controls)
+                Button("Agent’s screen", symbol: .appWindow) { model.path.append(.terminal(ref)) }
                 let messages = machine.sessionChat(for: session.id).messages
                 Button { model.path.append(.execution(ref)) } label: {
                     Text("Execution")
@@ -88,13 +92,17 @@ struct SessionMenu: View {
                 }
                 Image(menu: .fileDiff)
             }
-            Button("New shell here", symbol: .plus) {
-                guard let folder = session.cwd else { return }
-                dialogs.run { try await model.openShell(in: folder, on: machine) }
+            if !session.chat {
+                Button("New shell here", symbol: .plus) {
+                    guard let folder = session.cwd else { return }
+                    dialogs.run { try await model.openShell(in: folder, on: machine) }
+                }
+                .disabled(!controls || session.cwd == nil)
             }
-            .disabled(!controls || session.cwd == nil)
             Section {
                 if let search { Button("Search", symbol: .search, action: search) }
+                PinButton(session: session, machine: machine, dialogs: dialogs)
+                    .disabled(!controls)
                 Button("Rename", symbol: .pencil) { dialogs.rename(session, on: machine) }
                     .disabled(!controls)
                 if session.status == .working {
@@ -113,6 +121,19 @@ struct SessionMenu: View {
         }
         .plainMenu()
         .accessibilityLabel("Actions for \(session.name)")
+    }
+}
+
+/// Keeps a session before the others of its machine, or lets it go again.
+struct PinButton: View {
+    let session: Session
+    let machine: HubSession
+    let dialogs: SessionDialogs
+
+    var body: some View {
+        Button(session.pinned ? "Unpin" : "Pin", symbol: .pin) {
+            dialogs.run { try await machine.pin(session: session.id, !session.pinned) }
+        }
     }
 }
 
@@ -290,7 +311,10 @@ private struct ConversationPage: View {
         .toolbar {
             HeaderItem(.topBarTrailing) {
                 Capsules {
-                    IconButton(.squareTerminal, "Terminal") { model.path.append(.terminal(ref)) }
+                    IconButton(.squareTerminal, "Terminal") {
+                        dialogs.run { try await model.openShell(beside: session, on: machine) }
+                    }
+                    .disabled(!controls)
                     SessionMenu(model: model, machine: machine, session: session, dialogs: dialogs) {
                         open.search.isOpen = true
                     }

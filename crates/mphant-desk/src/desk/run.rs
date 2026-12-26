@@ -161,6 +161,7 @@ impl Desk {
                 self.go_to_session(session, if split { Where::Right } else { Where::Here });
             }
             Click::End { session } => self.end(session, &mut out),
+            Click::Pin { session } => self.pin(session, &mut out),
             Click::Run { window, part } => {
                 self.focus(window);
                 self.pick_change(part, &mut out);
@@ -311,6 +312,11 @@ impl Desk {
             "session.rename" => {
                 if let Some(session) = self.some_session() {
                     self.ask_name(session);
+                }
+            }
+            "session.pin" => {
+                if let Some(session) = self.some_session() {
+                    self.pin(session, out);
                 }
             }
             "session.close" => {
@@ -656,10 +662,20 @@ impl Desk {
         session
     }
 
-    /// All sessions in the order of the sidebar.
+    fn pin(&self, session: SessionRef, out: &mut Vec<Effect>) {
+        let on = !self.info(&session).is_some_and(|info| info.pinned);
+        out.push(Effect::Pin { session, on });
+    }
+
+    /// All sessions in the order of the sidebar: by machine, the pinned ones
+    /// first.
     pub(super) fn sessions(&self) -> impl Iterator<Item = (SessionRef, &SessionInfo)> {
         self.machines.iter().flat_map(|machine| {
-            machine.sessions.iter().map(|info| {
+            let part = |pinned| {
+                let sessions = machine.sessions.iter();
+                sessions.filter(move |info| info.pinned == pinned)
+            };
+            part(true).chain(part(false)).map(|info| {
                 let session = SessionRef {
                     machine: machine.id.clone(),
                     session: info.id.clone(),

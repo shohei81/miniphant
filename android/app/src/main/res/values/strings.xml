@@ -297,6 +297,10 @@
     <string name="try_again">Try again</string>
     <string name="ssh_terminal_only">Open a terminal over SSH</string>
     <string name="terminal">Terminal</string>
+    <string name="agent_screen">Agent’s screen</string>
+    <string name="pin">Pin</string>
+    <string name="unpin">Unpin</string>
+    <string name="pinned">Pinned</string>
     <string name="files">Files</string>
     <string name="new_shell_here">New shell here</string>
     <string name="step_command">Command</string>

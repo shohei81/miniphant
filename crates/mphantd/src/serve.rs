@@ -694,6 +694,7 @@ impl Connection {
             | Command::Question { .. }
             | Command::Read { .. }
             | Command::RenameSession { .. }
+            | Command::PinSession { .. }
             | Command::Seen { .. }
             | Command::SeenNotice { .. }
             | Command::Notify { .. } => {

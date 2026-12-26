@@ -557,6 +557,16 @@
         }
       }
     },
+    "Agent’s screen" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントの画面"
+          }
+        }
+      }
+    },
     "All" : {
       "localizations" : {
         "ja" : {
@@ -3007,6 +3017,26 @@
         }
       }
     },
+    "Pin" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピン留め"
+          }
+        }
+      }
+    },
+    "Pinned" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピン留め中"
+          }
+        }
+      }
+    },
     "Port" : {
       "localizations" : {
         "ja" : {
@@ -4443,6 +4473,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ロックを解除"
+          }
+        }
+      }
+    },
+    "Unpin" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピンを外す"
           }
         }
       }

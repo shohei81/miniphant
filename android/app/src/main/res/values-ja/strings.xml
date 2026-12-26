@@ -291,6 +291,10 @@
     <string name="try_again">もう一度試す</string>
     <string name="ssh_terminal_only">SSHでターミナルを開く</string>
     <string name="terminal">ターミナル</string>
+    <string name="agent_screen">エージェントの画面</string>
+    <string name="pin">ピン留め</string>
+    <string name="unpin">ピンを外す</string>
+    <string name="pinned">ピン留め中</string>
     <string name="files">ファイル</string>
     <string name="new_shell_here">ここで新しいシェル</string>
     <string name="step_command">コマンド</string>

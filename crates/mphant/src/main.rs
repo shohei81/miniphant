@@ -51,6 +51,8 @@ const USAGE: &str = "usage: mph <command>
   close <session>            end a session and every program in it
   rename <session> [name]    name a session; without a name, it is called after its
                              folder again
+  pin <session>              keep a session before the others, on every device
+  unpin <session>            let it go again
   inbox [--json]             show sessions waiting for an answer
   read <session> [lines] [--json]
                              print the end of a session's terminal
@@ -135,11 +137,12 @@ fn print(machine: &Machine) {
         // As the protocol and `--json` spell it.
         let status = serde_json::to_value(s.status).unwrap_or_default();
         print!(
-            "  {} [{}] {} ({})",
+            "  {} [{}] {} ({}{})",
             s.id,
             status.as_str().unwrap_or("unknown"),
             status::agent(s),
-            s.name
+            s.name,
+            if s.pinned { ", pinned" } else { "" },
         );
         if let Some(branch) = &s.branch {
             print!(" {branch}");
@@ -358,6 +361,8 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let name = (!words.is_empty()).then(|| words.join(" "));
             run(id, |session| Command::RenameSession { session, name }).await?;
         }
+        ["pin", id] => run(id, |session| Command::PinSession { session, on: true }).await?,
+        ["unpin", id] => run(id, |session| Command::PinSession { session, on: false }).await?,
         ["inbox"] => inbox(false).await?,
         ["inbox", "--json"] => inbox(true).await?,
         ["read", ref rest @ ..] => read(rest).await?,

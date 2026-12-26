@@ -101,6 +101,11 @@ desk-icon.spinner {
   color: var(--secondary);
 }
 
+.row desk-icon.pin,
+.row.selected desk-icon.pin {
+  color: var(--tertiary);
+}
+
 desk-icon.attention {
   color: var(--attention);
 }

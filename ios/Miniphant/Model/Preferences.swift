@@ -43,6 +43,10 @@ final class Preferences {
     var terminalKeepsSize: Bool { didSet { keep(terminalKeepsSize, .terminalKeepsSize) } }
     var keyRow: [RowKey] { didSet { keep(keyRow.map(\.id), .keyRow) } }
     var keepsScreenOn: Bool { didSet { keep(keepsScreenOn, .keepsScreenOn) } }
+    /// The shells opened here, by the session each stands beside.
+    @ObservationIgnored var shells: [SessionRef: String] {
+        didSet { keep(try? JSONEncoder().encode(shells), .shells) }
+    }
 
     // MARK: Notifications
 
@@ -85,7 +89,7 @@ final class Preferences {
         case defaultFolder
         case vim = "startsInVim"
         case opensSteps, returnSends
-        case terminalFontSize, terminalKeepsSize, keyRow, keepsScreenOn
+        case terminalFontSize, terminalKeepsSize, keyRow, keepsScreenOn, shells
         case notificationsOff, mutedMachines
         case locksApp, hidesContent
         case started, lastMachine, deviceMark
@@ -118,6 +122,9 @@ final class Preferences {
         terminalKeepsSize = flag(.terminalKeepsSize, false)
         keyRow = texts(.keyRow).map(RowKey.named) ?? RowKey.usual
         keepsScreenOn = flag(.keepsScreenOn, false)
+        shells =
+            defaults.data(forKey: Key.shells.rawValue)
+            .flatMap { try? JSONDecoder().decode([SessionRef: String].self, from: $0) } ?? [:]
         let off = Set(texts(.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
         mutedMachines = Set((texts(.mutedMachines) ?? []).compactMap(UUID.init))
