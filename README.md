@@ -142,7 +142,7 @@ signed by a known developer yet, so macOS refuses it the first time: choose
 Open Anyway in System Settings › Privacy & Security.
 
 **Android** (8 or later): open the
-[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.9/Miniphant-0.1.9.apk)
+[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.10/Miniphant-0.1.10.apk)
 on the phone and allow your browser to install it.
 
 [docs/install.md](docs/install.md) goes step by step: servers without an app,
@@ -201,7 +201,8 @@ recognise:
 | | Starts in Vim mode | As a conversation |
 | --- | --- | --- |
 | Claude Code, Codex, omp, Antigravity | yes | yes |
-| pi, opencode, Grok Build | as you configured it | yes |
+| opencode, Grok Build | as you configured it | yes |
+| pi | it has none | yes |
 | Gemini CLI, GitHub Copilot, Cursor, Amp | as you configured it | no, as its terminal |
 
 The agents' names and marks belong to their owners, who neither made nor
