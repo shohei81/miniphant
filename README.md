@@ -132,7 +132,7 @@ signed by a known developer yet, so macOS refuses it the first time: choose
 Open Anyway in System Settings › Privacy & Security.
 
 **Android** (8 or later): open the
-[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.6/Miniphant-0.1.6-debug-signed.apk)
+[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.7/Miniphant-0.1.7-debug-signed.apk)
 on the phone and allow your browser to install it.
 
 [docs/install.md](docs/install.md) goes step by step: servers without an app,
@@ -368,12 +368,13 @@ flowchart LR
 
 Early. Nobody uses it day to day yet.
 
-- The latest release, 0.1.6, is still the former product; what this page
-  describes is built from source until the next one.
+- The releases are pre-releases. 0.1.7 is the first of this product; those
+  before it are the former one.
 - Released apps are not signed by a known developer yet: the Mac app is ad-hoc
-  signed, the APK debug-signed.
-- The iOS app has been type-checked, not yet built with Xcode or run on a
-  phone.
+  signed, and the APK debug-signed, so that you uninstall the last one before
+  you install the next.
+- The iOS app passes its tests on a Mac, as a Mac Catalyst process, but has not
+  run on a phone.
 - What an agent's text field is doing, its commands and its questions are read
   from its screen. A new version of an agent may draw them differently; then
   some may be missing or wrong in the conversation until Miniphant learns it.
