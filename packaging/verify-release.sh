@@ -130,7 +130,8 @@ hub() {
     name=miniphant-hub-$v-$1
     has "$name.tar.gz" || return 0
     echo "Hub archive $1"
-    entries=$(tar -tzf "$dir/$name.tar.gz" | sed 's|/$||' | sort | tr '\n' ' ')
+    # By bytes, whatever the locale says of capitals.
+    entries=$(tar -tzf "$dir/$name.tar.gz" | sed 's|/$||' | LC_ALL=C sort | tr '\n' ' ')
     [ "$entries" = "$name $name/LICENSE $name/README.md $name/THIRD_PARTY_NOTICES.txt $name/mph $name/mphd " ] &&
         ok "holds mphd, mph, LICENSE, README.md, THIRD_PARTY_NOTICES.txt" || bad "holds $entries"
     tar -xzf "$dir/$name.tar.gz" -C "$work"
