@@ -186,6 +186,12 @@ terminal you sit at, says so, and shows the code after `Enter`.
 If the phone can sign in to the machine with SSH, it needs no code: see
 [Over SSH](#over-ssh).
 
+**On the phone**, `+` starts a session: choose the folder, and below it the agent,
+its model and its effort. They are filled in with what you started there last. An
+agent you are not signed in to, or that is not installed, says so in the list; tap
+it, and its own command for that runs in a terminal of the machine. What you attach
+is copied to `~/.mphant/uploads` there and deleted after a week.
+
 ### Another computer
 
 Press Space, `m`, `a` on the computer you sit at. The list has

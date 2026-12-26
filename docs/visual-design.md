@@ -169,8 +169,9 @@ terminal's, our own or those of a theme that comes with the app.
 
 ### The grounds of the phones
 
-Two for the light theme and three for the dark one, each with our own terminal
-theme and the background and foreground below. Every other colour comes from
+With our own colours there are two for the light theme and three for the dark
+one, each with our own terminal theme and the background and foreground below. A
+theme that comes with the app brings its own ground. Every other colour comes from
 them by the rules above.
 
 | ground | background | foreground |
@@ -617,8 +618,11 @@ terminal over SSH.
 and a row that browses; under them a card with Agent, Model, Effort and, when
 there are several, Machine: the value and `chevrons-up-down`, which opens a menu,
 300 wide, the one in force with `check`. An agent that is not signed in or not
-installed is in tertiary and says so; a tap on it starts that. The button says
-where it starts.
+installed is in tertiary and says so; a tap on it opens a sheet, *Sign in to
+Grok* or *Install opencode*, that says on which machine the agent's own command
+runs, with *Cancel* and the filled button that starts it. More than twelve models
+open as a sheet with a search instead of the menu. The button says where it
+starts.
 
 **A session.** The conversation has the screen. The header has mark and name
 over the agent and the folder's name, and `square-terminal` and `ellipsis`,
@@ -661,8 +665,14 @@ while they do.
 
 **Settings.** A page of cards that lead to: Appearance, Agents, Conversation,
 Terminal; Notifications, Security; About; each with what is set as its second
-line. Appearance has Theme, Light background and Dark background as tiles of
-64, as on the desktop, then text size and language.
+line. Appearance has Theme as tiles of 64, as on the desktop; a card with
+*Colours* and the name of the theme; Light background and Dark background as
+tiles too, only while the colours are Miniphant's own; then text size and
+language. *Colours* opens a page with one card, Miniphant first and then the
+themes of the desktop: a sample of 64 × 28, radius 8, a hairline around, the
+theme's ground with six of its colours as dots of 6; the name, *Dark only* under
+it where that is so, and a `check` in accent on the chosen one. A tap colours the
+whole app at once. Agents has the folder a new session begins with.
 
 **Commands and paths** in the terminal's font break at spaces and after
 slashes, never inside a word at its hyphen; a short one in a sentence does not

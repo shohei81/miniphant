@@ -343,6 +343,17 @@ pub struct Model {
     pub effort: Option<String>,
 }
 
+/// What to call an effort, in every language: it is the harness's own word,
+/// which its commands take, too.
+pub fn effort_title(effort: &str) -> String {
+    if effort == "xhigh" {
+        return "Extra high".into();
+    }
+    let mut letters = effort.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 /// What a harness needs before it can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetUpStep {

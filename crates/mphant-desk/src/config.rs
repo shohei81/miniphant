@@ -10,8 +10,13 @@
 //! view = "chat"             # or "terminal": how an agent opens
 //!
 //! [appearance]
-//! colors = "terminal"       # your terminal's theme, or "miniphant"
+//! colors = "terminal"       # your terminal's theme, "miniphant", or a theme's name
 //! theme = "system"          # or "light", "dark"
+//! opacity = 1.0             # these four are your terminal's while they are not set
+//! blur = 20
+//! font = "monospace"
+//! font_size = 13
+//! sidebar = "left"          # or "right"
 //!
 //! [shell]
 //! esc = "normal"            # or "program": <Esc> at a shell's prompt goes to the shell
@@ -33,15 +38,15 @@
 
 use toml::{Table, Value};
 
-use crate::command;
 use crate::key::{self, Key};
+use crate::{command, themes};
 
 /// The file as the app writes it for a user who has none yet: every setting
 /// with its default, commented out, so that it changes nothing.
 pub const TEMPLATE: &str = include_str!("config.toml");
 
 /// What the file says, defaults filled in, apart from the keys.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     /// How long the user hesitates before the hints show, in milliseconds.
     pub hint_ms: u32,
@@ -55,10 +60,32 @@ pub struct Options {
     /// Files to play, as written, `~` included.
     pub sound_waiting: Option<String>,
     pub sound_done: Option<String>,
-    /// Take the colours of the user's terminal when it has a theme, rather
-    /// than Miniphant's own.
-    pub terminal_colors: bool,
+    pub colors: Colors,
     pub theme: Theme,
+    /// Of the window's ground, up to 1. None where the user's terminal
+    /// decides, as for the next three: [`crate::Desk::look`] has what counts.
+    pub opacity: Option<f64>,
+    /// How far what is behind the ground is blurred, as Ghostty counts it; 0
+    /// for not at all.
+    pub blur: Option<u32>,
+    /// The family of everything monospaced.
+    pub font: Option<String>,
+    /// In points.
+    pub font_size: Option<f64>,
+    /// The sidebar stands at the right.
+    pub sidebar_right: bool,
+}
+
+/// Which colours the apps and their terminals have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Colors {
+    /// Those of the user's terminal when it has a theme, else the app's own.
+    #[default]
+    Terminal,
+    /// Miniphant's own.
+    Own,
+    /// A family of themes that ships with the apps, by its name.
+    Family(String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -79,10 +106,25 @@ impl Default for Options {
             shell_esc: true,
             sound_waiting: None,
             sound_done: None,
-            terminal_colors: true,
+            colors: Colors::Terminal,
             theme: Theme::System,
+            opacity: None,
+            blur: None,
+            font: None,
+            font_size: None,
+            sidebar_right: false,
         }
     }
+}
+
+/// What `font_size` can be.
+pub(crate) const SMALLEST: f64 = 6.0;
+pub(crate) const LARGEST: f64 = 72.0;
+
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|whole| whole as f64))
 }
 
 /// A key binding of the file: a command, or none when it takes a default
@@ -90,7 +132,7 @@ impl Default for Options {
 pub(crate) type Bound = (Vec<Key>, Option<&'static str>);
 
 /// All the file says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Config {
     pub options: Options,
     pub leader: Key,
@@ -111,9 +153,19 @@ impl Default for Config {
     }
 }
 
+/// Something wrong with the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Problem {
+    /// Of the setting it is about, e.g. `agents.view`; empty when it is about
+    /// none.
+    pub key: String,
+    /// A sentence.
+    pub text: String,
+}
+
 /// Reads the file. None when it is no TOML at all; the sentences say what is
 /// wrong either way.
-pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<String>) {
+pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>) {
     let table: Table = match text.parse() {
         Ok(table) => table,
         Err(error) => {
@@ -129,6 +181,10 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<String>) 
                 format!(
                     "Line {line} of the configuration file cannot be read, so nothing in it changed: {why}"
                 )
+            };
+            let problem = Problem {
+                key: String::new(),
+                text: problem,
             };
             return (None, vec![problem]);
         }
@@ -150,14 +206,20 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<String>) 
 
 struct Reader {
     config: Config,
-    problems: Vec<String>,
+    problems: Vec<Problem>,
     japanese: bool,
 }
 
 impl Reader {
     fn problem(&mut self, english: String, japanese: String) {
-        self.problems
-            .push(if self.japanese { japanese } else { english });
+        self.problem_of("", english, japanese);
+    }
+
+    fn problem_of(&mut self, key: &str, english: String, japanese: String) {
+        self.problems.push(Problem {
+            key: key.into(),
+            text: if self.japanese { japanese } else { english },
+        });
     }
 
     fn unknown(&mut self, name: &str) {
@@ -168,7 +230,8 @@ impl Reader {
     }
 
     fn wrong(&mut self, name: &str, english: &str, japanese: &str) {
-        self.problem(
+        self.problem_of(
+            name,
             format!("“{name}” must be {english}."),
             format!("「{name}」には{japanese}を書いてください。"),
         );
@@ -227,13 +290,50 @@ impl Reader {
                 _ => self.wrong(name, "\"terminal\" or \"chat\"", "\"terminal\"か\"chat\""),
             },
             ("appearance.colors", value) => match value.as_str() {
-                Some("terminal") => options.terminal_colors = true,
-                Some("miniphant") => options.terminal_colors = false,
-                _ => self.wrong(
+                Some("terminal") => options.colors = Colors::Terminal,
+                Some("miniphant") => options.colors = Colors::Own,
+                Some(theme) => match themes::find(theme) {
+                    Some(family) => options.colors = Colors::Family(family.name.into()),
+                    None => self.problem_of(
+                        name,
+                        format!("There is no theme “{theme}”, so the terminal's colours count."),
+                        format!(
+                            "「{theme}」というテーマはないため、ターミナルの色を使っています。"
+                        ),
+                    ),
+                },
+                None => self.wrong(
                     name,
-                    "\"terminal\" or \"miniphant\"",
-                    "\"terminal\"か\"miniphant\"",
+                    "\"terminal\", \"miniphant\" or the name of a theme",
+                    "\"terminal\"、\"miniphant\"、テーマの名前のどれか",
                 ),
+            },
+            ("appearance.opacity", value) => match number(value) {
+                Some(opacity) if (0.0..=1.0).contains(&opacity) => {
+                    options.opacity = Some(opacity);
+                }
+                _ => self.wrong(name, "a number from 0 to 1", "0から1までの数"),
+            },
+            ("appearance.blur", value) => match value.as_integer() {
+                Some(radius @ 0..=100) => options.blur = Some(radius as u32),
+                _ => self.wrong(name, "a whole number up to 100", "100までの整数"),
+            },
+            ("appearance.font", Value::String(family)) => {
+                options.font = Some(family.clone()).filter(|family| !family.trim().is_empty());
+            }
+            ("appearance.font", _) => {
+                self.wrong(name, "the name of a font", "フォントの名前");
+            }
+            ("appearance.font_size", value) => match number(value) {
+                Some(points) if (SMALLEST..=LARGEST).contains(&points) => {
+                    options.font_size = Some(points);
+                }
+                _ => self.wrong(name, "a number from 6 to 72", "6から72までの数"),
+            },
+            ("appearance.sidebar", value) => match value.as_str() {
+                Some("left") => options.sidebar_right = false,
+                Some("right") => options.sidebar_right = true,
+                _ => self.wrong(name, "\"left\" or \"right\"", "\"left\"か\"right\""),
             },
             ("appearance.theme", value) => match value.as_str() {
                 Some("system") => options.theme = Theme::System,
@@ -335,7 +435,7 @@ mod tests {
 
     fn good(text: &str) -> Config {
         let (config, problems) = read(text, false);
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, []);
         config.expect("the file is read")
     }
 
@@ -354,8 +454,13 @@ mod tests {
             vim = false
             view = "terminal"
             [appearance]
-            colors = "miniphant"
+            colors = "rose pine"
             theme = "dark"
+            opacity = 0.85
+            blur = 20
+            font = "PlemolJP"
+            font_size = 13
+            sidebar = "right"
             [shell]
             esc = "program"
             [sound]
@@ -371,8 +476,13 @@ mod tests {
                 shell_esc: false,
                 sound_waiting: Some("~/a.mp3".into()),
                 sound_done: None,
-                terminal_colors: false,
+                colors: Colors::Family("Rosé Pine".into()),
                 theme: Theme::Dark,
+                opacity: Some(0.85),
+                blur: Some(20),
+                font: Some("PlemolJP".into()),
+                font_size: Some(13.0),
+                sidebar_right: true,
             }
         );
         assert_eq!(config.normal.len(), 2);
@@ -404,12 +514,17 @@ mod tests {
             })
             .collect();
         let config = good(&written);
-        let sounds = Options {
+        // Where nothing or the terminal decides there is only an example.
+        let others = Options {
             sound_waiting: None,
             sound_done: None,
+            opacity: None,
+            blur: None,
+            font: None,
+            font_size: None,
             ..config.options
         };
-        assert_eq!(sounds, Options::default());
+        assert_eq!(others, Options::default());
         assert_eq!(config.leader, ' '.into());
         assert_eq!(config.normal.len(), 2);
     }
@@ -450,7 +565,7 @@ mod tests {
             "no setting “keys.insert”",
         ] {
             assert!(
-                problems.iter().any(|problem| problem.contains(part)),
+                problems.iter().any(|problem| problem.text.contains(part)),
                 "{part} is missing in {problems:#?}"
             );
         }
@@ -462,6 +577,6 @@ mod tests {
         let (config, problems) = read("leader = \"space\"\n[agents\nvim = true\n", true);
         assert_eq!(config, None);
         assert_eq!(problems.len(), 1);
-        assert!(problems[0].contains("2行目"), "{problems:?}");
+        assert!(problems[0].text.contains("2行目"), "{problems:?}");
     }
 }

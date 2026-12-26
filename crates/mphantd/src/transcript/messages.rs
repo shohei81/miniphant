@@ -350,6 +350,24 @@ impl Transcript {
                 kept.place.result = spot;
                 Some(Change::Message(message.clone()))
             }
+            Event::Attach { key, paths } => {
+                if self
+                    .messages
+                    .iter()
+                    .any(|kept| kept.attached.contains(&key))
+                {
+                    return None;
+                }
+                let mut messages = self.messages.iter_mut().rev();
+                let kept = messages.find(|kept| kept.message.role == Role::User)?;
+                kept.attached.push(key);
+                let message = &mut kept.message;
+                let (rest, more) = attached::cut(&message.text, true);
+                let paths = paths.iter().map(String::as_str).chain(more);
+                message.files.extend(paths.map(attached::file));
+                message.text = rest.to_owned();
+                Some(Change::Message(message.clone()))
+            }
             Event::Clear => {
                 if self.messages.is_empty() {
                     return None;

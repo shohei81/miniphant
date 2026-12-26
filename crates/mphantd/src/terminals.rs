@@ -22,14 +22,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{
-    DiffTurn, FileDiff, Harness, KnownFolder, Question, QuestionKind, Session, SessionStatus,
-    TerminalState, Typing, Viewport,
+    DiffTurn, FileDiff, Harness, KnownFolder, NewSession, Question, QuestionKind, Session,
+    SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
 };
 use mphant_term::{Host, HostEvent, Incompatible, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::agents::Offers;
 use crate::git::{Place, Places, Tallies};
 use crate::status::Doing;
 use crate::{agents, files, status, transcript, worktree};
@@ -48,15 +49,6 @@ pub struct Setup {
     pub cli: PathBuf,
     /// The command that starts the terminal host.
     pub host: Vec<OsString>,
-}
-
-/// A session to open: [`mphant_protocol::Command::NewSession`]'s fields.
-pub struct NewSession {
-    pub cwd: String,
-    pub harness: Option<String>,
-    pub text: Option<String>,
-    pub viewport: Option<Viewport>,
-    pub vim: bool,
 }
 
 /// The size of a terminal nobody looked at yet.
@@ -135,8 +127,8 @@ struct Inner {
     /// When something last happened in some session, for the keeper.
     stirred: Mutex<Instant>,
     stir: Notify,
-    /// The `PATH` of the user's login shell, once it is known.
-    path: watch::Sender<Option<OsString>>,
+    /// What sessions can be started with.
+    offers: Offers,
 }
 
 /// The connection to the host, or why there is none.
@@ -193,7 +185,9 @@ impl Terminals {
     /// Connects to the host and takes over the terminals it holds. Without
     /// a host there are none, until one can be reached.
     pub async fn start(setup: Setup) -> Result<Self> {
-        Ok(Self::with(setup, agents::shell(), files::home()).await)
+        let this = Self::with(setup, agents::shell(), files::home()).await;
+        this.0.offers.ask_again();
+        Ok(this)
     }
 
     /// [`Self::start`] for the user with this shell and home folder.
@@ -211,14 +205,13 @@ impl Terminals {
             look,
             stirred: Mutex::new(Instant::now()),
             stir: Notify::new(),
-            path: watch::Sender::new(None),
+            offers: Offers::new(shell.clone()),
             shell,
         };
         let this = Self(Arc::new(inner));
         let (first, there) = oneshot::channel();
         tokio::spawn(this.clone().tend(looks, first));
         tokio::spawn(this.clone().keep());
-        this.read_path();
         let _ = timeout(FIRST, there).await;
         this
     }
@@ -229,42 +222,71 @@ impl Terminals {
     }
 
     /// The user's home folder, the harnesses the hub knows, the installed
-    /// ones first, and folders to start in.
-    pub async fn start_options(&self) -> (String, Vec<Harness>, Vec<KnownFolder>) {
-        let path = self.path().await;
-        // For the next time: the user may install one meanwhile.
-        self.read_path();
-        let installed = agents::installed(&path);
-        let mut harnesses: Vec<Harness> = agents::KNOWN
-            .iter()
-            .map(|known| Harness {
-                name: known.name.to_owned(),
-                title: known.title.to_owned(),
-                installed: installed.contains(known.name),
-            })
-            .collect();
-        harnesses.sort_by_key(|harness| !harness.installed);
-        let folders = files::known(&self.0.setup.home, &path).await;
+    /// ones first, folders to start in, and whether more is on its way.
+    pub async fn start_options(&self) -> (String, Vec<Harness>, Vec<KnownFolder>, bool) {
+        let (harnesses, elsewhere, more) = self.0.offers.now().await;
         (
             self.0.user.to_string_lossy().into_owned(),
             harnesses,
-            folders,
+            files::known(&self.0.setup.home, elsewhere),
+            more,
         )
     }
 
-    /// The `PATH` programs have in the user's terminals.
-    async fn path(&self) -> OsString {
-        let mut path = self.0.path.subscribe();
-        let known = path.wait_for(Option::is_some).await;
-        known.ok().and_then(|path| path.clone()).unwrap_or_default()
+    /// Opens a session that installs the harness or signs the user in to
+    /// it, and that ends with that. Then the harnesses are asked anew.
+    pub async fn set_up(
+        &self,
+        harness: &str,
+        step: SetUpStep,
+        viewport: Option<Viewport>,
+    ) -> Result<String> {
+        let agent =
+            agents::named(harness).with_context(|| format!("no harness named `{harness}`"))?;
+        let host = self.host()?;
+        let start = agents::set_up(agent, step, &self.0.shell)?;
+        let mut labels = BTreeMap::from([(live::NAME.to_owned(), agent.title.to_owned())]);
+        if !viewport.is_none_or(|viewport| viewport.dark) {
+            labels.insert(live::LIGHT.to_owned(), String::new());
+        }
+        let ended = self.0.offers.setting_up(agent, step);
+        let session = self
+            .launch(&host, start, self.0.user.clone(), viewport, labels)
+            .await?;
+        let mut list = self.sessions();
+        let id = session.clone();
+        tokio::spawn(async move {
+            let _ = list.wait_for(|list| !list.iter().any(|s| s.id == id)).await;
+            drop(ended);
+        });
+        Ok(session)
     }
 
-    fn read_path(&self) {
-        let this = self.clone();
-        tokio::spawn(async move {
-            let path = agents::path(&this.0.shell).await;
-            this.0.path.send_replace(Some(path));
-        });
+    /// Opens a terminal and waits until it is in the list.
+    async fn launch(
+        &self,
+        host: &Host,
+        start: agents::Start,
+        cwd: PathBuf,
+        viewport: Option<Viewport>,
+        labels: BTreeMap<String, String>,
+    ) -> Result<String> {
+        let mut env = start.env;
+        env.extend(language());
+        let open = Open {
+            argv: start.argv,
+            env,
+            cwd,
+            size: viewport.map_or(SIZE, size),
+            labels,
+        };
+        let session = host.open(open).await?.to_string();
+        let mut list = self.sessions();
+        let listed = list.wait_for(|list| list.iter().any(|s| s.id == session));
+        let _ = timeout(FIRST, listed)
+            .await
+            .context("the terminal did not open")?;
+        Ok(session)
     }
 
     /// Opens a terminal as [`mphant_protocol::Command::NewSession`] says.
@@ -282,15 +304,18 @@ impl Terminals {
             Some(agent) => {
                 let setup = &self.0.setup;
                 let dir = setup.home.join("terminals");
-                agents::start(agent, new.vim, &self.0.shell, &dir, &setup.cli)?
+                let (model, effort) = (new.model.as_deref(), new.effort.as_deref());
+                let how = self.0.offers.check(agent, model, effort).await?;
+                agents::start(agent, new.vim, &how, &self.0.shell, &dir, &setup.cli)?
+            }
+            None if new.model.is_some() || new.effort.is_some() => {
+                bail!("a shell has no model and no effort to choose")
             }
             None => agents::start_shell(&self.0.shell),
         };
-        let mut env = start.env;
-        env.extend(language());
         let mut labels = BTreeMap::new();
         if let Some(agent) = agent {
-            let given = match start.session {
+            let given = match &start.session {
                 Some(session) => format!("{} {session}", agent.name),
                 None => agent.name.to_owned(),
             };
@@ -299,21 +324,9 @@ impl Terminals {
         if !new.viewport.is_none_or(|viewport| viewport.dark) {
             labels.insert(live::LIGHT.to_owned(), String::new());
         }
-        let size = new.viewport.map_or(SIZE, size);
-        let open = Open {
-            argv: start.argv,
-            env,
-            cwd: folder.clone(),
-            size,
-            labels,
-        };
-        let id = host.open(open).await?;
-        let session = id.to_string();
-        let mut list = self.sessions();
-        let listed = list.wait_for(|list| list.iter().any(|s| s.id == session));
-        let _ = timeout(FIRST, listed)
-            .await
-            .context("the terminal did not open")?;
+        let session = self
+            .launch(&host, start, folder.clone(), new.viewport, labels)
+            .await?;
         if let Err(e) = files::used(&self.0.setup.home, &folder.to_string_lossy(), unix_now()) {
             eprintln!("mphd: {e:#}");
         }
@@ -481,7 +494,7 @@ impl Terminals {
             return Err(anyhow!(Asks));
         }
         fill(terminal, text, &write).await?;
-        if text.starts_with('/') && !text.contains(char::is_whitespace) {
+        if command(text) == Some(text) {
             choose(terminal, text, &write);
         }
         if asks() {
@@ -771,8 +784,14 @@ impl Terminals {
         };
         let mut live = terminal.live();
         // Drawn at the size the terminal has from here on.
-        if let Some(viewport) = view.viewport {
-            self.claim(&host, &terminal, &mut live, &window, viewport);
+        let settles = view
+            .viewport
+            .is_some_and(|viewport| self.claim(&host, &terminal, &mut live, &window, viewport));
+        if settles {
+            window.wait_for_drawing();
+        } else {
+            window.state(live.state());
+            window.draw(live.screen.redraw(SCROLLBACK));
         }
         live.windows.push(window);
         drop(live);
@@ -1203,6 +1222,14 @@ impl std::fmt::Display for Asks {
 
 impl std::error::Error for Asks {}
 
+/// The slash command `text` begins with. The path of a file, which a message
+/// with one begins with, is none.
+fn command(text: &str) -> Option<&str> {
+    let word = text.split(char::is_whitespace).next()?;
+    let name = word.strip_prefix('/')?;
+    (!name.contains('/')).then_some(word)
+}
+
 /// Writes `text` into the agent's text field in place of what stands there,
 /// and sees that it stays. An agent that just started may draw its field
 /// before it reads from it, or clear it once more.
@@ -1218,9 +1245,8 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
         // follows is not: typed so fast, some would take it for a paste
         // and the key that sends it for a part of that.
         let name = match text.chars().next() {
-            Some('/') => text.split(char::is_whitespace).next().unwrap_or(text),
             Some('!') => "!",
-            _ => "",
+            _ => command(text).unwrap_or_default(),
         };
         let mut rest = &text[name.len()..];
         if !name.is_empty() {
@@ -1509,10 +1535,8 @@ mod tests {
     async fn open(terminals: &Terminals, home: &Path, viewport: Option<Viewport>) -> String {
         let new = NewSession {
             cwd: home.join("proj").to_string_lossy().into_owned(),
-            harness: None,
-            text: None,
             viewport,
-            vim: false,
+            ..NewSession::default()
         };
         terminals.open(new).await.unwrap().0
     }
@@ -1692,6 +1716,184 @@ mod tests {
             .expect("the session ends")
             .unwrap();
         assert!(terminals.keys(&id, &["enter".to_owned()]).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Tells each size its terminal gets.
+    const SIZES: &str = r#"
+trap 'echo "became $(stty size);"' WINCH
+trap exit INT
+echo ready
+while :; do sleep 0.01; done
+"#;
+
+    /// What the view is sent in the next `time`.
+    async fn sent(view: &mut View, time: Duration) -> (Vec<TerminalState>, String) {
+        let (mut states, mut text) = (Vec::new(), Vec::new());
+        let _ = timeout(time, async {
+            loop {
+                match view.next().await {
+                    Shown::State(state) => states.push(state),
+                    Shown::Data(bytes) => {
+                        view.credit(bytes.len() as u32);
+                        text.extend(bytes);
+                    }
+                    Shown::Ended(reason) => panic!("ended: {reason:?}"),
+                }
+            }
+        })
+        .await;
+        (states, String::from_utf8_lossy(&text).into_owned())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_size_counts_once_it_stands_still() {
+        let (terminals, home) = sessions("settle").await;
+        std::fs::write(home.join("sizes"), SIZES).unwrap();
+        let id = open(&terminals, &home, viewport(84, 42)).await;
+        let mut view = terminals.attach(&id, viewport(84, 42), true).unwrap();
+        view.write(b"sh ../sizes\n").unwrap();
+        until(&mut view, "ready").await;
+        let _ = sent(&mut view, Duration::from_millis(200)).await;
+
+        // There and back: the program hears nothing, and the device, whose
+        // emulator went along, gets the screen anew.
+        view.resize(viewport(100, 37).unwrap()).unwrap();
+        view.resize(viewport(84, 42).unwrap()).unwrap();
+        let (states, text) = sent(&mut view, Duration::from_millis(300)).await;
+        assert!(states.iter().all(|s| (s.cols, s.rows) == (84, 42)));
+        assert!(
+            text.contains("ready") && !text.contains("became"),
+            "{text:?}"
+        );
+
+        // A window that is dragged.
+        let started = Instant::now();
+        for step in 1..=30 {
+            view.resize(viewport(84 + step, 42).unwrap()).unwrap();
+            sleep(Duration::from_millis(10)).await;
+        }
+        let most = started.elapsed().as_millis() / 60 + 1;
+        let (states, text) = sent(&mut view, Duration::from_millis(300)).await;
+        // Where it was printed for the size before, it is drawn anew as well.
+        let sizes: HashSet<&str> = text.lines().filter(|l| l.contains("became")).collect();
+        let sizes = sizes.len() as u128;
+        assert!((2..=most).contains(&sizes), "{sizes} of {most}: {text:?}");
+        assert!(text.trim_end().ends_with("became 42 114;"), "{text:?}");
+        assert_eq!(states.last().map(|s| s.cols), Some(114));
+
+        // What is typed comes after the size it was typed at.
+        view.write(b"\x03").unwrap();
+        until(&mut view, "$").await;
+        view.resize(viewport(60, 20).unwrap()).unwrap();
+        view.write(b"stty size\n").unwrap();
+        until(&mut view, "20 60").await;
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Shows a text field as Claude Code does until there is a file `lose`,
+    /// then something else, and draws anew what it is told to with each size.
+    const LOSES: &str = r#"
+rule=────────────────────────────────────────
+field() {
+  printf "\033[?2026h\033[H\033[2Jdrawn $1\r\n$rule\r\n❯ \r\n$rule\r\n  ? for shortcuts\r\n\033[3;3H\033[?2026l"
+}
+half() { printf "\033[H\033[2Jhalf $1\r\n"; }
+sizes=0
+trap 'sizes=$((sizes + 1)); $1 $sizes' WINCH
+field 0
+while :; do
+  sleep 0.02
+  [ -e lose ] && rm lose && half 0
+done
+"#;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_text_field_is_asked_for_once_before_it_is_told() {
+        let (terminals, home) = sessions("heals").await;
+        std::fs::write(home.join("claude"), LOSES).unwrap();
+        for draws in ["field", "half"] {
+            let id = open(&terminals, &home, viewport(80, 24)).await;
+            let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+            view.write(format!("sh ../claude {draws}\n").as_bytes())
+                .unwrap();
+            let terminal = terminals.terminal(&id).unwrap();
+            let there = |live: &Live| live.agent.is_some() && live.field.area.is_some();
+            assert!(terminal.shows(Duration::from_secs(10), there).await);
+            let _ = sent(&mut view, Duration::from_millis(100)).await;
+
+            std::fs::write(home.join("proj/lose"), "").unwrap();
+            let (states, text) = sent(&mut view, Duration::from_millis(2500)).await;
+            let told = states.iter().any(|state| state.input.is_none());
+            assert!(states.iter().all(|state| state.rows == 24));
+            // The program has a row less, and its size again.
+            assert_eq!(told, draws == "half", "{states:?}");
+            assert!(text.contains("half 0"), "{text:?}");
+            let last = format!("{} 2", if told { "half" } else { "drawn" });
+            assert!(text.contains(&last), "{text:?}");
+            assert!(!text.contains(" 3"), "once: {text:?}");
+            terminals.close(&id).await.unwrap();
+        }
+
+        // A shell is left alone, and so is what else it runs.
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        std::fs::write(home.join("sizes"), SIZES).unwrap();
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        view.write(b"sh ../sizes\n").unwrap();
+        let (_, text) = sent(&mut view, Duration::from_millis(1500)).await;
+        assert!(
+            text.contains("ready") && !text.contains("became"),
+            "{text:?}"
+        );
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_an_agent_tells_of_its_answer_is_heard_and_not_kept() {
+        let (terminals, home) = sessions("says").await;
+        let script = "echo \"at $MPHANT_TERMINAL_SOCKET;\"; read line\n";
+        std::fs::write(home.join("claude"), script).unwrap();
+        let id = open(&terminals, &home, viewport(200, 24)).await;
+        assert!(terminals.writes(&id).is_none(), "a shell writes nothing");
+        let mut view = terminals.attach(&id, viewport(200, 24), true).unwrap();
+        view.write(b"sh ../claude\n").unwrap();
+        listed(&terminals, |s| s.agent.is_some()).await;
+        let (_, text) = until(&mut view, "sock;").await;
+        let (_, socket) = text.rsplit_once("at ").unwrap();
+        let socket = PathBuf::from(socket.split_once(';').unwrap().0);
+
+        // As `mph hook` does, the second one first.
+        let number: u64 = id.parse().unwrap();
+        for piece in [
+            r#"{"message":"m","index":1,"text":"you","end":true}"#,
+            r#"{"message":"m","index":0,"text":"Hello "}"#,
+        ] {
+            let socket = socket.clone();
+            let told = spawn_blocking(move || mphant_term::report(&socket, number, SAYS, piece));
+            told.await.unwrap().unwrap();
+        }
+        let heard = async {
+            loop {
+                let (texts, _) = terminals.writes(&id).unwrap();
+                if let [text] = &texts[..]
+                    && text.over
+                {
+                    return text.text.to_string();
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let heard = timeout(Duration::from_secs(5), heard).await.unwrap();
+        assert_eq!(heard, "Hello you");
+        // The next hub gets what the terminal remembers.
+        let host = [OsString::from("/usr/bin/false")];
+        let (_host, mut events) = Host::connect(&home.join("hub"), &host).await.unwrap();
+        let Some(HostEvent::Held(held)) = events.recv().await else {
+            panic!("no terminal is held");
+        };
+        assert!(!held.labels.contains_key(SAYS), "{:?}", held.labels);
         std::fs::remove_dir_all(home).unwrap();
     }
 

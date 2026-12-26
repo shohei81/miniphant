@@ -924,12 +924,7 @@ pub(crate) fn writing(
         // Who writes it: `▣  Build · Scripted`.
         bottom = (start..last).rev().find(shows);
     }
-    let rows = bottom.and_then(|bottom| {
-        Some(RowSpan {
-            top: (start..=bottom).find(shows)? as u16,
-            bottom: bottom as u16,
-        })
-    });
+    let rows = bottom.and_then(|bottom| Some(((start..=bottom).find(shows)?, bottom)));
     (from.is_some(), rows)
 }
 

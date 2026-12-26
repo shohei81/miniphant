@@ -80,8 +80,12 @@ fn a_machine_that_is_away_is_not_offered() {
     let mut away = machines();
     away[1].connected = false;
     app.machines(away.clone());
-    app.types("lab:");
-    assert_eq!(app.picker().query, "lab:");
+    assert!(
+        app.picker()
+            .strip
+            .iter()
+            .all(|item| item.part != StripPart::Machine)
+    );
     app.keys("<Esc>");
     away[0].connected = false;
     app.machines(away);

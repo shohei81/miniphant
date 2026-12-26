@@ -11,8 +11,8 @@ use crate::key::{Code, Key, symbols};
 use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
-    Effect, Found, Harness, PickerRow, Position, Response, SessionRef, StartOptions, Status, View,
-    command, fuzzy, icon,
+    Effect, Found, PickerRow, Position, Response, SessionRef, StartOptions, Status, View, command,
+    fuzzy, icon,
 };
 
 impl Desk {

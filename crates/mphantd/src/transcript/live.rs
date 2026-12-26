@@ -10,6 +10,7 @@ use mphant_protocol::{ChatMessage, Role};
 
 use super::messages::{Transcript, now};
 use super::step::shorten;
+use super::{MAX_TEXT, attached};
 use crate::terminals::Text;
 use crate::written::same;
 

@@ -9,8 +9,8 @@ use common::{Home, Step, start_fake_hub, welcome};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mphant_protocol::{
-    AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, Request,
-    ServerMessage, Session, UsageWindow,
+    AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, NewSession,
+    Request, ServerMessage, Session, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -262,12 +262,13 @@ async fn a_new_session_starts_here_and_prints_its_number() {
     let (home, got) = start("new").await;
     let here = std::fs::canonicalize(".").unwrap();
     let here = here.to_str().unwrap();
-    let new = |cwd: &str, harness: Option<&str>, vim| Command::NewSession {
-        cwd: cwd.into(),
-        harness: harness.map(str::to_owned),
-        text: None,
-        viewport: None,
-        vim,
+    let new = |cwd: &str, harness: Option<&str>, vim| {
+        Command::NewSession(NewSession {
+            cwd: cwd.into(),
+            harness: harness.map(str::to_owned),
+            vim,
+            ..NewSession::default()
+        })
     };
 
     // A shell has no text field to give a Vim mode.
@@ -416,6 +417,28 @@ async fn files_lists_a_folder_or_prints_a_file_and_diff_a_patch() {
     let diff = home.json(&["diff", "3", "--json"]);
     assert_eq!(diff["files"][0]["path"], "a.txt");
     assert_eq!(diff["files"][0]["hunks"][0]["lines"], json!(["+hi"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_are_listed_once_all_were_heard() {
+    let (home, _) = start("agents").await;
+    assert_eq!(
+        home.ok(&["agents"]),
+        "claude  Claude Code 2.1.358, signed in: Claude Max\n  \
+         uses opus with effort high unless told otherwise\n  \
+         opus   Opus 5.6   low high\n  \
+         haiku  Haiku 5.5\n\
+         grok  Grok Build, not installed\n"
+    );
+    let agents = home.json(&["agents", "claude", "--json"]);
+    assert_eq!(agents["agents"][0]["signed_in"], true);
+    assert_eq!(
+        agents["agents"][0]["models"][0]["efforts"],
+        json!(["low", "high"])
+    );
+    assert_eq!(agents["agents"][1], Value::Null);
+    let out = home.mph(&["agents", "clod"]);
+    assert_eq!(out.status.code(), Some(1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

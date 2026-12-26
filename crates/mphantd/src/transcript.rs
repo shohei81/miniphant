@@ -7,7 +7,9 @@
 //!
 //! [`reader`] follows a transcript, one module for each harness says what
 //! its entries mean, [`messages`] keeps what they made, and [`step`] and
-//! [`patch`] make out what the agent did.
+//! [`patch`] make out what the agent did, [`attached`] which files the user
+//! sent. An answer is written down when it
+//! is complete: [`live`] shows it until then.
 
 mod attached;
 mod claude;

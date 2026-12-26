@@ -1,0 +1,190 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+use crate::agents::named;
+
+fn harness(name: &str, account: AgentAccount) -> Harness {
+    let model = |id: &str, efforts: &[&str]| AgentModel {
+        id: id.into(),
+        title: id.to_uppercase(),
+        efforts: efforts.iter().map(|&e| e.into()).collect(),
+        ..AgentModel::default()
+    };
+    Harness {
+        name: name.into(),
+        title: named(name).unwrap().title.into(),
+        installed: true,
+        version: None,
+        account,
+        models: vec![model("big", &["low", "high"]), model("small", &[])],
+        default_model: Some("big".into()),
+        default_effort: None,
+        detail: None,
+        steps: Vec::new(),
+    }
+}
+
+fn signed_in() -> AgentAccount {
+    AgentAccount::SignedIn {
+        with: String::new(),
+    }
+}
+
+#[test]
+fn only_what_is_listed_is_taken_and_a_refusal_says_what_is() {
+    let claude = harness("claude", signed_in());
+    let refused = |model, effort| refusal(&claude, model, effort);
+    assert_eq!(refused(Some("big"), Some("high")), None);
+    assert_eq!(refused(None, Some("low")), None);
+    assert_eq!(
+        refused(Some("huge"), None).as_deref(),
+        Some("Claude Code has no model `huge`. It has big, small.")
+    );
+    assert_eq!(
+        refused(None, Some("max")).as_deref(),
+        Some("BIG has no effort `max`. It has low, high.")
+    );
+    assert_eq!(
+        refused(Some("small"), Some("low")).as_deref(),
+        Some("SMALL has no effort to choose.")
+    );
+    let unknown = Harness {
+        default_model: None,
+        ..claude.clone()
+    };
+    let why = refusal(&unknown, None, Some("low")).unwrap();
+    assert!(why.starts_with("Choose a model"), "{why}");
+    let many = (0..20).map(|n| n.to_string()).collect::<Vec<_>>();
+    assert!(has(many.iter().map(String::as_str)).ends_with("11 and 8 more."));
+}
+
+#[test]
+fn grok_is_started_only_when_it_is_surely_signed_in() {
+    let refused = |account| refusal(&harness("grok", account), None, None);
+    assert_eq!(refused(signed_in()), None);
+    assert!(
+        refused(AgentAccount::SignedOut)
+            .unwrap()
+            .contains("not signed in")
+    );
+    assert!(refused(AgentAccount::Unknown).is_some());
+    let codex = harness("codex", AgentAccount::SignedOut);
+    assert_eq!(refusal(&codex, None, None), None);
+}
+
+/// A user whose shell is one that finds these programs and nothing else.
+fn user(test: &str, programs: &[(&str, &str)]) -> (PathBuf, Offers) {
+    let dir = std::env::temp_dir().join(format!("mphd-offers-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    let write = |path: PathBuf, text: String| {
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    for (name, script) in programs {
+        write(dir.join("bin").join(name), format!("#!/bin/sh\n{script}\n"));
+    }
+    let home = dir.display();
+    let shell = write(
+        dir.join("sh"),
+        format!(
+            "#!/bin/sh\necho hello\nHOME={home} PATH={home}/bin:/usr/bin:/bin exec /bin/sh -c \"$4\"\n"
+        ),
+    );
+    let offers = Offers::new(shell.to_str().unwrap().into());
+    (dir, offers)
+}
+
+async fn until<T>(mut found: impl AsyncFnMut() -> Option<T>) -> T {
+    for _ in 0..600 {
+        if let Some(found) = found().await {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it never came");
+}
+
+#[tokio::test]
+async fn an_answer_does_not_wait_for_one_that_hangs() {
+    let (dir, offers) = user(
+        "hangs",
+        &[
+            ("omp", "sleep 60"),
+            (
+                "codex",
+                "case $1 in --version) echo 1.2;; login) echo Not logged in; exit 1;; esac",
+            ),
+        ],
+    );
+    let started = Instant::now();
+    let (harnesses, _, more) = offers.now().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!((harnesses.len(), more), (KNOWN.len(), true));
+    // What the other one says is there all the same; macOS looks at a new
+    // program before its first run, which may take longer than one has.
+    let done = until(async || {
+        let (harnesses, _, more) = offers.now().await;
+        let codex = harnesses.iter().find(|h| h.name == "codex")?;
+        (!more && codex.account != AgentAccount::Unknown).then_some(harnesses)
+    })
+    .await;
+    assert_eq!(done.iter().filter(|h| h.installed).count(), 2);
+    let codex = done.iter().find(|h| h.name == "codex").unwrap();
+    assert_eq!(codex.account, AgentAccount::SignedOut);
+    assert_eq!(codex.steps, [SetUpStep::SignIn]);
+    let claude = done.iter().find(|h| h.name == "claude").unwrap();
+    assert_eq!(claude.steps, [SetUpStep::Install]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn after_a_set_up_the_harnesses_are_asked_again() {
+    let (dir, offers) = user("set-up", &[]);
+    let grok = named("grok").unwrap();
+    let about = async |offers: &Offers| {
+        until(async || {
+            let (harnesses, _, more) = offers.now().await;
+            let grok = harnesses.into_iter().find(|h| h.name == "grok");
+            grok.filter(|_| !more)
+        })
+        .await
+    };
+    assert!(!about(&offers).await.installed);
+    // It ended without the program being there for a new shell.
+    drop(offers.setting_up(grok, SetUpStep::Install));
+    let missed = about(&offers).await;
+    assert!(missed.detail.unwrap().contains("PATH"));
+
+    let program = dir.join("bin/grok");
+    let script = "case $1 in whoami) echo '{\"isAuthenticated\":false}';; *) echo You are not authenticated.;; esac";
+    fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    drop(offers.setting_up(grok, SetUpStep::Install));
+    let there = about(&offers).await;
+    assert!(there.installed && there.detail.is_none());
+    let why = offers
+        .check(grok, None, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("Grok Build"), "{why}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_environment_is_the_one_of_a_login_shell() {
+    // Whatever the profile prints is not taken for it.
+    let (dir, offers) = user("env", &[]);
+    let env = environment(&offers.0.shell).await;
+    let path = env.get("PATH").unwrap();
+    assert!(path.starts_with(dir.to_str().unwrap()), "{path}");
+    assert!(!environment("/bin/sh").await.path().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}

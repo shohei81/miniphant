@@ -9,6 +9,12 @@ use tokio::process::Command;
 
 use crate::store;
 
+mod offers;
+mod said;
+
+pub(crate) use offers::{Choice, Offers, limit};
+pub(crate) use said::{Asked, Env};
+
 /// A coding agent the hub knows.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Known {
@@ -322,12 +328,14 @@ export default function (pi) {
 
 /// Runs `agent` in the user's login shell, so that it has their `PATH` and
 /// environment, and leaves such a shell behind when it ends. With `vim`, it
-/// starts in its Vim mode if it has one that can be asked for this once. What
-/// the harness is told is in files in `dir` and in the environment, so that
-/// no shell has to quote it. `cli` is the `mph` its hook runs.
+/// starts in its Vim mode if it has one that can be asked for this once; the
+/// model and effort of `choice` count this once too. What the harness is told
+/// is in files in `dir` and in the environment, so that no shell has to quote
+/// it. `cli` is the `mph` its hook runs.
 pub(crate) fn start(
     agent: &Known,
     vim: bool,
+    choice: &Choice,
     shell: &str,
     dir: &Path,
     cli: &Path,
@@ -341,6 +349,8 @@ pub(crate) fn start(
     };
     const SETTINGS: &str = "MPHANT_START_SETTINGS";
     const SESSION: &str = "MPHANT_START_SESSION";
+    const MODEL: &str = "MPHANT_START_MODEL";
+    const EFFORT: &str = "MPHANT_START_EFFORT";
     match agent.name {
         "claude" => {
             // Settings given like this add to the user's own.
@@ -400,6 +410,34 @@ pub(crate) fn start(
         // none that is known.
         _ => {}
     }
+    if let Some(model) = &choice.model {
+        let flag = match agent.name {
+            "claude" | "omp" => Some("--model"),
+            "codex" | "grok" => Some("-m"),
+            // Its flag would make it the model of every later start.
+            _ => None,
+        };
+        if let Some(flag) = flag {
+            give(&mut command, flag, MODEL, model.clone());
+        }
+    }
+    if let Some(effort) = &choice.effort {
+        let given = match agent.name {
+            "claude" => Some(("--effort", effort.clone())),
+            "omp" => Some(("--thinking", effort.clone())),
+            "codex" => Some(("-c", format!("model_reasoning_effort={effort}"))),
+            // Grok's flag writes it into the user's settings.
+            _ => None,
+        };
+        if let Some((flag, value)) = given {
+            give(&mut command, flag, EFFORT, value);
+        }
+    }
+    if let Some((name, settings)) = settings(agent, choice)? {
+        // In front of the command, as the user's profile may set it too.
+        command = format!("{name}=\"${SETTINGS}\" {command}");
+        env.push((SETTINGS.to_owned(), settings));
+    }
     command.push_str("; exec \"$SHELL\" -l -i");
     let runs = if plain(shell) { shell } else { "/bin/sh" };
     Ok(Start {
@@ -409,6 +447,144 @@ pub(crate) fn start(
         env,
         session,
     })
+}
+
+/// The settings that carry a choice to a harness without flags for it, and
+/// the variable it reads them from: the user's own with the choice added.
+fn settings(agent: &Known, choice: &Choice) -> Result<Option<(&'static str, String)>> {
+    let mut made = json!({});
+    match agent.name {
+        "opencode" => {
+            let Some(model) = &choice.model else {
+                return Ok(None);
+            };
+            made["model"] = json!(model);
+            // A model of an agent's own would count over the other.
+            for name in ["build", "plan"] {
+                made["agent"][name]["model"] = json!(model);
+                if let Some(effort) = &choice.effort {
+                    made["agent"][name]["variant"] = json!(effort);
+                }
+            }
+            // What was used last with the model counts over both, unless there
+            // is no such thing.
+            if let Some(used) = &choice.used
+                && let Some((provider, id)) = model.split_once('/')
+            {
+                made["provider"][provider]["models"][id]["variants"][used]["disabled"] =
+                    json!(true);
+            }
+        }
+        "grok" => {
+            let Some(effort) = &choice.effort else {
+                return Ok(None);
+            };
+            made["models"]["default_reasoning_effort"] = json!(effort);
+            if let Some(model) = &choice.model {
+                made["models"]["default"] = json!(model);
+            }
+        }
+        _ => return Ok(None),
+    }
+    let name = offers::settings_variable(agent.name).expect("both have one");
+    let settings = match &choice.settings {
+        None => made,
+        Some(own) => {
+            let mut own: Value = serde_json::from_str(own)
+                .ok()
+                .filter(Value::is_object)
+                .with_context(|| {
+                    format!("`{name}` is set and no JSON, so no choice can be added to it.")
+                })?;
+            merge(&mut own, made);
+            own
+        }
+    };
+    Ok(Some((name, settings.to_string())))
+}
+
+/// Puts what `over` says into `into`, and leaves the rest of it.
+fn merge(into: &mut Value, over: Value) {
+    match (into, over) {
+        (Value::Object(into), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(into.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (into, over) => *into = over,
+    }
+}
+
+/// What installs a harness, or signs the user in to it: its maker's own
+/// command, for `sh`. With a code to type elsewhere where it has that, as the
+/// user may sit at another machine.
+fn set_up_command(agent: &Known, step: SetUpStep) -> Option<&'static str> {
+    Some(match (step, agent.name) {
+        // The script is there as a whole before any of it runs, and it can
+        // ask something.
+        (SetUpStep::Install, "claude") => {
+            r#"s=$(curl -fsSL https://claude.ai/install.sh) && bash -c "$s""#
+        }
+        (SetUpStep::Install, "codex") => {
+            r#"s=$(curl -fsSL https://chatgpt.com/codex/install.sh) && sh -c "$s""#
+        }
+        (SetUpStep::Install, "omp") => r#"s=$(curl -fsSL https://omp.sh/install) && sh -c "$s""#,
+        // The first version, whose models can be chosen, where it is to be
+        // had; the script gets the second.
+        (SetUpStep::Install, "opencode") => {
+            r#"if command -v npm >/dev/null; then npm install -g opencode-ai@1
+elif command -v brew >/dev/null; then brew install anomalyco/tap/opencode
+else s=$(curl -fsSL https://opencode.ai/v2/install) && bash -c "$s"
+fi"#
+        }
+        (SetUpStep::Install, "grok") => {
+            r#"s=$(curl -fsSL https://x.ai/cli/install.sh) && bash -c "$s""#
+        }
+        (SetUpStep::SignIn, "claude") => "claude auth login",
+        (SetUpStep::SignIn, "codex") => "codex login --device-auth",
+        (SetUpStep::SignIn, "omp") => "omp login",
+        (SetUpStep::SignIn, "opencode") => "opencode auth login",
+        (SetUpStep::SignIn, "grok") => "grok login --device-auth",
+        _ => return None,
+    })
+}
+
+/// Runs what [`set_up_command`] says in the user's login shell, and ends with
+/// it; when it went wrong, only after the user has read why.
+pub(crate) fn set_up(agent: &Known, step: SetUpStep, shell: &str) -> Result<Start> {
+    let command = set_up_command(agent, step).with_context(|| {
+        let what = match step {
+            SetUpStep::Install => "install",
+            SetUpStep::SignIn => "sign in to",
+        };
+        format!("Miniphant does not know how to {what} {}", agent.title)
+    })?;
+    let script = format!(
+        "{command}\n[ $? = 0 ] || {{ printf '\\n%s\\n' 'That did not work. Enter closes this.'; read -r _; }}\n"
+    );
+    let runs = if plain(shell) { shell } else { "/bin/sh" };
+    let argv = [runs, "-l", "-i", "-c", "exec /bin/sh -c \"$MPHANT_SET_UP\""];
+    Ok(Start {
+        argv: argv.map(str::to_owned).to_vec(),
+        env: vec![
+            ("SHELL".to_owned(), shell.to_owned()),
+            ("MPHANT_SET_UP".to_owned(), script),
+        ],
+        session: None,
+    })
+}
+
+/// Has `command` run in a session of its own: an interactive shell would else
+/// take the terminal of a hub that was started from one, and a program could
+/// ask something there. It leads a process group, too.
+fn isolate(command: &mut Command) {
+    // SAFETY: `setsid` is safe between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
 }
 
 /// `text` as one word for `sh`.
@@ -431,52 +607,6 @@ fn uuid() -> Result<String> {
         &hex[20..],
     ]
     .join("-"))
-}
-
-/// How long the user's shell may take to say its `PATH`.
-const SHELL_START: Duration = Duration::from_secs(10);
-
-/// The `PATH` programs have in a terminal of the user, which a hub started
-/// with the system does not have itself.
-pub(crate) async fn path(shell: &str) -> OsString {
-    let own = std::env::var_os("PATH").unwrap_or_default();
-    if !plain(shell) {
-        return own;
-    }
-    const MARK: &str = "mphant-path:";
-    let mut command = Command::new(shell);
-    command
-        .args(["-l", "-i", "-c", "printf '\\nmphant-path:%s\\n' \"$PATH\""])
-        .env("SHELL", shell)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    // SAFETY: `setsid` is safe between fork and exec. An interactive shell
-    // would else take the terminal of a hub that was started from one.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let said = match timeout(SHELL_START, command.output()).await {
-        Ok(Ok(output)) => String::from_utf8_lossy(&output.stdout).into_owned(),
-        _ => return own,
-    };
-    said.lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(MARK))
-        .filter(|path| !path.is_empty())
-        .map_or(own, OsString::from)
-}
-
-/// The agents whose program is on `path`.
-pub(crate) fn installed(path: &OsStr) -> HashSet<&'static str> {
-    KNOWN
-        .iter()
-        .filter(|known| crate::files::program(path, known.program).is_some())
-        .map(|known| known.name)
-        .collect()
 }
 
 /// Whether the shell `pid` still runs what [`start`] gave it, and has not
@@ -723,6 +853,8 @@ fn account_shell() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn runs(line: &str) -> Option<&'static str> {
@@ -797,8 +929,17 @@ mod tests {
     fn vim_mode_is_asked_for_this_once_and_values_go_by_the_environment() {
         let dir = std::env::temp_dir().join(format!("mphd-starts-{}", std::process::id()));
         let cli = Path::new("/Applications/It's here/mph");
-        let start =
-            |name: &str, vim| start(named(name).unwrap(), vim, "/bin/zsh", &dir, cli).unwrap();
+        let start = |name: &str, vim| {
+            start(
+                named(name).unwrap(),
+                vim,
+                &Choice::default(),
+                "/bin/zsh",
+                &dir,
+                cli,
+            )
+            .unwrap()
+        };
         let settings = |start: &Start| {
             let (_, path) = start
                 .env
@@ -834,15 +975,118 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[tokio::test]
-    async fn the_path_is_the_one_of_a_login_shell() {
-        // Whatever the profile prints is not taken for it.
-        assert!(!path("/bin/sh").await.is_empty());
+    #[test]
+    fn a_choice_goes_to_each_harness_the_way_it_keeps_for_this_once() {
+        let dir = std::env::temp_dir().join(format!("mphd-choices-{}", std::process::id()));
+        let chosen = |name: &str, choice: &Choice| {
+            let agent = named(name).unwrap();
+            start(agent, false, choice, "/bin/zsh", &dir, Path::new("/mph"))
+        };
+        let choice = Choice {
+            model: Some("a/b c".into()),
+            effort: Some("high".into()),
+            ..Choice::default()
+        };
+        for (name, flags, effort) in [
+            (
+                "claude",
+                " --model \"$MPHANT_START_MODEL\" --effort \"$MPHANT_START_EFFORT\";",
+                "high",
+            ),
+            (
+                "omp",
+                " --model \"$MPHANT_START_MODEL\" --thinking \"$MPHANT_START_EFFORT\";",
+                "high",
+            ),
+            (
+                "codex",
+                "codex -m \"$MPHANT_START_MODEL\" -c \"$MPHANT_START_EFFORT\";",
+                "model_reasoning_effort=high",
+            ),
+        ] {
+            let start = chosen(name, &choice).unwrap();
+            assert!(start.argv[4].contains(flags), "{name}: {}", start.argv[4]);
+            let has = |name: &str, value: &str| start.env.contains(&(name.into(), value.into()));
+            assert!(has("MPHANT_START_MODEL", "a/b c") && has("MPHANT_START_EFFORT", effort));
+        }
+
+        // As JSON, beside what the user gives that way.
+        let given = |start: &Start| -> Value {
+            let (_, given) = start.env.last().unwrap();
+            serde_json::from_str(given).unwrap()
+        };
+        let own = Choice {
+            settings: Some(
+                r#"{"theme":"x","agent":{"build":{"prompt":"p","model":"old"}}}"#.into(),
+            ),
+            used: Some("low".into()),
+            ..choice.clone()
+        };
+        let opencode = chosen("opencode", &own).unwrap();
         assert!(
-            !path("/bin/bash")
-                .await
-                .to_string_lossy()
-                .contains("mphant-path")
+            opencode.argv[4]
+                .starts_with("OPENCODE_CONFIG_CONTENT=\"$MPHANT_START_SETTINGS\" opencode;")
         );
+        assert_eq!(
+            given(&opencode),
+            json!({
+                "theme": "x",
+                "model": "a/b c",
+                "agent": {
+                    "build": { "prompt": "p", "model": "a/b c", "variant": "high" },
+                    "plan": { "model": "a/b c", "variant": "high" },
+                },
+                "provider": { "a": { "models": { "b c": {
+                    "variants": { "low": { "disabled": true } },
+                } } } },
+            })
+        );
+        let grok = chosen("grok", &choice).unwrap();
+        assert!(
+            grok.argv[4].starts_with(
+                "GROK_CONFIG=\"$MPHANT_START_SETTINGS\" grok -m \"$MPHANT_START_MODEL\";"
+            ),
+            "{}",
+            grok.argv[4]
+        );
+        assert_eq!(given(&grok)["models"]["default_reasoning_effort"], "high");
+        let odd = Choice {
+            settings: Some("not json".into()),
+            ..own
+        };
+        assert!(chosen("opencode", &odd).is_err());
+        for name in ["opencode", "grok"] {
+            let plain = chosen(name, &Choice::default()).unwrap();
+            assert!(plain.argv[4].starts_with(&format!("{name};")));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_set_up_ends_with_its_command_unless_that_went_wrong() {
+        let codex = named("codex").unwrap();
+        let start = set_up(codex, SetUpStep::SignIn, "/bin/sh").unwrap();
+        let runs = |fake: &str| {
+            let (_, script) = start.env.last().unwrap();
+            let script = script.replace("codex login --device-auth", fake);
+            let done = std::process::Command::new(&start.argv[0])
+                .args(["-c", &start.argv[4]])
+                .env("MPHANT_SET_UP", script)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            String::from_utf8(done.stdout).unwrap()
+        };
+        assert!(
+            start
+                .env
+                .last()
+                .unwrap()
+                .1
+                .contains("codex login --device-auth")
+        );
+        assert_eq!(runs("echo in"), "in\n");
+        assert_eq!(runs("false"), "\nThat did not work. Enter closes this.\n");
+        assert!(set_up(named("amp").unwrap(), SetUpStep::Install, "/bin/sh").is_err());
     }
 }

@@ -106,6 +106,15 @@ pub struct DeviceInfo {
     /// It is the one that asked.
     #[serde(default)]
     pub this: bool,
+    /// The same for one device on every machine it is paired with, in hex.
+    /// Absent for one that has no key, as it came over SSH or runs here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The hub on the device's own computer, by its certificate's
+    /// fingerprint in hex, so that a list can show the two as one. Only the
+    /// device's word ([`Command::OwnHub`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// An invitation to another machine, one of those that
@@ -334,6 +343,83 @@ pub struct Harness {
     pub steps: Vec<SetUpStep>,
 }
 
+/// Whether the user is signed in to a harness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AgentAccount {
+    SignedOut,
+    SignedIn {
+        /// With what, in two or three words without a name or an address:
+        /// `Claude Max`, `ChatGPT`, `API key`, `3 providers`. May be empty.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        with: String,
+    },
+    /// The hub cannot tell, or not yet.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// A model a harness offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AgentModel {
+    /// What [`NewSession::model`] takes, e.g. `opus` or `openai/gpt-6`.
+    pub id: String,
+    /// What people call it, e.g. `Opus 5.6`.
+    pub title: String,
+    /// What tells it from others, in a few words, e.g. its provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The efforts it can work with, for [`NewSession::effort`], the
+    /// smallest first where the harness has an order: its own words, such as
+    /// `high`. Empty when it has none to choose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    /// The one of them it uses when none is chosen, when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// What a harness needs before it can be used: [`Command::SetUpAgent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetUpStep {
+    Install,
+    SignIn,
+}
+
+/// A session to open: [`Command::NewSession`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSession {
+    /// An existing folder of the hub's machine, absolute or starting with
+    /// `~`.
+    pub cwd: String,
+    /// A [`Harness::name`]; the user's shell without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// An [`AgentModel::id`] the harness lists, for this session; without
+    /// one the harness decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// One of the model's [`AgentModel::efforts`], or of the default model's
+    /// without `model`; without one the harness decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// What the hub submits once it takes input: to a harness as the first
+    /// message, unless it asks something first
+    /// ([`ServerMessage::SessionOpened`]'s `unsent`); to a shell as a
+    /// command line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The size of its terminal until a device attaches with another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<Viewport>,
+    /// A harness that has a Vim mode for its text field starts in it, this
+    /// once: its own settings stay as the user left them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vim: bool,
+}
+
 /// A folder the hub proposes for a new session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownFolder {
@@ -530,33 +616,27 @@ pub enum Command {
     /// [`ServerMessage::StartOptions`], at once with what is known: when
     /// that says there is `more` on its way, ask again after a second.
     StartOptions,
+    /// Opens a session in which the harness's own command installs it or
+    /// signs the user in ([`Harness::steps`]). It ends with that command;
+    /// what [`Command::StartOptions`] says is read anew then. Answered with
+    /// [`ServerMessage::SessionOpened`].
+    SetUpAgent {
+        /// A [`Harness::name`].
+        harness: String,
+        step: SetUpStep,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewport: Option<Viewport>,
+    },
     /// Lists the folders in `path`, for choosing where a session works: an
     /// absolute folder of the hub's machine, `~` for the home folder.
     /// Hidden ones are left out. Answered with [`ServerMessage::Folders`].
     /// Needs control access: it looks beyond the folders sessions work in.
     Folders { path: String },
-    /// Opens a terminal in `cwd`, an existing folder of the hub's machine
-    /// (absolute, or starting with `~`), running `harness`, a
-    /// [`Harness::name`], or the user's shell without one. Answered with
-    /// [`ServerMessage::SessionOpened`] once the harness takes input or asks
-    /// something. With `text`, the hub then submits it: to a harness as the
-    /// first message, unless it asks something first
-    /// ([`ServerMessage::SessionOpened`]'s `unsent`); to a shell as a
-    /// command line. The terminal has the size of `viewport` until a device
-    /// attaches with another. With `vim`, a harness that has a Vim mode for
-    /// its text field starts in it, this once: its own settings stay as the
-    /// user left them.
-    NewSession {
-        cwd: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        harness: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        text: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        viewport: Option<Viewport>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        vim: bool,
-    },
+    /// Opens a terminal, running a harness or the user's shell. Answered
+    /// with [`ServerMessage::SessionOpened`] once the harness takes input or
+    /// asks something. Refused with a model or an effort the harness does
+    /// not list, and for a harness whose start would sign the user in.
+    NewSession(NewSession),
     /// Ends the session: its terminal and every program in it.
     CloseSession { session: String },
     /// Gives the session a name of the user's choosing, or takes it back
@@ -753,6 +833,13 @@ pub enum Command {
     /// Ends a device's pairing and its connections, which may be this one.
     /// Answered with [`ServerMessage::Devices`].
     RevokeDevice { name: String },
+    /// Which hub runs on this device's own computer, by its certificate's
+    /// fingerprint in hex, or that none does: [`DeviceInfo::machine`]. From
+    /// [`PROTOCOL_VERSION`] 18 on; read-only devices may say it.
+    OwnHub {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hub: Option<String>,
+    },
     /// Hands the device that used the invitation `ticket`
     /// ([`ServerMessage::Invited`]) more machines, which it hears of with
     /// [`ServerMessage::Introduced`], now or when it connects within ten
@@ -821,6 +908,10 @@ pub enum ServerMessage {
         /// The folders sessions were last started in, the latest first, then
         /// those the hub knows from elsewhere, the likeliest first.
         folders: Vec<KnownFolder>,
+        /// The harnesses are being asked now: what is said of them may be
+        /// old or missing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     /// Answers [`Command::Folders`], by name.
     Folders {
@@ -1373,13 +1464,10 @@ mod tests {
         let open: Command = serde_json::from_str(r#"{"type":"new_session","cwd":"~"}"#).unwrap();
         assert_eq!(
             open,
-            Command::NewSession {
+            Command::NewSession(NewSession {
                 cwd: "~".into(),
-                harness: None,
-                text: None,
-                viewport: None,
-                vim: false,
-            }
+                ..NewSession::default()
+            })
         );
     }
 

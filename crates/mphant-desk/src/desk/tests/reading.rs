@@ -445,6 +445,28 @@ fn the_keys_are_listed_in_a_window_of_their_own() {
         lines.into_iter().any(|line| line.text.contains(text))
     };
     assert!(find(&app, "<C-w>l"));
+    let lines = app.desk.lines(app.focus(), 0, 1000);
+    let line = lines
+        .iter()
+        .find(|line| line.text.contains("Split right"))
+        .unwrap();
+    let pieces: Vec<_> = line
+        .spans
+        .iter()
+        .map(|span| {
+            (
+                span.paint,
+                &line.text[span.start as usize..span.end as usize],
+            )
+        })
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            (Paint::Key, "<C-w>v  <Space>wv"),
+            (Paint::Command, "window.vsplit")
+        ]
+    );
     app.desk.set_japanese(true);
     assert!(find(&app, "右に分割"));
     app.desk

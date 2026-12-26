@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::{
-    AgentCommand, AgentField, Block, Choice, Composer, InputArea, Popup, Question, QuestionKind,
-    Rows, Scroll,
+    AgentCommand, AgentField, Attachment, Block, Choice, Composer, InputArea, Popup, Question,
+    QuestionKind, Rows, Scroll,
 };
 
 /// The rows of a terminal of 30 in which an agent takes input.

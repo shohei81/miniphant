@@ -94,27 +94,27 @@ impl Hub {
         let hub = self.clone();
         let session: Arc<str> = session.into();
         let polled = tokio::task::spawn_blocking(move || {
-            follower.poll(
-                reference.as_ref(),
-                &hub.config.transcripts,
-                |rev, update| {
-                    let message = match update {
-                        transcript::Update::Message(message) => ServerMessage::SessionChat {
-                            session: session.to_string(),
-                            message,
-                        },
-                        transcript::Update::Cleared => ServerMessage::SessionCleared {
-                            session: session.to_string(),
-                        },
-                    };
-                    let json = serde_json::to_string(&message).expect("session updates serialize");
-                    let _ = hub.session_events.send(SessionEvent {
-                        session: session.clone(),
-                        rev,
-                        json: json.into(),
-                    });
-                },
-            );
+            let mut publish = |rev, update| {
+                let message = match update {
+                    transcript::Update::Message(message) => ServerMessage::SessionChat {
+                        session: session.to_string(),
+                        message,
+                    },
+                    transcript::Update::Cleared => ServerMessage::SessionCleared {
+                        session: session.to_string(),
+                    },
+                };
+                let json = serde_json::to_string(&message).expect("session updates serialize");
+                let _ = hub.session_events.send(SessionEvent {
+                    session: session.clone(),
+                    rev,
+                    json: json.into(),
+                });
+            };
+            if reads {
+                follower.poll(reference.as_ref(), &hub.config.transcripts, &mut publish);
+            }
+            follower.write(writes.0, writes.1, publish);
         });
         if let Err(e) = polled.await {
             eprintln!("mphd: following a session failed: {e}");

@@ -9,8 +9,9 @@ use std::time::Duration;
 use mphant_client::{Connection, Received};
 use mphant_protocol::stream::{Frame, WINDOW};
 use mphant_protocol::{
-    Changes, ChatMessage, Command, FileBody, MAX_TRANSFER_BYTES, QuestionKind, Role, ServerMessage,
-    Session, SessionStatus, StepKind, TerminalState, Viewport,
+    AgentAccount, Changes, ChatMessage, Command, FileBody, Harness, MAX_TRANSFER_BYTES,
+    MessageFile, NewSession, QuestionKind, Role, ServerMessage, Session, SessionStatus, SetUpStep,
+    StepKind, TerminalState, Viewport,
 };
 use mphant_term::{Screen, Size};
 use serde_json::json;
@@ -442,6 +443,63 @@ async fn sessions_outlive_the_hub() {
         said,
         [(Role::User, "hello"), (Role::Agent, "you said hello")]
     );
+}
+
+#[tokio::test]
+async fn an_agent_is_signed_in_to_and_started_with_a_choice() {
+    let home = Home::new("choice");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let claude = laptop
+        .claude(|claude| claude.account != AgentAccount::Unknown && claude.version.is_some())
+        .await;
+    assert_eq!(claude.account, AgentAccount::SignedOut);
+    assert_eq!(claude.version.as_deref(), Some("2.1.358"));
+    assert_eq!(claude.steps, [SetUpStep::SignIn]);
+
+    let signs_in = Command::SetUpAgent {
+        harness: "claude".into(),
+        step: SetUpStep::SignIn,
+        viewport: Some(viewport(80, 24)),
+    };
+    let ServerMessage::SessionOpened { session, .. } = laptop.ask(signs_in).await else {
+        panic!("no session to sign in");
+    };
+    let listed = laptop.session(&session).unwrap();
+    assert_eq!(
+        (listed.name.as_str(), &listed.agent),
+        ("Claude Code", &None)
+    );
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    laptop.row("Paste code here:").await;
+    laptop.write("right\r").await;
+    laptop
+        .until("the end of it", |d| d.session(&session).is_none())
+        .await;
+    let claude = laptop
+        .claude(|claude| claude.account != AgentAccount::SignedOut && !claude.models.is_empty())
+        .await;
+    let with = "Claude Max".to_owned();
+    assert_eq!(claude.account, AgentAccount::SignedIn { with });
+
+    let mut start = NewSession {
+        cwd: home.project().to_str().unwrap().into(),
+        harness: Some("claude".into()),
+        model: Some("opus-9".into()),
+        effort: Some("high".into()),
+        ..NewSession::default()
+    };
+    let why = laptop.refused(Command::NewSession(start.clone())).await;
+    assert_eq!(why, "Claude Code has no model `opus-9`. It has opus.");
+    assert!(laptop.sessions.is_empty());
+    start.model = Some("opus".into());
+    let answer = laptop.ask(Command::NewSession(start)).await;
+    assert!(
+        matches!(answer, ServerMessage::SessionOpened { .. }),
+        "{answer:?}"
+    );
+    let with = std::fs::read_to_string(home.user().join("started-with")).unwrap();
+    assert!(with.contains(" --model opus --effort high"), "{with}");
 }
 
 #[tokio::test]

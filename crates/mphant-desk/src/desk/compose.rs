@@ -11,9 +11,9 @@ use crate::editor::{Did, Editor};
 use crate::key::{Code, Key, symbols};
 use crate::keymap::Scope;
 use crate::{
-    AgentCommand, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow, Popup,
-    Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, WindowId, fuzzy,
-    icon,
+    AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
+    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, WindowId,
+    fuzzy, icon,
 };
 
 /// How many messages are remembered for each session.

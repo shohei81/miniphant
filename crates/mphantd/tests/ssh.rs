@@ -19,7 +19,8 @@ use mphant_client::{
 };
 use mphant_protocol::login::{Enroll, Login, Reach};
 use mphant_protocol::{
-    ChatMessage, Command, DeviceKind, PROTOCOL_VERSION, ServerMessage, TerminalState, Viewport, hex,
+    ChatMessage, Command, DeviceKind, NewSession, PROTOCOL_VERSION, ServerMessage, TerminalState,
+    Viewport, hex,
 };
 use mphantd::devices;
 use sshd::Sshd;

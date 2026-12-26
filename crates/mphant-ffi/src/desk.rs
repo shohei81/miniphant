@@ -3,18 +3,22 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use mphant_client::{StepDetail, WantsIn};
+use mphant_client::{StartOptions, StepDetail, WantsIn};
+use mphant_desk::palette::TerminalColors;
 use mphant_protocol::{
-    AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, DeviceKind, InputArea, Question,
-    QuestionKind, RowSpan, SessionStatus, StepKind, TerminalState, Typing,
+    AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, DeviceKind, Harness,
+    InputArea, Question, QuestionKind, SessionStatus, SetUpStep, StepKind, TerminalState, Typing,
 };
 
+use crate::palette::ColorPalette;
 use crate::session::WorkingChanges;
 
+pub type DeskAttachment = mphant_desk::Attachment;
 pub type DeskBlock = mphant_desk::Block;
 pub type DeskCardChoice = mphant_desk::CardChoice;
 pub type DeskClick = mphant_desk::Click;
 pub type DeskCode = mphant_desk::key::Code;
+pub type DeskColors = mphant_desk::config::Colors;
 pub type DeskCommand = mphant_desk::CommandInfo;
 pub type DeskComposer = mphant_desk::Composer;
 pub type DeskConnect = mphant_desk::Connect;
@@ -22,9 +26,7 @@ pub type DeskConnectAnswer = mphant_desk::ConnectAnswer;
 pub type DeskConnectState = mphant_desk::ConnectState;
 pub type DeskDivider = mphant_desk::Divider;
 pub type DeskEffect = mphant_desk::Effect;
-pub type DeskFolder = mphant_desk::Folder;
 pub type DeskFound = mphant_desk::Found;
-pub type DeskHarness = mphant_desk::Harness;
 pub type DeskHead = mphant_desk::Head;
 pub type DeskHeld = mphant_desk::Held;
 pub type DeskHint = mphant_desk::Hint;
@@ -36,12 +38,15 @@ pub type DeskKey = mphant_desk::key::Key;
 pub type DeskLine = mphant_desk::Line;
 pub type DeskLineKind = mphant_desk::LineKind;
 pub type DeskListed = mphant_desk::Listed;
+pub type DeskLook = mphant_desk::Look;
 pub type DeskMachine = mphant_desk::Machine;
 pub type DeskMessage = mphant_desk::Message;
 pub type DeskMode = mphant_desk::Mode;
 pub type DeskNearby = mphant_desk::Nearby;
 pub type DeskOffers = mphant_desk::Offers;
 pub type DeskOptions = mphant_desk::config::Options;
+pub type DeskPaint = mphant_desk::Paint;
+pub type DeskPaintedSpan = mphant_desk::Span;
 pub type DeskPart = mphant_desk::Part;
 pub type DeskPicker = mphant_desk::Picker;
 pub type DeskPickerRow = mphant_desk::PickerRow;
@@ -56,19 +61,30 @@ pub type DeskRows = mphant_desk::Rows;
 pub type DeskScroll = mphant_desk::Scroll;
 pub type DeskSession = mphant_desk::SessionInfo;
 pub type DeskSessionRef = mphant_desk::SessionRef;
+pub type DeskSetting = mphant_desk::Setting;
+pub type DeskSettingChoice = mphant_desk::SettingChoice;
+pub type DeskSettingGroup = mphant_desk::SettingGroup;
+pub type DeskSettingKind = mphant_desk::SettingKind;
+pub type DeskSettingPage = mphant_desk::SettingPage;
+pub type DeskSettingValue = mphant_desk::SettingValue;
+pub type DeskSettings = mphant_desk::Settings;
 pub type DeskSheet = mphant_desk::Sheet;
 pub type DeskSheetAction = mphant_desk::SheetAction;
 pub type DeskShown = mphant_desk::Shown;
 pub type DeskSidebar = mphant_desk::Sidebar;
 pub type DeskSshHost = mphant_desk::SshHost;
-pub type DeskStartOptions = mphant_desk::StartOptions;
 pub type DeskStatusLine = mphant_desk::StatusLine;
 pub type DeskStep = mphant_desk::Step;
+pub type DeskStripItem = mphant_desk::StripItem;
+pub type DeskStripPart = mphant_desk::StripPart;
+pub type DeskSwatch = mphant_desk::Swatch;
 pub type DeskTab = mphant_desk::Tab;
 pub type DeskTarget = mphant_desk::Target;
+pub type DeskTerminalLook = mphant_desk::TerminalLook;
 pub type DeskText = mphant_desk::Text;
 pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
+pub type DeskThemeChoice = mphant_desk::ThemeChoice;
 pub type DeskView = mphant_desk::View;
 pub type DeskWindow = mphant_desk::Window;
 
@@ -121,6 +137,9 @@ pub type DeskStepKind = mphant_desk::StepKind;
 same!(DeskStepKind, StepKind, {
     Run, Read, Edit, Search, Web, Agent, Plan, Ask, Compact, Tool
 });
+
+pub type DeskSetUpStep = mphant_desk::SetUpStep;
+same!(DeskSetUpStep, SetUpStep, { Install, SignIn });
 
 pub type DeskDeviceKind = mphant_desk::DeviceKind;
 same!(DeskDeviceKind, DeviceKind, { Phone, Tablet, Computer });
@@ -391,34 +410,6 @@ pub struct DeskSession {
     pub changes: Option<DeskChanges>,
 }
 
-/// What sessions can be started with on a machine.
-#[uniffi::remote(Record)]
-pub struct DeskStartOptions {
-    /// The home folder there, shown as `~`.
-    pub home: String,
-    /// The installed harnesses.
-    pub harnesses: Vec<DeskHarness>,
-    /// The likeliest first.
-    pub folders: Vec<DeskFolder>,
-}
-
-#[uniffi::remote(Record)]
-pub struct DeskHarness {
-    /// e.g. `claude`.
-    pub name: String,
-    /// e.g. `Claude Code`.
-    pub title: String,
-}
-
-#[uniffi::remote(Record)]
-pub struct DeskFolder {
-    /// Absolute.
-    pub path: String,
-    /// When a session was last started in it, in seconds since the Unix
-    /// epoch.
-    pub used_at: Option<u64>,
-}
-
 /// The text of a window that shows [`DeskView::Files`], [`DeskView::File`],
 /// [`DeskView::Diff`] or a shell's frozen terminal. [`DeskView::Help`] the desk
 /// writes itself.
@@ -443,6 +434,9 @@ pub struct DeskTextLine {
     /// Lines a file's changes add and remove, for its heading; not in `text`.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// Pieces of `text` in colours of their own, from left to right.
+    #[uniffi(default = [])]
+    pub spans: Vec<DeskPaintedSpan>,
 }
 
 #[uniffi::remote(Enum)]
@@ -492,6 +486,8 @@ pub struct DeskBlock {
     pub took_ms: Option<u64>,
     /// The code blocks in it, for `yc`.
     pub code: Vec<String>,
+    /// The paths of the files sent with it, as [`DeskView::File`] takes them.
+    pub files: Vec<String>,
 }
 
 /// Something an agent did.
@@ -613,6 +609,12 @@ pub enum DeskClick {
         window: u32,
         index: u32,
     },
+    /// On a file of the composer or of a message, by its path: opens it in a
+    /// window beside the conversation.
+    Attachment {
+        window: u32,
+        path: String,
+    },
     CloseWindow {
         window: u32,
     },
@@ -637,6 +639,11 @@ pub enum DeskClick {
     /// On a row of the picker.
     Pick {
         index: u32,
+    },
+    /// On a choice of [`DeskPicker::strip`]: lists what it can be instead, as
+    /// its key does.
+    Strip {
+        part: DeskStripPart,
     },
     /// Beside the picker or the sheet: closes it.
     Away,
@@ -743,6 +750,18 @@ pub enum DeskEffect {
         harness: Option<String>,
         /// Start the harness's text field in its Vim mode.
         vim: bool,
+        /// Of those the hub lists; none for the harness's own choice.
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    /// Opens a session that installs a harness or signs the user in to it
+    /// ([`crate::Hub::set_up_agent`]), then [`Desk::opened`] or
+    /// [`Desk::failed`] with the same `window`.
+    SetUpAgent {
+        window: u32,
+        machine: String,
+        harness: String,
+        step: DeskSetUpStep,
     },
     /// Ends the session.
     Close(DeskSessionRef),
@@ -814,8 +833,13 @@ pub enum DeskEffect {
     Copy(String),
     /// Opens the configuration file in the user's editor.
     OpenConfig,
+    /// Writes the configuration file, which has this text now. It counts
+    /// already.
+    WriteConfig(String),
     /// Opens the app's own settings.
     Settings,
+    /// Shows the page of the first start.
+    Welcome,
     /// Asks the machine's hub to invite a device, then [`Desk::invited`] or
     /// [`Desk::invite_failed`] with the same `ask`.
     Invite {
@@ -958,6 +982,9 @@ pub struct DeskWindow {
     /// The step of that block the cursor is on, by its `seq`; none when it is
     /// on the block itself.
     pub step: Option<u64>,
+    /// Whether to draw where the cursor is in a conversation: the user went
+    /// there with a key, or has just copied it.
+    pub marked: bool,
     /// The blocks that are unfolded, by their `seq`. Those that cannot be
     /// folded are not among them.
     pub unfolded: Vec<u64>,
@@ -1013,8 +1040,8 @@ pub struct DeskComposer {
     /// The native field has the keyboard; else draw a block cursor.
     pub insert: bool,
     pub placeholder: String,
-    /// The names of the files that go with the message.
-    pub attachments: Vec<String>,
+    /// The files that go with the message.
+    pub attachments: Vec<DeskAttachment>,
     /// The agent's title, then what it says of itself.
     pub about: Vec<String>,
     /// The agent works: the button stops it while the field is empty.
@@ -1093,6 +1120,8 @@ pub struct DeskDivider {
 #[uniffi::remote(Record)]
 pub struct DeskSidebar {
     pub visible: bool,
+    /// It stands at the right of the windows, mirrored.
+    pub right: bool,
     pub focused: bool,
     /// The session the cursor is on; the focused window's while the sidebar
     /// does not have the keyboard.
@@ -1163,11 +1192,6 @@ pub struct DeskPrompt {
 #[uniffi::remote(Record)]
 pub struct DeskPicker {
     pub title: String,
-    /// What stands before the query and is no part of it: the agent a new
-    /// session runs, e.g. `omp`.
-    pub lead: String,
-    /// The agent's mark.
-    pub lead_icon: Option<String>,
     /// The field's text. The app sets it when it differs from what the
     /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
     pub query: String,
@@ -1185,6 +1209,9 @@ pub struct DeskPicker {
     /// and the rows stay, with a spinner in place of the icon of the `chosen`
     /// one; every other state is drawn instead of them.
     pub connect: Option<DeskConnect>,
+    /// What a new session runs, to draw below the rows; empty in every other
+    /// picker.
+    pub strip: Vec<DeskStripItem>,
 }
 
 /// A machine that is being added.
@@ -1333,8 +1360,16 @@ pub struct DeskPickerRow {
     /// A session's, drawn as the sidebar draws it.
     pub status: Option<DeskStatus>,
     pub icon: Option<String>,
+    /// It is the choice in force, to mark with a tick.
+    pub current: bool,
+    /// Drawn quietly: an agent that cannot be used yet.
+    pub quiet: bool,
+    /// What `<CR>` does with it first, e.g. `Sign in`.
+    pub action: Option<String>,
 }
 
+/// `shown` is drawn as [`DeskPaint::Key`], `text` as [`DeskPaint::Group`] when
+/// more keys follow.
 #[uniffi::remote(Record)]
 pub struct DeskHint {
     /// Only what is still to be typed, as Vim writes keys, e.g. `<C-w>`.
@@ -1365,6 +1400,9 @@ pub struct DeskLine {
     /// See [`DeskTextLine::added`].
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// See [`DeskTextLine::spans`].
+    #[uniffi(default = [])]
+    pub spans: Vec<DeskPaintedSpan>,
 }
 
 /// A key press. A character has the shift already in it: `A`, not shift and
@@ -1416,10 +1454,20 @@ pub struct DeskOptions {
     /// Files to play, as written, `~` included.
     pub sound_waiting: Option<String>,
     pub sound_done: Option<String>,
-    /// Take the colours of the user's terminal when it has a theme, rather
-    /// than Miniphant's own.
-    pub terminal_colors: bool,
+    pub colors: DeskColors,
     pub theme: DeskTheme,
+    /// Of the window's ground, up to 1. None where the user's terminal
+    /// decides, as for the next three: [`Desk::look`] has what counts.
+    pub opacity: Option<f64>,
+    /// How far what is behind the ground is blurred, as Ghostty counts it; 0
+    /// for not at all.
+    pub blur: Option<u32>,
+    /// The family of everything monospaced.
+    pub font: Option<String>,
+    /// In points.
+    pub font_size: Option<f64>,
+    /// The sidebar stands at the right.
+    pub sidebar_right: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -1428,6 +1476,228 @@ pub enum DeskTheme {
     System,
     Light,
     Dark,
+}
+
+/// A file that goes with a message.
+#[uniffi::remote(Record)]
+pub struct DeskAttachment {
+    pub name: String,
+    /// On the machine of the session.
+    pub path: String,
+    /// It can be shown as a picture.
+    pub picture: bool,
+    /// In bytes, when known.
+    pub size: Option<u64>,
+}
+
+/// One of the choices a new session starts with.
+#[uniffi::remote(Record)]
+pub struct DeskStripItem {
+    pub part: DeskStripPart,
+    pub icon: Option<String>,
+    /// e.g. `Claude Code`.
+    pub text: String,
+    /// In symbols, to draw, e.g. `⌃A`.
+    pub key: String,
+    /// The rows are what it can be.
+    pub open: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskStripPart {
+    /// `<C-a>`
+    Agent,
+    /// `<C-o>`
+    Model,
+    /// `<C-e>`
+    Effort,
+    /// `<C-r>`
+    Machine,
+}
+
+/// A piece of a line.
+#[uniffi::remote(Record)]
+pub struct DeskPaintedSpan {
+    /// In characters (grapheme clusters).
+    pub start: u32,
+    /// Up to but not including.
+    pub end: u32,
+    pub paint: DeskPaint,
+}
+
+/// What a piece of a line is, which decides its colour.
+#[uniffi::remote(Enum)]
+pub enum DeskPaint {
+    /// In bold.
+    Heading,
+    /// Keys to press: the accent.
+    Key,
+    /// A family of commands: the second hue, [`ColorPalette::magenta`].
+    Group,
+    /// The name of a command: quiet.
+    Command,
+    /// A mode, in the colour of its label in the status line.
+    ModeNormal,
+    ModeInsert,
+    ModeVisual,
+    ModeProgram,
+}
+
+/// All settings that are in the file.
+#[uniffi::remote(Record)]
+pub struct DeskSettings {
+    /// Why nothing can be changed: the file cannot be read. The page says so,
+    /// with a button that runs `app.config`.
+    pub broken: Option<String>,
+    /// In the order the pages are listed. The apps add what is no matter of
+    /// the file: a page without groups is all theirs.
+    pub pages: Vec<DeskSettingPage>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSettingPage {
+    /// `general`, `agents`, `appearance`, `keys`, `notifications`, `devices`,
+    /// `permissions` or `about`.
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub groups: Vec<DeskSettingGroup>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSettingGroup {
+    pub title: String,
+    pub rows: Vec<DeskSetting>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSetting {
+    /// Its section and name in the file, e.g. `appearance.opacity`. One may
+    /// stand on two pages.
+    pub key: String,
+    pub icon: String,
+    pub title: String,
+    /// What it does, in a sentence; may be empty.
+    pub detail: String,
+    pub kind: DeskSettingKind,
+    /// What counts now, wherever it comes from.
+    pub value: DeskSettingValue,
+    /// The same as a person reads it, e.g. `85%`.
+    pub shown: String,
+    /// What it is when the file does not set it.
+    pub default: DeskSettingValue,
+    /// The file sets it: only then can it be reset.
+    pub set: bool,
+    /// Where the value comes from when neither the file nor the app decides,
+    /// e.g. `From Ghostty`.
+    pub source: Option<String>,
+    /// What is wrong with what the file says of it.
+    pub problem: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskSettingKind {
+    Switch,
+    /// One of a few.
+    Choice {
+        choices: Vec<DeskSettingChoice>,
+    },
+    Slider {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    /// The family of a monospaced font.
+    Font,
+    /// Colours: moving in the list previews them.
+    Theme {
+        choices: Vec<DeskThemeChoice>,
+    },
+    /// One key, as [`written_key`] writes itself.
+    Key,
+    /// The path of a sound file.
+    Sound,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSettingChoice {
+    pub value: String,
+    pub title: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskSettingValue {
+    /// Of a sound that is not played, or a font the system chooses.
+    Nothing,
+    Bool(bool),
+    Number(f64),
+    Text(String),
+}
+
+/// Something the setting `colors` can be, with a few colours to show it by.
+#[uniffi::remote(Record)]
+pub struct DeskThemeChoice {
+    /// As the configuration file has it.
+    pub value: String,
+    /// To show.
+    pub name: String,
+    /// None when there is only a dark one, which then counts for both.
+    pub light: Option<DeskSwatch>,
+    pub dark: Option<DeskSwatch>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSwatch {
+    pub background: u32,
+    pub foreground: u32,
+    /// Red, yellow, green, cyan, blue and magenta.
+    pub hues: Vec<u32>,
+}
+
+/// How the user's terminal looks, as far as its configuration says.
+#[uniffi::remote(Record)]
+pub struct DeskTerminalLook {
+    /// For a light and a dark desktop.
+    pub light: Option<TerminalColors>,
+    pub dark: Option<TerminalColors>,
+    /// Of its ground, up to 1.
+    pub opacity: Option<f64>,
+    /// As Ghostty counts it.
+    pub blur: Option<u32>,
+    /// The family.
+    pub font: Option<String>,
+    /// In points.
+    pub font_size: Option<f64>,
+}
+
+/// How the app looks now, the settings and the user's terminal taken together.
+#[uniffi::remote(Record)]
+pub struct DeskLook {
+    /// Of the terminals.
+    pub colors: TerminalColors,
+    /// Of everything else, legible at this opacity.
+    pub palette: ColorPalette,
+    pub opacity: f64,
+    pub blur: u32,
+    /// None for the system's monospaced one.
+    pub font: Option<String>,
+    pub font_size: f64,
+}
+
+/// Which colours the apps and their terminals have.
+#[uniffi::remote(Enum)]
+pub enum DeskColors {
+    /// Those of the user's terminal when it has a theme, else the app's own.
+    Terminal,
+    /// Miniphant's own.
+    Own,
+    /// A family of themes that ships with the apps, by its name.
+    Family(String),
 }
 
 /// A command, for menus, settings and the palette.
@@ -1474,8 +1744,58 @@ impl Desk {
         self.desk().configure(&toml)
     }
 
+    /// What counts now: the file, and over it what is tried out.
     pub fn options(&self) -> DeskOptions {
         self.desk().options().clone()
+    }
+
+    /// How the user's own terminal looks. It counts for what the
+    /// configuration file leaves open.
+    pub fn set_terminal_look(&self, terminal: DeskTerminalLook) {
+        self.desk().set_terminal_look(terminal);
+    }
+
+    /// How the app looks on a light or dark desktop. A setting `theme` that
+    /// is not `system` decides which of the two that is.
+    pub fn look(&self, dark: bool) -> DeskLook {
+        self.desk().look(dark)
+    }
+
+    /// All settings of the file, as they are now.
+    pub fn settings(&self) -> DeskSettings {
+        self.desk().settings()
+    }
+
+    /// Writes one setting into the file, by its [`DeskSetting::key`]. Hand in
+    /// what the file says with [`configure`](Self::configure) before, if it
+    /// may have changed since. It counts at once; [`DeskEffect::WriteConfig`]
+    /// has the new text. Ends a preview.
+    pub fn set_setting(&self, key: String, value: DeskSettingValue) -> DeskResponse {
+        self.desk().set_setting(&key, value)
+    }
+
+    /// Goes `by` steps on from what a setting is now, for `h` and `l`: `1`
+    /// turns a switch on and `-1` off, choices go round. Nothing happens with
+    /// a font, a key and a sound.
+    pub fn step_setting(&self, key: String, by: i32) -> DeskResponse {
+        self.desk().step_setting(&key, by)
+    }
+
+    /// Takes a setting out of the file, so that its default counts.
+    pub fn reset_setting(&self, key: String) -> DeskResponse {
+        self.desk().reset_setting(&key)
+    }
+
+    /// Tries a setting out: [`options`](Self::options) and
+    /// [`look`](Self::look) are as if the file had it, until it is set or
+    /// [`end_preview`](Self::end_preview).
+    pub fn preview_setting(&self, key: String, value: DeskSettingValue) {
+        self.desk().preview_setting(&key, value);
+    }
+
+    /// Everything is again as the file has it.
+    pub fn end_preview(&self) {
+        self.desk().end_preview();
     }
 
     /// Keys that work everywhere, with their commands, which the app found in
@@ -1508,8 +1828,10 @@ impl Desk {
         self.desk().set_machines(machines)
     }
 
-    pub fn set_start_options(&self, machine: String, options: DeskStartOptions) {
-        self.desk().set_start_options(&machine, options);
+    /// What the machine's hub says ([`crate::Hub::start_options`]).
+    pub fn set_start_options(&self, machine: String, options: StartOptions) {
+        self.desk()
+            .set_start_options(&machine, start_options(options));
     }
 
     /// Answers [`DeskEffect::ListFolders`]: the names of the folders in
@@ -1552,9 +1874,10 @@ impl Desk {
         self.desk().written(window, &text, cursor)
     }
 
-    /// A file the user pasted, dropped or chose is on the hub's machine.
-    pub fn attached(&self, window: u32, name: String, path: String) {
-        self.desk().attached(window, &name, &path);
+    /// A file the user pasted, dropped or chose is on the hub's machine, at
+    /// `path` and `size` bytes long.
+    pub fn attached(&self, window: u32, name: String, path: String, size: u64) {
+        self.desk().attached(window, &name, &path, size);
     }
 
     /// An [`DeskEffect::Send`] failed: the text comes back into the
@@ -1732,6 +2055,66 @@ impl Desk {
     }
 }
 
+/// What the desk needs of a hub's options: only harnesses that can be used, or
+/// that the hub can make so.
+fn start_options(options: StartOptions) -> mphant_desk::StartOptions {
+    let mut harnesses: Vec<_> = options.harnesses.into_iter().map(harness).collect();
+    harnesses.sort_by_key(|harness| harness.state != mphant_desk::HarnessState::Ready);
+    mphant_desk::StartOptions {
+        home: options.home,
+        harnesses,
+        folders: options
+            .folders
+            .into_iter()
+            .map(|folder| mphant_desk::Folder {
+                path: folder.path,
+                used_at: folder.used_at,
+            })
+            .collect(),
+        more: options.more,
+    }
+}
+
+fn harness(harness: Harness) -> mphant_desk::Harness {
+    use mphant_desk::HarnessState;
+    let state = match (&harness.account, harness.installed) {
+        (_, false) => HarnessState::NotInstalled,
+        (AgentAccount::SignedOut, true) => HarnessState::SignedOut,
+        (AgentAccount::SignedIn { .. } | AgentAccount::Unknown, true) => HarnessState::Ready,
+    };
+    let needs = match state {
+        HarnessState::Ready => None,
+        HarnessState::SignedOut => Some(SetUpStep::SignIn),
+        HarnessState::NotInstalled => Some(SetUpStep::Install),
+    };
+    mphant_desk::Harness {
+        name: harness.name,
+        title: harness.title,
+        state,
+        account: match harness.account {
+            AgentAccount::SignedIn { with } if !with.is_empty() => Some(with),
+            _ => None,
+        },
+        models: harness
+            .models
+            .into_iter()
+            .map(|model| mphant_desk::Model {
+                id: model.id,
+                title: model.title,
+                detail: model.detail.unwrap_or_default(),
+                efforts: model.efforts,
+                effort: model.default_effort,
+            })
+            .collect(),
+        model: harness.default_model,
+        effort: harness.default_effort,
+        detail: harness.detail,
+        set_up: needs
+            .filter(|step| harness.steps.contains(step))
+            .map(DeskSetUpStep::desk),
+    }
+}
+
 /// The configuration file as it is made for a user who has none.
 #[uniffi::export]
 pub fn config_template() -> String {
@@ -1743,6 +2126,12 @@ pub fn config_template() -> String {
 #[uniffi::export]
 pub fn parse_keys(text: String) -> Option<Vec<DeskKey>> {
     mphant_desk::key::parse(&text)
+}
+
+/// A key as the configuration writes it, for a [`DeskSettingKind::Key`].
+#[uniffi::export]
+pub fn written_key(key: DeskKey) -> String {
+    key.to_string()
 }
 
 /// The line that stands for folded steps, e.g.

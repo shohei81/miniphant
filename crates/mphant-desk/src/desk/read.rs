@@ -9,7 +9,7 @@ use super::{Content, Desk, Land};
 use crate::key::written;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
-use crate::{Effect, LineKind, SessionRef, Target, Text, TextLine, View, command};
+use crate::{Effect, LineKind, Paint, SessionRef, Span, Target, Text, TextLine, View, command};
 
 /// How far a page goes in the sidebar, whose height the desk does not know.
 const PAGE: i64 = 20;
@@ -433,16 +433,46 @@ impl Desk {
     }
 
     fn help(&self) -> Text {
-        let line = |text: String, kind| TextLine {
-            text,
-            kind,
-            ..TextLine::default()
-        };
-        let mut lines = vec![line(
-            self.tr("While the app's keys work", "アプリのキーが使えるとき")
-                .into(),
-            LineKind::Heading,
-        )];
+        let mut lines = Vec::new();
+        let heading =
+            |english, japanese| painted(&[(self.tr(english, japanese), 0, Some(Paint::Heading))]);
+        lines.push(heading("Modes", "モード"));
+        for (mode, paint, english, japanese) in [
+            (
+                "NORMAL",
+                Paint::ModeNormal,
+                "The app's keys work: in a text, the messages, the sidebar and beside an agent's own Normal mode",
+                "アプリのキーが使える。テキスト、会話、サイドバー、エージェントのノーマルモードで",
+            ),
+            (
+                "INSERT",
+                Paint::ModeInsert,
+                "What you type is text for an agent or a shell",
+                "エージェントやシェルに文字を入力する",
+            ),
+            (
+                "VISUAL",
+                Paint::ModeVisual,
+                "You select text",
+                "文字を選択する",
+            ),
+            (
+                "PROGRAM",
+                Paint::ModeProgram,
+                "A program in the terminal gets every key",
+                "ターミナルのプログラムがすべてのキーを受け取る",
+            ),
+        ] {
+            lines.push(painted(&[
+                (mode, KEYS, Some(paint)),
+                (self.tr(english, japanese), 0, None),
+            ]));
+        }
+        lines.push(TextLine::default());
+        lines.push(heading(
+            "While the app's keys work",
+            "アプリのキーが使えるとき",
+        ));
         let mut last = "";
         for spec in command::ALL {
             let family = spec.name.split('.').next().unwrap_or_default();

@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use mphant_client::{Answered, Folders, Opened, StartOptions, StepDetail};
 use mphant_protocol::{
-    AgentCommand, AgentField, ChatMessage, Choice, ChoiceKind, EngineUsage, FolderEntry, Harness,
-    InputArea, KnownFolder, Question, QuestionKind, RowSpan, Session, SessionStatus, Step,
-    StepKind, TerminalState, Typing, UsageWindow, Viewport,
+    AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
+    EngineUsage, FolderEntry, Harness, InputArea, KnownFolder, MessageFile, NewSession, Question,
+    QuestionKind, Session, SessionStatus, SetUpStep, Step, StepKind, TerminalState, Typing,
+    UsageWindow, Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -211,6 +212,12 @@ pub struct AgentModel {
     pub efforts: Vec<String>,
     /// The one of them it uses when none is chosen, when that is known.
     pub default_effort: Option<String>,
+}
+
+/// What to call an effort, in every language.
+#[uniffi::export]
+pub fn effort_title(effort: &str) -> String {
+    mphant_desk::effort_title(effort)
 }
 
 /// What a harness needs before it can be used: [`Hub::set_up_agent`].
