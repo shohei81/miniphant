@@ -3,9 +3,9 @@ import MphantFFI
 import SwiftUI
 import UIKit
 
-/// One thing in the column: a message, the steps of a turn that runs one per
-/// line, or the steps of a turn that is over folded into one line
-/// (`chatBlocks`, the rule every app shows a conversation by).
+/// One thing in the column: a message, steps that run or are the latest one
+/// per line, or steps that are done folded into one line (`chatBlocks`, the
+/// rule every app shows a conversation by).
 enum ChatEntry: Identifiable {
     case message(ChatMessage)
     case steps([ChatMessage])
@@ -31,6 +31,18 @@ enum ChatEntry: Identifiable {
         case .steps(let steps), .folded(let steps, _): steps
         case .answer: []
         }
+    }
+
+    private var isSteps: Bool {
+        switch self {
+        case .steps, .folded: true
+        case .message, .answer: false
+        }
+    }
+
+    /// The steps right below other steps: they stand close to them.
+    static func joined(_ entries: [ChatEntry]) -> Set<ID> {
+        Set(zip(entries, entries.dropFirst()).filter { $0.isSteps && $1.isSteps }.map(\.1.id))
     }
 
     /// `running`: the conversation's last turn still runs.
@@ -118,6 +130,7 @@ struct ConversationView: View {
     var body: some View {
         let entries = ChatEntry.with(
             answers, in: ChatEntry.grouping(chat.messages, running: session.status == .working))
+        let joined = ChatEntry.joined(entries)
         let matches = search.matches(in: chat.messages)
         let current = search.current(among: matches)
         VStack(spacing: 0) {
@@ -138,7 +151,9 @@ struct ConversationView: View {
                         ForEach(entries) { entry in
                             let found = entry.messages.contains { $0.seq == current }
                             EntryView(
-                                entry: entry, open: open(entry), found: found, openStep: openStep)
+                                entry: entry, open: open(entry), found: found, openStep: openStep
+                            )
+                            .padding(.top, joined.contains(entry.id) ? -Space.x14 : 0)
                         }
                         if session.status == .working {
                             if let activity {

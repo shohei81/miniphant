@@ -1477,12 +1477,12 @@
         }
       }
     },
-    "Folded, one line says what was done. A tap opens it." : {
+    "Folded, one line says what was done, and what runs now stands below it. A tap opens it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "折りたたむと、何をしたかを1行で示します。タップで開きます。"
+            "value" : "折りたたむと、済んだことを1行にまとめ、その下に今の作業を示します。タップで開きます。"
           }
         }
       }
@@ -3767,22 +3767,22 @@
         }
       }
     },
+    "Steps" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手順"
+          }
+        }
+      }
+    },
     "Steps folded" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "手順は折りたたみ"
-          }
-        }
-      }
-    },
-    "Steps of a finished turn" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "終わったターンの手順"
           }
         }
       }

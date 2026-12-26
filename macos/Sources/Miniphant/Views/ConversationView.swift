@@ -295,6 +295,7 @@ struct ConversationColumn: View, Equatable {
             onPlace: { scroll.put(step: $0, at: $1) }
         )
         .equatable()
+        .padding(.top, entry.joins && !execution ? Space.x4 - Space.x12 : 0)
         .id(entry.id)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .named(conversationDocument))
@@ -376,6 +377,8 @@ struct Entry: Identifiable, Equatable {
     let message: ChatMessage?
     /// What the desk knows of it.
     let block: DeskBlock
+    /// Steps right below other steps: they stand close to them.
+    private(set) var joins = false
 
     var id: UInt64 { block.seq }
     var lastStep: UInt64? { block.steps.last?.seq }
@@ -396,7 +399,6 @@ struct Entry: Identifiable, Equatable {
         block = DeskBlock(
             seq: steps.first!.seq, user: false, text: "",
             steps: steps.map { DeskStep($0, running: running) },
-            // While their turn runs all of them are on show.
             folds: tookMs != nil, tookMs: tookMs, code: [], files: [])
     }
 
@@ -414,17 +416,23 @@ struct Entry: Identifiable, Equatable {
         let lines = messages.map {
             StepLine(role: $0.role, done: $0.done, failed: $0.failed, at: $0.at)
         }
-        return chatBlocks(lines: lines, running: running).map { block in
-            switch block {
-            case .message(let index):
-                made(messages[Int(index)])
-            case .steps(let start, let end):
-                Entry(steps: messages[Int(start)..<Int(end)], tookMs: nil, running: running)
-            case .folded(let start, let end, _, let seconds):
-                Entry(
-                    steps: messages[Int(start)..<Int(end)], tookMs: seconds * 1000, running: false)
-            }
+        var entries: [Entry] = []
+        for block in chatBlocks(lines: lines, running: running) {
+            var entry =
+                switch block {
+                case .message(let index):
+                    made(messages[Int(index)])
+                case .steps(let start, let end):
+                    Entry(steps: messages[Int(start)..<Int(end)], tookMs: nil, running: running)
+                case .folded(let start, let end, _, let seconds):
+                    Entry(
+                        steps: messages[Int(start)..<Int(end)], tookMs: seconds * 1000,
+                        running: false)
+                }
+            entry.joins = entry.message == nil && entries.last.map { $0.message == nil } ?? false
+            entries.append(entry)
         }
+        return entries
     }
 }
 
@@ -656,8 +664,8 @@ private struct UserMessage: View {
     }
 }
 
-/// The steps of a finished turn as one line, `Read 2 files, ran 3 commands ·
-/// 18 s ›`, that opens to them in place, its `›` turned to `⌄`.
+/// Steps that are done as one line, `Read 2 files, ran 3 commands · 18 s ›`,
+/// that opens to them in place, its `›` turned to `⌄`.
 private struct FoldLine: View {
     let summary: String
     let open: Bool

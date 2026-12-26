@@ -64,8 +64,8 @@ private final class Talk {
         add(count)
     }
 
-    /// More is said: a turn of texts and steps, that still runs. `text`: every
-    /// so many of them, there is a text.
+    /// More is said: a turn of texts and steps, that still runs, with all of
+    /// its steps on show. `text`: every so many of them, there is a text.
     func add(_ count: Int, text: UInt64 = 23) {
         for _ in 0..<count {
             let seq = UInt64(messages.count)
@@ -81,7 +81,7 @@ private final class Talk {
                             removed: nil, tookMs: 12)
                         : nil, files: []))
         }
-        said.entries = Entry.grouping(messages, running: true)
+        group()
     }
 
     /// One of its messages gets longer, as with a picture that was read.
@@ -90,11 +90,19 @@ private final class Talk {
         messages[Int(seq)] = ChatMessage(
             seq: seq, at: old.at, role: old.role, text: old.text * 20, done: true, failed: false,
             step: nil, files: [])
-        said.entries = Entry.grouping(messages, running: true)
+        group()
     }
 
-    /// The turn is over: its steps are one line.
-    func end() { said.entries = Entry.grouping(messages, running: false) }
+    private func group() {
+        said.entries = Entry.grouping(messages, running: true)
+        said.cursor.unfolded = said.entries.filter(\.block.folds).map(\.id)
+    }
+
+    /// The turn is over, and its steps are one line.
+    func end() {
+        said.entries = Entry.grouping(messages, running: false)
+        said.cursor.unfolded = []
+    }
 
     /// A click on what a step went by: shows it, or hides it again.
     func turn(_ step: UInt64) {

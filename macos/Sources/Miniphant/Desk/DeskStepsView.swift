@@ -89,7 +89,7 @@ private struct StepRow: View {
                     .font(TextStyle.step.font())
                     .foregroundStyle(step.failed ? theme.danger : theme.ink)
                     .lineLimit(1)
-                    .fixedSize()
+                    .layoutPriority(1)
                 Text(target)
                     .font(Font(theme.mono.font()))
                     .foregroundStyle(theme.secondary)

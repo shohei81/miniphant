@@ -591,8 +591,11 @@ private struct ConversationSettings: View {
     var body: some View {
         CardPage {
             CardSection(
-                title: String(localized: "Steps of a finished turn"),
-                footer: String(localized: "Folded, one line says what was done. A tap opens it.")
+                title: String(localized: "Steps"),
+                footer: String(
+                    localized:
+                        "Folded, one line says what was done, and what runs now stands below it. A tap opens it."
+                )
             ) {
                 Segments(
                     options: [(false, String(localized: "Folded")), (true, String(localized: "Open"))],

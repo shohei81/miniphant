@@ -294,9 +294,10 @@ in a shell. To read a conversation, go to its messages with `Esc` and
 `<C-w>k`; `i` returns to the composer. The message you went to with a key is
 marked, and so is one you copy, for a moment.
 
-What an agent did in a turn, its steps, folds into one line once the turn is
-over: `Read 2 files, ran 3 commands · 18 s`. `Enter` opens it into a line for
-each step, and `Enter` on a step shows what went in and what came out.
+What an agent did, its steps, folds into one line as soon as it is done:
+`Read 2 files, ran 3 commands · 18 s`; what it does now stands below that.
+`Enter` opens the line into one for each step, and `Enter` on a step shows what
+went in and what came out.
 `<leader>ax` shows the steps of the whole session without the talk, the newest
 last; `q` goes back.
 

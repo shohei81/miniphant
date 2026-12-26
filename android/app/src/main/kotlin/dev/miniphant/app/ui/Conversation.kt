@@ -66,8 +66,8 @@ import uniffi.mphant_ffi.stepsSummary
  * [newest] adds, such as what the agent does now. While the user follows it,
  * it moves along with what is added and with [moved]; further up it is left
  * alone, until something is [sent]: how often that was. [search] looks
- * through the messages. The steps of a finished turn fold into one line
- * unless [stepsOpen]; [onStep] shows all of one.
+ * through the messages. Steps that are done fold into one line unless
+ * [stepsOpen]; [onStep] shows all of one.
  */
 @Composable
 fun Conversation(
@@ -129,7 +129,7 @@ fun Conversation(
         }
         at to skipped
     }
-    // Steps of a finished turn fold into one line; those turned the other way than [stepsOpen], by their first step.
+    // Steps that are done fold into one line; those turned the other way than [stepsOpen], by their first step.
     val japanese = isJapanese()
     val folded = remember(running, japanese) { Ref<Pair<List<ChatMessage>, Map<Int, Fold>>>() }
     val folds = remember(messages, folded) {
@@ -221,7 +221,7 @@ private fun answersAfter(messages: List<ChatMessage>, answered: List<Answer>, fo
         folds[at]?.takeIf { it.folds }?.let { it.end - 1 } ?: at
     }
 
-/** A run of steps, messages [start] until [end]; it [folds] into the line [summary] once its turn is over. */
+/** Steps in a row, messages [start] until [end]; those that are done [folds] into the line [summary]. */
 private class Fold(val start: Int, val end: Int, val folds: Boolean, val summary: String)
 
 /** The run of steps each message is in, by its index, by the rule every app shows a conversation by. */

@@ -222,7 +222,7 @@ struct Steps<'a> {
     /// They belong to the turn the agent works on. A step that has no end in
     /// the transcript of another one was stopped.
     runs: bool,
-    /// Their turn is over: they fold into one line.
+    /// They are done: they fold into one line.
     folds: bool,
     took_ms: Option<u64>,
 }
@@ -696,6 +696,9 @@ impl Conversation {
             if let Body::Steps(folding) = &drawn[at].body {
                 folding.set_turn(turns.iter().find(|turn| turn.steps == seq));
             }
+            let is_steps = |entry: &Entry| matches!(entry, Entry::Steps(_));
+            let joined = at > 0 && is_steps(entry) && is_steps(&entries[at - 1]);
+            set_class(&drawn[at].block, "joined", joined && !self.only_steps);
         }
     }
 
@@ -1180,13 +1183,15 @@ mod tests {
         let known = blocks(&log, true);
         assert_eq!(log.blocks_after(&known, true), (known.len(), Vec::new()));
         log.apply(message(4, Role::Agent, "Do"));
+        // The step before it folds.
         let (same, more) = log.blocks_after(&known, true);
-        assert_eq!((same, more.len()), (known.len(), 1));
+        assert_eq!((same, more.len()), (known.len() - 1, 2));
         let known = blocks(&log, true);
         log.apply(message(4, Role::Agent, "Done"));
         let (same, more) = log.blocks_after(&known, true);
         assert_eq!((same, more[0].text.as_str()), (known.len() - 1, "Done"));
-        // The turn is over, and folds from its first step on.
+        // The turn is over, and its latest step folds.
+        log.apply(action(5, Kind::Run, "make"));
         let known = blocks(&log, true);
         let (same, more) = log.blocks_after(&known, false);
         let all: Vec<Block> = known[..same].iter().cloned().chain(more).collect();
@@ -1263,9 +1268,14 @@ mod tests {
             "Read 1 file, changed 1 file · 2 s"
         );
         assert_eq!(blocks[2].code, ["fn a() {}\n"]);
-        // While the turn runs its steps are all on show.
-        let steps: Vec<_> = self::blocks(&log, true).iter().map(|b| b.folds).collect();
-        assert_eq!(steps, [false; 3]);
+        // While the turn runs its latest step stands below the others.
+        let shape = |log: &ChatLog| -> Vec<_> {
+            let blocks = self::blocks(log, true);
+            blocks.iter().map(|b| (b.steps.len(), b.folds)).collect()
+        };
+        assert_eq!(shape(&log), [(0, false), (2, true), (0, false)]);
+        let log = self::log(log.messages[..3].to_vec());
+        assert_eq!(shape(&log), [(0, false), (1, true), (1, false)]);
     }
 
     #[test]

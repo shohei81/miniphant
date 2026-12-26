@@ -20,10 +20,10 @@ pub struct StepLine {
 pub enum ChatBlock {
     /// One message as it is.
     Message { index: u32 },
-    /// Steps `start..end`, one per line: their turn runs, or one of them
-    /// runs or waits for an answer. A spinner leads the one that runs.
+    /// Steps `start..end`, one per line: they run, wait for an answer, or are
+    /// the latest of a turn that still runs. A spinner leads one that runs.
     Steps { start: u32, end: u32 },
-    /// Steps `start..end` of a finished turn, folded into the line
+    /// Steps `start..end`, which are done, folded into the line
     /// [`steps_summary`] writes, which opens to them.
     Folded {
         start: u32,

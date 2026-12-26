@@ -2,9 +2,9 @@
 
 A session is a terminal the hub keeps ([terminals.md](terminals.md)). When a
 coding agent runs in it, the hub can also show what was said as messages:
-your words, the agent's, and its steps folded into one line per turn. This
-document records where each agent writes its conversation down and what the
-hub makes of it.
+your words, the agent's, and its steps, those that are done folded into one
+line. This document records where each agent writes its conversation down and
+what the hub makes of it.
 
 The hub follows the agent's own **transcript**, read-only: rebuilding messages
 from what a terminal shows breaks with every redraw, theme and version. Only
@@ -370,7 +370,7 @@ A `Step` says in a line what an agent did:
 | | |
 | --- | --- |
 | `kind` | `Run`, `Read`, `Edit`, `Search`, `Web`, `Agent`, `Plan`, `Ask`, `Compact`, or `Tool` for the rest. The agents name their tools differently; one reading serves them all. |
-| `title` | the agent's own word for it: `Bash`, `apply_patch` |
+| `title` | the agent's own words: what it says the call is for, where its harness asks it to (`Run the tests`), else the tool's name: `Bash`, `apply_patch` |
 | `target` | the command, the path relative to the working folder, the query; for Codex's `exec` the command inside the script |
 | `added`, `removed` | lines, for an edit that succeeded, when the transcript tells |
 | `took_ms` | how long it took: as the agent noted it, else from the call to its result, the wait for your answer included |
@@ -416,7 +416,7 @@ shows of it comes from there, as the hub reads it
 | On show | From |
 | --- | --- |
 | The agent's model, mode and context, under the text | `TerminalState.agent.about` |
-| What it did: folded into a line of words, or on a phone the number of steps when the words need more than one line; open a line for each step, with input and output on demand | `ChatMessage.step`, `Command::StepDetail` |
+| What it did: what is done folded into a line of words, or on a phone the number of steps when the words need more than one line; what runs now below it; open a line for each step, with input and output on demand | `ChatMessage.step`, `Command::StepDetail` |
 | What it does, while it works | `TerminalState.agent.activity` |
 | What it is writing | the last `ChatMessage`, not `done` |
 | Its commands, after `/` | `Command::AgentCommands`, read from its own menu |

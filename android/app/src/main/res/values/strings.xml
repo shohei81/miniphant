@@ -471,10 +471,10 @@
     <string name="quick_prompt_2_text">Read the changes as a strict reviewer and say what is wrong.</string>
     <string name="quick_prompt_3_text">Run all tests and fix what fails.</string>
     <string name="quick_prompt_4_text">Commit the changes.</string>
-    <string name="steps_setting">Steps of a finished turn</string>
+    <string name="steps_setting">Steps</string>
     <string name="steps_folded">Folded</string>
     <string name="steps_unfolded">Open</string>
-    <string name="steps_setting_note">Folded, one line says what was done. A tap opens it.</string>
+    <string name="steps_setting_note">Folded, one line says what was done, and what runs now stands below it. A tap opens it.</string>
     <string name="keyboard">Keyboard</string>
     <string name="typing">Typing</string>
     <string name="keys_sum">%1$s and %2$d more</string>

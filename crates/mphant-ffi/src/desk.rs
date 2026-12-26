@@ -520,8 +520,8 @@ pub struct DeskBlock {
     pub text: String,
     /// What the agent did, in order; none for a message.
     pub steps: Vec<DeskStep>,
-    /// The steps can be folded, and are at first. Not while their turn runs:
-    /// then they are always on show.
+    /// The steps can be folded, and are at first. Not those that run, wait for
+    /// an answer or are the latest of a turn that runs: they are always on show.
     pub folds: bool,
     /// How long all of the steps took, when known.
     pub took_ms: Option<u64>,
@@ -537,7 +537,8 @@ pub struct DeskStep {
     /// The number of its message; no two in a conversation have the same.
     pub seq: u64,
     pub kind: DeskStepKind,
-    /// What did it, in the harness's own word, e.g. `Bash`.
+    /// What it was for in the agent's words, e.g. `Run the tests`, or what did
+    /// it in the harness's, e.g. `Bash`.
     pub title: String,
     /// What it was done to: a command, a query, a path relative to the
     /// session's working folder.

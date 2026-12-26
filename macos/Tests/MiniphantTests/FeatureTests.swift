@@ -140,9 +140,11 @@ private func step(_ kind: StepKind, _ target: String) -> Step {
     #expect(blocks[1].steps.map(\.seq) == [4, 5] && blocks[1].steps.map(\.target) == ["a", "b"])
     #expect(blocks[1].tookMs == 3000)
     #expect(blocks[2].code == ["ls"])
-    // While the turn runs its steps are on show, and nobody knows how long.
-    let running = Entry.grouping(Array(messages.dropLast()), running: true)[1].block
-    #expect(!running.folds && running.tookMs == nil)
+    // While the turn runs the latest step is on show, right below the others.
+    let running = Entry.grouping(Array(messages.dropLast()), running: true)
+    #expect(running.map(\.block.folds) == [false, true, false])
+    #expect(running.map(\.block.steps.count) == [0, 1, 1])
+    #expect(running.map(\.joins) == [false, false, true])
 }
 
 @MainActor

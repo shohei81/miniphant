@@ -117,7 +117,7 @@ impl Row {
         line.append(&icon);
         let spinner = Icon::spinner();
         line.append(&spinner);
-        let title = label(&["desk-step-title"], pango::EllipsizeMode::None);
+        let title = label(&["desk-step-title"], pango::EllipsizeMode::End);
         line.append(&title);
         let target = label(&["desk-step-target"], pango::EllipsizeMode::End);
         target.set_single_line_mode(true);

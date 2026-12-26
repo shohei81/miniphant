@@ -32,7 +32,7 @@ class Habits(context: Context) {
 
     // ---- conversation
 
-    /** Whether the steps of a finished turn stand open instead of folded into one line. */
+    /** Whether steps that are done stand open instead of folded into one line. */
     val stepsOpen = stored.flag("steps-open", false)
 
     /** Whether Return on the keyboard sends instead of starting a line. */

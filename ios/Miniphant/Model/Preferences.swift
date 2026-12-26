@@ -31,7 +31,7 @@ final class Preferences {
 
     // MARK: Conversation
 
-    /// Finished steps stay a list instead of one line.
+    /// Steps that are done stay a list instead of one line.
     var opensSteps: Bool { didSet { keep(opensSteps, .opensSteps) } }
     /// The keyboard's Return sends instead of beginning a line.
     var returnSends: Bool { didSet { keep(returnSends, .returnSends) } }

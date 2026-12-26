@@ -464,10 +464,10 @@
     <string name="quick_prompt_2_text">変更を厳しいレビュアーとして読み、問題を挙げて。</string>
     <string name="quick_prompt_3_text">テストをすべて実行し、失敗を直して。</string>
     <string name="quick_prompt_4_text">変更をコミットして。</string>
-    <string name="steps_setting">終わったターンの手順</string>
+    <string name="steps_setting">手順</string>
     <string name="steps_folded">折りたたむ</string>
     <string name="steps_unfolded">展開する</string>
-    <string name="steps_setting_note">折りたたむと、何をしたかを1行で示します。タップで開きます。</string>
+    <string name="steps_setting_note">折りたたむと、済んだことを1行にまとめ、その下に今の作業を示します。タップで開きます。</string>
     <string name="keyboard">キーボード</string>
     <string name="typing">入力</string>
     <string name="keys_sum">%1$sほか%2$d個</string>

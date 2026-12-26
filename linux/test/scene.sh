@@ -47,7 +47,7 @@ sleep 0.3
 # From the answer to the steps above it, into them, and into one of them.
 key ctrl+w k bracketleft bracketleft Return
 shot steps 1
-shows "a step says what it is" "Bash, cargo test -p mphantd"
+shows "a step says what it is for" "Run the hub's tests, cargo test -p mphantd"
 shows "a failed step says so" "cargo test --workspace, failed"
 key 3 j Return
 shot step-change 1

@@ -411,16 +411,23 @@ fn omp_steps() {
     let steps = followed.steps();
     assert_eq!(
         steps[0].1,
-        step(StepKind::Read, "read", "notes.txt:1", Some(7))
+        step(StepKind::Read, "Reading first line", "notes.txt:1", Some(7))
     );
-    let ask = |took| step(StepKind::Ask, "ask", "Create out.txt?", took);
+    let ask = |took| {
+        step(
+            StepKind::Ask,
+            "Asking about out.txt",
+            "Create out.txt?",
+            took,
+        )
+    };
     assert_eq!((&steps[1].1, steps[1].2), (&ask(None), false));
     assert_eq!(followed.detail(steps[1].0).1, None);
 
     append(&path, &after);
     let steps = followed.steps();
     assert_eq!(steps[1].1, ask(Some(12_563)));
-    let write = step(StepKind::Edit, "write", "out.txt", Some(4));
+    let write = step(StepKind::Edit, "Creating out.txt", "out.txt", Some(4));
     assert_eq!(steps[2].1, edit(write, 1, 0));
     assert_eq!(
         followed.detail(steps[0].0),
@@ -535,7 +542,11 @@ fn omp_edits_commands_and_summaries() {
     let steps = followed.steps();
     assert_eq!(
         steps[0].1,
-        edit(step(StepKind::Edit, "edit", "src/a.rs", Some(0)), 2, 1)
+        edit(
+            step(StepKind::Edit, "Changing a", "src/a.rs", Some(0)),
+            2,
+            1
+        )
     );
     assert_eq!(
         followed.detail(steps[0].0).0,
@@ -543,7 +554,7 @@ fn omp_edits_commands_and_summaries() {
     );
     assert_eq!(
         (&steps[1].1, steps[1].3),
-        (&step(StepKind::Run, "bash", "make", Some(1234)), true)
+        (&step(StepKind::Run, "Building", "make", Some(1234)), true)
     );
     assert_eq!(
         followed.detail(steps[1].0),

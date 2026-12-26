@@ -442,16 +442,18 @@ instead.
   its header on the fill; columns wrap before they scroll. Formulas stand on
   the baseline and SVG as pictures, in the theme's colours; a click copies the
   source. A picture from the network is loaded only when asked for.
-- **Steps**, folded, are one line in secondary 13 that says it in words, and a
-  chevron: `Read 4 files, edited 2 files · 1 min 12 s ›`. On the phones, where
-  the words may need more than one line, it then counts: `6 steps · 1 min 12 s`.
-  Unfolded, and while the turn runs, they are a **timeline**: a hairline at the
-  left, 8 from the column's edge, and right of it a row of 28, radius 8, for
-  each: the kind's icon, what it did in ink, 8, its target in the terminal's font in secondary,
-  cut at its end, and at the right in tertiary 12 `+7 −4`, how much it found
-  or how long it took. A spinner takes the icon's place in the one that runs.
-  One that failed has icon, words and the reason in danger; its target stays
-  quiet.
+- **Steps** that are done and follow each other are one line in secondary 13
+  that says it in words, and a chevron: `Read 4 files, edited 2 files · 1 min
+  12 s ›`. On the phones, where the words may need more than one line, it then
+  counts: `6 steps · 1 min 12 s`. While the turn runs, what is not done and the
+  latest step stand 4 below that line, so that a long turn takes as little room
+  as an ended one. These, and the steps of a line that was opened, are a
+  **timeline**: a hairline at the left, 8 from the column's edge, and right of it
+  a row of 28, radius 8, for each: the kind's icon, what it did in ink, 8, its
+  target in the terminal's font in secondary, cut at its end, and at the right in
+  tertiary 12 `+7 −4`, how much it found or how long it took. A spinner takes the
+  icon's place in the one that runs. One that failed has icon, words and the
+  reason in danger; its target stays quiet.
 - An opened step shows its input and the end of its output below it, on
   `code`, radius 8, indented to its words, 12 / 20; the last line says how
   much is not shown and the key that shows it.

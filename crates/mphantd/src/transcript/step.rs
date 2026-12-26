@@ -58,7 +58,10 @@ impl Call {
                 } else {
                     kind
                 },
-                title: if tool.is_empty() { "tool" } else { tool }.to_owned(),
+                title: purpose(kind, input).unwrap_or_else(|| {
+                    let tool = if tool.is_empty() { "tool" } else { tool };
+                    tool.to_owned()
+                }),
                 target,
                 added: lines.map(|(added, _)| added),
                 removed: lines.map(|(_, removed)| removed),
@@ -351,6 +354,18 @@ fn command(input: &Value) -> Option<String> {
             }
             _ => None,
         })
+}
+
+/// What the agent itself says a call is for, where its harness asks it to: omp
+/// with each one (`i`), Claude Code, Grok Build and opencode (`description`)
+/// and Antigravity (`toolSummary`) with a command, omp with code it runs
+/// (`title`).
+fn purpose(kind: StepKind, input: &Value) -> Option<String> {
+    let names: &[&str] = match kind {
+        StepKind::Run => &["i", "description", "toolSummary", "title"],
+        _ => &["i"],
+    };
+    line(text(input, names)?)
 }
 
 /// What a call that is neither a command nor an edit is about.
@@ -790,6 +805,47 @@ mod tests {
                 .count(),
             MAX_TITLE + 1
         );
+    }
+
+    #[test]
+    fn a_step_is_called_what_the_agent_says_it_is_for() {
+        for (tool, input, wanted) in [
+            (
+                "Bash",
+                json!({ "command": "make", "description": "Build it" }),
+                "Build it",
+            ),
+            ("Bash", json!({ "command": "make" }), "Bash"),
+            (
+                "bash",
+                json!({ "command": "make", "i": "Building it" }),
+                "Building it",
+            ),
+            (
+                "read",
+                json!({ "path": "a", "i": "Reading a\nand b" }),
+                "Reading a",
+            ),
+            (
+                "eval",
+                json!({ "code": "1 + 1", "title": "Adding" }),
+                "Adding",
+            ),
+            (
+                "run_command",
+                json!({ "CommandLine": "ls", "toolSummary": "Listing files" }),
+                "Listing files",
+            ),
+            // Its description is what it is about already.
+            (
+                "Task",
+                json!({ "description": "Find the bug", "prompt": "Look." }),
+                "Task",
+            ),
+            ("", json!({}), "tool"),
+        ] {
+            assert_eq!(Call::new(tool, &input, None).shown(None).title, wanted);
+        }
     }
 
     #[test]

@@ -243,6 +243,11 @@ vte-terminal {
 /* A conversation's blocks. The one the user went to with a key, or copied a
    moment ago, has the ground that chosen rows have. */
 
+/* Steps right below other steps. */
+.block.joined {
+  margin-top: -10px;
+}
+
 .block.cursor {
   background: var(--fill);
   border-radius: 4px;
