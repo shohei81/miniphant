@@ -5,12 +5,12 @@ once so that it is signed. [packaging.md](packaging.md) says what each file
 is and how it is built.
 
 A release is built on an Apple silicon Mac by `packaging/release-all.sh`,
-which stops before anything leaves the machine. `.github/workflows/release.yml`
-does the same on a pushed tag and leaves a draft release, once GitHub
-Actions runs jobs for the account (it has not so far). Signing is optional
-in both: without the owner's keys the Mac app is ad-hoc signed and not
-notarized, and the APK is signed with the debug key and named
-`…-debug-signed.apk`.
+which stops before anything leaves the machine, or on GitHub by
+`.github/workflows/release.yml`, which a pushed tag starts and which leaves a
+draft release. Signing is optional in both: without the owner's keys the Mac
+app is ad-hoc signed and not notarized, and the APK is signed with the debug
+key and named `…-debug-signed.apk`. Each of GitHub's runners makes a debug key
+of its own, so such an APK never installs over the one before it.
 
 ## Checklist
 
@@ -39,9 +39,8 @@ notarized, and the APK is signed with the debug key and named
    user notices, and the metainfo `<release>` entry is what Linux software
    centres show. A release that raises `OLDEST_HUB` in
    `crates/mphant-protocol` says first that hub and apps are updated
-   together; the first one after 0.1 also carries
-   [upgrading.md](upgrading.md). If signing changed, update the Status section of
-   `README.md` and the cask's caveats (below).
+   together. If signing changed, update the Status section of `README.md` and
+   the cask's caveats (below).
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
    <version>`. It lists everything that would stop a release (a dirty tree,
    a version not bumped, an existing tag, missing tools), runs `just check`,
