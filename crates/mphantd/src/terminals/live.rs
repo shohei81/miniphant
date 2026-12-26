@@ -126,6 +126,8 @@ pub(super) struct Agent {
     known: &'static Known,
     pid: u32,
     started: SystemTime,
+    /// When it was found, and its age then.
+    seen: (Instant, Duration),
     tty: Option<String>,
     /// Its Vim mode was seen to be on.
     vim: bool,
@@ -190,6 +192,7 @@ impl Agent {
             known: running.agent,
             pid: running.pid,
             started: process.started,
+            seen: (Instant::now(), process.age()),
             tty: process.tty,
             vim: false,
             model: None,
@@ -213,6 +216,11 @@ impl Agent {
 
     pub fn name(&self) -> &'static str {
         self.known.name
+    }
+
+    fn age(&self) -> Duration {
+        let (at, age) = self.seen;
+        age + at.elapsed()
     }
 
     pub fn known(&self) -> &'static Known {
@@ -428,9 +436,7 @@ impl Live {
         let Some(agent) = &self.agent else {
             return self.awaits() && self.fronted.elapsed() < STARTUP;
         };
-        let Ok(age) = agent.started.elapsed() else {
-            return false;
-        };
+        let age = agent.age();
         // What the shell printed before says nothing of the harness.
         let printed = self.printed.is_some_and(|at| at.elapsed() + GREETS < age);
         status::tells(agent.known.name)
@@ -521,10 +527,7 @@ impl Live {
     /// place.
     pub fn starts(&self) -> bool {
         match &self.agent {
-            Some(agent) => {
-                let young = agent.started.elapsed().is_ok_and(|age| age < STARTUP);
-                agent.watched && young && !self.ready()
-            }
+            Some(agent) => agent.watched && agent.age() < STARTUP && !self.ready(),
             None => self.awaits() && (self.front == self.first || self.fronted.elapsed() < STARTUP),
         }
     }
@@ -595,7 +598,7 @@ impl Live {
     /// Whether the shell that starts a harness has become the one that is
     /// left behind.
     fn left(&self) -> bool {
-        self.front == self.first && !agents::starts(self.first)
+        !agents::starts(self.first)
     }
 
     /// What the agent waits for.
@@ -672,7 +675,7 @@ impl Live {
         let settled = quiet && !drawing;
         let changed = self.find_agent(now);
         // It did not start, and whatever the shell runs now is not it.
-        if self.agent.is_none() && self.left() {
+        if self.agent.is_none() && self.given.is_some() && self.left() {
             self.given = None;
         }
         let look = self.sees();
@@ -779,8 +782,7 @@ impl Live {
     /// miss.
     fn heal(&mut self, rows: &[String], doing: Doing, now: Instant) -> Heals {
         let shows = self.agent.as_ref().is_some_and(|agent| {
-            let old = agent.started.elapsed().is_ok_and(|age| age >= SHOWS);
-            status::tells(agent.known.name) && (agent.ready || old)
+            status::tells(agent.known.name) && (agent.ready || agent.age() >= SHOWS)
         });
         let lost = shows
             && self.field.area.is_none()
@@ -1164,6 +1166,8 @@ impl Search {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::CommandExt;
+
     use super::*;
 
     #[test]
@@ -1203,9 +1207,14 @@ mod tests {
 
     #[test]
     fn a_program_in_the_place_of_the_harness_is_waited_for_as_long_as_a_start_takes() {
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 60; true"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
         let held = Held {
             id: 1,
-            pid: std::process::id(),
+            pid: shell.id(),
             size: Size { cols: 80, rows: 24 },
             labels: BTreeMap::from([(GIVEN.to_owned(), "claude".to_owned())]),
             started_at: 0,
@@ -1219,5 +1228,8 @@ mod tests {
         assert!(live.state().starting && live.starts());
         live.fronted = live.fronted.checked_sub(STARTUP).unwrap();
         assert!(!live.state().starting && !live.starts());
+        // SAFETY: only sends a signal to the group made above.
+        unsafe { libc::killpg(shell.id() as i32, libc::SIGKILL) };
+        shell.wait().unwrap();
     }
 }

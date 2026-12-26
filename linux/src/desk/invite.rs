@@ -224,7 +224,7 @@ impl InviteSheet {
         self.space();
         let foot = widgets::hbox(12);
         foot.add_css_class("invite-foot");
-        let elsewhere = Some(sheet.machine.as_str()).filter(|_| !is_here);
+        let elsewhere = (!is_here).then_some(sheet.machine.as_str());
         let line = widgets::label(&way(&self.last.borrow(), elsewhere), &["detail"]);
         line.set_wrap(true);
         line.set_hexpand(true);

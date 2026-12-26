@@ -656,6 +656,12 @@ mod system {
         pub tty: Option<String>,
     }
 
+    impl Process {
+        pub(crate) fn age(&self) -> Duration {
+            self.started.elapsed().unwrap_or_default()
+        }
+    }
+
     fn info<T>(pid: u32, flavor: c_int) -> Option<T> {
         let mut value = MaybeUninit::<T>::uninit();
         let size = size_of::<T>() as c_int;
@@ -772,9 +778,25 @@ mod system {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) struct Process {
         pub parent: u32,
+        /// Always the same for one process, but up to a second early: the
+        /// system tells in whole seconds when it was started itself.
         pub started: SystemTime,
+        /// From when the system started, to the tick.
+        after: Duration,
         /// Its terminal, e.g. `pts-3`.
         pub tty: Option<String>,
+    }
+
+    impl Process {
+        pub(crate) fn age(&self) -> Duration {
+            let mut up = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // SAFETY: only writes the time where it is told to.
+            unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut up) };
+            Duration::new(up.tv_sec as u64, up.tv_nsec as u32).saturating_sub(self.after)
+        }
     }
 
     /// The fields of `/proc/<pid>/stat` after the program's name, which may
@@ -805,11 +827,11 @@ mod system {
         let tty = tty
             .as_deref()
             .and_then(|path| path.to_str()?.strip_prefix("/dev/"));
+        let after = Duration::from_millis(ticks * 1000 / rate);
         Some(Process {
             parent: stat.get(1)?.parse().ok()?,
-            started: UNIX_EPOCH
-                + Duration::from_secs(booted())
-                + Duration::from_millis(ticks * 1000 / rate),
+            started: UNIX_EPOCH + Duration::from_secs(booted()) + after,
+            after,
             tty: tty
                 .filter(|tty| tty.starts_with("pts/") || tty.starts_with("tty"))
                 .map(|tty| tty.replace('/', "-")),
@@ -941,6 +963,7 @@ mod tests {
         let process = process(found.pid).unwrap();
         assert_eq!(process.parent, child.id());
         assert!(process.started.elapsed().unwrap() < Duration::from_secs(30));
+        assert!((1..30_000).contains(&process.age().as_millis()));
         // SAFETY: only sends a signal to the group made above.
         unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
         child.wait().unwrap();
