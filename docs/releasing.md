@@ -277,9 +277,12 @@ identity not in the keychain and notarization without an identity; the
 APK debug-signed without a key, and release-signed with a throwaway key
 given as Gradle properties (`apksigner` showed its certificate, the
 version had no suffix); `release-all.sh --dry-run`, `just check` included.
-The workflow on GitHub built 0.1.7, the first release it finished. Of its
-files, the arm64 Flatpak and hub ran together in a Debian 13 container, and
-the APK in an emulator, paired with a hub through a public relay.
+The workflow on GitHub built the files of 0.1.7, the first release it got that
+far with. Its last job then refused them for how Linux's `file` names a Mac
+program, which `verify-release.sh` knows since, so they were put together,
+checked and published from the Mac. Of the files, the arm64 Flatpak and hub ran
+together in a Debian 13 container, the APK in an emulator, paired with a hub
+through a public relay, and `install.sh` on a Mac and in that container.
 
 Not yet run: a Developer ID signature and notarization, `release-all.sh`
 without `--dry-run` (this Mac lacks `cargo-zigbuild` and `zig`),
