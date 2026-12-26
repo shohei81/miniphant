@@ -234,6 +234,9 @@ final class AppModel {
         started = true
         desk.start()
         await localHub.launch()
+        // An update replaces the hub, and the connection may have met the one
+        // before, for which it waits long.
+        localConnection?.reconnect()
         await joinAgainIfNeeded()
         await updates.checkIfDue()
     }
