@@ -116,8 +116,10 @@ enum Screen: Hashable {
 /// The pages of Settings; `root` lists the others.
 enum SettingsPage: Hashable {
     case root
-    case appearance, agents, conversation, terminal, notifications, security, about
-    case quickPrompts, keys, sshKeys, sshKey(UUID), licences, log
+    case appearance, colours, agents, conversation, terminal, notifications, security, about
+    case quickPrompts, keys, sshKeys
+    case sshKey(UUID)
+    case licences, log
 }
 
 /// The two lists the app begins with.

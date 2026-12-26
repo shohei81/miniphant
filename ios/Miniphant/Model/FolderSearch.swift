@@ -21,6 +21,12 @@ enum FolderSearch {
         text.hasPrefix("/") || text == "~" || text.hasPrefix("~/")
     }
 
+    /// `path` with the machine's home folder in the place of `~`, as the hub
+    /// names folders.
+    static func absolute(_ path: String, home: String) -> String {
+        path == "~" || path.hasPrefix("~/") ? home + path.dropFirst() : path
+    }
+
     /// The folder above, or `nil` at the top.
     static func parent(of path: String) -> String? {
         let parent = (path as NSString).deletingLastPathComponent

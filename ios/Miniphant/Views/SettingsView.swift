@@ -13,7 +13,8 @@ struct SettingsPageView: View {
     var body: some View {
         switch page {
         case .root: SettingsRoot(model: model)
-        case .appearance: AppearancePage(preferences: model.preferences)
+        case .appearance: AppearancePage(model: model)
+        case .colours: ColoursPage(preferences: model.preferences)
         case .agents: AgentsPage(model: model)
         case .quickPrompts: QuickPromptsPage(preferences: model.preferences)
         case .conversation: ConversationSettings(preferences: model.preferences)
@@ -73,22 +74,21 @@ private struct SettingsRoot: View {
 
     private var look: String {
         let look = preferences.look
-        return String(
-            localized: "\(preferences.theme.title), \(look.light.title) and \(look.dark.title)")
+        guard let family = look.family else {
+            return String(
+                localized: "\(preferences.theme.title), \(look.light.title) and \(look.dark.title)")
+        }
+        return [preferences.theme.title, family.name]
+            .joined(separator: String(localized: "list.separator", defaultValue: ", "))
     }
 
     private var agents: String {
-        let agent = (preferences.defaultAgent).map(harnessTitle) ?? String(localized: "Same as last time")
-        guard let folder = preferences.defaultFolder else { return agent }
-        return String(localized: "\(agent) in \(shortenedPath(folder))")
+        preferences.defaultFolder.map { String(localized: "New sessions in \(shortenedPath($0))") }
+            ?? String(localized: "New sessions in the folder used last")
     }
 
     private var conversation: String {
-        [
-            preferences.opensSteps ? String(localized: "Steps open") : String(localized: "Steps folded"),
-            preferences.showsLive
-                ? String(localized: "live output on") : String(localized: "live output off"),
-        ].joined(separator: String(localized: "list.separator", defaultValue: ", "))
+        preferences.opensSteps ? String(localized: "Steps open") : String(localized: "Steps folded")
     }
 
     private var terminal: String {
@@ -117,18 +117,16 @@ private struct SettingsRoot: View {
     }
 }
 
-/// What people call the harness kept as `name`; `""` is a shell.
-private func harnessTitle(_ name: String) -> String {
-    name.isEmpty ? String(localized: "Shell") : agentTitle(name)
-}
-
 // MARK: - Appearance
 
 private struct AppearancePage: View {
-    @Bindable var preferences: Preferences
+    let model: AppModel
     @Environment(\.openURL) private var openURL
 
+    private var preferences: Preferences { model.preferences }
+
     var body: some View {
+        @Bindable var preferences = preferences
         CardPage {
             CardSection(title: String(localized: "Theme")) {
                 tiles(ThemeChoice.allCases, chosen: preferences.theme, title: \.title) {
@@ -137,23 +135,39 @@ private struct AppearancePage: View {
                     let look = preferences.look
                     switch choice {
                     case .system: BothGrounds(look: look)
-                    case .light: GroundSample(ground: look.light)
-                    case .dark: GroundSample(ground: look.dark)
+                    case .light: GroundSample(ground: look.ground(.light))
+                    case .dark: GroundSample(ground: look.ground(.dark))
                     }
                 }
             }
-            CardSection(title: String(localized: "Light background")) {
-                tiles(Ground.light, chosen: preferences.look.light, title: \.title) {
-                    preferences.look.light = $0
-                } sample: { GroundSample(ground: $0) }
+            CardGroup {
+                Button {
+                    model.path.append(.settings(.colours))
+                } label: {
+                    CardRow(symbol: .palette, title: String(localized: "Colours")) {
+                        Leads(value: preferences.look.family?.name ?? "Miniphant")
+                    }
+                }
+                .buttonStyle(.cardRow)
             }
-            CardSection(
-                title: String(localized: "Dark background"),
-                footer: String(localized: "Terminals have the same background.")
-            ) {
-                tiles(Ground.dark, chosen: preferences.look.dark, title: \.title) {
-                    preferences.look.dark = $0
-                } sample: { GroundSample(ground: $0) }
+            if preferences.look.family == nil {
+                CardSection(title: String(localized: "Light background")) {
+                    tiles(Ground.light, chosen: preferences.look.light, title: \.title) {
+                        preferences.look.light = $0
+                    } sample: {
+                        GroundSample(ground: $0)
+                    }
+                }
+                CardSection(
+                    title: String(localized: "Dark background"),
+                    footer: String(localized: "Terminals have the same background.")
+                ) {
+                    tiles(Ground.dark, chosen: preferences.look.dark, title: \.title) {
+                        preferences.look.dark = $0
+                    } sample: {
+                        GroundSample(ground: $0)
+                    }
+                }
             }
             CardSection(title: String(localized: "Text and language")) {
                 CardGroup {
@@ -210,6 +224,76 @@ private struct AppearancePage: View {
     }
 }
 
+/// Miniphant's own colours and the themes that come with it. A tap colours
+/// the whole app, terminals too, and stays on the page.
+private struct ColoursPage: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        CardPage {
+            CardGroup {
+                row(nil)
+                ForEach(ColorFamily.all, id: \.self) { row($0) }
+            }
+            .buttonStyle(.cardRow)
+            .sensoryFeedback(.selection, trigger: preferences.look.family)
+        }
+        .page(String(localized: "Colours"))
+    }
+
+    private func row(_ family: ColorFamily?) -> some View {
+        let selected = preferences.look.family == family
+        return Button {
+            preferences.look.family = family
+        } label: {
+            FamilyRow(family: family, look: preferences.look, chosen: selected)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private struct FamilyRow: View {
+        let family: ColorFamily?
+        let look: Look
+        let chosen: Bool
+        @Environment(\.colorScheme) private var scheme
+
+        private var only: String? {
+            guard let family else { return nil }
+            if family.light == nil { return String(localized: "Dark only") }
+            return family.dark == nil ? String(localized: "Light only") : nil
+        }
+
+        var body: some View {
+            HStack(spacing: Space.x14) {
+                Swatch(
+                    ground: Look(light: look.light, dark: look.dark, family: family).ground(scheme))
+                CardRow(title: family?.name ?? "Miniphant", detail: only) { Chosen(chosen: chosen) }
+                    .padding(.leading, -Space.x16)
+            }
+            .padding(.leading, Space.x16)
+        }
+    }
+}
+
+/// A theme's ground with six of its colours.
+private struct Swatch: View {
+    let ground: Ground
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control)
+        HStack(spacing: 3) {
+            // Red, yellow, green, cyan, blue and magenta.
+            ForEach([1, 3, 2, 6, 4, 5], id: \.self) { index in
+                Circle().fill(Color(hex: ground.terminal.ansi[index])).frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: 64, height: 28)
+        .background(Color(hex: ground.terminal.background), in: shape)
+        .overlay(shape.strokeBorder(Theme.line, lineWidth: Size.hairline))
+        .accessibilityHidden(true)
+    }
+}
+
 /// `Aa` as it stands on a background.
 private struct GroundSample: View {
     let ground: Ground
@@ -230,7 +314,7 @@ private struct BothGrounds: View {
 
     var body: some View {
         ZStack {
-            Color(hex: look.light.palette.background)
+            Color(hex: look.ground(.light).palette.background)
             GeometryReader { proxy in
                 let (width, height) = (proxy.size.width, proxy.size.height)
                 Path { path in
@@ -239,7 +323,7 @@ private struct BothGrounds: View {
                     path.addLine(to: CGPoint(x: width, y: height))
                     path.addLine(to: CGPoint(x: width * 0.38, y: height))
                 }
-                .fill(Color(hex: look.dark.palette.background))
+                .fill(Color(hex: look.ground(.dark).palette.background))
             }
             Text(verbatim: "Aa").type(.title).foregroundStyle(Theme.accent)
         }
@@ -305,34 +389,6 @@ private struct AgentsPage: View {
         CardPage {
             CardSection(title: String(localized: "A new session begins with")) {
                 CardGroup {
-                    Menu {
-                        Picker("Default agent", selection: $preferences.defaultAgent) {
-                            Text("Same as last time").tag(String?.none)
-                            ForEach(knownAgents + [""], id: \.self) { agent in
-                                Label {
-                                    Text(verbatim: harnessTitle(agent))
-                                } icon: {
-                                    Image(agentIcon(harness: agent.isEmpty ? nil : agent))
-                                        .renderingMode(.template)
-                                }
-                                .tag(String?.some(agent))
-                            }
-                        }
-                    } label: {
-                        CardRow(symbol: .bot, title: String(localized: "Default agent")) {
-                            HStack(spacing: Space.x6) {
-                                if let agent = preferences.defaultAgent {
-                                    AgentMark(agent: agent.isEmpty ? nil : agent, size: 16)
-                                }
-                                Text(
-                                    verbatim: preferences.defaultAgent.map(harnessTitle)
-                                        ?? String(localized: "Same as last time")
-                                ).type(.detail)
-                                Icon(.chevronsUpDown, size: 16).foregroundStyle(Theme.tertiary)
-                            }
-                            .foregroundStyle(Theme.secondary)
-                        }
-                    }
                     Button {
                         folder = preferences.defaultFolder ?? ""
                         setsFolder = true
@@ -340,7 +396,9 @@ private struct AgentsPage: View {
                         CardRow(symbol: .folder, title: String(localized: "Folder")) {
                             Leads(
                                 value: preferences.defaultFolder.map(shortenedPath)
-                                    ?? String(localized: "The folder used last"))
+                                    ?? String(localized: "The folder used last")
+                            )
+                            .layoutPriority(1)
                         }
                     }
                 }
@@ -539,14 +597,6 @@ private struct ConversationSettings: View {
                 Segments(
                     options: [(false, String(localized: "Folded")), (true, String(localized: "Open"))],
                     selection: $preferences.opensSteps)
-            }
-            CardSection(title: String(localized: "While it works")) {
-                CardGroup {
-                    SwitchRow(
-                        symbol: .scrollText, title: String(localized: "Live output"),
-                        detail: String(localized: "The end of the agent’s screen, above what you write"),
-                        isOn: $preferences.showsLive)
-                }
             }
             CardSection(title: String(localized: "Keyboard")) {
                 CardGroup {

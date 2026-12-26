@@ -44,6 +44,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case filePen = "file-pen"
     case fileText = "file-text"
     case fingerprint
+    case gauge
     case folder
     case folderGit = "folder-git-2"
     case folderSearch = "folder-search"
@@ -74,7 +75,6 @@ enum Symbol: String, CaseIterable, Sendable {
     case reset = "rotate-ccw"
     case scale
     case scanFace = "scan-face"
-    case scrollText = "scroll-text"
     case search
     case send
     case server
@@ -109,15 +109,21 @@ extension Image {
 
 extension Image {
     /// For a menu's row: the system draws an icon there as large as it is,
-    /// and the drawings are 24.
+    /// and the drawings are 24. In the colour of the row's words without one.
     @MainActor
-    init(menu symbol: Symbol) {
+    init(menu name: String, color: UInt32? = nil) {
         let side: CGFloat = 20
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            UIImage(named: symbol.rawValue)?.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+            let drawing = UIImage(named: name)
+            (color.map { drawing?.withTintColor(uiColor($0)) } ?? drawing)?
+                .draw(in: CGRect(x: 0, y: 0, width: side, height: side))
         }
-        self.init(uiImage: image.withRenderingMode(.alwaysTemplate))
+        self.init(
+            uiImage: image.withRenderingMode(color == nil ? .alwaysTemplate : .alwaysOriginal))
     }
+
+    @MainActor
+    init(menu symbol: Symbol) { self.init(menu: symbol.rawValue) }
 }
 
 @MainActor

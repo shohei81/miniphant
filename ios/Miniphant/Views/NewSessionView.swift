@@ -2,14 +2,20 @@ import HubSession
 import MphantFFI
 import SwiftUI
 
-/// Starts a session: on which machine, which agent, in which folder.
+/// Starts a session: in which folder, with which agent, model and effort, on
+/// which machine. All of it but the folder is filled in with what ran there
+/// last.
 struct NewSessionView: View {
     let model: AppModel
     let preferred: UUID?
     @ViewState private var chosenMachine: UUID?
     @ViewState private var options: StartOptions?
-    /// `nil` is a shell.
-    @ViewState private var harness: String?
+    /// The machine `options` are of.
+    @ViewState private var asked: UUID?
+    @ViewState private var picks = StartPicks()
+    /// While the user is asked whether to set it up.
+    @ViewState private var lacking: Lacking?
+    @ViewState private var showsModels = false
     @ViewState private var query = ""
     @ViewState private var folder: String?
     @ViewState private var browses = false
@@ -31,12 +37,10 @@ struct NewSessionView: View {
     var body: some View {
         CardPage {
             if let machine {
-                if model.ready.count > 1 { machineChoice(machine) }
-                if let options {
-                    CardSection(title: String(localized: "Agent")) { agents(options) }
-                    CardSection(title: String(localized: "Folder")) { folders(options, on: machine) }
-                } else if failure == nil {
-                    LoadingLine(text: "Asking the machine…")
+                VStack(alignment: .leading, spacing: Space.x16) {
+                    if let options { folders(options, on: machine) }
+                    choices(on: machine)
+                    if options == nil, failure == nil { LoadingLine(text: "Asking the machine…") }
                 }
             } else {
                 Text("No machine takes commands from this phone right now")
@@ -45,9 +49,9 @@ struct NewSessionView: View {
             if let failure { ErrorLine(text: failure) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let machine, options != nil {
+            if let machine, let options {
                 BottomButton {
-                    start(on: machine)
+                    start(options, on: machine)
                 } label: {
                     if starting {
                         Spinner()
@@ -62,57 +66,158 @@ struct NewSessionView: View {
             }
         }
         .page(String(localized: "New session"), back: .x)
+        // Also when the page is in front again, after an agent was set up.
         .task(id: machine?.id) { await load() }
         .sheet(isPresented: $browses) {
             if let machine {
                 FolderBrowser(machine: machine, start: folder ?? "~") { choose($0) }
             }
         }
+        .sheet(item: $lacking) { lacking in
+            if let machine {
+                SetUpSheet(
+                    harness: lacking.harness, step: lacking.step, on: model.name(of: machine)
+                ) {
+                    setUp(lacking.harness, lacking.step, on: machine)
+                }
+            }
+        }
+    }
+
+    /// An agent that has to be installed or signed in to first.
+    private struct Lacking: Identifiable {
+        let harness: Harness
+        let step: SetUpStep
+        var id: String { harness.name }
     }
 
     // MARK: - Choices
 
+    private func plan(_ options: StartOptions, on machine: HubSession) -> StartPlan {
+        StartPlan(
+            picks, options: options,
+            folder: folder.map { FolderSearch.absolute($0, home: options.home) },
+            machine: machine.id, memory: model.preferences.started)
+    }
+
+    /// The agent, its model and effort, and the machine where there are
+    /// several.
     @ViewBuilder
-    private func machineChoice(_ machine: HubSession) -> some View {
-        let chosen = Binding(
-            get: { machine.id },
-            set: {
-                chosenMachine = $0
-                folder = nil
-            })
-        let machines = model.ready.map { ($0.id, model.name(of: $0)) }
-        // More do not fit side by side.
-        if machines.count < 4 {
-            Segments(options: machines, selection: chosen)
-        } else {
-            Menu {
-                Picker("Machine", selection: chosen) {
-                    ForEach(machines, id: \.0) { Text(verbatim: $0.1).tag($0.0) }
+    private func choices(on machine: HubSession) -> some View {
+        let machines = model.ready
+        if options != nil || machines.count > 1 {
+            CardGroup {
+                if let options {
+                    let plan = plan(options, on: machine)
+                    agent(options, plan)
+                    if let harness = plan.harness {
+                        if !harness.models.isEmpty || options.more { models(harness, plan) }
+                        if let runs = plan.runs, !runs.efforts.isEmpty {
+                            efforts(harness, runs, plan)
+                        }
+                    }
                 }
-            } label: {
-                CardGroup {
-                    CardRow(symbol: .laptop, title: model.name(of: machine)) {
-                        Icon(.chevronsUpDown, size: 16).foregroundStyle(Theme.tertiary)
+                if machines.count > 1 {
+                    ChoiceRow(
+                        symbol: .server, title: String(localized: "Machine"),
+                        value: model.name(of: machine)
+                    ) {
+                        ForEach(machines) { one in
+                            MenuChoice(title: model.name(of: one), chosen: one === machine) {
+                                guard one !== machine else { return }
+                                chosenMachine = one.id
+                                folder = nil
+                                picks = StartPicks()
+                            }
+                        }
                     }
                 }
             }
+            .sensoryFeedback(.selection, trigger: picks)
+        }
+        if let options, let harness = plan(options, on: machine).harness, harness.models.isEmpty,
+            !options.more, let detail = harness.detail
+        {
+            Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
+                .padding(.horizontal, Space.x16)
         }
     }
 
-    private func agents(_ options: StartOptions) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: Space.x8), count: 2),
-            spacing: Space.x8
+    private func agent(_ options: StartOptions, _ plan: StartPlan) -> some View {
+        ChoiceRow(
+            symbol: .bot, title: String(localized: "Agent"),
+            value: plan.harness?.title ?? String(localized: "Shell"),
+            mark: .some(plan.harness?.name)
         ) {
-            ForEach(options.harnesses.filter(\.installed), id: \.name) { harness in
-                AgentCard(agent: harness.name, title: harness.title, selected: self.harness == harness.name)
-                { self.harness = harness.name }
+            ForEach(options.harnesses, id: \.name) { harness in
+                MenuChoice(
+                    title: harness.title, detail: harness.trouble, mark: .some(harness.name),
+                    quiet: !harness.isReady, chosen: harness.name == plan.harness?.name
+                ) {
+                    if harness.isReady {
+                        picks.take(agent: harness.name)
+                    } else if let step = harness.step {
+                        lacking = Lacking(harness: harness, step: step)
+                    }
+                }
+                .disabled(!harness.isReady && harness.step == nil)
             }
-            AgentCard(agent: nil, title: String(localized: "Shell"), selected: harness == nil) {
-                harness = nil
+            MenuChoice(
+                title: String(localized: "Shell"), mark: .some(nil), chosen: plan.harness == nil
+            ) { picks.take(agent: nil) }
+        }
+    }
+
+    @ViewBuilder
+    private func models(_ harness: Harness, _ plan: StartPlan) -> some View {
+        let own = harness.ownModel?.title ?? harness.defaultModel
+        let title = String(localized: "Model")
+        let value =
+            harness.models.isEmpty
+            ? String(localized: "Reading the models…")
+            : plan.model?.title ?? own ?? String(localized: "Default")
+        if harness.models.count > ModelSheet.mostInMenu {
+            Button {
+                showsModels = true
+            } label: {
+                ChoiceLabel(symbol: .slidersHorizontal, title: title, value: value)
+            }
+            .buttonStyle(.cardRow)
+            .sheet(isPresented: $showsModels) {
+                ModelSheet(models: harness.models, own: own, chosen: plan.model?.id) {
+                    picks.model = .some($0)
+                }
+            }
+        } else {
+            ChoiceRow(symbol: .slidersHorizontal, title: title, value: value) {
+                MenuChoice(
+                    title: String(localized: "Default"), detail: own, chosen: plan.model == nil
+                ) { picks.model = .some(nil) }
+                ForEach(harness.models, id: \.id) { one in
+                    MenuChoice(
+                        title: one.title, detail: one.detail, chosen: one.id == plan.model?.id
+                    ) { picks.model = one.id }
+                }
+            }
+            .disabled(harness.models.isEmpty)
+        }
+    }
+
+    private func efforts(_ harness: Harness, _ runs: AgentModel, _ plan: StartPlan) -> some View {
+        let own = harness.ownEffort(runs).map(effortTitle)
+        return ChoiceRow(
+            symbol: .gauge, title: String(localized: "Effort"),
+            value: plan.effort.map(effortTitle) ?? own ?? String(localized: "Default")
+        ) {
+            MenuChoice(
+                title: String(localized: "Default"), detail: own, chosen: plan.effort == nil
+            ) { picks.effort = .some(nil) }
+            ForEach(runs.efforts, id: \.self) { one in
+                MenuChoice(title: effortTitle(effort: one), chosen: one == plan.effort) {
+                    picks.effort = one
+                }
             }
         }
-        .sensoryFeedback(.selection, trigger: harness)
     }
 
     private func folders(_ options: StartOptions, on machine: HubSession) -> some View {
@@ -183,74 +288,224 @@ struct NewSessionView: View {
         browses = false
     }
 
+    /// Asks what the machine has on offer, again while it is still asking its
+    /// agents itself.
     private func load() async {
-        options = nil
-        failure = nil
         guard let machine else { return }
-        do {
-            let options = try await machine.startOptions()
-            self.options = options
-            let installed = options.harnesses.filter(\.installed).map(\.name)
-            // As chosen in Settings, else the same as last time, where that
-            // is there.
-            switch model.preferences.defaultAgent ?? model.preferences.lastHarness {
-            case .some(let wanted) where wanted.isEmpty: harness = nil
-            case .some(let wanted) where installed.contains(wanted): harness = wanted
-            default: harness = installed.first
+        if asked != machine.id {
+            asked = machine.id
+            options = nil
+        }
+        failure = nil
+        repeat {
+            do {
+                let options = try await machine.startOptions()
+                self.options = options
+                if folder == nil {
+                    folder =
+                        model.preferences.defaultFolder
+                        ?? options.folders.first { $0.usedAt != nil }?.path
+                }
+            } catch {
+                if !Task.isCancelled, options == nil { failure = error.userMessage }
+                return
             }
-            if folder == nil {
-                folder =
-                    model.preferences.defaultFolder ?? options.folders.first { $0.usedAt != nil }?.path
-            }
-        } catch {
-            if !Task.isCancelled { failure = error.userMessage }
+            guard options?.more == true else { return }
+            try? await Task.sleep(for: .seconds(1))
+        } while !Task.isCancelled
+    }
+
+    private func start(_ options: StartOptions, on machine: HubSession) {
+        guard let folder else { return }
+        let plan = plan(options, on: machine)
+        run {
+            let opened = try await machine.newSession(
+                in: folder, harness: plan.harness?.name, model: plan.model?.id,
+                effort: plan.effort, text: nil, vim: model.preferences.startsInVim)
+            model.preferences.started.keep(
+                plan.kept, in: FolderSearch.absolute(folder, home: options.home), on: machine.id)
+            model.preferences.lastMachine = machine.id
+            model.sessionOpened(opened.session, on: machine)
         }
     }
 
-    private func start(on machine: HubSession) {
-        guard let folder, !starting else { return }
+    /// Opens the terminal in which the agent is installed or signed in to;
+    /// afterwards it is the one chosen here.
+    private func setUp(_ harness: Harness, _ step: SetUpStep, on machine: HubSession) {
+        run {
+            let opened = try await machine.setUpAgent(harness.name, step: step)
+            picks.take(agent: harness.name)
+            model.setUpOpened(opened.session, on: machine)
+        }
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !starting else { return }
         starting = true
         failure = nil
         Task {
             defer { starting = false }
-            do {
-                let opened = try await machine.newSession(
-                    in: folder, harness: harness, text: nil, vim: model.preferences.startsInVim)
-                model.preferences.lastHarness = harness ?? ""
-                model.preferences.lastMachine = machine.id
-                model.sessionOpened(opened.session, on: machine)
-            } catch {
-                failure = error.userMessage
+            do { try await action() } catch { failure = error.userMessage }
+        }
+    }
+}
+
+/// A row that says what is chosen; a tap opens the menu of what there is.
+private struct ChoiceRow<Choices: View>: View {
+    let symbol: Symbol
+    let title: String
+    let value: String
+    /// `.some(nil)` is a shell's.
+    var mark: String??
+    @ViewBuilder let choices: Choices
+
+    var body: some View {
+        Menu {
+            choices
+        } label: {
+            ChoiceLabel(symbol: symbol, title: title, value: value, mark: mark)
+        }
+        // In the order written, whichever way the menu opens.
+        .menuOrder(.fixed)
+        .plainMenu()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ChoiceLabel: View {
+    let symbol: Symbol
+    let title: String
+    let value: String
+    var mark: String??
+
+    var body: some View {
+        CardRow(symbol: symbol, title: title) {
+            HStack(spacing: Space.x6) {
+                if let mark { AgentMark(agent: mark, size: 16) }
+                Text(verbatim: value).type(.detail).lineLimit(1).truncationMode(.middle)
+                Icon(.chevronsUpDown, size: 16).foregroundStyle(Theme.tertiary)
+            }
+            .foregroundStyle(Theme.secondary)
+            .layoutPriority(1)
+        }
+    }
+}
+
+/// One of the things a menu offers, with a check when it is in force.
+private struct MenuChoice: View {
+    let title: String
+    var detail: String?
+    var mark: String??
+    /// It cannot be used as it is.
+    var quiet = false
+    let chosen: Bool
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { chosen }, set: { _ in action() })) {
+            Text(verbatim: title)
+            if let detail { Text(verbatim: detail) }
+            if let mark {
+                Image(menu: agentIcon(harness: mark), color: quiet ? palette.tertiary : nil)
             }
         }
     }
 }
 
-private struct AgentCard: View {
-    let agent: String?
-    let title: String
-    let selected: Bool
-    let action: () -> Void
+/// The models of an agent that has more than a menu is good for.
+struct ModelSheet: View {
+    let models: [AgentModel]
+    /// What runs when none is chosen.
+    let own: String?
+    let chosen: String?
+    let pick: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var query = ""
+
+    static let mostInMenu = 12
+
+    /// Those that have every word of `query` somewhere.
+    nonisolated static func matches(_ query: String, in models: [AgentModel]) -> [AgentModel] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return models.filter { model in
+            let known = [model.title, model.detail ?? "", model.id].joined(separator: "\n")
+            return words.allSatisfy { known.localizedStandardContains($0) }
+        }
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: Space.x10) {
-                AgentMark(agent: agent)
-                Text(verbatim: title).type(.detail).fontWeight(selected ? .medium : .regular)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+        let found = Self.matches(query, in: models)
+        VStack(spacing: Space.x8) {
+            SheetHeader(title: String(localized: "Model"), close: { dismiss() }) {
+                Icon(.slidersHorizontal).foregroundStyle(Theme.secondary)
             }
-            .foregroundStyle(selected ? Theme.ink : Theme.secondary)
-            .padding(.horizontal, Space.x14)
-            .frame(minHeight: Size.row)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Radius.field))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.field).strokeBorder(
-                    selected ? Theme.accent : Theme.line, lineWidth: selected ? 2 : Size.hairline))
-            .contentShape(Rectangle())
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    FieldBox(placeholder: "Search", text: $query, searches: true)
+                    if found.isEmpty {
+                        EmptyLine(text: "Nothing found")
+                    } else {
+                        CardGroup {
+                            LazyVStack(spacing: 0) {
+                                if query.isEmpty {
+                                    row(nil, String(localized: "Default"), own)
+                                }
+                                ForEach(found, id: \.id) { row($0.id, $0.title, $0.detail) }
+                            }
+                        }
+                        .buttonStyle(.cardRow)
+                    }
+                }
+                .padding(.horizontal, Space.x16)
+                .padding(.bottom, Space.x24)
+            }
+            .scrollDismissesKeyboard(.immediately)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .sheetPage(detents: [.large])
+    }
+
+    private func row(_ id: String?, _ title: String, _ detail: String?) -> some View {
+        Button {
+            pick(id)
+            dismiss()
+        } label: {
+            CardRow(title: title, detail: detail) { Chosen(chosen: id == chosen) }
+        }
+        .accessibilityAddTraits(id == chosen ? .isSelected : [])
+    }
+}
+
+/// Says what happens before an agent is installed or signed in to.
+struct SetUpSheet: View {
+    let harness: Harness
+    let step: SetUpStep
+    /// The machine's name.
+    let on: String
+    let start: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x12) {
+            SheetHeader(title: step.title(of: harness.title), close: { dismiss() }) {
+                AgentMark(agent: harness.name).foregroundStyle(Theme.ink)
+            }
+            VStack(alignment: .leading, spacing: Space.x20) {
+                Text("The agent’s own command for it runs in a terminal on \(on).")
+                    .type(.detail).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Space.x8) {
+                    Button("Cancel") { dismiss() }.buttonStyle(.pill)
+                    Button(step.title) {
+                        dismiss()
+                        start()
+                    }
+                    .buttonStyle(.pill(.primary))
+                }
+            }
+            .padding(.horizontal, Space.x16)
+        }
+        .sheetPage(detents: [.height(210), .medium])
     }
 }
 

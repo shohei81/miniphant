@@ -67,7 +67,8 @@ enum StepFilter: CaseIterable {
 struct ExecutionTurn: Identifiable, Equatable {
     /// The number of the message it began with, or of its first step.
     let id: UInt64
-    /// What the user said; `nil` for what ran before that.
+    /// What the user said, or the names of the files sent without a word;
+    /// `nil` for what ran before that.
     let said: String?
     let at: Date
     /// The newest first.
@@ -83,7 +84,10 @@ struct ExecutionTurn: Identifiable, Equatable {
             let start = began ?? first
             turns.append(
                 ExecutionTurn(
-                    id: start.seq, said: began?.text,
+                    id: start.seq,
+                    said: began.map {
+                        $0.text.isEmpty ? $0.files.map(\.name).joined(separator: ", ") : $0.text
+                    },
                     at: Date(timeIntervalSince1970: TimeInterval(start.at)),
                     steps: steps.reversed()))
         }

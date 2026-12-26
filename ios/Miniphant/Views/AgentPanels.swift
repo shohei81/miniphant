@@ -55,33 +55,6 @@ struct CommandOffers: View {
     }
 }
 
-/// The rows of the agent's terminal where its answer is being written, small
-/// enough to be read without moving them.
-struct LiveCard: View {
-    let live: LiveTerminal
-    let fontSize: CGFloat
-    /// The room it has.
-    let width: CGFloat
-
-    /// Below this nobody reads; what does not fit then is cut.
-    private static let smallest: CGFloat = 7
-
-    var body: some View {
-        if let state = live.state, let rows = AgentView.live(state.agent) {
-            let grid = TerminalGrid(cell: TerminalFont(size: fontSize).cell)
-            let needed = grid.content(cols: Int(state.cols), lines: 1).width
-            let size = min(fontSize, max((fontSize * width / needed).rounded(.down), Self.smallest))
-            TerminalView(live: live, rows: rows, fontSize: .constant(size), typing: .constant(false))
-                .frame(
-                    height: TerminalGrid(cell: TerminalFont(size: size).cell)
-                        .content(cols: 1, lines: rows.count).height
-                )
-                .allowsHitTesting(false)
-                .panel(Theme.background)
-        }
-    }
-}
-
 /// What the agent opened in place of its text field, in its real terminal, as
 /// a sheet: pulled down, it stays away until the agent shows something else.
 struct AgentSheet: View {

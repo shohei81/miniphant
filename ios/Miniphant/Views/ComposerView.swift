@@ -56,7 +56,10 @@ struct ComposerView: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let failure { ErrorLine(text: failure).padding([.horizontal, .top], Space.x14) }
-            if !draft.attachments.isEmpty { attachments }
+            if !draft.attachments.isEmpty {
+                AttachmentTiles(draft: draft, machine: machine)
+                    .padding([.horizontal, .top], Space.x14)
+            }
             MessageField(
                 text: $draft.text, focused: $focused, returnSends: model.preferences.returnSends,
                 send: { if canSend { send() } },
@@ -72,7 +75,7 @@ struct ComposerView: View {
             }
             .accessibilityLabel("Message \(session.runs)")
             .padding(.horizontal, Space.x16)
-            .padding(.top, Space.x14)
+            .padding(.top, draft.attachments.isEmpty ? Space.x14 : Space.x10)
             .padding(.bottom, Space.x4)
             HStack(spacing: 0) {
                 more
@@ -165,21 +168,6 @@ struct ComposerView: View {
         .menuOrder(.fixed)
         .plainMenu()
         .accessibilityLabel("Attach")
-    }
-
-    private var attachments: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Space.x8) {
-                ForEach(draft.attachments) { attachment in
-                    AttachmentChip(
-                        attachment: attachment,
-                        retry: { draft.send(attachment, to: machine) },
-                        remove: { draft.remove(attachment) })
-                }
-            }
-            .padding(.horizontal, Space.x14)
-            .padding(.top, Space.x12)
-        }
     }
 
     private var photoName: String {
@@ -312,56 +300,5 @@ private struct PromptSheet: View {
             }
         }
         .sheetPage(detents: [.medium, .large])
-    }
-}
-
-/// A file on its way to the machine or there: a tap sends it again after a
-/// failure, the cross leaves it out.
-private struct AttachmentChip: View {
-    let attachment: Attachment
-    let retry: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        HStack(spacing: Space.x8) {
-            Button(action: retry) {
-                HStack(spacing: Space.x8) {
-                    if attachment.state == .sending {
-                        Spinner()
-                    } else if let picture = attachment.picture {
-                        Image(uiImage: picture).resizable().scaledToFill()
-                            .frame(width: 32, height: 32)
-                            .clipShape(RoundedRectangle(cornerRadius: Radius.control))
-                    } else {
-                        Icon(.file(attachment.name), size: 16)
-                    }
-                    Text(verbatim: attachment.name)
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 140)
-                    if attachment.state == .failed { Icon(.refresh, size: 16) }
-                }
-                .type(.control)
-                .foregroundStyle(attachment.state == .failed ? Theme.danger : Theme.ink)
-            }
-            .buttonStyle(.plain)
-            .disabled(attachment.state != .failed)
-            .accessibilityLabel(label)
-            Button(action: remove) {
-                Icon(.x, size: 14)
-                    .foregroundStyle(Theme.secondary)
-                    .frame(width: 28, height: Size.button)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(attachment.name)")
-        }
-        .padding(.leading, Space.x10)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
-    }
-
-    private var label: Text {
-        switch attachment.state {
-        case .sending: Text("Sending \(attachment.name)")
-        case .sent: Text(verbatim: attachment.name)
-        case .failed: Text("\(attachment.name) did not reach the machine. Tap it to try again.")
-        }
     }
 }

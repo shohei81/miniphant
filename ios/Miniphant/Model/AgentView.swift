@@ -26,17 +26,6 @@ enum AgentView {
             ? .whole : .rows(Int(input.top)...Int(input.bottom))
     }
 
-    /// The most rows of the live card.
-    static let liveRows = 10
-
-    /// What the agent has written since the last prompt, as far as the live
-    /// card shows it: the end, where it goes on. `nil` while there is nothing.
-    static func live(_ agent: AgentField?) -> ClosedRange<Int>? {
-        guard let writing = agent?.writing, writing.top <= writing.bottom else { return nil }
-        let bottom = Int(writing.bottom)
-        return max(Int(writing.top), bottom - liveRows + 1)...bottom
-    }
-
     /// Whether `text` is a command still being written, so that the agent's
     /// are offered.
     static func isCommand(_ text: String) -> Bool {

@@ -66,6 +66,9 @@ final class AppModel {
     @ObservationIgnored private var drafts: [SessionRef: Draft] = [:]
     @ObservationIgnored private var readers: [SessionRef: QuestionReader] = [:]
     @ObservationIgnored private var opened: [SessionRef: OpenSession] = [:]
+    /// The session an agent is installed or signed in to in, and whether its
+    /// machine has listed it yet.
+    @ObservationIgnored private var setUp: (ref: SessionRef, listed: Bool)?
     @ObservationIgnored private let defaults: UserDefaults
 
     private static let machinesKey = "machines"
@@ -506,6 +509,8 @@ final class AppModel {
         drafts = drafts.filter { $0.key.machine != machine.id }
         readers = readers.filter { $0.key.machine != machine.id }
         preferences.mutedMachines.remove(machine.id)
+        preferences.started.forget(machine.id)
+        SentFiles.shared.forget(machine.id)
         log.forget(machine.id)
         updateBadge()
     }
@@ -555,6 +560,7 @@ final class AppModel {
         machine.onSessions = { [weak self, weak machine] sessions in
             guard let self, let machine else { return }
             self.forgetAnswered(on: machine)
+            self.leaveSetUp(on: machine)
             let snapshot = Self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
         }
@@ -700,6 +706,25 @@ final class AppModel {
     /// from.
     func sessionOpened(_ session: String, on machine: HubSession) {
         path = [.session(SessionRef(machine: machine.id, session: session))]
+    }
+
+    /// Shows the terminal an agent is set up in, over the page it was asked
+    /// for on.
+    func setUpOpened(_ session: String, on machine: HubSession) {
+        let ref = SessionRef(machine: machine.id, session: session)
+        setUp = (ref, machine.session(id: session) != nil)
+        path.append(.terminal(ref))
+    }
+
+    /// Back to that page once the command has ended, and its session with it.
+    private func leaveSetUp(on machine: HubSession) {
+        guard let (ref, listed) = setUp, ref.machine == machine.id else { return }
+        if machine.session(id: ref.session) != nil {
+            setUp?.listed = true
+        } else if listed {
+            setUp = nil
+            path.removeAll { $0.session == ref }
+        }
     }
 
     /// Opens a shell in `folder`, the home folder without one, and shows it.

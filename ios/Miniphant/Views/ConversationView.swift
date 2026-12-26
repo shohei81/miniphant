@@ -101,7 +101,7 @@ final class ConversationSearch {
 }
 
 /// A session's conversation, newest at the bottom.
-struct ConversationView<Live: View>: View {
+struct ConversationView: View {
     let session: Session
     let chat: ChatLog
     @Bindable var search: ConversationSearch
@@ -112,8 +112,6 @@ struct ConversationView<Live: View>: View {
     /// What was answered here.
     var answers: [Answer] = []
     let openStep: (ChatMessage) -> Void
-    /// The end of its terminal while it works.
-    @ViewBuilder let live: Live
     /// The folded steps that are not as `opensSteps` has them.
     @ViewState private var turned: Set<ChatEntry.ID> = []
 
@@ -148,11 +146,11 @@ struct ConversationView<Live: View>: View {
                             } else if !Self.showsWork(chat.messages) {
                                 LoadingLine(text: "\(session.runs) is working")
                             }
-                            live
                         }
                     }
                     .padding(.horizontal, Space.x16)
                     .padding(.vertical, Space.x12)
+                    .background { StaysAtEnd().accessibilityHidden(true) }
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
@@ -173,9 +171,9 @@ struct ConversationView<Live: View>: View {
             set: { if $0 != opensSteps { turned.insert(entry.id) } else { turned.remove(entry.id) } })
     }
 
-    /// Whether the last message is itself still going on, with a spinner.
+    /// Whether the last message is a step still going on, with a spinner.
     private static func showsWork(_ messages: [ChatMessage]) -> Bool {
-        messages.last.map { !$0.done && $0.role != .user } ?? false
+        messages.last.map { !$0.done && $0.role == .action } ?? false
     }
 
     private func searchBar(_ matches: [UInt64], _ current: UInt64?) -> some View {
@@ -200,6 +198,54 @@ struct ConversationView<Live: View>: View {
         .padding(.leading, Space.x16)
         .padding(.trailing, Space.x4)
         .padding(.vertical, Space.x6)
+    }
+}
+
+/// Keeps the scroll view it is in at its end while what is in it grows,
+/// shrinks or gets less room, as long as the user has it there: the anchor
+/// SwiftUI has for that only counts for where a page begins. It moves within
+/// the same layout, so nothing is drawn in between.
+private struct StaysAtEnd: UIViewRepresentable {
+    func makeUIView(context: Context) -> Watcher { Watcher() }
+    func updateUIView(_ watcher: Watcher, context: Context) {}
+
+    final class Watcher: UIView {
+        private var watched: [NSKeyValueObservation] = []
+        private var isAtEnd = true
+        /// The heights of the content and of the room for it.
+        private var heights = CGSize.zero
+        /// As near as counts as the end.
+        private static let near: CGFloat = 24
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watched = []
+            guard window != nil else { return }
+            var above = superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            guard let scroll = above as? UIScrollView else { return }
+            // An offset is a change of the bounds, too.
+            let changed: @Sendable (UIScrollView) -> Void = { [weak self] scroll in
+                MainActor.assumeIsolated { self?.changed(scroll) }
+            }
+            watched = [
+                scroll.observe(\.contentSize) { scroll, _ in changed(scroll) },
+                scroll.observe(\.bounds) { scroll, _ in changed(scroll) },
+            ]
+        }
+
+        private func changed(_ scroll: UIScrollView) {
+            let room = scroll.bounds.inset(by: scroll.adjustedContentInset).height
+            let end = max(scroll.contentSize.height - room, 0) - scroll.adjustedContentInset.top
+            let now = CGSize(width: scroll.contentSize.height, height: room)
+            guard now != heights else {
+                isAtEnd = end - scroll.contentOffset.y <= Self.near
+                return
+            }
+            heights = now
+            // Under a finger it stays where that is.
+            if isAtEnd, !scroll.isTracking { scroll.contentOffset.y = end }
+        }
     }
 }
 
@@ -257,12 +303,15 @@ private struct MessageView: View {
     var body: some View {
         switch message.role {
         case .user:
-            Bubble(text: message.text).contextMenu { copy }
+            VStack(alignment: .trailing, spacing: Space.x6) {
+                if !message.files.isEmpty { MessageFiles(files: message.files) }
+                if !message.text.isEmpty { Bubble(text: message.text).contextMenu { copy } }
+            }
         case .agent:
             if message.text.isEmpty, !message.done {
                 Spinner()
             } else {
-                MarkdownView(source: message.text).contextMenu { copy }
+                MarkdownView(source: message.text, grows: !message.done).contextMenu { copy }
             }
         case .action:
             Timeline(steps: [message], open: openStep)

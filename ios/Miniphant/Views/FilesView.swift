@@ -153,16 +153,13 @@ private struct FileView: View {
     /// The line to start at, for one found by its text.
     let line: UInt32?
     @ViewState private var file: FileText?
-    @ViewState private var lines: [String] = []
     @ViewState private var picture: UIImage?
     @ViewState private var failure: String?
-    @ViewState private var showsSource = false
 
-    private var suffix: String { (path as NSString).pathExtension.lowercased() }
     private var isPicture: Bool {
-        ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico"].contains(suffix)
+        ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico"]
+            .contains((path as NSString).pathExtension.lowercased())
     }
-    private var isMarkdown: Bool { ["md", "markdown"].contains(suffix) }
 
     var body: some View {
         Group {
@@ -171,20 +168,65 @@ private struct FileView: View {
             } else if let picture {
                 ScrollView { TappablePicture(image: picture).padding(Space.x16) }
             } else if let file {
-                switch file.body {
-                case .text(let text): page(text)
-                case .tooLarge:
-                    EmptyLine(
-                        text:
-                            "This file is too large to show here (\(Int64(file.size).formatted(.byteCount(style: .file))))"
-                    )
-                case .binary: EmptyLine(text: "This file is not text")
-                }
+                FileTextView(file: file, path: path, line: line)
             } else {
                 LoadingLine(text: "Reading the file").padding(Space.x16)
             }
         }
         .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            if isPicture {
+                let data = try await machine.download(session: session.id, path: path)
+                picture = await UIImage(data: data)?.byPreparingThumbnail(fitting: 2400)
+                if picture == nil { failure = String(localized: "Image could not be loaded") }
+            } else {
+                file = try await machine.file(path, session: session.id)
+            }
+        } catch {
+            if !Task.isCancelled { failure = error.userMessage }
+        }
+    }
+}
+
+/// What a file says, or why that cannot be shown. The pictures of a Markdown
+/// file are read as those of a message (`readsFile`).
+struct FileTextView: View {
+    let file: FileText
+    /// On the machine: relative to the session's folder, or absolute.
+    let path: String
+    var line: UInt32?
+    @Environment(\.readsFile) private var readsFile
+    @ViewState private var showsSource = false
+    private let lines: [String]
+
+    init(file: FileText, path: String, line: UInt32? = nil) {
+        self.file = file
+        self.path = path
+        self.line = line
+        lines =
+            if case .text(let text) = file.body {
+                text.split(separator: "\n", omittingEmptySubsequences: false).map {
+                    String($0).replacing("\t", with: "    ")
+                }
+            } else { [] }
+    }
+
+    private var suffix: String { (path as NSString).pathExtension.lowercased() }
+    private var isMarkdown: Bool { ["md", "markdown"].contains(suffix) }
+
+    var body: some View {
+        switch file.body {
+        case .text(let text): page(text)
+        case .tooLarge:
+            EmptyLine(
+                text:
+                    "This file is too large to show here (\(Int64(file.size).formatted(.byteCount(style: .file))))"
+            )
+        case .binary: EmptyLine(text: "This file is not text")
+        }
     }
 
     @ViewBuilder
@@ -202,15 +244,18 @@ private struct FileView: View {
                         .padding(Space.x16)
                 }
                 // Pictures in it are named from where the file is.
-                .environment(\.readsFile) { [machine, session, path] source in
-                    let folder = (path as NSString).deletingLastPathComponent
-                    let target =
-                        source.hasPrefix("/") || folder.isEmpty ? source : "\(folder)/\(source)"
-                    return try await machine.download(session: session.id, path: target)
-                }
+                .environment(\.readsFile, readsFile.map(beside))
             } else {
                 source
             }
+        }
+    }
+
+    private func beside(_ reads: @escaping FileReader) -> FileReader {
+        let folder = (path as NSString).deletingLastPathComponent
+        return { source in
+            try await reads(
+                source.hasPrefix("/") || folder.isEmpty ? source : "\(folder)/\(source)")
         }
     }
 
@@ -251,26 +296,6 @@ private struct FileView: View {
     private var width: CGFloat {
         let longest = lines.map { $0.utf16.count }.max() ?? 0
         return CGFloat(longest) * 7.6 + 80
-    }
-
-    private func load() async {
-        do {
-            if isPicture {
-                let data = try await machine.download(session: session.id, path: path)
-                picture = await UIImage(data: data)?.byPreparingThumbnail(fitting: 2400)
-                if picture == nil { failure = String(localized: "Image could not be loaded") }
-            } else {
-                let file = try await machine.file(path, session: session.id)
-                if case .text(let text) = file.body {
-                    lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
-                        String($0).replacing("\t", with: "    ")
-                    }
-                }
-                self.file = file
-            }
-        } catch {
-            if !Task.isCancelled { failure = error.userMessage }
-        }
     }
 }
 

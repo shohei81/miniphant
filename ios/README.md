@@ -55,8 +55,13 @@ It has the pages, the order and the words of the Android app. One icon family
   connect to one of the machines, a card with six digits comes over whatever
   is on screen, to be compared with the other screen, and is allowed, allowed
   both ways or refused. Behind another app, a notification leads to it.
-- **New session**: machine, agent (or a shell), and folder: one used last, a
-  search over those the machine knows, a path, or browsing.
+- **New session**: the folder (one used last, a search over those the machine
+  knows, a path, or browsing), then the agent or a shell, its model, its effort
+  where the model has some, and the machine where there are several. All of it
+  is filled in with what ran in that folder last, else with what was started
+  last; each agent keeps its own model and effort. An agent that is not
+  signed in or not installed says so in the menu; choosing it opens a terminal
+  with the vendor's own command for that, and leads back when it is done.
 - **A session** is its conversation: Markdown with tables, code, mathematics,
   SVG and pictures; what the agent did as a timeline, one line when the turn
   is over, each step with its input and output on a sheet; a search. A
@@ -70,8 +75,14 @@ It has the pages, the order and the words of the Android app. One icon family
   commands and quick prompts. Files are put on the machine first; their paths
   go in front of the text. Photos become JPEGs of at most 2048 pixels. A text
   that begins with `/` brings up the agent's commands.
-- **While the agent works**, what it says it does and, under it, the rows of
-  its terminal where the answer is being written.
+- **Attachments** are tiles, in the composer and with the message that was
+  sent: pictures small, other files with name and size. A tap opens a picture
+  on the whole screen, to zoom and to share, a text on a sheet, and any other
+  file as iOS shows it. Pictures sent from elsewhere are fetched from the
+  machine, one at a time and up to 20 MB; larger ones only after a tap.
+- **While the agent works**, its answer is a message that grows, with what it
+  says it does under it. The list stays at its end if it was there, and stays
+  put if the user had scrolled away.
 - **When the agent asks**, one card everywhere, in the conversation, in *Needs
   you* and as the buttons of a notification: an approval with its command and
   its answers as buttons, a question with its answers to choose from, or in
@@ -85,8 +96,9 @@ It has the pages, the order and the words of the Android app. One icon family
   and Paste. In Vim's Normal mode the keyboard is one of Latin letters.
 - **Files** to browse, search and read; **Changes** of the working tree or of
   one turn.
-- **Settings**: Appearance (automatic, light or dark, on White, Paper,
-  Graphite, Midnight or Black, terminals included; the text's size), Agents,
+- **Settings**: Appearance (automatic, light or dark, in Miniphant's own
+  colours on White, Paper, Graphite, Midnight or Black, or in those of a theme
+  such as Tokyo Night, terminals included; the text's size), Agents,
   Quick prompts, Conversation, Terminal and its keys, Notifications,
   Security, SSH keys, About with licences and a connection log.
 - **Notifications while the app runs**, local, decided by the same
@@ -105,6 +117,10 @@ restored to another phone: the login on each machine
 (`….ssh-password`). Settings › Security locks the app: it then opens with
 Face ID, Touch ID or the passcode, and its content is covered whenever it is
 not in front; nothing under the cover takes the keyboard.
+
+Files that went with messages are kept in the app's cache folder, 200 MB of
+them at most, readable only while the phone is unlocked, and gone with the
+machine when that is removed.
 
 **There is no push**: only a server that holds this project's key at Apple
 could send one, and the project runs none

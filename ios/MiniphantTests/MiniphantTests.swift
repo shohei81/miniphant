@@ -137,6 +137,8 @@ struct QuickPromptTests {
     @Test func theUsersPromptsAreKept() throws {
         let name = "QuickPromptTests"
         let defaults = try #require(UserDefaults(suiteName: name))
+        // One that did not come to its end may have left something.
+        defaults.removePersistentDomain(forName: name)
         defer { defaults.removePersistentDomain(forName: name) }
         #expect(!QuickPrompts.load(from: defaults).isEmpty)
         QuickPrompts.save([QuickPrompt(name: "Ship", text: "ship it")], to: defaults)

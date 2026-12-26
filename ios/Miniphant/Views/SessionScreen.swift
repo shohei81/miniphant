@@ -47,6 +47,7 @@ struct SessionPage: View {
         .environment(\.readsFile) { path in
             try await machine.download(session: session.id, path: path)
         }
+        .environment(\.sessionFiles, SessionFiles(machine: machine, session: session.id))
         .environment(\.agentWaits, session.status == .blocked)
         .onAppear { if open == nil { open = model.open(ref, on: machine) } }
         .task(id: connected) { if session.chat { await machine.follow(session: session.id) } }
@@ -272,14 +273,7 @@ private struct ConversationPage: View {
                 session: session, chat: machine.sessionChat(for: session.id), search: open.search,
                 activity: live.state?.agent?.activity, opensSteps: model.preferences.opensSteps,
                 answers: reader.answers,
-                openStep: { step = OpenedStep(id: $0.seq) }
-            ) {
-                if model.preferences.showsLive {
-                    LiveCard(
-                        live: live, fontSize: model.preferences.terminalFontSize,
-                        width: room.width - 2 * Space.x16)
-                }
-            }
+                openStep: { step = OpenedStep(id: $0.seq) })
             if let failure = dialogs.failure {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
             }

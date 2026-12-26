@@ -18,6 +18,9 @@ final class Attachment: Identifiable {
 
     nonisolated let id = UUID()
     let name: String
+    /// In bytes.
+    let size: UInt64
+    /// Small, for its tile.
     let picture: UIImage?
     fileprivate(set) var state = State.sending
     /// Kept until it arrived, for another try.
@@ -25,6 +28,7 @@ final class Attachment: Identifiable {
 
     init(name: String, data: Data, picture: UIImage?) {
         self.name = name
+        size = UInt64(data.count)
         self.data = data
         self.picture = picture
     }
@@ -70,6 +74,9 @@ final class Draft {
         Task {
             do {
                 let path = try await machine.upload(name: attachment.name, data: data)
+                SentFiles.shared.keep(
+                    data, picture: attachment.picture,
+                    for: SentFiles.Key(machine: machine.id, path: path, size: attachment.size))
                 attachment.state = .sent(path)
                 attachment.data = nil
             } catch {
@@ -93,6 +100,7 @@ final class Draft {
 struct PickedFile: Sendable {
     let name: String
     let data: Data
+    /// Small, for its tile.
     let picture: UIImage?
 
     enum Failure: Error {
@@ -118,7 +126,7 @@ struct PickedFile: Sendable {
         let isPicture = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
         return PickedFile(
             name: url.lastPathComponent, data: data,
-            picture: isPicture ? scaled(data, to: 160).map { UIImage(cgImage: $0) } : nil)
+            picture: isPicture ? tile(data) : nil)
     }
 
     /// A photo in a format every agent reads: the camera's HEIC becomes a
@@ -128,7 +136,7 @@ struct PickedFile: Sendable {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = scaled(data, to: longestSide)
         else { throw .unreadable }
-        let picture = scaled(data, to: 160).map { UIImage(cgImage: $0) }
+        let picture = tile(data)
         let type = CGImageSourceGetType(source) as String?
         if type == UTType.png.identifier, data.count <= 4 * 1024 * 1024 {
             return PickedFile(name: name + ".png", data: data, picture: picture)
@@ -139,7 +147,12 @@ struct PickedFile: Sendable {
         return PickedFile(name: name + ".jpg", data: jpeg, picture: picture)
     }
 
-    private static func scaled(_ data: Data, to side: Int) -> CGImage? {
+    private static func tile(_ data: Data) -> UIImage? {
+        scaled(data, to: SentFiles.tileSide).map { UIImage(cgImage: $0) }
+    }
+
+    /// The picture upright, its longest side at most `side` pixels.
+    static func scaled(_ data: Data, to side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(
             source, 0,

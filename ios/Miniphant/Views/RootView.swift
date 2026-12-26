@@ -88,7 +88,7 @@ private struct Dressed: ViewModifier {
             .modifier(Tinted())
             .environment(\.look, preferences.look)
             .environment(\.textScale, preferences.textSize / TextScale.usual)
-            .preferredColorScheme(preferences.theme.scheme)
+            .preferredColorScheme(preferences.look.scheme(preferences.theme))
     }
 
     private struct Tinted: ViewModifier {

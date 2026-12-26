@@ -71,16 +71,6 @@
         }
       }
     },
-    "%@ in %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%2$@で%1$@"
-          }
-        }
-      }
-    },
     "%@ is larger than 32 MB." : {
       "localizations" : {
         "ja" : {
@@ -832,7 +822,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "フォルダを一覧から選ぶ"
+            "value" : "フォルダを選ぶ"
           }
         }
       }
@@ -1013,6 +1003,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コード"
+          }
+        }
+      }
+    },
+    "Colours" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配色"
           }
         }
       }
@@ -1307,12 +1307,22 @@
         }
       }
     },
-    "Default agent" : {
+    "Dark only" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "エージェント"
+            "value" : "ダークのみ"
+          }
+        }
+      }
+    },
+    "Default" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルト"
           }
         }
       }
@@ -1373,6 +1383,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編集"
+          }
+        }
+      }
+    },
+    "Effort" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エフォート"
           }
         }
       }
@@ -1677,6 +1697,26 @@
         }
       }
     },
+    "Install" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール"
+          }
+        }
+      }
+    },
+    "Install %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@をインストール"
+          }
+        }
+      }
+    },
     "Install it there with this line, then try again. Your agents stay as they are." : {
       "localizations" : {
         "ja" : {
@@ -1917,12 +1957,12 @@
         }
       }
     },
-    "Live output" : {
+    "Light only" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブ出力"
+            "value" : "ライトのみ"
           }
         }
       }
@@ -2277,6 +2317,26 @@
         }
       }
     },
+    "New sessions in %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションは %@"
+          }
+        }
+      }
+    },
+    "New sessions in the folder used last" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションは前回のフォルダ"
+          }
+        }
+      }
+    },
     "New shell here" : {
       "localizations" : {
         "ja" : {
@@ -2417,6 +2477,16 @@
         }
       }
     },
+    "Not installed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未インストール"
+          }
+        }
+      }
+    },
     "Not locked" : {
       "localizations" : {
         "ja" : {
@@ -2463,6 +2533,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@から接続できません"
+          }
+        }
+      }
+    },
+    "Not signed in" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未サインイン"
           }
         }
       }
@@ -2897,6 +2977,16 @@
         }
       }
     },
+    "Picture" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像"
+          }
+        }
+      }
+    },
     "Port" : {
       "localizations" : {
         "ja" : {
@@ -3073,6 +3163,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "フォルダを読み込んでいます"
+          }
+        }
+      }
+    },
+    "Reading the models…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルを読み込み中…"
           }
         }
       }
@@ -3263,16 +3363,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSH鍵"
-          }
-        }
-      }
-    },
-    "Same as last time" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "前回と同じ"
           }
         }
       }
@@ -3537,6 +3627,16 @@
         }
       }
     },
+    "Sign in to %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@にサインイン"
+          }
+        }
+      }
+    },
     "Sign-in refused" : {
       "localizations" : {
         "ja" : {
@@ -3622,7 +3722,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@で始める"
+            "value" : "%@で開始"
           }
         }
       }
@@ -3897,6 +3997,16 @@
         }
       }
     },
+    "The agent’s own command for it runs in a terminal on %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@のターミナルで、エージェント公式のコマンドを実行します。"
+          }
+        }
+      }
+    },
     "The answer did not reach the machine. Try again." : {
       "localizations" : {
         "ja" : {
@@ -3913,16 +4023,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「スマートフォンやパソコンを追加」か mphd pair のコード"
-          }
-        }
-      }
-    },
-    "The end of the agent’s screen, above what you write" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エージェントの画面の末尾を、入力欄の上に表示します"
           }
         }
       }
@@ -4577,16 +4677,6 @@
         }
       }
     },
-    "While it works" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作業中"
-          }
-        }
-      }
-    },
     "White" : {
       "localizations" : {
         "ja" : {
@@ -4689,26 +4779,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "、"
-          }
-        }
-      }
-    },
-    "live output off" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ライブ出力オフ"
-          }
-        }
-      }
-    },
-    "live output on" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ライブ出力オン"
           }
         }
       }

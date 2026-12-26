@@ -21,9 +21,11 @@ extension EnvironmentValues {
 /// and pictures.
 struct MarkdownView: View {
     let source: String
+    /// More of it is still being written.
+    var grows = false
 
     var body: some View {
-        BlocksView(blocks: ParsedMarkdown.of(source).blocks)
+        BlocksView(blocks: ParsedMarkdown.of(source, grows: grows).blocks, grows: grows)
     }
 }
 
@@ -42,8 +44,13 @@ private enum ParsedMarkdown {
         return cache
     }()
 
-    static func of(_ source: String) -> Markdown {
+    /// The last one that was still growing. Each of its lengths is looked at
+    /// once or twice, and in the cache they would soon push out the others.
+    private static var growing: (source: String, markdown: Markdown)?
+
+    static func of(_ source: String, grows: Bool) -> Markdown {
         if let known = cache.object(forKey: source as NSString) { return known.markdown }
+        if let growing, growing.source == source { return growing.markdown }
         let markdown = Markdown(
             markdownPieces(markdown: source).map { piece in
                 switch piece {
@@ -51,18 +58,30 @@ private enum ParsedMarkdown {
                 case .math(let latex, let display): .math(latex, display: display)
                 }
             })
-        cache.setObject(Entry(markdown), forKey: source as NSString)
+        if grows {
+            growing = (source, markdown)
+        } else {
+            cache.setObject(Entry(markdown), forKey: source as NSString)
+        }
         return markdown
     }
 }
 
 private struct BlocksView: View {
     let blocks: [Markdown.Block]
+    /// The last one is still being written.
+    var grows = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                if grows, index == blocks.count - 1, case .svg(let source) = block {
+                    // Half a drawing is none, and would be tried at each
+                    // length.
+                    CodeBlock(code: source, language: "SVG")
+                } else {
+                    BlockView(block: block)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -471,27 +490,11 @@ struct TappablePicture: View {
                 .clipShape(RoundedRectangle(cornerRadius: Radius.control))
         }
         .buttonStyle(.plain)
-        .fullScreenCover(isPresented: $open) {
-            ZoomablePicture(image: image)
-                .ignoresSafeArea()
-                .background(Theme.background)
-                .overlay(alignment: .topTrailing) {
-                    Button {
-                        open = false
-                    } label: {
-                        Icon(.x)
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: Size.iconButton, height: Size.iconButton)
-                            .background(Theme.raised, in: Circle())
-                    }
-                    .accessibilityLabel("Close")
-                    .padding(Space.x16)
-                }
-        }
+        .fullScreenCover(isPresented: $open) { PictureScreen(image: image) }
     }
 }
 
-private struct ZoomablePicture: UIViewRepresentable {
+struct ZoomablePicture: UIViewRepresentable {
     let image: UIImage
 
     func makeUIView(context: Context) -> ZoomScroll { ZoomScroll(image: image) }

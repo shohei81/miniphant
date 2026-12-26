@@ -1,51 +1,102 @@
 import MphantFFI
 import SwiftUI
 
-/// What the app and its terminals stand on. Every other colour is made from
-/// it, by the rule all the apps share (`colorPalette`).
-enum Ground: String, CaseIterable, Sendable {
-    case white, paper
-    case graphite, midnight, black
+/// What the app and its terminals stand on: one of Miniphant's own grounds,
+/// or a member of a theme. Every other colour is made from its terminal's, by
+/// the rule all the apps share (`colorPalette`).
+struct Ground: Hashable, Sendable {
+    /// What the app keeps of the choice; for a theme, its name.
+    let name: String
+    let isDark: Bool
+    let terminal: TerminalColors
+    let palette: ColorPalette
 
-    static let light: [Ground] = [.white, .paper]
-    static let dark: [Ground] = [.graphite, .midnight, .black]
+    fileprivate init(_ name: String, dark: Bool, _ terminal: TerminalColors) {
+        self.name = name
+        isDark = dark
+        self.terminal = terminal
+        palette = colorPalette(colors: terminal)
+    }
 
-    var isDark: Bool { Self.dark.contains(self) }
+    /// Miniphant's own terminal theme on another ground.
+    private init(own name: String, dark: Bool, background: UInt32, foreground: UInt32? = nil) {
+        var colors = ownColors(dark: dark)
+        colors.background = background
+        if let foreground { colors.foreground = foreground }
+        self.init(name, dark: dark, colors)
+    }
+
+    static let white = Ground("white", dark: false, ownColors(dark: false))
+    static let paper = Ground(own: "paper", dark: false, background: 0xFAF6EE, foreground: 0x1F1B16)
+    static let graphite = Ground("graphite", dark: true, ownColors(dark: true))
+    static let midnight = Ground(
+        own: "midnight", dark: true, background: 0x0F1424, foreground: 0xDFE5F5)
+    static let black = Ground(own: "black", dark: true, background: 0x000000)
+
+    static let light = [white, paper]
+    static let dark = [graphite, midnight, black]
 
     var title: String {
-        switch self {
-        case .white: String(localized: "White")
-        case .paper: String(localized: "Paper")
-        case .graphite: String(localized: "Graphite")
-        case .midnight: String(localized: "Midnight")
-        case .black: String(localized: "Black")
+        switch name {
+        case "white": String(localized: "White")
+        case "paper": String(localized: "Paper")
+        case "graphite": String(localized: "Graphite")
+        case "midnight": String(localized: "Midnight")
+        case "black": String(localized: "Black")
+        default: name
         }
     }
 
-    /// Miniphant's own terminal theme on this ground.
-    var terminal: TerminalColors {
-        var colors = ownColors(dark: isDark)
-        switch self {
-        case .white, .graphite: break
-        case .paper: (colors.background, colors.foreground) = (0xFAF6EE, 0x1F1B16)
-        case .midnight: (colors.background, colors.foreground) = (0x0F1424, 0xDFE5F5)
-        case .black: colors.background = 0x000000
-        }
-        return colors
+    /// The name and the side say all of it.
+    static func == (one: Ground, other: Ground) -> Bool {
+        one.name == other.name && one.isDark == other.isDark
     }
 
-    var palette: ColorPalette { Self.palettes[self]! }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(isDark)
+    }
+}
 
-    private static let palettes = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0, colorPalette(colors: $0.terminal)) })
+/// A theme that comes with the app, with a light and a dark member or only
+/// one of them, which then counts for both.
+struct ColorFamily: Hashable, Sendable {
+    let name: String
+    let light: Ground?
+    let dark: Ground?
+
+    static let all = themeFamilies().map { family in
+        ColorFamily(
+            name: family.name, light: family.light.map { Ground(family.name, dark: false, $0) },
+            dark: family.dark.map { Ground(family.name, dark: true, $0) })
+    }
+
+    static func named(_ name: String) -> ColorFamily? { all.first { $0.name == name } }
+
+    func member(dark wanted: Bool) -> Ground {
+        (wanted ? dark ?? light : light ?? dark) ?? .graphite
+    }
 }
 
 /// The ground for light and the one for dark.
 struct Look: Hashable, Sendable {
+    /// Of Miniphant's own.
     var light = Ground.white
     var dark = Ground.graphite
+    /// In their place.
+    var family: ColorFamily?
 
-    func ground(_ scheme: ColorScheme) -> Ground { scheme == .dark ? dark : light }
+    func ground(_ scheme: ColorScheme) -> Ground {
+        family?.member(dark: scheme == .dark) ?? (scheme == .dark ? dark : light)
+    }
+
+    /// Whether the app is light or dark; `nil` follows the phone. With a
+    /// theme that has only one of them there is no choice.
+    func scheme(_ choice: ThemeChoice) -> ColorScheme? {
+        guard let family else { return choice.scheme }
+        if family.light == nil { return .dark }
+        return family.dark == nil ? .light : choice.scheme
+    }
 }
 
 private struct LookKey: EnvironmentKey {
@@ -73,7 +124,7 @@ enum ThemeChoice: String, CaseIterable {
         }
     }
 
-    var scheme: ColorScheme? {
+    fileprivate var scheme: ColorScheme? {
         switch self {
         case .system: nil
         case .light: .light

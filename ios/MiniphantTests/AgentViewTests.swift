@@ -24,16 +24,6 @@ struct AgentViewTests {
         #expect(AgentView.dialog(state(nil), lost: true) == .whole)
     }
 
-    @Test func theLiveCardShowsTheEndOfWhatIsWritten() {
-        func agent(_ writing: RowSpan?) -> AgentField {
-            AgentField(text: "", about: [], activity: nil, writing: writing)
-        }
-        #expect(AgentView.live(agent(RowSpan(top: 3, bottom: 7))) == 3...7)
-        #expect(AgentView.live(agent(RowSpan(top: 0, bottom: 20))) == 11...20)
-        #expect(AgentView.live(agent(nil)) == nil)
-        #expect(AgentView.live(nil) == nil)
-    }
-
     @Test func commandsAreOfferedWhileOneIsWritten() {
         #expect(AgentView.isCommand("/") && AgentView.isCommand("/mod"))
         #expect(!AgentView.isCommand("") && !AgentView.isCommand("a /b"))

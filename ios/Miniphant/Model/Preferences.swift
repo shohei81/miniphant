@@ -13,8 +13,9 @@ final class Preferences {
     var theme: ThemeChoice { didSet { keep(theme.rawValue, .theme) } }
     var look: Look {
         didSet {
-            keep(look.light.rawValue, .lightGround)
-            keep(look.dark.rawValue, .darkGround)
+            keep(look.light.name, .lightGround)
+            keep(look.dark.name, .darkGround)
+            keep(look.family?.name, .colors)
         }
     }
     /// Of messages, in points; everything else goes along.
@@ -22,10 +23,7 @@ final class Preferences {
 
     // MARK: Agents
 
-    /// The harness a new session starts with, `""` for a shell; `nil` takes
-    /// the one started last.
-    var defaultAgent: String? { didSet { keep(defaultAgent, .defaultAgent) } }
-    /// The folder it starts in; `nil` takes the one used last.
+    /// The folder a new session starts in; `nil` takes the one used last.
     var defaultFolder: String? { didSet { keep(defaultFolder, .defaultFolder) } }
     /// Whether agents started from here open with their text field in Vim mode.
     var startsInVim: Bool { didSet { keep(startsInVim, .vim) } }
@@ -35,8 +33,6 @@ final class Preferences {
 
     /// Finished steps stay a list instead of one line.
     var opensSteps: Bool { didSet { keep(opensSteps, .opensSteps) } }
-    /// Shows the end of the agent's screen while it works.
-    var showsLive: Bool { didSet { keep(showsLive, .showsLive) } }
     /// The keyboard's Return sends instead of beginning a line.
     var returnSends: Bool { didSet { keep(returnSends, .returnSends) } }
 
@@ -69,8 +65,10 @@ final class Preferences {
 
     // MARK: What was last
 
-    /// What the last session started with: a harness, or `""` for a shell.
-    @ObservationIgnored var lastHarness: String? { didSet { keep(lastHarness, .lastHarness) } }
+    /// What sessions were started with.
+    @ObservationIgnored var started: StartMemory {
+        didSet { keep(try? JSONEncoder().encode(started), .started) }
+    }
     @ObservationIgnored var lastMachine: UUID? {
         didSet { keep(lastMachine?.uuidString, .lastMachine) }
     }
@@ -83,14 +81,14 @@ final class Preferences {
     @ObservationIgnored private let defaults: UserDefaults
 
     private enum Key: String {
-        case theme, lightGround, darkGround, textSize
-        case defaultAgent, defaultFolder
+        case theme, lightGround, darkGround, colors, textSize
+        case defaultFolder
         case vim = "startsInVim"
-        case opensSteps, showsLive, returnSends
+        case opensSteps, returnSends
         case terminalFontSize, terminalKeepsSize, keyRow, keepsScreenOn
         case notificationsOff, mutedMachines
         case locksApp, hidesContent
-        case lastHarness, lastMachine, deviceMark
+        case started, lastMachine, deviceMark
     }
 
     init(_ defaults: UserDefaults = .standard) {
@@ -104,16 +102,17 @@ final class Preferences {
             (defaults.object(forKey: key.rawValue) as? Double).map { CGFloat($0) } ?? usual
         }
         theme = text(.theme).flatMap(ThemeChoice.init) ?? .system
+        func ground(_ key: Key, _ among: [Ground]) -> Ground {
+            among.first { $0.name == text(key) } ?? among[0]
+        }
         look = Look(
-            light: text(.lightGround).flatMap(Ground.init) ?? .white,
-            dark: text(.darkGround).flatMap(Ground.init) ?? .graphite)
+            light: ground(.lightGround, Ground.light), dark: ground(.darkGround, Ground.dark),
+            family: text(.colors).flatMap(ColorFamily.named))
         textSize = size(.textSize, TextScale.usual)
-        defaultAgent = text(.defaultAgent)
         defaultFolder = text(.defaultFolder)
         startsInVim = flag(.vim, true)
         quickPrompts = QuickPrompts.load(from: defaults)
         opensSteps = flag(.opensSteps, false)
-        showsLive = flag(.showsLive, true)
         returnSends = flag(.returnSends, false)
         terminalFontSize = size(.terminalFontSize, TerminalView.defaultSize)
         terminalKeepsSize = flag(.terminalKeepsSize, false)
@@ -124,7 +123,9 @@ final class Preferences {
         mutedMachines = Set((texts(.mutedMachines) ?? []).compactMap(UUID.init))
         locksApp = flag(.locksApp, false)
         hidesContent = flag(.hidesContent, false)
-        lastHarness = text(.lastHarness)
+        started =
+            defaults.data(forKey: Key.started.rawValue)
+            .flatMap { try? JSONDecoder().decode(StartMemory.self, from: $0) } ?? StartMemory()
         lastMachine = text(.lastMachine).flatMap(UUID.init)
         deviceName = "\(UIDevice.current.name) \(Self.mark(in: defaults))"
     }
