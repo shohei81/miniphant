@@ -132,7 +132,12 @@ if [ -n "${MPH_SIGN_IDENTITY:-}" ]; then
     if [ -n "${MPH_NOTARY_PROFILE:-}${MPH_NOTARY_APPLE_ID:-}" ]; then
         note "Mac: Developer ID ($MPH_SIGN_IDENTITY), notarized"
     else
-        problem "MPH_SIGN_IDENTITY without MPH_NOTARY_PROFILE: the app would be signed but not notarized"
+        case $MPH_SIGN_IDENTITY in
+        "Developer ID Application:"*)
+            problem "MPH_SIGN_IDENTITY without MPH_NOTARY_PROFILE: the app would be signed but not notarized"
+            ;;
+        *) note "Mac: signed with our own certificate ($MPH_SIGN_IDENTITY), not notarized" ;;
+        esac
     fi
 else
     note "Mac: ad-hoc signed, not notarized (no MPH_SIGN_IDENTITY)"

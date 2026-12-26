@@ -51,7 +51,7 @@ jobs:
           path: macos/vendor
           key: ghostty-${{ hashFiles('macos/core.sh') }}
 
-      - name: Import the Developer ID certificate
+      - name: Import the signing certificate
         if: env.MAC_CERTIFICATE_P12 != ''
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"

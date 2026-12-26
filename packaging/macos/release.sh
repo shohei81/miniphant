@@ -5,15 +5,16 @@
 # miniphant-hub-<version>-macos-arm64.tar.gz, the app's own signed copies of
 # the hub and the command line, for a Mac without the app.
 #
-# Signed with a Developer ID when MPH_SIGN_IDENTITY names one, then
-# notarized, stapled and assessed by Gatekeeper when notary credentials are
-# given; otherwise ad-hoc signed, which macOS runs only after the user
-# allows it (docs/packaging.md says what that means, docs/releasing.md how
-# to sign).
+# Signed with the certificate MPH_SIGN_IDENTITY names, and with a Developer
+# ID notarized, stapled and assessed by Gatekeeper when notary credentials
+# are given; without one ad-hoc signed. What is not notarized macOS runs
+# only after the user allows it (docs/packaging.md says what that means,
+# docs/releasing.md how to sign).
 #
 # Environment, all optional:
-#   MPH_SIGN_IDENTITY    "Developer ID Application: Name (TEAMID)", in the
-#                        login keychain or the one in MPH_KEYCHAIN.
+#   MPH_SIGN_IDENTITY    "Developer ID Application: Name (TEAMID)", or the
+#                        name of a certificate of our own, in the login
+#                        keychain or the one in MPH_KEYCHAIN.
 #   MPH_KEYCHAIN         a keychain holding the identity and the notary
 #                        profile, e.g. one a CI job created for them.
 #   MPH_NOTARY_PROFILE   a profile stored with `xcrun notarytool
@@ -56,14 +57,15 @@ keychain_flags() {
 }
 
 if [ -n "$identity" ]; then
-    # Before a build of several minutes, not after it.
+    # Before a build of several minutes, not after it. One of our own is
+    # listed too, though macOS does not call it valid.
     # shellcheck disable=SC2046
-    if ! security find-identity -v -p codesigning $(keychain_flags | tail -n 1) | grep -qF "\"$identity\""; then
-        echo "release.sh: no valid code signing identity \"$identity\" in the keychain${MPH_KEYCHAIN:+ $MPH_KEYCHAIN}." >&2
+    if ! security find-identity -p codesigning $(keychain_flags | tail -n 1) | grep -qF "\"$identity\""; then
+        echo "release.sh: no code signing identity \"$identity\" in the keychain${MPH_KEYCHAIN:+ $MPH_KEYCHAIN}." >&2
         exit 1
     fi
     case $notary in
-    "") summary="signed with $identity but NOT notarized: Gatekeeper refuses a downloaded copy. Give MPH_NOTARY_PROFILE to notarize." ;;
+    "") summary="signed with $identity but not notarized: macOS asks the user to allow the app before it first opens." ;;
     *) summary="signed with $identity, notarized and stapled." ;;
     esac
 else

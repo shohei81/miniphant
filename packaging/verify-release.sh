@@ -116,7 +116,15 @@ if has "Miniphant-$v.dmg"; then
                 spctl --assess --type open --context context:primary-signature "$dmg" 2>/dev/null &&
                     ok "Gatekeeper accepts the image" || bad "spctl rejects the image"
                 ;;
-            *) skip "ad-hoc signed: not notarized, Gatekeeper asks the user (docs/releasing.md)" ;;
+            "") skip "ad-hoc signed: not notarized, Gatekeeper asks the user (docs/releasing.md)" ;;
+            *)
+                ok "signed by $dmg_authority"
+                # What macOS keeps the user's permissions under. A hash of
+                # the code instead would make every version another app.
+                codesign -d -r- "$app" 2>&1 | grep -q 'certificate leaf = H' &&
+                    ok "the next version is the same app to macOS" || bad "macOS would ask for every permission again"
+                skip "not notarized, Gatekeeper asks the user (docs/releasing.md)"
+                ;;
             esac
             hdiutil detach -quiet "$mounted" && mounted=
         else
@@ -151,14 +159,12 @@ hub() {
         if [ "$(uname -s)" = Darwin ]; then
             codesign --verify --strict "$work/$name/mphd" "$work/$name/mph" && ok "signatures" ||
                 bad "codesign --verify"
-            case $dmg_authority in
-            "Developer ID Application:"*)
+            if [ -n "$dmg_authority" ]; then
                 for b in mphd mph; do
                     codesign -dvv "$work/$name/$b" 2>&1 | grep -qF "Authority=$dmg_authority" &&
                         ok "$b signed like the app" || bad "$b is not signed by $dmg_authority"
                 done
-                ;;
-            esac
+            fi
         fi
         ;;
     esac

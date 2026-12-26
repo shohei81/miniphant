@@ -8,9 +8,10 @@ A release is built on an Apple silicon Mac by `packaging/release-all.sh`,
 which stops before anything leaves the machine, or on GitHub by
 `.github/workflows/release.yml`, which a pushed tag starts and which leaves a
 draft release. Signing is optional in both: without the owner's keys the Mac
-app is ad-hoc signed and not notarized, and the APK is signed with the debug
-key and named `…-debug-signed.apk`. Each of GitHub's runners makes a debug key
-of its own, so such an APK never installs over the one before it.
+app is ad-hoc signed, and the APK is signed with the debug key and named
+`…-debug-signed.apk`. Each of GitHub's runners makes a debug key of its own, so
+such an APK never installs over the one before it, and macOS takes every
+ad-hoc signed version for another app and asks for its permissions again.
 
 ## Checklist
 
@@ -48,7 +49,7 @@ of its own, so such an APK never installs over the one before it.
    covers the workspace and all four apps, and stops at the first
    that fails; [Tools](#tools) says what it needs. On GitHub,
    `gh workflow run release.yml -f version=<version>` builds and checks every
-   file of what is pushed to `main`, in about 15 minutes, without a tag or a
+   file of what is pushed to `main`, in about 8 minutes, 15 when nothing is cached, without a tag or a
    release. Its files are there to try: `gh run download <run>`.
 4. **Build.** On GitHub, by pushing the tag: go on at 6. Or here, with the
    signing variables of [the Mac](#the-mac-developer-id)
@@ -158,6 +159,32 @@ the gate, but runs on pull requests and every week, so look at it before a
 release.
 
 ## The owner's one-time steps
+
+### The Mac: a certificate of our own
+
+Apple does not know it, so macOS still has the user allow the app the first
+time. But every version signed with it is the same app to macOS, and keeps the
+permissions the user gave the one before: folders, notifications, the local
+network. GitHub has it since 0.1.8, in the secrets `MAC_CERTIFICATE_P12`,
+`MAC_CERTIFICATE_PASSWORD` and `MAC_SIGN_IDENTITY` (`Miniphant`). Its SHA-1
+fingerprint, which `codesign -d -r- Miniphant.app` shows as `certificate leaf`:
+
+```
+50:ED:03:BD:E7:5C:19:35:FE:FE:8C:1B:D3:08:E9:01:19:C4:4F:87
+```
+
+It was made with `openssl req -x509` (`CN=Miniphant`, extended key usage *code
+signing*, valid until 2056). Keep the `.p12` and its password with the Android
+key's backups. When it is lost, users have to give their permissions once more.
+
+To sign here, import it into a keychain and name it:
+
+```sh
+MPH_SIGN_IDENTITY=Miniphant packaging/release-all.sh <version>
+```
+
+With a Developer ID the three secrets hold that one instead, and users are
+asked once more.
 
 ### The Mac: Developer ID
 

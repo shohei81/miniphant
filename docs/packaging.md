@@ -95,9 +95,10 @@ That layout is a `.DS_Store` and a background picture in
 (which says how to make them again), so a release does not need dmgbuild.
 Given
 
-- `MPH_SIGN_IDENTITY`, a "Developer ID Application" identity, it signs
-  everything with it and a secure timestamp, and signs the image;
-- `MPH_NOTARY_PROFILE` as well, a profile stored with
+- `MPH_SIGN_IDENTITY`, the name of a certificate, it signs everything with
+  it and a secure timestamp, and signs the image;
+- `MPH_NOTARY_PROFILE` as well, with a "Developer ID Application"
+  certificate, a profile stored with
   `xcrun notarytool store-credentials` (or `MPH_NOTARY_APPLE_ID`,
   `MPH_NOTARY_TEAM_ID` and `MPH_NOTARY_PASSWORD`), it notarizes the app and
   the image, staples both, so they open without a network connection, and
@@ -105,24 +106,21 @@ Given
 
 Without them it builds an ad-hoc signed image and says so. Beside the image
 it packs the app's own signed `mphd` and `mph` as the macOS hub archive.
-The ad-hoc path has been tried; the signed and notarized one has not, for
-want of an identity ([releasing.md](releasing.md) says how to get one).
+Releases are signed with a certificate of our own
+([releasing.md](releasing.md#the-mac-a-certificate-of-our-own)); the
+notarized path has not been tried, for want of a Developer ID.
 
-### What an ad-hoc signed app means for a user
+### What our own certificate means for a user
 
 - **Gatekeeper.** macOS does not know who made the app and will not open it
   with a double click. The first time, the user opens it from System
   Settings › Privacy & Security › Open Anyway (or Control-clicks it and
   chooses Open), and confirms.
-- **The Keychain asks after every update.** The app keeps its logins
-  in the login keychain. The Keychain
-  lets the program that stored an item read it without asking, and an
-  ad-hoc signature changes with every build. After an update, macOS
-  therefore asks for the login password once per item ("Miniphant wants to
-  use your confidential information…"); Always Allow answers it until the
-  next update.
-- A Developer ID signature removes both: Gatekeeper opens a notarized app,
-  and the Keychain recognises every signed version as the same program.
+- **Permissions stay.** macOS keeps what the user allowed (folders,
+  notifications, the local network) under the app's name and its
+  certificate, so an update is not asked about again. An ad-hoc signed
+  build is another app each time, and is.
+- A Developer ID would remove the first: Gatekeeper opens a notarized app.
 
 ### The hub the app runs
 
@@ -173,9 +171,7 @@ one.
 What remains, for when releases are signed: installing updates in the app
 with [Sparkle](https://sparkle-project.org). Sparkle checks each download
 against an EdDSA key whose public half is in the app, and replaces the app
-in place; it needs an appcast feed published with each release and is
-only worth adding once the app has a Developer ID signature, since an
-ad-hoc signed update would bring the Keychain questions above every time.
+in place; it needs an appcast feed published with each release.
 
 ## The hub alone
 
