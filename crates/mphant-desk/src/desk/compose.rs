@@ -20,8 +20,6 @@ use crate::{
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
 const TYPING: Duration = Duration::from_millis(500);
-/// How many rows of a working agent's terminal are shown.
-const LIVE: u32 = 10;
 
 /// What is written to an agent.
 #[derive(Debug, Clone)]
@@ -1221,16 +1219,6 @@ impl Desk {
     pub(super) fn activity(&self, pane: &Pane) -> Option<String> {
         let agent = self.chat_terminal(pane)?.info.agent.as_ref()?;
         agent.activity.clone()
-    }
-
-    pub(super) fn live(&self, pane: &Pane) -> Option<Rows> {
-        let agent = self.chat_terminal(pane)?.info.agent.as_ref()?;
-        let Rows { top, bottom } = agent.writing?;
-        let is_covered = self.popup(pane).is_some() || self.question_shown(pane).is_some();
-        (top <= bottom && !is_covered).then(|| Rows {
-            top: top.max((bottom + 1).saturating_sub(LIVE)),
-            bottom,
-        })
     }
 
     pub(super) fn popup(&self, pane: &Pane) -> Option<Popup> {

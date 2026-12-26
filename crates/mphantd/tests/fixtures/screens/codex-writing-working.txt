@@ -6,6 +6,7 @@ alternate true
 title ⠏ hi | work
 bands 4=0 5=0 6=0 16=0 17=0 18=0 19=0 20=0 25=1 26=1 27=1
 writes nothing
+says null
 ---
 
   >_ OpenAI Codex (v0.178.0)

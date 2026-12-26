@@ -13,6 +13,7 @@ mod claude;
 mod codex;
 mod find;
 mod grok;
+mod live;
 mod messages;
 mod omp;
 mod opencode;
@@ -30,8 +31,10 @@ use anyhow::{Context, Result};
 use mphant_protocol::ChatMessage;
 use rusqlite::{Connection, OpenFlags};
 
+use crate::terminals::Text;
 use find::locate;
 pub(crate) use find::{Writer, find};
+use live::Live;
 use messages::Transcript;
 use reader::{Follow, Read};
 pub(crate) use step::Detail;
@@ -174,6 +177,7 @@ struct Inner {
     reference: Option<Reference>,
     follow: Option<Follow>,
     transcript: Transcript,
+    live: Live,
     /// Counts the updates, so a device can tell those it already has in
     /// its history from those that came after.
     rev: u64,
@@ -198,81 +202,31 @@ impl Follower {
         mut publish: impl FnMut(u64, Update),
     ) {
         let mut inner = self.inner.lock().expect("follower lock");
-        let inner = &mut *inner;
-        if let Some(reference) = reference
-            && inner.reference.as_ref().map(|r| &r.session) != Some(&reference.session)
-        {
-            // Another conversation in the same terminal.
-            let before = inner.reference.replace(reference.clone());
-            inner.follow = None;
-            inner.looked = None;
-            inner.transcript.restart(reference.cwd.clone());
-            if before.is_some_and(|before| before.session.is_some()) {
-                inner.rev += 1;
-                publish(inner.rev, Update::Cleared);
-            }
-        }
-        if inner.follow.is_none() {
-            let Some((session, cwd)) = inner
-                .reference
-                .as_ref()
-                .and_then(|r| Some((r.session.as_ref()?, r.cwd.as_deref())))
-            else {
-                return;
-            };
-            if inner.looked.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
-                return;
-            }
-            inner.looked = Some(Instant::now());
-            match locate(roots, session, cwd) {
-                Some(source) => inner.follow = Some(Follow::new(source)),
-                None => return,
-            }
-        }
-        let follow = inner.follow.as_mut().expect("a follow was just made");
-        match follow.read(&mut inner.transcript) {
-            Ok(Read::Changed(changed)) => {
-                inner.complaint = None;
-                for message in changed {
-                    inner.rev += 1;
-                    publish(inner.rev, Update::Message(message));
-                }
-            }
-            Ok(Read::Replaced) => {
-                // The protocol only adds and replaces messages: forget them
-                // all, then hear the latest again.
-                inner.complaint = None;
-                inner.rev += 1;
-                publish(inner.rev, Update::Cleared);
-                for message in inner.transcript.last(REPLAY) {
-                    inner.rev += 1;
-                    publish(inner.rev, Update::Message(message));
-                }
-            }
-            Ok(Read::Again) => {
-                let again = follow.again();
-                inner.follow = Some(again);
-                let cwd = inner.transcript.cwd().map(str::to_owned);
-                inner.transcript.restart(cwd);
-                inner.rev += 1;
-                publish(inner.rev, Update::Cleared);
-            }
-            Err(e) => {
-                let complaint = format!("{e:#}");
-                if inner.complaint.as_ref() != Some(&complaint) {
-                    eprintln!("mphd: session transcript: {complaint}");
-                    inner.complaint = Some(complaint);
-                }
-                inner.follow = None;
-            }
-        }
+        inner.read(reference, roots, &mut publish);
+        inner.show(&mut publish);
+    }
+
+    /// The agent wrote `texts` last; `goes_on`: it still writes. What the
+    /// transcript does not have yet is shown as its last message.
+    pub(crate) fn write(
+        &self,
+        texts: Vec<Text>,
+        goes_on: bool,
+        mut publish: impl FnMut(u64, Update),
+    ) {
+        let mut inner = self.inner.lock().expect("follower lock");
+        inner.live.write(texts, goes_on);
+        inner.show(&mut publish);
     }
 
     /// The last `limit` messages and the number of the last update they
     /// include.
     pub(crate) fn history(&self, limit: usize) -> (u64, Vec<ChatMessage>) {
         let inner = self.inner.lock().expect("follower lock");
-        (inner.rev, inner.transcript.last(limit))
+        let live = inner.live.shown();
+        let mut messages = inner.transcript.last(limit.saturating_sub(live.len()));
+        messages.extend(live.cloned());
+        (inner.rev, messages)
     }
 
     /// Reads what the step `seq` was given and what came of it out of the
@@ -290,5 +244,106 @@ impl Follower {
             (follow.store(), place, cwd)
         };
         store.detail(&place, cwd.as_deref())?.context(GONE)
+    }
+}
+
+impl Inner {
+    fn read(
+        &mut self,
+        reference: Option<&Reference>,
+        roots: &Roots,
+        publish: &mut impl FnMut(u64, Update),
+    ) {
+        let inner = self;
+        if let Some(reference) = reference
+            && inner.reference.as_ref().map(|r| &r.session) != Some(&reference.session)
+        {
+            // Another conversation in the same terminal.
+            let before = inner.reference.replace(reference.clone());
+            inner.follow = None;
+            inner.looked = None;
+            inner.transcript.restart(reference.cwd.clone());
+            if before.is_some_and(|before| before.session.is_some()) {
+                inner.rev += 1;
+                publish(inner.rev, Update::Cleared);
+                inner.live.cleared();
+            }
+        }
+        if inner.follow.is_none() {
+            let Some((session, cwd)) = inner
+                .reference
+                .as_ref()
+                .and_then(|r| Some((r.session.as_ref()?, r.cwd.as_deref())))
+            else {
+                return;
+            };
+            let soon = inner.looked.is_some_and(|at| at.elapsed() < LOOK_AGAIN);
+            if soon && !inner.live.waits() {
+                return;
+            }
+            inner.looked = Some(Instant::now());
+            match locate(roots, session, cwd) {
+                Some(source) => inner.follow = Some(Follow::new(source)),
+                None => return,
+            }
+        }
+        let follow = inner.follow.as_mut().expect("a follow was just made");
+        match follow.read(&mut inner.transcript) {
+            Ok(Read::Changed(changed)) => {
+                inner.complaint = None;
+                inner.live.passed(&changed);
+                for message in changed {
+                    inner.rev += 1;
+                    publish(inner.rev, Update::Message(message));
+                }
+            }
+            Ok(Read::Replaced) => {
+                // The protocol only adds and replaces messages: forget them
+                // all, then hear the latest again.
+                inner.complaint = None;
+                inner.live.cleared();
+                inner.forget(publish);
+            }
+            Ok(Read::Again) => {
+                let again = follow.again();
+                inner.follow = Some(again);
+                let cwd = inner.transcript.cwd().map(str::to_owned);
+                inner.transcript.restart(cwd);
+                inner.rev += 1;
+                publish(inner.rev, Update::Cleared);
+                inner.live.cleared();
+            }
+            Err(e) => {
+                let complaint = format!("{e:#}");
+                if inner.complaint.as_ref() != Some(&complaint) {
+                    eprintln!("mphd: session transcript: {complaint}");
+                    inner.complaint = Some(complaint);
+                }
+                inner.follow = None;
+            }
+        }
+    }
+
+    /// Has the devices forget all messages and hear the latest again: the
+    /// protocol only adds and replaces them.
+    fn forget(&mut self, publish: &mut impl FnMut(u64, Update)) {
+        self.rev += 1;
+        publish(self.rev, Update::Cleared);
+        for message in self.transcript.last(REPLAY) {
+            self.rev += 1;
+            publish(self.rev, Update::Message(message));
+        }
+    }
+
+    /// Tells what the agent writes, behind what the transcript has.
+    fn show(&mut self, publish: &mut impl FnMut(u64, Update)) {
+        let shows = self.live.show(&self.transcript);
+        if shows.gone {
+            self.forget(publish);
+        }
+        for message in shows.messages {
+            self.rev += 1;
+            publish(self.rev, Update::Message(message));
+        }
     }
 }

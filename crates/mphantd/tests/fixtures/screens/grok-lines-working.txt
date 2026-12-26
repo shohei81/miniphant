@@ -6,6 +6,7 @@ alternate true
 title ⠋ - Responding - hi - grok
 bands 3=0 4=0 5=0
 writes 7-19
+says "Line 3 of it.\n\nLine 4 of it.\n\nLine 5 of it.\n\nLine 6 of it.\n\nLine 7 of it.\n\nLine 8 of it.\n\nLine 9 of"
 ---
 
   main /p/t/mph-ht/work                                                    15 / 200k │ [Dashboard]

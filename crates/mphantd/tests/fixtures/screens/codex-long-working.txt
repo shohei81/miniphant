@@ -6,6 +6,7 @@ alternate true
 title ⠧ hi | work
 bands 0=0 25=1 26=1 27=1
 writes 2-23
+says "Line 9 of it.\n\nLine 10 of it.\n\nLine 11 of it.\n\nLine 12 of it.\n\nLine 13 of it.\n\nLine 14 of it.\n\nLine 15 of it.\n\nLine 16 of it.\n\nLine 17 of it.\n\nLine 18 of it.\n\nLine 19 of it.\nLine 20"
 ---
 › go lines
 

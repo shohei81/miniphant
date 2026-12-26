@@ -188,10 +188,6 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 text: agent.text,
                 about: agent.about,
                 activity: agent.activity,
-                writing: agent.writing.map(|rows| RowSpan {
-                    top: cells(rows.top),
-                    bottom: cells(rows.bottom),
-                }),
             }),
         }
     }
@@ -211,10 +207,6 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 text: agent.text,
                 about: agent.about,
                 activity: agent.activity,
-                writing: agent.writing.map(|rows| mphant_desk::Rows {
-                    top: rows.top.into(),
-                    bottom: rows.bottom.into(),
-                }),
             }),
         }
     }
@@ -988,8 +980,6 @@ pub struct DeskWindow {
     pub question: Option<DeskQuestionCard>,
     /// What the agent does, while it works.
     pub activity: Option<String>,
-    /// The last rows of the answer it is writing, to show under the messages.
-    pub live: Option<DeskRows>,
     /// The agent's terminal over the conversation.
     pub popup: Option<DeskPopup>,
 }
@@ -1782,12 +1772,9 @@ mod tests {
                 text: "draft".into(),
                 about: vec!["Opus 5.6".into()],
                 activity: Some("Catapulting… 2s".into()),
-                writing: Some(RowSpan { top: 3, bottom: 20 }),
             }),
         };
         let info = DeskTerminalInfo::desk(state.clone());
-        let writing = info.agent.as_ref().unwrap().writing.unwrap();
-        assert_eq!((writing.top, writing.bottom), (3, 20));
         assert_eq!(info.hub(), state);
     }
 

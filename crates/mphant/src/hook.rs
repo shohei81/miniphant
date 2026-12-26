@@ -1,38 +1,111 @@
 //! `mph hook <harness>`: what a harness runs when one of its conversations
-//! starts, so that the hub knows which one its session shows. It is run
-//! inside the user's agent, which would show whatever it printed and may
-//! take a failure for a reason to stop: it does neither, whatever happens.
+//! starts, so that the hub knows which one its session shows, and while it
+//! writes an answer, so that devices can show that. It is run inside the
+//! user's agent, which would show whatever it printed and may take a failure
+//! for a reason to stop: it does neither, whatever happens.
 
-use std::io::{IsTerminal, Read};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, IsTerminal, Read};
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-/// The most of a hook's input that is read; Claude Code's is under a KiB.
+/// The most of a hook's input that is read, and of one line of it. An answer
+/// comes in pieces.
 const MAX_INPUT: u64 = 1 << 20;
 
 /// The label a Claude Code conversation's id is kept under.
 const CLAUDE_SESSION: &str = "claude-session";
+/// The label a piece of an answer is told with. The hub takes it off again.
+const SAYS: &str = "says";
 
-/// Tells the terminal this runs in which conversation Claude Code shows.
-/// `None` when there is nothing to tell or nobody to tell it to.
-pub fn claude() -> Option<()> {
-    let socket = std::env::var_os("MPHANT_TERMINAL_SOCKET")?;
-    let terminal = std::env::var("MPHANT_SESSION").ok()?.parse().ok()?;
-    let input = std::io::stdin();
-    // Run by hand, nothing will come.
-    if input.is_terminal() {
-        return None;
-    }
-    let mut json = Vec::new();
-    input.lock().take(MAX_INPUT).read_to_end(&mut json).ok()?;
-    let conversation = conversation(&json)?;
-    mphant_term::report(Path::new(&socket), terminal, CLAUDE_SESSION, &conversation).ok()
+/// The terminal this runs in.
+struct Terminal {
+    socket: OsString,
+    id: u64,
 }
 
-/// The conversation's id in what Claude Code gives a hook.
-fn conversation(json: &[u8]) -> Option<String> {
-    let input: Value = serde_json::from_slice(json).ok()?;
-    let id = input["session_id"].as_str()?;
-    (!id.is_empty()).then(|| id.to_owned())
+impl Terminal {
+    /// None when there is none, or this is run by hand and nothing will come.
+    fn here() -> Option<Self> {
+        if std::io::stdin().is_terminal() {
+            return None;
+        }
+        Some(Self {
+            socket: std::env::var_os("MPHANT_TERMINAL_SOCKET")?,
+            id: std::env::var("MPHANT_SESSION").ok()?.parse().ok()?,
+        })
+    }
+
+    fn report(&self, key: &str, value: &str) -> Option<()> {
+        mphant_term::report(Path::new(&self.socket), self.id, key, value).ok()
+    }
+}
+
+/// Tells the terminal this runs in which conversation Claude Code shows, or
+/// what it just wrote. `None` when there is nothing to tell or nobody to tell
+/// it to.
+pub fn claude() -> Option<()> {
+    let terminal = Terminal::here()?;
+    let mut input = Vec::new();
+    let stdin = std::io::stdin().lock();
+    stdin.take(MAX_INPUT).read_to_end(&mut input).ok()?;
+    let input: Value = serde_json::from_slice(&input).ok()?;
+    if input["hook_event_name"] == "MessageDisplay" {
+        return terminal.report(SAYS, &piece(&input)?);
+    }
+    let id = input["session_id"].as_str().filter(|id| !id.is_empty())?;
+    terminal.report(CLAUDE_SESSION, id)
+}
+
+/// The lines Claude Code just showed of a message, as the hub takes them.
+fn piece(input: &Value) -> Option<String> {
+    // What a subagent says is not said to the user.
+    if input["agent_id"].is_string() {
+        return None;
+    }
+    let piece = json!({
+        "message": input["message_id"].as_str()?,
+        "index": input["index"].as_u64()?,
+        "text": input["delta"].as_str().unwrap_or_default(),
+        "end": input["final"].as_bool().unwrap_or(false),
+    });
+    Some(piece.to_string())
+}
+
+/// Passes on pieces of answers, one on each line, for as long as they come.
+pub fn pieces() -> Option<()> {
+    let terminal = Terminal::here()?;
+    let mut input = BufReader::new(std::io::stdin().lock());
+    loop {
+        let mut line = String::new();
+        let read = input.by_ref().take(MAX_INPUT).read_line(&mut line).ok()?;
+        if read == 0 {
+            return None;
+        }
+        terminal.report(SAYS, line.trim_end());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_claude_code_shows_is_told_unless_a_subagent_said_it() {
+        let mut shown = json!({
+            "hook_event_name": "MessageDisplay",
+            "session_id": "0f3c",
+            "turn_id": "t",
+            "message_id": "m",
+            "index": 2,
+            "final": false,
+            "delta": "One line.\n",
+        });
+        let told: Value = serde_json::from_str(&piece(&shown).unwrap()).unwrap();
+        let expected = json!({ "message": "m", "index": 2, "text": "One line.\n", "end": false });
+        assert_eq!(told, expected);
+        shown["agent_id"] = "a".into();
+        assert_eq!(piece(&shown), None);
+    }
 }

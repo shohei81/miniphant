@@ -56,7 +56,7 @@ then, ends sessions too.
 | Variable | |
 | --- | --- |
 | `MPHANT_SESSION` | The session's number. `mph notify` uses it to say which session a notice is about. |
-| `MPHANT_TERMINAL_SOCKET` | Where `mph hook` reports to. |
+| `MPHANT_TERMINAL_SOCKET` | Where `mph hook` reports to: which conversation an agent has, and what it is writing ([session-view.md](session-view.md#while-an-answer-is-written)). |
 
 The marks of the terminal the hub itself was started from (`TMUX`,
 `CLAUDECODE` and the like) are taken out.
@@ -119,10 +119,16 @@ When the hub cannot tell, it says none.
 
 **What stands around the field** (`AgentField`): the text written there and
 not sent, what the agent says of itself (its model, its mode, how full its
-context is), what it says it does while it works, and the rows of what it has
-written since the last prompt (`writing`), without that prompt and without the
-row that says what it does. A placeholder, or a prompt the agent proposes, is
-no text.
+context is), and what it says it does while it works. A placeholder, or a prompt
+the agent proposes, is no text.
+
+**A screen that broke.** A program that draws only what changed can lose track
+of what its terminal shows. When the text field of an agent cannot be read for
+0.7 s although nothing is printed, and no dialog or question that the hub knows
+stands there, the hub has the program draw everything anew: it gives it one row
+less for a moment and then its size again. Devices keep their size. Only when
+the field is still not there do they hear that it is gone. This happens at most
+every ten seconds, and not twice for the same screen.
 
 **The agent's commands** (`Command::AgentCommands`). The hub opens the agent's
 own `/` menu, goes through it and closes it again, which shows in the terminal
@@ -186,6 +192,10 @@ its own and reads its own scrollback.
 - **One size.** A program can draw for one size only. The device that
   attached, resized or typed last decides it; the others are told the size and
   show it as it is. Type on one to take the size back.
+- **A size counts once it stands still**, for 25 ms, or after 60 ms while a
+  window is dragged. A size that is back where it was by then never reaches the
+  program, and the device is sent the screen anew. What is typed meanwhile
+  comes after the size.
 - **Queries** a program sends its terminal (colours, cursor position,
   capabilities) are answered by the hub and taken out of the stream, so that
   three devices do not answer three times.

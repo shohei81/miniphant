@@ -7,11 +7,13 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mphant_protocol::{Question, Session, SessionStatus, TerminalState, Typing};
-use mphant_term::{Fed, Held, Host, Screen};
+use mphant_term::{Fed, Held, Host, Screen, Size};
 use serde::{Deserialize, Serialize};
 
 use super::commands::{Reading, Source};
+use super::shape::{Healing, Heals, Settling};
 use super::window::Window;
+use super::writes::Writes;
 use super::{SCROLLBACK, SETTLED, STARTUP, folder_name, unix_now};
 use crate::agents::{self, Known};
 use crate::git::Place;
@@ -20,6 +22,7 @@ use crate::status::{self, Changes, Doing, Status};
 use crate::transcript::{self, AgentSession, Roots, Writer};
 use crate::typing::{self, Field};
 use crate::worktree::Turns;
+use crate::written;
 
 /// The labels a terminal has for a later hub: the name the user gave it,
 /// the harness it was started with, until that runs, and the id that was
@@ -48,6 +51,8 @@ const GUESS: Duration = Duration::from_millis(400);
 const TELLS: Duration = Duration::from_millis(500);
 /// How long such an agent prints nothing once it takes input.
 const QUIET: Duration = Duration::from_millis(700);
+/// How old an agent is that should have shown its text field once.
+const SHOWS: Duration = Duration::from_secs(3);
 
 pub(super) struct Live {
     pub screen: Screen,
@@ -59,6 +64,13 @@ pub(super) struct Live {
     pub windows: Vec<Arc<Window>>,
     /// The one whose size it has.
     pub owner: Option<Weak<Window>>,
+    /// The size it is about to have.
+    pub settling: Option<Settling>,
+    pub healing: Healing,
+    /// Devices do not hear yet that the text field got lost.
+    holds: bool,
+    /// What its agent is writing.
+    pub writes: Writes,
     /// It is shown dark on light.
     pub light: bool,
     /// Its first program: the shell, also one a harness was started from.
@@ -234,6 +246,8 @@ pub(super) struct Look {
     pub stirs: bool,
     /// What the devices must hear.
     pub state: Option<TerminalState>,
+    /// The size its program is given for a moment, or again.
+    pub size: Option<Size>,
     /// When to look again although nothing is printed.
     pub again: Option<Duration>,
 }
@@ -280,6 +294,10 @@ impl Live {
             checkpoint_due: false,
             windows: Vec::new(),
             owner: None,
+            settling: None,
+            healing: Healing::default(),
+            holds: false,
+            writes: Writes::default(),
             light,
             first: held.pid,
             front: held.pid,
@@ -318,6 +336,9 @@ impl Live {
         for window in &self.windows {
             window.output(&fed.shown);
         }
+        if let Some(settling) = &mut self.settling {
+            settling.printed = true;
+        }
         self.printed = Some(Instant::now());
         self.offset = offset + bytes.len() as u64;
         self.checkpoint_due |= self.offset - self.checkpointed >= CHECKPOINT;
@@ -333,12 +354,20 @@ impl Live {
     /// What a device that shows it knows of it now.
     pub fn state(&self) -> TerminalState {
         let size = self.screen.size();
-        // What the hub types to read the agent's menu is nothing to them.
-        let field = self.reading.as_ref().map_or(&self.field, |r| &r.before);
+        // What the hub types to read the agent's menu is nothing to them, nor
+        // is a field that may be back in a moment. What is typed goes to
+        // whatever has taken its place.
+        let field = match &self.reading {
+            Some(reading) => &reading.before,
+            None if self.holds => &self.healing.before,
+            None => &self.field,
+        };
+        let typing = match &self.reading {
+            Some(reading) => reading.before.typing,
+            None => self.field.typing,
+        };
         let mut agent = field.agent.clone();
         if let Some(says) = &mut agent {
-            says.writing
-                .take_if(|_| self.status.told() != SessionStatus::Working);
             let model = self.agent.as_ref().and_then(|agent| agent.model.clone());
             says.about.splice(0..0, model);
             says.activity
@@ -347,7 +376,7 @@ impl Live {
         TerminalState {
             cols: size.cols,
             rows: size.rows,
-            typing: field.typing,
+            typing,
             input: field.area,
             agent,
         }
@@ -561,6 +590,7 @@ impl Live {
                 told: None,
                 stirs: false,
                 state: None,
+                size: None,
                 again: Some(SETTLED),
             };
         }
@@ -590,9 +620,14 @@ impl Live {
                 before => before,
             };
         }
-        self.field = field;
+        let before = std::mem::replace(&mut self.field, field);
+        if before.area.is_some() && self.field.area.is_none() {
+            self.healing.before = before;
+        }
 
         let doing = self.doing(&look, now);
+        let heals = self.heal(&look.rows, doing, now);
+        self.holds = heals.holds;
         self.asking = (doing == Doing::Asks).then(|| self.asking.unwrap_or(now));
         let from = self.status.told();
         let told = self.status.see(doing, shell, now).then(|| Told {
@@ -606,17 +641,11 @@ impl Live {
                 && let Some(agent) = &mut self.agent
             {
                 agent.turn = Some(SystemTime::now());
+                self.writes.turn(now);
             }
         }
-        if self.status.told() == SessionStatus::Working
-            && let Some(agent) = &mut self.agent
-        {
-            let grounds = typing::grounds(&self.screen);
-            let (prompt, rows) = typing::writing(agent.known.name, &look, &self.field, grounds);
-            agent.repeats |= prompt;
-            if let Some(says) = &mut self.field.agent {
-                says.writing = rows.filter(|_| agent.repeats);
-            }
+        if settled && self.status.told() == SessionStatus::Working {
+            self.read_writing(&look, now);
         }
         let place = self.agent.as_ref().map_or(self.front, |agent| agent.pid);
         let cwd = agents::folder(place).map(|folder| folder.to_string_lossy().into_owned());
@@ -648,12 +677,58 @@ impl Live {
             starts.then_some(PROBE),
             (!quiet).then_some(SETTLED),
             tell,
+            heals.again,
         ];
         Look {
             stirs: changed || moved || sent || told.is_some() || self.status.in_turn(),
             told,
             state,
+            size: heals.size,
             again: again.into_iter().flatten().min(),
+        }
+    }
+
+    /// Sees to a text field that should be there and is not. What the agent
+    /// asks stands in its place, and what the hub cannot read it does not
+    /// miss.
+    fn heal(&mut self, rows: &[String], doing: Doing, now: Instant) -> Heals {
+        let shows = self.agent.as_ref().is_some_and(|agent| {
+            let old = agent.started.elapsed().is_ok_and(|age| age >= SHOWS);
+            status::tells(agent.known.name) && (agent.ready || old)
+        });
+        let lost = shows
+            && self.field.area.is_none()
+            && self.reading.is_none()
+            && self.settling.is_none()
+            && doing != Doing::Asks;
+        let size = self.screen.size();
+        self.healing.see(lost, size, rows, self.printed, now)
+    }
+
+    /// Reads what the agent writes from its screen, where that is all that
+    /// tells it.
+    fn read_writing(&mut self, look: &typing::Look, now: Instant) {
+        let Some(agent) = &mut self.agent else {
+            return;
+        };
+        let wanted = self.writes.asked(now) && !self.writes.told;
+        if agent.repeats && !wanted {
+            return;
+        }
+        let name = agent.known.name;
+        let grounds = typing::grounds(&self.screen);
+        let (prompt, rows) = typing::writing(name, look, &self.field, grounds);
+        agent.repeats |= prompt;
+        let Some((top, bottom)) = rows.filter(|_| wanted && agent.repeats) else {
+            return;
+        };
+        let above = self.screen.total().saturating_sub(look.rows.len());
+        let rows: Vec<written::Row> = (top..=bottom)
+            .map(|row| self.screen.line(above + row))
+            .collect();
+        if let Some(block) = written::last(name, &rows, look.cols, prompt) {
+            let tells = agent.ours && agents::tells_writing(name);
+            self.writes.see(name, block, look.cols, tells, now);
         }
     }
 
@@ -676,6 +751,8 @@ impl Live {
         if self.agent.as_ref().map_or(running.is_none(), same) {
             return false;
         }
+        self.writes.forget();
+        self.healing.forget();
         let before = self.agent.take();
         // One that is stopped may come back, one that is over does not.
         let parked = before.or_else(|| self.parked.take());

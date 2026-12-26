@@ -56,7 +56,6 @@ impl Desk {
                     composer: self.composer(pane),
                     question: self.card(pane),
                     activity: self.activity(pane),
-                    live: self.live(pane),
                     popup: self.popup(pane),
                 }
             })

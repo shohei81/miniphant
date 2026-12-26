@@ -6,9 +6,11 @@ your words, the agent's, and its steps folded into one line per turn. This
 document records where each agent writes its conversation down and what the
 hub makes of it.
 
-The hub follows the agent's own **transcript**, read-only, and never the
-screen: rebuilding messages from what a terminal shows breaks with every
-redraw, theme and version. What you type still goes to the agent's terminal.
+The hub follows the agent's own **transcript**, read-only: rebuilding messages
+from what a terminal shows breaks with every redraw, theme and version. Only
+the answer that is being written comes from elsewhere, until the transcript has
+it ([below](#while-an-answer-is-written)). What you type still goes to the
+agent's terminal.
 
 The formats below were recorded from real agents (Claude Code 2.1.345,
 codex-cli 0.174.0, opencode 1.19.6, omp 19.4.11, Grok Build 2.0.21, macOS,
@@ -77,7 +79,8 @@ third rule. The user's own configuration is not touched.
   so the chat changes only when the next prompt is written.
 - **Timing**: the user's entry is written when the prompt is submitted; an
   assistant block when it is complete — a 60-line answer appeared at once,
-  together with `idle`. No token streaming.
+  together with `idle`. An interrupted answer is written down as far as it
+  went.
 - **Permission**: Claude Code asked "Do you want to create out.txt?" with
   numbered options. The `tool_use` entry was written as the question appeared;
   its `tool_result` came when `1` was pressed. The question itself is not in
@@ -106,7 +109,8 @@ third rule. The user's own configuration is not touched.
   `sandbox_permissions: require_escalated` and a justification) was written
   as the question appeared; the output and `CommandExecution` item came
   after `y`. The question itself is not in the rollout.
-- **Interruption**: esc wrote `turn_aborted`.
+- **Interruption**: esc wrote `turn_aborted`, and nothing of the answer it cut
+  short.
 - **Compaction** (`/compact`): a `compacted` line with the summary the
   model goes on from, then an `item_completed` `ContextCompaction` item,
   in the same rollout. The item shows as a finished `compact` step; the
@@ -131,10 +135,9 @@ third rule. The user's own configuration is not touched.
   `XDG_DATA_HOME` moves it), tables `message` (`data.role`, `data.error`)
   and `part` (`data.type`: `text`, `reasoning`, `tool`, `step-start`,
   `step-finish`), each row with `time_created`/`time_updated` in ms.
-- **Timing**: rows are **updated in place**: a text part was seen with part
-  of its text and again finished (`time.end` set); a tool part goes
-  `pending`/`running` → `completed`/`error`. opencode is the only one of the
-  four whose replies can be followed while they are written.
+- **Timing**: rows are **updated in place**: a text part is there, empty,
+  when the text begins, and has all of it when it ends (`time.end` set); a tool
+  part goes `pending`/`running` → `completed`/`error`.
 - **Permission**: reading a file outside the project asked "Access external
   directory" (Allow once / Allow always / Reject). The tool part stayed
   `running` while it asked, and completed after enter.
@@ -148,7 +151,8 @@ third rule. The user's own configuration is not touched.
   with `id`, `name`, `arguments`; `stopReason`) or `toolResult`
   (`toolCallId`, `isError`).
 - **Timing**: each entry within a few ms of its event; an assistant message
-  whole when it ends.
+  whole when it ends. The file appears with the first answer: until then the
+  prompt is not in it either.
 - **Permission**: omp asks nothing by itself; asked to, it used its `ask`
   tool. The `toolCall` was written as the question appeared, the
   `toolResult` ("User answers: …") when enter was pressed.
@@ -217,6 +221,32 @@ makes at most one message (`ChatMessage`):
   in `Stopped` and a failed one in its error, where the next prompt starts.
   Messages carry their turn's start time.
 
+### While an answer is written
+
+Transcripts get an answer when it is complete. Until then the hub shows it as
+the last message, an `Agent` message that is not `done`, at most ten times a
+second. It has the number the next message will have, so what the transcript
+says next takes its place: the answer itself, or `Stopped`. When a turn ends and
+nothing came, it is taken away. A prompt sent meanwhile moves above it.
+
+| Agent | Where the text comes from |
+| --- | --- |
+| Claude Code, started by the hub | its `MessageDisplay` hook, given for that start only, which runs `mph hook claude` beside it. Whole lines, in its own Markdown |
+| omp, started by the hub | an extension given for that start only (`-e`), which passes on its `message_update` events through one `mph hook omp`. Every word, in its own Markdown. The prompt comes this way too: omp writes nothing of a conversation's first turn down before it has an answer |
+| Codex, opencode, Grok Build, and any agent you started by hand | its screen |
+
+From the screen the hub takes the last text written since your last prompt: not
+tool calls, their output or thoughts. It puts lines together that were wrapped,
+Japanese ones too, takes off the agent's marks and margins, and gives bold,
+italics, inline code, headings, lists and quotes their Markdown back. Tables and
+code come between fences. What scrolls away is remembered; what scrolled away
+before anyone followed the conversation is missing until the answer is
+complete. A harness that should tell it itself and does not, for a second, is
+read from its screen as well.
+
+The transcript's message differs from the text of the screen in little: the
+language of a code block, a table's columns, a link's address in brackets.
+
 A question the agent asks is the `Action` that is not `done` while the
 session's status is `blocked`. Its choices are only on the screen; the hub
 reads them from there ([terminals.md](terminals.md#what-the-hub-makes-out)).
@@ -250,7 +280,8 @@ where that stood.
   follows the session from then on: `ServerMessage::SessionChat` (a known
   `seq` replaces the old message), and `ServerMessage::SessionCleared` when
   another conversation began, the transcript was cut, or messages were taken
-  out by a rewind: forget the messages; the ones still there follow. Message
+  out, by a rewind or because an answer was begun and never written down:
+  forget the messages; the ones still there follow. Message
   numbers are the hub's own and start over with each `SessionChat`.
 - `Command::StepDetail { session, seq }` is answered only while some device
   follows the conversation, because the number belongs to that reading.
@@ -275,7 +306,7 @@ shows of it comes from there, as the hub reads it
 | The agent's model, mode and context, under the text | `TerminalState.agent.about` |
 | What it did: folded into a line of words, or on a phone the number of steps when the words need more than one line; open a line for each step, with input and output on demand | `ChatMessage.step`, `Command::StepDetail` |
 | What it does, while it works | `TerminalState.agent.activity` |
-| What it has written since your last message, its last ten rows at most, while it works | the terminal itself, cut to `TerminalState.agent.writing` |
+| What it is writing | the last `ChatMessage`, not `done` |
 | Its commands, after `/` | `Command::AgentCommands`, read from its own menu |
 | Its question, with its answers and what it says of each | `Command::Question`; an answer is `Command::Answer` |
 | A picker, settings, a question the hub cannot read | the terminal itself: over the conversation on the desktop, a sheet on the phone |

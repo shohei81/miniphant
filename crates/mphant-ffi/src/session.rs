@@ -99,17 +99,6 @@ pub struct AgentField {
     pub about: Vec<String>,
     /// What it says it does, while it works, e.g. `Catapulting… 2s`.
     pub activity: Option<String>,
-    /// The rows of its terminal with what it has written since the last
-    /// prompt; none when there is nothing yet or the hub cannot tell.
-    pub writing: Option<RowSpan>,
-}
-
-/// Rows of a terminal's screen, counted from 0 at the top, both ends
-/// included.
-#[uniffi::remote(Record)]
-pub struct RowSpan {
-    pub top: u16,
-    pub bottom: u16,
 }
 
 /// A slash command of an agent.

@@ -57,7 +57,7 @@ impl Live {
                 reading.held.push_back(bytes);
                 reading.interrupted.notify_one();
             }
-            None => host.write(id, bytes),
+            None => self.send(host, id, bytes),
         }
     }
 

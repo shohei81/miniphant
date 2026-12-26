@@ -40,6 +40,8 @@ struct Queue {
     credit: u64,
     /// Output was left out since: the terminal must be drawn anew.
     behind: bool,
+    /// It was just opened and hears nothing before its first drawing.
+    waits: bool,
     ended: Option<Option<String>>,
 }
 
@@ -63,6 +65,12 @@ impl Window {
         self.queue.lock().expect("window lock")
     }
 
+    /// The terminal is drawn for the first time in a moment, when it has the
+    /// size of this device.
+    pub fn wait_for_drawing(&self) {
+        self.lock().waits = true;
+    }
+
     pub fn state(&self, state: TerminalState) {
         self.lock().state = Some(state);
         self.ready.notify_one();
@@ -71,7 +79,7 @@ impl Window {
     /// Output that follows what was queued so far.
     pub fn output(&self, bytes: &[u8]) {
         let mut queue = self.lock();
-        if queue.behind || bytes.is_empty() {
+        if queue.behind || queue.waits || bytes.is_empty() {
             return;
         }
         if queue.waiting - queue.drawing + bytes.len() > KEPT {
@@ -91,13 +99,15 @@ impl Window {
         queue.drawing = drawing.len();
         queue.data.push_back(drawing);
         queue.behind = false;
+        queue.waits = false;
         drop(queue);
         self.ready.notify_one();
     }
 
-    /// Whether a drawing is still on its way.
-    pub fn drawing(&self) -> bool {
-        self.lock().drawing > 0
+    /// Whether its first drawing, or a new one, is still on its way.
+    pub fn undrawn(&self) -> bool {
+        let queue = self.lock();
+        queue.waits || queue.drawing > 0
     }
 
     pub fn end(&self, reason: Option<String>) {
@@ -112,6 +122,9 @@ impl Window {
 
     pub fn take(&self) -> Taken {
         let mut queue = self.lock();
+        if queue.waits && queue.ended.is_none() {
+            return Taken::Nothing;
+        }
         if let Some(state) = queue.state.take() {
             return Taken::Shown(Shown::State(state));
         }

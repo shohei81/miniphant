@@ -6,6 +6,7 @@ alternate false
 title ◐ Claude Code
 bands 6=0
 writes 8-22
+says "Line 1 of it.\n\nLine 2 of it.\n\nLine 3 of it.\n\nLine 4 of it.\n\nLine 5 of it.\n\nLine 6 of it.\n\nLine 7 of it.\n\nLine 8 of it."
 ---
   1. one
   2. two

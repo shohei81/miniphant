@@ -357,6 +357,9 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["hook", "claude", ..] => {
             hook::claude();
         }
+        ["hook", "omp", ..] => {
+            hook::pieces();
+        }
         _ => return Ok(None),
     }
     Ok(Some(()))

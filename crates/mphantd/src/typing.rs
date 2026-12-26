@@ -6,7 +6,7 @@
 //! it: whatever these rules do not know reads as [`Typing::Plain`], and an
 //! input area they cannot make out as none.
 
-use mphant_protocol::{AgentCommand, AgentField, InputArea, RowSpan, Typing};
+use mphant_protocol::{AgentCommand, AgentField, InputArea, Typing};
 use mphant_term::{Color, Cursor, CursorShape, Run, Screen};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -382,7 +382,6 @@ fn claude(look: &Look, vim: bool) -> Field {
             text: if shell { format!("!{text}") } else { text },
             about,
             activity: spinner.map(|row| activity(words(row))),
-            writing: None,
         }),
         model,
         ..Field::new(typing, if over { first } else { upper }, end, under || over)
@@ -511,7 +510,6 @@ fn omp(look: &Look) -> Field {
                     .trim()
                     .to_owned()
             }),
-            writing: None,
         }),
         ..Field::new(typing, band, end, open)
     }
@@ -580,7 +578,6 @@ fn codex(look: &Look, vim: bool) -> Field {
             text: if shell { format!("!{text}") } else { text },
             about: model.into_iter().chain(full).map(str::to_owned).collect(),
             activity: does.map(activity),
-            writing: None,
         }),
         vim: match (named, below) {
             (None, None) => None,
@@ -712,7 +709,6 @@ fn opencode(look: &Look) -> Field {
             text: if shell { format!("!{text}") } else { text },
             about,
             activity: None,
-            writing: None,
         }),
         ..Field::new(Typing::Plain, top, bottom, open)
     }
@@ -805,7 +801,6 @@ fn grok(look: &Look) -> Field {
             text: if shell { format!("!{text}") } else { text },
             about,
             activity: does,
-            writing: None,
         }),
         ..Field::new(typing, menu.unwrap_or(top), end, menu.is_some())
     }
@@ -847,14 +842,14 @@ pub(crate) fn grounds(screen: &Screen) -> impl Fn(usize) -> Option<Color> + '_ {
 }
 
 /// The rows of what the harness `agent` has written since the last prompt,
-/// and whether that prompt still shows above them. Where it does not, they
-/// go up to the top.
+/// the first and the last, and whether that prompt still shows above them.
+/// Where it does not, they go up to the top.
 pub(crate) fn writing(
     agent: &str,
     look: &Look,
     field: &Field,
     ground: impl Fn(usize) -> Option<Color>,
-) -> (bool, Option<RowSpan>) {
+) -> (bool, Option<(usize, usize)>) {
     let Some(area) = field.area.filter(|area| !area.dialog) else {
         return (false, None);
     };
@@ -1130,6 +1125,13 @@ pub(crate) mod screens {
         Some((ground, line("writes ").unwrap().to_owned()))
     }
 
+    /// The text those rows are, as JSON.
+    pub fn says(name: &str) -> String {
+        let text = text(name);
+        let line = text.lines().find_map(|line| line.strip_prefix("says "));
+        line.unwrap().to_owned()
+    }
+
     pub fn all() -> Vec<(String, Look)> {
         let mut names: Vec<String> = std::fs::read_dir(folder())
             .unwrap()
@@ -1194,8 +1196,8 @@ mod tests {
             let away =
                 name.contains("long") && !name.starts_with("codex") && !name.starts_with("grok");
             assert_eq!(prompt, !away, "{name}");
-            let rows = rows.map_or("nothing".to_owned(), |rows| {
-                format!("{}-{}", rows.top, rows.bottom)
+            let rows = rows.map_or("nothing".to_owned(), |(top, bottom)| {
+                format!("{top}-{bottom}")
             });
             assert_eq!(rows, writes, "{name}");
             told += 1;

@@ -27,6 +27,7 @@ mod transfer;
 mod typing;
 mod usage;
 mod worktree;
+mod written;
 
 pub use serve::run;
 

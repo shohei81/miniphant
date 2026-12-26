@@ -1,5 +1,5 @@
-//! `mph hook claude`, run inside the user's agent: whatever it is given and
-//! wherever it runs, it succeeds and prints nothing.
+//! `mph hook`, run inside the user's agent: whatever it is given and wherever
+//! it runs, it succeeds and prints nothing.
 
 mod common;
 
@@ -13,15 +13,20 @@ fn a_hook_never_fails_or_prints() {
     let home = Home::new("hook", "quiet");
     let socket = home.0.join("no.sock");
     let good = r#"{"session_id":"0f3c","hook_event_name":"SessionStart","source":"clear"}"#;
-    for (input, terminal) in [
-        (good, None),
-        (good, Some("3")),
-        (good, Some("three")),
-        ("", Some("3")),
-        ("{\"session_id\":", Some("3")),
-        ("{\"session_id\":7}", Some("3")),
+    let shows = r#"{"hook_event_name":"MessageDisplay","message_id":"m","index":0,"delta":"x"}"#;
+    let pieces = "{\"message\":\"m\",\"index\":0,\"text\":\"x\"}\n\nno piece\n";
+    for (harness, input, terminal) in [
+        ("claude", good, None),
+        ("claude", good, Some("3")),
+        ("claude", good, Some("three")),
+        ("claude", "", Some("3")),
+        ("claude", "{\"session_id\":", Some("3")),
+        ("claude", "{\"session_id\":7}", Some("3")),
+        ("claude", shows, Some("3")),
+        ("omp", pieces, Some("3")),
+        ("omp", pieces, None),
     ] {
-        let mut mph = home.command(&["hook", "claude"]);
+        let mut mph = home.command(&["hook", harness]);
         mph.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

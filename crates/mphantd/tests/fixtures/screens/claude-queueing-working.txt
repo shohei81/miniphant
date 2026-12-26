@@ -6,6 +6,7 @@ alternate false
 title ◑ Claude Code
 bands 3=0 13=0 14=0 15=0 19=0
 writes nothing
+says null
 ---
  ▝▝   ▝▝   /private/tmp/mph-ht/work
 

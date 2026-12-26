@@ -368,6 +368,20 @@ impl Transcript {
         self.cwd.as_deref()
     }
 
+    /// The number the next message will have.
+    pub(super) fn next_seq(&self) -> u64 {
+        self.next + 1
+    }
+
+    /// What the user last said, the messages since and `earlier` ones before
+    /// it. Nothing when it is not known what that was.
+    pub(super) fn turn(&self, earlier: usize) -> impl Iterator<Item = &ChatMessage> {
+        let said = |kept: &Kept| kept.message.role == Role::User;
+        let last = self.messages.iter().rposition(said);
+        let from = last.map_or(self.messages.len(), |at| at.saturating_sub(earlier));
+        self.messages.range(from..).map(|kept| &kept.message)
+    }
+
     /// The last `limit` messages, oldest first.
     pub(super) fn last(&self, limit: usize) -> Vec<ChatMessage> {
         let skip = self.messages.len().saturating_sub(limit);

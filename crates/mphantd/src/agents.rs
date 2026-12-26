@@ -268,6 +268,62 @@ pub(crate) fn start_shell(shell: &str) -> Start {
     }
 }
 
+/// Whether [`start`] has the harness tell what it writes while it does.
+pub(crate) fn tells_writing(agent: &str) -> bool {
+    matches!(agent, "claude" | "omp")
+}
+
+/// The extension that has omp tell what it writes: the text of each message
+/// as it comes, a few times a second, to one `mph hook omp` that runs as long
+/// as omp does. The prompt too: of a conversation's first turn omp writes
+/// nothing down before it has an answer. Whatever goes wrong there is nothing
+/// to omp.
+const OMP_WRITES: &str = r#"import { spawn } from "node:child_process";
+const CLI = __CLI__;
+const PAUSE = 80;
+export default function (pi) {
+  let child, message = 0, index = 0, text = "", timer;
+  const send = (end, prompt) => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!text && !(end && index)) return;
+    try {
+      if (!child) {
+        child = spawn(CLI, ["hook", "omp"], { stdio: ["pipe", "ignore", "ignore"] });
+        child.on("error", () => {});
+        child.stdin.on("error", () => {});
+        child.unref();
+      }
+      const name = `${process.pid}-${message}`;
+      const piece = { message: name, index, text, end: !!end, prompt: !!prompt };
+      child.stdin.write(JSON.stringify(piece) + "\n");
+    } catch {}
+    index += 1;
+    text = "";
+  };
+  const next = (prompt) => {
+    send(true, prompt);
+    message += 1;
+    index = 0;
+  };
+  pi.on("message_update", (event) => {
+    const says = event.assistantMessageEvent;
+    if (says?.type === "text_start" && index + text.length > 0) next();
+    if (says?.type !== "text_delta" || !says.delta) return;
+    text += says.delta;
+    timer ??= setTimeout(send, PAUSE);
+  });
+  pi.on("message_end", (event) => {
+    const { role, content } = event.message ?? {};
+    if (role === "user") {
+      const parts = Array.isArray(content) ? content : [{ type: "text", text: content }];
+      text = parts.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+    }
+    next(role === "user");
+  });
+}
+"#;
+
 /// Runs `agent` in the user's login shell, so that it has their `PATH` and
 /// environment, and leaves such a shell behind when it ends. With `vim`, it
 /// starts in its Vim mode if it has one that can be asked for this once. What
@@ -293,9 +349,13 @@ pub(crate) fn start(
         "claude" => {
             // Settings given like this add to the user's own.
             let hook = format!("{} hook claude", quoted(&cli.to_string_lossy()));
-            let mut settings = json!({
-                "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": hook }] }] }
-            });
+            // It waits for the first, and goes on beside the second.
+            let mut settings = json!({ "hooks": {
+                "SessionStart": [{ "hooks": [{ "type": "command", "command": hook }] }],
+                "MessageDisplay": [{ "hooks": [
+                    { "type": "command", "command": hook, "async": true }
+                ] }],
+            } });
             if vim {
                 settings["editorMode"] = "vim".into();
             }
@@ -326,6 +386,15 @@ pub(crate) fn start(
                     path.to_string_lossy().into_owned(),
                 );
             }
+            let path = dir.join("omp-writes.js");
+            let cli = json!(cli.to_string_lossy()).to_string();
+            store::write_private(&path, OMP_WRITES.replace("__CLI__", &cli).as_bytes())?;
+            give(
+                &mut command,
+                "-e",
+                "MPHANT_START_EXTENSION",
+                path.to_string_lossy().into_owned(),
+            );
             let id = uuid()?;
             give(&mut command, "--session-id", SESSION, id.clone());
             session = Some(id);
@@ -752,6 +821,9 @@ mod tests {
             given["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             r"'/Applications/It'\''s here/mph' hook claude"
         );
+        // Claude Code does not wait for the one that tells what it writes.
+        let writes = &given["hooks"]["MessageDisplay"][0]["hooks"][0];
+        assert_eq!(writes["async"], true);
         let plain = settings(&start("claude", false)).unwrap();
         assert!(!plain.contains("editorMode") && plain.contains("hook claude"));
         assert_ne!(start("claude", true).session, claude.session);

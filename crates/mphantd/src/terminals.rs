@@ -10,7 +10,9 @@
 
 mod commands;
 mod live;
+mod shape;
 mod window;
+mod writes;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -34,6 +36,7 @@ use crate::{agents, files, status, transcript, worktree};
 use commands::Offered;
 use live::{Live, Look, Told};
 use window::{Taken, Window};
+pub(crate) use writes::Text;
 
 /// What the sessions need to know of the hub they belong to.
 pub struct Setup {
@@ -104,6 +107,9 @@ const ASKS_FIRST: &str = "It is asking something first. Answer it, then send.";
 /// What `mph hook claude` labels its terminal with
 /// ([`mphant_term::report`]): the id of the session Claude Code has now.
 const CLAUDE_SESSION: &str = "claude-session";
+/// What `mph hook` labels it with while the agent writes: a piece of its
+/// answer. Only a hub that hears it at that moment has a use for it.
+const SAYS: &str = "says";
 
 #[derive(Clone)]
 pub struct Terminals(Arc<Inner>);
@@ -399,7 +405,7 @@ impl Terminals {
         let write = |bytes: Vec<u8>| {
             let mut live = terminal.live();
             live.types(&bytes);
-            host.write(terminal.id, bytes);
+            live.send(&host, terminal.id, bytes);
         };
         // Before it takes input there is nobody to read it: some throw away
         // what was typed until then, and a shell would run it.
@@ -691,6 +697,19 @@ impl Terminals {
             }))
     }
 
+    /// The texts the session's agent wrote last, one of them perhaps still
+    /// on its way, and whether it goes on. None for what has no agent.
+    pub(crate) fn writes(&self, session: &str) -> Option<(Vec<Text>, bool)> {
+        let terminal = self.terminal(session).ok()?;
+        let mut live = terminal.live();
+        live.agent.as_ref()?;
+        let now = Instant::now();
+        if live.writes.ask(now) {
+            let _ = self.0.look.send(terminal.id);
+        }
+        Some(live.writes.texts(live.status.in_turn(), now))
+    }
+
     /// What changed in the session's folder: in its working tree against
     /// `HEAD`, or during one of its turns; and the turns there are.
     pub async fn diff(
@@ -755,14 +774,13 @@ impl Terminals {
         if let Some(viewport) = view.viewport {
             self.claim(&host, &terminal, &mut live, &window, viewport);
         }
-        window.state(live.state());
-        window.draw(live.screen.redraw(SCROLLBACK));
         live.windows.push(window);
         drop(live);
         Ok(view)
     }
 
-    /// Gives the terminal the size of the device that `window` is.
+    /// Gives the terminal the size of the device that `window` is. Returns
+    /// whether it has that only in a moment.
     fn claim(
         &self,
         host: &Host,
@@ -770,7 +788,7 @@ impl Terminals {
         live: &mut Live,
         window: &Arc<Window>,
         viewport: Viewport,
-    ) {
+    ) -> bool {
         live.owner = Some(Arc::downgrade(window));
         if live.light == viewport.dark {
             live.light = !viewport.dark;
@@ -780,25 +798,11 @@ impl Terminals {
             }
             host.label(terminal.id, live::LIGHT, live.light.then_some(""));
         }
-        let size = size(viewport);
-        if size == live.screen.size() {
-            return;
+        let settles = live.asks_size(size(viewport), window, Instant::now());
+        if settles {
+            let _ = self.0.look.send(terminal.id);
         }
-        live.interrupt_reading();
-        live.screen.resize(size);
-        host.resize(terminal.id, size);
-        live.checkpoint_due = true;
-        let state = live.state();
-        for other in &live.windows {
-            other.state(state.clone());
-            // The device that has the size gave it to its emulator already,
-            // unless that still waits to be drawn.
-            if !Arc::ptr_eq(other, window) || other.drawing() {
-                other.draw(live.screen.redraw(SCROLLBACK));
-            }
-        }
-        live.shown = state;
-        let _ = self.0.look.send(terminal.id);
+        settles
     }
 
     fn host(&self) -> Result<Host> {
@@ -986,8 +990,10 @@ impl Terminals {
                     }
                     let now = Instant::now();
                     let since = *live.unread.get_or_insert(now);
+                    let read = (now + SETTLED).min(since + UNSETTLED);
+                    let settles = live.settling.as_ref().map(|settling| settling.due());
                     drop(live);
-                    due.insert(id, (now + SETTLED).min(since + UNSETTLED));
+                    due.insert(id, settles.map_or(read, |at| at.min(read)));
                 }
                 Some(HostEvent::Foreground { id, pid }) => {
                     if let Some(terminal) = self.by_id(id) {
@@ -996,11 +1002,22 @@ impl Terminals {
                     }
                 }
                 Some(HostEvent::Labelled { id, key, value }) => {
-                    if key == CLAUDE_SESSION
-                        && let Some(terminal) = self.by_id(id)
-                    {
-                        terminal.live().hooked(value);
-                        self.stir();
+                    let Some(terminal) = self.by_id(id) else {
+                        continue;
+                    };
+                    let mut live = terminal.live();
+                    match key.as_str() {
+                        CLAUDE_SESSION => {
+                            live.hooked(value);
+                            self.stir();
+                        }
+                        SAYS => {
+                            let works = live.status.in_turn();
+                            live.writes.hear(&value, works, Instant::now());
+                            // It is nothing to remember.
+                            host.label(id, SAYS, None);
+                        }
+                        _ => {}
                     }
                 }
                 Some(HostEvent::Exited { id }) => {
@@ -1026,6 +1043,8 @@ impl Terminals {
             let mut before = known.live();
             live.windows = std::mem::take(&mut before.windows);
             live.owner = before.owner.take();
+            live.settling = before.settling.take();
+            live.writes = std::mem::take(&mut before.writes);
             live.turns = std::mem::take(&mut before.turns);
             let state = live.state();
             for window in &live.windows {
@@ -1049,12 +1068,17 @@ impl Terminals {
     fn look(&self, host: &Host, id: u64, now: Instant) -> Option<Duration> {
         let terminal = self.by_id(id)?;
         let mut live = terminal.live();
+        let settles = self.settle(host, id, &mut live, now);
         let Look {
             told,
             stirs,
             state,
+            size,
             again,
         } = live.look(now);
+        if let Some(size) = size {
+            host.resize(id, size);
+        }
         if live.checkpoint_due {
             live.checkpoint(host, id);
         }
@@ -1097,7 +1121,7 @@ impl Terminals {
             self.stir();
         }
         self.publish();
-        again
+        [settles, again].into_iter().flatten().min()
     }
 
     // ── Keeping up with what the screens do not say ────────────────────
@@ -1310,7 +1334,7 @@ fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String]) -> Result<()> 
         return Ok(());
     }
     if let Some(first) = pieces.next() {
-        host.write(terminal.id, first);
+        live.send(host, terminal.id, first);
     }
     drop(live);
     if pieces.len() > 0 {

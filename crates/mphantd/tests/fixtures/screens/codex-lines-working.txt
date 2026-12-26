@@ -6,6 +6,7 @@ alternate true
 title ⠹ hi | work
 bands 0=0 6=0 7=0 8=0 25=1 26=1 27=1
 writes 10-23
+says "Line 1 of it.\n\nLine 2 of it.\n\nLine 3 of it.\n\nLine 4 of it.\n\nLine 5 of it.\n\nLine 6 of it.\n\nLine 7 of it.\nLine 8"
 ---
 › hi
   2. two

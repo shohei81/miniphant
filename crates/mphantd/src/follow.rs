@@ -2,17 +2,20 @@
 //! transcript for however many connections look at it.
 
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use mphant_protocol::{ChatMessage, MAX_MESSAGE_BYTES, ServerMessage};
 use tokio::time::sleep;
 
 use crate::Hub;
+use crate::terminals::Text;
 use crate::transcript::{self, Follower};
 
-/// How often a followed session's transcript is read.
+/// How often a followed session's transcript is read, and how often what its
+/// agent is writing.
 const POLL: Duration = Duration::from_millis(300);
+const WRITES: Duration = Duration::from_millis(100);
 
 /// A change in a followed session's conversation, for the connections that
 /// follow it.
@@ -49,20 +52,43 @@ impl Hub {
         followers.insert(session.to_owned(), Arc::downgrade(&follower));
         let (hub, held, session) = (self.clone(), Arc::downgrade(&follower), session.to_owned());
         tokio::spawn(async move {
+            let mut read = Instant::now();
+            let mut before = (Vec::new(), false);
             loop {
-                sleep(POLL).await;
+                sleep(WRITES).await;
                 let Some(follower) = held.upgrade() else {
                     return;
                 };
-                hub.poll_session(&session, follower).await;
+                let writes = hub.terminals.writes(&session).unwrap_or_default();
+                // What was said before a text is in the transcript when it
+                // begins, and the text itself soon after its end.
+                let turns = |texts: &[Text]| -> Vec<(u64, bool)> {
+                    texts.iter().map(|text| (text.id, text.over)).collect()
+                };
+                let reads = read.elapsed() >= POLL || turns(&writes.0) != turns(&before.0);
+                if reads {
+                    read = Instant::now();
+                }
+                if reads || writes != before {
+                    hub.poll_session(&session, follower, reads, writes.clone())
+                        .await;
+                }
+                before = writes;
             }
         });
         Ok(follower)
     }
 
-    /// Reads what is new in a session's transcript and tells the
-    /// connections that follow it.
-    async fn poll_session(self: &Arc<Self>, session: &str, follower: Arc<Follower>) {
+    /// Reads what is new in a session's transcript, if it `reads` that now,
+    /// and tells the connections that follow it, also of the texts its agent
+    /// `writes`.
+    async fn poll_session(
+        self: &Arc<Self>,
+        session: &str,
+        follower: Arc<Follower>,
+        reads: bool,
+        writes: (Vec<Text>, bool),
+    ) {
         // A session that is gone, or whose agent is, keeps what was read.
         let reference = self.terminals.transcript(session).ok().flatten();
         let hub = self.clone();
@@ -119,7 +145,9 @@ impl Hub {
     ) -> Result<History> {
         let follower = self.follower(session)?;
         self.terminals.looked(session)?;
-        self.poll_session(session, follower.clone()).await;
+        let writes = self.terminals.writes(session).unwrap_or_default();
+        self.poll_session(session, follower.clone(), true, writes)
+            .await;
         let (rev, mut messages) = follower.history((limit as usize).min(transcript::KEPT));
         // Newest first, as many as fit beside the envelope.
         let mut room = MAX_MESSAGE_BYTES - 4096;

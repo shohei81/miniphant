@@ -484,35 +484,16 @@ fn an_agent_can_be_written_to_while_it_starts() {
 }
 
 #[test]
-fn a_working_agent_shows_what_it_writes() {
+fn a_working_agent_shows_what_it_does() {
     let mut app = App::talk();
-    assert_eq!(app.window().live, None);
     let mut works = info(input(26, 28, false));
     let agent = works.agent.as_mut().unwrap();
     agent.activity = Some("Catapulting… 2s".into());
     agent.about = vec!["Opus 5.6".into(), "5%".into()];
-    app.terminal(&mac("1"), works.clone());
+    app.terminal(&mac("1"), works);
     let window = app.window();
     assert_eq!(window.activity.as_deref(), Some("Catapulting… 2s"));
-    assert_eq!(window.live, None, "it writes nothing yet");
     assert_eq!(app.composer().about, ["omp", "Opus 5.6", "5%"]);
-    let writes = |rows: Option<Rows>| {
-        let mut works = works.clone();
-        works.agent.as_mut().unwrap().writing = rows;
-        works
-    };
-    app.terminal(&mac("1"), writes(Some(Rows { top: 0, bottom: 24 })));
-    assert_eq!(
-        app.window().live,
-        Some(Rows {
-            top: 15,
-            bottom: 24
-        }),
-        "the last ten"
-    );
-    let short = Rows { top: 3, bottom: 5 };
-    app.terminal(&mac("1"), writes(Some(short)));
-    assert_eq!(app.window().live, Some(short));
 }
 
 #[test]

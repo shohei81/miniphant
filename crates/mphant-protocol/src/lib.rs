@@ -254,19 +254,6 @@ pub struct AgentField {
     /// tokens`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
-    /// While it works: the rows of what it has written since the last
-    /// prompt, as far as they show. Neither the prompt it repeats there nor
-    /// the row that is `activity` is among them. None when it has written
-    /// nothing yet, or the hub cannot tell.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writing: Option<RowSpan>,
-}
-
-/// Rows of a terminal, from its visible top, both included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct RowSpan {
-    pub top: u16,
-    pub bottom: u16,
 }
 
 /// Who reads what is typed into a terminal now, as the hub makes out from
@@ -821,14 +808,17 @@ pub enum ServerMessage {
         messages: Vec<ChatMessage>,
     },
     /// A new message in a followed session's conversation, or a newer
-    /// version of one already sent: a known `seq` replaces the old one.
+    /// version of one already sent: a known `seq` replaces the old one. The
+    /// answer the agent is writing is the last one, not `done`; what comes
+    /// next may take its `seq`, whoever that is from.
     SessionChat {
         session: String,
         message: ChatMessage,
     },
     /// Forget the followed session's messages. Sent when the user started a
     /// new conversation in the terminal, rewound the conversation (Codex
-    /// goes on in a new rollout file), or its transcript was replaced.
+    /// goes on in a new rollout file), its transcript was replaced, or an
+    /// answer was begun and never written down.
     /// The messages still in the conversation then arrive again as
     /// [`ServerMessage::SessionChat`] with the `seq` they had, followed by
     /// new ones.
@@ -1396,7 +1386,6 @@ mod tests {
                 text: String::new(),
                 about: vec!["Opus 5.6".into(), "auto mode on".into()],
                 activity: None,
-                writing: Some(RowSpan { top: 1, bottom: 3 }),
             }),
         };
         let json = serde_json::to_value(&state).unwrap();
@@ -1404,7 +1393,6 @@ mod tests {
             json["agent"],
             serde_json::json!({
                 "about": ["Opus 5.6", "auto mode on"],
-                "writing": { "top": 1, "bottom": 3 },
             })
         );
         assert_eq!(
