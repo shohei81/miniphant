@@ -236,7 +236,9 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     };
-    let now = SystemTime::now();
+    // Linux gives a file the time of its last tick, which is a little before
+    // what the clock says.
+    let now = SystemTime::now() - Duration::from_millis(50);
     let writer = |agent| Writer {
         cwd: &cwd,
         started: now,
