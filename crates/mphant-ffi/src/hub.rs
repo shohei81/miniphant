@@ -18,6 +18,9 @@ pub struct Machine {
     pub name: String,
     /// Protocol version advertised by the hub in Welcome.
     pub protocol: u32,
+    /// The version of Miniphant the hub comes from, e.g. `0.1.11`. None from
+    /// one older than that.
+    pub version: Option<String>,
     /// Whether this device may type and start sessions there. When false,
     /// disable those controls instead of waiting for a refusal.
     pub control: bool,
@@ -279,6 +282,7 @@ impl Observer for Bridge {
         self.observer.machine_changed(Machine {
             name: machine.name,
             protocol: machine.protocol,
+            version: machine.version,
             control: machine.control,
             sessions: machine.sessions,
         });

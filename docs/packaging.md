@@ -278,6 +278,30 @@ keep the key.
 `MPH_VERSION` (the tag) sets the version name; the version code is
 `major × 10000 + minor × 100 + patch`.
 
+### Updates on a phone
+
+The app follows the newest of its machines. A hub says in `Welcome` which
+version of Miniphant it comes from, and when a connected one is newer than the
+app, the app offers that release; it asks GitHub for nothing before. It takes
+`Miniphant-<version>.apk` from this project's releases and from nowhere else,
+whatever a hub says, and hands it to Android, which puts it in the app's place
+only when it is signed with the same key. A version with a suffix
+(`0.2.0-beta.1`) is not followed, nor does an app with one follow.
+
+- **With a button** on the home screen and in Settings › About. The first time,
+  Android asks whether Miniphant may install apps. The app closes, and the new
+  one leads back to itself with a notification.
+- **By itself**, unless that is switched off in Settings › About: while nobody
+  uses the phone, over a network that is not paid by the byte (`UpdateJob`). It
+  needs Android 12, and the permission the first update by hand asked for. A
+  version the user turned down does not come by itself again.
+
+Google Play Protect looks at every package before Android installs it. A file it
+has not met it asks about, on the screen: the user is to send it to Google for a
+scan. Once one phone has done that, the others install it without a question. So
+each release goes through a trial phone before anybody's own
+([releasing.md](releasing.md#checklist), step 9).
+
 ## Building a release on a Mac
 
 `packaging/release-all.sh <version>` runs these steps; the release

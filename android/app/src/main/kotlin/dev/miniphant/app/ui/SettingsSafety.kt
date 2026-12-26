@@ -2,6 +2,7 @@ package dev.miniphant.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -51,6 +52,7 @@ import dev.miniphant.app.Notifier
 import dev.miniphant.app.R
 import dev.miniphant.app.SshKey
 import dev.miniphant.app.SshKeys
+import dev.miniphant.app.Updates
 import dev.miniphant.app.shortFingerprint
 import dev.miniphant.app.stepOut
 import java.io.IOException
@@ -395,8 +397,10 @@ fun ImportKeyPage(keys: SshKeys, onBack: () -> Unit) {
 
 /** What the app is, whose it is, and what helps when something fails. */
 @Composable
-fun AboutPage(onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+fun AboutPage(habits: Habits, updates: Updates, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     val links = LocalUriHandler.current
+    val update by updates.state.collectAsStateWithLifecycle()
+    val alone by habits.updatesAlone.flow.collectAsStateWithLifecycle()
     Page(top = { DetailBar(stringResource(R.string.settings_about), onBack) }) { padding ->
         Form(padding) {
             Column(
@@ -408,6 +412,14 @@ fun AboutPage(onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.app_name), style = Theme.type.pageTitle)
                     Text(stringResource(R.string.version_protocol, rememberVersion(), protocolVersion().toInt()), style = Theme.type.second, color = Theme.colors.secondary)
+                }
+            }
+            update?.let { UpdateCard(updates, it) }
+            // Android before 12 asks about every update, so there none can happen by itself.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val first = stringResource(R.string.update_alone_first).takeUnless { updates.allowed }
+                SettingsGroup(label = null, footer = listOfNotNull(stringResource(R.string.update_alone_hint), first).joinToString("\n")) {
+                    row { SwitchRow(stringResource(R.string.update_alone), alone, { habits.updatesAlone.value = it }, icon = R.drawable.ic_download) }
                 }
             }
             SettingsGroup(label = null, footer = stringResource(R.string.about_marks)) {

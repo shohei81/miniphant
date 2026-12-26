@@ -132,8 +132,12 @@ ad-hoc signed version for another app and asks for its permissions again.
    - `brew install shohei81/tap/miniphant && brew test miniphant`, and
      `brew install --cask shohei81/tap/miniphant-app` on a Mac without the
      app.
-   - The APK on a phone (`adb install`), a release-signed one over the
-     previous release-signed one, keeping its pairings.
+   - The APK on a phone, by the app's own update: put the previous version on an
+     emulator with Google Play, pair it with a hub of the new one, and tap
+     Update. Play Protect does not know the file yet: choose Scan app, then
+     Install. The pairings have to be there afterwards. Do this before any
+     machine with a phone of its own gets the new hub: phones update by
+     themselves, and Play Protect asks only about files nobody had scanned.
    - The Flatpaks: `packaging/linux/test/try.sh` and
      `packaging/linux/test/flatpak-x86_64.sh` ([packaging.md](packaging.md)).
 

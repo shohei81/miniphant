@@ -65,6 +65,9 @@ pub struct Machine {
     pub name: String,
     /// Protocol version advertised by the hub in Welcome.
     pub protocol: u32,
+    /// The version of Miniphant the hub comes from. None from one older than
+    /// 0.1.11.
+    pub version: Option<String>,
     /// Whether this device may type and start sessions there.
     pub control: bool,
     /// By number.
@@ -701,6 +704,7 @@ async fn pump(
         *login = hub.login;
         observer.login_changed(login.clone());
     }
+    let version = hub.version;
     let mut incoming = hub.incoming;
     let mut out = Outbox::new(hub.sink, hub.next_id);
     // An older hub would take it for a broken connection.
@@ -807,6 +811,7 @@ async fn pump(
                         observer.machine_changed(Machine {
                             name: machine,
                             protocol,
+                            version: version.clone(),
                             control,
                             sessions,
                         });

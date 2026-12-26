@@ -383,6 +383,7 @@ pub struct Connection {
     next_id: u64,
     control: bool,
     protocol: u32,
+    version: Option<String>,
     route: Route,
     login: Login,
 }
@@ -501,11 +502,14 @@ impl Connection {
                 next_id: 1,
                 control: false,
                 protocol: 0,
+                version: None,
                 route,
                 login: login.clone(),
             };
             let ServerMessage::Welcome {
-                control, protocol, ..
+                control,
+                protocol,
+                version,
             } = hub.incoming.message(1).await?
             else {
                 return Err(Error::Protocol("the hub did not introduce itself".into()));
@@ -515,6 +519,7 @@ impl Connection {
             }
             hub.control = control;
             hub.protocol = protocol;
+            hub.version = version;
             // From another machine, how it is reached comes next.
             if matches!(route, Route::Peer { .. }) {
                 let ServerMessage::Reach(address) = hub.incoming.message(1).await? else {

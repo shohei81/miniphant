@@ -172,6 +172,7 @@ pub fn welcome() -> Step {
     Step::send(&ServerMessage::Welcome {
         control: true,
         protocol: PROTOCOL_VERSION,
+        version: None,
     })
 }
 

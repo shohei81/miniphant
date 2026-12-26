@@ -177,6 +177,18 @@ class Notifier(
         show(TEST_TAG, 0, notification)
     }
 
+    /** Leads back whoever had this version installed, which ended the app before their eyes. */
+    fun updated() {
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val notification = builder(NotificationKind.Notices)
+            .setContentTitle(context.getString(R.string.updated_title, version))
+            .setContentText(context.getString(R.string.updated_body))
+            .setContentIntent(activity(Intent(context, MainActivity::class.java), requestCode = 0))
+            .setAutoCancel(true)
+            .build()
+        show(UPDATED_TAG, 0, notification)
+    }
+
     /**
      * Notifies about sessions that wait now and did not at the last call, and
      * agents that finished since, and withdraws the notifications of those no
@@ -454,6 +466,7 @@ class Notifier(
         const val FINISHED_ID = 5
         const val ASKS_ID = 6
         const val TEST_TAG = "test"
+        const val UPDATED_TAG = "updated"
         const val NOTICE_TAG = "notice"
         const val NOTICE_MACHINE = "notice-machine"
         const val NOTICE_ID = "notice-id"

@@ -75,6 +75,7 @@ impl Hub {
         let welcome = ServerMessage::Welcome {
             control: true,
             protocol,
+            version: None,
         };
         send(&mut ws, &welcome).await;
         ws

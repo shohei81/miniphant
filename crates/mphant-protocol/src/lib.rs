@@ -959,6 +959,10 @@ pub enum ServerMessage {
         /// The hub's [`PROTOCOL_VERSION`]; 0 from hubs older than the field.
         #[serde(default)]
         protocol: u32,
+        /// The version of Miniphant the hub comes from, e.g. `0.1.11`: a phone
+        /// brings its app to the one its machines have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// Every session on the hub's machine, by number. Sent on connect and
     /// again whenever it changes. When a command changes it, the device that

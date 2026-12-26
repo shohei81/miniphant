@@ -71,6 +71,17 @@ class Habits(context: Context) {
     /** Whether opening the app asks who is holding the phone. */
     val locks = stored.flag("lock", false)
 
+    // ---- this app
+
+    /** Whether the app takes the version of its machines by itself. */
+    val updatesAlone = stored.flag("update-alone", true)
+
+    /** The version the user asked for, until it is there. */
+    val updateAsked = stored.text("update-asked")
+
+    /** The version that was turned down when it came by itself, or could not come without a question. */
+    val updateRefused = stored.text("update-refused")
+
     // ---- machines over SSH
 
     /** `user@host:port` of the last machine asked for over SSH, to begin the next form with. */

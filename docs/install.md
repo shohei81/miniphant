@@ -133,9 +133,16 @@ Download the APK on the phone and open it:
 QR code for it). Android asks you to allow installing apps from your
 browser; allow it for this install. It needs Android 8 or later.
 
-**If you have 0.1.7 or earlier**, uninstall it first and connect the phone again
-afterwards: those were signed with other keys. From 0.1.8 on, a new version
-installs over the one you have and keeps its pairings.
+From then on the app follows your machines: when one of them has a newer
+Miniphant, the app offers it at the top of its home screen. The first time you
+tap Update, Android asks whether Miniphant may install apps; allow it. After
+that the app updates by itself while you do not use the phone, over Wi-Fi. That
+needs Android 12 or later, and Settings › About switches it off.
+
+**If you have 0.1.10 or earlier**, install the APK by hand once more: the app
+updates itself from 0.1.11 on. It installs over the one you have and keeps its
+pairings. Only 0.1.7 and earlier were signed with other keys: uninstall those
+first, and connect the phone again afterwards.
 
 ## The installer's options
 
@@ -340,7 +347,8 @@ JSON. It only looks, and changes nothing.
 ## Updating and removing
 
 Run the installer again, or `brew upgrade`, to update. The Mac app also
-checks GitHub once a day and offers newer releases. Sessions go on while the
+checks GitHub once a day and offers newer releases, and an Android phone follows
+the machines it is connected to ([above](#on-android)). Sessions go on while the
 hub is replaced. Update the hub and the apps together: when their protocols
 differ, the app says which side is too old.
 

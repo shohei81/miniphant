@@ -38,6 +38,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var lock: Lock
         private set
+    lateinit var updates: Updates
+        private set
     val log = ConnectionLog()
 
     override fun onCreate() {
@@ -52,10 +54,12 @@ class MiniphantApp : Application() {
         drafts = Drafts(this, hubs, sent, scope)
         questions = Questions(hubs, scope)
         notifier = Notifier(this, hubs, habits, scope)
+        updates = Updates(this, habits, scope, log)
         scope.launch {
             hubs.machines.collect { machines ->
                 notifier.machinesChanged(machines)
                 questions.machinesChanged(machines)
+                updates.machinesChanged(machines)
             }
         }
         scope.launch { questions.asked.collect(notifier::questionsChanged) }

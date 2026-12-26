@@ -1120,6 +1120,7 @@ impl Hub {
         connection.say(&ServerMessage::Welcome {
             control: connection.device.control,
             protocol: PROTOCOL_VERSION,
+            version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         });
         connection.say_address();
         // Then the sessions, and what was seen on other devices before it

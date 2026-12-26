@@ -157,6 +157,7 @@ async fn client_connects_once_the_hub_appears() {
     wait_for(&mut seen, |s| {
         matches!(s, Seen::Machine(m) if !m.name.is_empty()
             && m.protocol == mphant_protocol::PROTOCOL_VERSION
+            && m.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
             && m.control
             && m.sessions.is_empty())
     })

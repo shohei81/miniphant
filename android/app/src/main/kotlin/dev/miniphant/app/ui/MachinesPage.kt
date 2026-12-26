@@ -44,6 +44,7 @@ import dev.miniphant.app.Came
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
+import dev.miniphant.app.Updates
 import dev.miniphant.app.agentName
 import dev.miniphant.app.name
 import dev.miniphant.app.state
@@ -53,15 +54,17 @@ import uniffi.mphant_ffi.HubException
 
 /** The machines, a card for each, and the button that adds one. */
 @Composable
-fun MachineCards(hubs: HubRepository, machines: List<MachineState>, ways: HomeWays, padding: PaddingValues) {
+fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineState>, ways: HomeWays, padding: PaddingValues) {
     val usage = rememberUsage(hubs, machines)
     val arrived = rememberArrived(hubs)
+    val update by updates.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x8),
             verticalArrangement = Arrangement.spacedBy(Theme.space.x12),
         ) {
+            update?.let { item(key = "update") { UpdateCard(updates, it) } }
             items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) -> ArrivedCard(hubs, from, came) }
             items(machines, key = { it.id }) { machine ->
                 MachineCard(machine, usage[machine.id].orEmpty(), { hubs.setOn(machine.id, it) }) { ways.machine(machine.id) }

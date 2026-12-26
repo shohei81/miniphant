@@ -51,6 +51,7 @@ import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionFilter
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.Updates
 import dev.miniphant.app.age
 import dev.miniphant.app.heading
 import dev.miniphant.app.matches
@@ -90,7 +91,15 @@ class HomeWays(
 
 /** Every session on the machines the user leaves in, or the machines; the switch at the top left tells which. */
 @Composable
-fun HomeScreen(hubs: HubRepository, questions: Questions, machines: List<MachineState>, page: HomePage, onPage: (HomePage) -> Unit, ways: HomeWays) {
+fun HomeScreen(
+    hubs: HubRepository,
+    questions: Questions,
+    updates: Updates,
+    machines: List<MachineState>,
+    page: HomePage,
+    onPage: (HomePage) -> Unit,
+    ways: HomeWays,
+) {
     val commands = rememberCommands()
     Page(
         top = {
@@ -126,8 +135,8 @@ fun HomeScreen(hubs: HubRepository, questions: Questions, machines: List<Machine
             ) {
                 PillButton(stringResource(R.string.add_machine), ways.addMachine, kind = ButtonKind.Primary, icon = R.drawable.ic_plus)
             }
-            page == HomePage.Machines -> MachineCards(hubs, machines, ways, padding)
-            else -> Sessions(hubs, questions, machines.filter { it.on }, commands, ways, padding)
+            page == HomePage.Machines -> MachineCards(hubs, updates, machines, ways, padding)
+            else -> Sessions(hubs, questions, updates, machines.filter { it.on }, commands, ways, padding)
         }
     }
 }
@@ -147,6 +156,7 @@ private class Placed(val machine: MachineState, val session: Session) {
 private fun Sessions(
     hubs: HubRepository,
     questions: Questions,
+    updates: Updates,
     machines: List<MachineState>,
     commands: Commands,
     ways: HomeWays,
@@ -187,7 +197,13 @@ private fun Sessions(
     val open = waiting.find { it.card == unfolded } ?: waiting.firstOrNull()
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
     val arrived = rememberArrived(hubs)
+    val update by updates.state.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        update?.let {
+            item(key = "update") {
+                UpdateCard(updates, it, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+            }
+        }
         items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) ->
             ArrivedCard(hubs, from, came, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
         }

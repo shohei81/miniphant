@@ -555,6 +555,7 @@ mod tests {
         mphant_client::Machine {
             name: "studio".into(),
             protocol: mphant_protocol::PROTOCOL_VERSION,
+            version: None,
             control: true,
             sessions,
         }
