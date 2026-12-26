@@ -128,7 +128,7 @@ are logged out: `loginctl enable-linger $USER`.
 ## On Android
 
 Download the APK on the phone and open it:
-[Miniphant-0.1.8.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.8/Miniphant-0.1.8.apk)
+[Miniphant-0.1.9.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.9/Miniphant-0.1.9.apk)
 (the [landing page](https://shohei81.github.io/miniphant/#download) has a
 QR code for it). Android asks you to allow installing apps from your
 browser; allow it for this install. It needs Android 8 or later.
@@ -145,7 +145,7 @@ or set the variable beside each.
 
 | Option | Variable | Default |
 | --- | --- | --- |
-| `--version v0.1.8` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
+| `--version v0.1.9` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
 | `--app`, `--no-app` | `MINIPHANT_APP=yes\|no` | Yes on a Mac and on a Linux desktop |
 | `--app-dir DIR` | `MINIPHANT_APP_DIR` | `/Applications`, or `~/Applications` |
 | `--bin DIR` | `MINIPHANT_BIN` | `~/.local/bin` |
