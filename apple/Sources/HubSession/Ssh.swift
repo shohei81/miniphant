@@ -6,7 +6,7 @@
     // configuration. The phones' bindings have no such way.
     extension HubSession {
         /// A machine whose hub is reached through `ssh <host>`; `login` as
-        /// `sshAdd` gave it, or `nil` when the keychain no longer holds one.
+        /// `sshAdd` gave it, or `nil` when the app has none.
         public convenience init(
             id: UUID, customName: String?, hubName: String? = nil, login: String?, host: String,
             device: Device, delegate: any HubSessionDelegate
@@ -44,7 +44,9 @@
         ) {
             self.init(
                 id: id, customName: customName, login: nil, device: device, delegate: delegate)
-            if let login { connectStored(login) { try connect(login: login, target: target, auth: auth) } }
+            if let login {
+                connectStored(login) { try connect(login: login, target: target, auth: auth) }
+            }
         }
 
         /// Replaces the hub connection with one over SSH. Afterwards all is as

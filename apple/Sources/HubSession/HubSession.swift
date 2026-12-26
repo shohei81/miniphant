@@ -40,7 +40,7 @@ public final class HubSession: Identifiable {
         /// The login is from before machines found each other by themselves,
         /// and leads nowhere now: the machine has to be paired again.
         case loginOutdated
-        /// The keychain holds no usable login for this machine.
+        /// The app has no usable login for this machine.
         case loginMissing
     }
 
@@ -113,16 +113,16 @@ public final class HubSession: Identifiable {
     @ObservationIgnored private var hub: Hub?
     /// The hub is to be visible on the local network.
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private let device: Device
+    @ObservationIgnored private var device: Device
     /// Connects once more, the way the hub is reached.
     @ObservationIgnored private var checkOnce: (@Sendable () async throws -> ConnectionCheck)?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let delegate: any HubSessionDelegate
 
-    /// `login` is `nil` when the keychain no longer holds one for this
-    /// machine; `device` is this device's own end, one for the whole app;
-    /// `hubName` what the machine last called itself, until it says so again.
+    /// `login` is `nil` when the app has none for this machine; `device` is
+    /// this device's own end, one for the whole app; `hubName` what the
+    /// machine last called itself, until it says so again.
     public init(
         id: UUID, customName: String?, hubName: String? = nil, login: String?, device: Device,
         delegate: any HubSessionDelegate
@@ -169,9 +169,11 @@ public final class HubSession: Identifiable {
 
     // MARK: - The connection
 
-    /// Replaces the hub connection with one for `login`.
-    public func connect(login: String) throws {
-        let device = device
+    /// Replaces the hub connection with one for `login`; with `device` when
+    /// another one got it than the entry has had.
+    public func connect(login: String, device: Device? = nil) throws {
+        let device = device ?? self.device
+        self.device = device
         try connect(login: login, host: nil) {
             try await checkConnection(login: login, device: device)
         } dial: {
@@ -262,13 +264,24 @@ public final class HubSession: Identifiable {
 
     /// Opens a session in `folder`, running `harness` or, without one, a
     /// shell, sends `text` to it first, and returns it with why `text` was
-    /// not sent when it was not. With `vim`, the harness's text field starts
-    /// in its Vim mode, this once.
+    /// not sent when it was not. Without `model` and `effort` the harness
+    /// decides. With `vim`, its text field starts in its Vim mode, this once.
     public func newSession(
-        in folder: String, harness: String?, text: String?, viewport: Viewport? = nil, vim: Bool
+        in folder: String, harness: String?, model: String? = nil, effort: String? = nil,
+        text: String?, viewport: Viewport? = nil, vim: Bool
     ) async throws -> OpenedSession {
         try await liveHub().newSession(
-            cwd: folder, harness: harness, text: text, viewport: viewport, vim: vim)
+            new: NewSession(
+                cwd: folder, harness: harness, model: model, effort: effort, text: text,
+                viewport: viewport, vim: vim))
+    }
+
+    /// Opens a session in which the harness's own command installs it or
+    /// signs the user in, and which ends with that command.
+    public func setUpAgent(
+        _ harness: String, step: SetUpStep, viewport: Viewport? = nil
+    ) async throws -> OpenedSession {
+        try await liveHub().setUpAgent(harness: harness, step: step, viewport: viewport)
     }
 
     /// Ends the session: its terminal and every program in it.
