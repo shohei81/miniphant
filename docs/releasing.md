@@ -165,9 +165,10 @@ release.
 Apple does not know it, so macOS still has the user allow the app the first
 time. But every version signed with it is the same app to macOS, and keeps the
 permissions the user gave the one before: folders, notifications, the local
-network. GitHub has it since 0.1.8, in the secrets `MAC_CERTIFICATE_P12`,
-`MAC_CERTIFICATE_PASSWORD` and `MAC_SIGN_IDENTITY` (`Miniphant`). Its SHA-1
-fingerprint, which `codesign -d -r- Miniphant.app` shows as `certificate leaf`:
+network. GitHub has it since 0.1.8, in the secrets `MAC_CERTIFICATE_P12` and
+`MAC_CERTIFICATE_PASSWORD`, and its name, `Miniphant`, in the variable
+`MAC_SIGN_IDENTITY`. Its SHA-1 fingerprint, which `codesign -d -r-
+Miniphant.app` shows as `certificate leaf`:
 
 ```
 50:ED:03:BD:E7:5C:19:35:FE:FE:8C:1B:D3:08:E9:01:19:C4:4F:87
@@ -183,8 +184,8 @@ To sign here, import it into a keychain and name it:
 MPH_SIGN_IDENTITY=Miniphant packaging/release-all.sh <version>
 ```
 
-With a Developer ID the three secrets hold that one instead, and users are
-asked once more.
+With a Developer ID the secrets and the variable hold that one instead, and
+users are asked once more.
 
 ### The Mac: Developer ID
 
@@ -292,13 +293,14 @@ How that was done, for another Mac or another key:
 ### GitHub secrets
 
 All optional; each group turns one thing on in `release.yml`. `gh secret
-set <name>` asks for the value, so it stays out of the shell's history:
+set <name>` asks for the value, so it stays out of the shell's history. The
+name of the Mac's certificate is a variable (`gh variable set
+MAC_SIGN_IDENTITY`): as a secret it would be blotted out of every log.
 
 | Secret | What it is |
 | --- | --- |
-| `MAC_CERTIFICATE_P12` | The exported .p12, base64: `base64 -i DeveloperID.p12 \| gh secret set MAC_CERTIFICATE_P12` |
+| `MAC_CERTIFICATE_P12` | The .p12, base64: `base64 -i ~/Keys/miniphant-mac.p12 \| gh secret set MAC_CERTIFICATE_P12` |
 | `MAC_CERTIFICATE_PASSWORD` | The .p12's password. |
-| `MAC_SIGN_IDENTITY` | `Developer ID Application: <Name> (<TEAMID>)` |
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, the team ID and the app-specific password. Needs the certificate. |
 | `ANDROID_KEYSTORE` | The keystore, base64: `base64 -i ~/Keys/miniphant-release.jks \| gh secret set ANDROID_KEYSTORE` |
 | `ANDROID_KEYSTORE_PASSWORD` | Its password. |
