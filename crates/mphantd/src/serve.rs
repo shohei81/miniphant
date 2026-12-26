@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::future::{pending, poll_fn};
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +27,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -42,12 +43,11 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use crate::ask::Asks;
 use crate::devices::{self, Device};
 use crate::dispatch::{failed, permit, serialize};
-use crate::follow::{History, SessionEvent};
+use crate::follow::{Change, Followed, History, SessionEvent};
 use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
 use crate::peer::{self, Admitted, Peer, Reached};
 use crate::terminals::{Setup, Shown, Terminals, View};
-use crate::transcript::Follower;
 use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
 use crate::{
@@ -292,10 +292,41 @@ enum Following {
     Reading {
         missed: Vec<SessionEvent>,
         /// The reader the connection held before it asked anew.
-        held: Option<Arc<Follower>>,
+        held: Option<Arc<Followed>>,
     },
     /// It has heard the updates up to `rev`.
-    Open { follower: Arc<Follower>, rev: u64 },
+    Open { followed: Arc<Followed>, rev: u64 },
+}
+
+/// Changes in the conversations a device follows that it has yet to hear, in
+/// order. Of a message only the latest version waits, so that a slow
+/// connection skips what is out of date instead of falling behind for good.
+#[derive(Default)]
+struct Unheard(VecDeque<(Arc<str>, Change)>);
+
+impl Unheard {
+    fn push(&mut self, session: &Arc<str>, change: Change) {
+        if change.message.is_none() {
+            self.forget(session);
+        } else if let Some((_, known)) = self
+            .0
+            .iter_mut()
+            .rfind(|(of, known)| known.message == change.message && of == session)
+        {
+            *known = change;
+            return;
+        }
+        self.0.push_back((session.clone(), change));
+    }
+
+    fn forget(&mut self, session: &str) {
+        self.0.retain(|(of, _)| **of != *session);
+    }
+
+    fn next(&mut self) -> Option<Message> {
+        let (_, change) = self.0.pop_front()?;
+        Some(Message::text(&*change.json))
+    }
 }
 
 /// A search under way, given up when the connection searches again or
@@ -331,6 +362,7 @@ struct Connection {
     sessions: watch::Receiver<Arc<[Session]>>,
     channels: Channels,
     following: HashMap<String, Following>,
+    unheard: Unheard,
     /// The search for files and the one for text.
     finding: [Option<Search>; 2],
     /// How the hub is reached, for a device on another machine.
@@ -521,8 +553,10 @@ impl Connection {
                 });
             }
             Command::SessionChat { session, limit } => {
+                // The answer has them.
+                self.unheard.forget(&session);
                 let held = match self.following.remove(&session) {
-                    Some(Following::Open { follower, .. }) => Some(follower),
+                    Some(Following::Open { followed, .. }) => Some(followed),
                     Some(Following::Reading { held, .. }) => held,
                     None if self.following.len() >= MAX_FOLLOWED => {
                         let e = anyhow::anyhow!(
@@ -549,6 +583,7 @@ impl Connection {
             }
             Command::LeaveSessionChat { session } => {
                 self.following.remove(&session);
+                self.unheard.forget(&session);
                 self.done(id);
             }
             Command::FindFiles {
@@ -751,7 +786,7 @@ impl Connection {
                 history,
             } => {
                 let History {
-                    follower,
+                    followed,
                     rev,
                     messages,
                 } = match history {
@@ -768,7 +803,7 @@ impl Connection {
                 });
                 // Unless the device stopped following it meanwhile.
                 if let Some(following) = self.following.get_mut(&session) {
-                    let before = std::mem::replace(following, Following::Open { follower, rev });
+                    let before = std::mem::replace(following, Following::Open { followed, rev });
                     if let Following::Reading { missed, .. } = before {
                         for event in missed {
                             self.follow(event);
@@ -800,13 +835,15 @@ impl Connection {
         }
     }
 
-    /// Passes on a change in a session's conversation, if the device
+    /// Keeps what changed in a session's conversation for the device, if it
     /// follows it and has not heard it with the history.
     fn follow(&mut self, event: SessionEvent) {
         match self.following.get_mut(&*event.session) {
-            Some(Following::Open { rev, .. }) if event.rev > *rev => {
-                *rev = event.rev;
-                self.out.push(Message::text(&*event.json));
+            Some(Following::Open { rev, .. }) => {
+                for change in event.changes.iter().filter(|change| change.rev > *rev) {
+                    self.unheard.push(&event.session, change.clone());
+                }
+                *rev = event.changes.last().map_or(*rev, |last| last.rev.max(*rev));
             }
             Some(Following::Reading { missed, .. }) => missed.push(event),
             _ => {}
@@ -1011,6 +1048,7 @@ impl Hub {
             Who::New(admitted, id) => return self.enroll(ws, admitted, id).await,
         };
         eprintln!("mphd: {} connected from {origin}", device.name);
+        let since = Instant::now();
         let reached = match &origin {
             Origin::Here(_) => None,
             Origin::Peer(id) => {
@@ -1053,6 +1091,7 @@ impl Hub {
             sessions: self.terminals.sessions(),
             channels: Channels::default(),
             following: HashMap::new(),
+            unheard: Unheard::default(),
             finding: [None, None],
             reached,
             introduced: self.peer.introduced(),
@@ -1083,7 +1122,7 @@ impl Hub {
             connection.say_ask();
         }
         connection.say_introduced();
-        loop {
+        let left = loop {
             let idle = connection.out.idle();
             tokio::select! {
                 // In this order, so a revoked device hears nothing more, and
@@ -1100,13 +1139,12 @@ impl Hub {
                         return Ok(());
                     }
                 }
-                sent = connection.out.drain(&mut sink), if !idle => match sent {
-                    Err(WsError::Io(_) | WsError::ConnectionClosed | WsError::AlreadyClosed) => return Ok(()),
-                    sent => sent?,
+                sent = connection.out.drain(&mut sink), if !idle => if let Err(e) = sent {
+                    break gone(e)?;
                 },
                 incoming = source.next(), if connection.out.queue.len() < MAX_WAITING
                     && connection.under_way < MAX_UNDER_WAY => match incoming {
-                    None | Some(Ok(Message::Close(_))) => return Ok(()),
+                    None | Some(Ok(Message::Close(_))) => break "it hung up".to_owned(),
                     Some(Ok(Message::Binary(data))) => {
                         if let Some(frame) = Frame::read(&data) {
                             connection.frame(frame);
@@ -1116,15 +1154,8 @@ impl Hub {
                         let request = serde_json::from_str(&text).context("malformed request")?;
                         connection.command(request).await;
                     }
-                    // A client that just went away (app killed, network gone)
-                    // is an ordinary disconnect, not a failure to report.
-                    Some(Err(WsError::Io(_) | WsError::ConnectionClosed | WsError::AlreadyClosed))
-                    | Some(Err(WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
-                        return Ok(());
-                    }
-                    Some(other) => {
-                        other?;
-                    }
+                    Some(Err(e)) => break gone(e)?,
+                    Some(Ok(_)) => {}
                 },
                 event = events.recv(), if idle => match event {
                     Ok(json) => connection.out.push(Message::text(&*json)),
@@ -1133,7 +1164,7 @@ impl Hub {
                     Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", connection.device.name),
                     Err(RecvError::Closed) => return Ok(()),
                 },
-                event = session_events.recv(), if idle => match event {
+                event = session_events.recv() => match event {
                     Ok(event) => connection.follow(event),
                     Err(RecvError::Lagged(_)) if !connection.following.is_empty() => {
                         bail!("{} fell too far behind", connection.device.name);
@@ -1141,6 +1172,9 @@ impl Hub {
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Ok(()),
                 },
+                Some(change) = async { connection.unheard.next() }, if idle => {
+                    connection.out.push(change);
+                }
                 changed = connection.sessions.changed(), if idle => {
                     changed?;
                     connection.say_sessions();
@@ -1174,7 +1208,25 @@ impl Hub {
                 Some(finished) = results.recv(), if idle => connection.finish(finished),
                 message = connection.channels.next(), if idle => connection.out.push(message),
             }
+        };
+        let (name, lasted) = (&connection.device.name, since.elapsed().as_secs());
+        eprintln!("mphd: {name} from {origin} left after {lasted} s: {left}");
+        Ok(())
+    }
+}
+
+/// Why a device that just went away did (app killed, network gone), or the
+/// error when that is another.
+fn gone(error: WsError) -> Result<String, WsError> {
+    match error {
+        WsError::Io(e) if e.kind() != ErrorKind::UnexpectedEof => Ok(e.to_string()),
+        WsError::Io(_)
+        | WsError::ConnectionClosed
+        | WsError::AlreadyClosed
+        | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+            Ok("it hung up".to_owned())
         }
+        other => Err(other),
     }
 }
 
@@ -1274,5 +1326,31 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
                 eprintln!("mphd: {peer}: {e:#}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_that_is_behind_hears_the_latest_of_each_message() {
+        let mut unheard = Unheard::default();
+        let (one, two): (Arc<str>, Arc<str>) = ("1".into(), "2".into());
+        let change = |message, json: &str| Change {
+            rev: 0,
+            message,
+            json: json.into(),
+        };
+        unheard.push(&one, change(Some(1), "before"));
+        unheard.push(&two, change(Some(1), "another"));
+        unheard.push(&one, change(None, "cleared"));
+        unheard.push(&one, change(Some(1), "half"));
+        unheard.push(&one, change(Some(2), "next"));
+        unheard.push(&one, change(Some(1), "whole"));
+        let heard: Vec<_> = std::iter::from_fn(|| unheard.next())
+            .map(|message| message.into_text().unwrap().to_string())
+            .collect();
+        assert_eq!(heard, ["another", "cleared", "whole", "next"]);
     }
 }

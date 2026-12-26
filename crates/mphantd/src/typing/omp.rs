@@ -209,6 +209,8 @@ fn parts(status: &str) -> Vec<String> {
         .replace(" / ", "│")
         .replace("   ", "│")
         .replace("--", "│")
+        // The effort behind the model, in the set `ascii`.
+        .replace(" - [", "│[")
         .split(between)
         .map(str::trim)
         .filter(|part| !part.is_empty())
@@ -249,12 +251,31 @@ fn full(part: &str) -> Option<String> {
     (!number.is_empty() && number.chars().all(is_number)).then(|| format!("{number}%"))
 }
 
-/// How omp calls its efforts in the status line, some of them shortened.
-fn is_effort(word: &str) -> bool {
+/// The effort `part` of the status line names, in omp's words, some of them
+/// shortened: `◑ med`, in `nerd` behind another sign and in `ascii` as `[med]`.
+fn effort(part: &str) -> Option<String> {
     const EFFORTS: &[&str] = &[
-        "off", "min", "minimal", "low", "med", "medium", "high", "xhigh", "max",
+        "off",
+        "min",
+        "minimal",
+        "low",
+        "med",
+        "medium",
+        "high",
+        "xhi",
+        "xhigh",
+        "max",
+        "persistent",
     ];
-    EFFORTS.contains(&word)
+    // Behind the sign for `auto` stands what that came to for this turn.
+    if part.starts_with(['⟳', '\u{f074}']) || part.starts_with("[~]") {
+        return Some("auto".to_owned());
+    }
+    if matches!(part, "∞" | "\u{f06e4}") {
+        return Some("persistent".to_owned());
+    }
+    let word = words(part).trim_end_matches(']');
+    EFFORTS.contains(&word).then(|| word.to_owned())
 }
 
 pub(super) fn read(look: &Look) -> Field {
@@ -327,18 +348,19 @@ pub(super) fn read(look: &Look) -> Field {
         row.starts_with(['❯', '─']) || row.starts_with("  ") && !row.starts_with("   ")
     });
     let signed = |part: &String| {
-        let sign = |sign: &&str| part.strip_prefix(sign);
-        let name = MODEL.iter().find_map(sign)?.trim();
-        (!name.is_empty()).then(|| name.to_owned())
+        let mut name = part.as_str();
+        // In front of an effort that omp chose itself stands a sign for that.
+        while let Some(rest) = MODEL.iter().find_map(|sign| name.strip_prefix(sign)) {
+            name = rest.trim_start();
+        }
+        (name.len() < part.len() && !name.is_empty()).then(|| name.to_owned())
     };
     let named = status.iter().position(|part| signed(part).is_some());
     let model = named.and_then(|at| signed(&status[at]));
     // The part behind it, if that is one: `⬢ Thinker · ◑ med`.
     let effort = named
         .and_then(|at| status.get(at + 1))
-        .map(|part| words(part))
-        .filter(|word| is_effort(word))
-        .map(str::to_owned);
+        .and_then(|part| effort(part));
     let full = status.iter().find_map(|part| full(part));
     let does = (field.top.saturating_sub(2)..field.top)
         .rev()

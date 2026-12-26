@@ -33,10 +33,13 @@ pub use replies::{
 };
 pub use terminals::{Terminal, TerminalSink};
 
-use std::fmt;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
+use std::{fmt, io};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -48,7 +51,7 @@ use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signat
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -231,6 +234,76 @@ impl ServerCertVerifier for Pinned {
 type Socket = WebSocketStream<TlsStream<Box<dyn Io>>>;
 type Sink = SplitSink<Socket, Message>;
 
+/// When the hub last sent anything, down to a part of a message: a long one
+/// takes its time on a slow line, and nothing else arrives before its end.
+struct Heard {
+    since: Instant,
+    /// Nanoseconds after that.
+    last: AtomicU64,
+}
+
+impl Heard {
+    fn now(&self) {
+        let last = self.since.elapsed().as_nanos() as u64;
+        self.last.store(last, Ordering::Relaxed);
+    }
+
+    fn last(&self) -> Instant {
+        self.since + Duration::from_nanos(self.last.load(Ordering::Relaxed))
+    }
+}
+
+/// The way to a hub, which notes when something comes.
+struct Listening {
+    io: Box<dyn Io>,
+    heard: Arc<Heard>,
+}
+
+impl AsyncRead for Listening {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.io).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.heard.now();
+        }
+        read
+    }
+}
+
+impl AsyncWrite for Listening {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+}
+
 /// How a connection reaches its hub. The same pinned session runs in each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -257,8 +330,7 @@ pub enum Received {
 /// The receiving half of a connection.
 struct Incoming {
     source: SplitStream<Socket>,
-    /// When the hub last sent anything, a pong included.
-    last_heard: Instant,
+    heard: Arc<Heard>,
 }
 
 impl Incoming {
@@ -266,11 +338,7 @@ impl Incoming {
     /// will have.
     async fn next(&mut self, next_id: u64) -> Result<Received> {
         loop {
-            let next = self.source.next().await;
-            if matches!(next, Some(Ok(_))) {
-                self.last_heard = Instant::now();
-            }
-            match next {
+            match self.source.next().await {
                 None => return Err(Error::Closed("connection lost".into())),
                 Some(Err(e)) => return Err(Error::Closed(e.to_string())),
                 Some(Ok(Message::Close(frame))) => {
@@ -442,15 +510,19 @@ impl Connection {
         deadline: Instant,
     ) -> Result<Self> {
         let opened = async {
-            let stream = stream.await?;
+            let heard = Arc::new(Heard {
+                since: Instant::now(),
+                last: AtomicU64::new(0),
+            });
+            let stream = Box::new(Listening {
+                io: stream.await?,
+                heard: heard.clone(),
+            });
             let socket = session(stream, &login.fingerprint, "/", &login.authorization()).await?;
             let (sink, source) = socket.split();
             let mut hub = Self {
                 sink,
-                incoming: Incoming {
-                    source,
-                    last_heard: Instant::now(),
-                },
+                incoming: Incoming { source, heard },
                 next_id: 1,
                 control: false,
                 protocol: 0,
@@ -546,6 +618,9 @@ impl Connection {
     /// between. Clients that display sessions should use
     /// [`send`](Self::send) and [`recv`](Self::recv) instead.
     pub async fn call(&mut self, command: Command) -> Result<ServerMessage> {
+        if let Some(refused) = replies::too_old(self.protocol, &command) {
+            return Ok(refused);
+        }
         let sent = self.send(command).await?;
         loop {
             let message = self.recv().await?;

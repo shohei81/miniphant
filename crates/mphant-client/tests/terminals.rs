@@ -4,19 +4,22 @@
 
 mod common;
 
+use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use common::{Deaf, Hub, Sent, WAIT, Ws, done, request, send, send_data, sent};
 use mphant_client::{
-    Client, Connection, DeviceAdded, Error, Machine, Notice, Observer, Route, Status, Terminal,
-    TerminalSink,
+    Client, Connection, DeviceAdded, Error, KeepAlive, Machine, Notice, Observer, Route, Status,
+    Terminal, TerminalSink,
 };
-use mphant_protocol::login::Login;
+use mphant_protocol::login::{Login, Reach};
 use mphant_protocol::stream::{GRANT, MAX_DATA};
 use mphant_protocol::{
     ChatMessage, Command, Introduced, ServerMessage, TerminalState, Typing, Viewport,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -448,4 +451,65 @@ async fn checking_an_outdated_hub_says_so() {
         panic!("an old hub counts as reached");
     };
     assert_eq!(unreached.hints(), [mphant_client::check::Hint::Outdated]);
+}
+
+/// A hub that is there and ends each connection soon, as one that a device
+/// cannot keep up with does.
+#[tokio::test]
+async fn a_connection_that_never_lasts_is_made_less_and_less_often() {
+    let hub = Hub::start().await;
+    let _client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
+    let mut waits = Vec::new();
+    drop(hub.accept().await);
+    for _ in 0..3 {
+        let since = tokio::time::Instant::now();
+        drop(hub.accept().await);
+        waits.push(since.elapsed().as_secs_f32().round() as u32);
+    }
+    assert_eq!(waits, [1, 2, 4]);
+}
+
+/// Lets a tenth of a megabyte a second through, in pieces.
+async fn slowly(from: SocketAddr) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((near, _)) = listener.accept().await {
+            let (mut hears, mut says) = near.into_split();
+            let (mut from, mut to) = TcpStream::connect(from).await.unwrap().into_split();
+            tokio::spawn(async move { tokio::io::copy(&mut hears, &mut to).await });
+            tokio::spawn(async move {
+                let mut bytes = vec![0; 10_000];
+                while let Ok(read @ 1..) = from.read(&mut bytes).await {
+                    tokio::time::sleep(Duration::from_millis(read as u64 / 100)).await;
+                    if says.write_all(&bytes[..read]).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_long_answer_on_a_slow_line_is_no_silence() {
+    let hub = Hub::start().await;
+    let mut login = hub.login.clone();
+    let Reach::Local(addr) = login.reach else {
+        panic!("it is on this machine");
+    };
+    login.reach = Reach::Local(slowly(addr).await);
+    let quick = KeepAlive {
+        after: Duration::from_millis(500),
+        within: Duration::from_millis(500),
+    };
+    let client = Client::start_with(login, None, Arc::new(Deaf), quick);
+    let mut ws = hub.accept().await;
+    let (read, ()) = tokio::join!(client.read("3".into(), 10), async {
+        let asked = request(&mut ws).await;
+        let text = "x".repeat(400_000);
+        send(&mut ws, &ServerMessage::Text { id: asked.id, text }).await;
+    });
+    assert_eq!(read.unwrap().unwrap().len(), 400_000);
 }

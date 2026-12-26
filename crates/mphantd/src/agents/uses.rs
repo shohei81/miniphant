@@ -46,6 +46,7 @@ fn level(words: &str) -> Option<String> {
                 // omp's status line is short of room.
                 "med" => "medium",
                 "min" => "minimal",
+                "xhi" => "xhigh",
                 word => LEVELS.iter().find(|level| **level == word)?,
             })
         })
@@ -294,6 +295,7 @@ mod tests {
             ("GPT-6-Sol default", "gpt-6-sol", Some("")),
             ("Thinker Mini (low)", "a/mini", Some("low")),
             ("Thinker Mini med", "a/mini", Some("medium")),
+            ("Thinker Mini xhi", "a/mini", Some("xhigh")),
             ("Thinker OpenCode Zen", "opencode/thinker", None),
             // Cut off in a narrow terminal, or not on the list.
             ("Think", "", None),

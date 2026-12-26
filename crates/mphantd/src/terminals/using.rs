@@ -19,8 +19,9 @@ struct One {
 }
 
 impl One {
-    fn shows(&mut self, said: Option<String>, at: u64) {
-        if said.is_none() || self.shown == said {
+    /// `anew`: it counts also where it is what the screen said before.
+    fn shows(&mut self, said: Option<String>, at: u64, anew: bool) {
+        if said.is_none() || self.shown == said && !anew {
             return;
         }
         self.shown.clone_from(&said);
@@ -64,6 +65,9 @@ pub(super) struct Using {
     /// What its screen says, in its own words, and since when.
     #[serde(skip)]
     sees: (Uses, u64),
+    /// What its banner says.
+    #[serde(skip)]
+    banner: Uses,
     /// The model it is being told to use.
     #[serde(skip)]
     asked: Option<String>,
@@ -88,13 +92,36 @@ impl Using {
         }
     }
 
-    /// Its screen says this now, as far as it does.
-    pub fn sees(&mut self, says: Uses, at: u64) {
+    /// Its screen says this now, as far as it does, and its `banner` that. A
+    /// banner may go on saying what the agent began with: it counts until
+    /// anything else was heard, and when it changes.
+    pub fn sees(&mut self, says: Uses, banner: Uses, at: u64) {
+        let started = self.started;
         let (known, since) = &mut self.sees;
-        for (known, says) in [
-            (&mut known.model, says.model),
-            (&mut known.effort, says.effort),
+        let (began, one) = (&mut self.banner, (&self.model, &self.effort));
+        for (known, says, began, banner, one) in [
+            (
+                &mut known.model,
+                says.model,
+                &mut began.model,
+                banner.model,
+                one.0,
+            ),
+            (
+                &mut known.effort,
+                says.effort,
+                &mut began.effort,
+                banner.effort,
+                one.1,
+            ),
         ] {
+            let mut says = says;
+            if banner.is_some() && *began != banner {
+                if began.is_some() || one.since <= started {
+                    says = says.or_else(|| banner.clone());
+                }
+                *began = banner;
+            }
             if says.is_some() && *known != says {
                 (*known, *since) = (says, at);
                 self.list = None;
@@ -132,9 +159,9 @@ impl Using {
         let likely = [self.asked.as_deref(), self.model.now.as_deref().or(default)];
         let (said, at) = &self.sees;
         let heard = listed.heard(said, &likely);
-        let at = *at;
-        self.model.shows(heard.model, at);
-        self.effort.shows(heard.effort, at);
+        let (at, anew) = (*at, self.asked.is_some());
+        self.model.shows(heard.model, at, anew);
+        self.effort.shows(heard.effort, at, anew);
         if self.model.now.is_none() {
             // What it began with stays when the default becomes another.
             self.model.now = default.map(str::to_owned);
@@ -142,9 +169,13 @@ impl Using {
         self.told = listed.told(self.model.now.as_deref(), self.effort.now.as_deref());
     }
 
-    /// It is about to be told to use this model.
+    /// It is about to be told to use this model, and what its screen says from
+    /// now on is the answer to that; none once it was told.
     pub fn asked(&mut self, model: Option<&str>) {
         self.asked = model.map(str::to_owned);
+        if model.is_some() {
+            self.sees = Default::default();
+        }
     }
 
     /// It was told to use `wanted` at `at`.
@@ -181,9 +212,9 @@ mod tests {
     #[test]
     fn what_changed_last_counts() {
         let mut model = one("a", 10);
-        model.shows(some("a"), 11);
+        model.shows(some("a"), 11, false);
         // Chosen on its screen, before any turn with it.
-        model.shows(some("b"), 20);
+        model.shows(some("b"), 20, false);
         assert_eq!(model.now, some("b"));
         // The turn that ends now began with the one before.
         model.writes(Some(&("a".to_owned(), 15)), false);
@@ -193,9 +224,34 @@ mod tests {
         model.writes(Some(&("b".to_owned(), 30)), false);
         // Another one, which the screen does not say.
         model.writes(Some(&("c".to_owned(), 40)), false);
-        model.shows(some("b"), 50);
-        model.shows(None, 51);
+        model.shows(some("b"), 50, false);
+        model.shows(None, 51, false);
         assert_eq!(model.now, some("c"));
+        // It was told to use the one that its screen named last.
+        model.shows(some("b"), 60, true);
+        assert_eq!(model.now, some("b"));
+    }
+
+    #[test]
+    fn a_banner_counts_until_something_else_was_heard_and_when_it_changes() {
+        let says = |model: Option<&str>| Uses {
+            model: model.map(str::to_owned),
+            effort: None,
+        };
+        let mut using = Using::new(Uses::default(), 10);
+        let sees = |using: &mut Using, model, banner, at| {
+            using.sees(says(model), says(Some(banner)), at);
+            using.sees.0.model.clone().unwrap()
+        };
+        assert_eq!(sees(&mut using, None, "a", 11), "a");
+        assert_eq!(sees(&mut using, Some("b"), "a", 20), "b");
+        assert_eq!(sees(&mut using, None, "a", 30), "b");
+        assert_eq!(sees(&mut using, None, "c", 40), "c");
+        // A later hub sees it for the first time.
+        let mut using = Using::new(Uses::default(), 10);
+        using.model.shows(some("b"), 20, false);
+        using.sees(says(None), says(Some("a")), 50);
+        assert_eq!(using.sees.0.model, None);
     }
 
     #[test]

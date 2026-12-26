@@ -151,7 +151,8 @@ struct Terminal {
     /// Marked whenever the screen was read, for those who wait for it to
     /// show something.
     read: watch::Sender<()>,
-    /// Held while text is submitted, so that two prompts do not mix.
+    /// Held while text is submitted or its agent is told to use another model,
+    /// so that the one does not mix with the other.
     submitting: tokio::sync::Mutex<()>,
 }
 
@@ -164,6 +165,21 @@ impl Terminal {
     fn key(&self, name: &str) -> Vec<u8> {
         let modes = self.live().screen.modes();
         keys::named(name, modes).expect("the key is known")
+    }
+
+    /// The hub types `bytes` into it.
+    fn types(&self, host: &Host, bytes: Vec<u8>) {
+        let mut live = self.live();
+        live.types(&bytes);
+        live.send(host, self.id, bytes);
+    }
+
+    /// Waits until what was typed just now shows on the screen and was read.
+    async fn echoes(&self) {
+        const ECHOES: Duration = Duration::from_millis(120);
+        let typed = self.live().typed();
+        let since = typed.map_or(ECHOES, |at| at.elapsed());
+        sleep(ECHOES.saturating_sub(since)).await;
     }
 
     /// Waits until its screen, whenever it was read, is as `wanted`.
@@ -496,20 +512,17 @@ impl Terminals {
     }
 
     async fn submit(&self, terminal: &Terminal, text: &str) -> Result<()> {
-        // How long until what is typed shows on the screen and was read.
-        const ECHOES: Duration = Duration::from_millis(120);
         terminal.live().interrupt_reading();
         let _turn = terminal.submitting.lock().await;
+        self.submit_now(terminal, text).await
+    }
+
+    /// The same for one who holds [`Terminal::submitting`].
+    async fn submit_now(&self, terminal: &Terminal, text: &str) -> Result<()> {
         let host = self.host()?;
         // What was typed just now may not show yet, and would stay.
-        let typed = terminal.live().typed();
-        let since = typed.map_or(ECHOES, |at| at.elapsed());
-        sleep(ECHOES.saturating_sub(since)).await;
-        let write = |bytes: Vec<u8>| {
-            let mut live = terminal.live();
-            live.types(&bytes);
-            live.send(&host, terminal.id, bytes);
-        };
+        terminal.echoes().await;
+        let write = |bytes: Vec<u8>| terminal.types(&host, bytes);
         // Before it takes input there is nobody to read it: some throw away
         // what was typed until then, and a shell would run it.
         let starting = terminal.live().starts();
@@ -550,20 +563,13 @@ impl Terminals {
         if agent && !terminal.shows(TAKES, there).await {
             bail!("Its text field does not show. Look at its terminal, then send.");
         }
-        let typing = terminal.live().field.typing;
-        if agent && typing == Typing::Normal {
-            write(terminal.key("i"));
-            let inserts = |live: &Live| live.field.typing == Typing::Insert;
-            if !terminal.shows(TAKES, inserts).await {
-                bail!("Its text field did not take the keyboard.");
-            }
-        }
         if !agent {
             let modes = terminal.live().screen.modes();
             write(keys::paste(text, modes));
             write(terminal.key("enter"));
             return Ok(());
         }
+        insert(terminal, &write).await?;
         if first {
             // It may put a question of its own over its first screen, which
             // the key that sends the text would answer.
@@ -1331,6 +1337,19 @@ fn command(text: &str) -> Option<&str> {
     (!name.contains('/')).then_some(word)
 }
 
+/// Has the agent's text field take text if it is in Normal mode.
+async fn insert(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
+    if terminal.live().field.typing != Typing::Normal {
+        return Ok(());
+    }
+    write(terminal.key("i"));
+    let inserts = |live: &Live| live.field.typing == Typing::Insert;
+    if !terminal.shows(TAKES, inserts).await {
+        bail!("Its text field did not take the keyboard.");
+    }
+    Ok(())
+}
+
 /// Writes `text` into the agent's text field in place of what stands there,
 /// and sees that it stays. An agent that just started may draw its field
 /// before it reads from it, or clear it once more.
@@ -1754,6 +1773,83 @@ mod tests {
         std::fs::remove_dir(&proj).unwrap();
         let why = refused(new(Some(&id), None)).await;
         assert!(why.contains("not there any more"), "{why}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_starts_until_its_agent_draws_whatever_the_shell_said() {
+        let (terminals, home) = sessions_in("greets", with_claude).await;
+        let rule = "─".repeat(40);
+        let claude = format!(
+            "#!/bin/sh\nsleep 2\nprintf '{rule}\\n❯ \\n{rule}\\n  ? for shortcuts\\033[2A\\033[3G'\nread line\n"
+        );
+        std::fs::write(home.join("bin/claude"), claude).unwrap();
+        let profile = format!("PATH={}:$PATH\necho Welcome\n", home.join("bin").display());
+        std::fs::write(home.join(".profile"), profile).unwrap();
+        let new = NewSession {
+            cwd: home.join("proj").to_string_lossy().into_owned(),
+            harness: Some("claude".to_owned()),
+            viewport: viewport(80, 24),
+            ..NewSession::default()
+        };
+        let opening = {
+            let terminals = terminals.clone();
+            tokio::spawn(async move { terminals.open(new).await })
+        };
+        let id = listed(&terminals, |_| true).await.id;
+        let terminal = terminals.terminal(&id).unwrap();
+        let mut read = terminal.read.subscribe();
+        let mut greeted = false;
+        loop {
+            let (draws, starting, shown) = {
+                let live = terminal.live();
+                let draws = live.field.text().is_some();
+                (draws, live.state().starting, live.screen.text(24))
+            };
+            assert_eq!(starting, !draws, "{shown}");
+            if draws {
+                break;
+            }
+            greeted |= shown.contains("Welcome");
+            let changed = timeout(Duration::from_secs(10), read.changed());
+            changed.await.unwrap().unwrap();
+        }
+        assert!(greeted);
+        opening.await.unwrap().unwrap();
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shell_that_was_left_without_its_agent_is_only_a_shell() {
+        let (terminals, home) = sessions_in("left", with_claude).await;
+        // Nothing the user of this machine has is found either.
+        let bin = home.join("bin");
+        let profile = format!("PATH={}\nunset HISTFILE\n", bin.display());
+        std::fs::write(home.join(".profile"), profile).unwrap();
+        std::fs::remove_file(bin.join("claude")).unwrap();
+        let new = NewSession {
+            cwd: home.join("proj").to_string_lossy().into_owned(),
+            harness: Some("claude".to_owned()),
+            viewport: viewport(80, 24),
+            text: Some("hello".to_owned()),
+            ..NewSession::default()
+        };
+        let (id, unsent) = terminals.open(new).await.unwrap();
+        let why = "It did not start; its terminal says why.";
+        assert_eq!(unsent.as_deref(), Some(why));
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        view.write(b"/bin/sleep 9\n").unwrap();
+        let terminal = terminals.terminal(&id).unwrap();
+        let works = |live: &Live| live.status.told() == SessionStatus::Working;
+        assert!(terminal.shows(Duration::from_secs(10), works).await);
+        let (starting, has) = {
+            let live = terminal.live();
+            let starting = live.state().starting || live.starts();
+            (starting, live.conversation().is_some())
+        };
+        assert_eq!((starting, has), (false, false));
+        terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
 

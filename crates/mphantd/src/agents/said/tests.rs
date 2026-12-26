@@ -151,6 +151,14 @@ fn omp_lists_the_models_of_its_providers() {
     assert_eq!(opus.unwrap().detail.as_deref(), Some("anthropic"));
     assert_eq!(models.default.as_deref(), Some("anthropic/claude-opus-5-6"));
     assert_eq!(models.default_effort.as_deref(), Some("max"));
+    // As its status line has it.
+    let short = ("Opus 5.6", "anthropic/claude-opus-5-6");
+    assert!(
+        models
+            .names
+            .iter()
+            .any(|(n, id)| (n.as_str(), id.as_str()) == short)
+    );
 
     let (_, models) = omp_models(listed(), roles("anthropic/claude-opus-5-6"), level());
     assert_eq!(models.unwrap().default_effort.as_deref(), Some("auto"));

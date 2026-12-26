@@ -64,6 +64,46 @@ async fn a_reply_to_request_zero_fails() {
     assert!(matches!(reply, Err(Error::Protocol(_))), "{reply:?}");
 }
 
+/// A hub that does not know a command takes it for a broken connection.
+#[tokio::test]
+async fn a_hub_is_not_sent_what_it_is_too_old_for() {
+    let old = |answer: Result<(), String>| {
+        let why = answer.unwrap_err();
+        assert!(why.contains("update Miniphant there"), "{why}");
+    };
+    let hub = Hub::start().await;
+    let client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
+    let mut ws = hub.accept_as(18).await;
+    let asked = async {
+        old(client.conversations(9).await.unwrap().map(|_| ()));
+        let model = Some("opus".to_owned());
+        old(client.set_model("3".into(), model, None).await.unwrap());
+        let written = client.write_conversation("3".into()).await;
+        old(written.unwrap().map(|_| ()));
+        // The connection is there as before.
+        client.stop("3".into()).await.unwrap().unwrap();
+    };
+    let ((), ()) = tokio::join!(asked, async {
+        let first = request(&mut ws).await;
+        let session = "3".to_owned();
+        assert_eq!(first.command, Command::Stop { session });
+        send(&mut ws, &done(first.id)).await;
+    });
+
+    let login = hub.login.clone();
+    let (connection, mut ws) = tokio::join!(Connection::open(&login, None), hub.accept_as(18));
+    let mut connection = connection.unwrap();
+    let kept = connection.call(Command::Conversations { limit: 9 }).await;
+    let kept = mphant_client::replies::conversations(kept.unwrap());
+    old(kept.unwrap().map(|_| ()));
+    let (used, ()) = tokio::join!(connection.call(Command::Usage), async {
+        let first = request(&mut ws).await;
+        assert_eq!(first.command, Command::Usage);
+        send(&mut ws, &done(first.id)).await;
+    });
+    used.unwrap();
+}
+
 #[tokio::test]
 async fn an_agents_commands_are_read_and_its_work_is_stopped() {
     let hub = Hub::start().await;

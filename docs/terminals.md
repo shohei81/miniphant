@@ -83,9 +83,10 @@ folder, say), it is not typed, and the app says so.
 
 Until the agent takes input, and as long as it has printed nothing or still
 draws, its terminal is `starting`: the apps say that it starts, and what you
-write meanwhile waits in their field. A question, a screen that has come to rest
-without a field the hub can read, or 15 seconds end that, so that you see what
-the agent wants.
+write meanwhile waits in their field. What your shell's profile prints before
+does not count. A question, a screen that has come to rest without a field the
+hub can read, or 15 seconds end that, so that you see what the agent wants, and
+so does a shell that is left because the agent did not start.
 
 **Going on with an earlier conversation** (`NewSession::resume`, `mph new
 --resume`). `Command::Conversations` lists what Claude Code, Codex, omp,
@@ -199,7 +200,7 @@ source that changed what it says last is right:
 
 | Agent | On its screen | In its files |
 | --- | --- | --- |
-| Claude Code | the banner; above the text field what `/model` and `/effort` said, and `◐ medium · /effort` | in each answer; `/model` and `/effort` as they are used at rest |
+| Claude Code | above the text field what `/model` and `/effort` said, and `◐ medium · /effort`; the banner until anything else was heard, and when it changes | in each answer; `/model` and `/effort` as they are used at rest |
 | Codex | the row below the text field | `turn_context`, at the start of each turn |
 | omp | the status line, unless the user left the model out | `model_change` and `thinking_level_change`, once the file is there (with the first answer) |
 | opencode | the row below the text | each prompt in its database |
@@ -208,7 +209,7 @@ source that changed what it says last is right:
 A name is matched to the harness's list, so `Opus 5.6` is told as `opus`. What
 several providers call the same is told by that name until a file says which it
 is. The files are read about once a second, and only when the session printed
-something since.
+something since. Where omp chooses the effort itself (`auto`), none is told.
 
 **Another model** (`Command::SetModel`, `mph model`) is told to the agent as a
 person would, also while it works:
@@ -226,6 +227,13 @@ marked; else the list stays open and the device hears so. In a conversation
 under way Claude Code asks whether to change the model: that question stands in
 the session like any other, and an effort chosen along with the model is then
 not set. Models and efforts the harness does not list are refused.
+
+A change is made as a whole: a message sent meanwhile goes out after it, a
+second change waits for the first, and it goes on when the device that asked
+for it is gone. What stood in the agent's text field is there again afterwards,
+in the Vim mode it was in; where the agent asks something back, after the
+answer. What the hub cannot put back, a picture, a pasted text that shows only
+as a sign or a text too long to show whole, makes it refuse the change instead.
 
 **Handing over** (`Command::WriteConversation`) writes the whole conversation as
 Markdown beside the uploads, where it is deleted after a week like them: what

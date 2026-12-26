@@ -598,7 +598,13 @@ fn omp_models(
         effort = Some(level.to_owned());
         default = Some(id.to_owned());
     }
+    // Its status line leaves out who made the model.
+    let names = list.iter().filter_map(|model| {
+        let short = model.title.strip_prefix("Claude ")?;
+        Some((short.to_owned(), model.id.clone()))
+    });
     let models = Models {
+        names: names.collect(),
         list,
         default,
         default_effort: effort,

@@ -52,6 +52,9 @@ const GUESS: Duration = Duration::from_millis(400);
 const TELLS: Duration = Duration::from_millis(500);
 /// How long such an agent prints nothing once it takes input.
 const QUIET: Duration = Duration::from_millis(700);
+/// How long what the shell printed just before it started an agent may be on
+/// its way here.
+const GREETS: Duration = Duration::from_millis(200);
 /// How old an agent is that should have shown its text field once.
 const SHOWS: Duration = Duration::from_secs(3);
 
@@ -423,15 +426,24 @@ impl Live {
     /// of it to look at: no screen, or one it is still drawing.
     fn has_nothing_yet(&self) -> bool {
         let Some(agent) = &self.agent else {
-            return self.given.is_some() && !self.left();
+            return self.awaits() && self.fronted.elapsed() < STARTUP;
         };
-        let is_young = || agent.started.elapsed().is_ok_and(|age| age < STARTUP);
+        let Ok(age) = agent.started.elapsed() else {
+            return false;
+        };
+        // What the shell printed before says nothing of the harness.
+        let printed = self.printed.is_some_and(|at| at.elapsed() + GREETS < age);
         status::tells(agent.known.name)
             && agent.watched
             && !agent.ready
             && self.status.told() != SessionStatus::Blocked
-            && (self.bare || !self.is_quiet())
-            && is_young()
+            && (self.bare || !printed || !self.is_quiet())
+            && age < STARTUP
+    }
+
+    /// The harness the hub started is not there yet.
+    fn awaits(&self) -> bool {
+        self.given.is_some() && !self.left()
     }
 
     /// It has printed nothing for a while.
@@ -505,14 +517,15 @@ impl Live {
 
     /// The harness that was started does not take input yet. One that shows
     /// nothing the hub knows for as long as a start may take counts as
-    /// started.
+    /// started, and so does a program the hub does not know that runs in its
+    /// place.
     pub fn starts(&self) -> bool {
         match &self.agent {
             Some(agent) => {
                 let young = agent.started.elapsed().is_ok_and(|age| age < STARTUP);
                 agent.watched && young && !self.ready()
             }
-            None => self.given.is_some() && !self.left(),
+            None => self.awaits() && (self.front == self.first || self.fronted.elapsed() < STARTUP),
         }
     }
 
@@ -658,6 +671,10 @@ impl Live {
         }
         let settled = quiet && !drawing;
         let changed = self.find_agent(now);
+        // It did not start, and whatever the shell runs now is not it.
+        if self.agent.is_none() && self.left() {
+            self.given = None;
+        }
         let look = self.sees();
         self.bare = look.is_bare();
         let mut field = self.read(&look);
@@ -670,8 +687,8 @@ impl Live {
                 agent.model.clone_from(&field.model);
             }
             if settled {
-                let says = typing::uses(agent.known.name, &look, &field);
-                agent.using.sees(says, millis(SystemTime::now()));
+                let (says, banner) = typing::uses(agent.known.name, &look, &field);
+                agent.using.sees(says, banner, millis(SystemTime::now()));
             }
             agent.ready |= field.area.is_some_and(|area| !area.dialog);
             agent.reads |= field.text().is_some();
@@ -949,7 +966,7 @@ impl Live {
         match &self.agent {
             Some(agent) => Some((agent.name(), agent.conversation_id()?)),
             None => {
-                let (name, id) = self.given.as_ref().filter(|_| !self.left())?;
+                let (name, id) = self.given.as_ref().filter(|_| self.awaits())?;
                 Some((name, id.as_deref()?))
             }
         }
@@ -1182,5 +1199,25 @@ mod tests {
             super::clean("~/src — zsh", None).as_deref(),
             Some("~/src — zsh")
         );
+    }
+
+    #[test]
+    fn a_program_in_the_place_of_the_harness_is_waited_for_as_long_as_a_start_takes() {
+        let held = Held {
+            id: 1,
+            pid: std::process::id(),
+            size: Size { cols: 80, rows: 24 },
+            labels: BTreeMap::from([(GIVEN.to_owned(), "claude".to_owned())]),
+            started_at: 0,
+            replay: Vec::new(),
+            fresh: 0,
+            offset: 0,
+        };
+        let (mut live, _) = Live::new(held);
+        // A wrapper of the user's that the hub does not know.
+        live.foreground(live.first + 1);
+        assert!(live.state().starting && live.starts());
+        live.fronted = live.fronted.checked_sub(STARTUP).unwrap();
+        assert!(!live.state().starting && !live.starts());
     }
 }

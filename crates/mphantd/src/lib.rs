@@ -56,8 +56,9 @@ const MAX_CONNECTIONS: usize = 64;
 const MAX_FROM_ELSEWHERE: usize = 48;
 /// Those of one device, so that it leaves some to the others.
 const MAX_PER_DEVICE: usize = 24;
-/// Notices and chat updates a connection may fall behind by. One that falls
-/// further is closed, so its client connects again and reads what it missed.
+/// Notices, and looks at conversations, a connection may fall behind by. One
+/// that falls further is closed, so its client connects again and reads what
+/// it missed.
 const EVENT_BACKLOG: usize = 512;
 
 pub struct Config {
@@ -98,7 +99,7 @@ struct Hub {
     /// Notices sent, and which of them were seen.
     notices: Mutex<seen::Notices>,
     /// Sessions whose transcript some connection follows, by session id.
-    followers: Mutex<HashMap<String, Weak<transcript::Follower>>>,
+    followers: Mutex<HashMap<String, Weak<follow::Followed>>>,
     /// Machines nearby that ask to be let in.
     asks: ask::Asks,
     /// The connections that want this machine seen by those nearby.

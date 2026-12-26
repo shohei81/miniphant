@@ -1,7 +1,7 @@
 //! Sessions' conversations as devices follow them: one reader of a
 //! transcript for however many connections look at it.
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -22,44 +22,64 @@ const WRITES: Duration = Duration::from_millis(100);
 /// no reader for.
 const UNREADABLE: &str = "this session's conversation cannot be read; read its terminal instead";
 
-/// A change in a followed session's conversation, for the connections that
-/// follow it.
+/// What one look at a followed session's conversation found changed, for the
+/// connections that follow it.
 #[derive(Clone)]
 pub(crate) struct SessionEvent {
     pub session: Arc<str>,
+    /// All at once: a connection falls behind by looks, however long a
+    /// conversation is that is read anew.
+    pub changes: Arc<[Change]>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Change {
     /// The follower's count of updates; see [`Follower::poll`].
     pub rev: u64,
+    /// The number of the message; none when all are to be forgotten.
+    pub message: Option<u64>,
     pub json: Arc<str>,
+}
+
+/// A session's transcript, read while connections hold this.
+#[derive(Default)]
+pub(crate) struct Followed {
+    reader: Follower,
+    /// Whether some device was given what was read. Until then nobody waits
+    /// for changes, and what a long conversation begins with is told to
+    /// nobody but who asked. Locked from reading until the connections have
+    /// the changes, so that they get them in order.
+    given: Mutex<bool>,
 }
 
 /// A session's conversation as it was read for one device.
 pub(crate) struct History {
     /// Held for as long as the device follows the session.
-    pub follower: Arc<Follower>,
+    pub followed: Arc<Followed>,
     /// The number of the last update `messages` include.
     pub rev: u64,
     pub messages: Vec<ChatMessage>,
 }
 
 impl Hub {
-    /// The follower of a session's transcript, started if no connection
-    /// follows it yet. It stops once no connection holds it.
-    fn follower(self: &Arc<Self>, session: &str) -> Result<Arc<Follower>> {
+    /// A session's transcript, which is read from now on if no connection
+    /// follows it yet, until none holds it.
+    fn followed(self: &Arc<Self>, session: &str) -> Result<Arc<Followed>> {
         self.terminals.transcript(session)?.context(UNREADABLE)?;
         let mut followers = self.followers.lock().expect("followers lock");
-        if let Some(follower) = followers.get(session).and_then(Weak::upgrade) {
-            return Ok(follower);
+        if let Some(followed) = followers.get(session).and_then(Weak::upgrade) {
+            return Ok(followed);
         }
-        followers.retain(|_, follower| follower.strong_count() > 0);
-        let follower = Arc::new(Follower::default());
-        followers.insert(session.to_owned(), Arc::downgrade(&follower));
-        let (hub, held, session) = (self.clone(), Arc::downgrade(&follower), session.to_owned());
+        followers.retain(|_, followed| followed.strong_count() > 0);
+        let followed = Arc::new(Followed::default());
+        followers.insert(session.to_owned(), Arc::downgrade(&followed));
+        let (hub, held, session) = (self.clone(), Arc::downgrade(&followed), session.to_owned());
         tokio::spawn(async move {
             let mut read = Instant::now();
             let mut before = (Vec::new(), false);
             loop {
                 sleep(WRITES).await;
-                let Some(follower) = held.upgrade() else {
+                let Some(followed) = held.upgrade() else {
                     return;
                 };
                 let writes = hub.terminals.writes(&session).unwrap_or_default();
@@ -73,51 +93,72 @@ impl Hub {
                     read = Instant::now();
                 }
                 if reads || writes != before {
-                    hub.poll_session(&session, follower, reads, writes.clone())
+                    hub.poll_session(&session, followed, reads, writes.clone(), false)
                         .await;
                 }
                 before = writes;
             }
         });
-        Ok(follower)
+        Ok(followed)
     }
 
     /// Reads what is new in a session's transcript, if it `reads` that now,
     /// and tells the connections that follow it, also of the texts its agent
-    /// `writes`.
+    /// `writes`. With `gives` a device is given the history next, and hears
+    /// what changes after that.
     async fn poll_session(
         self: &Arc<Self>,
         session: &str,
-        follower: Arc<Follower>,
+        followed: Arc<Followed>,
         reads: bool,
         writes: (Vec<Text>, bool),
+        gives: bool,
     ) {
         // A session that is gone, or whose agent is, keeps what was read.
         let reference = self.terminals.transcript(session).ok().flatten();
         let hub = self.clone();
         let session: Arc<str> = session.into();
         let polled = tokio::task::spawn_blocking(move || {
+            let mut given = followed.given.lock().expect("given lock");
+            let mut changes = Vec::new();
             let mut publish = |rev, update| {
-                let message = match update {
-                    transcript::Update::Message(message) => ServerMessage::SessionChat {
-                        session: session.to_string(),
-                        message,
-                    },
-                    transcript::Update::Cleared => ServerMessage::SessionCleared {
-                        session: session.to_string(),
-                    },
+                if !*given {
+                    return;
+                }
+                let (number, message) = match update {
+                    transcript::Update::Message(message) => (
+                        Some(message.seq),
+                        ServerMessage::SessionChat {
+                            session: session.to_string(),
+                            message,
+                        },
+                    ),
+                    transcript::Update::Cleared => (
+                        None,
+                        ServerMessage::SessionCleared {
+                            session: session.to_string(),
+                        },
+                    ),
                 };
                 let json = serde_json::to_string(&message).expect("session updates serialize");
-                let _ = hub.session_events.send(SessionEvent {
-                    session: session.clone(),
+                changes.push(Change {
                     rev,
+                    message: number,
                     json: json.into(),
                 });
             };
+            let reader = &followed.reader;
             if reads {
-                follower.poll(reference.as_ref(), &hub.config.transcripts, &mut publish);
+                reader.poll(reference.as_ref(), &hub.config.transcripts, &mut publish);
             }
-            follower.write(writes.0, writes.1, publish);
+            reader.write(writes.0, writes.1, publish);
+            if !changes.is_empty() {
+                let _ = hub.session_events.send(SessionEvent {
+                    session,
+                    changes: changes.into(),
+                });
+            }
+            *given |= gives;
         });
         if let Err(e) = polled.await {
             eprintln!("mphd: following a session failed: {e}");
@@ -129,14 +170,14 @@ impl Hub {
     pub(crate) async fn step_detail(&self, session: &str, seq: u64) -> Result<transcript::Detail> {
         // Refuses a session that is gone.
         self.terminals.transcript(session)?;
-        let follower = self
+        let followed = self
             .followers
             .lock()
             .expect("followers lock")
             .get(session)
             .and_then(Weak::upgrade)
             .context("Open this session's conversation first.")?;
-        tokio::task::spawn_blocking(move || follower.detail(seq)).await?
+        tokio::task::spawn_blocking(move || followed.reader.detail(seq)).await?
     }
 
     /// Writes the session's conversation into a file for another agent to read
@@ -159,12 +200,14 @@ impl Hub {
         session: &str,
         limit: u32,
     ) -> Result<History> {
-        let follower = self.follower(session)?;
+        let followed = self.followed(session)?;
         self.terminals.looked(session)?;
         let writes = self.terminals.writes(session).unwrap_or_default();
-        self.poll_session(session, follower.clone(), true, writes)
+        self.poll_session(session, followed.clone(), true, writes, true)
             .await;
-        let (rev, mut messages) = follower.history((limit as usize).min(transcript::KEPT));
+        let (rev, mut messages) = followed
+            .reader
+            .history((limit as usize).min(transcript::KEPT));
         // Newest first, as many as fit beside the envelope.
         let mut room = MAX_MESSAGE_BYTES - 4096;
         let mut fit = 0;
@@ -178,7 +221,7 @@ impl Hub {
         }
         messages.drain(..messages.len() - fit);
         Ok(History {
-            follower,
+            followed,
             rev,
             messages,
         })

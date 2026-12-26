@@ -29,6 +29,9 @@ use crate::{Connection, Error, Received, Result, Route, Sink, introduce, moved};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
+/// A connection that ends sooner is one of those that do not last: the wait
+/// after it grows with each in a row.
+const STEADY: Duration = Duration::from_secs(30);
 
 /// How a quiet connection is checked, so one that a NAT or a Wi-Fi network
 /// dropped without a word is noticed and made again. After `after` without
@@ -467,6 +470,8 @@ async fn run(
     shared: Arc<Shared>,
 ) {
     let mut retry = FIRST_RETRY;
+    // The wait after a connection that does not last.
+    let mut unsteady = FIRST_RETRY;
     let mut pulse = lasting.way.pulse(&lasting.login);
     // Commands asked for while a connection was being made: it answers them.
     let mut early = VecDeque::new();
@@ -502,7 +507,7 @@ async fn run(
                 *shared.route.lock().expect("route lock") = Some(hub.route());
                 observer.route_changed(hub.route());
                 observer.status_changed(Status::Connected);
-                retry = FIRST_RETRY;
+                let since = Instant::now();
                 let ended = pump(
                     hub,
                     &mut lasting,
@@ -514,6 +519,11 @@ async fn run(
                     keep_alive,
                 )
                 .await;
+                if since.elapsed() >= STEADY {
+                    unsteady = FIRST_RETRY;
+                }
+                retry = unsteady;
+                unsteady = (unsteady * 2).min(SLOWEST_RETRY);
                 lasting.terminals.disconnected();
                 if std::mem::take(&mut lasting.asked) {
                     observer.asked(None);
@@ -556,6 +566,7 @@ async fn run(
             }
         };
         retry = if hurried {
+            unsteady = FIRST_RETRY;
             FIRST_RETRY
         } else {
             (retry * 2).min(SLOWEST_RETRY)
@@ -753,7 +764,7 @@ async fn pump(
         tokio::select! {
             error = out.drive() => return lost(error),
             () = &mut check => {
-                let heard = incoming.last_heard;
+                let heard = incoming.heard.last();
                 // Anything at all from the hub since the ping answers it.
                 if pinged.is_some_and(|at| heard >= at) {
                     pinged = None;
@@ -990,6 +1001,10 @@ async fn pump(
                     }
                 }
                 Some(Ask::Command(command, answer)) => {
+                    if let Some(refused) = crate::replies::too_old(protocol, &command) {
+                        let _ = answer.send(Ok(refused));
+                        continue;
+                    }
                     let mut follows = None;
                     match &command {
                         Command::SessionChat { session, limit } => {

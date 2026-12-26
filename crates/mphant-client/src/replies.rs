@@ -139,6 +139,21 @@ impl std::fmt::Debug for Invited {
 /// of another kind.
 pub type Reply<T> = Result<std::result::Result<T, String>>;
 
+/// The answer to a command that a hub of this `protocol` does not know yet,
+/// in its place: it would take the command for a broken connection and end it.
+pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage> {
+    let since = match command {
+        Command::Conversations { .. }
+        | Command::SetModel { .. }
+        | Command::WriteConversation { .. } => 19,
+        _ => return None,
+    };
+    (protocol < since).then(|| ServerMessage::Failed {
+        id: 0,
+        message: Error::Outdated.to_string(),
+    })
+}
+
 impl Client {
     /// What sessions can be started with on the hub's machine.
     pub async fn start_options(&self) -> Reply<StartOptions> {

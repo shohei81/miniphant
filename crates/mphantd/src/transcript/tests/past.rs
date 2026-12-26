@@ -113,6 +113,21 @@ fn titles(kept: &[Conversation]) -> Vec<(&str, &str)> {
 }
 
 #[test]
+fn a_conversation_that_begins_with_a_large_picture_is_found() {
+    let has = Harnesses::new("past-picture");
+    // As Claude Code sends it: in base64, in front of the words.
+    let picture = json!({
+        "type": "image",
+        "source": { "type": "base64", "media_type": "image/png", "data": "A".repeat(3 << 20) },
+    });
+    let words = json!({ "type": "text", "text": "what is this?" });
+    let began = [said("user", 1, json!([picture, words]))];
+    has.claude("picture", "/work/web", &began);
+    assert_eq!(titles(&has.list(9)), [("picture", "what is this?")]);
+    assert!(has.past().find("claude", "picture").is_some());
+}
+
+#[test]
 fn claude_conversations_are_listed_by_what_they_are_about() {
     let has = Harnesses::new("past-claude");
     let hello = |at| {

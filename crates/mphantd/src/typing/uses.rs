@@ -3,11 +3,12 @@
 use super::{Field, Look, rule};
 use crate::agents::Uses;
 
-/// What the screen of the harness `agent` says of them now, in its words. The
-/// effort may stand with the model: `GPT-6-Sol high fast`.
-pub(crate) fn uses(agent: &str, look: &Look, field: &Field) -> Uses {
+/// What the screen of the harness `agent` says of them now, in its words, and
+/// what its banner says, which may be what it began with. The effort may stand
+/// with the model: `GPT-6-Sol high fast`.
+pub(crate) fn uses(agent: &str, look: &Look, field: &Field) -> (Uses, Uses) {
     let Some(says) = &field.agent else {
-        return Uses::default();
+        return Default::default();
     };
     // How full the context is stands there too.
     let mut about = says.about.iter();
@@ -17,8 +18,8 @@ pub(crate) fn uses(agent: &str, look: &Look, field: &Field) -> Uses {
             .filter(|part| !part.contains(['%', '/']))
             .cloned()
     };
-    match agent {
-        "claude" => claude(look, field),
+    let now = match agent {
+        "claude" => return claude(look, field),
         "codex" => Uses {
             model: first(),
             effort: None,
@@ -44,17 +45,19 @@ pub(crate) fn uses(agent: &str, look: &Look, field: &Field) -> Uses {
             Uses { model, effort }
         }
         _ => Uses::default(),
-    }
+    };
+    (now, Uses::default())
 }
 
 /// Claude Code says it for a moment above its text field when it changes,
 /// right behind the command or, while it works, at the right. The effort
 /// stands there for a while as `◐ medium · /effort`. Its banner, as long as
 /// that is on show, has both.
-fn claude(look: &Look, field: &Field) -> Uses {
+fn claude(look: &Look, field: &Field) -> (Uses, Uses) {
     let mut uses = Uses::default();
+    let mut began = Uses::default();
     let Some(area) = field.area else {
-        return uses;
+        return (uses, began);
     };
     let top = (usize::from(area.top)..=usize::from(area.bottom))
         .find(|&row| rule(look.row(row)))
@@ -95,11 +98,10 @@ fn claude(look: &Look, field: &Field) -> Uses {
         && let Some((said, _)) = super::words(row).split_once(" · ")
     {
         let (model, level) = said.split_once(" with ").unwrap_or((said, ""));
-        uses.model = uses.model.take().or_else(|| Some(model.to_owned()));
-        let level = level.strip_suffix(" effort").map(str::to_owned);
-        uses.effort = uses.effort.take().or(level);
+        began.model = Some(model.to_owned());
+        began.effort = level.strip_suffix(" effort").map(str::to_owned);
     }
-    uses
+    (uses, began)
 }
 
 #[cfg(test)]
@@ -109,10 +111,10 @@ mod tests {
 
     fn read(look: &Look, agent: &str) -> (String, String) {
         let field = super::super::read(agent, look, false);
-        let uses = uses(agent, look, &field);
+        let (uses, began) = uses(agent, look, &field);
         (
-            uses.model.unwrap_or("?".into()),
-            uses.effort.unwrap_or("?".into()),
+            uses.model.or(began.model).unwrap_or("?".into()),
+            uses.effort.or(began.effort).unwrap_or("?".into()),
         )
     }
 
@@ -140,12 +142,63 @@ mod tests {
     }
 
     #[test]
-    fn omp_shortens_the_name_of_an_effort() {
-        let mut look = screens::one("omp-insert");
-        for row in &mut look.rows {
-            *row = row.replace("◒ Scripted", "⬢ Thinker · ◑ med");
+    fn omp_names_an_effort_in_each_of_its_sets_of_symbols() {
+        for (name, model, shown, effort) in [
+            ("omp-insert", "◒ Scripted", "⬢ Thinker · ◑ med", "med"),
+            ("omp-insert", "◒ Scripted", "⬢ Thinker · ◕ xhigh", "xhigh"),
+            ("omp-insert", "◒ Scripted", "⬢ Thinker · ∞", "persistent"),
+            // What it chose itself for this turn is not what was chosen.
+            ("omp-insert", "◒ Scripted", "⬢ Thinker · ⟳ low", "auto"),
+            ("omp-insert", "◒ Scripted", "⟳ ◔ Thinker", "?"),
+            (
+                "omp-nerd-insert",
+                "\u{ec19} Scripted",
+                "\u{ec19} Thinker · \u{f0aa5} xhi",
+                "xhi",
+            ),
+            (
+                "omp-nerd-insert",
+                "\u{ec19} Scripted",
+                "\u{ec19} Thinker · \u{f06e4}",
+                "persistent",
+            ),
+            (
+                "omp-nerd-insert",
+                "\u{ec19} Scripted",
+                "\u{ec19} Thinker · \u{f074} low",
+                "auto",
+            ),
+            (
+                "omp-ascii-insert",
+                "[M] Scripted",
+                "[M] Thinker - [xhi]",
+                "xhi",
+            ),
+            (
+                "omp-ascii-insert",
+                "[M] Scripted",
+                "[M] Thinker - [persistent]",
+                "persistent",
+            ),
+            (
+                "omp-ascii-insert",
+                "[M] Scripted",
+                "[M] Thinker - [~] low",
+                "auto",
+            ),
+            (
+                "omp-ascii-insert",
+                "[M] Scripted",
+                "[M] Thinker - [ ] off",
+                "off",
+            ),
+        ] {
+            let mut look = screens::one(name);
+            for row in &mut look.rows {
+                *row = row.replace(model, shown);
+            }
+            assert_eq!(read(&look, "omp"), says("Thinker", effort), "{shown}");
         }
-        assert_eq!(read(&look, "omp"), says("Thinker", "med"));
     }
 
     #[test]

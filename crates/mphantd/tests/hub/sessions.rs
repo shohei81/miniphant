@@ -3,7 +3,8 @@
 //! to and fro.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mphant_client::{Connection, Received};
@@ -15,6 +16,7 @@ use mphant_protocol::{
 };
 use mphant_term::{Screen, Size};
 use serde_json::json;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::timeout;
 
 use crate::common::{Home, Hub, WAIT, at, pair};
@@ -1262,4 +1264,118 @@ async fn usage_is_read_from_what_the_engines_recorded() {
         panic!("no usage");
     };
     assert_eq!(engines[1].windows[0].used_percent, 42);
+}
+
+/// One entry of the stand-in's transcript, the `n`th.
+fn entry(n: usize) -> String {
+    let (role, before) = if n % 2 == 1 {
+        ("user", n - 1)
+    } else {
+        ("assistant", n - 1)
+    };
+    format!(
+        r#"{{"type":"{role}","uuid":"u{n}","parentUuid":"u{before}","timestamp":"2026-12-25T00:00:00Z","message":{{"role":"{role}","content":[{{"type":"text","text":"message {n}"}}]}}}}"#
+    ) + "\n"
+}
+
+/// Opened by one device, a long conversation used to be told to all of them,
+/// message by message. That dropped whoever did not keep up, which came back
+/// and began it anew, for days.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_conversation_arrives_whole_and_drops_nobody() {
+    let home = Home::new("long");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.done(prompt(&session, "hello")).await;
+    let mut transcript = std::fs::File::options()
+        .append(true)
+        .open(transcript(&home).await)
+        .unwrap();
+    // Once the hub knows where the conversation is, nobody follows it.
+    let asked = Command::SessionChat {
+        session: session.clone(),
+        limit: 1000,
+    };
+    let known = async {
+        loop {
+            let answer = laptop.ask(asked.clone()).await;
+            if matches!(answer, ServerMessage::SessionHistory { messages, .. } if messages.len() == 2)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(WAIT, known).await.expect("it is not read");
+    laptop.done(Command::LeaveSessionChat { session }).await;
+    let long: String = (3..=2500).map(entry).collect();
+    transcript.write_all(long.as_bytes()).unwrap();
+
+    let device = async |name| Device::connect(&home, &hub, name, false).await.hub;
+    let (mut reads, mut idles) = (device("reads").await, device("idles").await);
+    let (heard, mut said) = unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let next = idles.recv().await.map(drop);
+            let over = next.is_err();
+            if heard.send(next).is_err() || over {
+                return;
+            }
+        }
+    });
+    reads.send(asked).await.unwrap();
+    // It goes on before, while and after that is answered.
+    let writes = async {
+        for n in 2501..=2600 {
+            transcript.write_all(entry(n).as_bytes()).unwrap();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let mut messages = Vec::new();
+    let mut again = Vec::new();
+    let hears = async {
+        while messages.last() != Some(&"message 2600".to_owned()) {
+            match reads.recv().await.expect("it was dropped") {
+                ServerMessage::SessionHistory { messages: all, .. } => {
+                    assert!(messages.is_empty());
+                    messages.extend(all.into_iter().map(|message| message.text));
+                }
+                ServerMessage::SessionChat { message, .. } if messages.contains(&message.text) => {
+                    again.push(message.text);
+                }
+                ServerMessage::SessionChat { message, .. } => messages.push(message.text),
+                _ => {}
+            }
+        }
+    };
+    let (_, heard) = tokio::join!(writes, timeout(WAIT, hears));
+    heard.expect("the last message never came");
+    let first = 2600 - messages.len() + 1;
+    let wanted: Vec<_> = (first..=2600).map(|n| format!("message {n}")).collect();
+    assert_eq!(messages, wanted);
+    assert!(messages.len() >= 1000, "{}", messages.len());
+    assert!(again.is_empty(), "{again:?}");
+    while let Ok(heard) = said.try_recv() {
+        heard.expect("the one that follows nothing was dropped");
+    }
+}
+
+/// Where the stand-in of this home writes its only conversation.
+async fn transcript(home: &Home) -> PathBuf {
+    let projects = home.user().join(".claude/projects");
+    let there = async {
+        loop {
+            let folders = std::fs::read_dir(&projects).into_iter().flatten();
+            let files = folders.flat_map(|folder| std::fs::read_dir(folder.unwrap().path()));
+            let mut files = files.flatten().map(|file| file.unwrap().path());
+            if let Some(file) = files.next()
+                && std::fs::read_to_string(&file).unwrap().lines().count() == 2
+            {
+                return file;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(WAIT, there).await.expect("nothing was written")
 }

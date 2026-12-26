@@ -631,9 +631,10 @@ fn uuid() -> Result<String> {
 }
 
 /// Whether the shell `pid` still runs what [`start`] gave it, and has not
-/// become the one that is left behind.
+/// become the one that is left behind. While it becomes that one, nothing can
+/// be read of it.
 pub(crate) fn starts(pid: u32) -> bool {
-    system::args(pid).is_some_and(|args| args.iter().any(|arg| arg == "-c"))
+    system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
 pub(crate) use system::{folder, foreground, process};

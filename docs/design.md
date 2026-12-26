@@ -221,10 +221,12 @@ shown by the user's own app can bring machines. The links of
 
 **When a connection breaks.** iroh notices a silent way within 15 s and takes
 another if there is one; a hub that stops says goodbye, so that devices do not
-wait. The client core also pings the hub after 20 s without a word from it and
-counts the connection as lost when 10 s more pass without an answer. It then
-connects again, waiting longer each time up to 30 s, and attaches every
-terminal on show anew. A computer that slept looks at its network as it wakes.
+wait. The client core also pings the hub after 20 s without a byte from it and
+counts the connection as lost when 10 s more pass without one. It then
+connects again, waiting longer each time up to 30 s, also when connections are
+made but end within 30 s, and attaches every terminal on show anew. A
+connection too slow for what an agent writes hears the latest version of each
+message and skips those before. The hub's log says when and why a device left. A computer that slept looks at its network as it wakes.
 A phone's app says when it goes to the background and when the network
 changes, as the system tells only the app. A refused key or secret and a
 certificate that does not match are final: the device has to be paired again.

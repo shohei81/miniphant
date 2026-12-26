@@ -23,11 +23,12 @@ use super::find::{claude_folder, claude_path, omp_id, omp_path, plain_id};
 use super::messages::{Event, Spot};
 use super::reader::Reader;
 use super::step::shorten;
-use super::{Format, MAX_TITLE, Roots, attached, open_read_only};
+use super::{Format, MAX_LINE, MAX_TITLE, Roots, attached, open_read_only};
 
 /// How much of a transcript's start is read for how the user began, at most,
-/// and how much of its end for its title and its time.
-const START: u64 = 1 << 20;
+/// and how much of its end for its title and its time. Pictures the user began
+/// with stand in the same line as the words.
+const START: u64 = MAX_LINE as u64;
 const END: u64 = 64 << 10;
 
 /// The conversations the harnesses of this machine kept.

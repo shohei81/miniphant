@@ -205,6 +205,8 @@ fn omp(line: &str, wrote: &mut Wrote) {
         kind: String,
         model: Option<Value>,
         thinking_level: Option<String>,
+        /// What the user chose, where that is not the level itself.
+        configured: Option<String>,
     }
     if !line.contains(r#""model_change""#) && !line.contains(r#""thinking_level_change""#) {
         return;
@@ -216,7 +218,10 @@ fn omp(line: &str, wrote: &mut Wrote) {
     match entry.kind.as_str() {
         "model_change" => wrote.model(entry.model.as_ref().and_then(Value::as_str), at),
         "thinking_level_change" => {
-            wrote.effort(Some(entry.thinking_level.as_deref().unwrap_or("off")), at);
+            // `auto` comes to another level with each turn.
+            let auto = entry.configured.filter(|configured| configured == "auto");
+            let level = auto.or(entry.thinking_level);
+            wrote.effort(Some(level.as_deref().unwrap_or("off")), at);
         }
         _ => {}
     }
@@ -335,7 +340,7 @@ mod tests {
                     r#"{"type":"message","id":"c","timestamp":"2026-12-26T10:00:01Z","message":{"role":"user","content":"a \"model_change\" of mine"}}"#,
                 ],
                 "local/thinker",
-                "low",
+                "auto",
             ),
             (
                 Format::Omp,

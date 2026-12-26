@@ -7,7 +7,7 @@
 //! input area they cannot make out as none.
 
 use mphant_protocol::{AgentCommand, AgentField, InputArea, Typing};
-use mphant_term::{Color, Cursor, CursorShape, Run, Screen};
+use mphant_term::{Color, Cursor, CursorShape, Run, Screen, Size};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod list;
@@ -269,6 +269,18 @@ fn written(look: &Look, first: usize, last: usize, left: usize, right: usize) ->
     }
     text.truncate(text.trim_end().len());
     text
+}
+
+/// Whether `text`, read from an agent's text field on a screen of this size,
+/// is all that was written there. A picture and what was pasted may stand
+/// there as a sign, `[Image #1]`. Of a long text only a part shows, but always
+/// a quarter of the screen.
+pub(crate) fn is_whole(text: &str, size: Size) -> bool {
+    const SIGNS: &[&str] = &["[image ", "[pasted ", "[paste ", "[...truncated text "];
+    let cols = usize::from(size.cols).saturating_sub(8).max(1);
+    let rows: usize = text.lines().map(|line| line.width() / cols + 1).sum();
+    let text = text.to_ascii_lowercase();
+    rows < usize::from(size.rows / 4).max(3) && !SIGNS.iter().any(|sign| text.contains(sign))
 }
 
 /// `row` without the signs and blanks in front of its first word.
@@ -1232,6 +1244,22 @@ mod tests {
             read(&["❯ これは長い日本語の", "  文章です。"]),
             "これは長い日本語の文章です。"
         );
+    }
+
+    #[test]
+    fn a_text_is_whole_where_nothing_stands_for_more_of_it() {
+        let whole = |text: &str| is_whole(text, Size { cols: 80, rows: 24 });
+        assert!(whole("") && whole("one [two]\nthree"));
+        for sign in [
+            "see [Image #1]",
+            "[Pasted text #1 +20 lines]",
+            "[Pasted Content 1200 chars]",
+        ] {
+            assert!(!whole(sign), "{sign}");
+        }
+        // Of these only the end may show.
+        assert!(!whole("line\n".repeat(9).trim_end()));
+        assert!(!whole(&"word ".repeat(100)));
     }
 
     #[test]
