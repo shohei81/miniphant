@@ -221,6 +221,12 @@ runs them with the hardened runtime.
 An APK can only be updated by one signed with the same key, for as long as
 the app exists, so the key is made once and kept safe.
 
+**It is made**, on 26 December 2026, and is in the repository's secrets with its
+password; nobody can read them back from there, so the owner's copies are the
+only ones. The certificate's SHA-256 is
+`1A:E9:6E:87:84:A8:F2:B3:0B:20:82:80:AE:65:47:33:93:5D:0A:B6:AA:E7:E8:B9:78:C5:6F:8C:F4:6F:72:BD`.
+How that was done, for another Mac or another key:
+
 1. Make it outside the repository, e.g. in `~/Keys` (`keytool` comes with
    the JDK; it asks for the keystore's password, which a PKCS12 keystore
    uses for the key as well):
@@ -250,8 +256,11 @@ the app exists, so the key is made once and kept safe.
    `keytool -list -v -keystore ~/Keys/miniphant-release.jks | grep SHA256`.
    Losing it means every user uninstalls the app, and its pairings, to get
    the next version.
-4. The first release-signed APK cannot replace a debug-signed one either:
-   say so in that release's notes.
+4. The first release-signed APK cannot replace a debug-signed one either.
+   0.1.7 was the last of those. The release after it says in its notes that the
+   app is uninstalled once more, and is named `Miniphant-<version>.apk` in the
+   links of the checklist's step 1; with it goes what `README.md` (Status),
+   `docs/install.md` and `site/index.html` say of the debug key.
 
 ### GitHub secrets
 
