@@ -250,6 +250,7 @@ private struct ConversationPage: View {
     private var reader: QuestionReader { model.reader(for: ref) }
     private var connected: Bool { machine.state == .connected }
     private var controls: Bool { machine.control && connected }
+    private var draft: Draft { model.draft(for: ref) }
 
     var body: some View {
         sheets
@@ -271,6 +272,8 @@ private struct ConversationPage: View {
                 open.wantsDialog = false
                 typing = false
             }
+            // The reason was read.
+            .onDisappear { draft.problem = nil }
             .sensoryFeedback(.success, trigger: reader.answers.count)
             .sensoryFeedback(.warning, trigger: session.status) { _, now in now == .blocked }
     }
@@ -302,15 +305,19 @@ private struct ConversationPage: View {
                 session: session, chat: machine.sessionChat(for: session.id), search: open.search,
                 activity: live.state?.agent?.activity, opensSteps: model.preferences.opensSteps,
                 answers: reader.answers,
+                draft: draft,
+                takeBack: connected
+                    ? nil
+                    : { message in Task { await model.takeBack(message, to: ref, on: machine) } },
                 openStep: { step = OpenedStep(id: $0.seq) })
-            if let failure = dialogs.failure {
+            if let failure = dialogs.failure ?? draft.problem {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
             }
             if showsCard {
                 card
             } else {
                 ComposerView(
-                    model: model, machine: machine, session: session, draft: model.draft(for: ref),
+                    model: model, machine: machine, session: session, draft: draft,
                     about: live.state?.agent?.about ?? [], send: send, run: run,
                     stop: { dialogs.run { try await machine.stop(session: session.id) } },
                     openAgent: { showsAgent = true })
@@ -411,28 +418,26 @@ private struct ConversationPage: View {
         if machine.control, !model.preferences.terminalKeepsSize { live.fit(true) }
     }
 
-    /// Submits the message to the agent; it stays in the field when it did
-    /// not go.
+    /// Submits the message to the agent, once there is a connection; it comes
+    /// back into the field when it did not go.
     private func send() {
-        let draft = model.draft(for: ref)
         guard draft.isReady else { return }
-        let (sent, text) = (draft.attachments, draft.text)
-        submit(draft.message) { draft.clear(sent: sent, text: text) }
-    }
-
-    private func run(_ command: AgentCommand) {
-        let draft = model.draft(for: ref)
-        let written = AgentView.isCommand(draft.text) ? draft.text : nil
-        submit(command.name) {
-            if let written { draft.clear(sent: [], text: written) }
+        claim()
+        do {
+            try model.send(to: ref, on: machine)
+            dialogs.failure = nil
+        } catch {
+            dialogs.failure = error.userMessage
         }
     }
 
-    private func submit(_ message: String, sent: @escaping @MainActor () -> Void) {
+    private func run(_ command: AgentCommand) {
+        let draft = draft
+        let written = AgentView.isCommand(draft.text) ? draft.text : nil
         claim()
         dialogs.run {
-            try await machine.prompt(message, session: session.id)
-            sent()
+            try await machine.prompt(command.name, session: session.id)
+            if draft.text == written { draft.text = "" }
         }
     }
 }

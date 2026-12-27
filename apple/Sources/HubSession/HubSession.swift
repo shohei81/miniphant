@@ -105,12 +105,24 @@ public final class HubSession: Identifiable {
     /// lets it in as well. Enroll without a question:
     /// `enrollWithAll(_:on:name:kind:known:)`.
     @ObservationIgnored public var onIntroduced: (([Introduced]) -> Void)?
+    /// Runs with the prompts to a session, given to `sendPrompt`, that the hub
+    /// has not answered yet, in order, whenever they change. One that is
+    /// missing now was submitted, or came back.
+    @ObservationIgnored public var onPrompts: ((_ session: String, [WaitingPrompt]) -> Void)?
+    /// Runs with prompts that are not sent any more, before `onPrompts` goes
+    /// without them: they belong into the composer again. The reason is about
+    /// the first; there is none when the machine was only disconnected here.
+    @ObservationIgnored public var onReturned:
+        ((_ session: String, [WaitingPrompt], Unsent?) -> Void)?
 
     /// Conversations of the sessions a view follows, by session id.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
     /// What the hub was last asked about each of them. Following and leaving
     /// one take turns, so that a late leave cannot undo a follow.
     @ObservationIgnored private var turns: [String: Task<Void, Never>] = [:]
+    /// What `onPrompts` said last, by session. Gone with the hub object, and
+    /// so given back before that is let go.
+    @ObservationIgnored private var prompts: [String: [WaitingPrompt]] = [:]
     /// Sessions a notice came about that was not seen here since.
     @ObservationIgnored private var noticed: Set<String> = []
     @ObservationIgnored private var hub: Hub?
@@ -205,6 +217,7 @@ public final class HubSession: Identifiable {
             self.handle(event)
         }
         let hub = try dial(observer)
+        returnPrompts()
         self.hub = hub
         self.machineId = machineId
         self.host = host
@@ -223,6 +236,7 @@ public final class HubSession: Identifiable {
     /// Drops the connection; the client core stops when its hub is released.
     public func disconnect() {
         generation += 1
+        returnPrompts()
         hub = nil
         route = nil
         wantsIn = nil
@@ -359,6 +373,39 @@ public final class HubSession: Identifiable {
     /// its own field, or a command line to a shell.
     public func prompt(_ text: String, session: String) async throws {
         try await liveHub().prompt(session: session, text: text)
+    }
+
+    /// Submits a prompt as `prompt(_:session:)` does, now or once the machine
+    /// is there again, and returns the key that names it. `onPrompts` and
+    /// `onReturned` say what becomes of it.
+    public func sendPrompt(_ text: String, session: String) throws -> UInt64 {
+        let generation = generation
+        let listener = PromptEvents { [weak self] event in
+            guard let self, self.generation == generation else { return }
+            switch event {
+            case .waiting(let prompts):
+                self.prompts[session] = prompts.isEmpty ? nil : prompts
+                self.onPrompts?(session, prompts)
+            case .returned(let prompts, let why):
+                self.onReturned?(session, prompts, why)
+            }
+        }
+        return try liveHub().sendPrompt(session: session, text: text, listener: listener)
+    }
+
+    /// Takes a prompt back that waits, and returns whether it did: not once
+    /// it went out.
+    public func takeBack(prompt key: UInt64) async -> Bool {
+        guard let hub else { return false }
+        return await hub.cancelPrompt(key: key)
+    }
+
+    private func returnPrompts() {
+        let returned = prompts
+        prompts = [:]
+        for (session, prompts) in returned {
+            onReturned?(session, prompts, prompts[0].sent ? .unknown : nil)
+        }
     }
 
     public func press(_ keys: [String], session: String) async throws {
@@ -750,6 +797,35 @@ private final class HubEvents: HubObserver {
 
     private func post(_ event: Event) {
         // The main queue is serial, which keeps events in the hub's order.
+        DispatchQueue.main.async { [deliver] in
+            MainActor.assumeIsolated { deliver(event) }
+        }
+    }
+}
+
+/// Hears what becomes of the prompts to one session on the client core's
+/// threads and replays it, in order, on the main actor.
+private final class PromptEvents: PromptListener {
+    enum Event: Sendable {
+        case waiting([WaitingPrompt])
+        case returned([WaitingPrompt], Unsent)
+    }
+
+    private let deliver: @MainActor @Sendable (Event) -> Void
+
+    init(deliver: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.deliver = deliver
+    }
+
+    func waiting(prompts: [WaitingPrompt]) {
+        post(.waiting(prompts))
+    }
+
+    func returned(prompts: [WaitingPrompt], why: Unsent) {
+        post(.returned(prompts, why))
+    }
+
+    private func post(_ event: Event) {
         DispatchQueue.main.async { [deliver] in
             MainActor.assumeIsolated { deliver(event) }
         }

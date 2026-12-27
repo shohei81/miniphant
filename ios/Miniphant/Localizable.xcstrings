@@ -1827,6 +1827,16 @@
         }
       }
     },
+    "It waited for an hour, so it was not sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1時間待ったので送信しませんでした。"
+          }
+        }
+      }
+    },
     "Its SSH key changed" : {
       "localizations" : {
         "ja" : {
@@ -3127,6 +3137,16 @@
         }
       }
     },
+    "Put back into the message" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力欄に戻す"
+          }
+        }
+      }
+    },
     "Puts it into the row" : {
       "localizations" : {
         "ja" : {
@@ -3443,6 +3463,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このコマンドを実行しますか？"
+          }
+        }
+      }
+    },
+    "Sends once connected" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続したら送信"
           }
         }
       }
@@ -4023,6 +4053,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "秘密鍵ではありません。"
+          }
+        }
+      }
+    },
+    "The connection broke before the answer. Look whether the agent has it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "応答の前に接続が切れました。エージェントに届いているか確かめてください。"
           }
         }
       }

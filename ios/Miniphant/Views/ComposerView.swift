@@ -28,9 +28,11 @@ struct ComposerView: View {
     @ViewState private var failure: String?
     @ViewState private var focused = false
 
-    private var enabled: Bool { machine.control && machine.state == .connected }
+    /// Without a connection a message waits for it.
+    private var enabled: Bool { machine.control && !machine.isStopped }
+    private var connected: Bool { machine.state == .connected }
 
-    private var writesCommand: Bool { enabled && AgentView.isCommand(draft.text) }
+    private var writesCommand: Bool { enabled && connected && AgentView.isCommand(draft.text) }
 
     var body: some View {
         let offers = writesCommand ? AgentView.offers(draft.text, among: commands) : []
@@ -147,9 +149,10 @@ struct ComposerView: View {
                         }
                     }
                 }
+                .disabled(!connected)
             }
-            Button("Photos", symbol: .image) { showsPhotos = true }
-            Button("Files", symbol: .paperclip) { showsFiles = true }
+            Button("Photos", symbol: .image) { showsPhotos = true }.disabled(!connected)
+            Button("Files", symbol: .paperclip) { showsFiles = true }.disabled(!connected)
             Section {
                 if session.agent != nil {
                     Button("Commands", symbol: .squareSlash) {
@@ -228,7 +231,7 @@ struct ComposerView: View {
     @ViewBuilder
     private var sendButton: some View {
         if session.status == .working, draft.text.isEmpty, draft.attachments.isEmpty {
-            SendButton(on: true, stops: true, action: stop)
+            SendButton(on: connected, stops: true, action: stop).disabled(!connected)
         } else {
             SendButton(on: draft.isReady, action: send).disabled(!canSend)
         }

@@ -81,15 +81,6 @@ struct DraftTests {
         #expect(draft.isReady)
     }
 
-    @Test func whatIsWrittenWhileSendingStays() {
-        let draft = Draft()
-        draft.text = "the next one"
-        draft.clear(sent: [], text: "the first one")
-        #expect(draft.text == "the next one")
-        draft.clear(sent: [], text: "the next one")
-        #expect(draft.text.isEmpty)
-    }
-
     @Test func aFileTakenOutWhileItIsSentIsNotKept() async {
         let draft = Draft()
         let machine = UUID()

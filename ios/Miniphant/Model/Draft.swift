@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import MphantFFI
 import Observation
 import UIKit
 import UniformTypeIdentifiers
@@ -22,6 +23,8 @@ final class Attachment: Identifiable {
     /// Small, for its tile.
     let picture: UIImage?
     fileprivate(set) var state = State.sending
+    /// Where it is on the machine, once it is there.
+    var path: String? { if case .sent(let path) = state { path } else { nil } }
     /// Kept until it arrived, for another try.
     @ObservationIgnored fileprivate var data: Data?
     @ObservationIgnored fileprivate var upload: Task<Void, Never>?
@@ -34,8 +37,9 @@ final class Attachment: Identifiable {
     }
 }
 
-/// What the user is writing to a session. It outlives the session's screen,
-/// so going back to the list loses nothing.
+/// What the user is writing to a session, and what of it is on its way. It
+/// outlives the session's screen, so going back to the list loses nothing, and
+/// as a `KeptDraft` the end of the app.
 @MainActor
 @Observable
 final class Draft {
@@ -44,6 +48,24 @@ final class Draft {
 
     var text = ""
     private(set) var attachments: [Attachment] = []
+    /// The messages sent that the conversation does not have yet, in order.
+    private(set) var outgoing: [Outgoing] = []
+    /// Why messages came back, until the user has seen it.
+    var problem: String?
+
+    init() {}
+
+    /// What was kept: what waited is written in the composer again.
+    init(_ kept: KeptDraft) {
+        text = Self.joined(kept.waiting + [kept.text])
+        if kept.unsure { problem = Unsent.unknown.sentence }
+    }
+
+    var kept: KeptDraft {
+        let waiting = outgoing.filter { !$0.isAnswered }
+        return KeptDraft(
+            text: text, waiting: waiting.map(\.message), unsure: waiting.first?.progress == .sent)
+    }
 
     /// Whether there is anything to send, and all of it is on the machine.
     var isReady: Bool {
@@ -51,9 +73,7 @@ final class Draft {
         return (written || !attachments.isEmpty) && paths.count == attachments.count
     }
 
-    var paths: [String] {
-        attachments.compactMap { if case .sent(let path) = $0.state { path } else { nil } }
-    }
+    var paths: [String] { attachments.compactMap(\.path) }
 
     var message: String { Self.message(text, paths: paths) }
 
@@ -62,6 +82,44 @@ final class Draft {
     static func message(_ text: String, paths: [String]) -> String {
         (paths + [text.trimmingCharacters(in: .whitespacesAndNewlines)])
             .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private static func joined(_ texts: [String]) -> String {
+        texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// Everything in the composer went on its way, as the prompt `key`.
+    func sent(as key: UInt64) {
+        outgoing.append(Outgoing(id: key, text: text, files: attachments))
+        text = ""
+        attachments = []
+        problem = nil
+    }
+
+    /// What the hub has not answered yet; `last` is the user's last message
+    /// in the conversation.
+    func hear(_ prompts: [WaitingPrompt], after last: UInt64) {
+        for index in outgoing.indices { outgoing[index].hear(prompts, after: last) }
+    }
+
+    /// These are not sent any more: they are in the composer again, above
+    /// what was written since.
+    func putBack(_ keys: Set<UInt64>, why: Unsent? = nil) {
+        let back = outgoing.filter { keys.contains($0.id) }
+        outgoing.removeAll { keys.contains($0.id) }
+        text = Self.joined(back.map(\.text) + [text])
+        attachments = back.flatMap(\.files) + attachments
+        if let why { problem = why.sentence }
+    }
+
+    /// Forgets the messages that were answered once the conversation has all
+    /// that went out.
+    func settle(in messages: [ChatMessage], working: Bool) {
+        guard outgoing.contains(where: \.isAnswered) else { return }
+        let missing = Outgoing.missing(outgoing, in: messages, working: working)
+        if !missing.contains(where: \.wentOut) {
+            outgoing = missing
+        }
     }
 
     func attach(_ file: PickedFile, to machine: UUID, upload: @escaping Upload) {
@@ -93,12 +151,6 @@ final class Draft {
     func remove(_ attachment: Attachment) {
         attachment.upload?.cancel()
         attachments.removeAll { $0 === attachment }
-    }
-
-    /// What was sent leaves the field; what was added meanwhile stays.
-    func clear(sent: [Attachment], text: String) {
-        attachments.removeAll { attachment in sent.contains { $0 === attachment } }
-        if self.text == text { self.text = "" }
     }
 }
 

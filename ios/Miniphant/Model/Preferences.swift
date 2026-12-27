@@ -69,6 +69,11 @@ final class Preferences {
 
     // MARK: What was last
 
+    /// What is written to each session and was not sent.
+    @ObservationIgnored var drafts: [SessionRef: KeptDraft] {
+        didSet { if drafts != oldValue { keep(try? JSONEncoder().encode(drafts), .drafts) } }
+    }
+
     /// What sessions were started with.
     @ObservationIgnored var started: StartMemory {
         didSet { keep(try? JSONEncoder().encode(started), .started) }
@@ -92,7 +97,7 @@ final class Preferences {
         case terminalFontSize, terminalKeepsSize, keyRow, keepsScreenOn, shells
         case notificationsOff, mutedMachines
         case locksApp, hidesContent
-        case started, lastMachine, deviceMark
+        case drafts, started, lastMachine, deviceMark
     }
 
     init(_ defaults: UserDefaults = .standard) {
@@ -130,6 +135,9 @@ final class Preferences {
         mutedMachines = Set((texts(.mutedMachines) ?? []).compactMap(UUID.init))
         locksApp = flag(.locksApp, false)
         hidesContent = flag(.hidesContent, false)
+        drafts =
+            defaults.data(forKey: Key.drafts.rawValue)
+            .flatMap { try? JSONDecoder().decode([SessionRef: KeptDraft].self, from: $0) } ?? [:]
         started =
             defaults.data(forKey: Key.started.rawValue)
             .flatMap { try? JSONDecoder().decode(StartMemory.self, from: $0) } ?? StartMemory()

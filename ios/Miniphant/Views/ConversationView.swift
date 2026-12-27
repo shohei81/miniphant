@@ -166,14 +166,28 @@ struct ConversationView: View {
     var opensSteps = false
     /// What was answered here.
     var answers: [Answer] = []
+    /// What is on its way into the conversation.
+    var draft: Draft?
+    /// Puts one that waits for the connection back into the composer; `nil`
+    /// while there is one.
+    var takeBack: ((Outgoing) -> Void)?
     let openStep: (ChatMessage) -> Void
     /// The folded steps that are not as `opensSteps` has them.
     @ViewState private var turned: Set<ChatEntry.ID> = []
     @ViewState private var grouping = Grouping()
 
+    /// What may take messages that were sent out of sight.
+    private struct Settling: Equatable {
+        let messages: Int
+        let working: Bool
+        let progress: [Outgoing.Progress]
+    }
+
     var body: some View {
+        let working = session.status == .working
+        let outgoing = Outgoing.missing(draft?.outgoing ?? [], in: chat.messages, working: working)
         let entries = ChatEntry.with(
-            answers, in: grouping.entries(chat.messages, running: session.status == .working))
+            answers, in: grouping.entries(chat.messages, running: working))
         let joined = ChatEntry.joined(entries)
         let matches = search.matches(in: chat.messages)
         let current = search.current(among: matches)
@@ -188,7 +202,7 @@ struct ConversationView: View {
                             } else {
                                 LoadingLine(text: "Reading the conversation…")
                             }
-                        } else if chat.messages.isEmpty {
+                        } else if chat.messages.isEmpty, outgoing.isEmpty {
                             Text("Nothing said in this session yet")
                                 .type(.control).foregroundStyle(Theme.secondary)
                         }
@@ -199,13 +213,14 @@ struct ConversationView: View {
                             )
                             .padding(.top, joined.contains(entry.id) ? -Space.x14 : 0)
                         }
-                        if session.status == .working {
+                        if working {
                             if let activity {
                                 LoadingLine(verbatim: activity)
                             } else if !Self.showsWork(chat.messages) {
                                 LoadingLine(text: "\(session.runs) is working")
                             }
                         }
+                        ForEach(outgoing) { OutgoingView(message: $0, takeBack: takeBack) }
                     }
                     .padding(.horizontal, Space.x16)
                     .padding(.vertical, Space.x12)
@@ -221,6 +236,15 @@ struct ConversationView: View {
                     withAnimation { reader.scrollTo(entry.id, anchor: .center) }
                 }
             }
+        }
+        .task(
+            id: Settling(
+                messages: outgoing.isEmpty ? 0 : chat.messages.count, working: working,
+                progress: draft?.outgoing.map(\.progress) ?? [])
+        ) {
+            draft?.settle(in: chat.messages, working: working)
+            try? await Task.sleep(for: .seconds(Outgoing.patience))
+            if !Task.isCancelled { draft?.settle(in: chat.messages, working: working) }
         }
     }
 
@@ -389,6 +413,37 @@ private struct MessageView: View {
 
     private var copy: some View {
         Button("Copy", symbol: .copy) { UIPasteboard.general.string = message.text }
+    }
+}
+
+/// A message on its way. While it waits for the connection it says so, and can
+/// be taken back.
+private struct OutgoingView: View {
+    let message: Outgoing
+    let takeBack: ((Outgoing) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Space.x6) {
+            if !message.files.isEmpty { MessageFiles(files: message.files.compactMap(file)) }
+            if !message.text.isEmpty { Bubble(text: message.text) }
+            if message.progress == .waits, let takeBack {
+                HStack(spacing: 0) {
+                    Text("Sends once connected").type(.caption).foregroundStyle(Theme.secondary)
+                    IconButton(.undo, "Put back into the message", size: 18) { takeBack(message) }
+                }
+                .padding(.vertical, -Space.x6)
+                .padding(.trailing, -Space.x12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func file(_ attachment: Attachment) -> MessageFile? {
+        attachment.path.map {
+            MessageFile(
+                name: attachment.name, path: $0, picture: attachment.picture != nil,
+                size: attachment.size)
+        }
     }
 }
 

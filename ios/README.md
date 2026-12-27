@@ -78,6 +78,10 @@ It has the pages, the order and the words of the Android app. One icon family
   commands and quick prompts. Files are put on the machine first; their paths
   go in front of the text. Photos become JPEGs of at most 2048 pixels. A text
   that begins with `/` brings up the agent's commands.
+- **Without a connection** a message can be sent all the same: it stands at the
+  end of the conversation, *Sends once connected*, and goes out by itself, or
+  back into the field when that is asked for. One that waited for an hour or was
+  refused comes back into the field too, and the reason stands over it.
 - **Attachments** are tiles, in the composer and with the message that was
   sent: pictures small, other files with name and size. A tap opens a picture
   on the whole screen, to zoom and to share, a text on a sheet, and any other
@@ -135,6 +139,9 @@ restored to another phone: the login on each machine
 (`….ssh-password`). Settings › Security locks the app: it then opens with
 Face ID, Touch ID or the passcode, and its content is covered whenever it is
 not in front; nothing under the cover takes the keyboard.
+
+What is written to a session and what waits for the connection is kept among
+the app's settings, and is in the field again when iOS ended the app meanwhile.
 
 Files that went with messages are kept in the app's cache folder, 200 MB of
 them at most, readable only while the phone is unlocked, and gone with the

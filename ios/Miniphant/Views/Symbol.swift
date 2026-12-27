@@ -94,6 +94,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case terminal
     case textCursorInput = "text-cursor-input"
     case trash = "trash-2"
+    case undo = "undo-2"
     case unplug
     case waypoints
     case wifiOff = "wifi-off"

@@ -29,7 +29,10 @@ final class AppModel {
     }
     /// True while the app is in front; set from the scene's phase.
     var active = true {
-        didSet { plan() }
+        didSet {
+            plan()
+            if !active { keepDrafts() }
+        }
     }
 
     /// Grows whenever a machine's connection is made anew: terminals have to
@@ -97,6 +100,7 @@ final class AppModel {
         planner = NotificationPlanner(
             enabled: preferences.notified, words: speaksJapanese ? .japanese : .english)
         (device, keyFailure) = Self.makeDevice()
+        drafts = preferences.drafts.mapValues { Draft($0) }
         let kept =
             defaults.data(forKey: Self.machinesKey)
             .flatMap { try? JSONDecoder().decode([MachineRecord].self, from: $0) } ?? []
@@ -509,6 +513,7 @@ final class AppModel {
         saveRecords()
         path.removeAll { $0.machine == machine.id }
         drafts = drafts.filter { $0.key.machine != machine.id }
+        keepDrafts()
         readers = readers.filter { $0.key.machine != machine.id }
         preferences.mutedMachines.remove(machine.id)
         preferences.started.forget(machine.id)
@@ -565,6 +570,19 @@ final class AppModel {
             self.leaveSetUp(on: machine)
             let snapshot = Self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
+        }
+        machine.onPrompts = { [weak self, weak machine] session, prompts in
+            guard let self, let machine else { return }
+            let said = machine.sessionChat(for: session).messages.last { $0.role == .user }
+            self.draft(for: SessionRef(machine: machine.id, session: session))
+                .hear(prompts, after: said?.seq ?? 0)
+            self.keepDrafts()
+        }
+        machine.onReturned = { [weak self, weak machine] session, prompts, why in
+            guard let self, let machine else { return }
+            self.draft(for: SessionRef(machine: machine.id, session: session))
+                .putBack(Set(prompts.map(\.key)), why: why)
+            self.keepDrafts()
         }
         machine.onReset = { [weak self, weak machine] in
             guard let self, let machine else { return }
@@ -667,6 +685,30 @@ final class AppModel {
         let draft = Draft()
         drafts[ref] = draft
         return draft
+    }
+
+    /// Sends what is written to the session, now or once its machine is there
+    /// again.
+    func send(to ref: SessionRef, on machine: HubSession) throws {
+        let draft = draft(for: ref)
+        draft.sent(as: try machine.sendPrompt(draft.message, session: ref.session))
+        keepDrafts()
+    }
+
+    /// Puts a message that waits into the composer again.
+    func takeBack(_ message: Outgoing, to ref: SessionRef, on machine: HubSession) async {
+        guard await machine.takeBack(prompt: message.id) else { return }
+        draft(for: ref).putBack([message.id])
+        keepDrafts()
+    }
+
+    /// Keeps what is written and what waits for the next start, but for the
+    /// sessions that have ended: no other one gets their number.
+    private func keepDrafts() {
+        preferences.drafts = drafts.mapValues(\.kept).filter { ref, kept in
+            guard !kept.isEmpty, let machine = machine(id: ref.machine) else { return false }
+            return !machine.knowsSessions || machine.session(id: ref.session) != nil
+        }
     }
 
     /// What reads the session's question, shared by the list and its screen.
