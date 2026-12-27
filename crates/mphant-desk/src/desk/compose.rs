@@ -1583,8 +1583,6 @@ impl Desk {
         Some(at as u32)
     }
 
-    /// A key right after one that meant nothing on a card means nothing
-    /// either: it is a word, and no answer.
     /// When the card on show takes keys again, after others were typed.
     pub(super) fn card_until(&self) -> Option<Instant> {
         let pane = self.pane();
@@ -1594,6 +1592,8 @@ impl Desk {
         Some(since + TYPING)
     }
 
+    /// A key right after one that meant nothing on a card means nothing
+    /// either: it is a word, and no answer.
     pub(super) fn is_mistyped(&mut self) -> bool {
         let goes_on = |at: &mut Instant| at.elapsed() < TYPING;
         self.mistyped = self.mistyped.take_if(goes_on).map(|_| Instant::now());
