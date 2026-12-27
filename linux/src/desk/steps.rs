@@ -1,7 +1,7 @@
 //! What an agent did, as a timeline: one row a step, with what went into it
 //! and what came out below the ones that are open.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::pango;
@@ -32,6 +32,8 @@ struct Row {
     took: gtk::Label,
     detail: gtk::Box,
     step: Step,
+    /// The number of `step`, for a click.
+    seq: Rc<Cell<u64>>,
     open: Below,
 }
 
@@ -134,11 +136,12 @@ impl Row {
         root.append(&detail);
 
         let click = gtk::GestureClick::new();
-        let seq = step.seq;
+        let seq = Rc::new(Cell::new(step.seq));
+        let clicked = seq.clone();
         click.connect_released(move |gesture, _, _, _| {
             // Not also a click on the block around it.
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            pressed(seq);
+            pressed(clicked.get());
         });
         line.add_controller(click);
         let row = Self {
@@ -152,6 +155,7 @@ impl Row {
             took,
             detail,
             step: step.clone(),
+            seq,
             open: Below::Nothing,
         };
         row.draw();
@@ -161,6 +165,7 @@ impl Row {
     fn show(&mut self, step: &Step) {
         if self.step != *step {
             self.step = step.clone();
+            self.seq.set(step.seq);
             self.draw();
         }
     }
@@ -346,5 +351,37 @@ mod tests {
         assert_eq!(first_lines(text, 5), (text, 0));
         assert_eq!(last_lines(text, 5), (text, 0));
         assert_eq!(last_lines("", usize::MAX), ("", 0));
+    }
+
+    #[gtk::test]
+    fn a_click_is_on_the_step_the_row_shows_now() {
+        let pressed: Rc<RefCell<Vec<u64>>> = Rc::default();
+        let told = pressed.clone();
+        let timeline = Timeline::new(move |seq| told.borrow_mut().push(seq));
+        let step = |seq| Step {
+            seq,
+            kind: StepKind::Run,
+            title: format!("Step {seq}"),
+            target: None,
+            added: None,
+            removed: None,
+            took_ms: None,
+            failed: false,
+            running: false,
+        };
+        let click_all = || {
+            for row in timeline.rows.borrow().iter() {
+                let controllers = row.line.observe_controllers();
+                let click = controllers.item(0).and_downcast::<gtk::GestureClick>();
+                let click = click.expect("a row is clicked");
+                click.emit_by_name::<()>("released", &[&1, &0.0, &0.0]);
+            }
+            pressed.take()
+        };
+        timeline.show(&[step(1), step(3)]);
+        assert_eq!(click_all(), [1, 3]);
+        // One that was late stands between them.
+        timeline.show(&[step(1), step(2), step(3)]);
+        assert_eq!(click_all(), [1, 2, 3]);
     }
 }
