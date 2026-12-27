@@ -6,14 +6,16 @@ import GhosttyKit
 /// keyboard, mouse, IME and clipboard plumbing libghostty leaves to its host.
 /// The input handling follows Ghostty's own macOS surface view.
 final class GhosttySurfaceView: NSView {
-    /// Called once when the command's process ends.
+    /// Called once when the command's process ends, unless `close()` came
+    /// first. The surface may be closed there.
     var onExit: (() -> Void)?
     /// Called when the size of a character, or how many fit, changed.
     var onGrid: (() -> Void)?
     /// Called before a click reaches the program.
     var onMouseDown: (() -> Void)?
 
-    private let runtime: GhosttyRuntime
+    /// Without one, as in tests, the view never starts a surface.
+    private let runtime: GhosttyRuntime?
     /// For a view of the size it is given.
     private let command: (CGSize) -> String
     /// Freed in `deinit`, which is why it is readable off the main actor.
@@ -31,7 +33,7 @@ final class GhosttySurfaceView: NSView {
     private var pointer = NSCursor.iBeam
     private var windowObservers: [NSObjectProtocol] = []
 
-    init(runtime: GhosttyRuntime, command: @escaping (CGSize) -> String) {
+    init(runtime: GhosttyRuntime?, command: @escaping (CGSize) -> String) {
         self.runtime = runtime
         self.command = command
         super.init(frame: .zero)
@@ -57,6 +59,7 @@ final class GhosttySurfaceView: NSView {
 
     /// Ends the command's process and releases the surface.
     func close() {
+        onExit = nil
         removeWindowObservers()
         guard let surface else { return }
         self.surface = nil
@@ -68,7 +71,7 @@ final class GhosttySurfaceView: NSView {
     /// The surface starts with the first layout inside a window: it needs the
     /// window's backing scale, and its real size right after creation.
     private func startIfReady() {
-        guard surface == nil, !exited, let window, let app = runtime.app,
+        guard surface == nil, !exited, let window, let app = runtime?.app,
             bounds.width > 0, bounds.height > 0
         else { return }
 
@@ -98,7 +101,11 @@ final class GhosttySurfaceView: NSView {
     func childDidExit() {
         guard !exited else { return }
         exited = true
-        onExit?()
+        // libghostty tells from inside a call on the surface, which must not
+        // be freed before that returns.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onExit?() }
+        }
     }
 
     /// Surface-targeted actions from libghostty; `false` means not handled.
@@ -280,7 +287,9 @@ final class GhosttySurfaceView: NSView {
 
     /// Lets a `light:…,dark:…` theme follow the app's appearance.
     private func updateColorScheme() {
-        if let surface { ghostty_surface_set_color_scheme(surface, runtime.colorScheme) }
+        if let surface, let runtime {
+            ghostty_surface_set_color_scheme(surface, runtime.colorScheme)
+        }
     }
 
     // MARK: - Focus
