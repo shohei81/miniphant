@@ -1610,9 +1610,10 @@ async fn an_earlier_conversation_is_found_by_what_was_said_in_it() {
         panic!("{found:?}");
     };
     assert!(!truncated);
+    // The stand-in says it again.
     assert_eq!(
-        (one.role, one.text.as_str()),
-        (Role::User, "where is the loom")
+        (one.role, one.text.as_str(), one.messages),
+        (Role::Agent, "you said where is the loom", 2)
     );
     assert_eq!(one.conversation.title, "where is the loom");
     assert_eq!(one.conversation.session.as_ref(), Some(&session));

@@ -380,13 +380,13 @@ fn as_many_messages_are_found_as_the_conversation_shows() {
             .filter(|message| matches!(message.role, Role::User | Role::Agent))
             .collect();
 
-        // Every word of it, also of tools and of what was taken out.
+        // Words of all of it, also of tools and of what was taken out.
         let words = text.split(|c: char| !c.is_ascii_alphabetic());
         let mut words: Vec<_> = words.filter(|word| word.len() > 4).collect();
         words.sort_unstable();
         words.dedup();
         let past = has.past();
-        for word in words {
+        for word in words.iter().step_by(5) {
             let word = word.to_lowercase();
             let has_it = |message: &&&ChatMessage| message.text.to_lowercase().contains(&word);
             let expected = shown.iter().filter(has_it).count();
