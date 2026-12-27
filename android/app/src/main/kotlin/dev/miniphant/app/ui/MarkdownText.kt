@@ -138,26 +138,30 @@ fun MarkdownText(
     style: TextStyle = Theme.type.body,
     highlight: Highlight? = null,
 ) {
-    val blocks = remember(text) { Markdown.parse(markdownPieces(text)) }
+    val blocks = remember(text) { parsed(text) }
     Blocks(blocks, style, modifier, highlight)
 }
 
-/** How many matches of [query] [MarkdownText] shows for [text]: what it shows, not how it is written. */
-fun markdownMatches(text: String, query: String): Int = matches(Markdown.parse(markdownPieces(text)), query)
+fun parsed(text: String): List<Block> = Markdown.parse(markdownPieces(text))
+
+/** What [MarkdownText] shows of [blocks] for a search to look through: the words as they are read, not as they are written. */
+fun wordsOf(blocks: List<Block>): List<String> = blocks.flatMap(::wordsOf)
+
+private fun wordsOf(block: Block): List<String> =
+    when (block) {
+        is Block.Paragraph -> listOf(shown(block.text))
+        is Block.Heading -> listOf(shown(block.text))
+        is Block.Code -> listOf(block.text)
+        is Block.Table -> (listOf(block.headers) + block.rows).flatMap { row -> row.map(::shown) }
+        // Drawn, so found by nothing.
+        is Block.Svg, is Block.Image, is Block.Formula, Block.Rule -> emptyList()
+        is Block.Items -> block.items.flatMap(::wordsOf)
+        is Block.Quote -> wordsOf(block.blocks)
+    }
 
 private fun matches(blocks: List<Block>, query: String): Int = blocks.sumOf { matches(it, query) }
 
-private fun matches(block: Block, query: String): Int =
-    when (block) {
-        is Block.Paragraph -> occurrences(shown(block.text), query).size
-        is Block.Heading -> occurrences(shown(block.text), query).size
-        is Block.Code -> occurrences(block.text, query).size
-        is Block.Table -> (listOf(block.headers) + block.rows).sumOf { row -> row.sumOf { occurrences(shown(it), query).size } }
-        // Drawn, so found by nothing.
-        is Block.Svg, is Block.Image, is Block.Formula, Block.Rule -> 0
-        is Block.Items -> block.items.sumOf { matches(it, query) }
-        is Block.Quote -> matches(block.blocks, query)
-    }
+private fun matches(block: Block, query: String): Int = wordsOf(block).sumOf { occurrences(it, query).size }
 
 /** [highlight] counts its current match from the start of [blocks]. */
 @Composable

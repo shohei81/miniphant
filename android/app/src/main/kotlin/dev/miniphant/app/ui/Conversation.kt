@@ -48,7 +48,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import dev.miniphant.app.Answer
+import dev.miniphant.app.Markdown.Block
 import dev.miniphant.app.R
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -112,7 +114,8 @@ fun Conversation(
     }
 
     // How many matches each message has, oldest first, and so where the current one is.
-    val counts = remember(messages, query) { if (query == null) emptyList() else messages.map { it.matches(query) } }
+    val words = remember(query == null) { Words() }
+    val counts = remember(messages, query) { if (query == null) emptyList() else words.matches(messages, query) }
     val total = counts.sum()
     SideEffect { search.total = total }
     val current = if (query == null) -1 else search.current
@@ -273,13 +276,29 @@ private fun FoldLine(summary: String, open: Boolean, onToggle: () -> Unit) {
 /** Something the agent did. */
 private val ChatMessage.isStep: Boolean get() = role == ChatRole.ACTION
 
-/** How many times [query] is in what this message shows. */
-private fun ChatMessage.matches(query: String): Int =
-    when (role) {
-        ChatRole.AGENT -> markdownMatches(text, query)
-        ChatRole.ACTION -> occurrences(said, query).size
-        else -> occurrences(text, query).size
+/**
+ * What the messages of a conversation show, for a search to look through.
+ * Reading a reply with [parse] takes far longer than looking through it, so
+ * each is read once: one that grew is another message, the rest stay the same.
+ */
+class Words(private val parse: (String) -> List<Block> = ::parsed) {
+    private var read = IdentityHashMap<ChatMessage, List<String>>()
+
+    /** How many times [query] is in each of [messages]. */
+    fun matches(messages: List<ChatMessage>, query: String): List<Int> {
+        val before = read
+        read = IdentityHashMap(messages.size)
+        return messages.map { message ->
+            val words = before[message] ?: when (message.role) {
+                ChatRole.AGENT -> wordsOf(parse(message.text))
+                ChatRole.ACTION -> listOf(message.said)
+                else -> listOf(message.text)
+            }
+            read[message] = words
+            words.sumOf { occurrences(it, query).size }
+        }
     }
+}
 
 /** One entry of the conversation, with what is searched for in it [highlight]ed. */
 @Composable
