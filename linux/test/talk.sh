@@ -49,6 +49,25 @@ expect "both go out in order once it is back" 'And commit it\x1b[201~\r'
 hides "nothing waits any more" "$waits"
 shot sent 6
 
+# A command longer than the window is read to its end before it is answered.
+say "ask long"
+key Return
+shows "it asks" "$(either "May the agent do this?" 実行してよいですか)"
+shot asks-long 1
+xdotool windowsize "$window" 1400 1300
+sleep 2
+shows "the card says how much is below" "$(either " more lines" あと)"
+shot asks-long-narrow
+: >/tmp/typed
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do key ctrl+d; done
+shows "the keys lead to its end" "$(either "The end" ここまで)"
+shot asks-long-end
+expect "and answer nothing" ""
+key 1
+expect "then a digit answers" "1"
+xdotool windowsize "$window" 2560 1640
+sleep 1
+
 # Its agent rests, and those it started go on.
 say "agents"
 key Return

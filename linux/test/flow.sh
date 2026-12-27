@@ -257,7 +257,7 @@ shot ended
 key space b u
 sleep 4
 is "it is back in its window" "$(windows)" 2
-at "at its place" "*[0-9] dotfiles*"
+at "at its place, with its number" "*2 dotfiles*"
 shot reopened
 
 # 7. Out of whatever runs in a terminal.
@@ -349,7 +349,7 @@ reset() {
     [ -z "$base" ] || ! key q || [ "$(state)" != "$base" ] || return 0
     line "tabo"
     line "on"
-    line "b 3"
+    line "b 2"
     line "vs 1"
     key ctrl+w l
     sleep 0.2

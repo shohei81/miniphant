@@ -6,7 +6,8 @@ transcript. It answers by itself:
 
     a prompt     works for three seconds, takes seven steps, one of which
                  fails, and answers with Markdown, a formula and a table
-    ask          asks for permission, as before a command
+    ask          asks for permission, as before a command; `ask long` before
+                 one of 2000 characters
     choose       asks a question with explained answers, one of them in
                  words of one's own
     long         answers with many lines
@@ -27,6 +28,7 @@ import select
 import signal
 import sys
 import termios
+import textwrap
 import time
 import tty
 import unicodedata
@@ -87,6 +89,7 @@ MENU = [
     ("/release-notes", "Write the notes of a release (project)"),
     ("/review", "Review the changes of this branch"),
 ]
+LONG = ("cargo build --release --target aarch64-apple-darwin && " * 40)[:1980] + " # the very last one"
 ANSWERS = [("Postgres (Recommended)", "Runs on the server already; backups are set up there"),
            ("SQLite", "One file beside the service"), ("Type something else", "")]
 PICKER = ["Default (recommended) ✔  Opus 5.6", "Opus                     For complex work",
@@ -155,7 +158,8 @@ class Agent:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         self.last, self.text, self.at, self.insert = None, "", 0, True
         self.lines = ["\x1b[1mClaude Code\x1b[0m stand-in", os.getcwd(), ""]
-        self.asking, self.stopped = False, False
+        # The command it asks about.
+        self.asking, self.stopped = None, False
         # The answer the mark is on, and the user's own words.
         self.choosing, self.words = None, ""
         self.picking, self.config, self.chosen, self.model = False, False, 0, "Opus 5.6"
@@ -245,10 +249,17 @@ class Agent:
         elif self.asking:
             fence = "╌" * cols
             bottom = [rule, " Bash command", " Build the release from nothing", "", fence,
-                      " rm -rf target/ && cargo build --release", fence, "",
+                      " " + self.asking, fence, "",
                       " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and do not ask again for: rm -rf target/",
                       "   3. No, and tell Claude what to do differently", "", " esc to cancel"]
-            place = (height, 1)
+            # Where it has no room for all, its beginning is left out, and a row above the keys says so.
+            bottom = [part for line in bottom for part in textwrap.wrap(
+                line, cols, subsequent_indent="      " if ". " in line[:6] else " ", drop_whitespace=False) or [""]]
+            if len(bottom) > height:
+                gone = len(bottom) - height + 1
+                bottom = [*bottom[gone:-1], f" ↑ {gone} more lines", bottom[-1]]
+            chosen = next(at for at, line in enumerate(bottom) if line.startswith(" ❯"))
+            place = (height - len(bottom) + chosen + 1, 2)
         elif self.choosing is not None:
             bottom = [rule, "  Ask · Database", "", "  Where should the invoices be kept?"]
             for i, (label, detail) in enumerate(ANSWERS):
@@ -267,7 +278,7 @@ class Agent:
             before = self.text[:self.at].split("\n")
             bottom += [rule, "❯\xa0" + field[0], *("  " + line for line in field[1:]), rule, mode]
             place = (height - 2 - len(field) + len(before), 3 + width(before[-1]))
-        room = height - len(bottom)
+        room = max(0, height - sum(rows(line, cols) for line in bottom))
         # What it does stands right over the field.
         shown, free = [], room - (3 if status else 0)
         for line in reversed(self.lines):
@@ -311,8 +322,12 @@ class Agent:
             return
         self.note("user", text)
         self.stopped = False
-        if text == "ask":
-            self.asking = True
+        if text in ("ask", "ask long"):
+            self.work(0.5, "Working")
+            self.asking = LONG if text == "ask long" else "rm -rf target/ && cargo build --release"
+            given = {"command": self.asking, "description": "Build the release from nothing"}
+            self.asked = f"toolu_{uuid.uuid4().hex[:16]}"
+            self.note("assistant", [{"type": "tool_use", "id": self.asked, "name": "Bash", "input": given}])
             return
         if text == "choose":
             self.choosing, self.words = 0, ""
@@ -377,7 +392,8 @@ class Agent:
             return
         if self.asking:
             if key in ("1", "2", "3", "\r", "\x1b"):
-                self.asking = False
+                self.asking = None
+                self.note("user", [{"type": "tool_result", "tool_use_id": self.asked, "content": "done"}])
                 self.lines += [f"picked {key!r}", ""]
         elif key == "\x03":
             self.stopped = True
