@@ -97,8 +97,8 @@ pub struct Device {
     pulse: watch::Sender<Pulse>,
     /// Where each hub answered last, by its certificate.
     answered: Mutex<HashMap<[u8; 32], SocketAddr>>,
-    /// Looks whether this machine slept, from the first time it reaches for
-    /// another.
+    /// Looks whether this machine slept, from the first client on that is to
+    /// hear of it.
     looking: OnceLock<AbortHandle>,
     /// What the codes it was paired with seal other machines with.
     pub(crate) shares: introduce::Shares,
@@ -223,7 +223,13 @@ impl Device {
         self.pulse.send_modify(|pulse| pulse.beat += 1);
     }
 
-    pub(crate) fn pulse(&self) -> watch::Receiver<Pulse> {
+    /// For a client to hear what happens to this device's network and sleep.
+    pub(crate) fn pulse(self: &Arc<Self>) -> watch::Receiver<Pulse> {
+        // A phone's app hears of both from the system, and each look at the
+        // clock there costs battery.
+        if !cfg!(any(target_os = "ios", target_os = "android")) {
+            self.look_after();
+        }
         self.pulse.subscribe()
     }
 
@@ -257,7 +263,6 @@ impl Device {
         if self.pulse.borrow().asleep {
             return Err(Error::Closed("this device sleeps".into()));
         }
-        self.look_after();
         let answered = || self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(last) = answered().get(&hub).copied().map(Place::At)
             && let Some(at) = places.iter().position(|place| *place == last)
@@ -457,6 +462,18 @@ mod tests {
         let secret = hex::decode(secret).unwrap().try_into().unwrap();
         let device = Device::new(DeviceKey::from_bytes(secret));
         assert_eq!(hex::encode(&device.id()), public);
+    }
+
+    /// Each look at the clock wakes the processor.
+    #[tokio::test]
+    async fn the_clock_is_looked_at_only_once_a_client_is_to_hear_of_it() {
+        let device = Device::new(DeviceKey::generate());
+        let runtime = tokio::runtime::Handle::current().metrics();
+        let running = || runtime.num_alive_tasks();
+        assert!(device.reach([7; 32], Vec::new(), ALPN).await.is_err());
+        assert_eq!(running(), 0);
+        let _pulse = device.pulse();
+        assert_eq!(running(), 1);
     }
 
     #[test]
