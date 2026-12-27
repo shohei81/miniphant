@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1130,8 +1130,7 @@ impl Terminals {
     }
 
     /// The session as the list has it. Whoever changes anything of it calls
-    /// [`Self::publish`] after that, or [`Self::publish_one`] where it may be
-    /// what it was, or has the terminal read again.
+    /// [`Self::publish`] after that, or has the terminal read again.
     fn session(&self, terminal: &Terminal, places: &HashMap<String, Place>) -> Session {
         let live = terminal.live();
         let changes = live.cwd.as_ref().and_then(|cwd| self.0.tallies.get(cwd));
@@ -1142,17 +1141,22 @@ impl Terminals {
     }
 
     /// Tells every device the sessions, if this one is not on the list as it
-    /// is now. The others are not looked at for that.
-    fn publish_one(&self, terminal: &Terminal) {
+    /// is now. The others are not looked at for that. False when that cannot
+    /// be said yet: a list is just being made, which may have it as it was, and
+    /// waits for sessions that are busy.
+    fn publish_one(&self, terminal: &Terminal) -> bool {
         let listed = {
-            // A list that is just being made may still have it as it was.
-            let places = self.0.places.lock().expect("places lock");
+            let places = match self.0.places.try_lock() {
+                Err(TryLockError::WouldBlock) => return false,
+                places => places.expect("places lock"),
+            };
             let now = self.session(terminal, &places);
             self.0.list.borrow().contains(&now)
         };
         if !listed {
             self.publish();
         }
+        true
     }
 
     /// Tells every device the sessions, if they changed.
@@ -1321,8 +1325,7 @@ impl Terminals {
                     match key.as_str() {
                         CONVERSATION => {
                             live.hooked(value);
-                            drop(live);
-                            self.publish_one(&terminal);
+                            due.insert(id, Instant::now());
                             self.stir();
                         }
                         SAYS => {
@@ -1442,8 +1445,8 @@ impl Terminals {
         if crew {
             self.0.crews.notify_one();
         }
-        self.publish_one(&terminal);
-        [settles, again].into_iter().flatten().min()
+        let untold = (!self.publish_one(&terminal)).then_some(SETTLED);
+        [settles, again, untold].into_iter().flatten().min()
     }
 
     // ── Keeping up with what the screens do not say ────────────────────
@@ -2205,30 +2208,30 @@ pub(crate) mod tests {
         let quiet = open(&terminals, &home, viewport(80, 24)).await;
         let loud = open(&terminals, &home, viewport(80, 24)).await;
         let mut view = terminals.attach(&loud, viewport(80, 24), true).unwrap();
-        // The keeper looks at every session. Until it has nothing to do.
-        let long_ago = Instant::now().checked_sub(STIRRED * 2).unwrap();
-        *terminals.0.stirred.lock().unwrap() = long_ago;
-        sleep(KEEP * 3).await;
+        listed(&terminals, |s| s.id == loud && s.cwd.is_some()).await;
 
+        // On threads of its own: whoever waits for the quiet one holds up the
+        // runtime, and with it every timer.
+        let (host, id) = (terminals.host().unwrap(), loud.parse().unwrap());
         let busy = terminals.terminal(&quiet).unwrap();
-        let (is, held) = oneshot::channel();
-        let (over, ends) = std::sync::mpsc::channel::<()>();
-        let holds = spawn_blocking(move || {
-            let _live = busy.live();
-            is.send(()).unwrap();
-            let _ = ends.recv_timeout(Duration::from_secs(5));
+        let live = busy.live();
+        let lists = terminals.clone();
+        let making = std::thread::spawn(move || lists.publish());
+        let (tells, told) = std::sync::mpsc::channel();
+        let reads = terminals.clone();
+        let reading = std::thread::spawn(move || {
+            // Once a list is being made, it is read again soon.
+            let soon = |again: Option<Duration>| again.is_some_and(|again| again <= SETTLED);
+            while !soon(reads.look(&host, id, Instant::now())) {
+                std::thread::sleep(SETTLED);
+            }
+            let _ = tells.send(());
         });
-        held.await.unwrap();
-        for word in ["one", "two"] {
-            let line = format!("echo {word}-$((1+1))\n");
-            view.write(line.as_bytes()).unwrap();
-            until(&mut view, &format!("{word}-2")).await;
-            // It is read by then.
-            sleep(UNSETTLED * 3).await;
-        }
-        assert!(!holds.is_finished(), "it waited for the other one");
-        drop(over);
-        holds.await.unwrap();
+        let read = told.recv_timeout(Duration::from_secs(10));
+        drop(live);
+        making.join().unwrap();
+        read.expect("it waited for the other one");
+        reading.join().unwrap();
 
         view.write(b"printf '\\033]2;mine\\007'\n").unwrap();
         let named = listed(&terminals, |s| s.title.as_deref() == Some("mine")).await;
