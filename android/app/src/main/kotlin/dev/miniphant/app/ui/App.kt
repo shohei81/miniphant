@@ -19,6 +19,7 @@ import dev.miniphant.app.Asks
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.MiniphantApp
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.SshShell
 import dev.miniphant.app.Visible
 import dev.miniphant.app.main
 import dev.miniphant.app.of
@@ -48,6 +49,9 @@ private sealed interface Screen {
     data class SetUp(val key: SessionKey) : Screen
 
     data class Machine(val id: String) : Screen
+
+    /** The shell over SSH on the machine [id]. */
+    data class SshShell(val id: String) : Screen
 
     /** What may be wrong with the machine [id]. */
     data class Diagnostics(val id: String) : Screen
@@ -79,6 +83,7 @@ private sealed interface Screen {
             is Device -> "device|$id"
             is Machine -> "machine|$id"
             is Diagnostics -> "diagnostics|$id"
+            is SshShell -> "ssh-shell|$id"
             is AddMachine -> "add-machine|${again.orEmpty()}"
             is OverSsh -> "over-ssh|${machine.orEmpty()}"
             is Connected -> "connected|$machine|${other.orEmpty()}"
@@ -101,6 +106,7 @@ private sealed interface Screen {
                 "device" -> Device(parts[1])
                 "machine" -> Machine(parts[1])
                 "diagnostics" -> Diagnostics(parts[1])
+                "ssh-shell" -> SshShell(parts[1])
                 "add-machine" -> AddMachine(parts.getOrNull(1)?.ifEmpty { null })
                 "over-ssh" -> OverSsh(parts[1].ifEmpty { null })
                 "connected" -> Connected(parts[1], parts.getOrNull(2)?.ifEmpty { null })
@@ -289,12 +295,23 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     opened = ::show,
                     newSession = { open(Screen.NewSession(screen.id, it)) },
                     connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
+                    sshShell = { open(Screen.SshShell(screen.id)) },
                     diagnostics = { open(Screen.Diagnostics(screen.id)) },
                     back = { leave() },
                 ),
             )
 
             is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+
+            is Screen.SshShell -> {
+                val signIn = hubs.sshOf(screen.id)
+                val machine = machines.find { it.id == screen.id }
+                if (signIn == null || machine == null) {
+                    LaunchedEffect(Unit) { leave() }
+                } else {
+                    SshTerminalScreen(app.sshShells, habits, SshShell(signIn), machine.name, onBack = { leave() })
+                }
+            }
 
             is Screen.AddMachine -> AddMachineScreen(
                 hubs,
@@ -309,6 +326,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 app.phone,
                 habits,
                 app.sshKeys,
+                app.sshShells,
                 signIn = screen.machine?.let(hubs::sshOf),
                 go = machines.find { it.id == screen.machine }?.status is Status.HubStopped,
                 onAdd = { connected(hubs.add(it.joined, it.name, it.ssh), screen.machine) },

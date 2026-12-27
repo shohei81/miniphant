@@ -46,6 +46,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var shells: Shells
         private set
+    lateinit var sshShells: SshShells
+        private set
     val log = ConnectionLog()
 
     override fun onCreate() {
@@ -58,6 +60,7 @@ class MiniphantApp : Application() {
         phone = ThisPhone(this, habits.mark)
         hubs = HubRepository(MachineStore(this), SealedDevices(this), phone, sshKeys, scope, log) { it.describeStatus(speaking.resources) }
         shells = Shells(hubs, habits)
+        sshShells = SshShells(sshKeys)
         sent = SentFiles(cacheDir, hubs::download)
         drafts = Drafts(speaking, hubs, sent, scope)
         questions = Questions(hubs::question, hubs::answer, scope)

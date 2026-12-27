@@ -41,6 +41,8 @@ class MachineWays(
     val newSession: (folder: String) -> Unit,
     /** To add the machine anew in place of this one; over SSH when it is reached that way. */
     val connectAgain: () -> Unit,
+    /** The shell over SSH, for which no hub is needed. */
+    val sshShell: () -> Unit,
     val diagnostics: () -> Unit,
     val back: () -> Unit,
 )
@@ -93,8 +95,9 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                     SettingsRow(
                         stringResource(R.string.machine_shell),
                         icon = R.drawable.ic_square_terminal,
-                        enabled = machine.controllable && !commands.busy,
+                        enabled = (machine.controllable || machine.on && machine.ssh != null) && !commands.busy,
                         onClick = {
+                            if (!machine.controllable) return@SettingsRow ways.sshShell()
                             commands.send {
                                 val shell = hubs.newSession(machine.id, NewSession("~"))
                                 ways.opened(SessionKey(machine.id, shell))

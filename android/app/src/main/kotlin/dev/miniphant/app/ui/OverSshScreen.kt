@@ -48,6 +48,8 @@ import dev.miniphant.app.R
 import dev.miniphant.app.SSH_PORT
 import dev.miniphant.app.SshKey
 import dev.miniphant.app.SshKeys
+import dev.miniphant.app.SshShell
+import dev.miniphant.app.SshShells
 import dev.miniphant.app.SshSignIn
 import dev.miniphant.app.ThisPhone
 import dev.miniphant.app.explain
@@ -80,6 +82,7 @@ fun OverSshScreen(
     phone: ThisPhone,
     habits: Habits,
     keys: SshKeys,
+    shells: SshShells,
     signIn: SshSignIn?,
     go: Boolean,
     onAdd: (Addition) -> Unit,
@@ -89,7 +92,7 @@ fun OverSshScreen(
     val form = rememberSaveable(saver = SshForm.saver(habits, signIn)) { SshForm(habits, signIn) }
     val absent = form.absent
     if (absent != null) {
-        NoHub(form, absent, phone, habits, keys, onAdd)
+        NoHub(form, absent, phone, habits, keys, shells, onAdd)
         return
     }
     Page(top = { DetailBar(stringResource(R.string.over_ssh), onBack) }, keyboard = true) { padding ->
@@ -424,17 +427,45 @@ private fun HostKeySheet(asked: SshForm.HostKey, host: String, onTrust: () -> Un
     }
 }
 
-/** The machine lets this phone in but has no hub, or one too old: how to install it, and a terminal all the same. */
+/** The line that installs Miniphant or updates it, to be copied. */
 @Composable
-private fun NoHub(form: SshForm, absent: SshForm.Absent, phone: ThisPhone, habits: Habits, keys: SshKeys, onAdd: (Addition) -> Unit) {
+fun InstallLine() {
     val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clip(Control).background(Theme.colors.code).padding(start = Theme.space.x12),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(breaking(INSTALL_LINE), Modifier.weight(1f).padding(vertical = Theme.space.x10), style = Theme.type.code)
+        CopyAction(stringResource(R.string.copy)) { context.copy("Miniphant", INSTALL_LINE) }
+    }
+}
+
+/** The machine lets this phone in but has no hub, or one too old: that is installed in a terminal, and then it goes on by itself. A terminal is to be had all the same. */
+@Composable
+private fun NoHub(form: SshForm, absent: SshForm.Absent, phone: ThisPhone, habits: Habits, keys: SshKeys, shells: SshShells, onAdd: (Addition) -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val ownName = stringResource(R.string.ssh_phone_key)
     var terminal by rememberSaveable { mutableStateOf(false) }
+    var installs by rememberSaveable { mutableStateOf(false) }
     val name = form.name.trim().ifEmpty { shortHost(absent.signIn.host) }
+    fun connect() {
+        scope.launch { form.connect(phone, keys, ownName, resources, onAdd) }
+    }
+    val installer = SshShell(absent.signIn, INSTALL_LINE)
+    val installed = shells[installer]?.detached != null
+    LaunchedEffect(installed) {
+        if (!installed) return@LaunchedEffect
+        shells.close(installer)
+        installs = false
+        connect()
+    }
+    if (installs) {
+        SshTerminalScreen(shells, habits, installer, name, onBack = { installs = false })
+        return
+    }
     if (terminal) {
-        SshTerminalScreen(keys, habits, absent.signIn, name, onBack = { terminal = false })
+        SshTerminalScreen(shells, habits, SshShell(absent.signIn), name, onBack = { terminal = false })
         return
     }
     BackHandler { form.absent = null }
@@ -448,7 +479,7 @@ private fun NoHub(form: SshForm, absent: SshForm.Absent, phone: ThisPhone, habit
         ) {
             Icon(painterResource(R.drawable.ic_server), null, Modifier.size(Theme.size.emptyIcon), tint = Theme.colors.tertiary)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.space.x6)) {
-                Text(stringResource(if (absent.old) R.string.hub_old_title else R.string.no_hub_title), style = Theme.type.pageTitle, textAlign = TextAlign.Center)
+                Text(stringResource(if (absent.old) R.string.hub_old_title else R.string.no_hub_title, name), style = Theme.type.pageTitle, textAlign = TextAlign.Center)
                 Text(
                     stringResource(if (absent.old) R.string.hub_old_body else R.string.no_hub_body),
                     Modifier.padding(horizontal = Theme.space.x12),
@@ -457,20 +488,14 @@ private fun NoHub(form: SshForm, absent: SshForm.Absent, phone: ThisPhone, habit
                     textAlign = TextAlign.Center,
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().clip(Control).background(Theme.colors.code).padding(start = Theme.space.x12),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(breaking(INSTALL_LINE), Modifier.weight(1f).padding(vertical = Theme.space.x10), style = Theme.type.code)
-                CopyAction(stringResource(R.string.copy)) { context.copy("Miniphant", INSTALL_LINE) }
-            }
+            InstallLine()
             if (form.busy) {
                 SshProgress(form)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
                     PillButton(
-                        stringResource(R.string.try_again),
-                        onClick = { scope.launch { form.connect(phone, keys, ownName, resources, onAdd) } },
+                        stringResource(if (absent.old) R.string.update_now else R.string.agent_install),
+                        onClick = { installs = true },
                         Modifier.fillMaxWidth(),
                         kind = ButtonKind.Primary,
                     )
@@ -480,6 +505,7 @@ private fun NoHub(form: SshForm, absent: SshForm.Absent, phone: ThisPhone, habit
                         Modifier.fillMaxWidth(),
                         icon = R.drawable.ic_square_terminal,
                     )
+                    PillButton(stringResource(R.string.try_again), ::connect, Modifier.fillMaxWidth(), kind = ButtonKind.Plain)
                 }
             }
             form.problem?.let { Text(it, style = Theme.type.label, color = Theme.colors.danger) }

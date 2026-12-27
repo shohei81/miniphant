@@ -24,8 +24,8 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
-import dev.miniphant.app.SshKeys
-import dev.miniphant.app.SshSignIn
+import dev.miniphant.app.SshShell
+import dev.miniphant.app.SshShells
 import dev.miniphant.app.USUAL_TERMINAL_TEXT
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.explain
@@ -33,9 +33,6 @@ import dev.miniphant.app.runs
 import dev.miniphant.app.terminal.Terminal
 import dev.miniphant.app.terminal.TerminalView
 import dev.miniphant.app.terminalPoints
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.withContext
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SshException
 
@@ -101,14 +98,15 @@ fun TerminalScreen(
     }
 }
 
-/** A shell on a machine reached over SSH, without a hub. It ends when the page is left or the connection is lost. */
+/** The [shell] on a machine reached over SSH, without a hub: the one that runs there already, or a new one. It ends with its connection. */
 @Composable
-fun SshTerminalScreen(keys: SshKeys, habits: Habits, signIn: SshSignIn, name: String, onBack: () -> Unit) {
+fun SshTerminalScreen(shells: SshShells, habits: Habits, shell: SshShell, name: String, onBack: () -> Unit) {
+    val signIn = shell.signIn
     val context = LocalContext.current
     val resources = LocalResources.current
     val colors = Theme.colors.terminal
     val commands = rememberCommands()
-    var terminal by remember { mutableStateOf<Terminal?>(null) }
+    val terminal = shells[shell]
     var problem by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableIntStateOf(0) }
     val state = terminal?.state
@@ -119,30 +117,20 @@ fun SshTerminalScreen(keys: SshKeys, habits: Habits, signIn: SshSignIn, name: St
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val size = with(LocalDensity.current) { TerminalView.sizeIn(context, maxWidth.roundToPx(), maxHeight.roundToPx(), null) }
-            LaunchedEffect(round, colors) {
+            LaunchedEffect(round) {
                 problem = null
-                val made = try {
-                    val auth = withContext(Dispatchers.Default) { keys.auth(signIn) } ?: throw SshException.SignInRefused(emptyList())
-                    Terminal.overSsh(keys.target(signIn), auth, size, colors)
+                try {
+                    shells.open(shell, size, colors)
                 } catch (e: SshException) {
                     problem = e.explain(resources, signIn.host, signIn.key != null)
-                    return@LaunchedEffect
-                }
-                terminal = made
-                try {
-                    awaitCancellation()
-                } finally {
-                    made.close()
-                    terminal = null
                 }
             }
-            val shown = terminal
             val again = stringResource(R.string.terminal_open_again) to { round++; Unit }
             when {
-                shown != null -> {
-                    val ended = shown.detached
+                terminal != null -> {
+                    val ended = terminal.detached
                     TerminalPane(
-                        shown,
+                        terminal,
                         habits,
                         files = null,
                         writable = ended == null,
