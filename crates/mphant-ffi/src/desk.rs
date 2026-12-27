@@ -1,23 +1,29 @@
 //! How the macOS app is worked: the mirror of `mphant_desk`, whose
 //! documentation is the one to read.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use mphant_client::{StartOptions, StepDetail, Unsent, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
-    AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
-    DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role,
-    SessionStatus, SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
+    AgentAccount, AgentCommand, AgentField, Choice, ChoiceKind, Conversation, DeviceKind,
+    FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role, SessionStatus,
+    SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
 };
 
+use crate::circle::{Circle, CircleDevice, Joining, Newcomer};
 use crate::palette::ColorPalette;
 use crate::session::WorkingChanges;
 
+pub type DeskAccept = mphant_desk::Accept;
+pub type DeskAskCard = mphant_desk::AskCard;
 pub type DeskAttachment = mphant_desk::Attachment;
 pub type DeskBlock = mphant_desk::Block;
 pub type DeskCardChoice = mphant_desk::CardChoice;
+pub type DeskCircleAct = mphant_desk::CircleAct;
+pub type DeskCircleConfirm = mphant_desk::CircleConfirm;
+pub type DeskCircleRow = mphant_desk::CircleRow;
 pub type DeskClick = mphant_desk::Click;
 pub type DeskCode = mphant_desk::key::Code;
 pub type DeskColors = mphant_desk::config::Colors;
@@ -29,17 +35,19 @@ pub type DeskConnectAnswer = mphant_desk::ConnectAnswer;
 pub type DeskConnectState = mphant_desk::ConnectState;
 pub type DeskDivider = mphant_desk::Divider;
 pub type DeskEffect = mphant_desk::Effect;
-pub type DeskEndSheet = mphant_desk::EndSheet;
 pub type DeskFound = mphant_desk::Found;
 pub type DeskHarnessRow = mphant_desk::HarnessRow;
 pub type DeskHead = mphant_desk::Head;
 pub type DeskHeld = mphant_desk::Held;
 pub type DeskHint = mphant_desk::Hint;
+pub type DeskInviteQuestion = mphant_desk::InviteQuestion;
 pub type DeskInviteSheet = mphant_desk::InviteSheet;
 pub type DeskInviteState = mphant_desk::InviteState;
 pub type DeskInvitedMachine = mphant_desk::InvitedMachine;
 pub type DeskInvitedState = mphant_desk::InvitedState;
 pub type DeskKey = mphant_desk::key::Key;
+pub type DeskJoinAnswer = mphant_desk::JoinAnswer;
+pub type DeskLetIn = mphant_desk::LetIn;
 pub type DeskLine = mphant_desk::Line;
 pub type DeskLineKind = mphant_desk::LineKind;
 pub type DeskListed = mphant_desk::Listed;
@@ -154,9 +162,6 @@ same!(DeskSetUpStep, SetUpStep, { Install, SignIn });
 pub type DeskDeviceKind = mphant_desk::DeviceKind;
 same!(DeskDeviceKind, DeviceKind, { Phone, Tablet, Computer });
 
-pub type DeskJoinAnswer = mphant_desk::JoinAnswer;
-same!(DeskJoinAnswer, AskAnswer, { Refuse, Allow, AllowBoth });
-
 pub type DeskJoinRequest = mphant_desk::JoinRequest;
 same!(DeskJoinRequest, WantsIn);
 
@@ -168,8 +173,7 @@ impl Same<WantsIn> for DeskJoinRequest {
             kind: self.kind.hub(),
             number: self.number,
             both: self.both,
-            // The desk does not ask that yet.
-            joins: false,
+            joins: self.joins,
         }
     }
 
@@ -180,7 +184,19 @@ impl Same<WantsIn> for DeskJoinRequest {
             kind: DeskDeviceKind::desk(ask.kind),
             number: ask.number,
             both: ask.both,
+            joins: ask.joins,
         }
+    }
+}
+
+fn circle_device(device: CircleDevice) -> mphant_desk::CircleDevice {
+    mphant_desk::CircleDevice {
+        id: device.id,
+        name: device.name,
+        kind: DeskDeviceKind::desk(device.kind),
+        this: device.this,
+        since: device.since,
+        machine: device.machine,
     }
 }
 
@@ -454,6 +470,10 @@ pub struct DeskMachine {
     pub has_phone: Option<bool>,
     /// By number.
     pub sessions: Vec<DeskSession>,
+    /// By what the user's other devices know it
+    /// ([`crate::login_machine_id`]), once the app knows.
+    #[uniffi(default = None)]
+    pub machine_id: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -821,6 +841,11 @@ pub enum DeskClick {
         id: u64,
         answer: DeskJoinAnswer,
     },
+    /// On an answer to [`DeskShown::asks`], from 0. Counts only once the card
+    /// has been on show for half a second.
+    Answer {
+        index: u32,
+    },
     /// The line between two windows was dragged to `ratio` of the space both
     /// share.
     Divider {
@@ -836,9 +861,9 @@ pub enum DeskClick {
 pub enum DeskSheetAction {
     /// `<Esc>`, `q`; `<CR>` once a device is connected.
     Close,
-    /// `<CR>` while [`DeskInviteState::Connected`] asks: gives the device the
-    /// other machines too. Counts only once the question has been on show for
-    /// half a second, so that the user has seen who came.
+    /// `<CR>` while [`DeskInviteState::Connected`] has a question: says yes to
+    /// it. Counts only once the question has been on show for half a second,
+    /// so that the user has seen who came.
     Give,
     /// `<Esc>`, `n` while it asks: the device gets no other machine.
     NotNow,
@@ -866,6 +891,33 @@ pub enum DeskConnectAnswer {
     /// `b`: also lets the other machine in to this computer. Only when it
     /// asks for that, [`DeskConnectState::Digits`] says so.
     GoBothWays,
+    /// `o`: only opens its sessions, where `<CR>` says that it is the user's
+    /// own: with `own` of [`DeskConnectState::Digits`].
+    GoOneWay,
+}
+
+/// What the user says to a machine that wants in.
+#[uniffi::remote(Enum)]
+pub enum DeskJoinAnswer {
+    Refuse,
+    Allow,
+    /// Also lets this machine in to the one that asks. Only with
+    /// [`DeskRequestCard::both`].
+    AllowBoth,
+    /// It is the user's own: [`crate::Circle::lets_in`] in place of
+    /// [`crate::Hub::answer_ask`]. Only with [`DeskRequestCard::joins`].
+    Own,
+}
+
+/// What the user agrees to with a machine nearby.
+#[uniffi::remote(Enum)]
+pub enum DeskAccept {
+    /// This app opens its sessions.
+    OneWay,
+    /// It gets into this computer, too.
+    BothWays,
+    /// It is the user's own: [`crate::Asking::accept_own`].
+    Own,
 }
 
 /// What came of a key, a command or a click.
@@ -1061,6 +1113,22 @@ pub enum DeskEffect {
         control: bool,
         machines: Vec<String>,
     },
+    /// The user says that the device that used the invitation `ticket` of
+    /// `machine` is theirs: [`crate::Circle::joins`]. Then [`Desk::joined`].
+    LetJoin { machine: String, ticket: u64 },
+    /// The user joins the devices of another: [`crate::Circle::join`].
+    Join { number: u64 },
+    /// They do not: [`crate::Circle::decline`].
+    DeclineJoin { number: u64 },
+    /// Gives a machine to the user's other devices: [`crate::Circle::share`].
+    /// Why that did not work is said with [`Desk::say`].
+    Share { machine_id: String },
+    /// The user keeps it to this device: [`crate::Circle::keep_here`].
+    KeepHere { machine_id: String },
+    /// Has the hub on this computer trust the user's devices anew:
+    /// [`crate::Circle::start_over`]. Why that did not work is said with
+    /// [`Desk::say`].
+    StartOver,
     /// The picker *Add a machine* has opened: look for machines nearby and
     /// read the SSH configuration, then [`Desk::set_nearby`] and
     /// [`Desk::set_ssh_hosts`], again when they change.
@@ -1076,9 +1144,8 @@ pub enum DeskEffect {
     /// system's clipboard.
     Paste { ask: u32, link: Option<String> },
     /// The user has compared the digits, and the other side allows it:
-    /// finish what `Ask` began. Only with `both` does the other machine get
-    /// into this computer.
-    AcceptAsk { ask: u32, both: bool },
+    /// finish what `Ask` began.
+    AcceptAsk { ask: u32, how: DeskAccept },
     /// Gives up adding a machine.
     CancelAdd { ask: u32 },
     /// Opens the page of the system's settings that allows the app the local
@@ -1134,9 +1201,16 @@ pub struct DeskShown {
     pub prompt: Option<DeskPrompt>,
     pub picker: Option<DeskPicker>,
     pub sheet: Option<DeskSheet>,
-    /// Another machine wants in. Drawn over everything; `y` allows it, `b`
-    /// allows both ways, `n` refuses.
+    /// Another machine wants in. Drawn over everything, with no answer
+    /// chosen. The answers are numbered as they stand: that it is the user's
+    /// own if [`DeskRequestCard::joins`], allow, allow both ways if
+    /// [`DeskRequestCard::both`], refuse. `m`, `y`, `b` and `n` do the same.
     pub request: Option<DeskRequestCard>,
+    /// What the user is asked or told about their devices. Drawn over
+    /// everything like the request, which comes first: it came by itself, so
+    /// the keyboard stays where it is, and its keys count after a pause in
+    /// typing ([`Desk::card_key`]).
+    pub asks: Option<DeskAskCard>,
     /// What may follow the keys typed so far. Empty until the user
     /// hesitates ([`DeskOptions::hint_ms`]).
     pub hints: Vec<DeskHint>,
@@ -1521,6 +1595,10 @@ pub enum DeskConnectState {
         /// once it allows. The user may choose that with `b`; `<CR>` leaves
         /// it out.
         both: bool,
+        /// The other side says that this computer is its user's own
+        /// ([`crate::Asking::is_own`]). Then `<CR>` says so here, too, `o` only
+        /// opens its sessions, and `both` is not on offer.
+        own: bool,
         /// The user has gone on. The desk fills it in.
         confirmed: bool,
     },
@@ -1552,23 +1630,23 @@ pub enum DeskConnectState {
 pub enum DeskSheet {
     /// Add a phone or a computer.
     Invite(DeskInviteSheet),
-    /// What becomes of the working tree of a session that is to end.
-    End(DeskEndSheet),
+    /// What becomes of the working tree of a session that is to end. Its
+    /// answers are [`DeskSheetAction::Keep`] and [`DeskSheetAction::Remove`];
+    /// beside them [`DeskSheetAction::Close`] ends nothing.
+    End(DeskAskCard),
 }
 
-/// Its answers are [`DeskSheetAction::Keep`] and [`DeskSheetAction::Remove`];
-/// beside them [`DeskSheetAction::Close`] ends nothing.
+/// A question in the middle of the window.
 #[uniffi::remote(Record)]
-pub struct DeskEndSheet {
-    /// Asks whether to end the session, by its name.
+pub struct DeskAskCard {
     pub title: String,
-    /// The mark of its agent, or of a shell.
+    /// The mark of an agent, or another icon.
     pub icon: String,
-    /// That it still works.
     pub text: Option<String>,
-    /// The two answers, in this order.
+    /// Its answers, numbered from 1; with one there is only something to say.
     pub choices: Vec<DeskCardChoice>,
-    pub chosen: u32,
+    /// The one `<CR>` takes; none until the user has chosen one.
+    pub chosen: Option<u32>,
 }
 
 /// A code to scan. What its buttons do: [`DeskSheetAction`].
@@ -1579,9 +1657,6 @@ pub struct DeskInviteSheet {
     pub state: DeskInviteState,
     /// The device may type and start sessions, not only watch.
     pub control: bool,
-    /// The names of the other machines this app controls, those not
-    /// reachable now too: those the question is about.
-    pub others: Vec<String>,
 }
 
 #[uniffi::remote(Enum)]
@@ -1600,15 +1675,24 @@ pub enum DeskInviteState {
         icon: String,
         /// The one the code leads to first, then those the user gave it.
         machines: Vec<DeskInvitedMachine>,
-        /// Asks whether it gets [`DeskInviteSheet::others`] too, with
-        /// [`DeskSheetAction::Give`] and [`DeskSheetAction::NotNow`].
-        asks: bool,
+        /// Whether it gets more than that.
+        question: Option<DeskInviteQuestion>,
     },
     OutOfDate,
     /// Why there is no code, in a sentence.
     Failed {
         problem: String,
     },
+}
+
+/// Whether a device that has come is the user's, or gets the other machines.
+#[uniffi::remote(Record)]
+pub struct DeskInviteQuestion {
+    pub title: String,
+    pub text: String,
+    /// What [`DeskSheetAction::Give`] and [`DeskSheetAction::NotNow`] say.
+    pub yes: String,
+    pub no: String,
 }
 
 #[uniffi::remote(Record)]
@@ -1643,12 +1727,67 @@ pub struct DeskRequestCard {
     pub icon: String,
     /// In two groups of three.
     pub number: String,
-    /// Whether [`AskAnswer::AllowBoth`] is on offer.
+    /// Whether [`DeskJoinAnswer::AllowBoth`] is on offer.
     pub both: bool,
+    /// Whether [`DeskJoinAnswer::Own`] is, in its place.
+    pub joins: bool,
     /// The name of the machine it wants in to.
     pub machine: String,
     /// How many more wait behind it.
     pub more: u32,
+}
+
+/// What the user can do to a machine or a device for all of their devices.
+#[uniffi::remote(Enum)]
+pub enum DeskCircleAct {
+    /// Gives this machine to the others: [`crate::Circle::share`].
+    Share { machine_id: String },
+    /// Takes it from all of them: [`crate::Circle::remove_machine`].
+    RemoveMachine { machine_id: String },
+    /// Takes every machine from a device: [`crate::Circle::remove_device`].
+    RemoveDevice { id: String },
+    /// This device goes its own way: [`crate::Circle::leave`].
+    Leave,
+}
+
+/// A row with a button for one of these, in the settings.
+#[uniffi::remote(Record)]
+pub struct DeskCircleRow {
+    pub act: DeskCircleAct,
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    /// What the button says.
+    pub button: String,
+    /// It ends something: [`Desk::circle_confirm`] comes first.
+    pub danger: bool,
+}
+
+/// What is asked before something ends on all of the user's devices.
+#[uniffi::remote(Record)]
+pub struct DeskCircleConfirm {
+    pub title: String,
+    pub text: String,
+    /// What the button says that does it.
+    pub button: String,
+    /// Stands over `let_in`; empty without any.
+    pub let_in_title: String,
+    /// The devices that came in through the one that goes, each with a switch,
+    /// on for one to keep, which it is at first.
+    pub let_in: Vec<DeskLetIn>,
+    /// What a switch says, on at first, for the machine the device runs on; none
+    /// when there is no such machine.
+    pub its_machine: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskLetIn {
+    /// [`crate::CircleDevice::id`]
+    pub id: String,
+    pub icon: String,
+    pub name: String,
+    /// When, in seconds since the Unix epoch.
+    pub since: Option<u64>,
 }
 
 #[uniffi::remote(Record)]
@@ -2365,15 +2504,121 @@ impl Desk {
 
     /// A device was added to a machine, with the invitation `ticket` when it
     /// was one: for every one the hub tells of, also a second one with the
-    /// same ticket.
+    /// same ticket. `newcomer` is what [`crate::Circle::asks`] says for the
+    /// ticket; `known`, that the device is one of [`crate::Circle::devices`].
     pub fn device_added(
         &self,
         machine: String,
         name: String,
         kind: DeskDeviceKind,
         ticket: Option<u64>,
+        newcomer: Option<Newcomer>,
+        known: bool,
     ) -> DeskResponse {
-        self.desk().device_added(&machine, &name, kind, ticket)
+        let newcomer = newcomer.map(|newcomer| mphant_desk::Newcomer {
+            name: newcomer.name,
+            kind: DeskDeviceKind::desk(newcomer.kind),
+            machines: newcomer.machines,
+        });
+        let mut desk = self.desk();
+        desk.device_added(&machine, &name, kind, ticket, newcomer, known)
+    }
+
+    /// Answers [`DeskEffect::LetJoin`], with the reason when it did not work:
+    /// the user is asked again.
+    pub fn joined(&self, machine: String, ticket: u64, problem: Option<String>) {
+        self.desk().joined(&machine, ticket, problem.as_deref());
+    }
+
+    /// The user's devices are others now, or what this one can give them: after
+    /// [`Circle::new`] and at every [`crate::CircleSink::changed`]. `machine_ids`
+    /// are the machines of this app ([`crate::login_machine_id`]).
+    pub fn set_circle(&self, circle: Arc<Circle>, machine_ids: Vec<String>) -> DeskResponse {
+        let machines = circle.machines().into_iter();
+        let offers = machine_ids.into_iter().filter_map(|machine_id| {
+            let first = circle.sharing(machine_id.clone())?.first;
+            Some(mphant_desk::Offer { machine_id, first })
+        });
+        let known = mphant_desk::Circle {
+            devices: circle.devices().into_iter().map(circle_device).collect(),
+            machines: machines
+                .map(|machine| mphant_desk::CircleMachine {
+                    machine_id: machine.machine_id,
+                    name: machine.name,
+                })
+                .collect(),
+            offers: offers.collect(),
+        };
+        self.desk().set_circle(known)
+    }
+
+    /// [`crate::CircleSink::asks_to_join`]
+    pub fn asks_to_join(&self, join: Joining) -> DeskResponse {
+        self.desk().asks_to_join(mphant_desk::Joining {
+            number: join.number,
+            machine_id: join.machine_id,
+            from: join.from,
+            devices: join.devices,
+            machines: join.machines,
+            our_devices: join.our_devices,
+            our_machines: join.our_machines,
+        })
+    }
+
+    /// [`crate::CircleSink::came`], once the app has the machine under this
+    /// name: says so.
+    pub fn came(&self, name: String, by: Option<String>) {
+        self.desk().came(&name, by.as_deref());
+    }
+
+    /// [`crate::CircleSink::gone`], once the app has dropped the machines it
+    /// had under these names: says so.
+    pub fn gone(&self, names: Vec<String>) {
+        self.desk().gone(&names);
+    }
+
+    /// [`crate::CircleSink::removed`]
+    pub fn removed(&self, by: Option<String>) -> DeskResponse {
+        self.desk().removed(by.as_deref())
+    }
+
+    /// [`crate::CircleSink::shut_out`]
+    pub fn shut_out(&self, machine_id: String, by: Option<String>) -> DeskResponse {
+        self.desk().shut_out(&machine_id, by.as_deref())
+    }
+
+    /// What the settings offer for a machine of this app, by its
+    /// [`crate::login_machine_id`], and for one of the user's other devices, on
+    /// the page of either or of a computer that is both; with none of them, for
+    /// this device.
+    pub fn circle_rows(
+        &self,
+        machine_id: Option<String>,
+        device: Option<String>,
+    ) -> Vec<DeskCircleRow> {
+        self.desk()
+            .circle_rows(machine_id.as_deref(), device.as_deref())
+    }
+
+    /// What to ask before `act` ends something; none for what does not.
+    pub fn circle_confirm(
+        &self,
+        act: DeskCircleAct,
+        circle: Arc<Circle>,
+    ) -> Option<DeskCircleConfirm> {
+        let let_in = match &act {
+            DeskCircleAct::RemoveDevice { id } => circle.goes_with(id.clone()),
+            _ => Vec::new(),
+        };
+        let let_in = let_in.into_iter().map(circle_device).collect();
+        self.desk().circle_confirm(&act, let_in)
+    }
+
+    /// A key while something of the app's own that the desk knows nothing of
+    /// has the keyboard, such as the settings: only [`DeskShown::request`] and
+    /// [`DeskShown::asks`] may take it. None when they do not.
+    pub fn card_key(&self, key: DeskKey) -> Option<DeskResponse> {
+        self.desk().card_key(key)
     }
 
     /// Answers [`DeskEffect::Introduce`] with the ids of the machines the
@@ -2404,10 +2649,12 @@ impl Desk {
         self.desk().connecting(ask, state)
     }
 
-    /// The machine is there, and this app has it. With `both` it may control
-    /// this computer too.
-    pub fn machine_added(&self, ask: u32, name: String, both: bool) {
-        self.desk().machine_added(ask, &name, both);
+    /// The machine is there, and this app has it: its
+    /// [`crate::login_machine_id`], and what it is called here. With `both` it
+    /// may control this computer too. Once it can be given to the user's other
+    /// devices they are asked.
+    pub fn machine_added(&self, ask: u32, machine_id: String, name: String, both: bool) {
+        self.desk().machine_added(ask, &machine_id, &name, both);
     }
 
     /// The machine that wants in to `machine`, or none once it was answered

@@ -1,5 +1,6 @@
 //! The state both apps draw, and what changes it.
 
+mod circle;
 mod compose;
 mod connect;
 mod context;
@@ -33,11 +34,12 @@ use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
 use crate::{
-    AgentCommand, Block, CommandInfo, Conversation, Effect, Found, JoinRequest, Line, ListedFolder,
-    Machine, Message, Nearby, NewWorktree, Position, Question, Response, SessionInfo, SessionRef,
-    SshHost, StartOptions, Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
-    icon,
+    AgentCommand, Block, Circle, CommandInfo, Conversation, Effect, Found, JoinRequest, Line,
+    ListedFolder, Machine, Message, Nearby, NewWorktree, Position, Question, Response, SessionInfo,
+    SessionRef, SshHost, StartOptions, Status, StepDetail, Target, TerminalInfo, Text, Typing,
+    View, WindowId, icon,
 };
+use circle::{Asked, Came, Card};
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use end::Ending;
@@ -151,11 +153,20 @@ pub struct Desk {
     /// Machines that want in and to where, at most one for each hub, the
     /// first one on show.
     joining: Vec<(String, JoinRequest)>,
-    /// The user has paused since the first of them came up: keys are meant
-    /// for it.
-    joining_armed: bool,
-    /// Since when the first of them is on show.
-    joining_since: Option<Instant>,
+    circle: Circle,
+    /// The machines the user has just added, until they can be given to the
+    /// other devices: by [`Machine::machine_id`].
+    added: Vec<String>,
+    /// What came with the user's other devices, as the message in the status
+    /// line says.
+    came: Option<Came>,
+    /// What the user is asked and told about the devices, the first one on
+    /// show.
+    asked: VecDeque<Asked>,
+    /// The card that is on show and came up by itself, and since when.
+    card: Option<(Card, Instant)>,
+    /// The user has paused since it came up: keys are meant for it.
+    card_armed: bool,
     last_key: Option<Instant>,
     /// When text was last typed in a composer: a question that comes up
     /// meanwhile must not take it for an answer.
@@ -580,8 +591,12 @@ impl Desk {
             adding: None,
             requested: 0,
             joining: Vec::new(),
-            joining_armed: false,
-            joining_since: None,
+            circle: Circle::default(),
+            added: Vec::new(),
+            came: None,
+            asked: VecDeque::new(),
+            card: None,
+            card_armed: false,
             last_key: None,
             typed_at: None,
             copied: None,
@@ -1199,6 +1214,7 @@ impl Desk {
 
     /// What follows from where the keyboard is now.
     fn tidy(&mut self) {
+        self.watch_card();
         self.tidy_composers();
         let focus = self.layout.focus();
         let left = [

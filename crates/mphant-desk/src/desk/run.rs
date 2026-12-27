@@ -93,6 +93,10 @@ impl Desk {
                 self.click_joining(hub, *id, *answer, &mut out);
                 true
             }
+            Click::Answer { index } => {
+                self.click_question(*index, &mut out);
+                true
+            }
             _ => false,
         };
         if is_over {
@@ -191,6 +195,7 @@ impl Desk {
             | Click::Sheet { .. }
             | Click::Connect { .. }
             | Click::Request { .. }
+            | Click::Answer { .. }
             | Click::Away => {}
         }
         self.respond(true, out)

@@ -2,6 +2,7 @@
 //! are asked to do and what reached a terminal comes out.
 
 mod changing;
+mod circle;
 mod compose;
 mod connect;
 mod context;
@@ -69,6 +70,7 @@ fn machines() -> Vec<Machine> {
         here: id == "m1",
         has_phone: None,
         sessions,
+        machine_id: Some(id.replace('m', "f")),
     };
     vec![
         machine(

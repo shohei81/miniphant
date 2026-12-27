@@ -5,9 +5,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::*;
 use crate::desk::connect::PAUSE;
 use crate::{
-    Connect, ConnectAnswer, ConnectState, DeviceKind, InviteSheet, InviteState,
+    Accept, Connect, ConnectAnswer, ConnectState, DeviceKind, InviteQuestion, InviteSheet,
+    InviteState,
     InvitedState::{self, Added, Coming, Missed},
-    JoinAnswer, JoinRequest, Nearby, Sheet, SheetAction, SshHost,
+    JoinAnswer, JoinRequest, Nearby, Newcomer, Sheet, SheetAction, SshHost,
 };
 
 fn sheet(app: &App) -> InviteSheet {
@@ -41,7 +42,9 @@ fn invited(app: &mut App, ask: u32, ticket: u64) {
 }
 
 fn added(app: &mut App, name: &str, ticket: Option<u64>) {
-    let response = app.desk.device_added("m1", name, DeviceKind::Phone, ticket);
+    let phone = DeviceKind::Phone;
+    let desk = &mut app.desk;
+    let response = desk.device_added("m1", name, phone, ticket, None, false);
     app.take(response);
 }
 
@@ -71,7 +74,19 @@ fn got(app: &App) -> Vec<(String, InvitedState)> {
 }
 
 fn asks_to_give(app: &App) -> bool {
-    matches!(sheet(app).state, InviteState::Connected { asks: true, .. })
+    question(app).is_some()
+}
+
+fn question(app: &App) -> Option<InviteQuestion> {
+    match sheet(app).state {
+        InviteState::Connected { question, .. } => question,
+        _ => None,
+    }
+}
+
+/// The other machines the question names.
+fn others(app: &App) -> String {
+    question(app).expect("the user is asked").text
 }
 
 /// The user has looked at who came for a while.
@@ -100,7 +115,7 @@ fn a_phone_scans_the_code_and_is_given_all_machines() {
     assert_eq!(app.effects, [], "the user has not seen who came");
     assert_eq!(got(&app), [("mac", Added)].map(own));
     assert!(asks_to_give(&app));
-    assert_eq!(sheet(&app).others, ["lab"]);
+    assert_eq!(others(&app), "lab");
     sees(&mut app);
     assert_eq!(app.keys("<CR>"), [introduce(true)]);
     assert!(!asks_to_give(&app));
@@ -156,6 +171,76 @@ fn the_other_machines_stay_behind() {
     assert!(!asks_to_give(&app));
 }
 
+fn proves(app: &mut App, name: &str, machines: &[&str]) {
+    let newcomer = Newcomer {
+        name: name.into(),
+        kind: DeviceKind::Tablet,
+        machines: machines.iter().map(|name| (*name).into()).collect(),
+    };
+    let (phone, desk) = (DeviceKind::Phone, &mut app.desk);
+    let response = desk.device_added("m1", "a hub's name", phone, Some(10), Some(newcomer), false);
+    app.take(response);
+}
+
+#[test]
+fn a_device_that_proves_itself_may_be_the_users_own() {
+    let joins = Effect::LetJoin {
+        machine: "m1".into(),
+        ticket: 10,
+    };
+    let mut app = with_code();
+    proves(&mut app, "iPad", &["mac", "lab"]);
+    let asked = question(&app).expect("the user is asked");
+    assert_eq!(
+        (&*asked.title, &*asked.text, &*asked.yes, &*asked.no),
+        (
+            "Is it yours?",
+            "It then gets all your machines, now and later: mac, lab.",
+            "It is mine",
+            "Only mac"
+        )
+    );
+    let InviteState::Connected { name, kind, .. } = sheet(&app).state else {
+        panic!("a device is connected");
+    };
+    assert_eq!((&*name, kind), ("iPad", DeviceKind::Tablet));
+    assert_eq!(app.keys("<CR>"), [], "the user has not seen who came");
+    sees(&mut app);
+    assert_eq!(app.keys("<CR>"), std::slice::from_ref(&joins));
+    assert_eq!(got(&app), [("mac", Added), ("lab", Coming)].map(own));
+    // It did not work, so the question stands again.
+    app.desk.joined("m1", 10, Some("The hub went away"));
+    assert_eq!(app.message(), "The hub went away");
+    assert_eq!(got(&app), [("mac", Added)].map(own));
+    assert_eq!(app.keys("<CR>"), [], "a key held for the first one");
+    sees(&mut app);
+    assert_eq!(app.keys("<CR>"), [joins]);
+    app.desk.joined("m1", 10, None);
+    assert_eq!(got(&app), [("mac", Added), ("lab", Added)].map(own));
+    assert!(!asks_to_give(&app));
+}
+
+#[test]
+fn a_device_may_be_the_users_own_with_one_machine_too() {
+    let mut app = with_code();
+    app.machines(machines()[..1].to_vec());
+    proves(&mut app, "iPad", &["mac"]);
+    assert!(asks_to_give(&app));
+    sees(&mut app);
+    assert_eq!(app.keys("n"), [], "it stays a guest");
+    assert!(!asks_to_give(&app));
+}
+
+#[test]
+fn a_device_that_is_known_is_not_asked_about() {
+    let mut app = with_code();
+    let (phone, desk) = (DeviceKind::Phone, &mut app.desk);
+    let response = desk.device_added("m1", "iPhone", phone, Some(10), None, true);
+    app.take(response);
+    assert_eq!(got(&app), [("mac", Added)].map(own));
+    assert!(!asks_to_give(&app));
+}
+
 #[test]
 fn whoever_comes_second_with_the_code_is_shown_like_the_first() {
     let mut app = with_code();
@@ -183,7 +268,7 @@ fn a_machine_that_cannot_be_reached_is_missed() {
     let mut machines = machines();
     machines[1].connected = false;
     app.machines(machines);
-    assert_eq!(sheet(&app).others, ["lab"]);
+    assert_eq!(others(&app), "lab");
     sees(&mut app);
     assert_eq!(app.keys("<CR>"), []);
     assert_eq!(got(&app), [("mac", Added), ("lab", Missed)].map(own));
@@ -352,6 +437,7 @@ fn digits(allowed: bool, confirmed: bool) -> ConnectState {
         number: "048192".into(),
         allowed,
         both: false,
+        own: false,
         confirmed,
     }
 }
@@ -362,12 +448,13 @@ fn wants_both() -> ConnectState {
         number: "048192".into(),
         allowed: true,
         both: true,
+        own: false,
         confirmed: false,
     }
 }
 
-fn accept(both: bool) -> Effect {
-    Effect::AcceptAsk { ask: 1, both }
+fn accept(how: Accept) -> Effect {
+    Effect::AcceptAsk { ask: 1, how }
 }
 
 fn go(answer: ConnectAnswer) -> Click {
@@ -385,16 +472,23 @@ fn both_ways_is_a_choice_of_its_own() {
     let mut app = asked(wants_both());
     assert_eq!(app.keys("b"), [], "it has only just come up");
     reads(&mut app);
-    assert_eq!(app.keys("<CR>"), [accept(false)], "Enter is one way");
+    assert_eq!(
+        app.keys("<CR>"),
+        [accept(Accept::OneWay)],
+        "Enter is one way"
+    );
     reads(&mut app);
     assert_eq!(app.keys("b"), [], "it is agreed already");
     let mut app = asked(wants_both());
     reads(&mut app);
-    assert_eq!(app.keys("b"), [accept(true)]);
+    assert_eq!(app.keys("b"), [accept(Accept::BothWays)]);
     let mut app = asked(wants_both());
     assert_eq!(app.clicks(go(ConnectAnswer::GoBothWays)), []);
     reads(&mut app);
-    assert_eq!(app.clicks(go(ConnectAnswer::GoBothWays)), [accept(true)]);
+    assert_eq!(
+        app.clicks(go(ConnectAnswer::GoBothWays)),
+        [accept(Accept::BothWays)]
+    );
     // Where it does not ask for that, there is no such answer.
     let mut app = asked(digits(true, false));
     reads(&mut app);
@@ -405,6 +499,39 @@ fn both_ways_is_a_choice_of_its_own() {
     let stopped = [Effect::CancelAdd { ask: 1 }];
     let mut app = asked(wants_both());
     assert_eq!(app.clicks(go(ConnectAnswer::Stop)), stopped);
+}
+
+#[test]
+fn the_user_says_here_too_that_it_is_their_own() {
+    let own = || {
+        let mut app = adding();
+        app.keys("<CR>");
+        let state = ConnectState::Digits {
+            number: "048192".into(),
+            allowed: true,
+            both: true,
+            own: true,
+            confirmed: false,
+        };
+        connecting(&mut app, 1, state);
+        assert_eq!(app.keys("<CR>o"), [], "it has only just come up");
+        reads(&mut app);
+        app
+    };
+    let mut app = own();
+    let offers = matches!(state(&app), Some(ConnectState::Digits { both: false, .. }));
+    assert!(offers, "that is more than both ways");
+    assert_eq!(app.keys("<CR>"), [accept(Accept::Own)]);
+    assert_eq!(own().keys("o"), [accept(Accept::OneWay)]);
+    assert_eq!(own().keys("b"), []);
+    let one_way = go(ConnectAnswer::GoOneWay);
+    assert_eq!(own().clicks(one_way.clone()), [accept(Accept::OneWay)]);
+    // `<CR>` is that already where the other side did not say so.
+    let mut app = adding();
+    app.keys("<CR>");
+    connecting(&mut app, 1, digits(true, false));
+    reads(&mut app);
+    assert_eq!(app.clicks(one_way), []);
 }
 
 #[test]
@@ -426,6 +553,7 @@ fn both_sides_agree_on_the_digits() {
             number: "048 192".into(),
             allowed: false,
             both: false,
+            own: false,
             confirmed: false,
         },
     };
@@ -435,8 +563,8 @@ fn both_sides_agree_on_the_digits() {
     connecting(&mut app, 1, digits(true, false));
     assert_eq!(app.effects, [], "the user has not compared them");
     reads(&mut app);
-    assert_eq!(app.keys("<CR>"), [accept(false)]);
-    app.desk.machine_added(1, "studio", true);
+    assert_eq!(app.keys("<CR>"), [accept(Accept::OneWay)]);
+    app.desk.machine_added(1, "f3", "studio", true);
     assert_eq!(app.shown().picker, None);
     assert_eq!(
         app.message(),
@@ -464,7 +592,7 @@ fn only_an_enter_of_its_own_confirms_the_digits() {
     // The key is held.
     assert_eq!(app.keys("<CR><CR><CR>"), []);
     reads(&mut app);
-    assert_eq!(app.keys("<CR>"), [accept(false)]);
+    assert_eq!(app.keys("<CR>"), [accept(Accept::OneWay)]);
     reads(&mut app);
     assert_eq!(app.keys("<CR>"), [], "once is enough");
     assert_eq!(app.keys("<Esc>"), [Effect::CancelAdd { ask: 1 }]);
@@ -517,7 +645,7 @@ fn the_system_may_keep_the_app_from_the_network() {
     assert_eq!(state(&app), Some(ConnectState::NetworkDenied));
     // The user allows it there.
     connecting(&mut app, 1, ConnectState::Connecting);
-    app.desk.machine_added(1, "build-01", false);
+    app.desk.machine_added(1, "f4", "build-01", false);
     assert_eq!(app.shown().picker, None);
     // What waits for the system is given up like any other.
     for (ask, state) in [
@@ -611,7 +739,7 @@ fn a_password_is_typed_in_a_terminal() {
     // The user goes on elsewhere meanwhile.
     app.keys("<Space>ma");
     assert_eq!(state(&app), None);
-    app.desk.machine_added(1, "build-01", false);
+    app.desk.machine_added(1, "f4", "build-01", false);
     assert_eq!(app.message(), "build-01 is added");
     assert!(app.shown().picker.is_some());
 }
@@ -658,6 +786,7 @@ fn asks_on(app: &mut App, machine: &str, id: u64, name: &str) {
         kind: DeviceKind::Computer,
         number: "048192".into(),
         both: machine == "m1",
+        joins: false,
     };
     app.desk.set_join_request(machine, Some(request));
 }
@@ -700,6 +829,35 @@ fn a_machine_is_let_in_by_a_key() {
         assert_eq!(app.shown().request, None);
         assert_eq!(app.got(), "", "the agent gets none of them");
     }
+}
+
+#[test]
+fn a_machine_of_the_users_own_is_said_to_be_one() {
+    for (key, meant) in [
+        ("m", JoinAnswer::Own),
+        ("y", JoinAnswer::Allow),
+        ("n", JoinAnswer::Refuse),
+        ("1", JoinAnswer::Own),
+        ("2", JoinAnswer::Allow),
+        ("3", JoinAnswer::Refuse),
+    ] {
+        let mut app = App::on(mac("1"), Typing::Insert);
+        asks(&mut app, 5, "studio");
+        let (_, mut request) = app.desk.joining[0].clone();
+        request.joins = true;
+        app.desk.set_join_request("m1", Some(request));
+        let card = app.shown().request.expect("the card is there");
+        assert!(card.joins && !card.both, "that is more than both ways");
+        pauses(&mut app);
+        assert_eq!(app.keys("b4<CR>"), []);
+        assert_eq!(app.keys(key), [answer(5, meant)]);
+    }
+    // Where that cannot be, there is no such answer.
+    let mut app = App::on(mac("1"), Typing::Insert);
+    asks(&mut app, 5, "studio");
+    pauses(&mut app);
+    assert_eq!(app.keys("m"), []);
+    assert!(app.shown().request.is_some());
 }
 
 #[test]
@@ -758,7 +916,10 @@ fn a_click_answers_only_the_card_it_was_made_on() {
         id: card.id,
         answer: JoinAnswer::Allow,
     };
-    let seen = |app: &mut App| app.desk.joining_since = Instant::now().checked_sub(PAUSE);
+    let seen = |app: &mut App| {
+        let (_, since) = app.desk.card.as_mut().expect("the card is there");
+        *since = Instant::now().checked_sub(PAUSE).unwrap();
+    };
     assert_eq!(app.clicks(click.clone()), [], "it has only just come up");
     // Another one of the same name takes its place under the pointer.
     app.desk.set_join_request("m1", None);

@@ -266,6 +266,9 @@ pub struct Machine {
     pub has_phone: Option<bool>,
     /// By number.
     pub sessions: Vec<SessionInfo>,
+    /// By what the user's other devices know it, the fingerprint of its hub's
+    /// certificate, once the app knows.
+    pub machine_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -750,6 +753,8 @@ pub struct JoinRequest {
     pub number: String,
     /// It would let this machine in as well.
     pub both: bool,
+    /// It can be one of the user's devices, and this app may say so.
+    pub joins: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -759,6 +764,73 @@ pub enum JoinAnswer {
     /// Also lets this machine in to the one that asks. Only with
     /// [`JoinRequest::both`].
     AllowBoth,
+    /// It is the user's own: the devices and machines of both are one from
+    /// then on. Only with [`JoinRequest::joins`].
+    Own,
+}
+
+/// What the user's devices know of each other, by the fingerprints of the
+/// machines' certificates ([`Machine::machine_id`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Circle {
+    /// This one too. Empty while the user has no other.
+    pub devices: Vec<CircleDevice>,
+    /// Those that all of them have.
+    pub machines: Vec<CircleMachine>,
+    /// Those only this device has and can give to the others.
+    pub offers: Vec<Offer>,
+}
+
+/// One of the user's devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircleDevice {
+    pub id: String,
+    pub name: String,
+    pub kind: DeviceKind,
+    /// It is this one.
+    pub this: bool,
+    /// When it was let in, in seconds since the Unix epoch.
+    pub since: Option<u64>,
+    /// The machine it runs on.
+    pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircleMachine {
+    pub machine_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub machine_id: String,
+    /// Nobody asked the user yet whether the other devices are theirs.
+    pub first: bool,
+}
+
+/// This device came with a code of another, and either has something that the
+/// other's devices would get.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Joining {
+    /// For [`Effect::Join`] and [`Effect::DeclineJoin`].
+    pub number: u64,
+    /// The machine the code was for: this device has that one anyway.
+    pub machine_id: String,
+    /// The device whose code it was, by name, and then what each side has.
+    pub from: String,
+    pub devices: Vec<String>,
+    pub machines: Vec<String>,
+    pub our_devices: Vec<String>,
+    pub our_machines: Vec<String>,
+}
+
+/// A device that came with a code and proved what it says of itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Newcomer {
+    pub name: String,
+    pub kind: DeviceKind,
+    /// What the machines are called that it gets if it is the user's.
+    pub machines: Vec<String>,
 }
 
 /// Something the mouse did.
@@ -922,6 +994,11 @@ pub enum Click {
         id: u64,
         answer: JoinAnswer,
     },
+    /// On an answer to [`Shown::asks`], from 0. Counts only once the card has
+    /// been on show for half a second.
+    Answer {
+        index: u32,
+    },
     /// The line between two windows was dragged to `ratio` of the space both
     /// share.
     Divider {
@@ -941,6 +1018,9 @@ pub enum ConnectAnswer {
     /// `b`: also lets the other machine in to this computer. Only when it
     /// asks for that, [`ConnectState::Digits`] says so.
     GoBothWays,
+    /// `o`: only opens its sessions, where `<CR>` says that it is the user's
+    /// own: with `own` of [`ConnectState::Digits`].
+    GoOneWay,
 }
 
 /// What the sheet with the code can do, and its key.
@@ -948,9 +1028,9 @@ pub enum ConnectAnswer {
 pub enum SheetAction {
     /// `<Esc>`, `q`; `<CR>` once a device is connected.
     Close,
-    /// `<CR>` while [`InviteState::Connected`] asks: gives the device the
-    /// other machines too. Counts only once the question has been on show for
-    /// half a second, so that the user has seen who came.
+    /// `<CR>` while [`InviteState::Connected`] has a question: says yes to it.
+    /// Counts only once the question has been on show for half a second, so
+    /// that the user has seen who came.
     Give,
     /// `<Esc>`, `n` while it asks: the device gets no other machine.
     NotNow,
@@ -1152,6 +1232,21 @@ pub enum Effect {
         control: bool,
         machines: Vec<String>,
     },
+    /// The user says that the device that used the invitation `ticket` of
+    /// `machine` is theirs. Then [`Desk::joined`].
+    LetJoin { machine: String, ticket: u64 },
+    /// The user joins the devices of another: [`Joining::number`].
+    Join { number: u64 },
+    /// They do not.
+    DeclineJoin { number: u64 },
+    /// Gives a machine, by its [`Machine::machine_id`], to the user's other
+    /// devices. Why that did not work is said with [`Desk::say`].
+    Share { machine_id: String },
+    /// The user keeps it to this device.
+    KeepHere { machine_id: String },
+    /// Has the hub on this computer trust the user's devices anew. Why that did
+    /// not work is said with [`Desk::say`].
+    StartOver,
     /// The picker *Add a machine* has opened: look for machines nearby and
     /// read the SSH configuration, then [`Desk::set_nearby`] and
     /// [`Desk::set_ssh_hosts`], again when they change.
@@ -1167,9 +1262,8 @@ pub enum Effect {
     /// system's clipboard.
     Paste { ask: u32, link: Option<String> },
     /// The user has compared the digits, and the other side allows it:
-    /// finish what [`Effect::Ask`] began. Only with `both` does the other
-    /// machine get into this computer.
-    AcceptAsk { ask: u32, both: bool },
+    /// finish what [`Effect::Ask`] began.
+    AcceptAsk { ask: u32, how: Accept },
     /// Gives up adding a machine.
     CancelAdd { ask: u32 },
     /// Opens the page of the system's settings that allows the app the local
@@ -1194,6 +1288,17 @@ pub enum Effect {
     },
     /// Leaves the app. Sessions go on.
     Quit,
+}
+
+/// What the user agrees to with a machine nearby.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Accept {
+    /// This app opens its sessions.
+    OneWay,
+    /// It gets into this computer, too.
+    BothWays,
+    /// It is the user's own.
+    Own,
 }
 
 /// Why a prompt was not sent.
@@ -1239,9 +1344,15 @@ pub struct Shown {
     pub picker: Option<Picker>,
     pub sheet: Option<Sheet>,
     /// Another machine wants in. Drawn over everything, with no answer
-    /// chosen. The answers are numbered as they stand: allow, allow both ways
-    /// if [`RequestCard::both`], refuse. `y`, `b` and `n` do the same.
+    /// chosen. The answers are numbered as they stand: that it is the user's
+    /// own if [`RequestCard::joins`], allow, allow both ways if
+    /// [`RequestCard::both`], refuse. `m`, `y`, `b` and `n` do the same.
     pub request: Option<RequestCard>,
+    /// What the user is asked or told about their devices. Drawn over
+    /// everything like the request, which comes first: it came by itself, so
+    /// the keyboard stays where it is, and its keys count after a pause in
+    /// typing ([`Desk::card_key`]).
+    pub asks: Option<AskCard>,
     /// What may follow the keys typed so far. Empty until the user
     /// hesitates ([`Options::hint_ms`]).
     pub hints: Vec<Hint>,
@@ -1669,6 +1780,10 @@ pub enum ConnectState {
         /// once it allows. The user may choose that with `b`; `<CR>` leaves
         /// it out.
         both: bool,
+        /// The other side says that this computer is its user's own. Then
+        /// `<CR>` says so here, too, `o` only opens its sessions, and `both` is
+        /// not on offer.
+        own: bool,
         /// The user has gone on. The desk fills it in.
         confirmed: bool,
     },
@@ -1698,23 +1813,23 @@ pub enum ConnectState {
 pub enum Sheet {
     /// Add a phone or a computer.
     Invite(InviteSheet),
-    /// What becomes of the working tree of a session that is to end.
-    End(EndSheet),
+    /// What becomes of the working tree of a session that is to end. Its
+    /// answers are [`SheetAction::Keep`] and [`SheetAction::Remove`]; beside
+    /// them [`SheetAction::Close`] ends nothing.
+    End(AskCard),
 }
 
-/// Its answers are [`SheetAction::Keep`] and [`SheetAction::Remove`]; beside
-/// them [`SheetAction::Close`] ends nothing.
+/// A question in the middle of the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EndSheet {
-    /// Asks whether to end the session, by its name.
+pub struct AskCard {
     pub title: String,
-    /// The mark of its agent, or of a shell.
+    /// The mark of an agent, or another icon.
     pub icon: String,
-    /// That it still works.
     pub text: Option<String>,
-    /// The two answers, in this order.
+    /// Its answers, numbered from 1; with one there is only something to say.
     pub choices: Vec<CardChoice>,
-    pub chosen: u32,
+    /// The one `<CR>` takes; none until the user has chosen one.
+    pub chosen: Option<u32>,
 }
 
 /// A code to scan. What its buttons do: [`SheetAction`].
@@ -1725,9 +1840,6 @@ pub struct InviteSheet {
     pub state: InviteState,
     /// The device may type and start sessions, not only watch.
     pub control: bool,
-    /// The names of the other machines this app controls, those not
-    /// reachable now too: those the question is about.
-    pub others: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1746,15 +1858,24 @@ pub enum InviteState {
         icon: String,
         /// The one the code leads to first, then those the user gave it.
         machines: Vec<InvitedMachine>,
-        /// Asks whether it gets [`InviteSheet::others`] too, with
-        /// [`SheetAction::Give`] and [`SheetAction::NotNow`].
-        asks: bool,
+        /// Whether it gets more than that.
+        question: Option<InviteQuestion>,
     },
     OutOfDate,
     /// Why there is no code, in a sentence.
     Failed {
         problem: String,
     },
+}
+
+/// Whether a device that has come is the user's, or gets the other machines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteQuestion {
+    pub title: String,
+    pub text: String,
+    /// What [`SheetAction::Give`] and [`SheetAction::NotNow`] say.
+    pub yes: String,
+    pub no: String,
 }
 
 /// A machine a new device was to get.
@@ -1792,10 +1913,65 @@ pub struct RequestCard {
     pub number: String,
     /// Whether [`JoinAnswer::AllowBoth`] is on offer.
     pub both: bool,
+    /// Whether [`JoinAnswer::Own`] is, in its place.
+    pub joins: bool,
     /// The name of the machine it wants in to.
     pub machine: String,
     /// How many more wait behind it.
     pub more: u32,
+}
+
+/// What the user can do to a machine or a device for all of their devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CircleAct {
+    /// Gives this machine to the others.
+    Share { machine_id: String },
+    /// Takes it from all of them.
+    RemoveMachine { machine_id: String },
+    /// Takes every machine from a device: [`CircleDevice::id`].
+    RemoveDevice { id: String },
+    /// This device goes its own way.
+    Leave,
+}
+
+/// A row with a button for one of these, in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircleRow {
+    pub act: CircleAct,
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    /// What the button says.
+    pub button: String,
+    /// It ends something: [`Desk::circle_confirm`] comes first.
+    pub danger: bool,
+}
+
+/// What is asked before something ends on all of the user's devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircleConfirm {
+    pub title: String,
+    pub text: String,
+    /// What the button says that does it.
+    pub button: String,
+    /// Stands over `let_in`; empty without any.
+    pub let_in_title: String,
+    /// The devices that came in through the one that goes, each with a switch,
+    /// on for one to keep, which it is at first.
+    pub let_in: Vec<LetIn>,
+    /// What a switch says, on at first, for the machine the device runs on; none
+    /// when there is no such machine.
+    pub its_machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LetIn {
+    /// [`CircleDevice::id`]
+    pub id: String,
+    pub icon: String,
+    pub name: String,
+    /// When, in seconds since the Unix epoch.
+    pub since: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

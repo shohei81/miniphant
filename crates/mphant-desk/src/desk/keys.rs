@@ -153,7 +153,7 @@ impl Desk {
         // What was said has been read by now.
         self.message
             .take_if(|(message, since)| !message.error || since.elapsed() >= ERROR_STAYS);
-        self.arm_joining();
+        self.arm_card();
         let fate = self.route(key.canonical(), event, &mut out);
         self.respond(fate != Fate::Pass, out)
     }
@@ -168,7 +168,7 @@ impl Desk {
     }
 
     fn route(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) -> Fate {
-        if self.takes_for_joining(key, out) {
+        if self.takes_for_card(key, out) {
             return Fate::Taken;
         }
         if self.over.is_some() {

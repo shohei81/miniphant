@@ -154,6 +154,7 @@ impl Desk {
             picker: self.picker_shown(),
             sheet: self.sheet_shown().or_else(|| self.ending_shown()),
             request: self.joining_shown(),
+            asks: self.question_card(),
             hints: self.hints(),
         }
     }

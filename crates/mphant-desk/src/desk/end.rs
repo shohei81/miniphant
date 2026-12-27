@@ -6,7 +6,7 @@ use super::{Desk, Over, label};
 use crate::key::{Code, Key};
 use crate::picker::{Picker, short};
 use crate::{
-    CardChoice, ChoiceKind, Effect, EndSheet, SessionRef, Sheet, SheetAction, Status, icon,
+    AskCard, CardChoice, ChoiceKind, Effect, SessionRef, Sheet, SheetAction, Status, icon,
 };
 
 /// A session is to end, and the user says whether its working tree goes too.
@@ -183,7 +183,7 @@ impl Desk {
         );
         let works = info.status == Status::Working;
         let works = works.then(|| self.tr("It is still working.", "まだ作業中です。").into());
-        Some(Sheet::End(EndSheet {
+        Some(Sheet::End(AskCard {
             title: self
                 .tr("End {}?", "{}を終了しますか？")
                 .replace("{}", &label(info)),
@@ -204,7 +204,7 @@ impl Desk {
                     ChoiceKind::Deny,
                 ),
             ],
-            chosen: ending.removes.into(),
+            chosen: Some(ending.removes.into()),
         }))
     }
 }

@@ -7,9 +7,9 @@ use super::{Desk, Over};
 use crate::key::{Code, Key};
 use crate::picker::{Candidate, Go, Kind, Picker, Row};
 use crate::{
-    Connect, ConnectAnswer, ConnectState, DeviceKind, Effect, InviteSheet, InviteState,
-    InvitedMachine, InvitedState, JoinAnswer, JoinRequest, Machine, Nearby, PickerRow, RequestCard,
-    Response, Sheet, SheetAction, SshHost, fuzzy, icon,
+    Accept, Connect, ConnectAnswer, ConnectState, DeviceKind, Effect, InviteQuestion, InviteSheet,
+    InviteState, InvitedMachine, InvitedState, JoinAnswer, JoinRequest, Machine, Nearby, Newcomer,
+    PickerRow, RequestCard, Response, Sheet, SheetAction, SshHost, fuzzy, icon,
 };
 
 /// How long the user pauses before keys are meant for a machine that wants
@@ -32,6 +32,8 @@ pub(super) struct Invite {
     ticket: Option<u64>,
     /// Of the one a device has used.
     used: Option<u64>,
+    /// What the user is asked about that device.
+    asks: Option<Asks>,
     /// Since when a device is on show and no `<CR>` came: the user is to see
     /// who came before anything is given.
     pub(super) quiet_since: Instant,
@@ -40,6 +42,15 @@ pub(super) struct Invite {
     /// them after the first.
     others: Vec<String>,
     state: InviteState,
+}
+
+#[derive(Debug, Clone)]
+enum Asks {
+    /// Whether it is the user's: then it gets these machines, now and later.
+    Own(Vec<String>),
+    /// Whether it gets the other machines there are now. It is of an earlier
+    /// version, or only watches.
+    Others,
 }
 
 /// A machine on its way into this app.
@@ -103,15 +114,29 @@ impl Desk {
     }
 
     /// A device was added to a machine, with the invitation `ticket` when it
-    /// was one.
+    /// was one. `newcomer` is what it proved of itself when it may be the
+    /// user's; `known` says that it is one of theirs already, which gets what
+    /// it lacks by itself.
     pub fn device_added(
         &mut self,
         machine: &str,
         name: &str,
         kind: DeviceKind,
         ticket: Option<u64>,
+        newcomer: Option<Newcomer>,
+        known: bool,
     ) -> Response {
-        let asks = !self.others(machine).is_empty();
+        let (name, kind, asks) = match newcomer {
+            Some(Newcomer {
+                name,
+                kind,
+                machines,
+            }) => (name, kind, Some(Asks::Own(machines))),
+            None => {
+                let has_others = !known && !self.others(machine).is_empty();
+                (name.into(), kind, has_others.then_some(Asks::Others))
+            }
+        };
         let here = self.machine(machine).is_some_and(|machine| machine.here);
         match &mut self.over {
             // The second one with the same code is as new as the first: the
@@ -126,8 +151,9 @@ impl Desk {
                 invite.ends = None;
                 invite.quiet_since = Instant::now();
                 invite.others = Vec::new();
+                invite.asks = asks;
                 invite.state = InviteState::Connected {
-                    name: name.into(),
+                    name,
                     kind,
                     icon: icon::device(kind).into(),
                     machines: vec![InvitedMachine {
@@ -136,25 +162,41 @@ impl Desk {
                         here,
                         state: InvitedState::Added,
                     }],
-                    asks,
+                    question: None,
                 };
             }
             _ => {
                 let text = self.tr("{} is connected", "{}を接続しました");
-                self.say(&text.replace("{}", name), false);
+                self.say(&text.replace("{}", &name), false);
             }
         }
         self.respond(true, Vec::new())
     }
 
-    /// The device that came gets the other machines too.
+    /// The user says yes to what is asked about the device that came.
     fn give(&self, invite: &mut Invite, out: &mut Vec<Effect>) {
-        let (Some(ticket), InviteState::Connected { machines, asks, .. }) =
-            (invite.used, &mut invite.state)
+        let (Some(ticket), Some(asks), InviteState::Connected { machines, .. }) =
+            (invite.used, invite.asks.take(), &mut invite.state)
         else {
             return;
         };
-        *asks = false;
+        if let Asks::Own(names) = asks {
+            let here = self.machines.iter().find(|machine| machine.here);
+            let others = names.into_iter().filter(|name| *name != invite.name);
+            machines.extend(others.map(|name| {
+                let here = here.is_some_and(|machine| machine.name == name);
+                InvitedMachine {
+                    name,
+                    icon: icon::machine(here).into(),
+                    here,
+                    state: InvitedState::Coming,
+                }
+            }));
+            return out.push(Effect::LetJoin {
+                machine: invite.machine.clone(),
+                ticket,
+            });
+        }
         let mut coming = Vec::new();
         for other in self.others(&invite.machine) {
             let state = if other.connected {
@@ -201,6 +243,65 @@ impl Desk {
         }
     }
 
+    /// Answers [`Effect::LetJoin`], with the reason when it did not work: the
+    /// user is asked again.
+    pub fn joined(&mut self, machine: &str, ticket: u64, problem: Option<&str>) {
+        if let Some(Over::Invite(invite)) = &mut self.over
+            && invite.machine == machine
+            && invite.used == Some(ticket)
+            && let InviteState::Connected { machines, .. } = &mut invite.state
+        {
+            if problem.is_none() {
+                for machine in machines {
+                    machine.state = InvitedState::Added;
+                }
+            } else {
+                let mut names = vec![invite.name.clone()];
+                names.extend(machines.drain(1..).map(|machine| machine.name));
+                invite.asks = Some(Asks::Own(names));
+                invite.quiet_since = Instant::now();
+            }
+        }
+        if let Some(problem) = problem {
+            self.say(problem, true);
+        }
+    }
+
+    /// What the sheet asks about the device that came.
+    fn invite_question(&self, invite: &Invite) -> Option<InviteQuestion> {
+        let question = |title: &str, text: String, yes: &str, no: String| InviteQuestion {
+            title: title.into(),
+            text,
+            yes: yes.into(),
+            no,
+        };
+        Some(match invite.asks.as_ref()? {
+            Asks::Own(machines) => question(
+                self.tr("Is it yours?", "自分の端末ですか？"),
+                self.tr(
+                    "It then gets all your machines, now and later: {}.",
+                    "すべてのマシン（{}）が使えるようになり、今後追加したマシンも自動で届きます。",
+                )
+                .replace("{}", &machines.join(self.tr(", ", "、"))),
+                self.tr("It is mine", "自分の端末です"),
+                self.only(&invite.name),
+            ),
+            Asks::Others => {
+                let others = self.others(&invite.machine).into_iter();
+                let others: Vec<String> = others.map(|machine| machine.name).collect();
+                question(
+                    self.tr(
+                        "Give it your other machines too?",
+                        "ほかのマシンも使えるようにしますか？",
+                    ),
+                    others.join(self.tr(", ", "、")),
+                    self.tr("Give them", "追加する"),
+                    self.tr("Not now", "今はしない").into(),
+                )
+            }
+        })
+    }
+
     /// The other machines whose hubs this app may ask for an invitation, now
     /// or once they are reachable.
     fn others(&self, but: &str) -> Vec<Machine> {
@@ -245,6 +346,7 @@ impl Desk {
             control: true,
             ticket: None,
             used: None,
+            asks: None,
             quiet_since: Instant::now(),
             ends: None,
             others: Vec::new(),
@@ -260,6 +362,7 @@ impl Desk {
         invite.ask = self.requested;
         invite.ticket = None;
         invite.used = None;
+        invite.asks = None;
         invite.ends = None;
         invite.state = InviteState::Preparing;
         out.push(Effect::Invite {
@@ -301,7 +404,7 @@ impl Desk {
         key: Key,
         out: &mut Vec<Effect>,
     ) -> bool {
-        let asks = matches!(invite.state, InviteState::Connected { asks: true, .. });
+        let asks = invite.asks.is_some();
         let is_enter = key.code == Code::Enter;
         let was_quiet = invite.quiet_since.elapsed() >= PAUSE;
         if is_enter {
@@ -373,16 +476,8 @@ impl Desk {
                     out.push(Effect::Copy(link.clone()));
                 }
             }
-            SheetAction::Give => {
-                if matches!(invite.state, InviteState::Connected { asks: true, .. }) {
-                    self.give(&mut invite, out);
-                }
-            }
-            SheetAction::NotNow => {
-                if let InviteState::Connected { asks, .. } = &mut invite.state {
-                    *asks = false;
-                }
-            }
+            SheetAction::Give => self.give(&mut invite, out),
+            SheetAction::NotNow => invite.asks = None,
             SheetAction::Control => {
                 // This code has done its work.
                 if !matches!(invite.state, InviteState::Connected { .. }) {
@@ -400,12 +495,14 @@ impl Desk {
         let Some(Over::Invite(invite)) = &self.over else {
             return None;
         };
-        let others = self.others(&invite.machine).into_iter();
+        let mut state = invite.state.clone();
+        if let InviteState::Connected { question, .. } = &mut state {
+            *question = self.invite_question(invite);
+        }
         Some(Sheet::Invite(InviteSheet {
             machine: invite.name.clone(),
-            state: invite.state.clone(),
+            state,
             control: invite.control,
-            others: others.map(|machine| machine.name).collect(),
         }))
     }
 
@@ -430,10 +527,15 @@ impl Desk {
             return self.respond(true, Vec::new());
         };
         if let ConnectState::Digits {
-            number, confirmed, ..
+            number,
+            both,
+            own,
+            confirmed,
+            ..
         } = &mut state
         {
             *number = grouped(number);
+            *both &= !*own;
             *confirmed = matches!(
                 &adding.state,
                 ConnectState::Digits { number: before, confirmed: true, .. } if before == number
@@ -452,9 +554,10 @@ impl Desk {
         self.respond(true, Vec::new())
     }
 
-    /// The machine is there, and this app has it. With `both` it may control
-    /// this computer too.
-    pub fn machine_added(&mut self, ask: u32, name: &str, both: bool) {
+    /// The machine is there, and this app has it: its [`Machine::machine_id`],
+    /// and what it is called here. With `both` it may control this computer
+    /// too. Once it can be given to the user's other devices they are asked.
+    pub fn machine_added(&mut self, ask: u32, machine_id: &str, name: &str, both: bool) {
         let Some(adding) = self.adding.take_if(|adding| adding.ask == ask) else {
             return;
         };
@@ -472,6 +575,7 @@ impl Desk {
             self.tr("{} is added", "{}を追加しました")
         };
         self.say(&text.replace("{}", name), false);
+        self.offer_soon(machine_id);
     }
 
     pub(super) fn machine_rows(&self, query: &str) -> Vec<Row> {
@@ -636,18 +740,20 @@ impl Desk {
             adding.state,
             ConnectState::NeedsTerminal { .. } | ConnectState::NotInstalled { .. }
         );
-        let is_digits = matches!(adding.state, ConnectState::Digits { .. });
-        let both = is_digits && key.text() == Some('b');
-        if key.is(Code::Enter) || both {
+        let other = match (&adding.state, key.text()) {
+            (ConnectState::Digits { .. }, Some('b')) => Some(ConnectAnswer::GoBothWays),
+            (ConnectState::Digits { .. }, Some('o')) => Some(ConnectAnswer::GoOneWay),
+            _ => None,
+        };
+        if key.is(Code::Enter) || other.is_some() {
             let was_quiet = adding.quiet_since.elapsed() >= PAUSE;
             adding.quiet_since = Instant::now();
             if was_quiet {
                 let answer = match adding.chosen {
-                    _ if both => ConnectAnswer::GoBothWays,
                     0 => ConnectAnswer::Go,
                     _ => ConnectAnswer::Stop,
                 };
-                self.connect_button(answer, out);
+                self.connect_button(other.unwrap_or(answer), out);
             }
         } else if answers {
             match key.text() {
@@ -687,17 +793,24 @@ impl Desk {
             (
                 ConnectState::Digits {
                     allowed: true,
-                    both: wants_both,
+                    both,
+                    own,
                     confirmed,
                     ..
                 },
                 _,
             ) => {
-                let both = answer == ConnectAnswer::GoBothWays;
-                if !*confirmed && (*wants_both || !both) {
+                let how = match answer {
+                    ConnectAnswer::Go if *own => Some(Accept::Own),
+                    ConnectAnswer::Go => Some(Accept::OneWay),
+                    ConnectAnswer::GoOneWay => own.then_some(Accept::OneWay),
+                    ConnectAnswer::GoBothWays => both.then_some(Accept::BothWays),
+                    ConnectAnswer::Stop => None,
+                };
+                if let Some(how) = how.filter(|_| !*confirmed) {
                     *confirmed = true;
                     let ask = adding.ask;
-                    out.push(Effect::AcceptAsk { ask, both });
+                    out.push(Effect::AcceptAsk { ask, how });
                 }
             }
             (ConnectState::NetworkDenied, _) => out.push(Effect::NetworkSettings),
@@ -762,7 +875,6 @@ impl Desk {
     /// The machine that wants in to `machine`, or none once it was answered
     /// elsewhere, gave up or waited too long.
     pub fn set_join_request(&mut self, machine: &str, request: Option<JoinRequest>) {
-        let first = self.first_joining();
         let at = self.joining.iter().position(|(hub, _)| hub == machine);
         match (at, request) {
             (Some(at), Some(request)) => self.joining[at].1 = request,
@@ -770,20 +882,7 @@ impl Desk {
             (Some(at), None) => drop(self.joining.remove(at)),
             (None, None) => {}
         }
-        self.joining_changed(first);
-    }
-
-    fn first_joining(&self) -> Option<(String, JoinRequest)> {
-        self.joining.first().cloned()
-    }
-
-    fn joining_changed(&mut self, before: Option<(String, JoinRequest)>) {
-        if self.first_joining() != before {
-            // It is to be seen before a key or a click can answer it.
-            self.joining_armed = false;
-            self.joining_since = Some(Instant::now());
-            self.last_key = self.joining_since;
-        }
+        self.watch_card();
     }
 
     /// A click on the card of the request `id` of `hub`.
@@ -796,58 +895,57 @@ impl Desk {
     ) {
         let first = self.joining.first();
         let is_meant = first.is_some_and(|(first, request)| first == hub && request.id == id);
-        let since = self.joining_since;
-        let was_seen = since.is_some_and(|since| since.elapsed() >= PAUSE);
-        if is_meant && was_seen {
+        if is_meant && self.card_was_seen() {
             self.answer_joining(answer, out);
         }
     }
 
     /// Without its hub a request cannot be answered.
     pub(super) fn drop_joining(&mut self) {
-        let first = self.first_joining();
         let machines = &self.machines;
         self.joining.retain(|(hub, _)| {
             let mut machines = machines.iter();
             machines.any(|machine| machine.connected && machine.id == *hub)
         });
-        self.joining_changed(first);
+        self.watch_card();
     }
 
-    /// A key was pressed: after a pause it is meant for the card.
-    pub(super) fn arm_joining(&mut self) {
-        let last = self.last_key.max(self.typed_at);
-        let paused = last.is_none_or(|at| at.elapsed() >= PAUSE);
-        self.joining_armed = !self.joining.is_empty() && (self.joining_armed || paused);
-        self.last_key = Some(Instant::now());
-    }
-
-    pub(super) fn takes_for_joining(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
-        if !self.joining_armed || key.cmd {
-            return false;
+    pub(super) fn joining_key(&mut self, key: Key, out: &mut Vec<Effect>) {
+        let Some((_, first)) = self.joining.first() else {
+            return;
+        };
+        let numbered = match (first.joins, first.both) {
+            (true, _) => &[JoinAnswer::Own, JoinAnswer::Allow, JoinAnswer::Refuse][..],
+            (false, true) => &[JoinAnswer::Allow, JoinAnswer::AllowBoth, JoinAnswer::Refuse],
+            (false, false) => &[JoinAnswer::Allow, JoinAnswer::Refuse],
+        };
+        let answer = match key.text() {
+            Some('m') => Some(JoinAnswer::Own),
+            Some('y') => Some(JoinAnswer::Allow),
+            Some('b') => Some(JoinAnswer::AllowBoth),
+            Some('n') => Some(JoinAnswer::Refuse),
+            Some(c) => c
+                .to_digit(10)
+                .and_then(|number| numbered.get((number as usize).checked_sub(1)?))
+                .copied(),
+            None => None,
+        };
+        if let Some(answer) = answer {
+            self.answer_joining(answer, out);
         }
-        let both = self.joining.first().is_some_and(|(_, first)| first.both);
-        match key.text() {
-            Some('1') => self.answer_joining(JoinAnswer::Allow, out),
-            Some('2') if both => self.answer_joining(JoinAnswer::AllowBoth, out),
-            Some('2') => self.answer_joining(JoinAnswer::Refuse, out),
-            Some('3') if both => self.answer_joining(JoinAnswer::Refuse, out),
-            Some('y') => self.answer_joining(JoinAnswer::Allow, out),
-            Some('b') => self.answer_joining(JoinAnswer::AllowBoth, out),
-            Some('n') => self.answer_joining(JoinAnswer::Refuse, out),
-            _ => {}
-        }
-        true
     }
 
     fn answer_joining(&mut self, answer: JoinAnswer, out: &mut Vec<Effect>) {
-        let offers = |request: &JoinRequest| answer != JoinAnswer::AllowBoth || request.both;
+        let offers = |request: &JoinRequest| match answer {
+            JoinAnswer::Own => request.joins,
+            JoinAnswer::AllowBoth => request.both && !request.joins,
+            JoinAnswer::Allow | JoinAnswer::Refuse => true,
+        };
         if !self.joining.first().is_some_and(|(_, first)| offers(first)) {
             return;
         }
-        let before = self.first_joining();
         let (machine, JoinRequest { id, .. }) = self.joining.remove(0);
-        self.joining_changed(before);
+        self.watch_card();
         out.push(Effect::AnswerAsk {
             machine,
             id,
@@ -866,7 +964,8 @@ impl Desk {
             kind: request.kind,
             icon: icon::device(request.kind).into(),
             number: grouped(&request.number),
-            both: request.both,
+            both: request.both && !request.joins,
+            joins: request.joins,
             machine: machine.map_or_else(String::new, |machine| machine.name.clone()),
             more: self.joining.len() as u32 - 1,
         })

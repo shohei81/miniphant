@@ -205,7 +205,7 @@ fn in_tree() -> App {
     app
 }
 
-fn question(app: &App) -> crate::EndSheet {
+fn question(app: &App) -> crate::AskCard {
     match app.shown().sheet {
         Some(Sheet::End(sheet)) => sheet,
         other => panic!("nothing is asked: {other:?}"),
@@ -237,7 +237,7 @@ fn every_way_to_end_a_session_asks_about_its_tree() {
         assert_eq!(app.effects, [], "{at}");
         let asked = question(&app);
         assert_eq!(asked.title, "End omp  miniphant?", "{at}");
-        assert_eq!((asked.text, asked.chosen), (None, 0));
+        assert_eq!((asked.text, asked.chosen), (None, Some(0)));
         assert_eq!(app.keys("<Esc>"), [], "{at}");
         assert_eq!(app.shown().sheet, None);
         assert_eq!(
