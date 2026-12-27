@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val app = application as MiniphantApp
+        // At once when the lock is switched on: the list of recent apps gets its picture before the app is stopped.
+        lifecycleScope.launch { app.habits.locks.flow.collect(::hideInRecents) }
         lifecycleScope.launch {
             // A foreground service may only be started while the app is
             // visible, which is also when the first machine gets paired.
@@ -119,13 +121,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        // What the list of recent apps shows of it.
-        val locks = (application as MiniphantApp).habits.locks.value
+    /** Keeps what the app shows out of the list of recent apps, or lets it in again. */
+    private fun hideInRecents(hidden: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(!locks)
-        } else if (locks) {
+            setRecentsScreenshotEnabled(!hidden)
+        } else if (hidden) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
