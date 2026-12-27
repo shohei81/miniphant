@@ -337,6 +337,7 @@ impl Node {
         }
         let mut sizes = sizes(*beside, parts, along(rect, wide), space);
         let least = |part: &Part| part.node.least(wide, space);
+        let before = sizes[at];
         // As Vim does: first from the windows after it, then from those
         // before it.
         let others = (at + 1..parts.len()).chain((0..at).rev());
@@ -353,7 +354,10 @@ impl Node {
             sizes[at] -= given;
             sizes[other] += given;
         }
-        share_out(parts, &sizes);
+        // Sizes that only a lack of room made are nobody's choice.
+        if sizes[at] != before {
+            share_out(parts, &sizes);
+        }
         true
     }
 
@@ -1005,6 +1009,26 @@ mod tests {
         });
         assert_eq!(widths(&layout), [50.0, 50.0]);
         assert_eq!(layout.split(Side::Right, None), None);
+    }
+
+    #[test]
+    fn windows_without_room_keep_the_sizes_the_user_chose() {
+        let mut layout = layout();
+        layout.split(Side::Right, None).unwrap();
+        layout.split(Side::Right, None).unwrap();
+        layout.grow(true, 10.0);
+        let chosen = (*layout.space(), widths(&layout));
+        for width in 1..=300 {
+            layout.set_space(Space {
+                width: f64::from(width),
+                ..chosen.0
+            });
+            layout.grow(true, 1.0);
+            layout.grow(true, -1.0);
+            assert!(layout.is_sound(), "{width}");
+        }
+        layout.set_space(chosen.0);
+        assert_eq!(widths(&layout), chosen.1);
     }
 
     #[test]
