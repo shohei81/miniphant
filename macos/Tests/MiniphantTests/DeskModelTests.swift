@@ -82,6 +82,29 @@ private final class StartingHub: Hub, @unchecked Sendable {
         return StepDetail(input: "ls", output: "read \(read)", cut: false)
     }
 
+    /// The working trees that were to go with their sessions; none does.
+    let removed = Guarded<[String]>([])
+    static let refusal = "Not everything is committed in this working tree: a.swift."
+
+    override func closeSession(session: String, removeWorktree: Bool = false) async throws {
+        guard removeWorktree else { return }
+        removed.withLock { $0.append(session) }
+        throw HubError.Rejected(message: Self.refusal)
+    }
+
+    override func conversations(limit: UInt32) async throws -> [Conversation] { [] }
+
+    override func findConversations(
+        query: String, limit: UInt32
+    ) async throws -> FoundConversations {
+        let one = Conversation(
+            agent: "claude", id: "c", title: "Tidy up", cwd: "/home/me/site", usedAt: 1,
+            session: nil)
+        let found = FoundConversation(
+            conversation: one, text: "Why the \(query)?", role: .user, messages: 1)
+        return FoundConversations(found: [found], truncated: true)
+    }
+
     override func agentCommands(session: String) async throws -> [AgentCommand] { [] }
     override func leaveSession(session: String) async throws {}
     override func seen(session: String) async throws {}
@@ -125,10 +148,10 @@ private struct App {
         desk.setArea(CGSize(width: 1200, height: 800))
     }
 
-    func tell(sessions: [Session]) {
+    func tell(sessions: [Session], protocol version: UInt32 = 1) {
         observer.machineChanged(
             machine: Machine(
-                name: "box", protocol: 1, version: nil, control: true, sessions: sessions))
+                name: "box", protocol: version, version: nil, control: true, sessions: sessions))
     }
 
     func loseConnection() {
@@ -185,6 +208,45 @@ private func agent(_ id: String) -> Session {
 }
 
 @MainActor
+@Test func aWorkingTreeTheHubKeepsSaysWhyAndItsSessionGoesOn() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    var session = agent("7")
+    session.worktree = true
+    app.tell(sessions: [session])
+    try await wait { app.machine.session(id: "7") != nil }
+    desk.open(SessionRef(machine: app.machine.id, session: "7"))
+    desk.run("session.close")
+    guard case .end = desk.shown.sheet else {
+        Issue.record("nothing is asked")
+        return
+    }
+    desk.click(.sheet(action: .remove))
+    #expect(desk.shown.sheet == nil)
+    try await wait { desk.shown.status.message != nil }
+    #expect(desk.shown.status.message?.text == StartingHub.refusal)
+    #expect(app.hub.removed.withLock { $0 } == ["7"])
+    #expect(desk.shown.windows.first?.view.session?.session == "7")
+}
+
+@MainActor
+@Test func whatWasSaidIsFoundOnTheMachine() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    app.tell(sessions: [], protocol: 21)
+    try await wait { app.machine.hubProtocol == 21 }
+    desk.run("session.resume")
+    desk.typed("popup")
+    try await wait { desk.shown.picker?.rows.isEmpty == false }
+    let picker = try #require(desk.shown.picker)
+    #expect(picker.rows.map(\.text) == ["Why the popup?"])
+    #expect(picker.rows.first?.detail.hasPrefix("You · Tidy up") == true)
+    #expect(picker.footnote == "There may be more.")
+}
+
+@MainActor
 @Test func aFileForAnAgentOnItsWayGoesWithTheMessage() async throws {
     let app = try await App()
     defer { app.close() }
@@ -216,7 +278,8 @@ private func agent(_ id: String) -> Session {
 
 /// Whether what is read in `read` is told to have changed by `change`.
 @MainActor
-private func changes(_ read: () -> Void, by change: () async throws -> Void) async rethrows -> Bool {
+private func changes(_ read: () -> Void, by change: () async throws -> Void) async rethrows -> Bool
+{
     let told = Guarded(false)
     withObservationTracking(read) { told.withLock { $0 = true } }
     try await change()
