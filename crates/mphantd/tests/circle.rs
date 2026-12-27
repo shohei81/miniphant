@@ -239,7 +239,10 @@ impl App {
 
     async fn at(&self, hub: &Studio) -> Arc<Client> {
         let what = format!("{} at {}", self.name, hub.name);
-        until(&what, || self.up.lock().unwrap().contains(&hub.id)).await;
+        until(&what, || {
+            self.up.lock().unwrap().contains(&hub.id) && self.client(hub.id).is_some()
+        })
+        .await;
         self.client(hub.id).unwrap()
     }
 
@@ -485,7 +488,11 @@ async fn what_is_added_once_is_everywhere_and_what_is_removed_once_is_nowhere() 
     })
     .await;
     assert!(phone.hubs.lock().unwrap().is_empty());
-    assert_eq!(studio.paired(), ["Air", "Mac"]);
+    // It may have heard it at the other machine first.
+    until("its pairing ended there", || {
+        studio.paired() == ["Air", "Mac"]
+    })
+    .await;
     // The app on the machine is there once, although its login has no key.
     let devices = studio.mphd(&["devices"]);
     let yours = devices.lines().filter(|line| line.contains("\tyours"));
@@ -615,6 +622,7 @@ async fn a_machine_that_trusts_nobody_any_more_lets_nobody_in() {
     let phone = App::new("phone", None);
     air.lets_in(&studio, &phone).await;
     phone.knows(&["Air", "phone"]).await;
+    studio.trusting(&["Air", "phone"]).await;
     let (_, _logins) = air.ended();
     let said = studio.mphd(&["distrust"]);
     assert!(said.contains("Air") && said.contains("phone"), "{said}");
@@ -970,6 +978,33 @@ async fn a_guest_of_a_device_that_is_removed_right_then_is_not_let_in() {
     assert_eq!(studio.paired(), ["Air"]);
 }
 
+/// `mphd distrust` or `mphd revoke` has the registry while a device whose
+/// connection is still open asks the hub to trust its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_whose_pairing_is_over_has_nobody_trusted() {
+    let server = Studio::new("over", "server").await;
+    let device = Device::new(DeviceKey::generate());
+    let login = enrolls(&device, &server.plain_code().await, "phone").await;
+    let mut hub = Connection::open(&login, Some(&device)).await.unwrap();
+    let (me, entries) = own_circle("phone", &device);
+    let trust = Command::Trust {
+        device: me.id(),
+        entries,
+    };
+    let held = mphantd::store::lock(&server.home.0.join("devices.lock")).unwrap();
+    let asks = tokio::spawn(async move { hub.call(trust).await });
+    // It stands before the registry by then.
+    sleep(QUIET).await;
+    std::fs::write(server.home.0.join("devices.json"), "[]").unwrap();
+    drop(held);
+    let answer = timeout(WAIT, asks).await.unwrap().unwrap();
+    assert!(
+        !matches!(answer, Ok(ServerMessage::Book { .. })),
+        "{answer:?}"
+    );
+    assert_eq!(server.trusts(), [""; 0]);
+}
+
 /// As one of an earlier version may have kept it, or a thief found a way: the
 /// hub says no more than that its answer is too long.
 #[tokio::test(flavor = "multi_thread")]
@@ -1280,8 +1315,14 @@ async fn a_hub_ended_between_its_two_files_lets_nobody_in_who_was_out() {
         let (login, device) = &logins[at];
         Connection::open(login, Some(device)).await.is_ok()
     };
+    // Once the port for others is open again.
+    let opens = async {
+        while !opened(1).await {
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(WAIT, opens).await.expect("the other guest is out");
     assert!(!opened(0).await);
-    assert!(opened(1).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

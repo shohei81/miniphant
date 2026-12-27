@@ -286,7 +286,13 @@ impl Hub {
 
     /// Trusts `id`, which is `device`, and whom it vouches for.
     pub(crate) fn trust(&self, device: &Device, id: Id, entries: &[Entry]) -> Result<()> {
-        let taken = change(&self.config.home, |book| {
+        let home = &self.config.home;
+        let taken = change(home, |book| {
+            // Its pairing may be over and its connection open still.
+            let is_its = |one: &Device| one.token_sha256 == device.token_sha256;
+            if !is_its(&self.own) && !devices::list(home)?.iter().any(is_its) {
+                bail!("this device is not paired any more");
+            }
             let is_first = device.by_mphd && book.members().next().is_none();
             if !device.is_keyless() && !is_first {
                 bail!("only the app on this machine can have it trust other devices");

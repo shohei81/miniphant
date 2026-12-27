@@ -3,8 +3,11 @@
 //! devices and machines as its user says. The app itself only shows and asks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::poll_fn;
 use std::mem;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::task::Poll;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::join_all;
@@ -35,6 +38,9 @@ const FIRST_UNHEARD: Duration = Duration::from_secs(2);
 const SLOWEST_UNHEARD: Duration = Duration::from_secs(5 * 60);
 /// How long the hubs have to hear that this device leaves.
 const GOODBYE: Duration = Duration::from_secs(5);
+
+/// To somebody who wants to share while this device leaves the others.
+const LEFT: &str = "this device is leaving the others";
 
 /// This device, as its user's others are to see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +225,9 @@ struct State {
     expected: BTreeSet<(Fingerprint, u64)>,
     /// Who removed this device just now.
     removed: Option<Option<String>>,
+    /// Counts how often it was alone again: what was decided before that does
+    /// not hold any more.
+    term: u64,
     /// As the app was told of it last.
     shown: Shown,
 }
@@ -265,6 +274,13 @@ impl State {
             .book
             .get_or_insert_with(|| Book::of(me, card(device, own, &me.id()), now()));
         (me, book)
+    }
+
+    /// It says that it is none of the others any more, and is not alone yet.
+    fn is_leaving(&self) -> bool {
+        let book = self.saved.book.as_ref();
+        self.id()
+            .is_some_and(|me| book.is_some_and(|book| !book.is_member(&me)))
     }
 
     fn has_login(&self, hub: &Fingerprint) -> bool {
@@ -416,6 +432,7 @@ impl State {
             self.logins.remove(hub);
         }
         self.refused.clear();
+        self.term += 1;
         self.me = None;
         self.saved = Saved {
             distrust: self.own.hub.is_some(),
@@ -460,6 +477,40 @@ struct Told {
 impl Inner {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks a hub what `decide` says, unless that is nothing. It is on its way
+    /// before anything else changes: whatever follows from a change comes to the
+    /// hub after it.
+    async fn ask<F: Future>(
+        &self,
+        decide: impl FnOnce(&mut State) -> Option<F>,
+    ) -> Option<F::Output> {
+        let mut decide = Some(decide);
+        let mut asked = None;
+        poll_fn(move |cx| {
+            let Some(decide) = decide.take() else {
+                let asked: &mut Pin<Box<F>> = asked.as_mut().expect("it was asked");
+                return asked.as_mut().poll(cx).map(Some);
+            };
+            let mut state = self.state();
+            let Some(ask) = decide(&mut state) else {
+                return Poll::Ready(None);
+            };
+            // A client hands it on when it is first polled.
+            asked.insert(Box::pin(ask)).as_mut().poll(cx).map(Some)
+        })
+        .await
+    }
+
+    /// The same as [`change`](Self::change), if this device was not alone since
+    /// `term`.
+    fn change_in<T>(
+        self: &Arc<Self>,
+        term: u64,
+        change: impl FnOnce(&mut State) -> T,
+    ) -> Option<T> {
+        self.change(|state| (state.term == term).then(|| change(state)))
     }
 
     /// Does `change`, saves what came of it, and tells the app and the hubs.
@@ -630,7 +681,8 @@ impl Inner {
                 });
             }
             News::Book(book) => {
-                self.answered(hub, &book);
+                let term = self.state().term;
+                self.answered(hub, term, &book);
             }
             News::Handed(handed, ask) => self.handed(hub, handed, ask),
         }
@@ -648,10 +700,15 @@ impl Inner {
         self.show(false);
     }
 
-    /// Takes what a hub knows. Returns the digests of what this device knew
-    /// before and after.
-    fn answered(self: &Arc<Self>, hub: Fingerprint, book: &HubBook) -> (String, String) {
-        let digests = self.change(|state| {
+    /// Takes what a hub knows, as it was asked in `term`. Returns the digests of
+    /// what this device knew before and after.
+    fn answered(
+        self: &Arc<Self>,
+        hub: Fingerprint,
+        term: u64,
+        book: &HubBook,
+    ) -> Option<(String, String)> {
+        let digests = self.change_in(term, |state| {
             let before = state.digest();
             state.take(&book.entries);
             if let (Some(me), Some(known)) = (&state.me, &mut state.saved.book) {
@@ -668,38 +725,50 @@ impl Inner {
                 state.saved.out_at.remove(&hub);
             }
             (before, state.digest())
-        });
+        })?;
         if let Some(gone) = &book.gone {
             self.is_gone(hub, gone);
         }
-        digests
+        Some(digests)
     }
 
     /// Keeps the book in step with one hub, and does there what is to be done.
     /// Says when to come again by itself.
     async fn sync(self: &Arc<Self>, hub: Fingerprint, client: &Client) -> Option<Duration> {
-        let (knows, distrusts, revokes) = {
+        let (knows, revokes) = {
             let state = self.state();
             let one = state.attached.get(&hub)?;
-            let here = one.here.as_ref().filter(|here| here.control)?;
-            let distrusts = state.saved.distrust && state.own.hub == Some(hub) && here.local;
-            let revokes = state.saved.to_revoke.get(&hub).cloned();
-            (one.knows(), distrusts, revokes)
+            one.here.as_ref().filter(|here| here.control)?;
+            (one.knows(), state.saved.to_revoke.contains_key(&hub))
         };
-        if let Some(logins) = revokes {
-            self.revoke(hub, client, &logins).await;
+        if revokes {
+            self.revoke(hub, client).await;
         }
         if !knows {
             return None;
         }
-        if distrusts && matches!(client.distrust().await, Ok(Ok(()))) {
-            self.change(|state| state.saved.distrust = false);
+        let mut term = 0;
+        let distrusted = self.ask(|state| {
+            term = state.term;
+            let here = state.attached.get(&hub)?.here.as_ref()?;
+            let distrusts = state.saved.distrust && state.own.hub == Some(hub) && here.local;
+            distrusts.then(|| client.distrust())
+        });
+        // What a hub could not do now is asked again in a while.
+        let mut again = None;
+        match distrusted.await {
+            Some(Ok(Ok(()))) => {
+                self.change_in(term, |state| state.saved.distrust = false);
+            }
+            Some(Ok(Err(_))) => again = Some(FIRST_UNHEARD),
+            Some(Err(_)) | None => {}
         }
         let retry = self.compare(hub, client).await;
 
-        let to_share = {
-            let state = self.state();
-            let one = state.attached.get(&hub)?;
+        let shared = self.share(hub, client, |state| {
+            let Some(one) = state.attached.get(&hub) else {
+                return false;
+            };
             let is_done = one.member && state.is_shared(&hub);
             let is_own = state.own.hub == Some(hub)
                 && !state.saved.unasked
@@ -709,23 +778,24 @@ impl Inner {
             let forgot = one.knows_nobody
                 && one.may_share
                 && !one.member
+                && !state.others().is_empty()
                 && state.is_shared(&hub)
                 && !state.saved.out_at.contains(&hub);
             let wanted = is_own || forgot || state.saved.to_share.contains(&hub);
             wanted && !state.saved.kept_here.contains(&hub)
-        };
-        if to_share && !matches!(self.share(hub, client).await, Ok(Ok(()))) {
-            // One that cannot be given is not asked again and again.
-            let can = {
-                let state = self.state();
-                let one = state.attached.get(&hub)?;
-                one.here.is_none() || one.may_share || one.member
-            };
-            if !can {
-                self.change(|state| state.saved.to_share.remove(&hub));
-            }
+        });
+        if let Some(Err(_) | Ok(Err(_))) = shared.await {
+            let can = self.change(|state| {
+                let one = state.attached.get(&hub);
+                let can = one.is_none_or(|one| one.here.is_none() || one.may_share || one.member);
+                if !can {
+                    state.saved.to_share.remove(&hub);
+                }
+                can
+            });
+            again = can.then_some(FIRST_UNHEARD).or(again);
         }
-        [retry, self.found_elsewhere(hub)]
+        [again, retry, self.found_elsewhere(hub)]
             .into_iter()
             .flatten()
             .min()
@@ -733,78 +803,95 @@ impl Inner {
 
     /// Ends the pairing of devices that were removed at a hub that knows nothing
     /// of the book.
-    async fn revoke(self: &Arc<Self>, hub: Fingerprint, client: &Client, of: &BTreeSet<LoginKey>) {
-        let ids: BTreeSet<String> = of.iter().map(info_id).collect();
+    async fn revoke(self: &Arc<Self>, hub: Fingerprint, client: &Client) {
         let Ok(Ok(devices)) = client.devices().await else {
             return;
         };
-        let theirs = devices.into_iter().filter(|device| {
-            let id = device.id.as_ref();
-            id.is_some_and(|id| ids.contains(id)) && !device.this
-        });
-        for device in theirs {
-            if client.revoke_device(device.name).await.is_err() {
-                return;
+        let to_revoke = {
+            let state = self.state();
+            state.saved.to_revoke.get(&hub).cloned().unwrap_or_default()
+        };
+        for login in to_revoke {
+            let id = info_id(&login);
+            let theirs = devices
+                .iter()
+                .find(|device| device.id.as_ref() == Some(&id) && !device.this);
+            if let Some(device) = theirs {
+                // Perhaps the user let it in again meanwhile.
+                let revoked = self.ask(|state| {
+                    let to_revoke = state.saved.to_revoke.get(&hub)?;
+                    let name = device.name.clone();
+                    to_revoke
+                        .contains(&login)
+                        .then(|| client.revoke_device(name))
+                });
+                if matches!(revoked.await, Some(Err(_))) {
+                    return;
+                }
             }
+            self.change(|state| {
+                if let Some(to_revoke) = state.saved.to_revoke.get_mut(&hub) {
+                    to_revoke.remove(&login);
+                    if to_revoke.is_empty() {
+                        state.saved.to_revoke.remove(&hub);
+                    }
+                }
+            });
         }
-        self.change(|state| state.saved.to_revoke.remove(&hub));
     }
 
     async fn compare(self: &Arc<Self>, hub: Fingerprint, client: &Client) -> Option<Duration> {
-        let (id, digest) = {
-            let state = self.state();
-            let digest = state.digest();
-            if state.attached.get(&hub)?.in_step.as_ref() == Some(&digest) {
-                return None;
-            }
-            (state.id(), digest)
-        };
-        let theirs = match client.compare(id, digest.clone(), None).await {
+        let mut digest = String::new();
+        let mut term = 0;
+        let compared = self.ask(|state| {
+            term = state.term;
+            digest = state.digest();
+            let is_new = state.attached.get(&hub)?.in_step.as_ref() != Some(&digest);
+            is_new.then(|| client.compare(state.id(), digest.clone(), None))
+        });
+        // What a hub says of itself does not open the book to it.
+        let gives = |state: &State| state.is_shared(&hub) || state.own.hub == Some(hub);
+        let theirs = match compared.await? {
             Ok(Ok(theirs)) => theirs,
             // It knows more than it can say: who is gone makes room there.
             Ok(Err(_)) => {
-                let gone = {
-                    let state = self.state();
-                    let gives = state.is_shared(&hub) || state.own.hub == Some(hub);
-                    let book = state.saved.book.as_ref().filter(|_| gives)?;
-                    (state.id(), book.digest(), book.removals())
-                };
-                let (id, digest, gone) = gone;
-                match client.compare(id, digest, Some(gone)).await {
+                let told = self.ask(|state| {
+                    let book = state.saved.book.as_ref();
+                    let book = book.filter(|_| state.term == term && gives(state))?;
+                    let gone = Some(book.removals());
+                    Some(client.compare(state.id(), book.digest(), gone))
+                });
+                return match told.await? {
                     Ok(Ok(Some(theirs))) => {
-                        self.answered(hub, &theirs);
-                        return Some(FIRST_UNHEARD);
+                        self.answered(hub, term, &theirs);
+                        Some(FIRST_UNHEARD)
                     }
-                    _ => return Some(SLOWEST_UNHEARD),
-                }
+                    _ => Some(SLOWEST_UNHEARD),
+                };
             }
             Err(_) => return None,
         };
         let Some(theirs) = theirs else {
-            self.in_step(hub, true, digest);
+            self.in_step(hub, term, true, digest);
             return None;
         };
-        let (_, digest) = self.answered(hub, &theirs);
+        let (_, mut told) = self.answered(hub, term, &theirs)?;
         let mut member = theirs.member;
-        // What a hub says of itself does not open the book to it.
-        let ours = {
-            let state = self.state();
-            let gives = state.is_shared(&hub) || state.own.hub == Some(hub);
-            let book = state.saved.book.as_ref().filter(|_| gives);
-            let ours = book.map(|book| {
-                let mut lacks = book.entries();
-                lacks.retain(|one| !theirs.entries.contains(one));
-                (state.id(), book.digest(), lacks)
-            });
-            ours.filter(|(.., lacks)| !lacks.is_empty())
-        };
-        let mut told = digest;
-        if let Some((id, digest, ours)) = ours {
+        let mut digest = String::new();
+        let handed = self.ask(|state| {
+            let book = state.saved.book.as_ref();
+            let book = book.filter(|_| state.term == term && gives(state))?;
+            let mut lacks = book.entries();
+            lacks.retain(|one| !theirs.entries.contains(one));
+            digest = book.digest();
+            (!lacks.is_empty()).then(|| client.compare(state.id(), digest.clone(), Some(lacks)))
+        });
+        if let Some(answer) = handed.await {
             told.clone_from(&digest);
-            match client.compare(id, digest.clone(), Some(ours)).await {
+            match answer {
                 Ok(Ok(Some(theirs))) => {
                     member = theirs.member;
-                    let (before, after) = self.answered(hub, &theirs);
+                    let (before, after) = self.answered(hub, term, &theirs)?;
                     // Else more was said meanwhile, which it does not know yet.
                     if before == digest {
                         told = after;
@@ -814,16 +901,17 @@ impl Inner {
                 _ => return None,
             }
         }
-        self.in_step(hub, member, told);
+        self.in_step(hub, term, member, told);
         let state = self.state();
         // It may not have heard yet that this device is one of them.
         (state.is_shared(&hub) && !member).then_some(FIRST_UNHEARD)
     }
 
     /// The hub knows all that is in the book with this digest.
-    fn in_step(&self, hub: Fingerprint, member: bool, digest: String) {
+    fn in_step(&self, hub: Fingerprint, term: u64, member: bool, digest: String) {
         let mut state = self.state();
-        if let Some(one) = state.attached.get_mut(&hub) {
+        let is_so = state.term == term;
+        if let Some(one) = state.attached.get_mut(&hub).filter(|_| is_so) {
             one.member = member;
             // Else it is asked again in a while.
             one.in_step = member.then_some(digest);
@@ -835,48 +923,64 @@ impl Inner {
     /// Says anew where the machine is found, when that is another place than the
     /// others know. Or says how long to wait with that.
     fn found_elsewhere(self: &Arc<Self>, hub: Fingerprint) -> Option<Duration> {
-        let (machine, address, name) = {
-            let state = self.state();
+        self.change(|state| {
             let machine = state.saved.book.as_ref()?.machine(&hub)?;
             let one = state.attached.get(&hub).filter(|one| one.member)?;
-            (machine, one.found_at()?.clone(), state.name_of(&hub)?)
-        };
-        if machine.address.as_ref() == Some(&address) {
-            return None;
-        }
-        let ago = Duration::from_millis(now().saturating_sub(machine.at));
-        if machine.address.is_some() && ago < MOVED {
-            return Some(MOVED - ago);
-        }
-        self.change(|state| {
+            let address = one.found_at()?.clone();
+            if machine.address.as_ref() == Some(&address) || state.is_leaving() {
+                return None;
+            }
+            let ago = Duration::from_millis(now().saturating_sub(machine.at));
+            if machine.address.is_some() && ago < MOVED {
+                return Some(MOVED - ago);
+            }
+            let name = state.name_of(&hub)?;
             let address = Some(address);
             let (me, book) = state.signer(&self.device);
             book.say(me, What::Machine { hub, name, address }, now());
-        });
-        None
+            None
+        })
     }
 
     /// Has the hub trust the user's devices, and tells them of the machine.
-    async fn share(self: &Arc<Self>, hub: Fingerprint, client: &Client) -> Reply<()> {
-        let (id, entries, is_member) = {
-            let mut state = self.state();
-            let is_member = state.attached.get(&hub).is_some_and(|one| one.member);
-            let (me, book) = state.signer(&self.device);
-            (me.id(), book.entries(), is_member)
-        };
-        if !is_member {
-            match client.trust(id, entries).await? {
-                Ok(Some(book)) => {
-                    self.answered(hub, &book);
-                    if !book.member {
-                        return Ok(Err("that machine does not take this device".into()));
-                    }
-                }
-                Ok(None) => {}
-                Err(refused) => return Ok(Err(refused)),
+    ///
+    /// Only if it is `wanted` at the moment it is asked for; none when not, or
+    /// when this device leaves the others.
+    async fn share(
+        self: &Arc<Self>,
+        hub: Fingerprint,
+        client: &Client,
+        wanted: impl FnOnce(&State) -> bool,
+    ) -> Option<Reply<()>> {
+        let mut term = None;
+        let trusted = self.ask(|state| {
+            if state.is_leaving() || !wanted(state) {
+                return None;
             }
+            term = Some(state.term);
+            if state.attached.get(&hub).is_some_and(|one| one.member) {
+                return None;
+            }
+            let (me, book) = state.signer(&self.device);
+            Some(client.trust(me.id(), book.entries()))
+        });
+        let trusted = trusted.await;
+        let term = term?;
+        match trusted {
+            Some(Ok(Ok(Some(book)))) => {
+                self.answered(hub, term, &book)?;
+                if !book.member {
+                    return Some(Ok(Err("that machine does not take this device".into())));
+                }
+            }
+            Some(Ok(Ok(None))) | None => {}
+            Some(Ok(Err(refused))) => return Some(Ok(Err(refused))),
+            Some(Err(e)) => return Some(Err(e)),
         }
-        self.change(|state| {
+        self.change_in(term, |state| {
+            if state.is_leaving() {
+                return Ok(Err(LEFT.into()));
+            }
             let name = state.name_of(&hub).unwrap_or_default();
             let address = state
                 .attached
@@ -977,18 +1081,23 @@ impl Inner {
 
     /// Comes to machines whose hubs know nothing of the book.
     async fn enroll(self: Arc<Self>, machines: Vec<Introduced>, by: Id) {
-        let (known, name, kind, by) = {
+        let (term, known, name, kind, by) = {
             let state = self.state();
             let known: Vec<[u8; 32]> = state.logins.iter().map(|hub| hub.0).collect();
             let by = state.saved.book.as_ref().and_then(|book| book.card(&by));
             let OwnDevice { name, kind, .. } = state.own.clone();
-            (known, name, kind, by.map(|card| card.name))
+            (state.term, known, name, kind, by.map(|card| card.name))
         };
         let came = enroll_with_all(&self.device, machines, &known, &name, kind).await;
         for enrolled in came.into_iter().filter_map(|came| came.enrolled.ok()) {
             let hub = Fingerprint(enrolled.login.fingerprint);
-            self.state().logins.insert(hub);
-            self.sink.came(enrolled, by.clone());
+            // They came from the others: nothing to somebody who left them.
+            if self
+                .change_in(term, |state| state.logins.insert(hub))
+                .is_some()
+            {
+                self.sink.came(enrolled, by.clone());
+            }
         }
     }
 }
@@ -1138,6 +1247,11 @@ async fn enter(circle: Weak<Inner>, hub: Fingerprint) {
                 match Enrolled::read(answer, hub.0, &address) {
                     Ok(enrolled) => {
                         let by = inner.change(|state| {
+                            // This device may have left, or the user taken the
+                            // machine off it.
+                            if !state.missing().iter().any(|machine| machine.hub == hub) {
+                                return None;
+                            }
                             state.logins.insert(hub);
                             state.refused.remove(&hub);
                             state.saved.out_at.remove(&hub);
@@ -1145,9 +1259,11 @@ async fn enter(circle: Weak<Inner>, hub: Fingerprint) {
                             state.entering.remove(&hub);
                             let book = state.saved.book.as_ref()?;
                             let by = book.machine(&hub)?.by;
-                            Some(book.card(&by)?.name)
+                            Some(book.card(&by).map(|card| card.name))
                         });
-                        inner.sink.came(enrolled, by);
+                        if let Some(by) = by {
+                            inner.sink.came(enrolled, by);
+                        }
                         return;
                     }
                     Err(_) => SLOWEST_UNHEARD,
@@ -1209,6 +1325,7 @@ impl Circle {
                 last_asked: 0,
                 expected: BTreeSet::new(),
                 removed: None,
+                term: 0,
                 shown: Shown::default(),
             }),
             saving: Mutex::default(),
@@ -1262,8 +1379,10 @@ impl Circle {
         let hub = Fingerprint(client.hub());
         let news = client.news();
         let keeping = keep(Arc::downgrade(&self.0), hub, Arc::downgrade(client), news);
-        let task = self.0.runtime.spawn(keeping).abort_handle();
         self.0.change(|state| {
+            // Not before it is in: the first it hears would be of a machine that
+            // nobody knows.
+            let task = self.0.runtime.spawn(keeping).abort_handle();
             let one = Attached {
                 client: Arc::downgrade(client),
                 here: None,
@@ -1332,7 +1451,8 @@ impl Circle {
         let Some(client) = client else {
             return Err(Error::Closed("not connected".into()));
         };
-        self.0.share(hub, &client).await
+        let shared = self.0.share(hub, &client, |_| true).await;
+        shared.unwrap_or_else(|| Ok(Err(LEFT.into())))
     }
 
     /// The user keeps the machine to this device: it is not given to others with
@@ -1481,9 +1601,10 @@ impl Circle {
     /// hubs that answer have heard it.
     pub async fn leave(&self) {
         let device = &self.0.device;
-        let told = self.0.change(|state| {
+        let (term, told) = self.0.change(|state| {
+            let term = state.term;
             if state.others().is_empty() {
-                return Vec::new();
+                return (term, Vec::new());
             }
             state.saved.leaving = state.lent().into_iter().collect();
             let (me, book) = state.signer(device);
@@ -1494,7 +1615,7 @@ impl Circle {
             });
             let clients = hubs.filter_map(|(_, one)| one.client.upgrade());
             let told = clients.map(|client| (client, id, digest.clone(), entries.clone()));
-            told.collect()
+            (term, told.collect())
         });
         let telling = told
             .into_iter()
@@ -1502,7 +1623,7 @@ impl Circle {
                 let _ = client.compare(Some(id), digest, Some(entries)).await;
             });
         let _ = timeout(GOODBYE, join_all(telling)).await;
-        let gone = self.0.change(State::alone);
+        let gone = self.0.change_in(term, State::alone).unwrap_or_default();
         if !gone.is_empty() {
             self.0.sink.gone(gone);
         }
@@ -1511,17 +1632,25 @@ impl Circle {
     /// Has the hub on this machine trust nobody of the user's any more, and then
     /// this device and its others again: when a thief was there first.
     pub async fn start_over(&self, client: &Arc<Client>) -> Reply<()> {
-        if let Err(refused) = client.distrust().await? {
-            return Ok(Err(refused));
-        }
         let hub = Fingerprint(client.hub());
-        self.0.change(|state| {
+        let mut term = 0;
+        let distrusted = self.0.ask(|state| {
+            term = state.term;
+            (!state.is_leaving()).then(|| client.distrust())
+        });
+        match distrusted.await {
+            Some(Ok(Ok(()))) => {}
+            Some(answer) => return answer,
+            None => return Ok(Err(LEFT.into())),
+        }
+        self.0.change_in(term, |state| {
             state.saved.out_at.remove(&hub);
             if let Some(one) = state.attached.get_mut(&hub) {
                 one.member = false;
             }
         });
-        self.0.share(hub, client).await
+        let shared = self.0.share(hub, client, |state| state.term == term).await;
+        shared.unwrap_or_else(|| Ok(Err(LEFT.into())))
     }
 }
 
@@ -1546,8 +1675,11 @@ impl Inner {
             return Ok(Err("this code is not one of this app's any more".into()));
         };
         // First the machines, so that they are in what it is handed.
-        let (unshared, old) = {
+        let (term, unshared, old) = {
             let mut state = self.state();
+            if state.is_leaving() {
+                return Ok(Err(LEFT.into()));
+            }
             let is_unasked = state.is_unasked();
             state.saved.unasked = is_unasked;
             let one = |hub: &Fingerprint| {
@@ -1564,10 +1696,14 @@ impl Inner {
             let old: Vec<_> = old
                 .filter_map(|(hub, one)| Some((state.name_of(hub)?, one.client.upgrade()?)))
                 .collect();
-            (unshared, old)
+            (state.term, unshared, old)
         };
         let sharing = unshared.iter().map(|(hub, is_here, client)| async move {
-            let shared = *is_here && matches!(self.share(*hub, client).await, Ok(Ok(())));
+            let shared = *is_here
+                && matches!(
+                    self.share(*hub, client, |state| state.term == term).await,
+                    Some(Ok(Ok(())))
+                );
             (!shared).then_some(*hub)
         });
         let later: Vec<Fingerprint> = join_all(sharing).await.into_iter().flatten().collect();
@@ -1579,18 +1715,30 @@ impl Inner {
             })
         });
         let machines = join_all(links).await.into_iter().flatten().collect();
-        let handed = self.change(|state| {
+        let handed = self.change_in(term, |state| {
+            if state.is_leaving() {
+                return Err(LEFT);
+            }
+            // The user wants it here, whatever was before.
+            if let Some(card) = Card::read(&card) {
+                state.saved.to_revoke.retain(|_, logins| {
+                    logins.remove(&card.login);
+                    !logins.is_empty()
+                });
+            }
             state.saved.to_share.extend(later);
             let (me, book) = state.signer(&self.device);
             let is_in = book.let_in(me, &card, now());
-            is_in.then(|| Handed {
+            let handed = is_in.then(|| Handed {
                 id: me.id(),
                 entries: book.entries(),
                 machines,
-            })
+            });
+            handed.ok_or("there are as many devices as there can be")
         });
-        let Some(handed) = handed else {
-            return Ok(Err("there are as many devices as there can be".into()));
+        let handed = match handed.unwrap_or(Err(LEFT)) {
+            Ok(handed) => handed,
+            Err(refused) => return Ok(Err(refused.into())),
         };
         let Some(sealed) = client.shown().seal(ticket, &hub.0, &handed) else {
             return Ok(Err("this code is not one of this app's any more".into()));

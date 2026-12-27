@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use common::{Deaf, Hub, WAIT, Ws, done, request, send};
 use mphant_client::circle::{Circle, CircleSink, Joining, OwnDevice, Signer, What};
@@ -39,10 +39,13 @@ impl Observer for Ears {
     fn visible(&self, _: Option<String>) {}
 }
 
-struct Quiet;
+/// Tells nobody; it saves when the lock is free.
+struct Quiet(Arc<Mutex<()>>);
 
 impl CircleSink for Quiet {
-    fn save(&self, _: String) {}
+    fn save(&self, _: String) {
+        drop(self.0.lock().unwrap());
+    }
     fn changed(&self) {}
     fn came(&self, _: Enrolled, _: Option<String>) {}
     fn gone(&self, _: Vec<Fingerprint>) {}
@@ -54,7 +57,8 @@ impl CircleSink for Quiet {
 /// An app and the hub it shows codes of.
 struct Played {
     client: Arc<Client>,
-    circle: Circle,
+    circle: Arc<Circle>,
+    saves: Arc<Mutex<()>>,
     ws: Ws,
     hub: [u8; 32],
     added: mpsc::UnboundedReceiver<u64>,
@@ -76,10 +80,12 @@ impl Played {
             hub: own.then_some(Fingerprint(hub.login.fingerprint)),
         };
         let device = Device::new(DeviceKey::generate());
-        let circle = Circle::new(device, own, None, [], Arc::new(Quiet));
+        let saves = Arc::<Mutex<()>>::default();
+        let circle = Circle::new(device, own, None, [], Arc::new(Quiet(saves.clone())));
         Self {
             client: Arc::new(client),
-            circle,
+            circle: Arc::new(circle),
+            saves,
             ws: hub.accept().await,
             hub: hub.login.fingerprint,
             added,
@@ -99,8 +105,13 @@ impl Played {
             share: None,
         };
         let answers = async {
-            let asked = request(&mut self.ws).await;
-            assert_eq!(asked.command, Command::Invite { control });
+            let asked = loop {
+                let asked = request(&mut self.ws).await;
+                if asked.command == (Command::Invite { control }) {
+                    break asked;
+                }
+                says(&mut self.ws, &asked).await;
+            };
             let invited = ServerMessage::Invited {
                 id: asked.id,
                 ticket,
@@ -131,6 +142,11 @@ impl Played {
 }
 
 fn joiner(name: &str) -> (LoginKey, Joiner) {
+    let (login, joiner, _) = signing_joiner(name);
+    (login, joiner)
+}
+
+fn signing_joiner(name: &str) -> (LoginKey, Joiner, Signer) {
     let device = Device::new(DeviceKey::generate());
     let me = Signer::generate();
     let login = LoginKey(device.id());
@@ -146,7 +162,7 @@ fn joiner(name: &str) -> (LoginKey, Joiner) {
         kind: DeviceKind::Phone,
         card: me.say(1, card),
     };
-    (login, joiner)
+    (login, joiner, me)
 }
 
 #[tokio::test]
@@ -323,11 +339,16 @@ async fn an_earlier_hub_is_shared_with_a_code_and_told_whom_to_forget() {
 
 /// The phone that scanned the first code joins the app's devices.
 async fn joined(app: &mut Played) {
-    let share = app.code(1, true).await;
     app.circle.attach(&app.client);
-    let (login, phone) = joiner("phone");
-    let said = joining(&share, &app.hub, &login, &phone);
-    assert_eq!(app.asks(1, &said).await.as_deref(), Some("phone"));
+    joins(app, 1, "phone").await;
+}
+
+/// Another one does; returns how it signs.
+async fn joins(app: &mut Played, ticket: u64, name: &str) -> Signer {
+    let share = app.code(ticket, true).await;
+    let (login, new, me) = signing_joiner(name);
+    let said = joining(&share, &app.hub, &login, &new);
+    assert_eq!(app.asks(ticket, &said).await.as_deref(), Some(name));
     let hands_over = async {
         loop {
             let asked = request(&mut app.ws).await;
@@ -337,8 +358,9 @@ async fn joined(app: &mut Played) {
             }
         }
     };
-    let (joins, ()) = tokio::join!(app.circle.joins(&app.client, 1), hands_over);
+    let (joins, ()) = tokio::join!(app.circle.joins(&app.client, ticket), hands_over);
     joins.unwrap().unwrap();
+    me
 }
 
 #[tokio::test]
@@ -415,4 +437,253 @@ async fn a_hub_that_is_not_the_users_is_told_nothing_of_them() {
     // It has asked by then, and has nothing more to say.
     let quiet = std::time::Duration::from_secs(1);
     assert!(timeout(quiet, asks).await.is_err());
+}
+
+/// The next request the app has for its hub that is `wanted`; what comes before
+/// is answered.
+async fn until(ws: &mut Ws, wanted: impl Fn(&Command) -> bool) -> Request {
+    loop {
+        let asked = request(ws).await;
+        if wanted(&asked.command) {
+            return asked;
+        }
+        says(ws, &asked).await;
+    }
+}
+
+fn is_trust(command: &Command) -> bool {
+    matches!(command, Command::Trust { .. })
+}
+
+fn hands_over(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Book {
+            entries: Some(_),
+            ..
+        }
+    )
+}
+
+/// The hub, told to forget everybody, hears nothing more of them.
+async fn is_left_alone(ws: &mut Ws) {
+    let forgets = until(ws, |command| {
+        assert!(!is_trust(command), "{command:?}");
+        *command == Command::Distrust
+    });
+    let forgets = forgets.await;
+    says(ws, &forgets).await;
+    let hears = until(ws, |command| is_trust(command) || hands_over(command));
+    let quiet = std::time::Duration::from_secs(1);
+    let heard = timeout(quiet, hears).await;
+    assert!(heard.is_err(), "{heard:?}");
+}
+
+/// The app was to have its hub trust the others, and the answer comes when this
+/// device has left them.
+#[tokio::test]
+async fn a_hub_that_answers_whoever_left_trusts_nobody_again() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    // It says again that it knows nobody.
+    let held = {
+        app.circle.set_own(own(&app, "laptop"));
+        until(&mut app.ws, is_trust).await
+    };
+    let leaves = async {
+        // The word that it leaves comes after what is under way.
+        let bye = until(&mut app.ws, hands_over).await;
+        says(&mut app.ws, &bye).await;
+    };
+    tokio::join!(app.circle.leave(), leaves);
+    assert!(app.circle.devices().is_empty());
+    says(&mut app.ws, &held).await;
+    is_left_alone(&mut app.ws).await;
+}
+
+/// The hub says that it knows nobody while the device leaves.
+#[tokio::test]
+async fn nobody_is_shared_with_while_a_device_leaves() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    app.circle.set_own(own(&app, "laptop"));
+    let held = until(&mut app.ws, |command| {
+        matches!(command, Command::Book { .. })
+    })
+    .await;
+    let leaves = async {
+        let bye = until(&mut app.ws, hands_over).await;
+        says(&mut app.ws, &held).await;
+        // What follows from that, before the device is alone.
+        let quiet = std::time::Duration::from_millis(500);
+        let shares = timeout(quiet, until(&mut app.ws, is_trust)).await;
+        assert!(shares.is_err(), "{shares:?}");
+        says(&mut app.ws, &bye).await;
+    };
+    tokio::join!(app.circle.leave(), leaves);
+    is_left_alone(&mut app.ws).await;
+}
+
+#[tokio::test]
+async fn starting_over_ends_when_the_device_leaves() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    let leaves = async {
+        let held = until(&mut app.ws, |command| *command == Command::Distrust).await;
+        let bye = async {
+            let bye = until(&mut app.ws, hands_over).await;
+            says(&mut app.ws, &bye).await;
+        };
+        tokio::join!(app.circle.leave(), bye);
+        says(&mut app.ws, &held).await;
+        is_left_alone(&mut app.ws).await;
+    };
+    let (again, ()) = tokio::join!(app.circle.start_over(&app.client), leaves);
+    assert!(again.unwrap().is_err());
+}
+
+/// Another hub says so, while the app's own has not answered yet.
+#[tokio::test]
+async fn a_hub_that_answers_whoever_was_removed_trusts_nobody_again() {
+    let mut app = Played::of(true).await;
+    app.circle.attach(&app.client);
+    let phone = joins(&mut app, 1, "phone").await;
+    let me = app.circle.devices()[0].id;
+    let other = Hub::start().await;
+    let client = Client::start(other.login.clone(), None, Arc::new(Deaf));
+    let client = Arc::new(client);
+    app.circle.attach(&client);
+    let mut ws = other.accept().await;
+    app.circle.set_own(own(&app, "laptop"));
+    let held = until(&mut app.ws, is_trust).await;
+    // It hears the other once that has answered.
+    let answers = async {
+        loop {
+            let asked = request(&mut ws).await;
+            says(&mut ws, &asked).await;
+        }
+    };
+    let quiet = std::time::Duration::from_millis(500);
+    assert!(timeout(quiet, answers).await.is_err());
+    let gone = What::Gone {
+        id: me,
+        login: None,
+    };
+    let removed = ServerMessage::Book {
+        id: None,
+        entries: vec![phone.say(2, gone)],
+        member: false,
+        may_share: false,
+        address: None,
+        gone: None,
+    };
+    send(&mut ws, &removed).await;
+    let alone = async {
+        while !app.circle.devices().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    timeout(WAIT, alone).await.expect("it was not heard");
+    says(&mut app.ws, &held).await;
+    is_left_alone(&mut app.ws).await;
+}
+
+fn own(app: &Played, name: &str) -> OwnDevice {
+    OwnDevice {
+        name: name.into(),
+        kind: DeviceKind::Computer,
+        hub: Some(Fingerprint(app.hub)),
+    }
+}
+
+/// A second device is removed while an earlier hub is asked who is paired.
+#[tokio::test]
+async fn an_earlier_hub_hears_of_all_that_were_removed() {
+    let mut app = Played::new().await;
+    let earlier = Hub::start().await;
+    let old = Client::start(earlier.login.clone(), None, Arc::new(Deaf));
+    let old = Arc::new(old);
+    app.circle.attach(&app.client);
+    joins(&mut app, 1, "phone").await;
+    joins(&mut app, 2, "pad").await;
+    app.circle.attach(&old);
+    let mut ws = earlier.accept_as(21).await;
+    let others = app.circle.devices().split_off(1);
+    app.circle.remove_device(others[0].id, &[], false).unwrap();
+    let asked = until(&mut ws, |command| *command == Command::Devices).await;
+    app.circle.remove_device(others[1].id, &[], false).unwrap();
+    let devices: Vec<DeviceInfo> = others
+        .iter()
+        .map(|one| {
+            let device = serde_json::json!({
+                "name": one.name, "control": true, "connected": false,
+                "kind": "phone", "id": one.info_id,
+            });
+            serde_json::from_value(device).unwrap()
+        })
+        .collect();
+    let mut left: Vec<String> = others.into_iter().map(|one| one.name).collect();
+    let mut asked = Some(asked);
+    while !left.is_empty() {
+        let next = match asked.take() {
+            Some(asked) => asked,
+            None => request(&mut ws).await,
+        };
+        if let Command::RevokeDevice { name } = &next.command {
+            left.retain(|one| one != name);
+        }
+        let id = next.id;
+        let devices = devices.clone();
+        send(&mut ws, &ServerMessage::Devices { id, devices }).await;
+    }
+}
+
+/// The hub could not do it this time, for want of open files say.
+#[tokio::test]
+async fn a_hub_that_could_not_trust_the_others_is_asked_again() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    app.circle.set_own(own(&app, "laptop"));
+    let asked = until(&mut app.ws, is_trust).await;
+    let failed = ServerMessage::Failed {
+        id: asked.id,
+        message: "too many open files".into(),
+    };
+    send(&mut app.ws, &failed).await;
+    until(&mut app.ws, is_trust).await;
+}
+
+/// The app gives the machine to the circle while that is busy with another
+/// change, and the machine is connected already.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_is_connected_when_it_comes_is_asked() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    let other = Hub::start().await;
+    let client = Client::start(other.login.clone(), None, Arc::new(Deaf));
+    let client = Arc::new(client);
+    let mut ws = other.accept().await;
+    let while_ago = || std::thread::sleep(std::time::Duration::from_millis(300));
+    while_ago();
+    let own = own(&app, "laptop");
+    let (circle, saves) = (app.circle.clone(), app.saves.clone());
+    let busy = tokio::task::spawn_blocking(move || {
+        let held = saves.lock().unwrap();
+        std::thread::scope(|threads| {
+            threads.spawn(|| circle.set_own(own));
+            while_ago();
+            let runtime = tokio::runtime::Handle::current();
+            let (circle, client) = (&circle, &client);
+            threads.spawn(move || {
+                let _runtime = runtime.enter();
+                circle.attach(client);
+            });
+            while_ago();
+            drop(held);
+        });
+        client
+    });
+    let _client = busy.await.unwrap();
+    let asked = request(&mut ws).await;
+    assert!(matches!(asked.command, Command::Book { .. }), "{asked:?}");
 }
