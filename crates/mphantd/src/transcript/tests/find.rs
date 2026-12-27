@@ -497,6 +497,31 @@ fn grok_build_shows_the_session_that_its_top_row_names() {
     fs::remove_dir_all(home).unwrap();
 }
 
+#[test]
+fn a_transcript_counts_though_its_time_lies_a_tick_behind_the_prompt() {
+    let id = |id: &str| Some(reference("claude", "id", id));
+    let sent = at(100) + Duration::from_millis(4);
+    let own = written("claude", "own", 1, 50);
+    // Begun and written after the prompt, by a clock that stands since the tick.
+    let new = written("claude", "new", 100, 100);
+    // The turn was over before it showed, or shows.
+    for turn in [None, Some(sent + Duration::from_millis(300))] {
+        let writer = Writer {
+            turn,
+            sent: Some(sent),
+            ..writer("claude")
+        };
+        assert_eq!(choose(&writer, None, vec![new.clone()]), id("new"));
+        // `/clear`, with a last word in the one before.
+        let left = written("claude", "own", 1, 100);
+        for own in [own.clone(), left] {
+            let found = vec![own, new.clone()];
+            assert_eq!(choose(&writer, id("own"), found), id("new"));
+        }
+        assert_eq!(choose(&writer, id("own"), vec![own.clone()]), id("own"));
+    }
+}
+
 /// A transcript of pi's in which the user and the agent said this in turn.
 fn pi_says(roots: &Roots, folder: &str, id: &str, said: &[&str]) {
     let mut lines = vec![serde_json::json!({ "type": "session", "id": id, "cwd": "/work" })];

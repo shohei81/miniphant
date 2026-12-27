@@ -242,6 +242,9 @@ impl Candidate {
 const EARLIER: Duration = Duration::from_secs(1);
 /// How long after a prompt was sent its turn may show.
 const LATER: Duration = Duration::from_secs(5);
+/// How far a file's time may lie behind the clock: Linux takes the one of its
+/// last tick, so that what was written after a prompt may seem to be from before.
+const TICK: Duration = Duration::from_millis(10);
 
 /// An agent whose transcript is looked for.
 pub(crate) struct Writer<'a> {
@@ -375,7 +378,8 @@ pub(super) fn choose(
     }
     // What it writes to now was written since then. A turn that is over at
     // once never shows, so what was sent may be all there is to go by.
-    let (from, works) = match (writer.turn, writer.sent) {
+    let sent = writer.sent.map(|sent| sent - TICK);
+    let (from, works) = match (writer.turn, sent) {
         (Some(turn), Some(sent)) if turn >= sent && turn <= sent + LATER => (sent, true),
         (Some(turn), sent) if sent.is_none_or(|sent| turn >= sent) => (turn - EARLIER, true),
         (_, Some(sent)) => (sent, false),
@@ -391,9 +395,9 @@ pub(super) fn choose(
         // `/clear` writes a last word into the old one as the new one
         // begins.
         let left = |other: &Candidate| {
-            Some(from) == writer.sent
+            Some(from) == sent
                 && begun(other)
-                && other.born <= from + EARLIER
+                && other.born <= from + TICK + EARLIER
                 && other.written >= goes_on.written
                 && other.session != goes_on.session
         };
