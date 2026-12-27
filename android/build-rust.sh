@@ -60,13 +60,13 @@ ndk_targets=""
 for abi in $abis; do
     ndk_targets="$ndk_targets --target $abi"
 done
-# Optimised as a whole and for size: a third smaller than cargo's release build.
-export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
-    CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+# Only the dynamic library, as Cargo optimises no library as a whole that other
+# crates may use, and for size.
+export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 # shellcheck disable=SC2086
 cargo ndk $ndk_targets --platform "$min_sdk" \
     --output-dir "$jni_libs" \
-    build --manifest-path "$repo/Cargo.toml" --package mphant-ffi \
-    --no-default-features --features mobile --release
+    rustc --manifest-path "$repo/Cargo.toml" --package mphant-ffi \
+    --lib --crate-type cdylib --no-default-features --features mobile --release
 
 "$android/build-bindings.sh"

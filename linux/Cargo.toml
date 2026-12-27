@@ -43,3 +43,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# As in the workspace of the crates.
+[profile.release]
+lto = "fat"
+codegen-units = 1

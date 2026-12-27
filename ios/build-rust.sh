@@ -51,12 +51,12 @@ PATH="$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
 export PATH
 
 cd "$repo"
-# Only the static library is used, which rustc never strips; Cargo's default
-# would strip the cdylib and the bindgen binary built alongside it, with a
-# rust-objcopy that some rustup toolchains cannot start.
+# Only the static library, as Cargo optimises no library as a whole that other
+# crates may use, and for size: the two almost halve it.
 for target in $targets; do
-    CARGO_PROFILE_RELEASE_STRIP=false cargo build --locked --release \
-        --package mphant-ffi --no-default-features --features mobile --target "$target"
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo rustc --locked --release \
+        --package mphant-ffi --lib --crate-type staticlib \
+        --no-default-features --features mobile --target "$target"
 done
 
 # uniffi-bindgen reads the interface from a library's symbol table; a host

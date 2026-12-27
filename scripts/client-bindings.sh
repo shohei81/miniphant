@@ -18,10 +18,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/scripts/cargo-target.sh"
 
 profile=debug
-release=
 if [ "${1:-}" = --release ]; then
     profile=release
-    release=--release
     shift
 fi
 if [ $# -lt 3 ]; then
@@ -39,13 +37,19 @@ case "$(uname -s)" in
 Darwin) dynamic=libmphant_ffi.dylib clone=-c ;; # a clone takes no room on APFS
 *) dynamic=libmphant_ffi.so clone= ;;
 esac
-# shellcheck disable=SC2086 # nothing, or one flag
-cargo build $release --locked -p mphant-ffi --no-default-features --features "$half"
+if [ "$profile" = release ]; then
+    # Cargo optimises no library as a whole that other crates may use.
+    cargo rustc --release --locked -p mphant-ffi --lib --crate-type staticlib,cdylib \
+        --no-default-features --features "$half"
+else
+    cargo build --locked -p mphant-ffi --no-default-features --features "$half"
+fi
 for library in libmphant_ffi.a "$dynamic"; do
     # shellcheck disable=SC2086 # nothing, or one flag
     # shellcheck disable=SC2154 # cargo_target is set by the sourced file
     cp $clone "$cargo_target/$profile/$library" "$out/"
 done
-# shellcheck disable=SC2086 # nothing, or one flag
-cargo run $release --locked --quiet -p mphant-ffi --no-default-features --features "$half" \
+# The tool that reads it is not shipped: a release build of it would take as
+# long as the library's once more.
+cargo run --locked --quiet -p mphant-ffi --no-default-features --features "$half" \
     --bin uniffi-bindgen -- generate "$out/$dynamic" --language "$language" --out-dir "$out" "$@"
