@@ -24,26 +24,8 @@ struct DiffView: View {
     var body: some View {
         VStack(spacing: 0) {
             bar
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let failure {
-                        ErrorLine(text: failure).padding(Space.x16)
-                    } else if let changes {
-                        if changes.files.isEmpty {
-                            EmptyLine(text: "No changes")
-                        }
-                        ForEach(changes.files, id: \.path) { file in
-                            FileDiffView(
-                                file: file, folded: folded.contains(file.path),
-                                toggle: { folded.formSymmetricDifference([file.path]) },
-                                open: { opened = file.path })
-                        }
-                    } else {
-                        LoadingLine(text: "Reading the changes").padding(Space.x16)
-                    }
-                }
-            }
-            .refreshable { await load() }
+            RowList(rows: rows, margins: .zero) { row(of: $0) }
+                .refreshable { await load() }
         }
         .task(
             id: Request(
@@ -59,6 +41,43 @@ struct DiffView: View {
             }
         ) {
             if let opened { WholeFileSheet(machine: machine, session: session, path: opened) }
+        }
+    }
+
+    private var rows: [DiffRow] {
+        if let failure { return [.failure(failure)] }
+        guard let changes else { return [.loading] }
+        if changes.files.isEmpty { return [.nothing] }
+        return changes.files.flatMap { DiffRow.rows(of: $0, folded: folded.contains($0.path)) }
+    }
+
+    @ViewBuilder
+    private func row(of row: DiffRow) -> some View {
+        switch row {
+        case .failure(let failure): ErrorLine(text: failure).padding(Space.x16)
+        case .nothing: EmptyLine(text: "No changes")
+        case .loading: LoadingLine(text: "Reading the changes").padding(Space.x16)
+        case .file(let file):
+            FileHeader(file: file, folded: folded.contains(file.path)) {
+                folded.formSymmetricDifference([file.path])
+            }
+        case .binary: EmptyLine(text: "A binary file")
+        case .hunk(let file, let hunk):
+            Text(verbatim: file.hunks[hunk].header)
+                .type(.code)
+                .foregroundStyle(Theme.tertiary)
+                .lineLimit(1)
+                .padding(.horizontal, Space.x8)
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                .background(Theme.fill)
+        case .line(let file, let hunk, let line):
+            // Long lines wrap: a phone is too narrow to cut them.
+            DiffLineView(line: file.hunks[hunk].lines[line])
+        case .more(let file):
+            Button("Open the file: it has more changes") { opened = file.path }
+                .buttonStyle(.smallPill)
+                .padding(.horizontal, Space.x16)
+                .padding(.vertical, Space.x8)
         }
     }
 
@@ -113,11 +132,53 @@ struct DiffView: View {
     }
 }
 
-private struct FileDiffView: View {
+/// One row of the changes: a page of them may have thousands.
+private enum DiffRow: Identifiable {
+    case failure(String)
+    case nothing
+    case loading
+    case file(FileDiff)
+    case binary(FileDiff)
+    case hunk(FileDiff, Int)
+    case line(FileDiff, hunk: Int, Int)
+    case more(FileDiff)
+
+    enum ID: Hashable {
+        case state
+        case file(String)
+        case binary(String)
+        case hunk(String, Int)
+        case line(String, hunk: Int, Int)
+        case more(String)
+    }
+
+    var id: ID {
+        switch self {
+        case .failure, .nothing, .loading: .state
+        case .file(let file): .file(file.path)
+        case .binary(let file): .binary(file.path)
+        case .hunk(let file, let hunk): .hunk(file.path, hunk)
+        case .line(let file, let hunk, let line): .line(file.path, hunk: hunk, line)
+        case .more(let file): .more(file.path)
+        }
+    }
+
+    /// The name of the file and, unless it is folded, what changed in it.
+    static func rows(of file: FileDiff, folded: Bool) -> [DiffRow] {
+        if folded { return [.file(file)] }
+        if file.binary { return [.file(file), .binary(file)] }
+        let hunks = file.hunks.indices.flatMap { hunk in
+            [.hunk(file, hunk)]
+                + file.hunks[hunk].lines.indices.map { DiffRow.line(file, hunk: hunk, $0) }
+        }
+        return [.file(file)] + hunks + (file.tooLarge ? [.more(file)] : [])
+    }
+}
+
+private struct FileHeader: View {
     let file: FileDiff
     let folded: Bool
     let toggle: () -> Void
-    let open: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -140,33 +201,6 @@ private struct FileDiffView: View {
             }
             .buttonStyle(.plain)
             Hairline()
-            if !folded {
-                if file.binary {
-                    EmptyLine(text: "A binary file")
-                } else {
-                    // Long lines wrap: a phone is too narrow to cut them.
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
-                            Text(verbatim: hunk.header)
-                                .type(.code)
-                                .foregroundStyle(Theme.tertiary)
-                                .lineLimit(1)
-                                .padding(.horizontal, Space.x8)
-                                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                                .background(Theme.fill)
-                            ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                                DiffLineView(line: line)
-                            }
-                        }
-                    }
-                    if file.tooLarge {
-                        Button("Open the file: it has more changes", action: open)
-                            .buttonStyle(.smallPill)
-                            .padding(.horizontal, Space.x16)
-                            .padding(.vertical, Space.x8)
-                    }
-                }
-            }
         }
     }
 }

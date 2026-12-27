@@ -1259,26 +1259,22 @@ private struct LogPage: View {
     let log: ConnectionLog
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.x10) {
-                if log.entries.isEmpty {
-                    Text("No entries").type(.control).foregroundStyle(Theme.secondary)
-                }
-                ForEach(log.entries.reversed()) { entry in
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text(verbatim: entry.machine).type(.captionStrong).foregroundStyle(
-                                Theme.ink)
-                            Spacer(minLength: 0)
-                            Text(entry.at, format: .dateTime.hour().minute().second())
-                                .type(.caption).monospacedDigit().foregroundStyle(Theme.tertiary)
-                        }
-                        Text(verbatim: entry.text).type(.caption).foregroundStyle(Theme.secondary)
-                            .textSelection(.enabled)
+        VStack(spacing: 0) {
+            if log.entries.isEmpty { EmptyLine(text: "No entries") }
+            RowList(rows: log.entries.reversed()) { entry in
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text(verbatim: entry.machine).type(.captionStrong).foregroundStyle(
+                            Theme.ink)
+                        Spacer(minLength: 0)
+                        Text(entry.at, format: .dateTime.hour().minute().second())
+                            .type(.caption).monospacedDigit().foregroundStyle(Theme.tertiary)
                     }
+                    Text(verbatim: entry.text).type(.caption).foregroundStyle(Theme.secondary)
+                        .textSelection(.enabled)
                 }
+                .padding(.vertical, Space.x4)
             }
-            .padding(Space.x16)
         }
         .page(String(localized: "Connection log"))
         .toolbar {

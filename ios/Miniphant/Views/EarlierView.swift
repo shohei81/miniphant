@@ -44,26 +44,7 @@ struct EarlierView: View {
             FieldBox(placeholder: "Search", text: $query, searches: true)
                 .padding(.horizontal, Space.x16)
                 .padding(.vertical, Space.x8)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let failure { ErrorLine(text: failure).padding(.vertical, Space.x8) }
-                    ForEach(model.shown.filter { problems[$0.id] != nil }) { machine in
-                        ErrorLine(text: "\(model.name(of: machine)): \(problems[machine.id] ?? "")")
-                            .padding(.vertical, Space.x8)
-                    }
-                    ForEach(titled) { row($0, name: Text(verbatim: $0.conversation.title)) }
-                    if listing.contains(where: { kept[$0] == nil && problems[$0] == nil }) {
-                        LoadingLine(text: "Reading the conversations…").padding(
-                            .vertical, Space.x16)
-                    } else if titled.isEmpty, words == nil {
-                        note(query.isEmpty ? "No earlier conversations" : "No matches")
-                    }
-                    if let words { inWhatWasSaid(words, beside: titled) }
-                }
-                .padding(.horizontal, Space.x16)
-                .padding(.bottom, Space.x24)
-            }
-            .scrollDismissesKeyboard(.immediately)
+            RowList(rows: rows(titled, words, listing)) { content(of: $0) }
         }
         .page(String(localized: "Earlier conversations"))
         .task(id: listing) { await read(listing) }
@@ -72,30 +53,92 @@ struct EarlierView: View {
         }
     }
 
+    // MARK: - Its rows
+
+    private enum EarlierRow: Identifiable {
+        case failure(String)
+        case problem(HubSession, String)
+        case titled(EarlierConversation)
+        case reading
+        case heading
+        case said(SaidInConversation, words: String)
+        case readingWords
+        /// What there is to know under what was found.
+        case note(LocalizedStringResource, inWords: Bool)
+
+        enum ID: Hashable {
+            case failure, reading, heading, readingWords
+            case problem(UUID)
+            case titled(EarlierConversation.ID)
+            case said(EarlierConversation.ID)
+            case note(inWords: Bool)
+        }
+
+        var id: ID {
+            switch self {
+            case .failure: .failure
+            case .problem(let machine, _): .problem(machine.id)
+            case .titled(let one): .titled(one.id)
+            case .reading: .reading
+            case .heading: .heading
+            case .said(let one, _): .said(one.id)
+            case .readingWords: .readingWords
+            case .note(_, let inWords): .note(inWords: inWords)
+            }
+        }
+    }
+
+    private func rows(_ titled: [EarlierConversation], _ words: String?, _ listing: [UUID])
+        -> [EarlierRow]
+    {
+        var rows = failure.map { [EarlierRow.failure($0)] } ?? []
+        rows += model.shown.compactMap { machine in
+            problems[machine.id].map { .problem(machine, $0) }
+        }
+        rows += titled.map(EarlierRow.titled)
+        if listing.contains(where: { kept[$0] == nil && problems[$0] == nil }) {
+            rows.append(.reading)
+        } else if titled.isEmpty, words == nil {
+            rows.append(
+                .note(query.isEmpty ? "No earlier conversations" : "No matches", inWords: false))
+        }
+        guard let words else { return rows }
+        rows.append(.heading)
+        guard let said, said.words == words else { return rows + [.readingWords] }
+        let found = SaidInConversation.beside(titled, among: said.found)
+        rows += found.map { .said($0, words: words) }
+        if said.more {
+            rows.append(.note("Type more to find the rest", inWords: true))
+        } else if found.isEmpty {
+            rows.append(.note("No matches", inWords: true))
+        }
+        return rows
+    }
+
     @ViewBuilder
-    private func inWhatWasSaid(_ words: String, beside titled: [EarlierConversation]) -> some View {
-        SectionHeader(String(localized: "In what was said"))
-            .padding(.top, Space.x20)
-            .padding(.bottom, Space.x8)
-        if let said, said.words == words {
-            let found = SaidInConversation.beside(titled, among: said.found)
-            ForEach(found) { one in
-                row(
-                    one.earlier, name: Text(marked(one.text(around: words), words)),
-                    title: one.earlier.conversation.title)
-            }
-            if said.more {
-                note("Type more to find the rest")
-            } else if found.isEmpty {
-                note("No matches")
-            }
-        } else {
+    private func content(of row: EarlierRow) -> some View {
+        switch row {
+        case .failure(let failure): ErrorLine(text: failure).padding(.vertical, Space.x8)
+        case .problem(let machine, let problem):
+            ErrorLine(text: "\(model.name(of: machine)): \(problem)").padding(.vertical, Space.x8)
+        case .titled(let one): self.row(one, name: Text(verbatim: one.conversation.title))
+        case .reading, .readingWords:
             LoadingLine(text: "Reading the conversations…").padding(.vertical, Space.x16)
+        case .heading:
+            SectionHeader(String(localized: "In what was said"))
+                .padding(.top, Space.x20)
+                .padding(.bottom, Space.x8)
+        case .said(let one, let words):
+            self.row(
+                one.earlier, name: Text(marked(one.text(around: words), words)),
+                title: one.earlier.conversation.title)
+        case .note(let text, _): note(text)
         }
     }
 
     private func note(_ text: LocalizedStringResource) -> some View {
         Text(text).type(.control).foregroundStyle(Theme.secondary).padding(.vertical, Space.x16)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @Environment(\.palette) private var palette

@@ -426,35 +426,52 @@ struct CodeLines: View {
     /// is easier to read.
     var selectable = true
 
+    /// Lines that look the same are one text, which is laid out and selected as
+    /// one.
+    struct Block: Equatable {
+        let sign: Character?
+        var lines: [String]
+
+        /// A text any longer has no room in the picture it is drawn into.
+        static let most = 100
+    }
+
     var body: some View {
-        Group {
-            if selectable || lines.count > 400 {
-                LazyVStack(alignment: .leading, spacing: 0) { rows }
-            } else {
-                // Knows how high it is before it is on show.
-                VStack(alignment: .leading, spacing: 0) { rows }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(Self.blocks(of: lines).enumerated()), id: \.offset) { _, block in
+                let shown = block.lines.map {
+                    $0.isEmpty ? " " : selectable ? $0 : unbroken($0)
+                }
+                let text = Text(verbatim: shown.joined(separator: "\n"))
+                Group {
+                    if selectable { text.textSelection(.enabled) } else { text }
+                }
+                .type(.mono)
+                .foregroundStyle(Theme.ink)
+                .neverCut()
+                .padding(.horizontal, Space.x12)
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    block.sign == "+"
+                        ? Theme.addedLine : block.sign == "-" ? Theme.removedLine : Theme.clear)
             }
         }
         .padding(.vertical, Space.x8)
     }
 
-    private var rows: some View {
+    static func blocks(of lines: [String]) -> [Block] {
         let patch = Question.isPatch(lines.joined(separator: "\n"))
-        return ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-            let sign = patch ? Self.sign(of: line) : nil
-            let text = Text(verbatim: line.isEmpty ? " " : selectable ? line : unbroken(line))
-            Group {
-                if selectable { text.textSelection(.enabled) } else { text }
+        var blocks: [Block] = []
+        for line in lines {
+            let sign = patch ? sign(of: line) : nil
+            if let last = blocks.last, last.sign == sign, last.lines.count < Block.most {
+                blocks[blocks.count - 1].lines.append(line)
+            } else {
+                blocks.append(Block(sign: sign, lines: [line]))
             }
-            .type(.mono)
-            .foregroundStyle(Theme.ink)
-            .neverCut()
-            .padding(.horizontal, Space.x12)
-            .padding(.vertical, 1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                sign == "+" ? Theme.addedLine : sign == "-" ? Theme.removedLine : Theme.clear)
         }
+        return blocks
     }
 
     /// Whether a line of a change was added or removed; line numbers may

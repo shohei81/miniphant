@@ -303,27 +303,8 @@ struct ExecutionPage: View {
         let running = chat.messages.filter { $0.role == .action && !$0.done }
         let turns = ExecutionTurn.grouping(
             chat.messages.filter { $0.done || $0.role != .action }, by: filter)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.x20) {
-                filters.padding(.top, Space.x4)
-                ForEach(running, id: \.seq) { step in now(step) }
-                if !chat.loaded {
-                    if let failure = chat.failure {
-                        ErrorLine(text: failure)
-                    } else {
-                        LoadingLine(text: "Reading the conversation…")
-                    }
-                } else if turns.isEmpty, running.isEmpty {
-                    Text(filter == .all ? "No steps" : "No steps of this kind")
-                        .type(.control).foregroundStyle(Theme.secondary)
-                    if filter != .all {
-                        Button("Show all steps") { filter = .all }.buttonStyle(.smallPill)
-                    }
-                }
-                ForEach(turns) { turn in section(turn) }
-            }
-            .padding(.horizontal, Space.x16)
-            .padding(.bottom, Space.x24)
+        RowList(rows: rows(running: running, turns)) { row in
+            content(of: row).padding(.top, spaceAbove(row))
         }
         .page(
             String(localized: "Execution"),
@@ -417,20 +398,92 @@ struct ExecutionPage: View {
         .panel()
     }
 
-    private func section(_ turn: ExecutionTurn) -> some View {
-        VStack(alignment: .leading, spacing: Space.x4) {
-            HStack(spacing: Space.x8) {
-                Text(
-                    verbatim: turn.said?.split(separator: "\n").first.map(String.init)
-                        ?? String(localized: "Before your first message")
-                )
-                .type(.captionStrong).foregroundStyle(Theme.ink).lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Text(turn.at, format: .dateTime.hour().minute())
-                    .type(.caption).monospacedDigit().foregroundStyle(Theme.secondary)
+    // MARK: - Its rows
+
+    private enum StepRowKind: Identifiable {
+        case filters
+        case running(ChatMessage)
+        /// Why there are no steps.
+        case nothing
+        case turn(ExecutionTurn)
+        case step(ChatMessage, isFirst: Bool)
+
+        enum ID: Hashable {
+            case filters, nothing
+            case running(UInt64)
+            case turn(UInt64)
+            case step(UInt64)
+        }
+
+        var id: ID {
+            switch self {
+            case .filters: .filters
+            case .running(let step): .running(step.seq)
+            case .nothing: .nothing
+            case .turn(let turn): .turn(turn.id)
+            case .step(let step, _): .step(step.seq)
             }
-            Timeline(steps: turn.steps) { opened = OpenedStep(id: $0.seq) }
+        }
+    }
+
+    private func rows(running: [ChatMessage], _ turns: [ExecutionTurn]) -> [StepRowKind] {
+        let isEmpty = !chat.loaded || turns.isEmpty && running.isEmpty
+        return [.filters] + running.map(StepRowKind.running) + (isEmpty ? [.nothing] : [])
+            + turns.flatMap { turn in
+                [.turn(turn)]
+                    + turn.steps.enumerated().map { .step($0.element, isFirst: $0.offset == 0) }
+            }
+    }
+
+    private func spaceAbove(_ row: StepRowKind) -> CGFloat {
+        switch row {
+        case .filters: Space.x4
+        case .running, .nothing, .turn: Space.x20
+        case .step(_, let isFirst): isFirst ? Space.x4 : 0
+        }
+    }
+
+    @ViewBuilder
+    private func content(of row: StepRowKind) -> some View {
+        switch row {
+        case .filters: filters
+        case .running(let step): now(step)
+        case .nothing: nothing
+        case .turn(let turn): heading(turn)
+        // Under each other their lines are one.
+        case .step(let step, _): Timeline(steps: [step]) { opened = OpenedStep(id: $0.seq) }
+        }
+    }
+
+    @ViewBuilder
+    private var nothing: some View {
+        if chat.loaded {
+            VStack(alignment: .leading, spacing: Space.x20) {
+                Text(filter == .all ? "No steps" : "No steps of this kind")
+                    .type(.control).foregroundStyle(Theme.secondary)
+                if filter != .all {
+                    Button("Show all steps") { filter = .all }.buttonStyle(.smallPill)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let failure = chat.failure {
+            ErrorLine(text: failure)
+        } else {
+            LoadingLine(text: "Reading the conversation…")
+        }
+    }
+
+    private func heading(_ turn: ExecutionTurn) -> some View {
+        HStack(spacing: Space.x8) {
+            Text(
+                verbatim: turn.said?.split(separator: "\n").first.map(String.init)
+                    ?? String(localized: "Before your first message")
+            )
+            .type(.captionStrong).foregroundStyle(Theme.ink).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Text(turn.at, format: .dateTime.hour().minute())
+                .type(.caption).monospacedDigit().foregroundStyle(Theme.secondary)
         }
     }
 }

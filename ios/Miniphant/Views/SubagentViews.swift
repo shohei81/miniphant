@@ -109,18 +109,13 @@ struct SubagentsPage: View {
             if let all = subagents.all, all.isEmpty, subagents.problem == nil {
                 EmptyPage(symbol: .bot, title: "No subagents") { EmptyView() }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if let problem = subagents.problem {
-                            ErrorLine(text: problem).padding(.vertical, Space.x8)
-                        } else if subagents.all == nil {
-                            LoadingLine(text: "Reading the subagents…")
-                                .padding(.vertical, Space.x16)
-                        }
-                        ForEach(SubagentBranch.tree(of: subagents.all ?? [])) { row($0) }
+                VStack(alignment: .leading, spacing: 0) {
+                    if let problem = subagents.problem {
+                        ErrorLine(text: problem).padding(Space.x16)
+                    } else if subagents.all == nil {
+                        LoadingLine(text: "Reading the subagents…").padding(Space.x16)
                     }
-                    .padding(.horizontal, Space.x16)
-                    .padding(.bottom, Space.x24)
+                    RowList(rows: SubagentBranch.tree(of: subagents.all ?? [])) { row($0) }
                 }
             }
         }

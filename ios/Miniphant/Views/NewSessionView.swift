@@ -483,33 +483,33 @@ struct ModelSheet: View {
         }
     }
 
+    /// A model, or that the agent chooses.
+    private struct Offer: Identifiable {
+        let model: String?
+        let title: String
+        let detail: String?
+        var id: String { model ?? "" }
+
+        static func all(_ models: [AgentModel], own: String??) -> [Offer] {
+            (own.map {
+                [Offer(model: nil, title: String(localized: "Default"), detail: $0)]
+            } ?? []) + models.map { Offer(model: $0.id, title: $0.title, detail: $0.detail) }
+        }
+    }
+
     var body: some View {
         let found = Self.matches(query, in: models)
         VStack(spacing: Space.x8) {
             SheetHeader(title: String(localized: "Model"), close: { dismiss() }) {
                 Icon(.slidersHorizontal).foregroundStyle(Theme.secondary)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.x12) {
-                    FieldBox(placeholder: "Search", text: $query, searches: true)
-                    if found.isEmpty {
-                        EmptyLine(text: "No matches")
-                    } else {
-                        CardGroup {
-                            LazyVStack(spacing: 0) {
-                                if query.isEmpty {
-                                    row(nil, String(localized: "Default"), own)
-                                }
-                                ForEach(found, id: \.id) { row($0.id, $0.title, $0.detail) }
-                            }
-                        }
-                        .buttonStyle(.cardRow)
-                    }
-                }
+            FieldBox(placeholder: "Search", text: $query, searches: true)
                 .padding(.horizontal, Space.x16)
-                .padding(.bottom, Space.x24)
+            if found.isEmpty { EmptyLine(text: "No matches") }
+            RowList(rows: Offer.all(found, own: query.isEmpty ? .some(own) : nil), margins: .zero) {
+                row($0.model, $0.title, $0.detail)
             }
-            .scrollDismissesKeyboard(.immediately)
+            .buttonStyle(.cardRow)
         }
         .sheetPage(detents: [.large])
     }

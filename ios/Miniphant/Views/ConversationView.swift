@@ -199,52 +199,20 @@ struct ConversationView: View {
         let current = search.current(among: matches)
         VStack(spacing: 0) {
             if search.isOpen { searchBar(matches, current) }
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Space.x14) {
-                        if !chat.loaded {
-                            if let failure = chat.failure {
-                                ErrorLine(text: failure)
-                            } else {
-                                LoadingLine(text: "Reading the conversation…")
-                            }
-                        } else if chat.messages.isEmpty, outgoing.isEmpty {
-                            Text(writes ? "Write the first message" : "No messages")
-                                .type(.control).foregroundStyle(Theme.secondary)
-                        }
-                        ForEach(entries) { entry in
-                            let found = entry.messages.contains { $0.seq == current }
-                            EntryView(
-                                entry: entry, open: open(entry), found: found, openStep: openStep
-                            )
-                            .padding(.top, joined.contains(entry.id) ? -Space.x14 : 0)
-                        }
-                        if working {
-                            if let activity {
-                                LoadingLine(verbatim: activity)
-                            } else if subagents == nil, !Self.showsWork(chat.messages) {
-                                LoadingLine(text: runs.map { "\($0) is working" } ?? "Working")
-                            }
-                        }
-                        if let subagents {
-                            SubagentsAtWork(count: subagents.count, open: subagents.open)
-                        }
-                        ForEach(outgoing) { OutgoingView(message: $0, takeBack: takeBack) }
-                    }
-                    .padding(.horizontal, Space.x16)
-                    .padding(.vertical, Space.x12)
-                    .background { StaysAtEnd().accessibilityHidden(true) }
-                }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: current) { _, current in
-                    guard let current,
-                        let entry = entries.first(where: {
-                            $0.messages.contains { $0.seq == current }
-                        })
-                    else { return }
-                    if case .folded = entry { open(entry).wrappedValue = true }
-                    withAnimation { reader.scrollTo(entry.id, anchor: .center) }
+            RowList(
+                rows: rows(entries, outgoing), keepsEnd: true,
+                found: current.flatMap(row(among: entries)),
+                margins: UIEdgeInsets(
+                    top: 0, left: Space.x16, bottom: Space.x12, right: Space.x16),
+                dismissesKeyboard: .interactive
+            ) { row in
+                content(of: row, current: current)
+                    .padding(.top, spaceAbove(row, joined: joined))
+            }
+            .onChange(of: current) { _, current in
+                // The words may be in a fold.
+                if let current, let entry = entry(with: current, among: entries), case .folded = entry {
+                    open(entry).wrappedValue = true
                 }
             }
         }
@@ -257,6 +225,85 @@ struct ConversationView: View {
             try? await Task.sleep(for: .seconds(Outgoing.patience))
             if !Task.isCancelled { draft?.settle(in: chat.messages, working: working) }
         }
+    }
+
+    // MARK: - Its rows
+
+    private enum ChatRow: Identifiable {
+        /// Why there are no messages.
+        case nothing
+        case entry(ChatEntry)
+        case work
+        case subagents
+        case outgoing(Outgoing)
+
+        enum ID: Hashable {
+            case nothing, work, subagents
+            case entry(ChatEntry.ID)
+            case outgoing(Outgoing.ID)
+        }
+
+        var id: ID {
+            switch self {
+            case .nothing: .nothing
+            case .entry(let entry): .entry(entry.id)
+            case .work: .work
+            case .subagents: .subagents
+            case .outgoing(let message): .outgoing(message.id)
+            }
+        }
+    }
+
+    private func rows(_ entries: [ChatEntry], _ outgoing: [Outgoing]) -> [ChatRow] {
+        let isEmpty = !chat.loaded || chat.messages.isEmpty && outgoing.isEmpty
+        let works =
+            working && (activity != nil || subagents == nil && !Self.showsWork(chat.messages))
+        return (isEmpty ? [.nothing] : []) + entries.map(ChatRow.entry)
+            + (works ? [.work] : []) + (subagents == nil ? [] : [.subagents])
+            + outgoing.map(ChatRow.outgoing)
+    }
+
+    @ViewBuilder
+    private func content(of row: ChatRow, current: UInt64?) -> some View {
+        switch row {
+        case .nothing:
+            if chat.loaded {
+                Text(writes ? "Write the first message" : "No messages")
+                    .type(.control).foregroundStyle(Theme.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let failure = chat.failure {
+                ErrorLine(text: failure)
+            } else {
+                LoadingLine(text: "Reading the conversation…")
+            }
+        case .entry(let entry):
+            EntryView(
+                entry: entry, open: open(entry),
+                found: entry.messages.contains { $0.seq == current }, openStep: openStep)
+        case .work:
+            if let activity {
+                LoadingLine(verbatim: activity)
+            } else {
+                LoadingLine(text: runs.map { "\($0) is working" } ?? "Working")
+            }
+        case .subagents:
+            if let subagents { SubagentsAtWork(count: subagents.count, open: subagents.open) }
+        case .outgoing(let message):
+            OutgoingView(message: message, takeBack: takeBack)
+        }
+    }
+
+    /// Steps under other steps stand close to them.
+    private func spaceAbove(_ row: ChatRow, joined: Set<ChatEntry.ID>) -> CGFloat {
+        if case .entry(let entry) = row, joined.contains(entry.id) { 0 } else { Space.x14 }
+    }
+
+    private func entry(with message: UInt64, among entries: [ChatEntry]) -> ChatEntry? {
+        entries.first { $0.messages.contains { $0.seq == message } }
+    }
+
+    private func row(among entries: [ChatEntry]) -> (UInt64) -> ChatRow.ID? {
+        { message in entry(with: message, among: entries).map { .entry($0.id) } }
     }
 
     private func open(_ entry: ChatEntry) -> Binding<Bool> {
@@ -296,54 +343,6 @@ struct ConversationView: View {
         .padding(.leading, Space.x16)
         .padding(.trailing, Space.x4)
         .padding(.vertical, Space.x6)
-    }
-}
-
-/// Keeps the scroll view it is in at its end while what is in it grows,
-/// shrinks or gets less room, as long as the user has it there: the anchor
-/// SwiftUI has for that only counts for where a page begins. It moves within
-/// the same layout, so nothing is drawn in between.
-private struct StaysAtEnd: UIViewRepresentable {
-    func makeUIView(context: Context) -> Watcher { Watcher() }
-    func updateUIView(_ watcher: Watcher, context: Context) {}
-
-    final class Watcher: UIView {
-        private var watched: [NSKeyValueObservation] = []
-        private var isAtEnd = true
-        /// The heights of the content and of the room for it.
-        private var heights = CGSize.zero
-        /// As near as counts as the end.
-        private static let near: CGFloat = 24
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            watched = []
-            guard window != nil else { return }
-            var above = superview
-            while let view = above, !(view is UIScrollView) { above = view.superview }
-            guard let scroll = above as? UIScrollView else { return }
-            // An offset is a change of the bounds, too.
-            let changed: @Sendable (UIScrollView) -> Void = { [weak self] scroll in
-                MainActor.assumeIsolated { self?.changed(scroll) }
-            }
-            watched = [
-                scroll.observe(\.contentSize) { scroll, _ in changed(scroll) },
-                scroll.observe(\.bounds) { scroll, _ in changed(scroll) },
-            ]
-        }
-
-        private func changed(_ scroll: UIScrollView) {
-            let room = scroll.bounds.inset(by: scroll.adjustedContentInset).height
-            let end = max(scroll.contentSize.height - room, 0) - scroll.adjustedContentInset.top
-            let now = CGSize(width: scroll.contentSize.height, height: room)
-            guard now != heights else {
-                isAtEnd = end - scroll.contentOffset.y <= Self.near
-                return
-            }
-            heights = now
-            // Under a finger it stays where that is.
-            if isAtEnd, !scroll.isTracking { scroll.contentOffset.y = end }
-        }
     }
 }
 

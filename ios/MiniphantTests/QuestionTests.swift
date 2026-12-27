@@ -204,3 +204,21 @@ struct NotificationAnswerTests {
         #expect(AppModel.answerable(question, .answer, preferences) == nil)
     }
 }
+
+@MainActor
+struct CodeLinesTests {
+    @Test func aLongOutputIsLaidOutInPiecesWithoutLosingALine() {
+        let lines = (1...250).map { "line \($0)" }
+        let blocks = CodeLines.blocks(of: lines)
+        #expect(blocks.map(\.lines.count) == [100, 100, 50])
+        #expect(blocks.flatMap(\.lines) == lines)
+    }
+
+    @Test func whatChangedStandsApart() {
+        let blocks = CodeLines.blocks(of: [
+            "@@ -1,3 +1,3 @@", " one", "-two", "-three", "+drei", " four",
+        ])
+        #expect(blocks.map(\.sign) == [nil, "-", "+", nil])
+        #expect(blocks[1].lines == ["-two", "-three"])
+    }
+}
