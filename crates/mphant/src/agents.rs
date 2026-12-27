@@ -14,7 +14,7 @@ use crate::explain::misuse;
 use crate::{connect, reply, take_json};
 
 /// How long the agents may take to say what they have.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(40);
 /// The most models listed of an agent that was not named.
 const MOST: usize = 20;
 

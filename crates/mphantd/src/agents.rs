@@ -13,7 +13,7 @@ mod offers;
 mod said;
 mod uses;
 
-pub(crate) use offers::{Choice, Offers, limit, switches};
+pub(crate) use offers::{Choice, LIMIT, Offers, switches};
 #[cfg(test)]
 pub(crate) use said::Models;
 pub(crate) use said::{Asked, Env};

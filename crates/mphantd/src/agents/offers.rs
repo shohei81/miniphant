@@ -27,6 +27,11 @@ const FRESH: Duration = Duration::from_secs(60);
 /// The same while one of them has not answered: a busy machine may have made
 /// it too slow.
 const MISSED: Duration = Duration::from_secs(5);
+/// How long a harness has for each of its commands, which only one that hangs
+/// needs. The first start after an update takes seconds, as a Mac looks into the
+/// new program, and Claude Code, signed in with a key and offline, says its models
+/// after seventeen. Nobody waits for it: meanwhile there is what was said before.
+pub(crate) const LIMIT: Duration = Duration::from_secs(25);
 /// How long the user's shell may take to say its environment.
 const SHELL_START: Duration = Duration::from_secs(10);
 /// How long a new session waits for a harness that has to say something
@@ -34,18 +39,6 @@ const SHELL_START: Duration = Duration::from_secs(10);
 const NEEDED: Duration = Duration::from_secs(15);
 /// The most models a refusal names.
 const NAMED: usize = 12;
-
-/// How long a harness has for each of its commands. Claude Code, signed in
-/// with only a key and offline, would go on trying for long. opencode and pi
-/// load the user's plugins first, which takes two seconds and more, and
-/// Antigravity asks its server for the models.
-pub(crate) fn limit(harness: &Known) -> Duration {
-    Duration::from_millis(match harness.name {
-        "claude" => 1500,
-        "opencode" | "pi" | "agy" => 6000,
-        _ => 2000,
-    })
-}
 
 /// Whether `harness` can be told to use another model while it runs
 /// (`terminals/model.rs`).
@@ -235,7 +228,7 @@ impl Offers {
                 continue;
             };
             let env = env.clone();
-            asked.spawn(async move { (index, said(known, program, &env).await) });
+            asked.spawn(async move { (index, said(known, program, &env, LIMIT).await) });
         }
         let folders = files::elsewhere(env.path());
         let harnesses = async {
@@ -382,7 +375,8 @@ impl Offers {
             return;
         };
         if let Some(program) = files::program(env.path(), harness.program) {
-            self.heard(index(harness), said(harness, program, &env).await);
+            let said = said(harness, program, &env, NEEDED).await;
+            self.heard(index(harness), said);
         }
     }
 
@@ -420,11 +414,11 @@ fn index(harness: &Known) -> usize {
         .expect("only known harnesses are asked for")
 }
 
-async fn said(harness: &Known, program: PathBuf, env: &Env) -> Said {
+async fn said(harness: &Known, program: PathBuf, env: &Env, limit: Duration) -> Said {
     let asked = Asked {
         program: &program,
         env,
-        limit: limit(harness),
+        limit,
     };
     asked.ask(harness).await
 }

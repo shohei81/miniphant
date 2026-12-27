@@ -114,7 +114,7 @@ async fn an_answer_does_not_wait_for_one_that_hangs() {
     let (dir, offers) = user(
         "hangs",
         &[
-            ("omp", "sleep 60"),
+            ("omp", "exec sleep 60"),
             (
                 "codex",
                 "case $1 in --version) echo 1.2;; login) echo Not logged in; exit 1;; esac",
@@ -129,12 +129,12 @@ async fn an_answer_does_not_wait_for_one_that_hangs() {
         started.elapsed()
     );
     assert_eq!((harnesses.len(), more), (KNOWN.len(), true));
-    // What the other one says is there all the same; macOS looks at a new
-    // program before its first run, which may take longer than one has.
+    // What the other one says is there all the same.
     let done = until(async || {
         let (harnesses, _, more) = offers.now().await;
+        assert!(more);
         let codex = harnesses.iter().find(|h| h.name == "codex")?;
-        (!more && codex.account != AgentAccount::Unknown).then_some(harnesses)
+        (codex.account != AgentAccount::Unknown).then_some(harnesses)
     })
     .await;
     assert_eq!(done.iter().filter(|h| h.installed).count(), 2);

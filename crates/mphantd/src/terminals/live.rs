@@ -897,7 +897,10 @@ impl Live {
     /// Why its agent's text field, which should be there, cannot be read.
     fn missing(&self, doing: Doing) -> Option<UnreadWhy> {
         let agent = self.agent.as_ref()?;
-        let shows = status::tells(agent.known.name) && (agent.ready || agent.age() >= SHOWS);
+        // One that has drawn nothing at all may be at its first start since it was
+        // updated, which takes longer.
+        let since = if self.bare { STARTUP } else { SHOWS };
+        let shows = status::tells(agent.known.name) && (agent.ready || agent.age() >= since);
         let lost = shows
             && self.field.area.is_none()
             && self.reading.is_none()

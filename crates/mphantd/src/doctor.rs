@@ -394,7 +394,7 @@ async fn check(machine: &Machine) -> Vec<Check> {
                 let asked = Asked {
                     program: &path,
                     env: &machine.env,
-                    limit: machine.limit.unwrap_or_else(|| agents::limit(harness)),
+                    limit: machine.limit.unwrap_or(agents::LIMIT),
                 };
                 let said = asked.ask(harness).await;
                 check.version = said.version;
