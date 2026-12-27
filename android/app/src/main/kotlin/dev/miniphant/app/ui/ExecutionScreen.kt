@@ -68,7 +68,7 @@ private val chips = listOf(Kinds.All, Kinds.Run, Kinds.Edit, Kinds.Read)
 @Composable
 fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onSubagent: (String) -> Unit, onBack: () -> Unit) {
     val resources = LocalResources.current
-    val (messages, failed) = rememberChat(hubs, session.key, session.current != null && session.machine.connected && session.known?.chat == true)
+    val (messages, failed) = rememberChat(hubs, session.key, session.current != null && session.machine.connected && session.known?.chat == true, session.atRest)
     var kinds by rememberSaveable { mutableStateOf(Kinds.All) }
     var shown by remember { mutableStateOf<ChatMessage?>(null) }
     val turns = remember(messages, kinds) { turnsOf(messages.orEmpty(), kinds::takes) }

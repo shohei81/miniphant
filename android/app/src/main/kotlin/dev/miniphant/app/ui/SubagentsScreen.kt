@@ -229,7 +229,7 @@ fun SubagentScreen(
     val session = rememberSession(hubs, machine, key.main, onBack) ?: return
     val subagents = rememberSubagents(hubs, session)
     val one = subagents.find(key.subagent)
-    val (messages, failed) = rememberChat(hubs, key, session.current != null && session.machine.connected)
+    val (messages, failed) = rememberChat(hubs, key, session.current != null && session.machine.connected, atRest = one != null && one.status != SubagentStatus.WORKING)
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
     val stepsOpen by habits.stepsOpen.flow.collectAsStateWithLifecycle()

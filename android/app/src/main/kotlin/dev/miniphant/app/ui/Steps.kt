@@ -64,6 +64,7 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.StepDetail
 import uniffi.mphant_ffi.StepKind
@@ -155,6 +156,18 @@ fun StepRow(message: ChatMessage, waits: Boolean, onOpen: () -> Unit, modifier: 
         )
         if (!waits) StepResult(message)
     }
+}
+
+/**
+ * The messages with no step that seems to run and cannot: one that was
+ * stopped, or whose session ended, never says that it is over. With the agent
+ * [atRest] none runs, and else none from before the user's last message.
+ */
+fun List<ChatMessage>.settled(atRest: Boolean): List<ChatMessage> {
+    val turn = if (atRest) size else indexOfLast { it.role == ChatRole.USER }
+    fun over(at: Int, message: ChatMessage) = at < turn && message.role == ChatRole.ACTION && !message.done
+    if (withIndex().none { (at, message) -> over(at, message) }) return this
+    return mapIndexed { at, message -> if (over(at, message)) message.copy(done = true) else message }
 }
 
 /** The step an agent asks about, while its session is [blocked] by that. */

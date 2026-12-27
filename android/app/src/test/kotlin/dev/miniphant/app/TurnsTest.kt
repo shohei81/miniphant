@@ -1,6 +1,8 @@
 package dev.miniphant.app
 
+import dev.miniphant.app.ui.settled
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
@@ -28,5 +30,15 @@ class TurnsTest {
     @Test
     fun a_turn_without_steps_of_the_kind_is_left_out() {
         assertEquals(listOf("Look at this" to listOf("read")), shown { it.text == "read" })
+    }
+
+    @Test
+    fun a_step_that_was_stopped_does_not_run_for_ever() {
+        val left = talk.map { if (it.role == ChatRole.ACTION) it.copy(done = false) else it } + message(7, ChatRole.ACTION, "test").copy(done = false)
+        fun running(atRest: Boolean) = left.settled(atRest).filter { !it.done }.map { it.text }
+        assertEquals(listOf("test"), running(atRest = false))
+        assertEquals(emptyList<String>(), running(atRest = true))
+        // Nothing to settle, nothing new: the list is compared by who it is.
+        assertSame(talk, talk.settled(atRest = true))
     }
 }

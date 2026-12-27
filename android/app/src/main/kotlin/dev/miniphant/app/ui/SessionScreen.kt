@@ -104,6 +104,9 @@ class SessionOf(val machine: MachineState, val key: SessionKey, val current: Ses
     val agent: String? get() = known?.agent
     val usable: Boolean get() = current != null && machine.controllable
 
+    /** Its agent does nothing now. */
+    val atRest: Boolean get() = current == null || current.status == SessionStatus.IDLE || current.status == SessionStatus.DONE
+
     /** Something can be said to it, now or once the machine is there again. */
     val writable: Boolean get() = current != null && !machine.readOnly
 }
@@ -402,9 +405,9 @@ private fun rememberDialog(terminal: Terminal?, working: Boolean): Dialog? {
     }
 }
 
-/** The conversation [key] as far as it is there, followed while this is in the composition, and why it is not when it is not. */
+/** The conversation [key] as far as it is there, followed while this is in the composition, and why it is not when it is not. [atRest] as in [settled]. */
 @Composable
-fun rememberChat(hubs: HubRepository, key: SessionKey, live: Boolean): Pair<List<ChatMessage>?, String?> {
+fun rememberChat(hubs: HubRepository, key: SessionKey, live: Boolean, atRest: Boolean): Pair<List<ChatMessage>?, String?> {
     val chats by hubs.sessionChats.collectAsStateWithLifecycle()
     var failed by remember(key) { mutableStateOf<String?>(null) }
     DisposableEffect(key) {
@@ -421,7 +424,8 @@ fun rememberChat(hubs: HubRepository, key: SessionKey, live: Boolean): Pair<List
             e.message
         }
     }
-    return chats[key] to failed
+    val messages = chats[key]
+    return remember(messages, atRest) { messages?.settled(atRest) } to failed
 }
 
 /** How long the last words of a turn may take after the agent is at rest. */
@@ -491,7 +495,7 @@ private fun ConversationScreen(
     val resources = LocalResources.current
     // What the agent does and its dialogs come from it, so it is attached for the whole screen.
     val terminal = rememberTerminal(hubs, key, live)
-    val (messages, failed) = rememberChat(hubs, key, live && machine.connected && session.known?.chat == true)
+    val (messages, failed) = rememberChat(hubs, key, live && machine.connected && session.known?.chat == true, session.atRest)
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
 
