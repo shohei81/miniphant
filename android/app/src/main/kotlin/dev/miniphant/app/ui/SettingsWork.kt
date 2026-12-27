@@ -24,6 +24,9 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -139,16 +142,16 @@ fun QuickPromptsPage(habits: Habits, onBack: () -> Unit) {
             } else {
                 Column {
                     CardOf {
-                        Reorderable(prompts, id = { it }, held = true, onOrder = { habits.quickPrompts.value = it }) { index, prompt, drag ->
+                        Reorderable(prompts, id = { it }, held = true, onOrder = { habits.quickPrompts.value = it }) { index, prompt, drag, moves ->
                             val delete = SwipeAction(R.drawable.ic_trash_2, stringResource(R.string.delete), danger = true) {
                                 habits.quickPrompts.value = prompts - prompt
                             }
-                            SwipeRow(emptyList(), listOf(delete), ground = Theme.colors.card) {
+                            SwipeRow(emptyList(), listOf(delete), ground = Theme.colors.card, more = moves) { swiped ->
                                 Column {
                                     if (index > 0) Line(Modifier.padding(start = Theme.space.x50))
                                     SettingsRow(
                                         prompt.name,
-                                        drag.clickable(role = Role.Button) { editing = prompts.indexOf(prompt) },
+                                        swiped.then(drag).clickable(role = Role.Button) { editing = prompts.indexOf(prompt) },
                                         icon = R.drawable.ic_zap,
                                         second = prompt.text,
                                         secondLines = 1,
@@ -285,10 +288,10 @@ fun KeysPage(habits: Habits, onBack: () -> Unit) {
                     Column {
                         SectionHeader(stringResource(R.string.keys_shown))
                         CardOf {
-                            Reorderable(keys, id = { it.id }, held = false, onOrder = { habits.rowKeys.value = it }) { index, key, drag ->
+                            Reorderable(keys, id = { it.id }, held = false, onOrder = { habits.rowKeys.value = it }) { index, key, drag, moves ->
                                 Column {
                                     if (index > 0) Line(Modifier.padding(start = Theme.space.x50))
-                                    KeyRow(key, shown = true, onSwitch = { habits.rowKeys.value = keys - key }) {
+                                    KeyRow(key, shown = true, onSwitch = { habits.rowKeys.value = keys - key }, moves) {
                                         Box(drag.size(Theme.size.key), contentAlignment = Alignment.CenterEnd) { EndIcon(R.drawable.ic_grip_vertical) }
                                     }
                                 }
@@ -309,12 +312,12 @@ fun KeysPage(habits: Habits, onBack: () -> Unit) {
 
 /** A key by its name, with the button that takes it out of the row or puts it in. */
 @Composable
-private fun KeyRow(key: RowKey, shown: Boolean, onSwitch: () -> Unit, end: @Composable () -> Unit = {}) {
+private fun KeyRow(key: RowKey, shown: Boolean, onSwitch: () -> Unit, moves: List<CustomAccessibilityAction> = emptyList(), end: @Composable () -> Unit = {}) {
     val name = key.label?.let { stringResource(it) } ?: key.caps.first().text
     val action = stringResource(if (shown) R.string.attach_remove else R.string.keys_add, name)
     SettingsRow(
         name,
-        if (shown) Modifier else Modifier.clickable(onClickLabel = action, role = Role.Button, onClick = onSwitch),
+        if (shown) Modifier.semantics(mergeDescendants = true) { customActions = moves } else Modifier.clickable(onClickLabel = action, role = Role.Button, onClick = onSwitch),
         second = if (key.holds) stringResource(R.string.key_holds) else null,
         leading = {
             Icon(

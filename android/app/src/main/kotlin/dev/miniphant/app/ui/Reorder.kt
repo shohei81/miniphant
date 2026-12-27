@@ -20,8 +20,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import dev.miniphant.app.R
 
@@ -32,10 +30,11 @@ fun <T> moved(list: List<T>, from: Int, to: Int): List<T> =
 /**
  * Rows the user puts in another order by dragging: where [row] puts the
  * modifier it is given, at once or, with [held], after a long press. A screen
- * reader moves a row with actions. [onOrder] hears the new order at the end.
+ * reader moves a row with the `moves`, where it stops at it. [onOrder] hears
+ * the new order at the end.
  */
 @Composable
-fun <T : Any> Reorderable(items: List<T>, id: (T) -> Any, held: Boolean, onOrder: (List<T>) -> Unit, row: @Composable (index: Int, item: T, drag: Modifier) -> Unit) {
+fun <T : Any> Reorderable(items: List<T>, id: (T) -> Any, held: Boolean, onOrder: (List<T>) -> Unit, row: @Composable (index: Int, item: T, drag: Modifier, moves: List<CustomAccessibilityAction>) -> Unit) {
     var order by remember(items) { mutableStateOf(items) }
     var dragged by remember { mutableStateOf<Any?>(null) }
     var shift by remember { mutableFloatStateOf(0f) }
@@ -67,7 +66,7 @@ fun <T : Any> Reorderable(items: List<T>, id: (T) -> Any, held: Boolean, onOrder
         for ((index, item) in order.withIndex()) {
             val itemId = id(item)
             key(itemId) {
-                val moves = dragged == itemId
+                val dragging = dragged == itemId
                 val gesture = Modifier
                     .pointerInput(itemId, held) {
                         val begin = {
@@ -89,16 +88,16 @@ fun <T : Any> Reorderable(items: List<T>, id: (T) -> Any, held: Boolean, onOrder
                     }
                 Box(
                     Modifier
-                        .zIndex(if (moves) 1f else 0f)
-                        .graphicsLayer { translationY = if (moves) shift else 0f }
-                        .onSizeChanged { heights[itemId] = it.height }
-                        .semantics {
-                            customActions = listOfNotNull(
-                                CustomAccessibilityAction(up) { report(moved(order, index, index - 1)); true }.takeIf { index > 0 },
-                                CustomAccessibilityAction(down) { report(moved(order, index, index + 1)); true }.takeIf { index < order.lastIndex },
-                            )
-                        },
-                ) { row(index, item, gesture) }
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (dragging) shift else 0f }
+                        .onSizeChanged { heights[itemId] = it.height },
+                ) {
+                    val moves = listOfNotNull(
+                        CustomAccessibilityAction(up) { report(moved(order, index, index - 1)); true }.takeIf { index > 0 },
+                        CustomAccessibilityAction(down) { report(moved(order, index, index + 1)); true }.takeIf { index < order.lastIndex },
+                    )
+                    row(index, item, gesture, moves)
+                }
             }
         }
     }

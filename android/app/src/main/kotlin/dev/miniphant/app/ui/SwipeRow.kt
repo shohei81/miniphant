@@ -57,10 +57,13 @@ fun SwipeRow(
     modifier: Modifier = Modifier,
     /** What the row stands on. */
     ground: Color = Theme.colors.background,
-    content: @Composable () -> Unit,
+    /** What else a screen reader can do with the row. */
+    more: List<CustomAccessibilityAction> = emptyList(),
+    /** The row, which takes the modifier it is given. */
+    content: @Composable (Modifier) -> Unit,
 ) {
     if (start.isEmpty() && end.isEmpty()) {
-        Box(modifier) { content() }
+        Box(modifier) { content(Modifier) }
         return
     }
     val scope = rememberCoroutineScope()
@@ -80,14 +83,6 @@ fun SwipeRow(
     }
     Box(
         modifier
-            .semantics {
-                customActions = (start + end).map { action ->
-                    CustomAccessibilityAction(action.label) {
-                        action.onClick()
-                        true
-                    }
-                }
-            }
             .draggable(
                 drag,
                 Orientation.Horizontal,
@@ -115,7 +110,19 @@ fun SwipeRow(
                 }
             }
         }
-        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.background(ground)) { content() }
+        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.background(ground)) {
+            // Only what a screen reader stops at has actions for it.
+            content(
+                Modifier.semantics {
+                    customActions = more + (start + end).map { action ->
+                        CustomAccessibilityAction(action.label) {
+                            action.onClick()
+                            true
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 

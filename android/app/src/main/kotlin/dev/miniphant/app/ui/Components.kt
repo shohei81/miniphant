@@ -121,6 +121,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -249,11 +252,19 @@ fun rememberCrowded(): Boolean {
 fun Header(
     leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit = {},
+    /** What a screen reader calls the screen when it comes. */
+    pane: String? = null,
     title: @Composable () -> Unit = {},
 ) {
     Layout(
         contents = listOf(leading, title, trailing),
         modifier = Modifier
+            .semantics {
+                if (pane != null) paneTitle = pane
+                // Before a list that reaches up under it.
+                isTraversalGroup = true
+                traversalIndex = -1f
+            }
             .fillMaxWidth()
             // What is scrolled goes away under it.
             .background(Theme.colors.background)
@@ -310,13 +321,13 @@ fun DetailBar(
     Header(
         leading = { BackButton(onBack, backIcon) },
         trailing = { if (actions != null) Capsule(content = actions) },
+        pane = title,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x6), verticalAlignment = Alignment.CenterVertically) {
                 mark?.invoke()
                 Text(
                     title,
-                    Modifier.semantics { heading() },
                     style = Theme.type.barTitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -995,13 +1006,20 @@ fun Labelled(
     modifier: Modifier = Modifier,
     hint: String? = null,
     problem: String? = null,
+    /** The field says its label itself to a screen reader. */
+    named: Boolean = false,
     field: @Composable () -> Unit,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Theme.space.x6)) {
-        Text(label, style = Theme.type.label, color = Theme.colors.secondary)
+        Text(label, if (named) Modifier.clearAndSetSemantics {} else Modifier, style = Theme.type.label, color = Theme.colors.secondary)
         field()
         (problem ?: hint)?.let {
-            Text(it, style = Theme.type.label, color = if (problem != null) Theme.colors.danger else Theme.colors.secondary)
+            Text(
+                it,
+                if (problem != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                style = Theme.type.label,
+                color = if (problem != null) Theme.colors.danger else Theme.colors.secondary,
+            )
         }
     }
 }
@@ -1020,6 +1038,19 @@ private fun FieldBox(minHeight: Dp = Theme.size.field, content: @Composable () -
     }
 }
 
+/** What an empty field takes. A screen reader has it from the field's name. */
+@Composable
+fun Placeholder(text: String) {
+    Text(
+        text,
+        Modifier.clearAndSetSemantics {},
+        style = Theme.type.body,
+        color = Theme.colors.tertiary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /** A text field under its [label]. */
 @Composable
 fun Field(
@@ -1036,7 +1067,7 @@ fun Field(
     minLines: Int = 1,
 ) {
     val state = rememberText(value, onValueChange)
-    Labelled(label, modifier.alpha(if (enabled) 1f else Theme.DIMMED), hint) {
+    Labelled(label, modifier.alpha(if (enabled) 1f else Theme.DIMMED), hint, named = true) {
         BasicTextField(
             state = state,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
@@ -1048,9 +1079,7 @@ fun Field(
             cursorBrush = SolidColor(Theme.colors.accent),
             decorator = TextFieldDecorator { inner ->
                 FieldBox {
-                    if (state.text.isEmpty() && placeholder != null) {
-                        Text(placeholder, style = Theme.type.body, color = Theme.colors.tertiary, maxLines = 1)
-                    }
+                    if (state.text.isEmpty() && placeholder != null) Placeholder(placeholder)
                     inner()
                 }
             },
@@ -1121,15 +1150,7 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
             cursorBrush = SolidColor(Theme.colors.accent),
             decorator = TextFieldDecorator { inner ->
                 Box {
-                    if (state.text.isEmpty()) {
-                        Text(
-                            placeholder,
-                            style = Theme.type.body,
-                            color = Theme.colors.tertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    if (state.text.isEmpty()) Placeholder(placeholder)
                     inner()
                 }
             },
@@ -1160,7 +1181,7 @@ fun PlainField(
         cursorBrush = SolidColor(Theme.colors.accent),
         decorator = TextFieldDecorator { inner ->
             FieldBox(minHeight) {
-                if (state.text.isEmpty()) Text(placeholder, style = Theme.type.body, color = Theme.colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (state.text.isEmpty()) Placeholder(placeholder)
                 inner()
             }
         },
@@ -1178,7 +1199,7 @@ fun SecretField(
     enabled: Boolean = true,
     end: (@Composable () -> Unit)? = null,
 ) {
-    Labelled(label, modifier.alpha(if (enabled) 1f else Theme.DIMMED), problem = problem) {
+    Labelled(label, modifier.alpha(if (enabled) 1f else Theme.DIMMED), problem = problem, named = true) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = Theme.size.field).background(Theme.colors.fill, FieldShape),
             verticalAlignment = Alignment.CenterVertically,
@@ -1191,7 +1212,7 @@ fun SecretField(
                 cursorBrush = SolidColor(Theme.colors.accent),
                 decorator = TextFieldDecorator { inner ->
                     Box(Modifier.padding(horizontal = Theme.space.x12, vertical = Theme.space.x10)) {
-                        if (state.text.isEmpty() && placeholder != null) Text(placeholder, style = Theme.type.body, color = Theme.colors.tertiary, maxLines = 1)
+                        if (state.text.isEmpty() && placeholder != null) Placeholder(placeholder)
                         inner()
                     }
                 },
@@ -1251,10 +1272,13 @@ fun Well(
             .clip(Control)
             .background(Theme.colors.code),
     ) {
+        val breaks = wraps && command && highlight == null
         val body = @Composable {
             Text(
-                highlighted(AnnotatedString(if (wraps && command && highlight == null) breaking(text) else text), highlight),
+                highlighted(AnnotatedString(if (breaks) breaking(text) else text), highlight),
                 Modifier
+                    // Read without the marks that say where a line may end.
+                    .then(if (breaks) Modifier.semantics { contentDescription = text } else Modifier)
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .then(if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                     .padding(horizontal = Theme.space.x12, vertical = Theme.space.x10),
@@ -1341,7 +1365,7 @@ fun SettingsRow(
     Row(
         modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
             .alpha(if (enabled) 1f else Theme.DIMMED)
             .heightIn(min = Theme.size.row)
             .padding(start = Theme.space.x16, end = Theme.space.x14, top = Theme.space.x8, bottom = Theme.space.x8),
@@ -1389,8 +1413,8 @@ fun SettingsRow(
 
 /** What stands at the end of a row in place of its chevron. */
 @Composable
-fun EndIcon(@DrawableRes icon: Int, tint: Color = Theme.colors.tertiary) {
-    Icon(painterResource(icon), null, Modifier.size(Theme.size.stepIcon), tint = tint)
+fun EndIcon(@DrawableRes icon: Int, tint: Color = Theme.colors.tertiary, spoken: String? = null) {
+    Icon(painterResource(icon), spoken, Modifier.size(Theme.size.stepIcon), tint = tint)
 }
 
 /** A setting that is on or off; the whole row switches it. */
@@ -1694,15 +1718,7 @@ fun SearchBar(search: Search, placeholder: String) {
                 cursorBrush = SolidColor(colors.accent),
                 decorator = TextFieldDecorator { inner ->
                     Box {
-                        if (state.text.isEmpty()) {
-                            Text(
-                                placeholder,
-                                style = Theme.type.body,
-                                color = colors.tertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        if (state.text.isEmpty()) Placeholder(placeholder)
                         inner()
                     }
                 },

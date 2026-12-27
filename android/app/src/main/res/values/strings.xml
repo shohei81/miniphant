@@ -68,6 +68,7 @@
     <string name="close">Close</string>
     <string name="add_machine">Add a machine</string>
     <string name="actions_for">Actions for %1$s</string>
+    <string name="offer_actions">see its actions</string>
     <string name="rename">Rename</string>
     <string name="rename_title">Rename machine</string>
     <string name="rename_hint">Only on this phone. Leave empty to use the machine’s own name.</string>
@@ -491,7 +492,7 @@
     <string name="step_began">began at %1$s</string>
     <string name="share">Share</string>
     <string name="reading_step">Reading the step…</string>
-    <string name="agent_open">Model, mode and commands</string>
+    <string name="agent_open">choose model, mode and commands</string>
     <string name="reading_commands">Reading the commands…</string>
     <string name="answer">Answer</string>
     <string name="back_to_answers">Back to the answers</string>

@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
@@ -242,20 +243,24 @@ fun SizeRow(points: Float, range: ClosedFloatingPointRange<Float>, onChange: (Fl
     val label = stringResource(R.string.text_size)
     val haptics = LocalHapticFeedback.current
     val state = remember(points) { SliderState(points, steps = (range.endInclusive - range.start).toInt() - 1, trackRange = range) }
+    val size = state.value.roundToInt().toString()
     Row(
         Modifier.fillMaxWidth().heightIn(min = Theme.size.row).padding(start = Theme.space.x16, end = Theme.space.x14),
         horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_a_large_small), null, Modifier.size(Theme.size.rowIcon), tint = Theme.colors.secondary)
-        Text(label, style = Theme.type.body)
+        Text(label, Modifier.clearAndSetSemantics {}, style = Theme.type.body)
         Slider(
             state,
             onValueChange = { at ->
                 if (at.roundToInt() != state.value.roundToInt()) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                 state.value = at.roundToInt().toFloat()
             },
-            Modifier.weight(1f).semantics { contentDescription = label },
+            Modifier.weight(1f).semantics {
+                contentDescription = label
+                stateDescription = size
+            },
             onValueChangeFinished = { onChange(state.value) },
             thumb = { Box(Modifier.size(Theme.size.icon).background(Theme.colors.accent, CircleShape)) },
             track = {
@@ -265,6 +270,6 @@ fun SizeRow(points: Float, range: ClosedFloatingPointRange<Float>, onChange: (Fl
                 }
             },
         )
-        Text(state.value.roundToInt().toString(), Modifier.textWidth(Theme.space.x24), style = Theme.type.step, color = Theme.colors.secondary, textAlign = TextAlign.End)
+        Text(size, Modifier.textWidth(Theme.space.x24).clearAndSetSemantics {}, style = Theme.type.step, color = Theme.colors.secondary, textAlign = TextAlign.End)
     }
 }

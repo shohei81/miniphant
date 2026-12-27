@@ -227,15 +227,7 @@ fun Composer(
                 cursorBrush = SolidColor(colors.accent),
                 decorator = TextFieldDecorator { inner ->
                     Box {
-                        if (state.text.isEmpty()) {
-                            Text(
-                                placeholder,
-                                style = Theme.type.body,
-                                color = colors.tertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        if (state.text.isEmpty()) Placeholder(placeholder)
                         inner()
                     }
                 },

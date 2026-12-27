@@ -117,6 +117,7 @@ fun HomeScreen(
     Page(
         top = {
             Header(
+                pane = stringResource(page.label),
                 leading = {
                     IconSwitch(HomePage.entries, page, onPage, icon = { it.icon }) { stringResource(it.label) }
                 },
@@ -269,12 +270,13 @@ private fun Sessions(
         if (waiting.isNotEmpty()) {
             item(key = "needs") {
                 Row(
-                    Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14, bottom = Theme.space.x8),
+                    Modifier
+                        .padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14, bottom = Theme.space.x8)
+                        .semantics(mergeDescendants = true) { heading() },
                     horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
                 ) {
                     Text(
                         stringResource(R.string.needs_you),
-                        Modifier.semantics { heading() },
                         style = Theme.type.label.copy(fontWeight = FontWeight.SemiBold),
                     )
                     Text(waiting.size.toString(), style = Theme.type.label, color = Theme.colors.secondary)
@@ -574,17 +576,18 @@ private fun SessionRow(hubs: HubRepository, placed: Placed, commands: Commands, 
     val changes = SwipeAction(R.drawable.ic_file_diff, stringResource(R.string.changes)) { ways.changes(key) }.takeIf { session.repo != null }
     val rename = SwipeAction(R.drawable.ic_pencil, stringResource(R.string.rename)) { renaming = true }.takeIf { placed.machine.controllable }
     val close = SwipeAction(R.drawable.ic_x, stringResource(R.string.close), danger = true) { closing = true }.takeIf { placed.machine.controllable }
-    SwipeRow(listOfNotNull(pin, terminal, changes), listOfNotNull(rename, close), modifier) {
+    SwipeRow(listOfNotNull(pin, terminal, changes), listOfNotNull(rename, close), modifier) { row ->
         ListRow(
             title = session.name,
             second = session.line(),
             onClick = { ways.session(key) },
+            row,
             mark = session.mark,
             activeAt = session.activeAt,
             strong = true,
             pinned = session.pinned,
             subagents = session.subagents.toInt(),
-            onLongClick = stringResource(R.string.actions_for, session.name) to { offering = true },
+            onLongClick = stringResource(R.string.offer_actions) to { offering = true },
         ) { AgentTile(session.agent) }
         Menu(offering, onDismiss = { offering = false }) {
             for (action in listOfNotNull(pin, terminal, changes, rename, close)) {

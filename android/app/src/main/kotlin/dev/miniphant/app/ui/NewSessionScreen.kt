@@ -296,12 +296,12 @@ private fun FolderCard(
     val apart = chosen?.takeIf { !searching && found.none { folder -> folder.path == it } }
     SettingsGroup(label = null, Modifier.padding(top = Theme.space.x8)) {
         if (apart != null) {
-            row { FolderCell(apart, known.home, null, apart == browsed || isRepo(machine, apart), onClick = {}) { EndIcon(R.drawable.ic_check, Theme.colors.accent) } }
+            row { FolderCell(apart, known.home, null, apart == browsed || isRepo(machine, apart), onClick = {}) { EndIcon(R.drawable.ic_check, Theme.colors.accent, stringResource(R.string.chosen)) } }
         }
         for (folder in found) {
             row {
                 FolderCell(folder.path, known.home, folder.usedAt, folder.repo || isRepo(machine, folder.path), onClick = { onChoose(folder.path) }) {
-                    if (folder.path == chosen) EndIcon(R.drawable.ic_check, Theme.colors.accent)
+                    if (folder.path == chosen) EndIcon(R.drawable.ic_check, Theme.colors.accent, stringResource(R.string.chosen))
                 }
             }
         }
