@@ -6,12 +6,16 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use mphant_desk::{Code, Key, Mode, SettingValue, Shown, WindowId};
+use mphant_desk::{Click, Code, Key, Mode, Rect, SettingValue, Shown, WindowId};
 
 use super::App;
 use crate::input::Input;
 use crate::keys::Press;
 use crate::terminal::Terminal;
+
+/// The buttons of a mouse beside its wheel's.
+const BACK: u32 = 8;
+const FORWARD: u32 = 9;
 
 /// The last key presses, by the numbers the desk knows them by: it may hand
 /// some back for the terminal.
@@ -90,6 +94,45 @@ impl App {
             }
         });
         self.window.add_controller(keys);
+        let mouse = gtk::GestureClick::new();
+        mouse.set_button(0);
+        mouse.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        mouse.connect_pressed(move |gesture, _, x, y| {
+            let command = match gesture.current_button() {
+                BACK => "jump.back",
+                FORWARD => "jump.forward",
+                _ => return,
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(app) = weak.upgrade()
+                && !app.is_covered()
+            {
+                app.jump(command, x, y);
+            }
+        });
+        self.window.add_controller(mouse);
+    }
+
+    /// Back or forward in the window under the pointer.
+    fn jump(self: &Rc<Self>, command: &str, x: f64, y: f64) {
+        let place = gtk::graphene::Point::new(x as f32, y as f32);
+        let place = self.window.compute_point(&self.ui().area, &place);
+        let under = self.shown.borrow().as_ref().and_then(|shown| {
+            let (x, y) = place.map(|at| (f64::from(at.x()), f64::from(at.y())))?;
+            let holds = |frame: Rect| {
+                (frame.x..frame.x + frame.width).contains(&x)
+                    && (frame.y..frame.y + frame.height).contains(&y)
+            };
+            let mut windows = shown.windows.iter();
+            let window = windows
+                .find(|w| holds(w.frame) || w.head.as_ref().is_some_and(|h| holds(h.frame)))?;
+            (!window.focused).then_some((window.id, window.part))
+        });
+        if let Some((window, part)) = under {
+            self.click(Click::Window { window, part });
+        }
+        self.run(command);
     }
 
     fn key_pressed(self: &Rc<Self>, event: gdk::Event) -> glib::Propagation {

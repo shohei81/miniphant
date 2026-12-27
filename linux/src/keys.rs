@@ -99,7 +99,7 @@ fn read(value: gdk::Key, state: ModifierType, latin: impl FnOnce() -> Option<cha
             // A character of another script, a dead key, or a key of the
             // input method itself; the first two stand on a Latin layout's
             // key.
-            _ => Code::Char(latin()?),
+            _ => Code::Char(accent(value).map_or_else(latin, Some)?),
         },
     };
     let has = |modifier| state.contains(modifier);
@@ -161,6 +161,18 @@ fn on_latin_layout(
         .filter_map(|(_, value)| value.to_unicode())
         .find(char::is_ascii_graphic)
         .or_else(|| us(keycode, shift == 1))
+}
+
+/// The character a key has on it that waits for a letter to put it on: German
+/// and French keyboards have `^` so. The one with a yen on it types `\\`.
+fn accent(value: gdk::Key) -> Option<char> {
+    Some(match value {
+        gdk::Key::dead_circumflex => '^',
+        gdk::Key::dead_grave => '`',
+        gdk::Key::dead_tilde => '~',
+        gdk::Key::yen => '\\',
+        _ => return None,
+    })
 }
 
 fn dead(value: gdk::Key) -> bool {
@@ -234,6 +246,36 @@ mod tests {
         assert_eq!(us(9, false), None, "Escape is no character");
         // A key that switches the input method is nobody's command.
         assert_eq!(read(gdk::Key::Zenkaku_Hankaku, NONE, || None), None);
+    }
+
+    #[test]
+    fn control_keys_are_what_is_on_them() {
+        let control = ModifierType::CONTROL_MASK;
+        let us_layout = |code| move || us(code, false);
+        let ctrl = |c| {
+            Some(Key {
+                ctrl: true,
+                ..plain(Code::Char(c))
+            })
+        };
+        // On a Japanese keyboard, and on a German one, where it is a dead key.
+        assert_eq!(read(gdk::Key::asciicircum, control, || None), ctrl('^'));
+        assert_eq!(
+            read(gdk::Key::dead_circumflex, control, us_layout(49)),
+            ctrl('^')
+        );
+        assert_eq!(read(gdk::Key::yen, control, || None), ctrl('\\'));
+        assert_eq!(read(gdk::Key::backslash, control, || None), ctrl('\\'));
+        // Tab is another key.
+        assert_eq!(read(gdk::Key::i, control, || None), ctrl('i'));
+        assert_eq!(read(gdk::Key::Tab, NONE, || None), Some(plain(Code::Tab)));
+        assert_eq!(
+            read(gdk::Key::Left, control, || None),
+            Some(Key {
+                ctrl: true,
+                ..plain(Code::Left)
+            })
+        );
     }
 
     #[test]
