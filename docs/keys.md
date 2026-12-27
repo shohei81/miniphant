@@ -87,6 +87,13 @@ or tab counts, too, so `<C-o>` comes back from the next session that waits. A mo
 back and forward buttons do the same. Two clicks on a file, a folder or a session
 listed there open it, as `Enter` does.
 
+### While a machine is away
+
+Changes and files load as soon as their machine is connected again. A new session, a
+terminal, the end of a session or its undoing wait for it, too: the status line says
+what waits for which machine, and `Esc` drops it. What opens something waits until you
+are back in the window you asked for it in.
+
 ### Windows
 
 After `<C-w>` as in Vim; `Ctrl` may still be held for the letter. Each also works
@@ -485,9 +492,11 @@ them.
 
 ### What the agent opens itself
 
-A picker such as that of `/model`, settings, a question the hub cannot read:
-the agent's real terminal appears over the conversation, and goes when the
-agent closes it. Every key is the agent's then, except `<C-w>`, which begins
+A picker, settings, a question the hub cannot read: a line over the composer says
+that the agent shows something of its own, and `Tab` or a click on it opens the
+agent's real terminal over the conversation. Until then no key goes to the agent.
+After a command you send, such as `/model`, its picker comes up by itself. It goes
+when the agent closes it. Every key is the agent's then, except `<C-w>`, which begins
 the app's window commands, and [those of every terminal](#in-every-terminal). A
 click beside it puts it away. `<leader>ap` opens the agent's screen at any time;
 `<C-\><C-n>`, or `Esc` twice in a row, leaves it.

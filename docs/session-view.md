@@ -645,11 +645,14 @@ message at once, before the agent has written it down. A draft already in the
 agent's field when the desktop opens the conversation is taken over. So the
 apps keep no list of any agent's commands or models, and what they do not know
 is shown as the agent draws it. An agent that does not work and shows no place
-to write for a second has its whole screen shown, and `<leader>ap` shows it at
-any time.
+to write for a second is said to show a screen of its own, which `Tab` opens;
+`<leader>ap` opens it at any time. It never opens by itself, except right after
+a command the user sent: keys meant for the app would go to the agent.
 
-On the desktop the terminal has the size of the panel it would open in while
-the conversation is on show, so nothing is cut when it does.
+On the desktop nobody sees the terminal behind a conversation, so its size has
+nothing to do with the window. It is made larger where the hub could not read the
+agent in it (at 20 columns the hub does not find the picker of Claude Code's
+`/model`), and has the size of the panel only while that is open.
 
 On Android nobody sees the terminal behind a conversation. It is made larger where
 the hub could not read the agent in it, and has the phone's size only while a sheet
