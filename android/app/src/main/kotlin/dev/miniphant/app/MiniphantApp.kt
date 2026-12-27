@@ -55,7 +55,7 @@ class MiniphantApp : Application() {
         shells = Shells(hubs, habits)
         sent = SentFiles(this, hubs)
         drafts = Drafts(this, hubs, sent, scope)
-        questions = Questions(hubs, scope)
+        questions = Questions(hubs::question, hubs::answer, scope)
         notifier = Notifier(this, hubs, habits, scope)
         updates = Updates(this, habits, scope, log)
         scope.launch {

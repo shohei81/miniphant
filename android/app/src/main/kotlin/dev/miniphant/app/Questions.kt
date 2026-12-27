@@ -50,10 +50,17 @@ private const val ANSWERS_KEPT = 50
  * session and in the notification: each is read when its session starts
  * waiting, and again and again while a screen shows it.
  */
-class Questions(private val hubs: HubRepository, private val scope: CoroutineScope) {
+class Questions(
+    private val ask: suspend (SessionKey) -> Question?,
+    private val press: suspend (session: SessionKey, seen: String, keys: List<String>, text: String?) -> Answered,
+    private val scope: CoroutineScope,
+) {
     private val open = MutableStateFlow(emptyMap<SessionKey, Asked>())
     private val given = MutableStateFlow(emptyMap<SessionKey, List<Answer>>())
     private val lookers = MutableStateFlow(0)
+
+    /** The machines that can be asked now, by id. A session that waits is kept while its machine is away. */
+    private val connected = MutableStateFlow(emptySet<String>())
     private val readers = HashMap<SessionKey, Job>()
 
     /** The question of every waiting session, once it was read; without one when it cannot be. */
@@ -67,6 +74,7 @@ class Questions(private val hubs: HubRepository, private val scope: CoroutineSco
 
     @Synchronized
     fun machinesChanged(machines: List<MachineState>) {
+        connected.value = machines.filter { it.connected }.mapTo(HashSet()) { it.id }
         val now = HashMap<SessionKey, SessionStatus>()
         for (machine in machines) for (session in machine.sessions) now[SessionKey(machine.id, session.id)] = session.status
         for (key in readers.keys.toList()) {
@@ -93,8 +101,9 @@ class Questions(private val hubs: HubRepository, private val scope: CoroutineSco
 
     private suspend fun follow(key: SessionKey) {
         while (true) {
+            connected.first { key.machineId in it }
             try {
-                read(key, hubs.question(key))
+                read(key, ask(key))
             } catch (_: HubException) {
                 // Read again shortly; an answer is checked on the hub anyway.
             }
@@ -121,7 +130,7 @@ class Questions(private val hubs: HubRepository, private val scope: CoroutineSco
     suspend fun answer(key: SessionKey, question: String, choice: Choice, text: String? = null): Int? {
         val about = open.value[key]?.question?.takeIf { it.seen == question }
         val at = System.currentTimeMillis() / 1000
-        return when (val answer = hubs.answer(key, question, choice.keys, text)) {
+        return when (val answer = press(key, question, choice.keys, text)) {
             is Answered.Pressed -> {
                 val line = about?.code?.trim()?.lineSequence()?.firstOrNull()?.ifEmpty { null }
                 val approval = about?.kind == QuestionKind.APPROVAL || choice.kind != ChoiceKind.PICK
