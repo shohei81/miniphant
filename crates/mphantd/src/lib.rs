@@ -1,6 +1,7 @@
 //! The Miniphant hub: keeps the terminals of one machine, the coding agents
 //! and shells in them, and serves them to paired devices over TLS.
 
+pub mod circle;
 pub mod devices;
 pub mod doctor;
 pub mod identity;
@@ -46,6 +47,7 @@ use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 
 use identity::Identity;
+use mphant_client::circle::Book;
 use terminals::Terminals;
 
 /// How quickly a revoked device loses its open connections.
@@ -94,6 +96,8 @@ struct Hub {
     peer: peer::Peer,
     /// The device `mphd` itself is, on this machine ([`peer::own_login`]).
     own: devices::Device,
+    /// What it knows of the user's devices ([`circle`]).
+    circle: watch::Sender<Arc<Book>>,
     /// The devices that may be connected now.
     paired: watch::Sender<Arc<devices::Paired>>,
     /// The connections each device has, by the digest of its secret.
@@ -120,14 +124,16 @@ struct Hub {
 impl Hub {
     /// Reads anew who is paired whenever another process changed that.
     async fn watch_devices(&self) {
-        let mut seen = devices::modified(&self.config.home);
+        let home = &self.config.home;
+        let modified = || (devices::modified(home), circle::modified(home));
+        let mut seen = modified();
         loop {
             sleep(REVOCATION_POLL).await;
-            let now = devices::modified(&self.config.home);
+            let now = modified();
             if now == seen {
                 continue;
             }
-            match self.refresh_devices() {
+            match self.refresh_circle().and_then(|()| self.refresh_devices()) {
                 Ok(()) => seen = now,
                 Err(e) => eprintln!("mphd: {e:#}"),
             }

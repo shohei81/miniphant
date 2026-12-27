@@ -15,6 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
+use crate::circle::{Entry, Joining};
 use crate::{DeviceKind, hex};
 
 /// Names the protocol on the port the hub opens for other machines (ALPN).
@@ -53,6 +54,28 @@ pub struct Enroll {
     /// Its system, e.g. `iOS 26.2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// For the app whose code it came with: the hub only passes it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joining: Option<Joining>,
+}
+
+impl Enroll {
+    /// What this system says of itself, under `name`.
+    pub fn of(name: &str, kind: DeviceKind) -> Self {
+        let platform = match std::env::consts::OS {
+            "macos" => Some("macOS"),
+            "ios" => Some("iOS"),
+            "android" => Some("Android"),
+            "linux" => Some("Linux"),
+            _ => None,
+        };
+        Self {
+            name: name.to_owned(),
+            kind,
+            platform: platform.map(str::to_owned),
+            joining: None,
+        }
+    }
 }
 
 /// What the hub says to an [`Enroll`].
@@ -72,7 +95,26 @@ pub enum Enrolling {
         protocol: u32,
     },
     /// Why not, in a sentence to show.
-    Refused { message: String },
+    Refused {
+        message: String,
+        /// The device is not one of the user's any more, for good: another id
+        /// may be let in.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        out: bool,
+        /// The entry that says so, if there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gone: Option<Entry>,
+    },
+}
+
+impl Enrolling {
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::Refused {
+            message: message.into(),
+            out: false,
+            gone: None,
+        }
+    }
 }
 
 /// Where a hub is found from other machines.

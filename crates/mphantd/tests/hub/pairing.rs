@@ -112,7 +112,7 @@ async fn revoking_a_device_closes_its_connection() {
     let mut phone = Connection::open(&login, None).await.unwrap();
     timeout(WAIT, phone.recv()).await.unwrap().unwrap();
 
-    devices::revoke(&home.0, "phone").unwrap();
+    devices::revoke(&home.0, "phone", None).unwrap();
 
     // Whatever the hub had already sent still arrives; then it hangs up.
     let closed = loop {
@@ -171,7 +171,7 @@ async fn client_stops_for_good_once_revoked() {
     let (client, mut seen) = watch(&hub.addr, &home, "phone");
     wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
 
-    devices::revoke(&home.0, "phone").unwrap();
+    devices::revoke(&home.0, "phone", None).unwrap();
 
     wait_for(&mut seen, |s| {
         matches!(s, Seen::Status(Status::Stopped(Error::Rejected)))
@@ -208,7 +208,7 @@ fn devices_paired_at_once_are_all_kept() {
             let (home, start) = (&home.0, &start);
             scope.spawn(move || {
                 start.wait();
-                devices::revoke(home, &format!("phone {n}")).unwrap();
+                devices::revoke(home, &format!("phone {n}"), None).unwrap();
             });
         }
     });

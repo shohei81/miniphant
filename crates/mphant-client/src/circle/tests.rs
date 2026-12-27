@@ -421,6 +421,11 @@ fn a_full_book_forgets_no_removal_and_has_room_after_it() {
     assert_eq!(hub.members().count(), MAX_MEMBERS);
     assert_eq!(hub.machines().len(), MAX_MACHINES);
     assert!(hub.entries().len() < MAX_BATCH);
+    let letter = serde_json::to_vec(&hub.vouching()).unwrap();
+    assert!(letter.len() < MAX_LETTER - BESIDE, "{}", letter.len());
+    let mut late = self::hub(&mac);
+    late.take(&hub.vouching(), NOW);
+    assert_eq!(late.members().count(), MAX_MEMBERS);
 
     let new = Dev::new("new");
     assert!(

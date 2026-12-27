@@ -40,7 +40,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   What is sent to an agent can name another session, `@session:3`
 ///   ([`Command::Prompt`]).
 ///   A session says how full its agent's context is ([`Session::context`]).
-pub const PROTOCOL_VERSION: u32 = 21;
+/// - 22: the user's devices know each other ([`circle`], [`Command::Book`]).
+///   The usage says whose it is ([`UsageReading`]), and what is paid by use
+///   ([`UsageSpent`]).
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -1264,6 +1267,30 @@ pub enum Command {
     /// would take: it is a list of [`Introduced`] sealed with
     /// [`login::Invitation::share`].
     Introduce { ticket: u64, sealed: String },
+    /// Has the hub trust the user's devices as `device` knows them, which is
+    /// this one. Only from a login without a key, which is the hub's own
+    /// machine's, or from a device that `mphd pair` let in as long as the hub
+    /// trusts nobody. Answered with [`ServerMessage::Book`].
+    Trust {
+        device: circle::Id,
+        entries: Vec<circle::Entry>,
+    },
+    /// Keeps what this device and the hub know of the user's devices and
+    /// machines in step. Answered with [`ServerMessage::Done`] when the digest
+    /// is the hub's, which then has nothing to say. Else the hub takes
+    /// `entries` in and answers with [`ServerMessage::Book`]; from then on
+    /// this connection hears of every change of it.
+    Book {
+        /// What this device is among them, if it is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<circle::Id>,
+        digest: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entries: Option<Vec<circle::Entry>>,
+    },
+    /// Has the hub trust none of the user's devices any more. Only from a login
+    /// without a key.
+    Distrust,
     /// Lets other machines on the local network see this one and ask to be
     /// let in ([`ask`]), for as long as this connection lasts and until it
     /// says otherwise: the hub is visible while any connection wants it so.
@@ -1272,7 +1299,16 @@ pub enum Command {
     Visible { on: bool },
     /// Answers the machine that asks as `ask` ([`ServerMessage::Asks`]).
     /// Refused when it does not ask any more.
-    AnswerAsk { ask: u64, answer: AskAnswer },
+    AnswerAsk {
+        ask: u64,
+        answer: AskAnswer,
+        /// With [`AskAnswer::Allow`], where the machine that asks is the user's
+        /// own ([`ServerMessage::Asks::joins`]): a code of this app for the hub,
+        /// for that machine's app to join with. Only from the app on the hub's
+        /// own machine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    },
 }
 
 /// Sent by the hub.
@@ -1434,7 +1470,8 @@ pub enum ServerMessage {
         /// has only `engines`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         readings: Vec<UsageReading>,
-        /// What is paid by use this month.
+        /// What is paid by use this month. Missing while the hub still reads
+        /// the conversations for the first time.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         spent: Vec<UsageSpent>,
     },
@@ -1534,6 +1571,30 @@ pub enum ServerMessage {
         /// The invitation it used, if it used one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticket: Option<u64>,
+        /// What it says to the app whose code that was. The hub passes it on
+        /// and cannot make one up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        joining: Option<circle::Joining>,
+    },
+    /// Answers [`Command::Book`] and [`Command::Trust`], and tells a connection
+    /// that sent one of them when it is another book.
+    Book {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
+        /// All the hub knows; nothing for a device that is none of the user's.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<circle::Entry>,
+        /// The hub trusts this device as one of the user's.
+        member: bool,
+        /// This device may have the hub trust its own.
+        #[serde(default)]
+        may_share: bool,
+        /// Where the hub is found from other machines, when it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<login::Address>,
+        /// By what this device is out here, if it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gone: Option<circle::Entry>,
     },
     /// Answers [`Command::Devices`] and the commands that change them.
     Devices {
@@ -1586,6 +1647,10 @@ pub enum ServerMessage {
         /// [`AskAnswer::AllowBoth`] is offered.
         #[serde(default)]
         both: bool,
+        /// Its app can be one of the user's devices: the app on the hub's own
+        /// machine may answer with a link ([`Command::AnswerAsk`]).
+        #[serde(default)]
+        joins: bool,
     },
     /// It asks no more: it was answered on some device, gave up, or nobody
     /// answered within [`ask::PATIENCE`].
@@ -1852,6 +1917,7 @@ impl ServerMessage {
             | Self::Devices { id, .. }
             | Self::Diagnostics { id, .. }
             | Self::Failed { id, .. } => Some(*id),
+            Self::Book { id, .. } => *id,
             Self::Welcome { .. }
             | Self::Sessions { .. }
             | Self::Terminal { .. }
@@ -1889,6 +1955,27 @@ mod tests {
             r#"{"id":7,"type":"keys","session":"3","keys":["enter"]}"#
         );
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    /// No field of a command is called as one of the request.
+    #[test]
+    fn what_a_device_knows_of_the_others_reaches_the_hub() {
+        let device = circle::Id([1; 32]);
+        for command in [
+            Command::Trust {
+                device,
+                entries: Vec::new(),
+            },
+            Command::Book {
+                device: Some(device),
+                digest: "00".into(),
+                entries: None,
+            },
+        ] {
+            let request = Request { id: 7, command };
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Serving devices: the TLS and WebSocket handshake, one device's
 //! connection, and the hub's own startup and accept loop.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::future::poll_fn;
 use std::io::ErrorKind;
@@ -15,8 +15,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::{Sink, SinkExt, StreamExt};
-use mphant_protocol::diagnostics::{ConnectionWay, read_user_agent};
-use mphant_protocol::login::{Address, ENROLL_PATH, Enroll, Enrolling, is_tailscales, ticket};
+use mphant_client::circle::Book;
+use mphant_protocol::circle::{Id, Joiner, Letter, MAX_LETTER, MEMBER_PATH};
+use mphant_protocol::diagnostics::{ConnectionWay, TroubleKind, read_user_agent};
+use mphant_protocol::login::{
+    Address, ENROLL_PATH, Enroll, Enrolling, Invitation, is_tailscales, ticket,
+};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{
     Command, DeviceKind, MAX_FOUND, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Request, ServerMessage,
@@ -39,10 +43,11 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, USER_AGENT};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::ask::Asks;
+use crate::circle::Standing;
 use crate::devices::{self, Device};
 use crate::diagnostics::Troubles;
 use crate::dispatch::{failed, permit, serialize};
@@ -56,7 +61,7 @@ use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
 use crate::{
     Config, EVENT_BACKLOG, HANDSHAKE_TIMEOUT, Hub, MAX_CONNECTIONS, MAX_FROM_ELSEWHERE,
-    MAX_PER_DEVICE, files, search, seen, store,
+    MAX_PER_DEVICE, circle, files, search, seen, store,
 };
 
 /// Sessions one connection may follow at once.
@@ -103,6 +108,8 @@ enum Who {
     Device(Device),
     /// One that has an invitation, to be paired.
     New(Admitted, [u8; 32]),
+    /// One with this key that says it is one of the user's devices.
+    Member([u8; 32]),
 }
 
 /// A connection that was let in.
@@ -468,6 +475,13 @@ struct Connection {
     /// Introductions to other machines, and the last this device heard of.
     introduced: watch::Receiver<u64>,
     heard: u64,
+    /// What the hub knows of the user's devices, once the device spoke of it,
+    /// and what it is among them. One of an earlier version would take a word of
+    /// that for a broken connection.
+    circle: Option<watch::Receiver<Arc<Book>>>,
+    id: Option<Id>,
+    /// Whether it heard last that it is one of them.
+    member: bool,
     /// The machine that asks to be let in, for devices with control, and the
     /// one this device heard of last.
     asks: watch::Receiver<Option<(u64, ServerMessage)>>,
@@ -519,6 +533,25 @@ impl Connection {
         // None as the port closes: there is no other then.
         if let Some(address) = address {
             self.say(&ServerMessage::Reach(address));
+        }
+    }
+
+    /// Tells what the hub knows of the user's devices, or that this is none of
+    /// them.
+    fn say_book(&mut self, reply: Option<u64>) {
+        let Some(circle) = &mut self.circle else {
+            return;
+        };
+        let book = circle.borrow_and_update().clone();
+        let standing = Standing::of(&book, &self.device, self.id);
+        if reply.is_none() && !standing.hears && !self.member {
+            return;
+        }
+        self.member = standing.member;
+        let message = self.hub.book_for(&book, &self.device, self.id, reply);
+        match reply {
+            Some(_) => self.answer(&message),
+            None => self.say(&message),
         }
     }
 
@@ -747,8 +780,10 @@ impl Connection {
                 self.say_devices(id, rename).await;
             }
             Command::RevokeDevice { name } => {
+                let by = self.device.login();
                 let revoke = move |hub: &Hub| {
-                    devices::revoke(&hub.config.home, &name)?;
+                    devices::revoke(&hub.config.home, &name, by)?;
+                    hub.refresh_circle()?;
                     hub.refresh_devices()
                 };
                 self.say_devices(id, revoke).await;
@@ -757,6 +792,51 @@ impl Connection {
                 Ok(()) => self.done(id),
                 Err(e) => self.answer(&failed(id, &e)),
             },
+            Command::Trust {
+                device: own,
+                entries,
+            } => {
+                let device = self.device.clone();
+                let trust = move |hub: &Hub| hub.trust(&device, own, &entries);
+                match self.hub.aside(trust).await {
+                    Ok(()) => {
+                        self.hub.reachable().await;
+                        self.id = Some(own);
+                        self.circle.get_or_insert(self.hub.circle.subscribe());
+                        self.say_book(Some(id));
+                    }
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+            Command::Book {
+                device: own,
+                digest,
+                entries,
+            } => {
+                if let Some(entries) = entries {
+                    let take = move |hub: &Hub| hub.take_in(&entries);
+                    if let Err(e) = self.hub.aside(take).await {
+                        return self.answer(&failed(id, &e));
+                    }
+                }
+                self.id = own;
+                let circle = self.circle.get_or_insert(self.hub.circle.subscribe());
+                let book = circle.borrow_and_update().clone();
+                let standing = Standing::of(&book, &self.device, own);
+                if standing.member && book.digest() == digest {
+                    self.member = true;
+                    return self.done(id);
+                }
+                self.say_book(Some(id));
+            }
+            Command::Distrust => {
+                let device = self.device.clone();
+                let distrust = move |hub: &Hub| hub.distrust(&device);
+                match self.hub.aside(distrust).await {
+                    Ok(()) => self.done(id),
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
             Command::OwnHub { hub: own } => {
                 let device = self.device.token_sha256.clone();
                 let keep = move |hub: &Hub| devices::set_own_hub(&hub.config.home, &device, own);
@@ -776,8 +856,23 @@ impl Connection {
                 let peer = on.then(|| hex::encode(&self.hub.fingerprint));
                 self.answer(&ServerMessage::Visible { id, peer });
             }
-            Command::AnswerAsk { ask, answer } => {
-                match self.hub.asks.answer(ask, answer, &self.device.token_sha256) {
+            Command::AnswerAsk { ask, answer, link } => {
+                let hub = &self.hub;
+                let device = &self.device.token_sha256;
+                // Whoever else has control could hand the machine that asks a
+                // code of its own, and so its own devices.
+                let is_own_app = self.device.is_keyless() && self.visible.is_some();
+                let leads_here = |link: &String| {
+                    let code: Option<Invitation> = link.parse().ok();
+                    code.is_some_and(|code| code.fingerprint == hub.fingerprint)
+                };
+                let answered = match &link {
+                    Some(link) if !is_own_app || !leads_here(link) => Err(anyhow::anyhow!(
+                        "only the app on this machine can say that it is the user's own"
+                    )),
+                    _ => hub.asks.answer(ask, answer, device, link),
+                };
+                match answered {
                     Ok(()) => self.done(id),
                     Err(e) => self.answer(&failed(id, &e)),
                 }
@@ -1076,6 +1171,7 @@ impl Hub {
                 .unwrap_or_default();
             let admitted = match upgrade.uri().path() {
                 ENROLL_PATH => self.admit(authorization, origin),
+                MEMBER_PATH => self.admit_member(origin),
                 _ => self.authenticate(authorization, origin),
             };
             let agent = upgrade.headers().get(USER_AGENT);
@@ -1157,6 +1253,49 @@ impl Hub {
             .ok_or_else(|| refusal(StatusCode::GONE, "used or out of date"))
     }
 
+    /// Hears one that says it is one of the user's devices, if there are any.
+    fn admit_member(&self, origin: Origin) -> Result<Who, Refusal> {
+        let has_members = self.circle.borrow().members().next().is_some();
+        match origin {
+            Origin::Peer { id, .. } if has_members => Ok(Who::Member(id)),
+            _ => Err(Refusal {
+                status: StatusCode::FORBIDDEN,
+                said: "no device is trusted here",
+                why: Some("it said it is one of the user's devices, of whom none is known".into()),
+            }),
+        }
+    }
+
+    /// Lets the device with the key `login` in if it is one of the user's, by
+    /// what it brings. Of anybody else no more is read than that takes.
+    async fn enter<S>(
+        self: &Arc<Self>,
+        ws: WebSocketStream<S>,
+        login: [u8; 32],
+        from: SocketAddr,
+    ) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let _entering = self.peer.entering()?;
+        let limits = WebSocketConfig::default()
+            .max_message_size(Some(MAX_LETTER))
+            .max_frame_size(Some(MAX_LETTER));
+        // Nothing came yet behind the upgrade, or it would have failed.
+        let mut ws =
+            WebSocketStream::from_raw_socket(ws.into_inner(), Role::Server, Some(limits)).await;
+        let Some(Ok(Message::Text(text))) = timeout(HANDSHAKE_TIMEOUT, ws.next()).await? else {
+            bail!("it did not say who it is");
+        };
+        let letter: Letter = serde_json::from_str(&text).context("malformed letter")?;
+        let (answer, what) = self.aside(move |hub| hub.let_in(login, &letter)).await?;
+        if matches!(answer, Enrolling::Refused { .. }) {
+            eprintln!("mphd: {from}: {what}");
+            self.troubles.connection(from, &what);
+        }
+        say_last(ws, &answer).await
+    }
+
     /// Pairs the device with the key `id`, which has an invitation: hears
     /// who it is and gives it its secret.
     async fn enroll<S>(
@@ -1173,11 +1312,22 @@ impl Hub {
         };
         let asks: Enroll = serde_json::from_str(&text).context("malformed enrolling")?;
         let kind = asks.kind;
+        let joining = asks.joining.clone();
+        let joiner = joining
+            .as_ref()
+            .and_then(|joining| serde_json::from_str::<Joiner>(&joining.said).ok());
+        if joiner.is_some_and(|joiner| self.is_out(&joiner.card)) {
+            // Before the code is used: it comes again with another id.
+            let answer = Enrolling::Refused {
+                message: "this device was removed from the user's devices".to_owned(),
+                out: true,
+                gone: None,
+            };
+            return say_last(ws, &answer).await;
+        }
         let redeem = move |hub: &Self| hub.redeem(admitted, id, &asks);
         let answer = match self.aside(redeem).await {
-            Ok(None) => Enrolling::Refused {
-                message: "this code was used, closed or is out of date".to_owned(),
-            },
+            Ok(None) => Enrolling::refused("this code was used, closed or is out of date"),
             // Also when it comes again for an answer that got lost: whoever
             // that is, the user hears of it.
             Ok(Some((device, secret))) => {
@@ -1187,6 +1337,7 @@ impl Hub {
                     name: name.clone(),
                     kind,
                     ticket: Some(admitted.number),
+                    joining,
                 };
                 let _ = self.added.send(serialize(&added).into());
                 Enrolling::Enrolled {
@@ -1197,19 +1348,9 @@ impl Hub {
                     protocol: PROTOCOL_VERSION,
                 }
             }
-            Err(e) => Enrolling::Refused {
-                message: format!("{e:#}"),
-            },
+            Err(e) => Enrolling::refused(format!("{e:#}")),
         };
-        ws.send(Message::text(serde_json::to_string(&answer)?))
-            .await?;
-        // It hangs up once it has the answer, which would be lost if this
-        // side did.
-        let _ = timeout(GOODBYE, async {
-            while let Some(Ok(_)) = ws.next().await {}
-        })
-        .await;
-        Ok(())
+        say_last(ws, &answer).await
     }
 
     /// Serves a device on this machine, which came from `from`.
@@ -1245,6 +1386,7 @@ impl Hub {
         let device = match who {
             Who::Device(device) => device,
             Who::New(admitted, id) => return self.enroll(ws, admitted, id).await,
+            Who::Member(login) => return self.enter(ws, login, origin.from()).await,
         };
         drop(arriving);
         eprintln!("mphd: {} connected from {origin}", device.name);
@@ -1279,6 +1421,7 @@ impl Hub {
             self.refresh_devices()?;
             paired.mark_changed();
         }
+        let mut found = self.peer.address();
         let mut events = self.events.subscribe();
         let mut session_events = self.session_events.subscribe();
         let mut added = self.added.subscribe();
@@ -1298,6 +1441,9 @@ impl Hub {
             address,
             introduced: self.peer.introduced(),
             heard: 0,
+            circle: None,
+            id: None,
+            member: false,
             asks: self.asks.subscribe(),
             asking: None,
             here: matches!(origin, Origin::Here(_)),
@@ -1339,6 +1485,13 @@ impl Hub {
                         eprintln!("mphd: {} was revoked; closing {origin}", connection.device.name);
                         let what = format!("{} was removed from the devices here", connection.device.name);
                         self.troubles.connection(origin.from(), what);
+                        // By whom, if it is one of the user's that was.
+                        if connection.member {
+                            let book = self.circle.borrow().clone();
+                            let said = self.book_for(&book, &connection.device, connection.id, None);
+                            let said = Message::text(serialize(&said));
+                            let _ = timeout(GOODBYE, sink.send(said)).await;
+                        }
                         let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
                         let _ = timeout(GOODBYE, sink.send(Message::Close(Some(frame)))).await;
                         return Ok(());
@@ -1390,6 +1543,14 @@ impl Hub {
                     changed?;
                     connection.say_address();
                 }
+                // To an app on this machine nothing else says where it is found.
+                Ok(()) = found.changed(), if idle && connection.here && connection.circle.is_some() => {
+                    found.borrow_and_update();
+                    connection.say_book(None);
+                }
+                Some(Ok(())) = async {
+                    Some(connection.circle.as_mut()?.changed().await)
+                }, if idle => connection.say_book(None),
                 changed = connection.introduced.changed(), if idle => {
                     changed?;
                     connection.say_introduced();
@@ -1440,6 +1601,21 @@ fn gone(error: WsError) -> Result<String, WsError> {
     }
 }
 
+/// Says the last word, and waits until the other side hung up: it would be lost
+/// if this one did.
+async fn say_last<S>(mut ws: WebSocketStream<S>, answer: &Enrolling) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    ws.send(Message::text(serde_json::to_string(answer)?))
+        .await?;
+    let _ = timeout(GOODBYE, async {
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+    Ok(())
+}
+
 /// Comes back when the hub is told to stop.
 async fn told_to_stop() -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
@@ -1467,6 +1643,10 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         platform: None,
         keys: Vec::new(),
         own_hub: None,
+        member: false,
+        by_mphd: false,
+        let_in_by: None,
+        despite: BTreeSet::new(),
     };
     let peer = Peer::new(TlsAcceptor::from(identity.server_config_for_peers()?));
     let troubles = Arc::<Troubles>::default();
@@ -1487,6 +1667,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         terminals,
         peer,
         own,
+        circle: watch::Sender::default(),
         paired: watch::Sender::default(),
         connected: Mutex::default(),
         added: broadcast::Sender::new(EVENT_BACKLOG),
@@ -1498,6 +1679,13 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let_back: broadcast::Sender::new(16),
         session_events: broadcast::Sender::new(EVENT_BACKLOG),
     });
+    // One that cannot be read trusts nobody, and is no reason to be away.
+    let circle = circle::tidy(&hub.config.home).and_then(|()| hub.refresh_circle());
+    if let Err(e) = circle {
+        eprintln!("mphd: {e:#}");
+        hub.troubles
+            .note(TroubleKind::Connection, None, format_args!("{e:#}"));
+    }
     hub.refresh_devices()?;
     // Other programs find the hub by this, once it knows who may connect.
     store::write_private(&hub.config.home.join("listen"), addr.to_string().as_bytes())?;

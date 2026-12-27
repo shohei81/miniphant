@@ -79,6 +79,9 @@ pub enum Asking {
         kind: DeviceKind,
         /// It has a hub of its own that can let the other one in, too.
         both: bool,
+        /// Its app can join the other's user's devices ([`crate::circle`]).
+        #[serde(default)]
+        joins: bool,
     },
     Nonce {
         #[serde(with = "bytes")]
@@ -103,8 +106,14 @@ pub enum Asked {
         nonce: [u8; 32],
     },
     /// An invitation, for the asking device to enrol with. With `both` it
-    /// waits for [`Asking::Back`].
-    Allowed { link: String, both: bool },
+    /// waits for [`Asking::Back`]. When it is the user's `own` machine, the link
+    /// is a code of the app there, with what joining takes.
+    Allowed {
+        link: String,
+        both: bool,
+        #[serde(default)]
+        own: bool,
+    },
     /// [`Asking::Back`] arrived.
     Taken,
     /// Its user said no, now or a short while ago.

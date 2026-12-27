@@ -5,7 +5,7 @@
 //! ([`Hub::serve`](crate::serve)).
 //!
 //! The port is open only while there is a reason: a device of another machine
-//! is paired, an invitation is open, or an app wants this machine seen by those
+//! is paired or one of the user's, an invitation is open, or an app wants this machine seen by those
 //! nearby. And whoever comes from the internet is not answered, only from the
 //! networks ([`Networks::have`]).
 //!
@@ -24,17 +24,19 @@ use anyhow::{Context, Result, bail};
 use if_addrs::{IfAddr, Interface};
 use mphant_client::nearby;
 use mphant_protocol::ask;
+use mphant_protocol::circle::LoginKey;
 use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::login::{
     Address, Enroll, Invitation, Login, MAX_IPS, PORT, Reach, is_local_name, is_tailscales, key_in,
 };
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
+use crate::devices::How;
 use crate::serve::Origin;
 use crate::{HANDSHAKE_TIMEOUT, Hub, devices, store};
 
@@ -47,12 +49,13 @@ const MAX_FROM_ONE: usize = 8;
 /// Conversations at once with machines nearby that ask to be let in.
 const MAX_ASKING: usize = 8;
 /// How long a new invitation waits for the port to be open.
-const OPENING: Duration = Duration::from_secs(5);
+pub(crate) const OPENING: Duration = Duration::from_secs(5);
 /// How often to look at this machine's networks while the port is open, and to
 /// try again to open one that could not be.
 const LOOK: Duration = Duration::from_secs(5);
-/// The longest text that is handed on sealed: some hundred machines.
-const MAX_SEALED: usize = 64 * 1024;
+/// The longest text that is handed on sealed: all a device knows of the user's
+/// others and machines.
+const MAX_SEALED: usize = 768 * 1024;
 /// Introductions kept at once; one more drops the oldest.
 const MAX_INTRODUCTIONS: usize = 16;
 
@@ -174,6 +177,8 @@ struct Open {
     /// The device whose user made it, by the digest of its secret; none for
     /// the hub's own login.
     by: Option<String>,
+    /// The key of that one, if it has one.
+    by_login: Option<LoginKey>,
     until: SystemTime,
     /// The key of the one device it lets in, once it came. That one may come
     /// again until it has its login: the hub's answer may have got lost.
@@ -202,6 +207,9 @@ struct Used {
 pub(crate) struct Admitted {
     pub number: u64,
     pub control: bool,
+    /// `mphd pair` made it, or the device with the key `by`.
+    pub by_mphd: bool,
+    pub by: Option<LoginKey>,
 }
 
 #[derive(Default)]
@@ -226,6 +234,7 @@ impl Invitations {
         ticket: [u8; 16],
         control: bool,
         by: Option<String>,
+        by_login: Option<LoginKey>,
         now: SystemTime,
     ) -> (u64, SystemTime) {
         self.sweep(now);
@@ -239,6 +248,7 @@ impl Invitations {
             ticket,
             control,
             by,
+            by_login,
             until,
             taken: None,
             stored: None,
@@ -260,6 +270,8 @@ impl Invitations {
         Some(Admitted {
             number: open.number,
             control: open.control,
+            by_mphd: open.by.is_none(),
+            by: open.by_login,
         })
     }
 
@@ -344,6 +356,8 @@ pub(crate) struct Peer {
     address: watch::Sender<Option<Address>>,
     announced: watch::Sender<Option<Announced>>,
     asking: Semaphore,
+    /// Those who say they are one of the user's devices.
+    entering: Semaphore,
 }
 
 /// While one lives, machines nearby may reach the hub to ask to be let in.
@@ -375,6 +389,7 @@ impl Peer {
             address: watch::Sender::new(None),
             announced: watch::Sender::new(None),
             asking: Semaphore::new(MAX_ASKING),
+            entering: Semaphore::new(MAX_ASKING),
         }
     }
 
@@ -405,6 +420,11 @@ impl Peer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The turn of one that says it is one of the user's devices.
+    pub(crate) fn entering(&self) -> Result<SemaphorePermit<'_>> {
+        Ok(self.entering.try_acquire()?)
+    }
+
     /// Lets the device with the key `peer` enroll for a ticket, which nobody
     /// else can use from then on.
     pub(crate) fn take(&self, ticket: &[u8; 16], peer: [u8; 32]) -> Option<Admitted> {
@@ -428,7 +448,13 @@ impl Peer {
         }) {
             return Ok(None);
         }
-        let (device, secret) = devices::enroll(home, peer, asks, admitted.control)?;
+        let how = How {
+            control: admitted.control,
+            member: false,
+            by_mphd: admitted.by_mphd,
+            let_in_by: admitted.by,
+        };
+        let (device, secret) = devices::enroll(home, peer, asks, how)?;
         let stored = Stored {
             device: device.token_sha256.clone(),
             keys: device
@@ -494,11 +520,15 @@ impl Hub {
     /// Opens an invitation. Comes back once the hub can be reached. It ends with
     /// the device `by`, whose user makes it.
     pub(crate) async fn invite(&self, control: bool, by: &str) -> Result<Invited> {
+        let by_login = devices::list(&self.config.home)?
+            .into_iter()
+            .find(|device| device.token_sha256 == by)
+            .and_then(|device| device.login());
         let mut ticket = [0; 16];
         getrandom::fill(&mut ticket).context("no system randomness")?;
         let peer = &self.peer;
         let by = (by != self.own.token_sha256).then(|| by.to_owned());
-        let (number, until) = peer.invitations().add(ticket, control, by, now());
+        let (number, until) = peer.invitations().add(ticket, control, by, by_login, now());
         peer.invited.send_modify(|changes| *changes += 1);
 
         let mut address = peer.address();
@@ -571,12 +601,15 @@ impl Hub {
         let mut paired = self.paired.subscribe();
         let mut visible = self.peer.visible.subscribe();
         let mut invited = self.peer.invited.subscribe();
+        let mut circle = self.circle.subscribe();
         let mut open: Option<Door> = None;
         let mut failed = String::new();
         loop {
             let seen_nearby = *visible.borrow_and_update() > 0;
             invited.borrow_and_update();
-            let wanted = seen_nearby || !paired.borrow_and_update().peers.is_empty() || {
+            let has_members = self.has_members_elsewhere(&circle.borrow_and_update());
+            let is_paired = !paired.borrow_and_update().peers.is_empty();
+            let wanted = seen_nearby || is_paired || has_members || {
                 let mut invitations = self.peer.invitations();
                 invitations.sweep(now());
                 !invitations.open.is_empty()
@@ -610,6 +643,7 @@ impl Hub {
                 Ok(()) = paired.changed() => {}
                 Ok(()) = visible.changed() => {}
                 Ok(()) = invited.changed() => {}
+                Ok(()) = circle.changed() => {}
                 () = sleep(LOOK), if wanted => {}
             }
         }
@@ -865,7 +899,7 @@ mod tests {
     #[test]
     fn a_ticket_lets_one_device_in_and_that_one_again_until_it_arrived() {
         let mut open = Invitations::default();
-        let (number, _) = open.add([7; 16], true, None, at(0));
+        let (number, _) = open.add([7; 16], true, None, None, at(0));
         assert_eq!(open.take(&[8; 16], [1; 32], at(1)), None);
         let first = open.take(&[7; 16], [1; 32], at(1)).unwrap();
         assert_eq!((first.number, first.control), (number, true));
@@ -877,10 +911,10 @@ mod tests {
     #[test]
     fn an_invitation_is_out_of_date_after_ten_minutes_also_when_the_clock_is_set_back() {
         let mut open = Invitations::default();
-        open.add([7; 16], false, None, at(0));
+        open.add([7; 16], false, None, None, at(0));
         assert!(open.take(&[7; 16], [1; 32], at(599)).is_some());
         assert_eq!(open.take(&[7; 16], [1; 32], at(600)), None);
-        open.add([8; 16], false, None, at(600));
+        open.add([8; 16], false, None, None, at(600));
         assert_eq!(open.take(&[8; 16], [1; 32], at(100)), None);
     }
 
@@ -893,14 +927,14 @@ mod tests {
             keys: vec![[1; 32], [2; 32]],
         };
         let mut open = Invitations::default();
-        open.add([7; 16], true, None, at(0));
+        open.add([7; 16], true, None, None, at(0));
         let first = open.take(&[7; 16], [1; 32], at(1)).unwrap();
         open.stored(first.number, stored(), at(1));
         assert!(open.arrived(&[2; 32]));
         assert_eq!(open.take(&[7; 16], [1; 32], at(2)), None);
 
         // Removed before it ever came.
-        open.add([8; 16], true, None, at(2));
+        open.add([8; 16], true, None, None, at(2));
         let second = open.take(&[8; 16], [1; 32], at(3)).unwrap();
         open.stored(second.number, stored(), at(3));
         assert!(open.holds(second, [1; 32], at(4), |_| true));
@@ -912,8 +946,8 @@ mod tests {
     #[test]
     fn an_invitation_ends_with_the_device_that_made_it_and_the_hubs_own_stays() {
         let mut open = Invitations::default();
-        open.add([7; 16], true, Some("stolen".into()), at(0));
-        open.add([8; 16], true, None, at(0));
+        open.add([7; 16], true, Some("stolen".into()), None, at(0));
+        open.add([8; 16], true, None, None, at(0));
         assert!(!open.forget(|_| true));
         assert!(open.forget(|device| device != "stolen"));
         assert_eq!(open.take(&[7; 16], [1; 32], at(1)), None);
@@ -923,7 +957,7 @@ mod tests {
     #[test]
     fn a_ticket_closed_while_its_device_says_who_it_is_stores_nothing() {
         let mut open = Invitations::default();
-        open.add([7; 16], true, None, at(0));
+        open.add([7; 16], true, None, None, at(0));
         let admitted = open.take(&[7; 16], [1; 32], at(1)).unwrap();
         assert!(open.holds(admitted, [1; 32], at(2), |_| true));
         open.open.clear();
@@ -948,7 +982,7 @@ mod tests {
     fn more_invitations_than_anybody_needs_close_the_oldest() {
         let mut open = Invitations::default();
         for n in 0..=MAX_INVITATIONS as u8 {
-            open.add([n; 16], false, None, at(0));
+            open.add([n; 16], false, None, None, at(0));
         }
         assert_eq!(open.take(&[0; 16], [1; 32], at(1)), None);
         assert!(open.take(&[1; 16], [1; 32], at(1)).is_some());

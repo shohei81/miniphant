@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::rand;
 use futures_util::FutureExt;
-use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
     AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, PROMPT_KEY_LASTS,
@@ -24,10 +24,11 @@ use tokio::time::{Instant, sleep};
 use crate::diagnostics::HubLink;
 #[cfg(all(unix, feature = "openssh"))]
 use crate::hosts;
+use crate::introduce::Handed;
 use crate::outbox::Outbox;
 use crate::peer::{Device, Pulse};
 use crate::prompts::{self, New, PromptSink, Prompts};
-use crate::replies::Reply;
+use crate::replies::{HubBook, Reply};
 #[cfg(feature = "ssh")]
 use crate::ssh;
 use crate::terminals::{self, Line, Terminal, TerminalSink, Terminals, What, number};
@@ -133,6 +134,9 @@ pub struct WantsIn {
     pub number: String,
     /// It can let the hub's machine in too: `AllowBoth` is offered.
     pub both: bool,
+    /// Its app can be one of the user's devices, and this one is on the machine
+    /// it asks: [`crate::circle::Circle::lets_in`] is offered.
+    pub joins: bool,
 }
 
 /// Called from the client's background task; implementations must not block.
@@ -203,6 +207,7 @@ pub(crate) enum Ask {
     /// How long the hub takes to answer. Answered once [`Shared::link`] has it;
     /// dropped while there is no connection.
     Ping(oneshot::Sender<()>),
+    LookAt(Address),
 }
 
 pub struct Client {
@@ -211,8 +216,6 @@ pub struct Client {
     next_terminal: AtomicU64,
     /// The certificate it accepts of its hub.
     fingerprint: [u8; 32],
-    /// The codes it shows.
-    pub(crate) shown: introduce::Shown,
     task: JoinHandle<()>,
 }
 
@@ -224,11 +227,85 @@ struct Shared {
     link: Mutex<HubLink>,
     /// The tickets devices were paired with.
     tickets: broadcast::Sender<u64>,
+    /// The codes it shows.
+    shown: introduce::Shown,
+    /// What the user's devices are kept in step by.
+    news: Mutex<Newsroom>,
+}
+
+/// What happens on the connection to a hub that concerns the user's devices.
+#[derive(Debug)]
+pub(crate) enum News {
+    Here(Here),
+    Away,
+    /// The hub does not know this device.
+    Rejected,
+    /// Where the hub is found now.
+    Address(Address),
+    /// The hub knows something else now.
+    Book(HubBook),
+    /// The app whose code this device came with has it join, once its user was
+    /// asked if the second says so.
+    Handed(Handed, bool),
+}
+
+/// A connection there is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Here {
+    pub protocol: u32,
+    pub control: bool,
+    /// The hub is on this computer.
+    pub local: bool,
+    /// Where it is found from other machines, if this device comes from one.
+    pub address: Option<Address>,
+    /// What its machine is called, once it said so.
+    pub machine: String,
+}
+
+/// Hands news on, or keeps what cannot be had again until there is somebody to
+/// hear it.
+#[derive(Debug, Default)]
+struct Newsroom {
+    here: Option<Here>,
+    unheard: Vec<News>,
+    to: Option<mpsc::UnboundedSender<News>>,
+}
+
+impl Newsroom {
+    fn tell(&mut self, news: News) {
+        match (&mut self.here, &news) {
+            (here, News::Here(now)) => *here = Some(now.clone()),
+            (here, News::Away | News::Rejected) => *here = None,
+            (Some(here), News::Address(address)) => here.address = Some(address.clone()),
+            _ => {}
+        }
+        let left = match &self.to {
+            Some(to) => to.send(news).err().map(|unheard| unheard.0),
+            None => Some(news),
+        };
+        if let Some(news @ (News::Handed(..) | News::Rejected)) = left {
+            self.unheard.push(news);
+        }
+    }
 }
 
 impl Shared {
     fn link(&self) -> MutexGuard<'_, HubLink> {
         self.link.lock().expect("link lock")
+    }
+
+    fn tell(&self, news: News) {
+        self.news.lock().expect("news lock").tell(news);
+    }
+
+    /// What the machine is called, if that is news.
+    fn is_called(&self, machine: &str) {
+        let mut news = self.news.lock().expect("news lock");
+        if let Some(here) = news.here.as_mut().filter(|here| here.machine != machine) {
+            machine.clone_into(&mut here.machine);
+            let here = here.clone();
+            news.tell(News::Here(here));
+        }
     }
 }
 
@@ -289,6 +366,8 @@ impl Client {
             route: Mutex::new(None),
             link: Mutex::default(),
             tickets: broadcast::Sender::new(32),
+            shown: Default::default(),
+            news: Mutex::default(),
         });
         let fingerprint = login.fingerprint;
         let lasting = Lasting {
@@ -307,7 +386,6 @@ impl Client {
             shared,
             next_terminal: AtomicU64::new(0),
             fingerprint,
-            shown: Default::default(),
             task,
         }
     }
@@ -324,6 +402,31 @@ impl Client {
     /// The fingerprint of its hub's certificate.
     pub(crate) fn hub(&self) -> [u8; 32] {
         self.fingerprint
+    }
+
+    /// The codes it shows.
+    pub(crate) fn shown(&self) -> &introduce::Shown {
+        &self.shared.shown
+    }
+
+    /// What happens from now on that concerns the user's devices, what is so now
+    /// first.
+    pub(crate) fn news(&self) -> mpsc::UnboundedReceiver<News> {
+        let (to, news) = mpsc::unbounded_channel();
+        let mut room = self.shared.news.lock().expect("news lock");
+        let now = room.here.clone().map(News::Here);
+        let kept = std::mem::take(&mut room.unheard);
+        for one in now.into_iter().chain(kept) {
+            let _ = to.send(one);
+        }
+        room.to = Some(to);
+        news
+    }
+
+    /// Another member says that the hub is found there now: for the next
+    /// attempt, if there is no connection.
+    pub(crate) fn look_at(&self, address: Address) {
+        let _ = self.asks.send(Ask::LookAt(address));
     }
 
     /// Hears the ticket of every invitation a device used
@@ -459,7 +562,26 @@ impl Client {
 
     /// Answers the machine of [`Observer::asked`].
     pub async fn answer_ask(&self, ask: u64, answer: AskAnswer) -> Reply<()> {
-        crate::replies::done(self.call(Command::AnswerAsk { ask, answer }).await?)
+        let link = None;
+        let answer = Command::AnswerAsk { ask, answer, link };
+        crate::replies::done(self.call(answer).await?)
+    }
+
+    /// Lets the machine of [`Observer::asked`] in as one of the user's own,
+    /// with a code of this app's: once its app proved that it has it,
+    /// [`Observer::device_added`] says so. Only on the hub's own machine.
+    pub(crate) async fn answer_ask_own(&self, ask: u64) -> Reply<u64> {
+        let invited = match self.invite(true).await? {
+            Ok(invited) => invited,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let answer = Command::AnswerAsk {
+            ask,
+            answer: AskAnswer::Allow,
+            link: Some(invited.link),
+        };
+        let answered = crate::replies::done(self.call(answer).await?)?;
+        Ok(answered.map(|()| invited.ticket))
     }
 
     async fn ask<T>(&self, ask: impl FnOnce(oneshot::Sender<Result<T>>) -> Ask) -> Result<T> {
@@ -479,7 +601,7 @@ impl Drop for Client {
 /// Answers what is asked while there is no connection. Terminals are shown and
 /// prompts sent once there is one, and a session that is left is not followed
 /// on it.
-fn refuse(ask: Ask, lasting: &mut Lasting) {
+fn refuse(ask: Ask, lasting: &mut Lasting, observer: &dyn Observer) {
     let error = || Error::Closed("not connected".into());
     match ask {
         Ask::Command(command, answer) => {
@@ -499,6 +621,11 @@ fn refuse(ask: Ask, lasting: &mut Lasting) {
         Ask::Prompt(what) => lasting.prompts.ask(what),
         Ask::Terminal(key, what) => lasting.terminals.ask::<Sink>(key, what, None),
         Ask::Ping(_) => {}
+        Ask::LookAt(address) => {
+            if moved(&mut lasting.login, address) {
+                observer.login_changed(lasting.login.clone());
+            }
+        }
     }
 }
 
@@ -665,6 +792,7 @@ async fn run(
                     observer.asked(None);
                 }
                 *shared.route.lock().expect("route lock") = None;
+                shared.tell(News::Away);
                 ended
             }
             Err(e) => e,
@@ -674,6 +802,9 @@ async fn run(
         if error.is_lasting() {
             retry = slowest;
         }
+        if matches!(error, Error::Rejected) {
+            shared.tell(News::Rejected);
+        }
         let on_request = error.needs_person();
         let over = fatal.then(|| error.to_string());
         if fatal {
@@ -682,7 +813,7 @@ async fn run(
             observer.status_changed(Status::Retrying(error));
         }
         for ask in early.drain(..) {
-            refuse(ask, &mut lasting);
+            refuse(ask, &mut lasting, &*observer);
         }
         let wait = sleep(retry);
         tokio::pin!(wait);
@@ -702,7 +833,16 @@ async fn run(
                 }
                 () = lasting.prompts.late() => {}
                 ask = queue.recv() => match ask {
-                    Some(ask) => refuse(ask, &mut lasting),
+                    // Another place to look at is worth an attempt.
+                    Some(Ask::LookAt(address)) => {
+                        if moved(&mut lasting.login, address) {
+                            observer.login_changed(lasting.login.clone());
+                            if !fatal && !on_request && awake {
+                                break true;
+                            }
+                        }
+                    }
+                    Some(ask) => refuse(ask, &mut lasting, &*observer),
                     None => return,
                 },
             }
@@ -867,6 +1007,17 @@ async fn pump(
         *login = hub.login;
         observer.login_changed(login.clone());
     }
+    let address = match &login.reach {
+        Reach::Peer(address) => Some(address.clone()),
+        Reach::Local(_) => None,
+    };
+    shared.tell(News::Here(Here {
+        protocol,
+        control,
+        local,
+        address,
+        machine: String::new(),
+    }));
     let version = hub.version;
     let mut incoming = hub.incoming;
     let mut out = Outbox::new(hub.sink, hub.next_id);
@@ -998,6 +1149,7 @@ async fn pump(
                 }
                 Ok(Some(Received::Message(message))) => match message {
                     ServerMessage::Sessions { machine, sessions } => {
+                        shared.is_called(&machine);
                         observer.machine_changed(Machine {
                             name: machine,
                             protocol,
@@ -1020,12 +1172,23 @@ async fn pump(
                     }
                     ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
                     ServerMessage::Reach(address) => {
+                        if address.valid() {
+                            shared.tell(News::Address(address.clone()));
+                        }
                         if moved(login, address) {
                             observer.login_changed(login.clone());
                         }
                     }
-                    ServerMessage::DeviceAdded { name, kind, ticket } => {
+                    ServerMessage::Book { id: None, .. } => {
+                        if let Some(book) = HubBook::read(message) {
+                            shared.tell(News::Book(book));
+                        }
+                    }
+                    ServerMessage::DeviceAdded { name, kind, ticket, joining } => {
                         if let Some(ticket) = ticket {
+                            if let Some(joining) = joining {
+                                shared.shown.came(ticket, &login.fingerprint, &joining);
+                            }
                             // Nobody may wait for it.
                             let _ = shared.tickets.send(ticket);
                         }
@@ -1037,6 +1200,10 @@ async fn pump(
                             device.shares.open(&login.fingerprint, &sealed)
                         }) {
                             observer.introduced(machines);
+                        } else if let Some((handed, ask)) = shares.and_then(|device| {
+                            device.shares.take_book(&login.fingerprint, &sealed)
+                        }) {
+                            shared.tell(News::Handed(handed, ask));
                         }
                     }
                     ServerMessage::LetBack(Introduced { machine, link }) => {
@@ -1048,9 +1215,10 @@ async fn pump(
                             observer.let_back(Introduced { machine, link });
                         }
                     }
-                    ServerMessage::Asks { ask, name, kind, number, both } => {
+                    ServerMessage::Asks { ask, name, kind, number, both, joins } => {
                         *machine_asks = true;
-                        observer.asked(Some(WantsIn { ask, name, kind, number, both }));
+                        let joins = joins && local && *visible;
+                        observer.asked(Some(WantsIn { ask, name, kind, number, both, joins }));
                     }
                     ServerMessage::AskEnded { .. } => {
                         *machine_asks = false;
@@ -1136,6 +1304,8 @@ async fn pump(
                     }
                     timing.push(answer);
                 }
+                // The hub said itself where it is.
+                Some(Ask::LookAt(_)) => {}
                 Some(Ask::Visible(on)) => {
                     if std::mem::replace(visible, on) != on {
                         making_visible = Some(out.request(Command::Visible { on }));

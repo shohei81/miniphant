@@ -69,6 +69,7 @@ async fn added(ws: &mut Ws, ticket: u64) {
         name: "phone".into(),
         kind: DeviceKind::Phone,
         ticket: Some(ticket),
+        joining: None,
     };
     send(ws, &added).await;
 }

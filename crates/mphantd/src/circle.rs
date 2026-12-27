@@ -1,0 +1,356 @@
+//! What the hub knows of the user's devices ([`mphant_client::circle`]): it
+//! lets their devices in without a code, and passes on what they say of each
+//! other. It adds nothing of its own to that but whom this machine shut out.
+//!
+//! `circle.json` is changed under the lock of `devices.json` and written before
+//! it. When the hub ends in between, it ends the pairings that are ruled out as
+//! it starts ([`tidy`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use mphant_client::circle::{Book, Card, Taken};
+use mphant_protocol::ServerMessage;
+use mphant_protocol::circle::{Entry, Fingerprint, Id, Letter, LoginKey};
+use mphant_protocol::login::Enrolling;
+use tokio::time::timeout;
+
+use crate::devices::{self, Device, How};
+use crate::peer::OPENING;
+use crate::{Hub, store};
+
+fn path(home: &Path) -> PathBuf {
+    home.join("circle.json")
+}
+
+/// Changes whenever the book is rewritten.
+pub(crate) fn modified(home: &Path) -> Option<SystemTime> {
+    fs::metadata(path(home)).and_then(|m| m.modified()).ok()
+}
+
+pub fn read(home: &Path) -> Result<Book> {
+    let path = path(home);
+    match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not valid", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Book::default()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn save(home: &Path, book: &Book) -> Result<()> {
+    store::write_private(&path(home), &serde_json::to_vec(book)?)
+}
+
+/// In milliseconds since the Unix epoch.
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_millis() as u64
+}
+
+fn logins(book: &Book) -> BTreeSet<LoginKey> {
+    book.members().map(|card| card.login).collect()
+}
+
+/// Changes the book, and ends every pairing that came to its end by that. The
+/// registry is the caller's to hold ([`devices::lock`]).
+fn change_held(home: &Path, change: impl FnOnce(&mut Book) -> Result<Taken>) -> Result<Taken> {
+    let mut book = read(home)?;
+    let before = logins(&book);
+    let taken = change(&mut book)?;
+    if !taken.changed {
+        return Ok(taken);
+    }
+    save(home, &book)?;
+    let now = logins(&book);
+    let removed: BTreeSet<LoginKey> = taken
+        .removed
+        .iter()
+        .flat_map(|one| one.logins.iter().copied())
+        .filter(|login| !now.contains(login))
+        .collect();
+    let ended = before.difference(&now).chain(&removed).copied().collect();
+    devices::end(home, &ended, &removed, &now)?;
+    Ok(taken)
+}
+
+fn change(home: &Path, change: impl FnOnce(&mut Book) -> Result<Taken>) -> Result<Taken> {
+    let _held = devices::lock(home)?;
+    change_held(home, change)
+}
+
+/// Ends the pairings the book rules out, for a hub that was ended before it had
+/// done so.
+pub(crate) fn tidy(home: &Path) -> Result<()> {
+    let _held = devices::lock(home)?;
+    let book = read(home)?;
+    let members = logins(&book);
+    let devices = devices::list(home)?;
+    let paired: BTreeMap<LoginKey, &Device> = devices
+        .iter()
+        .filter_map(|device| Some((device.login()?, device)))
+        .collect();
+    let is_out = |login: &LoginKey, out: BTreeSet<Id>| {
+        let device = paired.get(login);
+        let came_after = device.is_some_and(|device| out.is_subset(&device.despite));
+        !members.contains(login) && (book.is_shut_out(login) || !out.is_empty() && !came_after)
+    };
+    let ended = paired.iter().filter(|(login, device)| {
+        device.member && !members.contains(login) || is_out(login, book.out_with(login))
+    });
+    let ended = ended.map(|(login, _)| *login).collect();
+    // Whoever let one of them in with a code may be here no more.
+    let let_in_by = devices.iter().filter_map(|device| device.let_in_by);
+    let removed = let_in_by.chain(paired.keys().copied());
+    let removed = removed.filter(|login| is_out(login, book.removed_with(login)));
+    let removed = removed.collect();
+    devices::end(home, &ended, &removed, &members)
+}
+
+/// Keeps the device with this login key out of this machine for good, as `by`
+/// asked for. Returns who else is out with it. The registry is held.
+pub(crate) fn shut_out(home: &Path, login: LoginKey, by: Option<LoginKey>) -> Result<Vec<Card>> {
+    let taken = change_held(home, |book| {
+        let by = by.and_then(|by| book.with_login(&by));
+        Ok(book.shut_out(login, by.map(|card| card.id)))
+    })?;
+    let mut lost = taken.lost;
+    lost.retain(|card| card.login != login);
+    Ok(lost)
+}
+
+/// A new code of this machine lets the device with this login key in, whatever
+/// was before. Returns the ids by which it is out still. The registry is held.
+pub(crate) fn let_back(home: &Path, login: LoginKey) -> Result<BTreeSet<Id>> {
+    let mut book = read(home)?;
+    if book.let_back(login) {
+        save(home, &book)?;
+    }
+    Ok(book.out_with(&login))
+}
+
+/// `mphd distrust`: this machine trusts none of the user's devices any more, and
+/// ends the pairing of each it knew. Whom it shut out stays out.
+pub fn distrust(home: &Path) -> Result<Vec<String>> {
+    let _held = devices::lock(home)?;
+    let mut book = read(home)?;
+    let names = book.members().map(|card| card.name).collect();
+    let known = book.distrust();
+    save(home, &book)?;
+    devices::end(home, &known, &BTreeSet::new(), &BTreeSet::new())?;
+    Ok(names)
+}
+
+/// Who among the user's devices let the one with this card in.
+pub fn let_in_by(book: &Book, card: &Card) -> Option<String> {
+    let (by, _) = book.let_in_by(&card.id)?;
+    Some(book.card(&by)?.name)
+}
+
+impl Device {
+    /// The key it logs in with, one of the user's devices or not.
+    pub fn login(&self) -> Option<LoginKey> {
+        self.keys.first()?.parse().ok()
+    }
+
+    /// Whoever has its login is at this machine, or came to it through SSH.
+    pub(crate) fn is_keyless(&self) -> bool {
+        self.keys.is_empty()
+    }
+}
+
+/// What the hub answers a device about the book.
+pub(crate) struct Standing {
+    pub member: bool,
+    /// It hears what is in the book.
+    pub hears: bool,
+    may_share: bool,
+}
+
+impl Standing {
+    pub fn of(book: &Book, device: &Device, id: Option<Id>) -> Self {
+        let member = match device.login() {
+            Some(login) => book.with_login(&login).is_some(),
+            None => id.is_some_and(|id| book.is_member(&id)),
+        };
+        let keyless = device.is_keyless();
+        let is_first = device.by_mphd && book.members().next().is_none();
+        Self {
+            member,
+            hears: device.control && (member || keyless),
+            may_share: device.control && (member || keyless || is_first),
+        }
+    }
+}
+
+impl Hub {
+    /// Reads the book anew, for whoever hears of it.
+    pub(crate) fn refresh_circle(&self) -> Result<()> {
+        let book = read(&self.config.home)?;
+        self.circle.send_if_modified(|before| {
+            let is_new = serde_json::to_vec(&**before).ok() != serde_json::to_vec(&book).ok();
+            if is_new {
+                *before = Arc::new(book);
+            }
+            is_new
+        });
+        Ok(())
+    }
+
+    /// What `device`, which is `id` among the user's, is told of the book.
+    pub(crate) fn book_for(
+        &self,
+        book: &Book,
+        device: &Device,
+        id: Option<Id>,
+        reply: Option<u64>,
+    ) -> ServerMessage {
+        let standing = Standing::of(book, device, id);
+        let gone = id.filter(|_| !standing.member);
+        ServerMessage::Book {
+            id: reply,
+            entries: match standing.hears {
+                true => book.entries(),
+                false => Vec::new(),
+            },
+            member: standing.member,
+            may_share: standing.may_share,
+            address: self.peer.address().borrow().clone(),
+            gone: gone.and_then(|id| book.gone(&id).cloned()),
+        }
+    }
+
+    /// Whether one of the user's devices is not on this machine, for which the
+    /// port for others has to be open.
+    pub(crate) fn has_members_elsewhere(&self, book: &Book) -> bool {
+        let own = Some(Fingerprint(self.fingerprint));
+        book.members().any(|card| card.hub != own)
+    }
+
+    fn changed(&self, taken: &Taken) -> Result<()> {
+        for one in &taken.removed {
+            let name = one
+                .name
+                .as_deref()
+                .unwrap_or("a device that never came here");
+            let by = one.by_name.as_deref().unwrap_or("one that is gone");
+            eprintln!("mphd: {name} is none of the user's devices any more, by {by}");
+        }
+        if taken.changed {
+            self.refresh_circle()?;
+            self.refresh_devices()?;
+        }
+        Ok(())
+    }
+
+    /// Takes in what some device says of the user's: only what they signed
+    /// changes anything.
+    pub(crate) fn take_in(&self, entries: &[Entry]) -> Result<()> {
+        // Most say nothing new, which needs no disk.
+        let mut book = Book::clone(&self.circle.borrow());
+        if !book.take(entries, now()).changed {
+            return Ok(());
+        }
+        let taken = change(&self.config.home, |book| Ok(book.take(entries, now())))?;
+        self.changed(&taken)
+    }
+
+    /// Trusts `id`, which is `device`, and whom it vouches for.
+    pub(crate) fn trust(&self, device: &Device, id: Id, entries: &[Entry]) -> Result<()> {
+        let taken = change(&self.config.home, |book| {
+            let is_first = device.by_mphd && book.members().next().is_none();
+            if !device.is_keyless() && !is_first {
+                bail!("only the app on this machine can have it trust other devices");
+            }
+            book.adopt(id, entries, now())
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        })?;
+        let book = read(&self.config.home)?;
+        if let Some(card) = book.card(&id) {
+            eprintln!("mphd: the devices of {} are trusted now", card.name);
+        }
+        self.changed(&taken)
+    }
+
+    pub(crate) fn distrust(&self, device: &Device) -> Result<()> {
+        if !device.is_keyless() {
+            bail!("only the app on this machine can say that");
+        }
+        distrust(&self.config.home)?;
+        eprintln!("mphd: none of the user's devices is trusted any more");
+        self.refresh_circle()?;
+        self.refresh_devices()
+    }
+
+    /// Waits until the port for other machines is open, if it is to be.
+    pub(crate) async fn reachable(&self) {
+        let is_wanted = self.has_members_elsewhere(&self.circle.borrow());
+        if is_wanted {
+            let mut address = self.peer.address();
+            let _ = timeout(OPENING, address.wait_for(Option::is_some)).await;
+        }
+    }
+
+    /// Lets the device with the key `login` in, if it is one of the user's.
+    /// Whoever else comes hears a sentence, and by what it is out.
+    pub(crate) fn let_in(&self, login: [u8; 32], letter: &Letter) -> Result<(Enrolling, String)> {
+        let login = LoginKey(login);
+        self.take_in(&letter.entries)?;
+        let home = &self.config.home;
+        let refused = |book: &Book, message: &str| {
+            let id = letter.id;
+            let is_its = book.out_with(&login).contains(&id);
+            let gone = book.gone(&id).filter(|_| is_its);
+            Enrolling::Refused {
+                message: message.to_owned(),
+                out: gone.is_some(),
+                gone: gone.cloned(),
+            }
+        };
+        // Held until it is stored: nobody removes it in between.
+        let held = devices::lock(home)?;
+        let book = read(home)?;
+        if book.is_shut_out(&login) {
+            let message =
+                "this device was removed at this machine; it takes a new code to come back";
+            return Ok((refused(&book, message), "it was removed here".into()));
+        }
+        let Some(card) = book.with_login(&login) else {
+            let message = "this machine knows of no such device among the user's";
+            let why = "it is none of the user's devices as far as this machine heard";
+            return Ok((refused(&book, message), why.into()));
+        };
+        let how = How {
+            control: true,
+            member: true,
+            ..How::default()
+        };
+        let (device, secret) = devices::enroll_held(home, login.0, &letter.enroll, how)?;
+        drop(held);
+        let by = let_in_by(&book, &card).map_or_else(String::new, |by| format!(", by {by}"));
+        eprintln!(
+            "mphd: {} was let in as one of the user's devices{by}",
+            device.name
+        );
+        self.refresh_devices()?;
+        let name = device.name.clone();
+        let enrolled = Enrolling::Enrolled {
+            secret,
+            name: device.name,
+            machine: self.config.machine.clone(),
+            control: true,
+            protocol: mphant_protocol::PROTOCOL_VERSION,
+        };
+        Ok((enrolled, name))
+    }
+
+    /// Whether the id on the card a device comes with is out here.
+    pub(crate) fn is_out(&self, card: &Entry) -> bool {
+        Card::read(card).is_some_and(|card| self.circle.borrow().is_out(&card.id))
+    }
+}

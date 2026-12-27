@@ -65,6 +65,9 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::RenameDevice { .. }
         | Command::RevokeDevice { .. }
         | Command::Introduce { .. }
+        | Command::Trust { .. }
+        | Command::Book { .. }
+        | Command::Distrust
         | Command::Visible { .. }
         | Command::AnswerAsk { .. } => false,
     };
@@ -304,6 +307,9 @@ impl Hub {
             | Command::RevokeDevice { .. }
             | Command::OwnHub { .. }
             | Command::Introduce { .. }
+            | Command::Trust { .. }
+            | Command::Book { .. }
+            | Command::Distrust
             | Command::Visible { .. }
             | Command::AnswerAsk { .. } => unreachable!("carried out by the connection"),
         }

@@ -5,16 +5,18 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use mphant_client::circle::Card;
 use mphant_client::nearby::Reach;
 use mphant_protocol::DEFAULT_ADDR;
 use mphantd::doctor::Reach as Found;
-use mphantd::{Config, devices, machine_name, store};
+use mphantd::{Config, circle, devices, machine_name, store};
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: mphd [command]
   (none)                                        run the hub
   pair [--read-only]                            show a code that pairs a phone or a computer, and wait for it
-  revoke <device>                               unpair a device
+  revoke <device>                               unpair a device; if it is one of yours, only a new code lets it in again
+  distrust                                      forget which devices are yours, and unpair them
   rename <device> <new-name>                    give a paired device another name
   devices                                       list paired devices, their access and when each was last connected
   doctor [--json]                               tell which coding agents the hub finds here, and what is wrong with its terminals or service, and where other machines find this one
@@ -87,7 +89,24 @@ async fn main() -> Result<()> {
     match args[..] {
         [] => {}
         ["pair", ref options @ ..] => return mphantd::pair::run(options).await,
-        ["revoke", name] => return devices::revoke(&home, name),
+        ["revoke", name] => {
+            let lost = devices::revoke(&home, name, None)?;
+            if !lost.is_empty() {
+                println!(
+                    "{} came in by {name} alone and may not come here any more either: let those you know in again with a code.",
+                    lost.join(", ")
+                );
+            }
+            return Ok(());
+        }
+        ["distrust"] => {
+            let names = circle::distrust(&home)?;
+            match names.is_empty() {
+                true => println!("No device was trusted here."),
+                false => println!("Not trusted here any more: {}.", names.join(", ")),
+            }
+            return Ok(());
+        }
         ["rename", from, to] => return devices::rename(&home, from, to),
         ["terminals", "stop"] => return stop_terminals(&home, false).await,
         ["terminals", "stop", "--yes"] => return stop_terminals(&home, true).await,
@@ -102,7 +121,14 @@ async fn main() -> Result<()> {
         }
         ["devices"] => {
             let seen = devices::last_seen(&home)?;
-            for device in devices::list(&home)? {
+            let book = circle::read(&home)?;
+            let whose = |card: &Card| match circle::let_in_by(&book, card) {
+                Some(by) => format!("yours, let in by {by}"),
+                None => "yours".to_owned(),
+            };
+            let paired = devices::list(&home)?;
+            let logins: Vec<_> = paired.iter().filter_map(devices::Device::login).collect();
+            for device in paired {
                 let access = if device.control {
                     "control"
                 } else {
@@ -121,7 +147,14 @@ async fn main() -> Result<()> {
                                 .to_string()
                         },
                     );
-                println!("{}\t{access}\t{at}", device.name);
+                let card = device.login().and_then(|login| book.with_login(&login));
+                let whose = card.map(|card| format!("\t{}", whose(&card)));
+                let whose = whose.unwrap_or_default();
+                println!("{}\t{access}\t{at}{whose}", device.name);
+            }
+            // Those who may come and have not yet.
+            for card in book.members().filter(|card| !logins.contains(&card.login)) {
+                println!("{}\tcontrol\tnever\t{}", card.name, whose(&card));
             }
             return Ok(());
         }

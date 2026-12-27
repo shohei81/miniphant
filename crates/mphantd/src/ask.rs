@@ -64,7 +64,16 @@ struct Try {
 struct Waiting {
     ask: u64,
     both: bool,
-    answer: oneshot::Sender<(AskAnswer, String)>,
+    answer: oneshot::Sender<Answer>,
+}
+
+/// What the user says to a machine that asks.
+struct Answer {
+    answer: AskAnswer,
+    /// Of the device it was said on, the digest.
+    device: String,
+    /// A code of the app on this machine: it is the user's own.
+    code: Option<String>,
 }
 
 impl Asks {
@@ -86,7 +95,13 @@ impl Asks {
 
     /// Answers the one that asks, for the user of the device with this
     /// digest.
-    pub(crate) fn answer(&self, ask: u64, answer: AskAnswer, device: &str) -> Result<()> {
+    pub(crate) fn answer(
+        &self,
+        ask: u64,
+        answer: AskAnswer,
+        device: &str,
+        code: Option<String>,
+    ) -> Result<()> {
         let mut state = self.state();
         let waiting = state
             .waiting
@@ -99,7 +114,11 @@ impl Asks {
         // It may have given up in this moment.
         waiting
             .answer
-            .send((answer, device.to_owned()))
+            .send(Answer {
+                answer,
+                device: device.to_owned(),
+                code,
+            })
             .ok()
             .context("that machine does not ask any more")
     }
@@ -131,7 +150,13 @@ impl Asks {
         introduce: impl FnOnce(&str, Introduced) -> Result<()>,
     ) -> Result<()> {
         let hello: Asking = timeout(HANDSHAKE_TIMEOUT, receive(&mut stream)).await??;
-        let Asking::Hello { name, kind, both } = hello else {
+        let Asking::Hello {
+            name,
+            kind,
+            both,
+            joins,
+        } = hello
+        else {
             bail!("it did not say who it is");
         };
         let name = shown_name(&name).context("it has no name")?;
@@ -171,6 +196,7 @@ impl Asks {
             kind,
             number,
             both,
+            joins,
         });
         let answer = tokio::select! {
             answer = answered => answer.ok(),
@@ -178,19 +204,30 @@ impl Asks {
             // It has nothing to say now but that it gives up.
             _ = stream.read_u8() => return Ok(()),
         };
-        if let Some((answer, _)) = &answer {
-            turn.answered(*answer);
+        if let Some(answer) = &answer {
+            turn.answered(answer.answer);
         }
         drop(turn);
-        let (both, device) = match answer {
-            None => return goodbye(stream, &Asked::TimedOut).await,
-            Some((AskAnswer::Refuse, _)) => return goodbye(stream, &Asked::Refused).await,
-            Some((AskAnswer::Allow, device)) => (false, device),
-            Some((AskAnswer::AllowBoth, device)) => (true, device),
+        let Some(Answer {
+            answer,
+            device,
+            code,
+        }) = answer
+        else {
+            return goodbye(stream, &Asked::TimedOut).await;
+        };
+        let both = match answer {
+            AskAnswer::Refuse => return goodbye(stream, &Asked::Refused).await,
+            AskAnswer::Allow => false,
+            AskAnswer::AllowBoth => true,
         };
         eprintln!("mphd: {name} was let in");
-        let link = invite(&device).await?;
-        let allowed = Asked::Allowed { link, both };
+        let own = joins && code.is_some();
+        let link = match code.filter(|_| own) {
+            Some(code) => code,
+            None => invite(&device).await?,
+        };
+        let allowed = Asked::Allowed { link, both, own };
         if !both {
             return goodbye(stream, &allowed).await;
         }
@@ -284,7 +321,7 @@ impl Turn<'_> {
         &mut self,
         both: bool,
         message: impl FnOnce(u64) -> ServerMessage,
-    ) -> oneshot::Receiver<(AskAnswer, String)> {
+    ) -> oneshot::Receiver<Answer> {
         let (answer, answered) = oneshot::channel();
         let mut state = self.asks.state();
         state.last += 1;
@@ -421,15 +458,16 @@ mod tests {
         key: [u8; 32],
         to: [u8; 32],
     ) -> Result<Asker<DuplexStream>, AskError> {
-        Asker::start(
-            stream,
-            key,
-            to,
-            "laptop\n".into(),
-            DeviceKind::Computer,
-            true,
-        )
-        .await
+        Asker::start(stream, key, to, hello("laptop\n", true)).await
+    }
+
+    fn hello(name: &str, both: bool) -> Asking {
+        Asking::Hello {
+            name: name.to_owned(),
+            kind: DeviceKind::Computer,
+            both,
+            joins: true,
+        }
     }
 
     fn back() -> Introduced {
@@ -446,14 +484,17 @@ mod tests {
         let (card, number) = studio.card().await;
         assert_eq!(laptop.digits(), number);
 
-        studio.asks.answer(card, AskAnswer::Allow, "phone").unwrap();
+        studio
+            .asks
+            .answer(card, AskAnswer::Allow, "phone", None)
+            .unwrap();
         let allowed = laptop.answered().await.unwrap();
         assert_eq!((&*allowed.link, allowed.both), (INVITATION, false));
         studio.no_card().await;
         assert!(
             studio
                 .asks
-                .answer(card, AskAnswer::Allow, "tablet")
+                .answer(card, AskAnswer::Allow, "tablet", None)
                 .is_err()
         );
         assert!(studio.given.lock().unwrap().is_empty());
@@ -466,7 +507,7 @@ mod tests {
         let (card, _) = studio.card().await;
         studio
             .asks
-            .answer(card, AskAnswer::AllowBoth, "studio")
+            .answer(card, AskAnswer::AllowBoth, "studio", None)
             .unwrap();
         assert!(laptop.answered().await.unwrap().both);
         laptop.give_back(back()).await.unwrap();
@@ -479,21 +520,20 @@ mod tests {
         let studio = Studio::new("no-hub");
         let (stream, _) = studio.reached(LAPTOP);
         let stream = studio.session(stream).await;
-        let name = "laptop".to_owned();
-        let mut laptop = Asker::start(stream, LAPTOP, STUDIO, name, DeviceKind::Computer, false)
+        let mut laptop = Asker::start(stream, LAPTOP, STUDIO, hello("laptop", false))
             .await
             .unwrap();
         let (card, _) = studio.card().await;
         assert!(
             studio
                 .asks
-                .answer(card, AskAnswer::AllowBoth, "studio")
+                .answer(card, AskAnswer::AllowBoth, "studio", None)
                 .is_err()
         );
         // It still asks.
         studio
             .asks
-            .answer(card, AskAnswer::Allow, "studio")
+            .answer(card, AskAnswer::Allow, "studio", None)
             .unwrap();
         assert!(!laptop.answered().await.unwrap().both);
     }
@@ -505,7 +545,7 @@ mod tests {
         let (card, _) = studio.card().await;
         studio
             .asks
-            .answer(card, AskAnswer::Refuse, "studio")
+            .answer(card, AskAnswer::Refuse, "studio", None)
             .unwrap();
         assert_eq!(laptop.answered().await.err(), Some(AskError::Refused));
 
@@ -526,7 +566,7 @@ mod tests {
             let (card, _) = studio.card().await;
             studio
                 .asks
-                .answer(card, AskAnswer::Refuse, "studio")
+                .answer(card, AskAnswer::Refuse, "studio", None)
                 .unwrap();
             studio.no_card().await;
         }
@@ -546,7 +586,7 @@ mod tests {
         assert!(
             studio
                 .asks
-                .answer(card, AskAnswer::Allow, "studio")
+                .answer(card, AskAnswer::Allow, "studio", None)
                 .is_err()
         );
         studio.asked_by(LAPTOP).await.unwrap();
@@ -565,7 +605,7 @@ mod tests {
         assert!(
             studio
                 .asks
-                .answer(card, AskAnswer::Allow, "studio")
+                .answer(card, AskAnswer::Allow, "studio", None)
                 .is_err()
         );
         studio.asked_by(MIDDLE).await.unwrap();
@@ -617,6 +657,7 @@ mod tests {
                 name: "laptop".into(),
                 kind: DeviceKind::Computer,
                 both: false,
+                joins: false,
             };
             send(&mut stream, &hello).await.unwrap();
             let commitment = receive::<Asked>(&mut stream).await.unwrap();
@@ -636,7 +677,7 @@ mod tests {
             let (card, _) = studio.card().await;
             studio
                 .asks
-                .answer(card, AskAnswer::Allow, "studio")
+                .answer(card, AskAnswer::Allow, "studio", None)
                 .unwrap();
             assert!(laptop.answered().await.is_ok());
             studio.no_card().await;

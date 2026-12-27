@@ -139,8 +139,13 @@ async fn joining_starts_the_hub_and_gives_a_login_in_place_of_the_last() {
         name: "laptop".into(),
         kind: DeviceKind::Computer,
         platform: None,
+        joining: None,
     };
-    let (_, secret) = devices::enroll(&remote.home.0, [7; 32], &asks, true).unwrap();
+    let how = devices::How {
+        control: true,
+        ..Default::default()
+    };
+    let (_, secret) = devices::enroll(&remote.home.0, [7; 32], &asks, how).unwrap();
     let laptop = Login {
         secret: hex::decode(&secret).unwrap().try_into().unwrap(),
         ..first.login.clone()

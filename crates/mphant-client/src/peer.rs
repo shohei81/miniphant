@@ -10,21 +10,25 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::rand;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
+use mphant_protocol::circle::{Entry, Fingerprint, Id, Joiner, Letter, LoginKey, MEMBER_PATH};
 use mphant_protocol::login::{
     ALPN, Address, ENROLL_PATH, Enroll, Enrolling, Invitation, Login, Reach, key_in,
 };
 use mphant_protocol::{DeviceKind, OLDEST_HUB, hex};
-use rustls::ClientConfig;
 use rustls::client::AlwaysResolvesClientRawPublicKeys;
 use rustls::crypto::aws_lc_rs::sign::any_eddsa_type;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
+use rustls::{ClientConfig, SignatureScheme};
+use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -32,6 +36,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use zeroize::Zeroizing;
 
+use crate::circle::of_login;
 use crate::{Error, Result, Secured, introduce, pinned, secured, upgraded};
 
 /// The time a machine has to answer, at whichever of its addresses, up to the
@@ -102,8 +107,19 @@ pub struct Device {
     looking: OnceLock<AbortHandle>,
     /// What the codes it was paired with seal other machines with.
     pub(crate) shares: introduce::Shares,
+    /// What it is among the user's devices, once its app keeps that.
+    member: OnceLock<Weak<dyn Membership>>,
     /// The hub on this computer, or that there is none, once the app said it.
     pub(crate) own_hub: watch::Sender<Option<Option<String>>>,
+}
+
+/// What a device says of itself to be one of the user's.
+pub(crate) trait Membership: Send + Sync {
+    /// Its card, for the app whose code it came with.
+    fn card(&self) -> Entry;
+    /// A hub says that the id on it is out for good. That is only its word, but
+    /// another id does no harm.
+    fn renew(&self);
 }
 
 /// Comes back once this machine slept: time went on while processes did not.
@@ -127,6 +143,10 @@ async fn slept() {
 pub enum LinkFrom {
     /// The user scanned, pasted or opened it.
     User,
+    /// A machine nearby wrote it, whose digits the user compared, and they say
+    /// that it is their own. It gave a code of its app; before this device
+    /// joins the user's others, they are asked.
+    Nearby,
     /// Another machine wrote it. A key in it is that machine's own, and would
     /// let its hub add machines nobody asked for: it is left alone.
     Machine,
@@ -176,6 +196,7 @@ impl Device {
             answered: Mutex::default(),
             looking: OnceLock::new(),
             shares: Default::default(),
+            member: OnceLock::new(),
             own_hub: watch::Sender::new(None),
         })
     }
@@ -190,6 +211,31 @@ impl Device {
             *said = Some(hub);
             news
         });
+    }
+
+    /// Has this device say who it is to the app of a code it comes with.
+    pub(crate) fn be_member(&self, member: Weak<dyn Membership>) {
+        let _ = self.member.set(member);
+    }
+
+    fn membership(&self) -> Option<Arc<dyn Membership>> {
+        self.member.get()?.upgrade()
+    }
+
+    /// Whether its app keeps the user's devices.
+    #[cfg(feature = "nearby")]
+    pub(crate) fn joins(&self) -> bool {
+        self.membership().is_some()
+    }
+
+    /// That `id` logs in with this device's key, for its card. Public for tests,
+    /// which play devices of their own.
+    #[doc(hidden)]
+    pub fn sign_for(&self, id: &Id) -> String {
+        let key = &self.credential.key;
+        let signer = key.choose_scheme(&[SignatureScheme::ED25519]);
+        let signer = signer.expect("it is such a key");
+        STANDARD.encode(signer.sign(&of_login(id)).expect("it signs any text"))
     }
 
     /// What a hub knows this device by.
@@ -334,46 +380,82 @@ impl Device {
         name: &str,
         kind: DeviceKind,
     ) -> Result<Enrolled> {
-        let enroll = Enroll {
-            name: name.to_owned(),
-            kind,
-            platform: platform(),
-        };
-        let enroll = serde_json::to_string(&enroll).expect("it is JSON");
+        let member = self.membership().filter(|_| from != LinkFrom::Machine);
+        let (hub, address) = (invitation.fingerprint, &invitation.address);
+        let mut renewed = false;
         let deadline = Instant::now() + ENROLL;
         loop {
+            let joining = invitation
+                .share
+                .zip(member.as_ref())
+                .map(|(share, member)| {
+                    let joiner = Joiner {
+                        name: name.to_owned(),
+                        kind,
+                        card: member.card(),
+                    };
+                    introduce::joining(&share, &hub, &LoginKey(self.id()), &joiner)
+                });
+            let enroll = Enroll {
+                joining,
+                ..Enroll::of(name, kind)
+            };
             // The hub answers the same device again if its answer got lost.
-            let asked = timeout_at(deadline, self.ask_in(invitation, &enroll)).await;
-            match asked {
+            let authorization = invitation.authorization();
+            let asked = self.ask_in(hub, address, ENROLL_PATH, &authorization, &enroll);
+            match timeout_at(deadline, asked).await {
                 Ok(Err(Error::Closed(_) | Error::Unreachable(_)))
                     if deadline > Instant::now() + ANOTHER =>
                 {
                     sleep(Duration::from_millis(500)).await;
                 }
-                Ok(asked) => {
-                    if asked.is_ok() && from == LinkFrom::User {
-                        self.shares.keep(invitation);
+                Ok(Ok(Enrolling::Refused { out: true, .. })) if !renewed => {
+                    let Some(member) = &member else {
+                        return Err(Error::Protocol("the hub refused what was not said".into()));
+                    };
+                    member.renew();
+                    renewed = true;
+                }
+                Ok(answer) => {
+                    let enrolled = Enrolled::read(answer?, hub, address)?;
+                    if from != LinkFrom::Machine {
+                        self.shares.keep(invitation, from == LinkFrom::Nearby);
                     }
-                    return asked;
+                    return Ok(enrolled);
                 }
                 Err(_) => return Err(Error::Unreachable("timed out".into())),
             }
         }
     }
 
-    async fn ask_in(self: &Arc<Self>, invitation: &Invitation, enroll: &str) -> Result<Enrolled> {
-        let Invitation {
-            fingerprint,
-            address,
-            ..
-        } = invitation;
+    /// Asks a hub that trusts the user's devices to let this one in. Public for
+    /// tests, whose devices say what they like.
+    #[doc(hidden)]
+    pub async fn enter(
+        self: &Arc<Self>,
+        hub: Fingerprint,
+        address: &Address,
+        letter: &Letter,
+    ) -> Result<Enrolling> {
+        self.ask_in(hub.0, address, MEMBER_PATH, "Member", letter)
+            .await
+    }
+
+    async fn ask_in(
+        self: &Arc<Self>,
+        hub: [u8; 32],
+        address: &Address,
+        path: &str,
+        authorization: &str,
+        what: &impl Serialize,
+    ) -> Result<Enrolling> {
+        let what = serde_json::to_string(what).expect("it is JSON");
         let asked = async {
-            let reached = self.reach_hub(*fingerprint, address).await?;
+            let reached = self.reach_hub(hub, address).await?;
             let stream = reached.session.stream;
-            let authorization = invitation.authorization();
-            let mut hub = upgraded(stream, ENROLL_PATH, &authorization, false).await?;
+            let mut hub = upgraded(stream, path, authorization, false).await?;
             let gone = |e: WsError| Error::Closed(e.to_string());
-            hub.send(Message::text(enroll)).await.map_err(gone)?;
+            hub.send(Message::text(what)).await.map_err(gone)?;
             loop {
                 match hub.next().await {
                     Some(Ok(Message::Text(answer))) => return Ok(answer),
@@ -388,7 +470,14 @@ impl Device {
         let answer = timeout(DIAL, asked)
             .await
             .map_err(|_| Error::Unreachable("timed out".into()))??;
-        match serde_json::from_str(&answer).map_err(|e| Error::Protocol(e.to_string()))? {
+        serde_json::from_str(&answer).map_err(|e| Error::Protocol(e.to_string()))
+    }
+}
+
+impl Enrolled {
+    /// What the hub found at `address` answered.
+    pub(crate) fn read(answer: Enrolling, hub: [u8; 32], address: &Address) -> Result<Self> {
+        match answer {
             Enrolling::Enrolled { protocol, .. } if protocol < OLDEST_HUB => Err(Error::Outdated),
             Enrolling::Enrolled {
                 secret,
@@ -403,7 +492,7 @@ impl Device {
                 Ok(Enrolled {
                     login: Login {
                         reach: Reach::Peer(address.clone()),
-                        fingerprint: *fingerprint,
+                        fingerprint: hub,
                         secret,
                     },
                     machine,
@@ -411,7 +500,7 @@ impl Device {
                     control,
                 })
             }
-            Enrolling::Refused { message } => Err(Error::Protocol(message)),
+            Enrolling::Refused { message, .. } => Err(Error::Protocol(message)),
         }
     }
 }
@@ -436,18 +525,6 @@ pub struct Enrolled {
     pub name: String,
     /// Whether this device may do more there than watch and read.
     pub control: bool,
-}
-
-/// This system, for the list of devices at the hub.
-fn platform() -> Option<String> {
-    let name = match std::env::consts::OS {
-        "macos" => "macOS",
-        "ios" => "iOS",
-        "android" => "Android",
-        "linux" => "Linux",
-        _ => return None,
-    };
-    Some(name.to_owned())
 }
 
 #[cfg(test)]

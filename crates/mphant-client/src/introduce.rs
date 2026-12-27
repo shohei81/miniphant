@@ -15,15 +15,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use aws_lc_rs::rand;
+use aws_lc_rs::{constant_time, hmac, rand};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::future::join_all;
+use mphant_protocol::ask::shown_name;
+use mphant_protocol::circle::{Entry, Id, Joiner, Joining, LoginKey};
 use mphant_protocol::login::Invitation;
-use mphant_protocol::{DeviceKind, Introduced};
+use mphant_protocol::{DeviceKind, Introduced, hex};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::timeout;
 
+use crate::circle::Card;
 use crate::replies::{Invited, Reply};
 use crate::{Client, Device, Enrolled, Error, LinkFrom, Result};
 
@@ -39,8 +44,12 @@ pub const KEPT: Duration = Duration::from_secs(600);
 /// The most machines taken from one list, as many as a hub passes on.
 const MOST: usize = 32;
 
-/// What the key is for, before the fingerprint of the hub it goes through.
+/// What the key is for, before the fingerprint of the hub it goes through: a
+/// list of links, or the book of the user's devices with one.
 const PURPOSE: &[u8] = b"mphant introduction 1";
+const BOOK: &[u8] = b"mphant introduction 2";
+/// The same for what a device that came with the code proves with it.
+const JOINING: &[u8] = b"mphant member 1\0";
 
 type Share = [u8; 32];
 
@@ -48,71 +57,141 @@ fn key(share: &Share) -> LessSafeKey {
     LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, share).expect("as long as a key"))
 }
 
-fn about(hub: &[u8; 32]) -> Aad<Vec<u8>> {
-    Aad::from([PURPOSE, hub].concat())
+fn about(purpose: &[u8], hub: &[u8; 32]) -> Aad<Vec<u8>> {
+    Aad::from([purpose, hub].concat())
+}
+
+/// The user's devices and machines, for one that came with a code and is to be
+/// one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handed {
+    /// The device whose app showed the code.
+    pub id: Id,
+    pub entries: Vec<Entry>,
+    /// Ways to machines whose hubs know nothing of the book.
+    #[serde(default)]
+    pub machines: Vec<Introduced>,
+}
+
+/// What proves that `said` is by a device that read the code with this key, and
+/// came to `hub` with `login`.
+fn proof(share: &Share, hub: &[u8; 32], login: &LoginKey, said: &str) -> hmac::Tag {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, share);
+    let text = [JOINING, hub, &login.0, said.as_bytes()].concat();
+    hmac::sign(&key, &text)
+}
+
+/// What a device says with its [`mphant_protocol::login::Enroll`], for the app
+/// that showed the code.
+#[doc(hidden)]
+pub fn joining(share: &Share, hub: &[u8; 32], login: &LoginKey, joiner: &Joiner) -> Joining {
+    let said = serde_json::to_string(joiner).expect("it is JSON");
+    let proof = hex::encode(proof(share, hub, login, &said).as_ref());
+    Joining { said, proof }
 }
 
 /// Public for tests, which play hubs that seal with keys of their own.
 #[doc(hidden)]
 pub fn seal(share: &Share, hub: &[u8; 32], links: &[Introduced]) -> String {
+    seal_for(PURPOSE, share, hub, links)
+}
+
+/// The same for a whole book.
+#[doc(hidden)]
+pub fn seal_book(share: &Share, hub: &[u8; 32], handed: &Handed) -> String {
+    seal_for(BOOK, share, hub, handed)
+}
+
+fn seal_for<T: Serialize + ?Sized>(
+    purpose: &[u8],
+    share: &Share,
+    hub: &[u8; 32],
+    what: &T,
+) -> String {
     let mut nonce = [0; NONCE_LEN];
     rand::fill(&mut nonce).expect("the system has random numbers");
-    let mut text = serde_json::to_vec(links).expect("it is JSON");
+    let mut text = serde_json::to_vec(what).expect("it is JSON");
     key(share)
-        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), about(hub), &mut text)
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            about(purpose, hub),
+            &mut text,
+        )
         .expect("far below the most there may be");
     STANDARD.encode([&nonce[..], &text].concat())
 }
 
-fn open(share: &Share, hub: &[u8; 32], sealed: &str) -> Option<Vec<Introduced>> {
+fn open<T: DeserializeOwned>(
+    purpose: &[u8],
+    share: &Share,
+    hub: &[u8; 32],
+    sealed: &str,
+) -> Option<T> {
     let mut sealed = STANDARD.decode(sealed).ok()?;
     let (nonce, text) = sealed.split_at_mut_checked(NONCE_LEN)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-    let text = key(share).open_in_place(nonce, about(hub), text).ok()?;
+    let text = key(share)
+        .open_in_place(nonce, about(purpose, hub), text)
+        .ok()?;
     serde_json::from_slice(text).ok()
 }
 
-/// Keys by what they belong to, each for [`KEPT`].
-struct Keys<K>(Mutex<HashMap<K, (Share, Instant)>>);
+/// Something for what it belongs to, each for [`KEPT`].
+struct Kept<K, V>(Mutex<HashMap<K, (V, Instant)>>);
 
-impl<K> Default for Keys<K> {
+impl<K, V> Default for Kept<K, V> {
     fn default() -> Self {
         Self(Mutex::default())
     }
 }
 
-impl<K: Eq + std::hash::Hash> Keys<K> {
-    fn put(&self, of: K, share: Option<Share>) {
-        let mut keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        keys.retain(|_, (_, since)| since.elapsed() < KEPT);
-        match share {
-            Some(share) => keys.insert(of, (share, Instant::now())),
-            // What came before belongs to another code.
-            None => keys.remove(&of),
-        };
+impl<K: Eq + std::hash::Hash, V> Kept<K, V> {
+    fn put(&self, of: K, what: Option<V>) {
+        self.with(|kept| {
+            match what {
+                Some(what) => kept.insert(of, (what, Instant::now())),
+                // What came before belongs to another code.
+                None => kept.remove(&of),
+            };
+        });
     }
 
-    fn get(&self, of: &K) -> Option<Share> {
-        let mut keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        keys.retain(|_, (_, since)| since.elapsed() < KEPT);
-        keys.get(of).map(|(share, _)| *share)
+    fn with<T>(&self, look: impl FnOnce(&mut HashMap<K, (V, Instant)>) -> T) -> T {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|_, (_, since)| since.elapsed() < KEPT);
+        look(&mut kept)
     }
 }
 
-/// The keys this device came with, by the hub it scanned them for.
+/// The keys this device came with, by the hub it scanned them for, and whether
+/// its user is asked before it joins the other's devices.
 #[derive(Default)]
-pub(crate) struct Shares(Keys<[u8; 32]>);
+pub(crate) struct Shares(Kept<[u8; 32], (Share, bool)>);
 
 impl Shares {
     /// The device enrolled with `invitation`.
-    pub(crate) fn keep(&self, invitation: &Invitation) {
-        self.0.put(invitation.fingerprint, invitation.share);
+    pub(crate) fn keep(&self, invitation: &Invitation, ask: bool) {
+        let share = invitation.share.map(|share| (share, ask));
+        self.0.put(invitation.fingerprint, share);
     }
 
     /// The machines the user's app introduces this device to through `hub`;
     /// none when it was not that app, or it is too late.
     pub(crate) fn open(&self, hub: &[u8; 32], sealed: &str) -> Option<Vec<Introduced>> {
-        open(&self.0.get(hub)?, hub, sealed)
+        let share = self.0.with(|kept| Some(kept.get(hub)?.0.0))?;
+        open(PURPOSE, &share, hub, sealed)
+    }
+
+    /// The user's devices, which their app hands this one, and whether to ask
+    /// first. Once: a hub hands it out again and again, and it may be out of
+    /// date then.
+    pub(crate) fn take_book(&self, hub: &[u8; 32], sealed: &str) -> Option<(Handed, bool)> {
+        self.0.with(|kept| {
+            let (share, ask) = kept.get(hub)?.0;
+            let handed = open(BOOK, &share, hub, sealed)?;
+            kept.remove(hub);
+            Some((handed, ask))
+        })
     }
 }
 
@@ -124,14 +203,67 @@ pub(crate) fn from_a_machine(link: &str) -> Option<Invitation> {
     Some(invitation)
 }
 
-/// The keys in the codes this app shows, by their tickets at one hub.
+/// A code this app shows, as it knows it by itself: the hub's word on it does
+/// not count.
+struct Code {
+    share: Option<Share>,
+    control: bool,
+    /// The one device that proved that it read it.
+    joiner: Option<(Card, Entry)>,
+}
+
+/// The codes this app shows, by their tickets at one hub.
 #[derive(Default)]
-pub(crate) struct Shown(Keys<u64>);
+pub(crate) struct Shown(Kept<u64, Code>);
 
 /// Prints nothing of the keys.
 impl fmt::Debug for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Shown")
+    }
+}
+
+impl Shown {
+    fn share(&self, ticket: u64) -> Option<Share> {
+        self.0.with(|codes| codes.get(&ticket)?.0.share)
+    }
+
+    /// Notes the device that came to `hub` with the code `ticket`, if it read
+    /// the code and may do more than watch: what it says of itself, and the hub
+    /// changed nothing of. One device for one code.
+    pub(crate) fn came(&self, ticket: u64, hub: &[u8; 32], joining: &Joining) {
+        self.0.with(|codes| {
+            let Some((code, _)) = codes.get_mut(&ticket) else {
+                return;
+            };
+            let Some(share) = code.share.filter(|_| code.control && code.joiner.is_none()) else {
+                return;
+            };
+            let Ok(joiner) = serde_json::from_str::<Joiner>(&joining.said) else {
+                return;
+            };
+            let Some(mut card) = Card::read(&joiner.card) else {
+                return;
+            };
+            let told = hex::decode(&joining.proof).unwrap_or_default();
+            let proof = proof(&share, hub, &card.login, &joining.said);
+            if constant_time::verify_slices_are_equal(proof.as_ref(), &told).is_err() {
+                return;
+            }
+            card.name = shown_name(&joiner.name).unwrap_or(card.name);
+            card.kind = joiner.kind;
+            code.joiner = Some((card, joiner.card));
+        });
+    }
+
+    /// The device that came with the code `ticket` and proved it, and its card.
+    pub(crate) fn joiner(&self, ticket: u64) -> Option<(Card, Entry)> {
+        self.0.with(|codes| codes.get(&ticket)?.0.joiner.clone())
+    }
+
+    /// `handed`, for the device that came with the code `ticket`.
+    pub(crate) fn seal(&self, ticket: u64, hub: &[u8; 32], handed: &Handed) -> Option<String> {
+        Some(seal_book(&self.share(ticket)?, hub, handed))
     }
 }
 
@@ -162,7 +294,12 @@ impl Client {
         // Never one the hub chose.
         link.share = share;
         invited.link = link.to_string();
-        self.shown.0.put(invited.ticket, share);
+        let code = Code {
+            share,
+            control,
+            joiner: None,
+        };
+        self.shown().0.put(invited.ticket, Some(code));
         Ok(Ok(invited))
     }
 }
@@ -179,7 +316,7 @@ pub async fn introduce(
     control: bool,
     others: &[(String, &Client)],
 ) -> Reply<Vec<bool>> {
-    let Some(share) = to.shown.0.get(&ticket) else {
+    let Some(share) = to.shown().share(ticket) else {
         return Ok(Err("this code is not one of this app's any more".into()));
     };
     let invited = join_all(others.iter().map(|(_, other)| async move {
@@ -315,7 +452,7 @@ mod tests {
     /// A device that came with a code of the user's app.
     fn phone(share: Option<Share>) -> Shares {
         let shares = Shares::default();
-        shares.keep(&code(share));
+        shares.keep(&code(share), false);
         shares
     }
 
@@ -336,10 +473,11 @@ mod tests {
         let sealed = seal(&[5; 32], &HUB, &studio());
         assert_eq!(phone.open(&[8; 32], &sealed), None);
         let elsewhere = Shares::default();
-        elsewhere.keep(&Invitation {
+        let link = Invitation {
             fingerprint: [8; 32],
             ..code(Some([5; 32]))
-        });
+        };
+        elsewhere.keep(&link, false);
         assert_eq!(elsewhere.open(&[8; 32], &sealed), None);
     }
 
@@ -367,7 +505,7 @@ mod tests {
         // One that comes anew with such a code has no use for the key of the
         // one before.
         let phone = phone(Some([5; 32]));
-        phone.keep(&code(None));
+        phone.keep(&code(None), false);
         assert_eq!(phone.open(&HUB, &sealed), None);
     }
 

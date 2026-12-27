@@ -6,7 +6,9 @@
 //! caller that sends through a [`crate::Connection`]: each takes an
 //! answer of another kind for [`Error::Protocol`].
 
+use mphant_protocol::circle::{self, Entry, Id};
 use mphant_protocol::diagnostics::Diagnostics;
+use mphant_protocol::login::Address;
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, FileBody, FileDiff,
     FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession, Question,
@@ -145,6 +147,42 @@ impl std::fmt::Debug for Invited {
     }
 }
 
+/// What a hub knows of the user's devices, as far as it tells this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubBook {
+    pub entries: Vec<Entry>,
+    /// It trusts this device as one of them.
+    pub member: bool,
+    /// This device may have it trust its own.
+    pub may_share: bool,
+    /// Where it is found from other machines, when it is.
+    pub address: Option<Address>,
+    /// By what this device is out there, if it is.
+    pub gone: Option<Entry>,
+}
+
+impl HubBook {
+    pub(crate) fn read(message: ServerMessage) -> Option<Self> {
+        match message {
+            ServerMessage::Book {
+                entries,
+                member,
+                may_share,
+                address,
+                gone,
+                ..
+            } => Some(Self {
+                entries,
+                member,
+                may_share,
+                address: address.filter(Address::valid),
+                gone,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// What the hub answered: the reading, or its refusal in its words; the
 /// error outside is the connection's, or [`Error::Protocol`] for an answer
 /// of another kind.
@@ -167,6 +205,7 @@ pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage>
             remove_worktree: true,
             ..
         } => 21,
+        Command::Book { .. } | Command::Trust { .. } | Command::Distrust => circle::SINCE,
         Command::PinSession { .. } => 20,
         Command::FindConversations { .. } => 21,
         Command::Subagents { .. } => 21,
@@ -451,6 +490,38 @@ impl Client {
         devices(self.call(Command::RevokeDevice { name }).await?)
     }
 
+    /// Compares what the hub knows of the user's devices with this device's
+    /// `digest`, and hands `entries` over: none when it is the same.
+    pub(crate) async fn compare(
+        &self,
+        id: Option<Id>,
+        digest: String,
+        entries: Option<Vec<Entry>>,
+    ) -> Reply<Option<HubBook>> {
+        let command = Command::Book {
+            device: id,
+            digest,
+            entries,
+        };
+        book(self.call(command).await?)
+    }
+
+    /// Has the hub trust the user's devices: see [`Command::Trust`].
+    pub(crate) async fn trust(&self, id: Id, entries: Vec<Entry>) -> Reply<Option<HubBook>> {
+        book(
+            self.call(Command::Trust {
+                device: id,
+                entries,
+            })
+            .await?,
+        )
+    }
+
+    /// Has the hub trust none of them any more: see [`Command::Distrust`].
+    pub async fn distrust(&self) -> Reply<()> {
+        done(self.call(Command::Distrust).await?)
+    }
+
     /// Hands the device that used `ticket` what is sealed for it
     /// ([`crate::introduce::introduce`]).
     pub(crate) async fn hand_over(&self, ticket: u64, sealed: String) -> Reply<()> {
@@ -485,6 +556,16 @@ fn read<T>(
 pub fn done(answer: ServerMessage) -> Reply<()> {
     read(answer, "a command", |answer| match answer {
         ServerMessage::Done { .. } => Ok(()),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::Book`] and [`Command::Trust`]: none when both
+/// knew the same.
+pub fn book(answer: ServerMessage) -> Reply<Option<HubBook>> {
+    read(answer, "a book", |answer| match answer {
+        ServerMessage::Done { .. } => Ok(None),
+        other @ ServerMessage::Book { .. } => Ok(HubBook::read(other)),
         other => Err(Box::new(other)),
     })
 }

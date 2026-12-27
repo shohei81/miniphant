@@ -232,7 +232,13 @@ pub async fn ask(
         .map_err(|_| silent())?
         .map_err(unreached)?;
     let stream = reached.session.stream;
-    let talk = Talk::start(stream, device.id(), machine.id, name.clone(), kind, both).await?;
+    let hello = ask::Asking::Hello {
+        name: name.clone(),
+        kind,
+        both,
+        joins: device.joins(),
+    };
+    let talk = Talk::start(stream, device.id(), machine.id, hello).await?;
     Ok(Asking {
         talk,
         allowed: None,
@@ -289,6 +295,30 @@ impl Asking {
         Ok(both)
     }
 
+    /// Once [`answered`](Self::answered) came back: whether the other machine's
+    /// user says that this one is their own.
+    pub fn is_own(&self) -> bool {
+        self.allowed.as_ref().is_some_and(|allowed| allowed.own)
+    }
+
+    /// The user of this machine says so, too, and that the other one shows the
+    /// same digits: this device gets its way there, and is asked whether it
+    /// joins the devices of that one ([`crate::circle::CircleSink`]).
+    pub async fn accept_own(mut self) -> Result<Enrolled, AskError> {
+        let allowed = match self.allowed.take() {
+            Some(allowed) => allowed,
+            None => self.talk.answered().await?,
+        };
+        let (invitation, from) = match allowed.own {
+            true => (allowed.code(self.machine)?, LinkFrom::Nearby),
+            false => (allowed.invitation(self.machine)?, LinkFrom::Machine),
+        };
+        self.device
+            .enroll(&invitation, from, &self.name, self.kind)
+            .await
+            .map_err(unreached)
+    }
+
     /// The user of this machine says that the other one shows the same
     /// digits. Waits for the other's answer if it did not come yet, and then
     /// takes what it allowed. With `both` they also chose to let the other
@@ -343,6 +373,9 @@ pub struct Allowed {
     pub link: String,
     /// It wants to be let in here too: [`Talk::give_back`].
     pub both: bool,
+    /// The link is a code of its app: its user says that this machine is their
+    /// own.
+    pub own: bool,
 }
 
 impl Allowed {
@@ -352,20 +385,24 @@ impl Allowed {
             .filter(|invitation| invitation.fingerprint == asked)
             .ok_or(AskError::Untrusted)
     }
+
+    /// The same with what joining the other's devices takes.
+    fn code(&self, asked: [u8; 32]) -> Result<Invitation, AskError> {
+        let code = self.link.parse::<Invitation>().ok();
+        code.filter(|code| code.fingerprint == asked)
+            .ok_or(AskError::Untrusted)
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Talk<S> {
     /// Asks over `stream`, a session for [`ask::ALPN`] with the machine that
     /// has the certificate `asked`, in which this one showed the key `asking`.
-    /// `both` says that this machine has a hub, which can let the other one
-    /// in. Comes back once the other machine shows the digits.
+    /// Comes back once the other machine shows the digits.
     pub async fn start(
         mut stream: TlsStream<S>,
         asking: [u8; 32],
         asked: [u8; 32],
-        name: String,
-        kind: DeviceKind,
-        both: bool,
+        hello: ask::Asking,
     ) -> Result<Self, AskError> {
         let handshake = async {
             let session = stream
@@ -378,7 +415,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<S> {
                 asked,
                 session,
             };
-            send(&mut stream, &ask::Asking::Hello { name, kind, both }).await?;
+            send(&mut stream, &hello).await?;
             let Asked::Commitment { commitment } = answer(&mut stream).await? else {
                 return Err(AskError::Untrusted);
             };
@@ -405,7 +442,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<S> {
     /// Waits for what the other machine's user says.
     pub async fn answered(&mut self) -> Result<Allowed, AskError> {
         match timeout(ask::PATIENCE + GRACE, answer(&mut self.stream)).await {
-            Ok(Ok(Asked::Allowed { link, both })) => Ok(Allowed { link, both }),
+            Ok(Ok(Asked::Allowed { link, both, own })) => Ok(Allowed { link, both, own }),
             Ok(Ok(_)) => Err(AskError::Untrusted),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(AskError::TimedOut),
@@ -485,9 +522,11 @@ mod tests {
         let allowed = Allowed {
             link: written.to_string(),
             both: false,
+            own: false,
         };
         let taken = allowed.invitation([1; 32]).unwrap();
         assert_eq!((taken.ticket, taken.share), ([3; 16], None));
         assert_eq!(allowed.invitation([9; 32]).err(), Some(AskError::Untrusted));
+        assert_eq!(allowed.code([9; 32]).err(), Some(AskError::Untrusted));
     }
 }

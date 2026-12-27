@@ -9,6 +9,12 @@
 //! that: dates come from clocks that are wrong and from thieves. They only tell
 //! the latest of several names and addresses.
 
+mod keeper;
+
+pub use keeper::{
+    Circle, CircleDevice, CircleMachine, CircleSink, Joining, Newcomer, OwnDevice, Sharing,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -18,7 +24,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use mphant_protocol::DeviceKind;
 use mphant_protocol::ask::shown_name;
-use mphant_protocol::circle::{Entry, Fingerprint, Id, LoginKey};
+use mphant_protocol::circle::{Entry, Fingerprint, Id, LoginKey, MAX_LETTER};
 use mphant_protocol::login::Address;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,6 +52,9 @@ const MAX_MEMBERS: usize = 32;
 const MAX_MACHINES: usize = 64;
 /// The most that is looked at of what somebody hands over at once.
 const MAX_BATCH: usize = 1024;
+
+/// The room for what else is in a letter.
+const BESIDE: usize = 4 * 1024;
 
 /// The most steps that are gone to find out who is trusted.
 const MAX_STEPS: usize = 4096;
@@ -828,12 +837,22 @@ impl Book {
         entries.map(|kept| kept.entry.clone()).collect()
     }
 
-    /// Those that say who is trusted, for a hub that has to let this device in.
+    /// Those that say who is trusted, for a hub that has to let this device in:
+    /// as many as fit in a [`mphant_protocol::circle::Letter`], what counts
+    /// first.
     pub fn vouching(&self) -> Vec<Entry> {
-        let entries = self.entries.iter();
-        let vouching = entries
-            .filter(|((_, slot), _)| matches!(slot, Slot::Card | Slot::Member(_) | Slot::Gone(_)));
-        vouching.map(|(_, kept)| kept.entry.clone()).collect()
+        let is_said = |slot: &Slot| matches!(slot, Slot::Card | Slot::Member(_) | Slot::Gone(_));
+        let entries = self.entries.iter().filter(|((_, slot), _)| is_said(slot));
+        let (mut counts, others): (Vec<_>, Vec<_>) =
+            entries.partition(|((by, _), _)| self.stands(by));
+        counts.extend(others);
+        let mut room = MAX_LETTER - BESIDE;
+        let fits = counts.into_iter().take_while(|(_, kept)| {
+            let left = room.checked_sub(kept.size);
+            room = left.unwrap_or_default();
+            left.is_some()
+        });
+        fits.map(|(_, kept)| kept.entry.clone()).collect()
     }
 
     /// The same for two books in which the same is believed.
