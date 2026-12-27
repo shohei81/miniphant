@@ -53,7 +53,7 @@ class MiniphantApp : Application() {
         phone = ThisPhone(this, habits.mark)
         hubs = HubRepository(MachineStore(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
         shells = Shells(hubs, habits)
-        sent = SentFiles(this, hubs)
+        sent = SentFiles(cacheDir, hubs::download)
         drafts = Drafts(this, hubs, sent, scope)
         questions = Questions(hubs::question, hubs::answer, scope)
         notifier = Notifier(this, hubs, habits, scope)

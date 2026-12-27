@@ -255,7 +255,8 @@ private sealed interface Held {
 private const val TEXT_BYTES = 1024 * 1024L
 
 private fun heldBy(file: File): Held {
-    decodePicture(file.takeIf { it.length() > 0 }?.readBytes() ?: return Held.Words(""))?.let { return Held.Drawn(it) }
+    if (file.length() == 0L) return Held.Words("")
+    decodePicture(file)?.let { return Held.Drawn(it) }
     if (file.length() > TEXT_BYTES) return Held.Other
     return try {
         Held.Words(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.readBytes())).toString()).takeUnless { '\u0000' in it.text } ?: Held.Other

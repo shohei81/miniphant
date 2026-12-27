@@ -30,10 +30,10 @@ private const val SMALL_PX = 384
  * sent itself, and what it fetched from their machines, one at a time. They
  * lie in the cache folder, where Android may take them back.
  */
-class SentFiles(private val context: Context, private val hubs: HubRepository) {
-    private val folder = File(context.cacheDir, "sent")
+class SentFiles(private val cache: File, private val download: suspend (SessionKey, path: String) -> ByteArray) {
+    private val folder = File(cache, "sent")
     private val fetching = Mutex()
-    private val small = LruCache<String, Bitmap>(64)
+    private val small by lazy { LruCache<String, Bitmap>(64) }
 
     /** Keeps [bytes], which are the file at [path] on the machine from now on. */
     fun keep(machineId: String, path: String, name: String, bytes: ByteArray) {
@@ -50,7 +50,7 @@ class SentFiles(private val context: Context, private val hubs: HubRepository) {
     /** The small picture of [file]; null when it cannot be had. */
     suspend fun small(session: SessionKey, file: MessageFile): Bitmap? =
         smallNow(session, file) ?: whole(session, file)?.let { kept ->
-            withContext(Dispatchers.IO) { decodePicture(kept.readBytes(), SMALL_PX) }
+            withContext(Dispatchers.IO) { decodePicture(kept, SMALL_PX) }
                 ?.also { small.put(keyOf(session.machineId, file.path, file.size), it) }
         }
 
@@ -59,11 +59,10 @@ class SentFiles(private val context: Context, private val hubs: HubRepository) {
         val size = file.size ?: return null
         val place = placeOf(session.machineId, file.path, size, file.name)
         return withContext(Dispatchers.IO) {
-            fetching.withLock {
-                // What this phone sent is here under the name it had here.
-                place.parentFile?.listFiles()?.firstOrNull()?.let { return@withLock it }
-                try {
-                    place.also { write(it, hubs.download(session, file.path)) }
+            keptAt(place) ?: fetching.withLock {
+                // Another tile may have fetched it meanwhile.
+                keptAt(place) ?: try {
+                    place.also { write(it, download(session, file.path)) }
                 } catch (_: HubException) {
                     null
                 } catch (_: IOException) {
@@ -73,9 +72,12 @@ class SentFiles(private val context: Context, private val hubs: HubRepository) {
         }
     }
 
+    /** What this phone sent is here under the name it had here. */
+    private fun keptAt(place: File): File? = place.parentFile?.listFiles()?.firstOrNull()
+
     /** Written beside its place first, so that what is there is whole. */
     private fun write(place: File, bytes: ByteArray) {
-        val part = File.createTempFile("part", null, context.cacheDir)
+        val part = File.createTempFile("part", null, cache)
         try {
             part.writeBytes(bytes)
             place.parentFile?.mkdirs()

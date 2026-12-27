@@ -156,7 +156,7 @@ class Drafts(
         } ?: throw IOException(context.getString(R.string.attach_unreadable, name))
         val type = context.contentResolver.getType(uri).orEmpty()
         if (type != "image/heic" && type != "image/heif") return name to bytes
-        val picture = decodePicture(bytes, Int.MAX_VALUE) ?: return name to bytes
+        val picture = decodePicture(bytes) ?: return name to bytes
         val out = ByteArrayOutputStream()
         picture.compress(Bitmap.CompressFormat.JPEG, 90, out)
         return "${name.substringBeforeLast('.')}.jpg" to out.toByteArray()
