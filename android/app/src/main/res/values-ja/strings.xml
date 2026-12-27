@@ -38,19 +38,20 @@
     <string name="reading_folder">フォルダを読み込んでいます</string>
     <string name="reading_file">ファイルを読み込んでいます</string>
     <string name="reading_changes">変更を読み込んでいます</string>
-    <string name="folder_empty">このフォルダは空です</string>
-    <string name="more_files">ここに表示できる以上のファイルがあります</string>
-    <string name="file_too_large">このファイルは大きすぎて表示できません (%1$s)</string>
-    <string name="file_not_text">このファイルはテキストではありません</string>
-    <string name="file_gone">ファイルがマシンに残っていないか、マシンにつながりません。</string>
+    <string name="folder_empty">空のフォルダ</string>
+    <string name="more_files">残りは検索で探せます</string>
+    <string name="file_too_large">%1$sを読み込む</string>
+    <string name="file_beyond">マシンで開いてください。32 MBより大きいファイルです。</string>
+    <string name="file_not_text">ほかのアプリで開きますか？</string>
+    <string name="open">開く</string>
+    <string name="file_gone">もう一度読み込みますか？マシンから届きませんでした。</string>
     <string name="working_tree">作業ツリー</string>
     <string name="working_tree_files">作業ツリー · %1$s</string>
     <string name="turn_files">ターン%1$d · %2$s</string>
     <string name="turn_working">ターン%1$d · 作業中</string>
-    <string name="no_changes">変更はありません</string>
-    <string name="turn_no_changes">このターンでは何も変更されませんでした</string>
+    <string name="no_changes">変更なし</string>
     <string name="binary_file">バイナリファイル</string>
-    <string name="diff_too_large">表示するには変更が多すぎます</string>
+    <string name="diff_too_large">ファイルを開く（変更はほかにもあります）</string>
 
     <string name="paste">貼り付け</string>
     <string name="machine_name">名前</string>
@@ -132,7 +133,7 @@
     <string name="code_label">コード</string>
     <string name="image_loading">画像を読み込み中…</string>
     <string name="image_load">%1$sの画像を読み込む</string>
-    <string name="image_failed_named">画像を読み込めませんでした: %1$s</string>
+    <string name="image_failed_named">%1$sをもう一度読み込む</string>
 
     <!-- Home -->
     <string name="no_sessions">セッションなし</string>
@@ -210,7 +211,7 @@
     <string name="browse_up">上のフォルダ</string>
     <string name="browse_use">このフォルダを使う</string>
     <string name="browse_empty">サブフォルダなし</string>
-    <string name="browse_more">ここに表示できる以上のフォルダがあります</string>
+    <string name="browse_more">残りは前のページの検索で探せます</string>
 
     <!-- Session -->
     <string name="session_rename_title">セッションの名前を変更</string>
@@ -289,8 +290,7 @@
     <string name="search_files">ファイルを検索</string>
     <string name="search_files_names">名前</string>
     <string name="search_files_text">本文</string>
-    <string name="search_files_none">見つかりませんでした</string>
-    <string name="search_files_more">ここに表示できる以上にあります</string>
+    <string name="search_files_more">さらに入力すると絞り込めます</string>
 
     <!-- Settings -->
     <string name="vim_mode">Vimモード</string>

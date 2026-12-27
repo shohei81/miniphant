@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import dev.miniphant.app.SessionKey
 import dev.miniphant.app.decodePicture
 import dev.miniphant.app.kindOf
 import dev.miniphant.app.pictured
+import dev.miniphant.app.openElsewhere
 import dev.miniphant.app.share
 import java.io.File
 import java.nio.ByteBuffer
@@ -62,7 +64,7 @@ class FilesOf(private val sent: SentFiles, private val session: SessionKey) {
 
     suspend fun small(file: MessageFile): Bitmap? = sent.small(session, file)
 
-    suspend fun whole(file: MessageFile): File? = sent.whole(session, file)
+    suspend fun whole(file: MessageFile, anew: Boolean = false): File? = sent.whole(session, file, anew)
 }
 
 val LocalFilesOf = staticCompositionLocalOf<FilesOf?> { null }
@@ -252,7 +254,7 @@ private sealed interface Held {
 }
 
 /** The most of a text that is shown. */
-private const val TEXT_BYTES = 1024 * 1024L
+private const val TEXT_BYTES = 8 * 1024 * 1024L
 
 private fun heldBy(file: File): Held {
     if (file.length() == 0L) return Held.Words("")
@@ -270,11 +272,6 @@ private fun heldBy(file: File): Held {
 private fun SentFile(file: MessageFile, of: FilesOf, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var kept by remember(file) { mutableStateOf<File?>(null) }
-    val held by produceState<Held?>(null, file) {
-        val whole = of.whole(file)
-        kept = whole
-        value = if (whole == null) Held.Gone else withContext(Dispatchers.IO) { heldBy(whole) }
-    }
     FullScreen(onDismiss) {
         Page(
             top = {
@@ -284,14 +281,45 @@ private fun SentFile(file: MessageFile, of: FilesOf, onDismiss: () -> Unit) {
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                when (val shown = held) {
-                    null -> Loading(stringResource(R.string.reading_file))
-                    is Held.Drawn -> Zoomed(remember(shown) { shown.picture.asImageBitmap() }, file.name, onDismiss)
-                    is Held.Words -> TextOf(file.name, shown.text, line = null)
-                    Held.Other -> EmptyState(stringResource(R.string.file_not_text))
-                    Held.Gone -> EmptyState(stringResource(R.string.file_gone))
-                }
+                WholeFile(file, of, onDismiss = onDismiss, onKept = { kept = it })
             }
+        }
+    }
+}
+
+/**
+ * What [file] holds, fetched whole, always from its machine if it is wanted
+ * [anew]: a picture, a text at the [line] of it that was looked for, or the
+ * way to an app that can show it.
+ */
+@Composable
+fun WholeFile(
+    file: MessageFile,
+    of: FilesOf,
+    line: Int? = null,
+    anew: Boolean = false,
+    onDismiss: () -> Unit = {},
+    onKept: (File) -> Unit = {},
+) {
+    val context = LocalContext.current
+    var tries by remember(file) { mutableIntStateOf(0) }
+    var kept by remember(file) { mutableStateOf<File?>(null) }
+    val held by produceState<Held?>(null, file, tries) {
+        value = null
+        val whole = of.whole(file, anew)
+        kept = whole
+        whole?.let(onKept)
+        value = if (whole == null) Held.Gone else withContext(Dispatchers.IO) { heldBy(whole) }
+    }
+    when (val shown = held) {
+        null -> Loading(stringResource(R.string.reading_file))
+        is Held.Drawn -> Zoomed(remember(shown) { shown.picture.asImageBitmap() }, file.name, onDismiss)
+        is Held.Words -> TextOf(file.name, shown.text, line)
+        Held.Other -> EmptyState(stringResource(R.string.file_not_text)) {
+            PillButton(stringResource(R.string.open), { kept?.let(context::openElsewhere) }, small = true)
+        }
+        Held.Gone -> EmptyState(stringResource(R.string.file_gone)) {
+            PillButton(stringResource(R.string.try_again), { tries++ }, small = true)
         }
     }
 }

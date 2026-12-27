@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.R
+import dev.miniphant.app.SentFiles
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.diffChoices
 import kotlinx.coroutines.delay
@@ -58,8 +59,14 @@ private val MARK = 16.dp
 
 /** What changed in a session's folder as a page. */
 @Composable
-fun ChangesScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit) {
+fun ChangesScreen(hubs: HubRepository, sent: SentFiles, session: SessionOf, onBack: () -> Unit) {
     var refreshTick by rememberSaveable { mutableIntStateOf(0) }
+    // A file that is read whole, over its changes.
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    opened?.let { path ->
+        FilePage(hubs, sent, session, path, onBack = { opened = null })
+        return
+    }
     Page(
         top = {
             DetailBar(
@@ -69,13 +76,13 @@ fun ChangesScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit) {
             ) { IconAction(R.drawable.ic_refresh_cw, stringResource(R.string.refresh), onClick = { refreshTick++ }) }
         },
     ) { padding ->
-        DiffPane(hubs, session.key, session.machine.connected, refreshTick, Modifier.fillMaxSize().padding(padding))
+        DiffPane(hubs, session.key, session.machine.connected, refreshTick, onOpen = { opened = it }, Modifier.fillMaxSize().padding(padding))
     }
 }
 
 /** A select of the working tree or a turn, the total counts, then each file's unified diff. */
 @Composable
-private fun DiffPane(hubs: HubRepository, key: SessionKey, connected: Boolean, refreshTick: Int, modifier: Modifier) {
+private fun DiffPane(hubs: HubRepository, key: SessionKey, connected: Boolean, refreshTick: Int, onOpen: (String) -> Unit, modifier: Modifier) {
     var turn by rememberSaveable(key) { mutableStateOf<Int?>(null) }
     var changes by remember(key, turn) { mutableStateOf<Changes?>(null) }
     var problem by remember(key) { mutableStateOf<String?>(null) }
@@ -137,9 +144,7 @@ private fun DiffPane(hubs: HubRepository, key: SessionKey, connected: Boolean, r
         when {
             problem != null -> Problem(problem.orEmpty(), rail = Theme.space.x16)
             changes == null -> Loading(stringResource(R.string.reading_changes), rail = Theme.space.x16)
-            files.isEmpty() -> EmptyState(
-                stringResource(if (turn == null) R.string.no_changes else R.string.turn_no_changes),
-            )
+            files.isEmpty() -> EmptyState(stringResource(R.string.no_changes))
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 files.forEachIndexed { index, file ->
                     val isFolded = file.path in folded
@@ -149,7 +154,7 @@ private fun DiffPane(hubs: HubRepository, key: SessionKey, connected: Boolean, r
                             folded = if (isFolded) folded - file.path else folded + file.path
                         }
                     }
-                    if (!isFolded) diffBody(file)
+                    if (!isFolded) diffBody(file, onOpen)
                 }
             }
         }
@@ -186,17 +191,18 @@ private fun FileHeader(file: FileDiff, folded: Boolean, onToggle: () -> Unit) {
 }
 
 /** A file's hunks: each header on a fill, then its lines with their numbers, mark and code. */
-private fun androidx.compose.foundation.lazy.LazyListScope.diffBody(file: FileDiff) {
-    when {
-        file.binary || file.tooLarge -> item(key = "note:${file.path}") {
+private fun androidx.compose.foundation.lazy.LazyListScope.diffBody(file: FileDiff, onOpen: (String) -> Unit) {
+    if (file.binary) {
+        item(key = "note:${file.path}") {
             Text(
-                stringResource(if (file.binary) R.string.binary_file else R.string.diff_too_large),
+                stringResource(R.string.binary_file),
                 Modifier.padding(start = Theme.space.x16, bottom = Theme.space.x8),
                 style = Theme.type.label,
                 color = Theme.colors.secondary,
             )
         }
-        else -> file.hunks.forEachIndexed { h, hunk ->
+    } else {
+        file.hunks.forEachIndexed { h, hunk ->
             item(key = "hunk:${file.path}:$h") {
                 DiffRow("", "", "", hunk.header, Theme.colors.fill, Theme.colors.tertiary, Theme.colors.tertiary)
             }
@@ -215,6 +221,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.diffBody(file: FileDi
                     fill,
                     markColour,
                     Theme.colors.ink,
+                )
+            }
+        }
+        if (file.tooLarge) {
+            item(key = "more:${file.path}") {
+                PillButton(
+                    stringResource(R.string.diff_too_large),
+                    { onOpen(file.path) },
+                    Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x8),
+                    small = true,
                 )
             }
         }

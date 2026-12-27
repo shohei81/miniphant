@@ -38,19 +38,20 @@
     <string name="reading_folder">Reading the folder</string>
     <string name="reading_file">Reading the file</string>
     <string name="reading_changes">Reading the changes</string>
-    <string name="folder_empty">This folder is empty</string>
-    <string name="more_files">More files than can be listed here</string>
-    <string name="file_too_large">This file is too large to show here (%1$s)</string>
-    <string name="file_not_text">This file is not text</string>
-    <string name="file_gone">The machine does not have this file any more, or cannot be reached.</string>
+    <string name="folder_empty">Empty folder</string>
+    <string name="more_files">Find the others with the search</string>
+    <string name="file_too_large">Load %1$s</string>
+    <string name="file_beyond">Open it on its machine: it is larger than 32 MB.</string>
+    <string name="file_not_text">Open it in another app?</string>
+    <string name="open">Open</string>
+    <string name="file_gone">Load it again? The machine did not send it.</string>
     <string name="working_tree">Working tree</string>
     <string name="working_tree_files">Working tree · %1$s</string>
     <string name="turn_files">Turn %1$d · %2$s</string>
     <string name="turn_working">Turn %1$d · working</string>
     <string name="no_changes">No changes</string>
-    <string name="turn_no_changes">This turn changed nothing</string>
     <string name="binary_file">A binary file</string>
-    <string name="diff_too_large">Too many changes to show here</string>
+    <string name="diff_too_large">Open the file: it has more changes</string>
 
     <string name="paste">Paste</string>
     <string name="machine_name">Name</string>
@@ -137,7 +138,7 @@
     <string name="code_label">Code</string>
     <string name="image_loading">Loading image…</string>
     <string name="image_load">Load the picture from %1$s</string>
-    <string name="image_failed_named">Image could not be loaded: %1$s</string>
+    <string name="image_failed_named">Load %1$s again</string>
 
     <!-- Home -->
     <string name="no_sessions">No sessions</string>
@@ -215,7 +216,7 @@
     <string name="browse_up">Parent folder</string>
     <string name="browse_use">Use this folder</string>
     <string name="browse_empty">No folders in here</string>
-    <string name="browse_more">More folders than can be listed here</string>
+    <string name="browse_more">Find the others with the search, one page back</string>
 
     <!-- Session -->
     <string name="session_rename_title">Rename session</string>
@@ -296,8 +297,7 @@
     <string name="search_files">Search files</string>
     <string name="search_files_names">Names</string>
     <string name="search_files_text">Text</string>
-    <string name="search_files_none">Nothing found</string>
-    <string name="search_files_more">More than can be listed here</string>
+    <string name="search_files_more">Type more to narrow it down</string>
 
     <!-- Settings -->
     <string name="vim_mode">Vim mode</string>

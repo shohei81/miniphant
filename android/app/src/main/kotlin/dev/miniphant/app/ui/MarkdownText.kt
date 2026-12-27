@@ -36,6 +36,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -522,7 +523,7 @@ private fun Drawn(
     draw: suspend (width: Float, scale: Float, palette: RenderPalette) -> Drawing?,
     description: String?,
     modifier: Modifier,
-    failed: @Composable () -> Unit,
+    failed: @Composable (again: () -> Unit) -> Unit,
 ) {
     val palette = renderPalette()
     val scale = LocalDensity.current.density
@@ -531,7 +532,8 @@ private fun Drawn(
         // A drawing that is still being written keeps its last one that could be drawn until there is another.
         var made by remember(width, palette) { mutableStateOf<Made?>(null) }
         var large by remember { mutableStateOf(false) }
-        LaunchedEffect(key, width, palette) {
+        var tries by remember(key) { mutableIntStateOf(0) }
+        LaunchedEffect(key, width, palette, tries) {
             val drawing = withContext(Dispatchers.Default) { draw(width, scale, palette) }
             made = Made(key, drawing ?: made?.takeIf { key.startsWith(it.key) }?.drawing)
         }
@@ -550,7 +552,10 @@ private fun Drawn(
                 )
                 if (large) FullScreen(onDismiss = { large = false }) { Zoomed(shown.image, description, onDismiss = { large = false }) }
             }
-            now != null -> failed()
+            now != null -> failed {
+                made = null
+                tries++
+            }
             else -> Loading(stringResource(R.string.image_loading), rail = Theme.size.none)
         }
     }
@@ -576,8 +581,8 @@ fun Picture(url: String, alt: String, modifier: Modifier = Modifier) {
             draw = { width, scale, palette -> picture(url, files, width, scale, palette) },
             description = alt.ifBlank { null },
             Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.image_failed_named, alt.ifBlank { url }), style = Theme.type.second, color = Theme.colors.secondary)
+        ) { again ->
+            PillButton(stringResource(R.string.image_failed_named, alt.ifBlank { url.substringAfterLast('/').ifEmpty { url } }), again, small = true)
         }
         if (alt.isNotBlank() && !isPicture(alt)) Text(alt, style = Theme.type.label, color = Theme.colors.secondary)
     }

@@ -401,8 +401,8 @@ private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen:
         )
         Part.Execution -> ExecutionScreen(hubs, session, onSubagent, onBack)
         Part.Subagents -> SubagentsScreen(hubs, session, onSubagent, onBack)
-        Part.Files -> FilesScreen(hubs, session, onBack)
-        Part.Changes -> ChangesScreen(hubs, session, onBack)
+        Part.Files -> FilesScreen(hubs, app.sent, session, onBack)
+        Part.Changes -> ChangesScreen(hubs, app.sent, session, onBack)
     }
 }
 

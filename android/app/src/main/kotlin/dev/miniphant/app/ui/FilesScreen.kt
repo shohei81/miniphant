@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.R
+import dev.miniphant.app.SentFiles
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.folderName
 import dev.miniphant.app.isPicture
@@ -55,13 +56,20 @@ import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.FoundFiles
 import uniffi.mphant_ffi.FoundText
 import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.MessageFile
 
 /** How long a search waits for the next letter before it asks the hub. */
 private const val TYPED_MILLIS = 200L
 
+/** What is fetched whole without being asked for: over the air it takes a moment. */
+private val UNASKED_BYTES = 5uL * 1024uL * 1024uL
+
+/** The largest file a hub hands over. */
+private val TRANSFER_BYTES = 32uL * 1024uL * 1024uL
+
 /** A session's files as a page. */
 @Composable
-fun FilesScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit) {
+fun FilesScreen(hubs: HubRepository, sent: SentFiles, session: SessionOf, onBack: () -> Unit) {
     var refreshTick by rememberSaveable { mutableIntStateOf(0) }
     val files = remember(session.key) { SessionFiles(hubs, session.key) }
     Page(
@@ -72,8 +80,22 @@ fun FilesScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit) {
         },
         keyboard = true,
     ) { padding ->
-        CompositionLocalProvider(LocalFiles provides files) {
+        CompositionLocalProvider(LocalFiles provides files, LocalFilesOf provides remember(session.key) { FilesOf(sent, session.key) }) {
             FilesPane(hubs, session.key, session.machine.connected, session.known?.cwd, refreshTick, Modifier.fillMaxSize().padding(padding))
+        }
+    }
+}
+
+/** The file at [path] in the session's folder as a page of its own. */
+@Composable
+fun FilePage(hubs: HubRepository, sent: SentFiles, session: SessionOf, path: String, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val files = remember(session.key) { SessionFiles(hubs, session.key) }
+    Page(top = { DetailBar(folderName(path), onBack, second = path) }) { padding ->
+        CompositionLocalProvider(LocalFiles provides files, LocalFilesOf provides remember(session.key) { FilesOf(sent, session.key) }) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                FileView(hubs, session.key, path, line = null, session.machine.connected, refreshTick = 0)
+            }
         }
     }
 }
@@ -255,7 +277,7 @@ private fun FoundNames(hubs: HubRepository, key: SessionKey, query: String, conn
     when {
         answer?.problem != null -> Problem(answer.problem, rail = Theme.space.x16)
         found == null -> Loading(stringResource(R.string.reading_folder), rail = Theme.space.x16)
-        found.files.isEmpty() -> EmptyState(stringResource(R.string.search_files_none))
+        found.files.isEmpty() -> EmptyState(stringResource(R.string.search_none))
         else -> LazyColumn(Modifier.fillMaxSize()) {
             items(found.files, key = { it }) { path ->
                 ListRow(folderName(path), path.substringBeforeLast('/', "").ifEmpty { null }, onClick = { onFile(path) }) { FileIcon(path) }
@@ -272,7 +294,7 @@ private fun FoundLines(hubs: HubRepository, key: SessionKey, query: String, conn
     when {
         answer?.problem != null -> Problem(answer.problem, rail = Theme.space.x16)
         found == null -> Loading(stringResource(R.string.reading_folder), rail = Theme.space.x16)
-        found.matches.isEmpty() -> EmptyState(stringResource(R.string.search_files_none))
+        found.matches.isEmpty() -> EmptyState(stringResource(R.string.search_none))
         else -> LazyColumn(Modifier.fillMaxSize()) {
             items(found.matches) { match ->
                 Column(
@@ -317,10 +339,23 @@ private fun FileView(hubs: HubRepository, key: SessionKey, path: String, line: I
             Loading(stringResource(R.string.reading_file), rail = Theme.space.x16)
         }
         is FileBody.Text -> TextOf(path, body.text, line)
-        is FileBody.TooLarge -> EmptyState(
-            stringResource(R.string.file_too_large, Formatter.formatShortFileSize(LocalContext.current, file.size.toLong())),
-        )
-        else -> EmptyState(stringResource(R.string.file_not_text))
+        else -> LargerFile(path, file.size, line)
+    }
+}
+
+/** A file the hub does not give as text, for its size or for what it is: fetched whole, a large one only when asked for. */
+@Composable
+private fun LargerFile(path: String, size: ULong, line: Int?) {
+    var asked by rememberSaveable(path) { mutableStateOf(false) }
+    val name = folderName(path)
+    val files = LocalFilesOf.current
+    when {
+        files == null || size > TRANSFER_BYTES -> EmptyState(stringResource(R.string.file_beyond))
+        asked || size <= UNASKED_BYTES -> WholeFile(MessageFile(name, path, picture = false, size), files, line, anew = true)
+        else -> EmptyState(name) {
+            val weighs = Formatter.formatShortFileSize(LocalContext.current, size.toLong())
+            PillButton(stringResource(R.string.file_too_large, weighs), { asked = true }, small = true)
+        }
     }
 }
 

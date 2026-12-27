@@ -482,7 +482,7 @@ private fun ModelRow(label: String, harness: Harness, chosen: String?, own: Stri
                     }
                 }
             } else {
-                Note(stringResource(R.string.search_files_none), rail = Theme.size.none)
+                Note(stringResource(R.string.search_none), rail = Theme.size.none)
             }
         }
     }

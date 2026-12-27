@@ -1,5 +1,6 @@
 package dev.miniphant.app
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -54,14 +55,15 @@ class SentFiles(private val cache: File, private val download: suspend (SessionK
                 ?.also { small.put(keyOf(session.machineId, file.path, file.size), it) }
         }
 
-    /** [file] as it is, from here or from its machine; null when it cannot be had. */
-    suspend fun whole(session: SessionKey, file: MessageFile): File? {
+    /** [file] as it is, from here or from its machine, always from there if it is wanted [anew]; null when it cannot be had. */
+    suspend fun whole(session: SessionKey, file: MessageFile, anew: Boolean = false): File? {
         val size = file.size ?: return null
         val place = placeOf(session.machineId, file.path, size, file.name)
+        fun kept() = if (anew) null else keptAt(place)
         return withContext(Dispatchers.IO) {
-            keptAt(place) ?: fetching.withLock {
+            kept() ?: fetching.withLock {
                 // Another tile may have fetched it meanwhile.
-                keptAt(place) ?: try {
+                kept() ?: try {
                     place.also { write(it, download(session, file.path)) }
                 } catch (_: HubException) {
                     null
@@ -113,6 +115,19 @@ val MessageFile.pictured: Boolean get() = picture && size.let { it != null && it
 
 /** What kind of file it is, as its name says: `PDF`. */
 fun kindOf(name: String): String? = name.substringAfterLast('/').substringAfterLast('.', "").uppercase().takeIf { it.length in 1..5 }
+
+/** Opens [file], which is in the cache, in another app: one that shows its kind, or else one that takes it. */
+fun Context.openElsewhere(file: File) {
+    val uri = FileProvider.getUriForFile(this, "$packageName.photos", file)
+    val view = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, contentResolver.getType(uri) ?: "application/octet-stream")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        startActivity(view)
+    } catch (_: ActivityNotFoundException) {
+        share(file)
+    }
+}
 
 /** Hands [file], which is in the cache, to another app. */
 fun Context.share(file: File) {
