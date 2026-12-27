@@ -465,6 +465,8 @@ pub enum Else {
     Gone,
     /// It stands right behind the words, or below them.
     Below,
+    /// It stands at the right end, or below them.
+    Under,
 }
 
 impl Beside {
@@ -485,6 +487,8 @@ mod beside {
     use super::*;
 
     const GAP: i32 = 8;
+    /// Between the words and what is below them.
+    const ROW: i32 = 4;
 
     #[derive(Default)]
     pub struct Beside {
@@ -536,8 +540,8 @@ mod beside {
             }
             let high = if room < 0 || both <= room {
                 tall(&words, -1).max(tall(&other, -1))
-            } else if self.or_else.get() == Else::Below {
-                tall(&words, room) + tall(&other, -1)
+            } else if self.or_else.get() != Else::Gone {
+                tall(&words, room) + ROW + tall(&other, -1)
             } else {
                 // No lower than with it: GTK takes narrow for tall.
                 tall(&words, room).max(tall(&other, -1))
@@ -551,17 +555,23 @@ mod beside {
             };
             let (first, second) = (wide(&words), wide(&other));
             let fits = first + GAP + second <= width;
-            let below = self.or_else.get() == Else::Below;
+            let or_else = self.or_else.get();
+            let below = or_else != Else::Gone;
             other.set_child_visible(fits || below);
             if !fits {
                 let high = tall(&words, width);
                 panes::put(&words, 0, 0, width, high);
                 if below {
-                    panes::put(&other, 0, high, second.min(width), height - high);
+                    let top = high + ROW;
+                    panes::put(&other, 0, top, second.min(width), height - top);
                 }
             } else {
                 panes::put(&words, 0, 0, first, height);
-                let x = if below { first + GAP } else { width - second };
+                let x = if or_else == Else::Below {
+                    first + GAP
+                } else {
+                    width - second
+                };
                 panes::put(&other, x, 0, second, height);
             }
         }

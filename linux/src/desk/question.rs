@@ -77,7 +77,7 @@ impl QuestionCard {
                 }
             });
         });
-        let offer = Beside::new(&asks, &shows, Else::Below);
+        let offer = Beside::new(&asks, &shows, Else::Under);
         offer.set_hexpand(true);
         whole.append(&offer);
         // It never scrolls away.
