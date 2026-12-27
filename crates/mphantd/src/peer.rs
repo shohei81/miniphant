@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -674,6 +675,7 @@ impl Hub {
             };
             // Keys and what they bring to the screen are small and many.
             let _ = stream.set_nodelay(true);
+            probe(&stream);
             let hub = self.clone();
             tokio::spawn(async move {
                 let _permit = permit;
@@ -709,6 +711,36 @@ impl Hub {
         }
         self.converse(stream, Origin::Peer { id, from }, arriving)
             .await
+    }
+}
+
+/// Has the system close the connection once the other machine is gone without a
+/// word, which nobody notices while there is nothing to send: after ten quiet
+/// minutes it asks once a minute, and gives up after five without an answer, a
+/// quarter of an hour in all. The other system answers for an app that sleeps.
+fn probe(stream: &TcpStream) {
+    #[cfg(target_os = "macos")]
+    use libc::TCP_KEEPALIVE as QUIET;
+    #[cfg(not(target_os = "macos"))]
+    use libc::TCP_KEEPIDLE as QUIET;
+
+    for (level, option, value) in [
+        (libc::IPPROTO_TCP, QUIET, 600),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 60),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 5),
+        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+    ] {
+        let value: libc::c_int = value;
+        // SAFETY: the socket is open, and the system copies the number.
+        unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                level,
+                option,
+                (&raw const value).cast(),
+                size_of_val(&value) as libc::socklen_t,
+            );
+        }
     }
 }
 

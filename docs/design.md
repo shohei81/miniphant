@@ -258,8 +258,11 @@ certificate that does not match over SSH; on a network it only means that anothe
 machine has that address now, and the next address is tried. A device that was
 removed while it was away hears so when it comes back, as long as others are
 paired; without any the port is closed. A connection too slow for what an agent
-writes hears the latest version of each message and skips those before. The hub's
-log says when and why a device left.
+writes hears the latest version of each message and skips those before, and all
+but the last 1000 messages of a conversation. The hub does not ping, as an app
+that sleeps could not answer. It has the system ask a machine that was quiet for
+ten minutes, once a minute, and close the connection after five questions without
+an answer. The hub's log says when and why a device left.
 
 **The firewall of macOS**, when it is on, asks once whether `mphd` may accept
 incoming connections. After *Deny* no other machine gets in, on any network;

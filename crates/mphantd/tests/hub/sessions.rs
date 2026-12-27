@@ -1418,6 +1418,61 @@ async fn a_long_conversation_arrives_whole_and_drops_nobody() {
     }
 }
 
+/// An app that sleeps while its system still takes bytes: it stays connected,
+/// and what waits for it does not grow for as long as it sleeps.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_stops_reading_stays_and_hears_only_what_it_would_keep() {
+    const LAST: usize = 4000;
+    let home = Home::new("stalled");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.done(prompt(&session, "hello")).await;
+    let mut transcript = std::fs::File::options()
+        .append(true)
+        .open(transcript(&home).await)
+        .unwrap();
+    let asked = Command::SessionChat {
+        session: session.clone(),
+        limit: 200,
+    };
+    let mut phone = Device::connect(&home, &hub, "phone", false).await;
+    for device in [&mut laptop, &mut phone] {
+        let answer = device.ask(asked.clone()).await;
+        let is_history = matches!(answer, ServerMessage::SessionHistory { .. });
+        assert!(is_history, "{answer:?}");
+    }
+
+    // From here on the phone reads nothing. What it is sent is far more than
+    // the network holds.
+    let long = "long ".repeat(1600);
+    let is = |message: &ChatMessage, n: usize| message.text.ends_with(&format!("message {n}"));
+    for n in 3..=LAST {
+        let said = format!("message {n}");
+        let entry = entry(n).replace(&said, &format!("{long}{said}"));
+        transcript.write_all(entry.as_bytes()).unwrap();
+        if n % 500 == 0 {
+            laptop
+                .until("what was written", |d| {
+                    d.chat.last().is_some_and(|last| is(last, n))
+                })
+                .await;
+        }
+    }
+    phone
+        .until("the last message", |d| {
+            d.chat.last().is_some_and(|last| is(last, LAST))
+        })
+        .await;
+    let heard = phone.chat.len();
+    assert!((1000..3000).contains(&heard), "{heard}");
+    // All it needs to go on from: the latest, none left out.
+    let latest = phone.chat.iter().rev().zip((3..=LAST).rev()).take(1000);
+    for (message, n) in latest {
+        assert!(is(message, n), "message {n} is missing");
+    }
+}
+
 /// Where the stand-in of this home writes its only conversation.
 async fn transcript(home: &Home) -> PathBuf {
     let projects = home.user().join(".claude/projects");

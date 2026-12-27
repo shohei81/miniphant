@@ -48,6 +48,7 @@ use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
 use crate::peer::{self, Admitted, Peer};
 use crate::terminals::{Setup, Shown, Terminals, View};
+use crate::transcript::KEPT;
 use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
 use crate::{
@@ -288,19 +289,17 @@ fn message(channel: u32, shown: Shown) -> Message {
 
 /// A session whose conversation the connection follows.
 enum Following {
-    /// Its history is being read. What changes meanwhile goes after it.
-    Reading {
-        missed: Vec<SessionEvent>,
-        /// The reader the connection held before it asked anew.
-        held: Option<Arc<Followed>>,
-    },
-    /// It has heard the updates up to `rev`.
+    /// Its history is being read. What changes meanwhile goes after it. Holds
+    /// the reader the connection held before it asked anew.
+    Reading(Option<Arc<Followed>>),
+    /// It has heard the updates up to `rev` with the history.
     Open { followed: Arc<Followed>, rev: u64 },
 }
 
 /// Changes in the conversations a device follows that it has yet to hear, in
-/// order. Of a message only the latest version waits, so that a slow
-/// connection skips what is out of date instead of falling behind for good.
+/// order. Of a message only the latest version waits, and of a conversation as
+/// many messages as are kept of it, so that a slow connection skips what is out
+/// of date instead of falling behind for good.
 #[derive(Default)]
 struct Unheard(VecDeque<(Arc<str>, Change)>);
 
@@ -316,15 +315,28 @@ impl Unheard {
             *known = change;
             return;
         }
+        if let Some(oldest) = change.message.and_then(|new| new.checked_sub(KEPT as u64)) {
+            self.0
+                .retain(|(of, known)| of != session || known.message.is_none_or(|n| n > oldest));
+        }
         self.0.push_back((session.clone(), change));
+    }
+
+    /// The device heard of a session's changes up to `rev` with its history.
+    fn heard(&mut self, session: &str, rev: u64) {
+        self.0
+            .retain(|(of, change)| **of != *session || change.rev > rev);
     }
 
     fn forget(&mut self, session: &str) {
         self.0.retain(|(of, _)| **of != *session);
     }
 
-    fn next(&mut self) -> Option<Message> {
-        let (_, change) = self.0.pop_front()?;
+    /// The next one, but for sessions whose history is to be heard before.
+    fn next(&mut self, following: &HashMap<String, Following>) -> Option<Message> {
+        let reads = |of: &str| matches!(following.get(of), Some(Following::Reading(_)));
+        let at = self.0.iter().position(|(of, _)| !reads(of))?;
+        let (_, change) = self.0.remove(at)?;
         Some(Message::text(&*change.json))
     }
 }
@@ -557,7 +569,7 @@ impl Connection {
                 self.unheard.forget(&session);
                 let held = match self.following.remove(&session) {
                     Some(Following::Open { followed, .. }) => Some(followed),
-                    Some(Following::Reading { held, .. }) => held,
+                    Some(Following::Reading(held)) => held,
                     None if self.following.len() >= MAX_FOLLOWED => {
                         let e = anyhow::anyhow!(
                             "this connection follows {MAX_FOLLOWED} sessions already"
@@ -566,11 +578,8 @@ impl Connection {
                     }
                     None => None,
                 };
-                let reading = Following::Reading {
-                    missed: Vec::new(),
-                    held,
-                };
-                self.following.insert(session.clone(), reading);
+                self.following
+                    .insert(session.clone(), Following::Reading(held));
                 let hub = self.hub.clone();
                 self.spawn(async move {
                     let history = hub.session_history(&session, limit).await;
@@ -793,6 +802,7 @@ impl Connection {
                     Ok(history) => history,
                     Err(e) => {
                         self.following.remove(&session);
+                        self.unheard.forget(&session);
                         return self.answer(&failed(id, &e));
                     }
                 };
@@ -803,12 +813,8 @@ impl Connection {
                 });
                 // Unless the device stopped following it meanwhile.
                 if let Some(following) = self.following.get_mut(&session) {
-                    let before = std::mem::replace(following, Following::Open { followed, rev });
-                    if let Following::Reading { missed, .. } = before {
-                        for event in missed {
-                            self.follow(event);
-                        }
-                    }
+                    *following = Following::Open { followed, rev };
+                    self.unheard.heard(&session, rev);
                 }
             }
             Finished::Fetched {
@@ -838,15 +844,13 @@ impl Connection {
     /// Keeps what changed in a session's conversation for the device, if it
     /// follows it and has not heard it with the history.
     fn follow(&mut self, event: SessionEvent) {
-        match self.following.get_mut(&*event.session) {
-            Some(Following::Open { rev, .. }) => {
-                for change in event.changes.iter().filter(|change| change.rev > *rev) {
-                    self.unheard.push(&event.session, change.clone());
-                }
-                *rev = event.changes.last().map_or(*rev, |last| last.rev.max(*rev));
-            }
-            Some(Following::Reading { missed, .. }) => missed.push(event),
-            _ => {}
+        let heard = match self.following.get(&*event.session) {
+            Some(Following::Open { rev, .. }) => *rev,
+            Some(Following::Reading(_)) => 0,
+            None => return,
+        };
+        for change in event.changes.iter().filter(|change| change.rev > heard) {
+            self.unheard.push(&event.session, change.clone());
         }
     }
 
@@ -1184,7 +1188,7 @@ impl Hub {
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Ok(()),
                 },
-                Some(change) = async { connection.unheard.next() }, if idle => {
+                Some(change) = async { connection.unheard.next(&connection.following) }, if idle => {
                     connection.out.push(change);
                 }
                 changed = connection.sessions.changed(), if idle => {
@@ -1357,9 +1361,39 @@ mod tests {
         unheard.push(&one, change(Some(1), "half"));
         unheard.push(&one, change(Some(2), "next"));
         unheard.push(&one, change(Some(1), "whole"));
-        let heard: Vec<_> = std::iter::from_fn(|| unheard.next())
+        assert_eq!(
+            heard(&mut unheard, &HashMap::new()),
+            ["another", "cleared", "whole", "next"]
+        );
+    }
+
+    fn heard(unheard: &mut Unheard, following: &HashMap<String, Following>) -> Vec<String> {
+        std::iter::from_fn(|| unheard.next(following))
             .map(|message| message.into_text().unwrap().to_string())
-            .collect();
-        assert_eq!(heard, ["another", "cleared", "whole", "next"]);
+            .collect()
+    }
+
+    #[test]
+    fn what_changes_while_a_history_is_read_waits_behind_it_once() {
+        let mut unheard = Unheard::default();
+        let (one, two): (Arc<str>, Arc<str>) = ("1".into(), "2".into());
+        let change = |rev, message, json: String| Change {
+            rev,
+            message: Some(message),
+            json: json.into(),
+        };
+        let mut following = HashMap::from([("1".to_owned(), Following::Reading(None))]);
+        unheard.push(&one, change(1, 1, "in the history".into()));
+        // An agent writes on for as long as the device does not read.
+        for rev in 2..=1000 {
+            unheard.push(&one, change(rev, 2, format!("version {rev}")));
+        }
+        unheard.push(&two, change(1, 1, "elsewhere".into()));
+        assert_eq!(unheard.0.len(), 3);
+        assert_eq!(heard(&mut unheard, &following), ["elsewhere"]);
+
+        unheard.heard(&one, 1);
+        following.clear();
+        assert_eq!(heard(&mut unheard, &following), ["version 1000"]);
     }
 }
