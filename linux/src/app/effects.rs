@@ -590,7 +590,11 @@ impl App {
                 (session, Command::Diff { session: of, turn })
             }
             // Steps come with the conversation.
-            View::Empty | View::Session { .. } | View::Execution { .. } | View::Help => return,
+            View::Empty
+            | View::Session { .. }
+            | View::Execution { .. }
+            | View::Help
+            | View::Overview => return,
         };
         let turn = match &command {
             Command::Diff { turn, .. } => *turn,

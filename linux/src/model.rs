@@ -516,6 +516,7 @@ impl Machine {
                         added: changes.added,
                         removed: changes.removed,
                     }),
+                    active_at: s.active_at,
                     conversation: s.conversation.clone(),
                     model: s.model.clone(),
                     effort: s.effort.clone(),

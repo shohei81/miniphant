@@ -234,6 +234,8 @@ mod imp {
             Paint::Key => &theme.accent,
             Paint::Group => &theme.magenta,
             Paint::Command => &theme.tertiary,
+            Paint::Added => &theme.added,
+            Paint::Removed => &theme.removed,
             Paint::ModeNormal => &theme.mode_normal,
             Paint::ModeInsert => &theme.mode_insert,
             Paint::ModeVisual => &theme.mode_visual,
@@ -557,7 +559,7 @@ mod imp {
                     }
                     // In a list the cursor is a whole line.
                     LineKind::Plain
-                        if matches!(window.view, View::Files { .. })
+                        if matches!(window.view, View::Files { .. } | View::Overview)
                             && window.cursor.is_some_and(|at| at.line == row.number) =>
                     {
                         snapshot.append_color(&theme.fill, &whole)

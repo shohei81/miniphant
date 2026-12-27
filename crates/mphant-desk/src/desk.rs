@@ -4,6 +4,7 @@ mod compose;
 mod connect;
 mod keys;
 mod options;
+mod overview;
 mod past;
 mod pick;
 mod read;
@@ -28,12 +29,13 @@ use crate::reader::{Reader, Search};
 use crate::{
     AgentCommand, Block, CommandInfo, Conversation, Effect, Found, JoinRequest, Line, Machine,
     Message, Nearby, Position, Question, Response, SessionInfo, SessionRef, SshHost, StartOptions,
-    Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
+    Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId, icon,
 };
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use keys::{Hold, Sequence};
 use options::{Preview, Written};
+use overview::Group;
 use past::Ended;
 use start::Memory;
 
@@ -80,6 +82,11 @@ pub struct Desk {
     asks: u32,
     /// When the picker's query changed, until it is searched for.
     find_since: Option<Instant>,
+
+    /// The only group the overview lists; none for all.
+    group: Option<Group>,
+    /// When something may have changed that stands in the overview.
+    changed: Option<Instant>,
 
     /// Whether the user wants a session as a conversation.
     chats: HashMap<SessionRef, bool>,
@@ -218,8 +225,10 @@ struct Pane {
     reading: bool,
     frozen: bool,
     text: Option<Reader>,
-    /// How many cells the list of keys was written for.
+    /// How many cells the list of keys or the overview was written for.
     cells: Option<usize>,
+    /// When the overview was written.
+    written: Option<Instant>,
     land: Option<Land>,
     /// The cursor's block in a conversation; none for the last one, also
     /// when more follow.
@@ -488,6 +497,8 @@ impl Desk {
             confirm: None,
             asks: 0,
             find_since: None,
+            group: None,
+            changed: None,
             chats: saved.chats.into_iter().collect(),
             shells: saved.shells.into_iter().collect(),
             starts: Vec::new(),
@@ -626,6 +637,18 @@ impl Desk {
         let listed = self.listed_refs();
         let before = std::mem::replace(&mut self.machines, machines);
         self.remember_ended(&before);
+        self.changed = Some(Instant::now());
+        let all = |machines: &[Machine]| {
+            let sessions = machines.iter().flat_map(|machine| {
+                let sessions = machine.sessions.iter();
+                sessions.map(|info| SessionRef::of(machine, info))
+            });
+            sessions.collect::<Vec<_>>()
+        };
+        if all(&before) != all(&self.machines) {
+            // Nothing leads to a session that is gone.
+            self.renew_overview();
+        }
         self.fresh
             .retain(|session| info_in(&self.machines, session).is_none());
         for pane in self.panes.values_mut() {
@@ -977,14 +1000,24 @@ impl Desk {
     /// `count` lines from `first` of a window's text.
     pub fn lines(&self, window: WindowId, first: u32, count: u32) -> Vec<Line> {
         let search = self.search.as_ref().filter(|_| self.marks);
-        let is_list = self
-            .panes
-            .get(&window)
-            .is_some_and(|pane| matches!(pane.content, Content::Text(View::Files { .. })));
-        self.panes
-            .get(&window)
-            .and_then(|pane| pane.text.as_ref())
-            .map_or_else(Vec::new, |text| text.drawn(first, count, search, is_list))
+        let Some(pane) = self.panes.get(&window) else {
+            return Vec::new();
+        };
+        let is_list = matches!(
+            pane.content,
+            Content::Text(View::Files { .. } | View::Overview)
+        );
+        let icon = |target: &Target| match target {
+            Target::Folder { .. } => Some(icon::FOLDER.into()),
+            Target::File { path, .. } => Some(icon::file(path).into()),
+            Target::Session { session } => {
+                let info = self.info(session)?;
+                Some(icon::agent(info.agent.as_deref()))
+            }
+        };
+        pane.text.as_ref().map_or_else(Vec::new, |text| {
+            text.drawn(first, count, search, is_list, icon)
+        })
     }
 
     /// Every command with its keys, for menus and settings.
@@ -1122,6 +1155,7 @@ impl Desk {
             }
         }
         self.fit_help();
+        self.fit_overview();
     }
 }
 

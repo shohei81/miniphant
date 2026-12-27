@@ -11,8 +11,8 @@ use crate::key::{Code, Key, symbols};
 use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
-    Effect, Found, PickerRow, Position, Response, SessionRef, StartOptions, Status, View, command,
-    fuzzy, icon,
+    Effect, Found, PickerRow, Position, Response, SessionRef, StartOptions, Status, Target, View,
+    command, fuzzy, icon,
 };
 
 impl Desk {
@@ -732,6 +732,10 @@ impl Desk {
         let pane = self.pane();
         match &pane.content {
             Content::Empty => None,
+            Content::Text(View::Overview) => match pane.text.as_ref()?.line()?.target.as_ref()? {
+                Target::Session { session } => Some(session.clone()),
+                _ => None,
+            },
             content => content.session().or(pane.under.as_ref()).cloned(),
         }
     }

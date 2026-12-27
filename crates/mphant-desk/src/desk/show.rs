@@ -44,6 +44,7 @@ fn tab_title(content: &Content, head: Head) -> String {
     match content {
         Content::Text(View::File { .. }) => head.detail,
         Content::Text(View::Files { .. }) => head.detail,
+        Content::Text(View::Overview) => head.name,
         Content::Text(_) if !head.detail.is_empty() => {
             format!("{}  {}", head.detail, head.name)
         }
@@ -248,7 +249,7 @@ impl Desk {
 
     /// The sessions whose terminals the app keeps, if they were on show yet:
     /// it tells what changes in them.
-    fn heard(&self) -> impl Iterator<Item = &SessionRef> {
+    pub(super) fn heard(&self) -> impl Iterator<Item = &SessionRef> {
         let tabs = self.tabs_used().into_iter();
         let windows = tabs.flat_map(|tab| self.layout.windows_of(tab));
         windows.filter_map(|window| self.panes[&window].terminal())
@@ -328,6 +329,12 @@ impl Desk {
                 return named(self.tr("Empty", "空"));
             }
             Content::Text(View::Help) => return named(self.tr("Keys", "キーの一覧")),
+            Content::Text(View::Overview) => {
+                return Head {
+                    detail: self.group_title().unwrap_or_default().into(),
+                    ..named(self.tr("Overview", "一覧"))
+                };
+            }
             Content::Session(session) => {
                 let title = self.info(session).and_then(|info| {
                     let title = info.title.clone()?;

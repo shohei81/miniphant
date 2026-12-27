@@ -1,5 +1,5 @@
 //! A cursor that moves through text without changing it, in files, changes,
-//! a shell's text, conversations and the sidebar's list. The motions are
+//! a shell's text, the overview, conversations and the sidebar's list. The motions are
 //! Vim's.
 //!
 //! | name | default keys | in a text | in a conversation |
@@ -25,6 +25,7 @@
 //! | `read.open` | `<CR> gf` | the file or folder of the line | folds or unfolds steps; on a step what went in and came out |
 //! | `read.open_right` `.open_below` `.open_tab` | `<C-v> <C-x> <C-t>` | the same elsewhere | the file a step read or changed |
 //! | `read.parent` | `-` | the folder above | |
+//! | `read.group` | `f` | the next group of the overview | |
 //! | `read.reload` | `r` | loads it again | |
 //! | `read.close` | `q` | closes the text's window, or goes back to the session it stands over | |
 //! | `read.type` | `i a` | back to the live shell | to the agent's text field |
@@ -48,7 +49,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::motion::{
     Lines, Motion, Size, Span, becomes, cell_at, is_exact, length, script_of, slice,
 };
-use crate::{Line, LineKind, Position, Target, Text, TextLine, icon};
+use crate::{Line, LineKind, Position, Target, Text, TextLine};
 
 /// How many lines stay on show around the cursor.
 const MARGIN: u32 = 3;
@@ -249,6 +250,8 @@ pub(crate) struct Reader {
     cell: Option<usize>,
     top: u32,
     rows: u32,
+    /// The wheel took the cursor along to where it is.
+    carried: bool,
     selection: Option<Selection>,
 }
 
@@ -323,6 +326,11 @@ impl Reader {
             self.show_cursor();
             return;
         }
+        self.carry_cursor();
+    }
+
+    /// Takes the cursor along into what is on show.
+    fn carry_cursor(&mut self) {
         let margin = self.margin();
         let first = if self.top == 0 { 0 } else { self.top + margin };
         let last = if self.top == self.last_top() {
@@ -333,6 +341,36 @@ impl Reader {
         let line = self.cursor.line.clamp(first.min(last), last);
         if line != self.cursor.line {
             self.cursor = self.on_line(line, self.cell);
+            self.carried = true;
+        }
+    }
+
+    /// The lines have changed under the reader's eyes. What is on show stays
+    /// where it is, and the cursor on what its line opens. When that has gone
+    /// off, the text follows it only if the user has put it there; when it is
+    /// no more, the cursor is on what has come to its place.
+    pub fn rewrite(&mut self, lines: Vec<TextLine>) {
+        if lines == self.lines {
+            return;
+        }
+        let opens = |line: &TextLine| line.target.is_some();
+        let mut to = self.cursor.line as usize;
+        if let Some(target) = self.line().and_then(|line| line.target.as_ref()) {
+            let mut there = lines.iter();
+            to = there
+                .position(|line| line.target.as_ref() == Some(target))
+                .or_else(|| (to..lines.len()).find(|at| opens(&lines[*at])))
+                .or_else(|| lines.iter().rposition(opens))
+                .unwrap_or(0);
+        }
+        self.lines = lines;
+        self.top = self.top.min(self.last_top());
+        let to = (to as u32).min(self.last_line());
+        self.cursor = self.on_line(to, self.cell);
+        if self.carried {
+            self.carry_cursor();
+        } else {
+            self.show_cursor();
         }
     }
 
@@ -363,6 +401,7 @@ impl Reader {
     pub fn go_to(&mut self, to: Position) {
         self.cursor = self.on_text(to);
         self.cell = Some(cell_at(self.text(self.cursor.line), self.cursor.column));
+        self.carried = false;
         self.show_cursor();
     }
 
@@ -371,6 +410,7 @@ impl Reader {
             return;
         }
         let from = self.cursor;
+        self.carried = false;
         match step {
             Step::Move(motion) => {
                 let Some(to) = self.after(from, motion, count, self.cell) else {
@@ -636,6 +676,7 @@ impl Reader {
         count: u32,
         search: Option<&Search>,
         is_list: bool,
+        icon: impl Fn(&Target) -> Option<String>,
     ) -> Vec<Line> {
         let selected = self.selected();
         let end = first.saturating_add(count).min(self.count());
@@ -661,12 +702,9 @@ impl Reader {
                     ))
                 });
                 let has_icon = is_list || line.kind == LineKind::Heading;
-                let icon = line.target.as_ref().filter(|_| has_icon);
+                let target = line.target.as_ref().filter(|_| has_icon);
                 Line {
-                    icon: icon.map(|target| match target {
-                        Target::Folder { .. } => icon::FOLDER.into(),
-                        Target::File { path, .. } => icon::file(path).into(),
-                    }),
+                    icon: target.and_then(&icon),
                     detail: line.detail.clone(),
                     added: line.added,
                     removed: line.removed,

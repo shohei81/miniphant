@@ -88,6 +88,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
 | `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
 | `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
+| `<leader>ao` | `session.overview` | All sessions of all machines, in groups by what they do ([below](#the-overview)) |
 | `<leader>fb` | `session.find` | Find a session on any machine, or an earlier conversation |
 | `<leader>fr` | `session.resume` | Earlier conversations alone ([below](#ending-and-going-on)) |
 | `<leader>au` | `session.reopen` | Open what ended last again |
@@ -100,8 +101,8 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>tt` | `terminal.toggle` | Show or hide the session's shell |
 | `<leader>tk` | `terminal.kill` | End the shell |
 
-While the sidebar has the keyboard, `session.*` and `terminal.kill` are about
-the session under its cursor. Sessions of the same name and agent on one
+While the sidebar or the overview has the keyboard, `session.*` and
+`terminal.kill` are about the session under its cursor. Sessions of the same name and agent on one
 machine show their number beside the name.
 
 ### Starting a session
@@ -161,6 +162,28 @@ Nothing is lost when you end an agent: it keeps its conversation.
   outside of Miniphant, the one used last first. Type what it was about, the folder or the
   agent. One that a session has open leads there. `<leader>fb` has them below
   the sessions.
+
+### The overview
+
+`<leader>ao` lists the sessions of all machines in groups: those that wait for
+you, those at work, those that finished since you looked, and those at rest;
+last the machines that are not connected. A line has the session's name and
+number, its agent, machine and branch, the lines it changed, since when it is
+so, and what it asks, does or is about; a narrow window leaves out what matters
+least. It changes by itself, and the cursor stays on its session.
+
+It is a text, read with Vim's motions and searched with `/`, and has the keys of
+the sidebar: `Enter`, `l`, `<C-v>`, `<C-x>` and `<C-t>` open the session, `x` ends
+it, `r` renames it, `p` pins it, `a` starts one.
+
+| Key | |
+| --- | --- |
+| `1` … `4` | Only this group; the same again, or `Esc`, shows all |
+| `f` | The next group that has sessions, then all |
+| `]]`, `[[` | The next group, the previous one |
+| `q` | Back to the session it was opened over |
+
+When it is open already, in whichever tab, `<leader>ao` goes there.
 
 ### Another model or another agent
 
@@ -324,6 +347,7 @@ last; `q` goes back.
 | `Enter`, `gf` | `read.open` | What the line names | The same as `za`; on a message with files, opens them beside it, with a number that one |
 | `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed |
 | `-` | `read.parent` | The folder above | |
+| `f` | `read.group` | In the overview, the next group | |
 | `r` | `read.reload` | Load it again | |
 | `q` | `read.close` | Close it, or go back to the session | |
 | `i` `a` | `read.type` | Back to the live shell | To the composer |

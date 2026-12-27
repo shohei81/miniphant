@@ -97,6 +97,8 @@ pub enum View {
     Execution { session: SessionRef },
     /// The commands and their keys.
     Help,
+    /// The sessions of all machines, in groups by what they do.
+    Overview,
 }
 
 /// What a key means depends on it; the status line names it.
@@ -267,6 +269,8 @@ pub struct SessionInfo {
     pub chat: bool,
     /// Of its working tree; none outside of a repository.
     pub changes: Option<Changes>,
+    /// When its status changed last, in seconds since the Unix epoch.
+    pub active_at: Option<u64>,
     /// A [`Conversation::id`]: what is said in it can be gone on with once it
     /// has ended.
     pub conversation: Option<String>,
@@ -425,8 +429,8 @@ pub struct Folder {
 }
 
 /// The text of a window that shows [`View::Files`], [`View::File`],
-/// [`View::Diff`] or a shell's frozen terminal. [`View::Help`] the desk
-/// writes itself.
+/// [`View::Diff`] or a shell's frozen terminal. [`View::Help`] and
+/// [`View::Overview`] the desk writes itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Text {
     pub lines: Vec<TextLine>,
@@ -473,6 +477,9 @@ pub enum Paint {
     Group,
     /// The name of a command: quiet.
     Command,
+    /// How many lines came and went.
+    Added,
+    Removed,
     /// A mode, in the colour of its label in the status line.
     ModeNormal,
     ModeInsert,
@@ -504,6 +511,9 @@ pub enum Target {
     File {
         path: String,
         line: Option<u32>,
+    },
+    Session {
+        session: SessionRef,
     },
 }
 
@@ -1594,7 +1604,7 @@ pub struct Line {
     pub selected: Option<(u32, u32)>,
     /// What the search found in it, likewise.
     pub found: Vec<(u32, u32)>,
-    /// In a list of files, and at the heading of a file's changes.
+    /// In a list of files or sessions, and at the heading of a file's changes.
     pub icon: Option<String>,
     /// See [`TextLine::detail`].
     pub detail: String,

@@ -289,6 +289,7 @@ impl Desk {
             terminal.own = None;
         }
         terminal.question = question.filter(|_| terminal.asks);
+        self.renew_overview();
         self.tidy();
     }
 

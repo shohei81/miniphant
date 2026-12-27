@@ -355,6 +355,8 @@ pub enum DeskView {
     Execution { session: DeskSessionRef },
     /// The commands and their keys.
     Help,
+    /// The sessions of all machines, in groups by what they do.
+    Overview,
 }
 
 /// What a key means depends on it; the status line names it.
@@ -420,6 +422,9 @@ pub struct DeskSession {
     pub chat: bool,
     /// Of its working tree; none outside of a repository.
     pub changes: Option<DeskChanges>,
+    /// When its status changed last, in seconds since the Unix epoch.
+    #[uniffi(default = None)]
+    pub active_at: Option<u64>,
     /// What is said in it can be gone on with once it has ended.
     #[uniffi(default = None)]
     pub conversation: Option<String>,
@@ -455,8 +460,8 @@ pub struct DeskHarnessRow {
 }
 
 /// The text of a window that shows [`DeskView::Files`], [`DeskView::File`],
-/// [`DeskView::Diff`] or a shell's frozen terminal. [`DeskView::Help`] the desk
-/// writes itself.
+/// [`DeskView::Diff`] or a shell's frozen terminal. [`DeskView::Help`] and
+/// [`DeskView::Overview`] the desk writes itself.
 #[uniffi::remote(Record)]
 pub struct DeskText {
     pub lines: Vec<DeskTextLine>,
@@ -506,6 +511,9 @@ pub enum DeskTarget {
     File {
         path: String,
         line: Option<u32>,
+    },
+    Session {
+        session: DeskSessionRef,
     },
 }
 
@@ -1501,7 +1509,7 @@ pub struct DeskLine {
     pub selected: Option<DeskColumns>,
     /// What the search found in it, likewise.
     pub found: Vec<DeskColumns>,
-    /// In a list of files, and at the heading of a file's changes.
+    /// In a list of files or sessions, and at the heading of a file's changes.
     pub icon: Option<String>,
     /// See [`DeskTextLine::detail`].
     pub detail: String,
@@ -1644,6 +1652,9 @@ pub enum DeskPaint {
     Group,
     /// The name of a command: quiet.
     Command,
+    /// How many lines came and went.
+    Added,
+    Removed,
     /// A mode, in the colour of its label in the status line.
     ModeNormal,
     ModeInsert,

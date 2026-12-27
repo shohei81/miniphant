@@ -61,6 +61,9 @@ impl Desk {
             }
             return;
         }
+        if self.in_overview() && self.group.is_some() {
+            return self.show_group(None);
+        }
         self.marks = false;
         // A shell this device may only watch can be read all the same.
         let pane = self.pane();
@@ -122,7 +125,7 @@ impl Desk {
             "read.reload" if is_frozen => return out.push(Effect::Freeze { window }),
             "read.reload" => {
                 if let Content::Text(view) = &pane.content
-                    && *view != View::Help
+                    && !matches!(view, View::Help | View::Overview)
                 {
                     let view = view.clone();
                     out.push(Effect::Load { window, view });
@@ -130,6 +133,12 @@ impl Desk {
                 return;
             }
             "read.parent" => return self.go_up(out),
+            "read.group" => {
+                if self.in_overview() {
+                    self.next_group();
+                }
+                return;
+            }
             // In a list of files the sides are the folders above and below.
             "read.left" | "read.right" if is_list => {
                 return if command == "read.left" {
@@ -209,12 +218,13 @@ impl Desk {
             .text
             .as_ref()
             .and_then(|text| text.line()?.target.clone());
-        let (Some(target), Some(session)) = (target, pane.content.session().cloned()) else {
-            return;
-        };
-        let (view, land) = match target {
-            Target::Folder { path } => (View::Files { session, path }, None),
-            Target::File { path, line } => (View::File { session, path }, line.map(Land::at)),
+        let (view, land) = match (target, pane.content.session().cloned()) {
+            (Some(Target::Session { session }), _) => return self.go_to_session(session, place),
+            (Some(Target::Folder { path }), Some(session)) => (View::Files { session, path }, None),
+            (Some(Target::File { path, line }), Some(session)) => {
+                (View::File { session, path }, line.map(Land::at))
+            }
+            _ => return,
         };
         self.open_view(view, land, place, out);
     }
@@ -368,6 +378,7 @@ impl Desk {
                 let paths = lines.iter().filter_map(|line| match line.target.as_ref()? {
                     Target::Folder { path } => Some(format!("`{path}/`")),
                     Target::File { path, .. } => Some(format!("`{path}`")),
+                    Target::Session { .. } => None,
                 });
                 Some(paths.collect::<Vec<_>>().join("\n"))
             }
@@ -564,12 +575,14 @@ impl Desk {
 
     // ── The keys ───────────────────────────────────────────────────────
 
-    /// Writes [`View::Help`] into the windows that show it.
+    /// Writes [`View::Help`], and the overview, into the windows that show
+    /// them.
     pub(super) fn write_help(&mut self) {
         for pane in self.panes.values_mut() {
             pane.cells = None;
         }
         self.fit_help();
+        self.fit_overview();
     }
 
     /// Writes it anew where the window has got another width since.
@@ -591,7 +604,7 @@ impl Desk {
     }
 
     /// How many cells of a line fit in a window, whichever app draws it.
-    fn cells(&self, window: WindowId) -> usize {
+    pub(super) fn cells(&self, window: WindowId) -> usize {
         let width = self.layout.frame(window).width - 2.0 * EDGE;
         (width / self.layout.space().cell_width).max(0.0) as usize
     }
@@ -765,7 +778,7 @@ fn wrapped(text: &str, cells: usize) -> Vec<&str> {
 
 /// A line of columns: the text of each, how many cells it takes with the
 /// space after it, and what it is painted as.
-fn painted(columns: &[(&str, usize, Option<Paint>)]) -> TextLine {
+pub(super) fn painted(columns: &[(&str, usize, Option<Paint>)]) -> TextLine {
     let mut line = TextLine::default();
     let mut at = 0;
     for (text, cells, paint) in columns {

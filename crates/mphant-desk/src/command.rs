@@ -21,6 +21,7 @@
 //! | `agent.attach` `agent.dialog`: its own screen | `<leader>af` `<leader>ap` |
 //! | `agent.steps`: all it did | `<leader>ax` |
 //! | `agent.model`: another model, effort or agent | `<leader>am` |
+//! | `session.overview`: all of them, in groups | `<leader>ao` |
 //! | `session.find` `session.last` | `<leader>fb` `<leader>al` |
 //! | `session.resume`: an earlier conversation | `<leader>fr` |
 //! | `session.reopen`: what ended last | `<leader>au` |
@@ -58,7 +59,10 @@
 //! - `file.*`, `diff.show` and `<CR>` on a file open in the focused window.
 //!   Over a session, `q` goes back to it; elsewhere it closes the window.
 //! - `session.*` and `terminal.kill` are about the session under the
-//!   sidebar's cursor while the sidebar has the keyboard.
+//!   cursor while the sidebar or the overview has the keyboard.
+//! - `session.overview` opens in the focused window, or goes to where it is
+//!   open already. It has the sidebar's keys; `1` to `4` list one group
+//!   alone, the same again or `<Esc>` all of them.
 //! - `session.close` and `terminal.kill` ask while the session works; the
 //!   same command again within five seconds ends it. What ended comes back with
 //!   `session.reopen`, first what the window says has ended there, then the
@@ -194,6 +198,7 @@ impl Spec {
             "session.resume" => "history",
             "session.reopen" => "undo-2",
             "read.quote" => "message-square",
+            "session.overview" => "list-tree",
             "session.find" => "search",
             "session.last" => "arrow-left-right",
             "session.next" => "arrow-down",
@@ -307,6 +312,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.dialog", &["<leader>ap"], "Agent's own screen", "エージェントの画面を開く"),
     spec("agent.steps", &["<leader>ax"], "Everything the agent did", "エージェントの実行内容"),
     spec("agent.model", &["<leader>am"], "Change model, effort or agent", "モデル・エフォート・エージェントを変える"),
+    spec("session.overview", &["<leader>ao"], "Overview of all sessions", "全セッションの一覧"),
     spec("session.find", &["<leader>fb"], "Find session", "セッションを探す"),
     spec("session.last", &["<leader>al"], "Last session", "直前のセッション"),
     spec("session.next", &["<leader>]"], "Next session", "次のセッション"),
@@ -411,6 +417,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.open_below", &["<C-x>"], "Open below", "下に開く"),
     spec("read.open_tab", &["<C-t>"], "Open in a new tab", "新しいタブで開く"),
     spec("read.parent", &["-"], "Folder above", "上のフォルダ"),
+    spec("read.group", &["f"], "Next group of the overview", "一覧の次のグループ"),
     spec("read.reload", &["r"], "Load again", "読み直す"),
     spec("read.close", &["q"], "Close", "閉じる"),
     spec("read.quote", &["c"], "Quote to the agent", "エージェントに引用"),
@@ -422,7 +429,7 @@ pub(crate) const ALL: &[Spec] = &[
 /// Normal mode.
 pub(crate) const READING: &[(&str, &str)] = &[("H", "tab.previous"), ("L", "tab.next")];
 
-/// The same in the sidebar alone, where they come before all others.
+/// The same in the sidebar and the overview alone, where they come before all others.
 pub(crate) const SIDEBAR: &[(&str, &str)] = &[
     ("l", "read.open"),
     ("<Right>", "read.open"),

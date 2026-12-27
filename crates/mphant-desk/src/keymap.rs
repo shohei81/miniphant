@@ -14,7 +14,7 @@ pub(crate) enum Scope {
     Normal,
     /// In a text or a conversation; the keys of `Normal` work there too.
     Reading,
-    /// In the sidebar, those of `Reading` too.
+    /// In the sidebar and the overview, those of `Reading` too.
     Sidebar,
     /// In the composer's Normal mode, those of `Normal` too.
     Composer,

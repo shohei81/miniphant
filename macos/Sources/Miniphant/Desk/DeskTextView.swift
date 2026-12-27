@@ -99,6 +99,8 @@ final class TextCanvas: NSView {
             case .key: accent
             case .group: magenta
             case .command: quiet
+            case .added: added
+            case .removed: removed
             case .modeNormal: normal
             case .modeInsert: insert
             case .modeVisual: visual

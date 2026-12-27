@@ -198,7 +198,11 @@ impl App {
                     self.show_steps(window, session);
                 }
                 View::Execution { .. } => self.show_empty(window, false),
-                View::Files { .. } | View::File { .. } | View::Diff { .. } | View::Help => {
+                View::Files { .. }
+                | View::File { .. }
+                | View::Diff { .. }
+                | View::Help
+                | View::Overview => {
                     let picture =
                         matches!(&window.view, View::File { path, .. } if is_picture(path));
                     if window.problem.is_some() {

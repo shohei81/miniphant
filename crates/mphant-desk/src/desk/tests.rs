@@ -5,6 +5,7 @@ mod changing;
 mod compose;
 mod connect;
 mod keys;
+mod overview;
 mod past;
 mod pickers;
 mod reading;
@@ -44,6 +45,7 @@ fn machines() -> Vec<Machine> {
         status,
         chat: agent.is_some(),
         changes: None,
+        active_at: None,
         conversation: None,
         model: None,
         effort: None,
@@ -388,6 +390,7 @@ impl App {
                     View::Diff { .. } => "diff".into(),
                     View::Execution { .. } => "steps".into(),
                     View::Help => "help".into(),
+                    View::Overview => "overview".into(),
                 };
                 let star = if window.focused { "*" } else { "" };
                 format!("{view}{star}")

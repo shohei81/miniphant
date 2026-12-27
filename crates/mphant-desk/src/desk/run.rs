@@ -275,6 +275,7 @@ impl Desk {
             "agent.dialog" => self.open_dialog(),
             "agent.steps" => self.show_steps(out),
             "agent.model" => self.pick_change(StripPart::Model, out),
+            "session.overview" => self.show_overview(out),
             "session.find" => self.pick_session(out),
             "session.resume" => self.pick_past(out),
             "session.reopen" => self.reopen(out),
@@ -578,7 +579,7 @@ impl Desk {
         let pane = self.pane_mut();
         pane.under = under;
         pane.land = land;
-        if pane.content.has_lines() {
+        if pane.content.has_lines() && view != View::Overview {
             out.push(Effect::Load { window, view });
         }
     }

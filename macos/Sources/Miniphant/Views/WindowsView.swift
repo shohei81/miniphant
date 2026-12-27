@@ -208,6 +208,7 @@ private struct WindowView: View {
             case .execution(let session):
                 ExecutionWindow(model: model, window: window, session: session)
             case .help: text(lang.t("Commands and keys", "コマンドとキー"))
+            case .overview: text(lang.t("Overview", "一覧"))
             }
         }
     }

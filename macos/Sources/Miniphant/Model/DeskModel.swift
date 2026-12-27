@@ -300,8 +300,8 @@ final class DeskModel {
                     id: session.id, agent: session.agent, name: session.name,
                     title: session.title, cwd: session.cwd, branch: session.branch,
                     status: session.status, chat: session.chat, changes: session.changes,
-                    conversation: session.conversation, model: session.model,
-                    effort: session.effort, pinned: session.pinned)
+                    activeAt: session.activeAt, conversation: session.conversation,
+                    model: session.model, effort: session.effort, pinned: session.pinned)
             })
     }
 
@@ -955,7 +955,7 @@ final class DeskModel {
                     text = DeskTexts.changes(
                         try await machine.changes(session: session.session, turn: turn),
                         turn: turn, in: lang)
-                case .empty, .session, .execution, .help:
+                case .empty, .session, .execution, .help, .overview:
                     return
                 }
             } catch {
@@ -1204,7 +1204,7 @@ extension DeskView {
         case .session(let session, _), .files(let session, _), .file(let session, _),
             .diff(let session, _), .execution(let session):
             session
-        case .empty, .help: nil
+        case .empty, .help, .overview: nil
         }
     }
 
@@ -1216,6 +1216,7 @@ extension DeskView {
         case .diff: Glyph.fileDiff.rawValue
         case .execution: Glyph.activity.rawValue
         case .help: Glyph.keyboard.rawValue
+        case .overview: "list-tree"
         case .session, .empty: nil
         }
     }
@@ -1224,7 +1225,7 @@ extension DeskView {
     var conversation: DeskSessionRef? {
         switch self {
         case .session(let session, true), .execution(let session): session
-        case .session, .files, .file, .diff, .empty, .help: nil
+        case .session, .files, .file, .diff, .empty, .help, .overview: nil
         }
     }
 }

@@ -746,7 +746,7 @@ impl App {
             | View::File { session, .. }
             | View::Diff { session, .. }
             | View::Execution { session } => Some(session),
-            View::Empty | View::Help => None,
+            View::Empty | View::Help | View::Overview => None,
         });
 
         self.set_side(shown.sidebar.right);

@@ -55,6 +55,7 @@ fn shows(view: &View) -> Option<&'static str> {
         View::Diff { .. } => Some("file-diff"),
         View::Execution { .. } => Some("activity"),
         View::Help => Some("keyboard"),
+        View::Overview => Some("list-tree"),
     }
 }
 

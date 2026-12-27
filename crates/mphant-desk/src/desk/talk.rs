@@ -159,6 +159,7 @@ impl Desk {
         blocks: Vec<Block>,
         out: &mut Vec<Effect>,
     ) {
+        self.changed = Some(Instant::now());
         let all = self.blocks.entry(session.clone()).or_default();
         let same = same.min(all.len());
         let old = all.split_off(same);

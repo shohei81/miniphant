@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::compose::is_send;
+use super::overview::Group;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
@@ -132,6 +133,8 @@ enum Timer {
     Invite,
     /// What was copied has been marked for long enough.
     Copied,
+    /// The overview is not what it could be.
+    Overview,
 }
 
 impl Desk {
@@ -253,7 +256,8 @@ impl Desk {
                 Fate::Pass
             }
             Place::Nobody => {
-                let scope = if self.sidebar.focused {
+                let is_list = self.in_overview();
+                let scope = if self.sidebar.focused || is_list {
                     Scope::Sidebar
                 } else if self.is_free() || self.reads_text() || self.talks(self.pane()) {
                     Scope::Reading
@@ -263,7 +267,9 @@ impl Desk {
                     Scope::Normal
                 };
                 let is_count = key.text().is_some_and(|c| matches!(c, '1'..='9'));
-                if is_count {
+                if is_list && let Some(group) = key.text().and_then(Group::keyed) {
+                    self.show_group(Some(group));
+                } else if is_count {
                     self.follow(Sequence::new(scope), key, out);
                 } else if !self.begins(scope, key, out) && key.is(Code::Esc) {
                     self.escape(out);
@@ -436,6 +442,7 @@ impl Desk {
         info: TerminalInfo,
         out: &mut Vec<Effect>,
     ) {
+        self.changed = Some(Instant::now());
         let is_dialog = |info: &TerminalInfo| info.input.is_some_and(|input| input.dialog);
         let typing = info.typing;
         let terminal = self.terminals.entry(session.clone()).or_default();
@@ -617,6 +624,9 @@ impl Desk {
         if let Some((_, since)) = self.copied {
             timers.push((since + COPIED, Timer::Copied));
         }
+        if let Some(at) = self.overview_until() {
+            timers.push((at, Timer::Overview));
+        }
         if let Some((_, since)) = &self.confirm {
             timers.push((*since + CONFIRM, Timer::Confirm));
         }
@@ -671,6 +681,7 @@ impl Desk {
             Timer::Find => self.find(out),
             Timer::Invite => self.invite_ended(),
             Timer::Copied => self.copied = None,
+            Timer::Overview => self.renew_overview(),
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.assumed = None;
