@@ -133,7 +133,7 @@ impl Search {
     }
 
     /// Where it stands in a line, in characters.
-    pub fn in_line<'a>(&'a self, line: &'a str) -> impl Iterator<Item = (u32, u32)> + 'a {
+    pub fn in_line(&self, line: &str) -> impl Iterator<Item = (u32, u32)> {
         let mut here = Place::start(line);
         iter::from_fn(move || {
             loop {

@@ -1,5 +1,6 @@
 //! The cursor in a conversation, and in the steps of an agent alone.
 
+use std::ops::Range;
 use std::time::Instant;
 
 use super::run::Where;
@@ -16,6 +17,13 @@ pub(super) struct Spot {
 }
 
 impl Spot {
+    /// The line of a block, when it has one, and so many steps.
+    fn all_in(block: usize, has_line: bool, steps: usize) -> impl DoubleEndedIterator<Item = Self> {
+        let line = has_line.then_some(None);
+        let all = line.into_iter().chain((0..steps).map(Some));
+        all.map(move |step| Self { block, step })
+    }
+
     fn seq(self, blocks: &[Block]) -> u64 {
         let block = &blocks[self.block];
         self.step.map_or(block.seq, |step| block.steps[step].seq)
@@ -36,35 +44,28 @@ impl Desk {
     }
 
     /// Where the cursor can be, from the top to the bottom.
-    fn spots(&self, pane: &Pane) -> Vec<Spot> {
-        let blocks = self.talk_blocks(pane).unwrap_or_default();
+    fn spots(&self, pane: &Pane) -> impl DoubleEndedIterator<Item = Spot> {
+        self.spots_in(pane, 0..usize::MAX)
+    }
+
+    /// The same in some of the blocks.
+    fn spots_in(&self, pane: &Pane, blocks: Range<usize>) -> impl DoubleEndedIterator<Item = Spot> {
+        let all = self.talk_blocks(pane).unwrap_or_default();
         let only_steps = pane.content.steps_of().is_some();
-        let mut spots = Vec::new();
-        for (at, block) in blocks.iter().enumerate() {
+        (blocks.start..blocks.end.min(all.len())).flat_map(move |at| {
+            let block = &all[at];
             // Steps that cannot be folded have no line of their own.
             let has_line = !only_steps && (block.folds || block.steps.is_empty());
-            if has_line {
-                spots.push(Spot {
-                    block: at,
-                    step: None,
-                });
-            }
-            if only_steps || !block.folds || pane.unfolded.contains(&block.seq) {
-                spots.extend((0..block.steps.len()).map(|step| Spot {
-                    block: at,
-                    step: Some(step),
-                }));
-            }
-        }
-        spots
+            let has_steps = only_steps || !block.folds || pane.unfolded.contains(&block.seq);
+            Spot::all_in(at, has_line, if has_steps { block.steps.len() } else { 0 })
+        })
     }
 
     /// Which of them it is on; the nearest before when that one is gone.
-    fn spot(&self, pane: &Pane, spots: &[Spot]) -> Option<usize> {
+    fn spot(&self, pane: &Pane) -> Option<Spot> {
         let blocks = self.talk_blocks(pane)?;
-        let last = spots.len().checked_sub(1)?;
         let Some(block) = pane.block else {
-            return Some(last);
+            return self.spots(pane).next_back();
         };
         let is_before = |spot: &Spot| {
             let here = &blocks[spot.block];
@@ -74,16 +75,16 @@ impl Desk {
                         .step
                         .is_none_or(|step| pane.step.is_some_and(|seq| here.steps[step].seq <= seq))
         };
-        Some(spots.iter().rposition(is_before).unwrap_or(0))
+        let mut before = self.spots_in(pane, up_to(blocks, block));
+        before.rfind(is_before).or_else(|| self.spots(pane).next())
     }
 
     /// The cursor's block and step, by their numbers.
     pub(super) fn cursor_in_talk(&self, pane: &Pane) -> (Option<u64>, Option<u64>) {
-        let spots = self.spots(pane);
-        let (Some(blocks), Some(at)) = (self.talk_blocks(pane), self.spot(pane, &spots)) else {
+        let (Some(blocks), Some(spot)) = (self.talk_blocks(pane), self.spot(pane)) else {
             return (None, None);
         };
-        let Spot { block, step } = spots[at];
+        let Spot { block, step } = spot;
         let block = &blocks[block];
         (Some(block.seq), step.map(|step| block.steps[step].seq))
     }
@@ -99,7 +100,7 @@ impl Desk {
         let Some(pane) = self.panes.get(&window) else {
             return;
         };
-        let is_last = self.spots(pane).last() == Some(&spot);
+        let is_last = self.spots(pane).next_back() == Some(spot);
         let Some(block) = self.talk_blocks(pane).map(|blocks| &blocks[spot.block]) else {
             return;
         };
@@ -129,11 +130,13 @@ impl Desk {
         let Some(blocks) = self.talk_blocks(pane) else {
             return;
         };
-        let spots = self.spots(pane);
         // The line over the steps and the first of them have one number.
-        let to = spots.iter().rfind(|spot| spot.seq(blocks) == seq);
-        let Some(&to) = to else { return };
-        let here = self.spot(pane, &spots).map(|at| spots[at]);
+        let near = up_to(blocks, seq);
+        let to = self
+            .spots_in(pane, near)
+            .rfind(|spot| spot.seq(blocks) == seq);
+        let Some(to) = to else { return };
+        let here = self.spot(pane);
         if pane.leaving && here.is_some_and(|here| here.block == to.block) {
             return;
         }
@@ -240,20 +243,17 @@ impl Desk {
             }
             _ => {}
         }
-        let spots = self.spots(self.pane());
-        let Some(at) = self.spot(self.pane(), &spots) else {
+        let Some(here) = self.spot(self.pane()) else {
             return;
         };
-        let here = spots[at];
         let times = count.unwrap_or(1).clamp(1, 9999);
         let by = times as i32;
         let scroll = |by| Effect::Scroll { window, by };
         match command {
             "read.down" | "read.up" => {
                 let down = command == "read.down";
-                let to = self.along_steps(&spots, at, times as usize, down);
-                if to != at {
-                    return self.go_to_spot(spots[to], out);
+                if let Some(to) = self.along_steps(here, times as usize, down) {
+                    return self.go_to_spot(to, out);
                 }
                 self.pane_mut().leaving = true;
                 out.push(scroll(Scroll::Lines(if down { by } else { -by })));
@@ -263,16 +263,17 @@ impl Desk {
             "read.page_down" => out.push(scroll(Scroll::HalfPages(by * 2))),
             "read.page_up" => out.push(scroll(Scroll::HalfPages(-by * 2))),
             "read.top" => {
-                self.put(window, spots[0]);
+                let first = self.spots(self.pane()).next();
+                self.put(window, first.unwrap_or(here));
                 self.pane_mut().marked = true;
                 out.push(scroll(Scroll::Top));
             }
             "read.bottom" => self.go_to_end(out),
             "read.next_message" | "read.next_paragraph" => {
-                let starts = self.starts(&spots, command == "read.next_paragraph");
-                let mut after = starts.into_iter().filter(|start| *start > at);
-                match after.nth(times as usize - 1) {
-                    Some(to) => self.go_to_spot(spots[to], out),
+                let starts = self.starts(command == "read.next_paragraph");
+                let to = starts.filter(|start| *start > here).nth(times as usize - 1);
+                match to {
+                    Some(to) => self.go_to_spot(to, out),
                     None => {
                         self.go_to_end(out);
                         self.pane_mut().marked = true;
@@ -280,10 +281,12 @@ impl Desk {
                 }
             }
             "read.previous_message" | "read.previous_paragraph" => {
-                let starts = self.starts(&spots, command == "read.previous_paragraph");
-                let mut before = starts.into_iter().rev().filter(|start| *start < at);
-                let to = before.nth(times as usize - 1).unwrap_or(0);
-                self.go_to_spot(spots[to], out);
+                let starts = self.starts(command == "read.previous_paragraph").rev();
+                let to = starts
+                    .filter(|start| *start < here)
+                    .nth(times as usize - 1)
+                    .or_else(|| self.spots(self.pane()).next());
+                self.go_to_spot(to.unwrap_or(here), out);
             }
             "read.search" => self.ask_search(false),
             "read.search_back" => self.ask_search(true),
@@ -335,33 +338,31 @@ impl Desk {
         });
     }
 
-    /// Where `j` or `k` leads among steps that are on show; `at` when they
-    /// end there.
-    fn along_steps(&self, spots: &[Spot], at: usize, times: usize, down: bool) -> usize {
-        let only_steps = self.pane().content.steps_of().is_some();
-        let block = spots[at].block;
-        let is_near = |spot: &&Spot| only_steps || spot.block == block;
-        let steps = if down {
-            spots[at + 1..].iter().take_while(is_near).count()
+    /// Where `j` or `k` leads among steps that are on show; none when they
+    /// end here.
+    fn along_steps(&self, here: Spot, times: usize, down: bool) -> Option<Spot> {
+        let pane = self.pane();
+        let near = if pane.content.steps_of().is_some() {
+            0..usize::MAX
         } else {
-            spots[..at].iter().rev().take_while(is_near).count()
+            here.block..here.block + 1
         };
+        let spots = self.spots_in(pane, near);
         if down {
-            at + times.min(steps)
+            spots.filter(|spot| *spot > here).take(times).last()
         } else {
-            at - times.min(steps)
+            spots.rev().filter(|spot| *spot < here).take(times).last()
         }
     }
 
     /// Where blocks begin; only what the user said with `by_user`.
-    fn starts(&self, spots: &[Spot], by_user: bool) -> Vec<usize> {
+    fn starts(&self, by_user: bool) -> impl DoubleEndedIterator<Item = Spot> {
         let pane = self.pane();
         let blocks = self.talk_blocks(pane).unwrap_or_default();
         let by_user = by_user && pane.content.steps_of().is_none();
-        (0..spots.len())
-            .filter(|at| *at == 0 || spots[at - 1].block != spots[*at].block)
-            .filter(|at| !by_user || blocks[spots[*at].block].user)
-            .collect()
+        (0..blocks.len())
+            .filter(move |at| !by_user || blocks[*at].user)
+            .filter_map(move |at| self.spots_in(pane, at..at + 1).next())
     }
 
     fn block_and_step(&self, spot: Spot) -> Option<(&Block, Option<&Step>)> {
@@ -375,9 +376,7 @@ impl Desk {
 
     /// The text of what the cursor is on.
     pub(super) fn said_here(&self) -> Option<String> {
-        let spots = self.spots(self.pane());
-        let at = self.spot(self.pane(), &spots)?;
-        Some(self.text_of(spots[at]))
+        Some(self.text_of(self.spot(self.pane())?))
     }
 
     /// What `y` copies.
@@ -458,11 +457,10 @@ impl Desk {
     /// input and output of a step, or the steps of a block.
     pub(super) fn fold(&mut self, fold: Option<bool>, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
-        let spots = self.spots(self.pane());
-        let Some(at) = self.spot(self.pane(), &spots) else {
+        let Some(here) = self.spot(self.pane()) else {
             return;
         };
-        let Some((block, step)) = self.block_and_step(spots[at]) else {
+        let Some((block, step)) = self.block_and_step(here) else {
             return;
         };
         let (seq, folds, step) = (block.seq, block.folds, step.map(|step| step.seq));
@@ -492,11 +490,7 @@ impl Desk {
             pane.unfolded.push(seq);
         }
         // The cursor stays on the line over the steps.
-        let head = Spot {
-            block: spots[at].block,
-            step: None,
-        };
-        self.put(window, head);
+        self.put(window, Spot { step: None, ..here });
     }
 
     fn hide_step(&mut self, seq: u64) {
@@ -531,9 +525,8 @@ impl Desk {
         pane.reading = true;
         pane.marked = false;
         let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
-        let spots = self.spots(self.pane());
-        let spot = spots
-            .into_iter()
+        let spot = self
+            .spots(self.pane())
             .find(|spot| spot.step.is_some() && spot.seq(blocks) == seq);
         if let Some(spot) = spot {
             self.put(self.layout.focus(), spot);
@@ -561,20 +554,16 @@ impl Desk {
 
     /// The messages and steps a search finds, folded or not, of those that
     /// count.
-    fn found_in_talk<'a>(
-        &'a self,
-        search: &'a Search,
-        counts: impl Fn(Spot) -> bool + 'a,
-    ) -> impl DoubleEndedIterator<Item = Spot> + 'a {
+    fn found_in_talk(
+        &self,
+        search: &Search,
+        counts: impl Fn(Spot) -> bool,
+    ) -> impl DoubleEndedIterator<Item = Spot> {
         let pane = self.pane();
         let blocks = self.talk_blocks(pane).unwrap_or_default();
         let only_steps = pane.content.steps_of().is_some();
-        let all = (0..blocks.len()).flat_map(move |block| {
-            let steps = (0..blocks[block].steps.len()).map(Some);
-            let line = (!only_steps).then_some(None);
-            let places = line.into_iter().chain(steps);
-            places.map(move |step| Spot { block, step })
-        });
+        let all = (0..blocks.len())
+            .flat_map(move |at| Spot::all_in(at, !only_steps, blocks[at].steps.len()));
         let has = move |step: &Step| {
             let detail = self.detail_here(step.seq);
             let texts = [
@@ -598,8 +587,7 @@ impl Desk {
     /// As [`match_here`](crate::reader::Reader::match_here), by messages and
     /// steps.
     pub(super) fn match_here_in_talk(&self, search: &Search) -> (usize, usize) {
-        let spots = self.spots(self.pane());
-        let here = self.spot(self.pane(), &spots).map(|at| spots[at]);
+        let here = self.spot(self.pane());
         let (mut at, mut all) = (0, 0);
         for spot in self.found_in_talk(search, |_| true) {
             all += 1;
@@ -614,8 +602,7 @@ impl Desk {
 
     /// Goes to the next match and tells whether it went past an end.
     pub(super) fn match_in_talk(&mut self, search: &Search, back: bool) -> Option<bool> {
-        let spots = self.spots(self.pane());
-        let here = spots[self.spot(self.pane(), &spots)?];
+        let here = self.spot(self.pane())?;
         let next = |ahead: bool| {
             let mut found = self.found_in_talk(search, move |spot| {
                 ahead == if back { spot < here } else { spot > here }
@@ -629,7 +616,9 @@ impl Desk {
         let ahead = next(true);
         let to = ahead.or_else(|| next(false))?;
         let wrapped = ahead.is_none();
-        if to.step.is_some() && !spots.contains(&to) {
+        let near = to.block..to.block + 1;
+        let is_on_show = self.spots_in(self.pane(), near).any(|spot| spot == to);
+        if to.step.is_some() && !is_on_show {
             let seq = self.talk_blocks(self.pane())?[to.block].seq;
             self.pane_mut().unfolded.push(seq);
         }
@@ -637,6 +626,13 @@ impl Desk {
         self.pane_mut().marked = true;
         Some(wrapped)
     }
+}
+
+/// The blocks that may have this number in them: up to the last one that does
+/// not begin after it.
+fn up_to(blocks: &[Block], seq: u64) -> Range<usize> {
+    let last = blocks.iter().rposition(|block| block.seq <= seq);
+    0..last.map_or(0, |last| last + 1)
 }
 
 /// What the agent does right now.
