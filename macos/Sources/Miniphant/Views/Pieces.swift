@@ -989,15 +989,122 @@ struct ConfirmSheet: View {
     var body: some View {
         SheetFrame(title: title, message: message, width: Size.dialog) {
         } actions: {
-            Button(lang.t("Cancel", "キャンセル")) { dismiss() }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-            Button(confirm) {
-                dismiss()
-                action()
+            SheetAnswers(answers: [
+                .init(title: confirm, kind: destructive ? .danger : .primary) {
+                    dismiss()
+                    action()
+                }
+            ])
+        }
+    }
+}
+
+/// *Cancel* and the answers a sheet takes. Return gives the one with the frame,
+/// which Tab and the arrows move: it begins on what the sheet is for or, where
+/// that ends something, on *Cancel*.
+struct SheetAnswers: View {
+    struct Answer {
+        let title: String
+        var kind = PillButtonStyle.Kind.normal
+        let action: () -> Void
+    }
+
+    private let answers: [Answer]
+    @ViewState private var chosen: Int
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.dismiss) private var dismiss
+
+    init(answers: [Answer]) {
+        self.answers = answers
+        _chosen = ViewState(initialValue: Self.first(of: answers.map(\.kind)))
+    }
+
+    /// The place of the answer Return gives at first, *Cancel* being 0.
+    static func first(of kinds: [PillButtonStyle.Kind]) -> Int {
+        kinds.contains(.danger) ? 0 : kinds.count
+    }
+
+    var body: some View {
+        let all = [Answer(title: lang.t("Cancel", "キャンセル")) { dismiss() }] + answers
+        HStack(spacing: Space.x8) {
+            ForEach(all.indices, id: \.self) { index in
+                Button(all[index].title, action: all[index].action)
+                    .buttonStyle(.pill(all[index].kind))
+                    .keyboardShortcut(index == chosen ? .defaultAction : nil)
+                    .focusable(false)
+                    // Around the button: on a red one it would not be seen.
+                    .padding(Space.x4)
+                    .holdsKeyboard(index == chosen, radius: Radius.row + Space.x4)
+                    .padding(-Space.x4)
+                    .accessibilityAddTraits(index == chosen ? .isSelected : [])
             }
-            .buttonStyle(.pill(destructive ? .danger : .primary))
-            .keyboardShortcut(.defaultAction)
+        }
+        .background {
+            AnswerKeys { by in
+                guard all.indices ~= chosen + by else { return false }
+                chosen += by
+                return true
+            } onReturn: {
+                all[chosen].action()
+            } onEscape: {
+                dismiss()
+            }
+        }
+    }
+}
+
+/// Has the keyboard of a sheet for its answers. SwiftUI gives buttons none unless
+/// the system is told to reach every control by Tab.
+private struct AnswerKeys: NSViewRepresentable {
+    /// To the next answer or the one before; false past the last.
+    let onMove: (Int) -> Bool
+    let onReturn: () -> Void
+    let onEscape: () -> Void
+
+    func makeNSView(context: Context) -> Holder { Holder() }
+
+    func updateNSView(_ holder: Holder, context: Context) { holder.keys = self }
+
+    final class Holder: NSView {
+        var keys: AnswerKeys?
+
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            switch event.specialKey {
+            case .leftArrow?: _ = keys?.onMove(-1)
+            case .rightArrow?: _ = keys?.onMove(1)
+            case .tab?: tab(1)
+            case .backTab?: tab(-1)
+            case .carriageReturn?, .enter?: keys?.onReturn()
+            default:
+                if event.characters == "\u{1b}" {
+                    keys?.onEscape()
+                } else {
+                    super.keyDown(with: event)
+                }
+            }
+        }
+
+        /// From the last answer around to the first, or on to a switch where the
+        /// system leads Tab there.
+        private func tab(_ by: Int) {
+            guard keys?.onMove(by) == false else { return }
+            if NSApplication.shared.isFullKeyboardAccessEnabled {
+                if by > 0 {
+                    window?.selectNextKeyView(nil)
+                } else {
+                    window?.selectPreviousKeyView(nil)
+                }
+            } else {
+                while keys?.onMove(-by) == true {}
+            }
         }
     }
 }

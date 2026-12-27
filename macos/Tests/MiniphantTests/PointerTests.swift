@@ -30,6 +30,17 @@ private struct Clicked {
 
     private func rest() async throws { try await Task.sleep(for: .milliseconds(60)) }
 
+    func press(_ characters: String, code: UInt16) async throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code))
+        window.firstResponder?.keyDown(with: event)
+        try await rest()
+    }
+
     /// `y` from the top.
     func click(_ x: CGFloat, _ y: CGFloat) async throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -140,4 +151,23 @@ private struct Clicked {
     defer { view.close() }
     for y in stride(from: 400.0 - 8, to: 200, by: -12) { try await view.click(600, y) }
     #expect(folds.contains(true), "\(folds)")
+}
+
+/// Return never ends anything at once: it takes *Cancel* until one has gone on to
+/// the red button.
+@MainActor
+@Test func returnTakesCancelWhereSomethingEnds() async throws {
+    #expect(SheetAnswers.first(of: [.danger]) == 0)
+    #expect(SheetAnswers.first(of: [.normal, .danger]) == 0)
+    #expect(SheetAnswers.first(of: [.primary]) == 1)
+    var ended = 0
+    let view = try await Clicked(
+        ConfirmSheet(title: "End?", message: "", confirm: "End", destructive: true) { ended += 1 },
+        width: 500, height: 300)
+    defer { view.close() }
+    try await view.press("\r", code: 36)
+    #expect(ended == 0)
+    try await view.press("\t", code: 48)
+    try await view.press("\r", code: 36)
+    #expect(ended == 1)
 }

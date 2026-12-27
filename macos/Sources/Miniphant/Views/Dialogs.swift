@@ -210,17 +210,14 @@ struct EndingSheet: View {
                 }
             }
         } actions: {
-            Button(lang.t("Cancel", "キャンセル")) { dismiss() }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-            Button(asks.button) {
-                dismiss()
-                model.carryOut(
-                    ending.act, keep: asks.letIn.map(\.id).filter { !going.contains($0) },
-                    itsMachine: asks.itsMachine != nil && itsMachine)
-            }
-            .buttonStyle(.pill(.danger))
-            .keyboardShortcut(.defaultAction)
+            SheetAnswers(answers: [
+                .init(title: asks.button, kind: .danger) {
+                    dismiss()
+                    model.carryOut(
+                        ending.act, keep: asks.letIn.map(\.id).filter { !going.contains($0) },
+                        itsMachine: asks.itsMachine != nil && itsMachine)
+                }
+            ])
         }
     }
 

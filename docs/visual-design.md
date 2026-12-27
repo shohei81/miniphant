@@ -585,6 +585,11 @@ secondary. The row at the bottom is a quiet button: `⇥` for the agent's own di
 answers
 keep the agent's words and order.
 
+**A sheet with answers.** *Cancel* first, then what else there is, the one that ends
+something last and in danger. Return gives the one with a line of 1 in `accent` around it,
+4 outside; Tab and the arrows move that. It begins on what the sheet is for, but on
+*Cancel* where something ends.
+
 **Popup.** What the agent opens itself, as its real terminal, cut to the rows that
 belong to it: a panel on `background` with a shadow, as wide as the column, 12 inside,
 under a quiet title row (32: the mark and the agent, 12 semibold in secondary; at the
