@@ -180,8 +180,8 @@ terminal.
 whatever menu, picker or question is open there. It is `open` with any of
 them, and a `dialog` when that stands in place of the text field: then a
 [conversation](session-view.md#in-the-apps) shows those rows over itself.
-When the hub cannot tell, it says none, as with Grok Build's dashboard, which has
-the whole screen: then they show all of the terminal.
+When the hub cannot tell, it says none, as with Grok Build's dashboard and
+opencode's `/diff`, which have the whole screen: then they show all of the terminal.
 
 **What stands around the field** (`AgentField`): the text written there and
 not sent, what the agent says of itself (its model, its mode, how full its

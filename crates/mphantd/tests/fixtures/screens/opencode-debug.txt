@@ -1,0 +1,37 @@
+# opencode 1.19.0: what it says of itself under /debug
+reads Plain, input 9-28 dialog
+holds [null,null]
+cursor 29 99 block hidden
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+
+        Debug                                                                            esc
+
+        Version    1.19.0 (latest)
+        Date       2026-12-27T02:49:53.493Z
+        OS         macOS 25.6.0 (arm64)
+        Terminal   xterm-256color
+        Session ID n/a
+        Model      local/scripted
+
+        Share this when reporting an issue.                                       copy enter
+
+
+
+
+                       ● Tip Themes support dark/light variants for both modes
+
+
+
+
+  ~/w1:main                                                                                 1.19.0
+

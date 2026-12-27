@@ -1,0 +1,37 @@
+# opencode 1.19.0: the list of sessions
+reads Plain, input 9-28 dialog
+holds [null,null]
+cursor 11 10 block faint
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+
+          Sessions                                                                     esc
+
+          Search
+
+          Today
+          Short title                                                                   w1
+          About beta                                                                    w1
+          About alpha                                                                   w1
+          Short title                                                                   w1
+          Short title                                                                   w1
+          Short title                                                                   w1
+          Short title                                                                   w1
+          About alpha                                                                   w1
+
+          pin/unpin ctrl+f  delete ctrl+d  rename ctrl+r
+
+
+
+
+  ~/w1:main                                                                                 1.19.0
+

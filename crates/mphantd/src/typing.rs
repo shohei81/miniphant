@@ -607,14 +607,20 @@ fn opencode(look: &Look) -> Field {
     if look.row(end).trim_start().starts_with('┃') {
         return Field::dialog(barred(look, end), end);
     }
+    let panel = |row: &usize| {
+        let row = look.row(*row);
+        row.trim_start().contains("     ") && row.ends_with(" esc")
+    };
+    // One without a line to write in has no cursor.
+    let over = match cursor.visible {
+        true => (cursor.row.saturating_sub(5)..cursor.row).find(panel),
+        false => (0..end).rev().find(panel),
+    };
+    if let Some(top) = over {
+        return Field::dialog(top, end);
+    }
     if !cursor.visible {
         return Field::unknown();
-    }
-    let panel = (cursor.row.saturating_sub(3)..cursor.row).find(|&row| {
-        look.row(row).trim_start().contains("     ") && look.row(row).ends_with(" esc")
-    });
-    if let Some(top) = panel {
-        return Field::dialog(top, end);
     }
     let Some(edge) = (cursor.row..=end).find(|&row| look.row(row).trim_start().starts_with("╹▀"))
     else {

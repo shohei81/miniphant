@@ -1,0 +1,37 @@
+# opencode 1.19.0: the panel of /export, with a name to write
+reads Plain, input 9-28 dialog
+holds [null,null]
+cursor 13 41 block
+alternate true
+title OC | Short title
+---
+
+  ┃
+  ┃  hello
+  ┃
+
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three         Export Options                                       esc
+
+     ▣  Build · Scri  Filename:
+
+                      session-ses_d4a9.md
+
+
+
+                       [x]  Include thinking
+                       [x]  Include tool details
+                       [x]  Include assistant metadata
+                       [ ]  Open without saving
+
+                      Press return to confirm, tab for options
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /private/tmp/mph/work                                                       15  ctrl+p commands
+
