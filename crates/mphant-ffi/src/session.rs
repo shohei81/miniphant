@@ -1,7 +1,10 @@
 //! Sessions: what they are, starting and ending them, and talking to their
 //! agents.
 
+use std::mem;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{Context, Waker};
 
 use mphant_client::{Answered, Folders, Opened, StartOptions, StepDetail};
 use mphant_protocol::{
@@ -669,7 +672,9 @@ impl Hub {
     /// conversation as it stands, read once either way. Replace the messages
     /// with what it returns (numbers start over with each call). A message
     /// that is not `done` is a step still running, or one waiting for the
-    /// user while the session's status is `Blocked`.
+    /// user while the session's status is `Blocked`. A call that fails, or
+    /// that Kotlin cancels, leaves the session again, unless it was followed
+    /// anew meanwhile; a cancelled task of Swift does not end the call.
     pub async fn follow_session(
         &self,
         session: String,
@@ -679,15 +684,15 @@ impl Hub {
         self.listeners
             .lock()
             .expect("listeners lock")
-            .insert(session.clone(), listener);
-        let followed = reply(self.client.follow_session(session.clone(), limit).await);
-        if followed.is_err() {
-            self.listeners
-                .lock()
-                .expect("listeners lock")
-                .remove(&session);
-        }
-        followed
+            .insert(session.clone(), listener.clone());
+        let asked = Asked {
+            hub: self,
+            session: &session,
+            listener: &listener,
+        };
+        let messages = reply(self.client.follow_session(session.clone(), limit).await)?;
+        mem::forget(asked);
+        Ok(messages)
     }
 
     /// The whole of a step in a session's conversation, by its
@@ -709,5 +714,30 @@ impl Hub {
     /// recorded it on the machine; only engines that recorded any.
     pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
         reply(self.client.usage().await)
+    }
+}
+
+/// A session the hub was asked to follow and has not agreed to yet. Dropped,
+/// it is left again, unless another listener took its place.
+struct Asked<'a> {
+    hub: &'a Hub,
+    session: &'a str,
+    listener: &'a Arc<dyn SessionChatListener>,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        // Held until the hub is asked, so that a follow from now on comes
+        // after it.
+        let mut listeners = self.hub.listeners.lock().expect("listeners lock");
+        if listeners
+            .get(self.session)
+            .is_some_and(|now| Arc::ptr_eq(now, self.listener))
+        {
+            listeners.remove(self.session);
+            // The first poll sends it; nobody waits for the answer.
+            let left = pin!(self.hub.client.leave_session(self.session.to_owned()));
+            let _ = left.poll(&mut Context::from_waker(Waker::noop()));
+        }
     }
 }
