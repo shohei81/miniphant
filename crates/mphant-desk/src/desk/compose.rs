@@ -170,7 +170,7 @@ impl Desk {
             let is_insert = draft.editor.is_insert();
             // The return key is the desk's. One that reached the field all the
             // same, as while a popup came or went, begins no line.
-            if is_insert && adds_only_a_line(&draft.editor.whole(), text, cursor) {
+            if is_insert && adds_only_a_line(&draft.editor, text, cursor) {
                 draft.native = (text.into(), cursor);
                 return self.respond(true, out);
             }
@@ -429,11 +429,11 @@ impl Desk {
                 let field = self
                     .terminals
                     .get(&session)
+                    .filter(|_| !pane.adopted)
                     .and_then(|terminal| terminal.info.agent.as_ref())
                     .map(|agent| agent.text.clone());
-                if let Some(pane) = self.panes.get_mut(&window)
-                    && !pane.adopted
-                    && let Some(text) = field
+                if let Some(text) = field
+                    && let Some(pane) = self.panes.get_mut(&window)
                 {
                     pane.adopted = true;
                     let draft = self.drafts.entry(session).or_default();
@@ -450,9 +450,9 @@ impl Desk {
             if plain {
                 draft.editor.insert_near();
             }
-            let now = (draft.editor.whole(), draft.editor.cursor_offset());
-            if now != draft.native {
-                draft.native = now;
+            let cursor = draft.editor.cursor_offset();
+            if cursor != draft.native.1 || !draft.editor.is(&draft.native.0) {
+                draft.native = (draft.editor.whole(), cursor);
                 draft.revision += 1;
             }
         }
@@ -988,7 +988,7 @@ impl Desk {
             .next()
             .unwrap_or_default()
             .to_string();
-        let is_command = word.starts_with('/') && draft.editor.whole() == word;
+        let is_command = word.starts_with('/') && draft.editor.is(&word);
         let is_offered = is_command || word.starts_with('@');
         if draft.declined.as_ref() != Some(&word) {
             draft.declined = None;
@@ -1436,8 +1436,12 @@ impl Desk {
 
     /// What a waiting session asks, or what a working one does, in a line. Of
     /// one the app does not hear of now it is not known what it does.
-    pub(super) fn note(&self, session: &SessionRef, is_heard: bool) -> Option<String> {
-        let info = self.info(session)?;
+    pub(super) fn note(
+        &self,
+        session: &SessionRef,
+        info: &SessionInfo,
+        is_heard: bool,
+    ) -> Option<String> {
         info.agent.as_ref()?;
         let terminal = self.terminals.get(session);
         let line = |text: &str| {
@@ -1569,15 +1573,17 @@ pub(super) fn is_send(key: Key) -> bool {
 }
 
 /// `after` is `before` with a line begun right before the cursor.
-fn adds_only_a_line(before: &str, after: &str, cursor: u32) -> bool {
+fn adds_only_a_line(before: &Editor, after: &str, cursor: u32) -> bool {
     let Some(at) = (cursor as usize).checked_sub(1) else {
         return false;
     };
     let mut rest = after.chars();
-    let start: String = rest.by_ref().take(at).collect();
-    rest.next() == Some('\n')
-        && after.len() == before.len() + 1
-        && before.strip_prefix(&*start) == Some(rest.as_str())
+    if rest.nth(at) != Some('\n') {
+        return false;
+    }
+    let rest = rest.as_str();
+    let start = &after[..after.len() - rest.len() - 1];
+    before.whole().strip_prefix(start) == Some(rest)
 }
 
 /// Keys that mean something to an agent and that a text field does not use

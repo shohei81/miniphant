@@ -8,8 +8,8 @@ use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
-    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, SettingValue, Status,
-    StripPart, View, WindowId, command,
+    Click, Effect, Machine, Part, Position, Response, SessionInfo, SessionRef, SettingValue,
+    Status, StripPart, View, WindowId, command,
 };
 
 /// Where something opens.
@@ -654,19 +654,14 @@ impl Desk {
 
     /// All sessions in the order of the sidebar: by machine, the pinned ones
     /// first.
-    pub(super) fn sessions(&self) -> impl Iterator<Item = (SessionRef, &SessionInfo)> {
+    pub(super) fn sessions(&self) -> impl Iterator<Item = (&Machine, &SessionInfo)> {
         self.machines.iter().flat_map(|machine| {
             let part = |pinned| {
                 let sessions = machine.sessions.iter();
                 sessions.filter(move |info| info.pinned == pinned)
             };
-            part(true).chain(part(false)).map(|info| {
-                let session = SessionRef {
-                    machine: machine.id.clone(),
-                    session: info.id.clone(),
-                };
-                (session, info)
-            })
+            let all = part(true).chain(part(false));
+            all.map(move |info| (machine, info))
         })
     }
 
@@ -676,14 +671,18 @@ impl Desk {
         let all: Vec<_> = self.sessions().collect();
         let count = all.len() as i64;
         let here = self.session_here();
+        let is_here = |(machine, info): &(&Machine, &SessionInfo)| {
+            here.as_ref()
+                .is_some_and(|here| here.machine == machine.id && here.session == info.id)
+        };
         let at = all
             .iter()
-            .position(|(session, _)| Some(session) == here.as_ref())
+            .position(is_here)
             .map_or(if by > 0 { -1 } else { count }, |at| at as i64);
         (1..=count)
             .map(|step| &all[(at + step * by).rem_euclid(count) as usize])
             .find(|(_, info)| is(info))
-            .map(|(session, _)| session.clone())
+            .map(|(machine, info)| SessionRef::of(machine, info))
     }
 
     /// Goes to the window that shows the session, or shows it. Never starts

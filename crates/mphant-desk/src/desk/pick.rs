@@ -522,10 +522,7 @@ impl Desk {
         let mut rows = Vec::new();
         for machine in &self.machines {
             for info in &machine.sessions {
-                let session = SessionRef {
-                    machine: machine.id.clone(),
-                    session: info.id.clone(),
-                };
+                let session = SessionRef::of(machine, info);
                 let mut text = label(info);
                 if let Some(title) = info.title.as_ref().filter(|title| **title != info.name) {
                     text = format!("{text}  {title}");

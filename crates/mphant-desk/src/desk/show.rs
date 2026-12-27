@@ -30,6 +30,27 @@ impl Alike<'_> {
     }
 }
 
+/// Lines added and removed in the session's working tree.
+fn changes(info: &SessionInfo) -> (Option<u32>, Option<u32>) {
+    let some = |count: u32| (count > 0).then_some(count);
+    info.changes.map_or((None, None), |changes| {
+        (some(changes.added), some(changes.removed))
+    })
+}
+
+/// What a tab is called whose window with the keyboard has this in it, and
+/// this head.
+fn tab_title(content: &Content, head: Head) -> String {
+    match content {
+        Content::Text(View::File { .. }) => head.detail,
+        Content::Text(View::Files { .. }) => head.detail,
+        Content::Text(_) if !head.detail.is_empty() => {
+            format!("{}  {}", head.detail, head.name)
+        }
+        _ => head.name,
+    }
+}
+
 impl Desk {
     pub fn shown(&self) -> Shown {
         let (windows, dividers) = self.layout.shown();
@@ -104,20 +125,16 @@ impl Desk {
                 add_phone: self.wants_phone(),
                 listed: self
                     .listed()
-                    .into_iter()
-                    .map(|session| {
-                        let (added, removed) = self.changes(&session);
-                        let info = self.info(&session);
-                        let machine = self.machine(&session.machine);
+                    .map(|(machine, info)| {
+                        let session = SessionRef::of(machine, info);
+                        let (added, removed) = changes(info);
                         Listed {
-                            mark: info
-                                .zip(machine)
-                                .and_then(|(info, of)| alike.mark(of, info)),
-                            icon: icon::agent(info.and_then(|info| info.agent.as_deref())),
-                            note: self.note(&session, heard.contains(&&session)),
+                            mark: alike.mark(machine, info),
+                            icon: icon::agent(info.agent.as_deref()),
+                            note: self.note(&session, info, heard.contains(&&session)),
                             added,
                             removed,
-                            pinned: info.is_some_and(|info| info.pinned),
+                            pinned: info.pinned,
                             session,
                         }
                     })
@@ -130,15 +147,6 @@ impl Desk {
             request: self.joining_shown(),
             hints: self.hints(),
         }
-    }
-
-    /// Lines added and removed in the session's working tree.
-    fn changes(&self, session: &SessionRef) -> (Option<u32>, Option<u32>) {
-        let changes = self.info(session).and_then(|info| info.changes);
-        let some = |count: u32| (count > 0).then_some(count);
-        changes.map_or((None, None), |changes| {
-            (some(changes.added), some(changes.removed))
-        })
     }
 
     pub(super) fn alike(&self) -> Alike<'_> {
@@ -282,9 +290,10 @@ impl Desk {
                         .is_some_and(|info| info.status == Status::Blocked)
                 };
                 let focused = &self.panes[&self.layout.focus_of(tab)];
+                let head = self.head(focused);
                 Tab {
-                    icon: self.head(focused).icon,
-                    title: self.tab_title(&self.panes[&self.layout.focus_of(tab)]),
+                    icon: head.icon.clone(),
+                    title: tab_title(&focused.content, head),
                     current: tab == self.layout.current(),
                     shown: shown.contains(&tab),
                     waiting: held.iter().any(waits),
@@ -296,18 +305,6 @@ impl Desk {
                 }
             })
             .collect()
-    }
-
-    fn tab_title(&self, pane: &Pane) -> String {
-        let head = self.head(pane);
-        match &pane.content {
-            Content::Text(View::File { .. }) => head.detail,
-            Content::Text(View::Files { .. }) => head.detail,
-            Content::Text(_) if !head.detail.is_empty() => {
-                format!("{}  {}", head.detail, head.name)
-            }
-            _ => head.name,
-        }
     }
 
     /// What a window shows.
@@ -370,10 +367,8 @@ impl Desk {
 
     fn status(&self, mode: Mode) -> StatusLine {
         let pane = self.pane();
-        let waiting = self
-            .sessions()
-            .filter(|(_, info)| info.status == Status::Blocked)
-            .count();
+        let sessions = self.machines.iter().flat_map(|machine| &machine.sessions);
+        let waiting = sessions.filter(|info| info.status == Status::Blocked);
         let head = if self.sidebar.focused {
             Head {
                 name: self.tr("Sessions", "セッション").into(),
@@ -385,7 +380,8 @@ impl Desk {
             self.head(pane)
         };
         let session = pane.content.session().filter(|_| !self.sidebar.focused);
-        let (added, removed) = session.map_or((None, None), |session| self.changes(session));
+        let info = session.and_then(|session| self.info(session));
+        let (added, removed) = info.map_or((None, None), changes);
         StatusLine {
             agent: head.agent,
             icon: head.icon,
@@ -415,7 +411,7 @@ impl Desk {
                 let text = pane.text.as_ref().filter(|_| self.reads_text());
                 text.map(ruler).unwrap_or_default()
             }),
-            waiting: waiting as u32,
+            waiting: waiting.count() as u32,
             message: self.message.as_ref().map(|(message, _)| message.clone()),
         }
     }

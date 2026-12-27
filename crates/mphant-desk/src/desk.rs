@@ -623,7 +623,7 @@ impl Desk {
     /// of a machine that has just connected are asked for.
     pub fn set_machines(&mut self, machines: Vec<Machine>) -> Response {
         let mut out = Vec::new();
-        let listed = self.listed();
+        let listed = self.listed_refs();
         let before = std::mem::replace(&mut self.machines, machines);
         self.remember_ended(&before);
         self.fresh
@@ -726,7 +726,7 @@ impl Desk {
         let waiting: Vec<_> = self
             .sessions()
             .filter(|(_, info)| info.status == Status::Blocked && info.agent.is_some())
-            .map(|(session, _)| session)
+            .map(|(machine, info)| SessionRef::of(machine, info))
             .collect();
         for session in waiting {
             self.terminals.entry(session).or_default();
@@ -1116,6 +1116,15 @@ impl Desk {
             }
         }
         self.fit_help();
+    }
+}
+
+impl SessionRef {
+    fn of(machine: &Machine, info: &SessionInfo) -> Self {
+        Self {
+            machine: machine.id.clone(),
+            session: info.id.clone(),
+        }
     }
 }
 

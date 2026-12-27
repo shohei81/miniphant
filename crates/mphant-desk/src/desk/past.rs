@@ -80,10 +80,7 @@ impl Desk {
         for machine in self.machines.iter().filter(|machine| machine.connected) {
             let old = before.iter().find(|old| old.id == machine.id);
             for old in old.into_iter().flat_map(|old| &old.sessions) {
-                let session = SessionRef {
-                    machine: machine.id.clone(),
-                    session: old.id.clone(),
-                };
+                let session = SessionRef::of(machine, old);
                 let now = machine.sessions.iter().find(|now| now.id == old.id);
                 let by_user = now.is_none() && self.closing.contains(&session);
                 let is_over = match old.agent {

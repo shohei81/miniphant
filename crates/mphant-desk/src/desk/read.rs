@@ -10,7 +10,8 @@ use crate::key::written;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
 use crate::{
-    Effect, LineKind, Paint, SessionRef, Span, Target, Text, TextLine, View, WindowId, command,
+    Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Span, Target, Text, TextLine, View,
+    WindowId, command,
 };
 
 /// How far a page goes in the sidebar, whose height the desk does not know.
@@ -465,40 +466,44 @@ impl Desk {
     }
 
     /// The sessions the sidebar lists: those with every word of the filter.
-    pub(super) fn listed(&self) -> Vec<SessionRef> {
+    pub(super) fn listed(&self) -> impl Iterator<Item = (&Machine, &SessionInfo)> {
         let exact = self.sidebar.filter.chars().any(char::is_uppercase);
         let words: Vec<&str> = self.sidebar.filter.split_whitespace().collect();
-        self.sessions()
-            .filter(|(session, info)| {
-                if words.is_empty() {
-                    return true;
-                }
-                let machine = self.machine(&session.machine);
-                let mut text = [
-                    Some(info.name.as_str()),
-                    Some(info.agent.as_deref().unwrap_or("shell")),
-                    info.title.as_deref(),
-                    info.cwd.as_deref(),
-                    info.branch.as_deref(),
-                    machine.map(|machine| machine.name.as_str()),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n");
-                if !exact {
-                    text = text.to_lowercase();
-                }
-                words.iter().all(|word| text.contains(word))
-            })
-            .map(|(session, _)| session)
-            .collect()
+        self.sessions().filter(move |(machine, info)| {
+            if words.is_empty() {
+                return true;
+            }
+            let mut text = [
+                Some(info.name.as_str()),
+                Some(info.agent.as_deref().unwrap_or("shell")),
+                info.title.as_deref(),
+                info.cwd.as_deref(),
+                info.branch.as_deref(),
+                Some(machine.name.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n");
+            if !exact {
+                text = text.to_lowercase();
+            }
+            words.iter().all(|word| text.contains(word))
+        })
+    }
+
+    /// The same by their names.
+    pub(super) fn listed_refs(&self) -> Vec<SessionRef> {
+        let refs = self
+            .listed()
+            .map(|(machine, info)| SessionRef::of(machine, info));
+        refs.collect()
     }
 
     /// The cursor stands on a session that is listed: when its own is not, on
     /// the one that has this place now.
     pub(super) fn keep_sidebar_cursor(&mut self, place: usize) {
-        let mut listed = self.listed();
+        let mut listed = self.listed_refs();
         if !self
             .sidebar
             .cursor
@@ -520,7 +525,7 @@ impl Desk {
             "read.page_down" => return self.move_sidebar(times * PAGE),
             "read.page_up" => return self.move_sidebar(-times * PAGE),
             "read.top" | "read.bottom" => {
-                let listed = self.listed();
+                let listed = self.listed_refs();
                 let last = listed.len().saturating_sub(1);
                 let at = match count {
                     Some(number) => (number as usize).saturating_sub(1).min(last),
@@ -548,7 +553,7 @@ impl Desk {
     }
 
     fn move_sidebar(&mut self, by: i64) {
-        let listed = self.listed();
+        let listed = self.listed_refs();
         let at = listed
             .iter()
             .position(|session| Some(session) == self.sidebar.cursor.as_ref())

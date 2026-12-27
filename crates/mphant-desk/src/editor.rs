@@ -149,6 +149,19 @@ impl Editor {
         self.lines.join("\n")
     }
 
+    /// Whether this is the whole text.
+    pub fn is(&self, text: &str) -> bool {
+        let mut rest = text;
+        for line in &self.lines[..self.lines.len() - 1] {
+            let after = rest.strip_prefix(line.as_str());
+            let Some(after) = after.and_then(|after| after.strip_prefix('\n')) else {
+                return false;
+            };
+            rest = after;
+        }
+        rest == self.text(self.last_line())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lines.iter().all(String::is_empty) && self.lines.len() < 2
     }
@@ -314,10 +327,11 @@ impl Editor {
     /// The native field has this text now. Outside of Insert mode it was
     /// pasted there.
     pub fn written(&mut self, text: &str, cursor: u32) {
-        let before = self.state();
+        let pasted = self.insert.is_none();
+        let before = pasted.then(|| self.state());
         self.lines = split(text);
         self.cursor = self.place(cursor);
-        if self.insert.is_none() {
+        if let Some(before) = before {
             self.visual = None;
             self.forget_keys();
             self.keep(before);
