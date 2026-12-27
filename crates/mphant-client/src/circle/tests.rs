@@ -528,15 +528,11 @@ fn what_a_thief_removed_itself_has_an_end() {
         thief.book.count();
         mac.book.take(&hub.entries(), NOW);
         for book in [&hub, &mac.book] {
-            let all = book.entries.keys();
-            let (gone, others): (Vec<&(Id, Slot)>, Vec<&(Id, Slot)>) =
-                all.partition(|(_, slot)| matches!(slot, Slot::Gone(_)));
-            assert!(gone.len() <= MANY_GONE + MAX_GONE_BY_ONE, "{}", gone.len());
-            assert!(
-                others.len() <= MAX_BEFORE + 4 * MAX_MEMBERS,
-                "{}",
-                others.len()
-            );
+            let slots = book.entries.keys().map(|(_, slot)| slot);
+            let gone = slots.filter(|slot| matches!(slot, Slot::Gone(_))).count();
+            let others = book.entries.len() - gone;
+            assert!(gone <= MANY_GONE + MAX_GONE_BY_ONE, "{gone}");
+            assert!(others <= MAX_BEFORE + 4 * MAX_MEMBERS, "{others}");
         }
     }
     mac.removes(thief.id(), &[]);

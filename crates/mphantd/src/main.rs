@@ -8,6 +8,7 @@ use jiff::tz::TimeZone;
 use mphant_client::circle::Card;
 use mphant_client::nearby::Reach;
 use mphant_protocol::DEFAULT_ADDR;
+use mphant_protocol::circle::Fingerprint;
 use mphantd::doctor::Reach as Found;
 use mphantd::{Config, circle, devices, machine_name, store};
 use tokio::net::TcpListener;
@@ -127,7 +128,15 @@ async fn main() -> Result<()> {
                 None => "yours".to_owned(),
             };
             let paired = devices::list(&home)?;
-            let logins: Vec<_> = paired.iter().filter_map(devices::Device::login).collect();
+            let mut shown = Vec::new();
+            // The app here has a login without a key, and is known by its name.
+            let own = Fingerprint(mphantd::fingerprint(&home)?);
+            let card = |device: &devices::Device| match device.login() {
+                Some(login) => book.with_login(&login),
+                None => book
+                    .members()
+                    .find(|card| card.hub == Some(own) && card.name == device.name),
+            };
             for device in paired {
                 let access = if device.control {
                     "control"
@@ -147,13 +156,14 @@ async fn main() -> Result<()> {
                                 .to_string()
                         },
                     );
-                let card = device.login().and_then(|login| book.with_login(&login));
+                let card = card(&device);
+                shown.extend(card.iter().map(|card| card.id));
                 let whose = card.map(|card| format!("\t{}", whose(&card)));
                 let whose = whose.unwrap_or_default();
                 println!("{}\t{access}\t{at}{whose}", device.name);
             }
             // Those who may come and have not yet.
-            for card in book.members().filter(|card| !logins.contains(&card.login)) {
+            for card in book.members().filter(|card| !shown.contains(&card.id)) {
                 println!("{}\tcontrol\tnever\t{}", card.name, whose(&card));
             }
             return Ok(());

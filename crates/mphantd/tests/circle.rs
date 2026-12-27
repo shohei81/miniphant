@@ -465,7 +465,7 @@ async fn what_is_added_once_is_everywhere_and_what_is_removed_once_is_nowhere() 
         .map(|one| (&*one.name, one.let_in_by.as_deref(), one.paired))
         .collect();
     let by_air = Some("Air");
-    assert_eq!(members[0].0, "Air");
+    assert_eq!(members[0], ("Air", None, true));
     assert_eq!(
         members[1..],
         [("Mac", by_air, true), ("phone", by_air, true)]
@@ -484,6 +484,14 @@ async fn what_is_added_once_is_everywhere_and_what_is_removed_once_is_nowhere() 
     .await;
     assert!(phone.hubs.lock().unwrap().is_empty());
     assert_eq!(studio.paired(), ["Air", "Mac"]);
+    // The app on the machine is there once, although its login has no key.
+    let devices = studio.mphd(&["devices"]);
+    let yours = devices.lines().filter(|line| line.contains("\tyours"));
+    assert_eq!(
+        (devices.lines().count(), yours.count()),
+        (2, 2),
+        "{devices}"
+    );
     let key = phone.key.clone();
     server.on().await;
     server.trusting(&["Air", "Mac"]).await;

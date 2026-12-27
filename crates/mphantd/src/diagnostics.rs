@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::Result;
+use mphant_protocol::circle::Fingerprint;
 use mphant_protocol::diagnostics::{
     ConnectionReport, Diagnostics, MAX_TROUBLES, MemberReport, SessionReport, Trouble, TroubleKind,
     without_home,
@@ -140,11 +141,12 @@ impl Hub {
         let book = self.circle.borrow().clone();
         let paired = devices::list(&self.config.home).unwrap_or_default();
         let logins: Vec<_> = paired.iter().filter_map(devices::Device::login).collect();
+        let own = Some(Fingerprint(self.fingerprint));
         let mut members: Vec<MemberReport> = book
             .members()
             .map(|card| MemberReport {
                 let_in_by: circle::let_in_by(&book, &card),
-                paired: logins.contains(&card.login),
+                paired: logins.contains(&card.login) || card.hub == own,
                 name: card.name,
                 kind: card.kind,
             })
