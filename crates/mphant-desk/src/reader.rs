@@ -45,7 +45,9 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::motion::{Lines, Motion, Size, Span, cell_at, length, script_of, slice};
+use crate::motion::{
+    Lines, Motion, Size, Span, becomes, cell_at, is_exact, length, script_of, slice,
+};
 use crate::{Line, LineKind, Position, Target, Text, TextLine, icon};
 
 /// How many lines stay on show around the cursor.
@@ -102,25 +104,25 @@ pub(crate) struct Search {
     pub back: bool,
     /// Not as a part of a longer word.
     whole: bool,
-    /// The query, in lower case unless it has a capital letter.
-    letters: String,
-    /// Only the same letters match: it has a capital, or none that has one.
+    /// See [`is_exact`].
     exact: bool,
+    /// The query, in lower case unless it is `exact`.
+    letters: String,
 }
 
 impl Search {
     pub fn new(query: String, back: bool, whole: bool) -> Self {
-        let has_capital = query.chars().any(char::is_uppercase);
-        let letters: String = if has_capital {
+        let exact = is_exact(&query);
+        let letters = if exact {
             query.clone()
         } else {
             query.chars().flat_map(char::to_lowercase).collect()
         };
         Self {
-            exact: has_capital || !letters.chars().any(char::is_lowercase),
             query,
             back,
             whole,
+            exact,
             letters,
         }
     }
@@ -192,15 +194,6 @@ impl Search {
         let mut lines = text.lines();
         lines.any(|line| self.in_line(line).next().is_some())
     }
-}
-
-/// Whether `c` in lower case begins with `first`. To look that up takes a
-/// while, and only two that are not ASCII become so.
-fn becomes(c: char, first: char) -> bool {
-    if c.is_ascii() || first.is_ascii() && !matches!(c, 'İ' | '\u{212a}') {
-        return c.to_ascii_lowercase() == first;
-    }
-    c.to_lowercase().next() == Some(first)
 }
 
 /// Where a character of a line begins: in bytes, and how many are before it.
@@ -719,11 +712,5 @@ mod tests {
         finds("ǆ", false, "ǅǄ", &[(0, 1), (1, 2)]);
         finds("i", false, "İi", &[(1, 2)]);
         finds("i\u{307}", false, "İi", &[(0, 1)]);
-        // Why most need not be looked up.
-        for c in '\u{80}'..=char::MAX {
-            let small = c.to_lowercase().next().unwrap();
-            assert!(small == c || small.is_lowercase(), "{c}");
-            assert!(becomes(c, small), "{c}");
-        }
     }
 }

@@ -283,18 +283,14 @@ impl Start {
             rows.push(row(folder.clone(), text.clone(), detail.into(), Vec::new()));
         }
         // On the way to a folder the user works in is the likeliest.
-        let likely = |path: &str| {
-            let below = |known: &str| {
-                known
-                    .strip_prefix(path)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            };
-            options
-                .folders
-                .iter()
-                .position(|known| below(&known.path))
-                .unwrap_or(usize::MAX)
-        };
+        let inside = join(folder, "");
+        let mut likely = HashMap::new();
+        for (at, known) in options.folders.iter().enumerate() {
+            let below = known.path.strip_prefix(&inside);
+            if let Some(name) = below.and_then(|below| below.split('/').next()) {
+                likely.entry(name).or_insert(at);
+            }
+        }
         let names = self.listed.get(folder).and_then(Option::as_deref);
         let mut found: Vec<_> = names
             .unwrap_or_default()
@@ -303,7 +299,7 @@ impl Start {
                 let path = join(folder, name);
                 let begins = completes(rest, name).is_some();
                 let found = fuzzy::find(rest, name)?;
-                let likely = likely(&path);
+                let likely = likely.get(name.as_str()).copied().unwrap_or(usize::MAX);
                 Some(((!begins, likely, -found.score), path, name, found.at))
             })
             .collect();

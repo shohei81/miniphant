@@ -3,6 +3,8 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::motion::{becomes, is_exact};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     /// Higher is likelier.
@@ -23,12 +25,19 @@ const GAP_MORE: i32 = 1;
 /// Every word of `query` in `text`, its letters in order but not side by
 /// side. A word with a capital letter asks for exactly these letters.
 pub fn find(query: &str, text: &str) -> Option<Match> {
-    let text: Vec<&str> = text.graphemes(true).collect();
     let mut found = Match {
         score: 0,
         at: Vec::new(),
     };
-    for word in query.split_whitespace() {
+    if query.trim().is_empty() {
+        return Some(found);
+    }
+    let words = query.split_whitespace();
+    if !words.clone().all(|word| may_be_in(word, text)) {
+        return None;
+    }
+    let text: Vec<&str> = text.graphemes(true).collect();
+    for word in words {
         found.score += word_in(word, &text, &mut found.at)?;
     }
     found.at.sort_unstable();
@@ -36,16 +45,44 @@ pub fn find(query: &str, text: &str) -> Option<Match> {
     Some(found)
 }
 
+/// A letter of a word, and how the characters begin that are the same.
+struct Letter<'a> {
+    text: &'a str,
+    first: char,
+    /// See [`is_exact`].
+    exact: bool,
+}
+
+impl Letter<'_> {
+    fn may_begin(&self, c: char) -> bool {
+        c == self.first || !self.exact && becomes(c, self.first)
+    }
+
+    fn is(&self, character: &str) -> bool {
+        let small = |text| str::chars(text).flat_map(char::to_lowercase);
+        character.chars().next().is_some_and(|c| self.may_begin(c))
+            && (character == self.text || !self.exact && small(character).eq(small(self.text)))
+    }
+}
+
+fn letters(word: &str) -> impl Iterator<Item = Letter<'_>> {
+    let exact = is_exact(word);
+    word.graphemes(true).filter_map(move |text| {
+        let first = text.chars().next()?;
+        let small = first.to_lowercase().next()?;
+        let first = if exact { first } else { small };
+        Some(Letter { text, first, exact })
+    })
+}
+
+/// Tells of most texts at a glance that the word is not in them.
+fn may_be_in(word: &str, text: &str) -> bool {
+    let mut rest = text.chars();
+    letters(word).all(|letter| rest.any(|c| letter.may_begin(c)))
+}
+
 fn word_in(word: &str, text: &[&str], at: &mut Vec<u32>) -> Option<i32> {
-    let exact = word.chars().any(char::is_uppercase);
-    let word: Vec<&str> = word.graphemes(true).collect();
-    let same = |a: &str, b: &str| {
-        a == b
-            || !exact
-                && a.chars()
-                    .flat_map(char::to_lowercase)
-                    .eq(b.chars().flat_map(char::to_lowercase))
-    };
+    let word: Vec<Letter> = letters(word).collect();
     let width = text.len();
     // The best way to match the letters up to `row` with the last one at
     // `column`, and where the one before it is then.
@@ -72,7 +109,7 @@ fn word_in(word: &str, text: &[&str], at: &mut Vec<u32>) -> Option<i32> {
                     over_gap = Some((score - GAP, column - 2));
                 }
             }
-            if !same(letter, text[column]) {
+            if !letter.is(text[column]) {
                 continue;
             }
             let hit = HIT + bonus(column);
@@ -155,5 +192,13 @@ mod tests {
         let found = find("議事", "~/書類/会議の議事録").unwrap();
         assert_eq!(found.at, [8, 9]);
         assert!(find("議会", "会議").is_none());
+    }
+
+    #[test]
+    fn small_letters_find_capitals_of_every_script() {
+        assert_eq!(find("éя", "É, Я").unwrap().at, [0, 3]);
+        assert_eq!(find("i\u{307}k", "İ\u{212a}").unwrap().at, [0, 1]);
+        // A letter with a mark is another one.
+        assert!(find("か", "か\u{3099}").is_none());
     }
 }

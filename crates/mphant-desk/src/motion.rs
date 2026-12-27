@@ -97,6 +97,22 @@ pub(crate) fn script_of(character: &str) -> u8 {
     character.chars().next().map_or(0, script)
 }
 
+/// Whether only the same letters match what is looked for: it has a capital,
+/// or no letter that has one.
+pub(crate) fn is_exact(query: &str) -> bool {
+    let mut small = query.chars().flat_map(char::to_lowercase);
+    query.chars().any(char::is_uppercase) || !small.any(char::is_lowercase)
+}
+
+/// Whether `c` in lower case begins with `first`. To look that up takes a
+/// while, and only two that are not ASCII become so.
+pub(crate) fn becomes(c: char, first: char) -> bool {
+    if c.is_ascii() || first.is_ascii() && !matches!(c, 'İ' | '\u{212a}') {
+        return c.to_ascii_lowercase() == first;
+    }
+    c.to_lowercase().next() == Some(first)
+}
+
 pub(crate) fn length(text: &str) -> u32 {
     if text.is_ascii() {
         text.len() as u32
@@ -681,5 +697,20 @@ fn find_in(text: &str, from: u32, find: Find, times: u32) -> Option<u32> {
         let after = |column: &&u32| **column > from + skip;
         let found = columns.iter().filter(after).nth(nth)?;
         Some(found - u32::from(find.till))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What [`becomes`] and [`is_exact`] say without looking.
+    #[test]
+    fn every_capital_becomes_its_small_letter() {
+        for c in '\0'..=char::MAX {
+            let small = c.to_lowercase().next().unwrap();
+            assert!(small == c || small.is_lowercase(), "{c}");
+            assert!(becomes(c, small), "{c}");
+        }
     }
 }
