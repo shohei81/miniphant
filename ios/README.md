@@ -59,9 +59,11 @@ It has the pages, the order and the words of the Android app. One icon family
   knows, a path, or browsing), then the agent or a shell, its model, its effort
   where the model has some, and the machine where there are several. All of it
   is filled in with what ran in that folder last, else with what was started
-  last; each agent keeps its own model and effort. An agent that is not
-  signed in or not installed says so in the menu; choosing it opens a terminal
-  with the vendor's own command for that, and leads back when it is done.
+  last; each agent keeps its own model and effort. In a repository the session
+  can have a working tree of its own; when it is closed, that is kept or
+  removed. An agent that is not signed in or not installed says so in the menu;
+  choosing it opens a terminal with the vendor's own command for that, and leads
+  back when it is done.
 - **A session** is its conversation: Markdown with tables, code, mathematics,
   SVG and pictures; what the agent did as a timeline, one line when the turn
   is over, each step with its input and output on a sheet; a search. A

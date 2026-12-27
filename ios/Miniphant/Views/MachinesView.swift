@@ -374,8 +374,9 @@ struct FolderRow<Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        // Which folders are repositories is known of those with a session.
-        let repo = machine.sessions.contains { $0.cwd == folder.path && $0.repo != nil }
+        // Hubs before protocol 21 only say it of those with a session.
+        let repo =
+            folder.repo || machine.sessions.contains { $0.cwd == folder.path && $0.repo != nil }
         CardRow(
             symbol: repo ? .folderGit : .folder, title: FolderSearch.name(of: folder.path),
             detail: detail

@@ -49,6 +49,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case folder
     case folderGit = "folder-git-2"
     case folderSearch = "folder-search"
+    case gitBranch = "git-branch"
     case globe
     case gripVertical = "grip-vertical"
     case image

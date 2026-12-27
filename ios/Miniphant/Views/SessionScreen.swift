@@ -194,16 +194,26 @@ private struct SessionDialogsModifier: ViewModifier {
                 "Close \(dialogs.closed?.session.name ?? "")?", isPresented: isSet(\.closed),
                 titleVisibility: .visible
             ) {
-                Button("Close session", role: .destructive) {
-                    guard let target = dialogs.closed else { return }
-                    dialogs.run {
-                        try await target.machine.close(session: target.session.id)
-                        ended()
+                if dialogs.closed?.session.worktree == true {
+                    Button("End and keep its working tree", role: .destructive) { close() }
+                    Button("End and remove it", role: .destructive) {
+                        close(removingWorktree: true)
                     }
+                } else {
+                    Button("Close session", role: .destructive) { close() }
                 }
             } message: {
                 Text("Its terminal and everything running in it ends.")
             }
+    }
+
+    private func close(removingWorktree: Bool = false) {
+        guard let target = dialogs.closed else { return }
+        dialogs.run {
+            try await target.machine.close(
+                session: target.session.id, removingWorktree: removingWorktree)
+            ended()
+        }
     }
 
     private func isSet(

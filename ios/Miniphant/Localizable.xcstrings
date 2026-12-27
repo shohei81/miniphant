@@ -837,6 +837,16 @@
         }
       }
     },
+    "Branch (one is made up without a name)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブランチ（空なら自動で決まります）"
+          }
+        }
+      }
+    },
     "Browse folders" : {
       "localizations" : {
         "ja" : {
@@ -1403,6 +1413,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エフォート"
+          }
+        }
+      }
+    },
+    "End and keep its working tree" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了してワークツリーを残す"
+          }
+        }
+      }
+    },
+    "End and remove it" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了してワークツリーも削除"
           }
         }
       }
@@ -2683,6 +2713,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "オフ"
+          }
+        }
+      }
+    },
+    "On a branch of its own, from the last commit. What is not committed stays behind." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後のコミットから専用のブランチで始めます。コミットしていない変更は含まれません。"
           }
         }
       }
@@ -4723,6 +4763,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作業ツリー"
+          }
+        }
+      }
+    },
+    "Working tree of its own" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "専用のワークツリー"
           }
         }
       }

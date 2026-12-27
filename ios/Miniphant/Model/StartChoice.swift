@@ -54,10 +54,14 @@ struct StartPicks: Equatable {
     private(set) var agent: String??
     var model: String??
     var effort: String??
+    /// It is to have a working tree of its own.
+    var worktree = false
+    /// The branch of that; empty when the hub is to name one.
+    var branch = ""
 
     /// Another agent has other models.
     mutating func take(agent: String?) {
-        self = StartPicks(agent: .some(agent))
+        self = StartPicks(agent: .some(agent), worktree: worktree, branch: branch)
     }
 }
 
@@ -67,6 +71,10 @@ struct StartPlan {
     let harness: Harness?
     let model: AgentModel?
     let effort: String?
+    /// The folder is known to be in a repository, so that a working tree can
+    /// be made of it.
+    let inRepository: Bool
+    let worktree: NewWorktree?
     /// What to begin with the next time.
     let kept: StartRun
 
@@ -76,6 +84,11 @@ struct StartPlan {
         _ picks: StartPicks, options: StartOptions, folder: String?, machine: UUID,
         memory: StartMemory
     ) {
+        inRepository = options.folders.contains { $0.path == folder && $0.repo }
+        let branch = picks.branch.trimmingCharacters(in: .whitespaces)
+        worktree =
+            inRepository && picks.worktree
+            ? NewWorktree(branch: branch.isEmpty ? nil : branch) : nil
         let inFolder = folder.flatMap { memory.run(in: $0, on: machine) }
         let wanted = [picks.agent, inFolder.map(\.agent), memory.last.map(\.agent)]
         let ready = options.harnesses.filter(\.isReady)

@@ -364,7 +364,7 @@ private struct SizeRow: View {
 }
 
 /// A row with a switch.
-private struct SwitchRow: View {
+struct SwitchRow: View {
     var symbol: Symbol?
     let title: String
     var detail: String?

@@ -105,6 +105,27 @@ struct StartChoiceTests {
         #expect(out.step == .signIn && missing.step == nil && ready.step == nil)
     }
 
+    @Test func onlyARepositoryGivesAWorkingTree() {
+        var options = both
+        options.folders = [
+            KnownFolder(path: "/a", usedAt: nil, repo: true), KnownFolder(path: "/b", usedAt: nil),
+        ]
+        var picks = StartPicks()
+        #expect(plan(picks, options, in: "/a", StartMemory()).worktree == nil)
+        picks.worktree = true
+        picks.branch = " "
+        #expect(plan(picks, options, in: "/a", StartMemory()).worktree == NewWorktree(branch: nil))
+        picks.branch = " fix/it "
+        // Another agent works in it just as well.
+        picks.take(agent: "codex")
+        let chosen = plan(picks, options, in: "/a", StartMemory())
+        #expect(chosen.worktree == NewWorktree(branch: "fix/it"))
+        for folder in ["/b", "/unknown", nil] {
+            let plan = plan(picks, options, in: folder, StartMemory())
+            #expect(!plan.inRepository && plan.worktree == nil)
+        }
+    }
+
     @Test func aModelIsFoundByItsProviderToo() {
         var opus = model("anthropic/opus")
         opus.detail = "Anthropic"

@@ -273,15 +273,17 @@ public final class HubSession: Identifiable {
     /// not sent when it was not. Without `model` and `effort` the harness
     /// decides. With `vim`, its text field starts in its Vim mode, this once.
     /// With `resume`, the harness goes on with that conversation of its own,
-    /// in the folder it has.
+    /// in the folder it has. With `worktree`, it works in a working tree of
+    /// its own of the repository `folder` is in.
     public func newSession(
         in folder: String, harness: String?, model: String? = nil, effort: String? = nil,
-        text: String?, viewport: Viewport? = nil, vim: Bool, resume: String? = nil
+        text: String?, viewport: Viewport? = nil, vim: Bool, resume: String? = nil,
+        worktree: NewWorktree? = nil
     ) async throws -> OpenedSession {
         try await liveHub().newSession(
             new: NewSession(
                 cwd: folder, harness: harness, model: model, effort: effort, text: text,
-                viewport: viewport, vim: vim, resume: resume))
+                viewport: viewport, vim: vim, resume: resume, worktree: worktree))
     }
 
     /// What the harnesses of the machine kept of earlier conversations and
@@ -310,9 +312,11 @@ public final class HubSession: Identifiable {
         try await liveHub().setUpAgent(harness: harness, step: step, viewport: viewport)
     }
 
-    /// Ends the session: its terminal and every program in it.
-    public func close(session: String) async throws {
-        try await liveHub().closeSession(session: session)
+    /// Ends the session: its terminal and every program in it. With
+    /// `removingWorktree` the working tree the hub made for it goes too, or
+    /// the hub says why not, and the session goes on.
+    public func close(session: String, removingWorktree: Bool = false) async throws {
+        try await liveHub().closeSession(session: session, removeWorktree: removingWorktree)
     }
 
     /// Gives the session a name; `nil` or an empty one takes it back.

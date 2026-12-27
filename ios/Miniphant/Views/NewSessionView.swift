@@ -107,43 +107,55 @@ struct NewSessionView: View {
             machine: machine.id, memory: model.preferences.started)
     }
 
-    /// The agent, its model and effort, and the machine where there are
-    /// several.
+    /// The agent, its model and effort, whether it has a working tree of its
+    /// own, and the machine where there are several.
     @ViewBuilder
     private func choices(on machine: HubSession) -> some View {
         let machines = model.ready
+        let plan = options.map { self.plan($0, on: machine) }
         if options != nil || machines.count > 1 {
-            CardGroup {
-                if let options {
-                    let plan = plan(options, on: machine)
-                    agent(options, plan)
-                    if let harness = plan.harness {
-                        if !harness.models.isEmpty || options.more { models(harness, plan) }
-                        if let runs = plan.runs, !runs.efforts.isEmpty {
-                            efforts(harness, runs, plan)
+            CardSection(
+                footer: plan?.worktree == nil
+                    ? nil
+                    : String(
+                        localized:
+                            "On a branch of its own, from the last commit. What is not committed stays behind."
+                    )
+            ) {
+                CardGroup {
+                    if let options, let plan {
+                        agent(options, plan)
+                        if let harness = plan.harness {
+                            if !harness.models.isEmpty || options.more { models(harness, plan) }
+                            if let runs = plan.runs, !runs.efforts.isEmpty {
+                                efforts(harness, runs, plan)
+                            }
                         }
+                        if plan.inRepository { worktree }
                     }
-                }
-                if machines.count > 1 {
-                    ChoiceRow(
-                        symbol: .server, title: String(localized: "Machine"),
-                        value: model.name(of: machine)
-                    ) {
-                        ForEach(machines) { one in
-                            MenuChoice(title: model.name(of: one), chosen: one === machine) {
-                                guard one !== machine else { return }
-                                chosenMachine = one.id
-                                folder = nil
-                                picks = StartPicks()
+                    if machines.count > 1 {
+                        ChoiceRow(
+                            symbol: .server, title: String(localized: "Machine"),
+                            value: model.name(of: machine)
+                        ) {
+                            ForEach(machines) { one in
+                                MenuChoice(title: model.name(of: one), chosen: one === machine) {
+                                    guard one !== machine else { return }
+                                    chosenMachine = one.id
+                                    folder = nil
+                                    picks = StartPicks()
+                                }
                             }
                         }
                     }
                 }
+                .sensoryFeedback(.selection, trigger: picks.agent)
+                .sensoryFeedback(.selection, trigger: picks.model)
+                .sensoryFeedback(.selection, trigger: picks.effort)
             }
-            .sensoryFeedback(.selection, trigger: picks)
         }
-        if let options, let harness = plan(options, on: machine).harness, harness.models.isEmpty,
-            !options.more, let detail = harness.detail
+        if let options, let harness = plan?.harness, harness.models.isEmpty, !options.more,
+            let detail = harness.detail
         {
             Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
                 .padding(.horizontal, Space.x16)
@@ -227,6 +239,24 @@ struct NewSessionView: View {
         }
     }
 
+    /// Whether it works in a working tree of its own, and on which branch.
+    @ViewBuilder
+    private var worktree: some View {
+        SwitchRow(
+            symbol: .gitBranch, title: String(localized: "Working tree of its own"),
+            isOn: $picks.worktree)
+        if picks.worktree {
+            LabelledField(label: "Branch (one is made up without a name)") {
+                TextField(text: $picks.branch) { Text(verbatim: "") }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            .padding(.horizontal, Space.x16)
+            .padding(.vertical, Space.x12)
+            .overlay(alignment: .bottom) { Hairline().padding(.leading, Space.x16) }
+        }
+    }
+
     private func folders(_ options: StartOptions, on machine: HubSession) -> some View {
         let found = shown(options)
         return VStack(alignment: .leading, spacing: Space.x8) {
@@ -293,6 +323,9 @@ struct NewSessionView: View {
         folder = path.trimmingCharacters(in: .whitespaces)
         query = ""
         browses = false
+        if let options, let machine, !plan(options, on: machine).inRepository {
+            picks.worktree = false
+        }
     }
 
     /// Asks what the machine has on offer, again while it is still asking its
@@ -328,7 +361,8 @@ struct NewSessionView: View {
         run {
             let opened = try await machine.newSession(
                 in: folder, harness: plan.harness?.name, model: plan.model?.id,
-                effort: plan.effort, text: nil, vim: model.preferences.startsInVim)
+                effort: plan.effort, text: nil, vim: model.preferences.startsInVim,
+                worktree: plan.worktree)
             model.preferences.started.keep(
                 plan.kept, in: FolderSearch.absolute(folder, home: options.home), on: machine.id)
             model.preferences.lastMachine = machine.id
