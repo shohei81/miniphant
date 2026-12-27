@@ -655,7 +655,7 @@ class TerminalView(context: Context) : View(context) {
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             when (item.itemId) {
                 COPY -> context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(contentDescription, selected()))
+                    .setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.terminal_screen), selected()))
                 PASTE -> pasteClipboard()
             }
             mode.finish()
@@ -805,13 +805,15 @@ class TerminalView(context: Context) : View(context) {
 
     // ------------------------------------------------------------ screen readers
 
+    /** Has what is on the screen now after what it is, for a reader to go through its words and lines. */
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        val rows = terminal?.state?.rows?.toInt() ?: 0
+        val total = terminal?.total ?: 0
+        val shown = terminal?.rows(maxOf(0, total - rows), rows).orEmpty().joinToString("\n") { textIn(it, 0, Int.MAX_VALUE, ::isWide) }
+        val spoken = "${resources.getString(R.string.terminal_screen)}\n${shown.trimEnd()}"
+        // Told of a change, a reader asks again.
+        if (contentDescription != spoken) contentDescription = spoken
         super.onInitializeAccessibilityNodeInfo(info)
-        val rows = terminal?.state?.rows?.toInt() ?: return
-        val total = terminal?.total ?: return
-        info.text = terminal?.rows(maxOf(0, total - rows), rows).orEmpty()
-            .joinToString("\n") { textIn(it, 0, Int.MAX_VALUE, ::isWide) }
-            .trimEnd()
     }
 
     companion object {

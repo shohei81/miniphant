@@ -25,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.SpanStyle
@@ -279,7 +280,8 @@ fun KeysPage(habits: Habits, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            CapStrip(keys.flatMap { it.caps }) { cap, modifier -> CapKey(cap, modifier) {} }
+            // How it looks: the rows below say the same.
+            Box(Modifier.clearAndSetSemantics {}) { CapStrip(keys.flatMap { it.caps }) { cap, modifier -> CapKey(cap, modifier) {} } }
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
                 verticalArrangement = Arrangement.spacedBy(Theme.space.x20),

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -427,7 +428,7 @@ fun CapKey(cap: Cap, modifier: Modifier = Modifier, held: Boolean? = null, onPre
         if (cap.icon != null) {
             Icon(painterResource(cap.icon), null, Modifier.size(Theme.size.stepIcon), tint = color)
         } else {
-            Text(cap.text, style = Theme.type.buttonSmall, color = color, maxLines = 1, softWrap = false)
+            Text(cap.text, Modifier.clearAndSetSemantics {}, style = Theme.type.buttonSmall, color = color, maxLines = 1, softWrap = false)
         }
     }
 }
