@@ -1175,6 +1175,24 @@ fn the_dialog_of_a_command_the_user_sent_comes_up_by_itself() {
     assert!(app.window().popup.is_none() && app.window().notice.is_some());
 }
 
+/// `/config` takes the whole terminal and has no field.
+#[test]
+fn the_screen_of_a_command_the_user_sent_comes_up_by_itself() {
+    for sent in ["/config", "what is in the config?"] {
+        let mut app = App::writing();
+        app.writes(sent);
+        app.keys("<Esc><CR>");
+        app.terminal(&mac("1"), info(None));
+        assert_eq!(app.window().popup, None, "it may only be drawn");
+        app.waits();
+        let window = app.window();
+        assert_eq!(window.popup.is_some(), sent.starts_with('/'), "{sent}");
+        assert_eq!(window.notice.is_none(), window.popup.is_some());
+        app.terminal(&mac("1"), info(input(26, 28, false)));
+        assert_eq!((app.window().popup, app.window().notice), (None, None));
+    }
+}
+
 #[test]
 fn a_question_is_asked_for_again_when_the_hub_says_that_it_waits() {
     let mut app = asking();

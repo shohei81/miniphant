@@ -52,6 +52,14 @@ const FOLLOWS: Duration = Duration::from_secs(5);
 /// How long the first keys of a map wait for the others while one writes.
 const BEGUN: Duration = Duration::from_secs(1);
 
+impl super::Terminal {
+    /// What the agent shows now came right after the user's command.
+    pub(super) fn follows_command(&mut self) -> bool {
+        let commanded = self.commanded.take();
+        commanded.is_some_and(|at| at.elapsed() < FOLLOWS)
+    }
+}
+
 /// What names another session in a message, after `@` and before its number.
 const SESSION: &str = "session:";
 /// The hubs that know what to make of that, by their protocol.
@@ -377,8 +385,7 @@ impl Desk {
         let asks = is_agent && (status == Status::Blocked || input.is_some_and(|i| i.dialog));
         if asks != terminal.asks {
             if asks {
-                let commanded = terminal.commanded.take();
-                terminal.wanted |= commanded.is_some_and(|at| at.elapsed() < FOLLOWS);
+                terminal.wanted |= terminal.follows_command();
             } else if terminal.wanted {
                 terminal.commanded = Some(Instant::now());
             }

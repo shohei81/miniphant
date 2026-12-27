@@ -992,6 +992,7 @@ impl Desk {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.blank_since = None;
                     terminal.blank = true;
+                    terminal.wanted |= terminal.follows_command();
                 }
             }
             Timer::AskAgain(session) => {
