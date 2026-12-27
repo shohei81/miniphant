@@ -1,0 +1,213 @@
+//! The keys of the moment, the lists of keys, and what stands under the cursor.
+
+use super::compose::{info, input, question};
+use super::*;
+use crate::ContextUse;
+
+/// `^k messages`, in the order they are drawn.
+fn moment(app: &App) -> Vec<String> {
+    let keys = app.shown().status.moment.into_iter();
+    keys.map(|key| format!("{} {}", key.shown, key.text))
+        .collect()
+}
+
+#[test]
+fn the_keys_of_the_moment_are_those_that_count_where_the_keyboard_is() {
+    let mut app = App::talk();
+    let normal = ["i write", "↩ send", "^k messages", ": command", "␣ menu"];
+    assert_eq!(moment(&app), normal);
+    app.status_of(&mac("1"), Status::Working);
+    assert_eq!(moment(&app)[0], "^c stop");
+    app.keys("i");
+    assert_eq!(
+        moment(&app),
+        ["^c stop", "↩ send", "esc normal", "/ commands", "@ files"]
+    );
+    app.writes("text");
+    assert_eq!(
+        moment(&app),
+        ["↩ send", "esc normal", "@ files"],
+        "^c empties the field now"
+    );
+    app.keys("<Esc>v");
+    assert_eq!(
+        moment(&app),
+        ["y copy", "d delete", "c change", "esc cancel"]
+    );
+    app.status_of(&mac("1"), Status::Idle);
+    app.keys("<Esc><C-w>k");
+    assert_eq!(
+        moment(&app),
+        ["i write", "yy copy", "↩ open", "c comment", ": command"]
+    );
+
+    // A text, and a list.
+    let mut app = App::reading(&["one"]);
+    assert_eq!(moment(&app), ["q back", "c comment", "/ search", "g? keys"]);
+    app.runs("sidebar.focus");
+    let list = ["q back", "↩ open", "dd end", "u undo", "a new", "g? keys"];
+    assert_eq!(moment(&app), list);
+    app.runs("session.overview");
+    assert_eq!(moment(&app), list);
+    app.keys("V");
+    assert_eq!(moment(&app), ["d end", "esc cancel"]);
+
+    // A card, which says nothing while it takes nothing.
+    let mut app = App::talk();
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    assert_eq!(
+        moment(&app),
+        [
+            "1…2 answer",
+            "j next",
+            "↩ give it",
+            "⇥ its dialog",
+            "^k messages"
+        ]
+    );
+    app.keys("x");
+    assert_eq!(moment(&app), Vec::<String>::new());
+
+    // Out of a program.
+    let mut app = App::on(mac("2"), Typing::Program);
+    assert_eq!(moment(&app), ["^\\ ^n leave"]);
+    assert!(app.shown().status.moment[0].back);
+    app.says(&mac("2"), Typing::Shell);
+    assert_eq!(moment(&app), ["esc normal"]);
+    let app = App::new();
+    assert_eq!(moment(&app)[0], "␣an new session");
+}
+
+#[test]
+fn moved_keys_are_shown_where_they_are_and_lost_ones_not_at_all() {
+    let mut app = App::reading(&["one"]);
+    app.desk.configure(
+        "[keys.text]\n\"q\" = \"\"\n\"X\" = \"read.close\"\n\"/\" = \"\"\n[keys.normal]\n\"/\" = \"\"\n",
+    );
+    assert_eq!(moment(&app), ["X back", "c comment", "g? keys"]);
+}
+
+#[test]
+fn one_may_have_them_away_from_home_alone_or_never() {
+    let mut app = App::talk();
+    app.desk.configure("hints = \"away\"\n");
+    assert_eq!(moment(&app), Vec::<String>::new());
+    app.runs("diff.show");
+    assert_eq!(moment(&app)[0], "q back");
+    app.desk.configure("hints = \"off\"\n");
+    assert_eq!(moment(&app), Vec::<String>::new());
+    app.keys("<Space>uh");
+    assert_eq!(moment(&app)[0], "q back");
+}
+
+#[test]
+fn who_waits_is_named_with_the_key_that_leads_there() {
+    let app = App::new();
+    let status = app.shown().status;
+    assert_eq!((status.waiting, status.waiting_key.as_str()), (1, "␣aa"));
+}
+
+#[test]
+fn the_keys_of_one_place_are_listed_alone() {
+    let listed = |app: &mut App| {
+        app.keys("g?");
+        app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
+        let lines = app.desk.lines(app.focus(), 0, 1000);
+        lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut app = App::talk();
+    let composer = listed(&mut app);
+    assert!(composer.contains("edit.delete_end") && composer.contains("Pin or unpin"));
+    assert!(!composer.contains("read.next_change") && !composer.contains("pick."));
+    // The same window, for another place.
+    app.runs("window.left");
+    app.runs("sidebar.focus");
+    let list = listed(&mut app);
+    assert!(list.contains("In the sidebar and the overview"), "{list}");
+    assert!(!list.contains("edit."));
+    assert_eq!(
+        app.views()
+            .iter()
+            .filter(|view| view.starts_with("help"))
+            .count(),
+        1
+    );
+    // All of them, those of every mode too.
+    app.keys("<Space>?");
+    let lines = app.desk.lines(app.focus(), 0, 2000);
+    for name in [
+        "insert.send",
+        "edit.join",
+        "pick.end",
+        "card.dialog",
+        "group.next",
+        "terminal.leave",
+    ] {
+        assert!(lines.iter().any(|line| line.text.contains(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_link_is_opened_and_what_stands_there_is_told() {
+    let mut app = App::reading(&["see https://a.dev/x. and", "nothing"]);
+    assert_eq!(app.keys("gx"), [Effect::OpenLink("https://a.dev/x".into())]);
+    assert_eq!(app.keys("jgx"), []);
+    assert_eq!(app.message(), "There is no link here");
+    let mut app = App::talk();
+    let said = Block {
+        seq: 1,
+        text: "[a](https://a.dev) and https://b.dev".into(),
+        ..Block::default()
+    };
+    app.desk.set_blocks(&mac("1"), 0, vec![said]);
+    app.keys("<C-w>k");
+    assert_eq!(app.keys("gx"), [Effect::OpenLink("https://a.dev".into())]);
+    assert_eq!(app.keys("2gx"), [Effect::OpenLink("https://b.dev".into())]);
+
+    app.session(&mac("3"), |info| {
+        info.effort = Some("high".into());
+        info.context = Some(ContextUse {
+            percent: Some(42),
+            ..ContextUse::default()
+        });
+        true
+    });
+    app.runs("sidebar.focus");
+    app.keys("GkK");
+    let facts = "3  claude  site · High · ~/repo/site · 42 % · mac";
+    assert_eq!(app.message(), facts);
+    // From a file to what changed in it.
+    app.keys("<Esc>");
+    app.runs("file.tree");
+    let mut files = text(&["src/", "a.rs"]);
+    files.lines[1].target = Some(Target::File {
+        path: "a.rs".into(),
+        line: None,
+    });
+    app.desk.set_text(app.focus(), files);
+    app.keys("jK");
+    assert_eq!(app.views(), ["diff*"]);
+}
+
+#[test]
+fn line_numbers_go_and_long_lines_wrap() {
+    let mut app = App::reading(&["one"]);
+    let mut numbered = text(&["one", "two"]);
+    numbered.lines[0].gutter = " 1  1 ".into();
+    numbered.lines[1].gutter = "    2 +".into();
+    app.desk.set_text(1, numbered);
+    app.keys("<Space>ul<Space>uw");
+    let gutters: Vec<_> = app
+        .desk
+        .lines(1, 0, 2)
+        .into_iter()
+        .map(|line| line.gutter)
+        .collect();
+    assert_eq!(gutters, ["", "+"]);
+    assert!(app.window().wrap);
+}

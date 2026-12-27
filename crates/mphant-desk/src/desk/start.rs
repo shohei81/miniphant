@@ -63,7 +63,7 @@ impl Memory {
 }
 
 impl Harness {
-    fn model(&self, id: &str) -> Option<&Model> {
+    pub(super) fn model(&self, id: &str) -> Option<&Model> {
         self.models.iter().find(|model| model.id == id)
     }
 

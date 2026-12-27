@@ -92,6 +92,7 @@ impl Desk {
                     whole: pane.whole.clone(),
                     unfolded: pane.unfolded.clone(),
                     frozen: pane.frozen,
+                    wrap: self.options().text_wrap && pane.content.has_lines(),
                     lines: text.map_or(0, |text| text.count()),
                     top: text.map_or(0, |text| text.top()),
                     cursor: text.and_then(|text| text.cursor()),
@@ -482,6 +483,8 @@ impl Desk {
                 text.map(ruler).unwrap_or_default()
             }),
             waiting: waiting.count() as u32,
+            waiting_key: self.keys_of("waiting.next").unwrap_or_default(),
+            moment: self.moment(),
             message: self.message.as_ref().map(|(message, _)| message.clone()),
         }
     }

@@ -52,6 +52,7 @@ fn state(app: &App) -> (Shown, String) {
     shown.mode = Mode::Normal;
     shown.status.mode.clear();
     shown.hints.clear();
+    shown.status.moment.clear();
     (shown, app.desk.save())
 }
 

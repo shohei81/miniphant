@@ -723,6 +723,8 @@ final class DeskModel {
         case .copy(let text):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+        case .openLink(let link):
+            if let url = URL(string: link), WebLink.allows(url) { NSWorkspace.shared.open(url) }
         case .openConfig:
             openConfig()
         case .writeConfig(let text):

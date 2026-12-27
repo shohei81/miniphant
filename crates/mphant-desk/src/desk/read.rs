@@ -20,8 +20,12 @@ const PAGE: i64 = 20;
 
 impl Desk {
     pub(super) fn read(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
-        if self.sidebar.focused {
+        if command == "read.peek" {
+            self.peek(out);
+        } else if self.sidebar.focused {
             self.read_sidebar(command, count, out);
+        } else if command == "read.link" {
+            self.open_link_here(count, out);
         } else if command == "read.quote" {
             self.quote();
         } else if self.reads_text() {

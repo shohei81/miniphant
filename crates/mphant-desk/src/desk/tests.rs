@@ -10,6 +10,7 @@ mod diagnosis;
 mod keys;
 mod line;
 mod maps;
+mod moment;
 mod outbox;
 mod overview;
 mod past;

@@ -245,6 +245,9 @@ impl App {
             Effect::AskCommands(session) => self.ask_commands(session),
             Effect::Attach { window } => self.choose_files(window),
             Effect::Copy(text) => self.window.clipboard().set_text(&text),
+            Effect::OpenLink(link) => {
+                crate::widgets::open_link(&link, Some(self.window.upcast_ref()));
+            }
             Effect::OpenConfig => self.open_config(),
             Effect::WriteConfig(text) => {
                 let done = config::write(&text);

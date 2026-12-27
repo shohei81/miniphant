@@ -705,6 +705,10 @@ impl Desk {
         false
     }
 
+    pub(super) fn is_draft_empty(&self) -> bool {
+        self.draft_of(self.pane()).is_none_or(Draft::is_empty)
+    }
+
     pub(super) fn has_offers(&mut self) -> bool {
         self.draft_here()
             .and_then(|draft| draft.offering.as_ref())
@@ -1631,7 +1635,7 @@ impl Desk {
 
     // ── What is drawn ──────────────────────────────────────────────────
 
-    fn may_stop(&self, pane: &Pane) -> bool {
+    pub(super) fn may_stop(&self, pane: &Pane) -> bool {
         let session = pane.content.session().filter(|_| self.is_chat(pane));
         self.said_activity(pane).is_some() || session.is_some_and(|session| self.works(session))
     }

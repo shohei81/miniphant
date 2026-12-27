@@ -1211,6 +1211,9 @@ pub enum Effect {
     Attach { window: WindowId },
     /// Puts text on the system's clipboard.
     Copy(String),
+    /// Opens an address of the web in the browser. Whoever wrote the text it
+    /// stands in chose it.
+    OpenLink(String),
     /// Opens the configuration file in the user's editor.
     OpenConfig,
     /// Writes the configuration file, which has this text now. It counts
@@ -1440,6 +1443,9 @@ pub struct Window {
     pub whole: Vec<u64>,
     /// A shell shows its text, not the live terminal.
     pub frozen: bool,
+    /// Its long lines go on below, broken where they reach the edge, rather than
+    /// beyond it.
+    pub wrap: bool,
     /// How many lines [`Desk::lines`] has for it.
     pub lines: u32,
     /// The first of them on show; see [`Desk::set_view`].
@@ -1692,7 +1698,25 @@ pub struct StatusLine {
     pub ruler: String,
     /// Sessions that wait for the user, on all machines.
     pub waiting: u32,
+    /// The keys that lead to the next of them, in symbols; empty for none.
+    pub waiting_key: String,
+    /// The keys that count now, at the right end. What there is no room for is
+    /// left out from the end, but never one that is [`MomentKey::back`].
+    pub moment: Vec<MomentKey>,
     pub message: Option<Message>,
+}
+
+/// A key of the moment: `shown` in a cap, `text` quietly behind it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MomentKey {
+    /// In symbols, e.g. `⌃k`.
+    pub shown: String,
+    /// What it does, in a word or two.
+    pub text: String,
+    /// The command a click on it runs; empty for what only a key can do.
+    pub command: String,
+    /// It leads back, or out of a program.
+    pub back: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

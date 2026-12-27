@@ -9,10 +9,12 @@ mod end;
 mod help;
 mod keys;
 mod line;
+mod moment;
 mod options;
 mod outbox;
 mod overview;
 mod past;
+mod peek;
 mod pick;
 mod places;
 mod read;
@@ -1247,7 +1249,14 @@ impl Desk {
             Target::Subagent { id } => self.subagent_icon(pane.content.session()?, id),
         };
         pane.text.as_ref().map_or_else(Vec::new, |text| {
-            text.drawn(first, count, search, is_list, icon)
+            let mut lines = text.drawn(first, count, search, is_list, icon);
+            if !self.options().text_numbers {
+                for line in &mut lines {
+                    // What a change did still stands there.
+                    line.gutter.retain(|c| !c.is_ascii_digit() && c != ' ');
+                }
+            }
+            lines
         })
     }
 
