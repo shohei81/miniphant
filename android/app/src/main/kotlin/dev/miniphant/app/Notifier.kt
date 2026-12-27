@@ -21,7 +21,6 @@ import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.QuestionKind
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
-import uniffi.mphant_ffi.Status
 
 /** What the user is looking at, so they are not notified about it as well. */
 sealed interface Visible {
@@ -331,11 +330,9 @@ class Notifier(
     }
 
     /** The ongoing notification of [HubService]. */
-    fun connection(machines: List<MachineState>): Notification {
+    fun connection(standing: Standing): Notification {
         val resources = context.resources
-        val waiting = machines.waiting
-        val sessions = machines.sumOf { it.sessions.size }
-        val connected = machines.count { it.status is Status.Connected }
+        val (sessions, waiting, machines, connected) = standing
         val title =
             if (waiting > 0) {
                 resources.getQuantityString(R.plurals.notification_waiting, waiting, waiting)
@@ -345,7 +342,7 @@ class Notifier(
         return builder(NotificationKind.Connection)
             .setContentTitle(title)
             .setContentText(
-                resources.getQuantityString(R.plurals.notification_machines, machines.size, connected, machines.size),
+                resources.getQuantityString(R.plurals.notification_machines, machines, connected, machines),
             )
             .setContentIntent(activity(Intent(context, MainActivity::class.java), requestCode = 0))
             .setOngoing(true)

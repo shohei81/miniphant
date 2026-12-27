@@ -108,9 +108,16 @@ fun Session.matches(query: String): Boolean {
     return words.all { word -> said.any { it.contains(word, ignoreCase = true) } }
 }
 
-/** How many sessions on these machines wait for the user. */
-val List<MachineState>.waiting: Int
-    get() = sumOf { machine -> machine.sessions.count { it.status == SessionStatus.BLOCKED } }
+/** What the ongoing notification counts: the sessions, those that wait for the user, the machines and those connected. */
+data class Standing(val sessions: Int, val waiting: Int, val machines: Int, val connected: Int)
+
+val List<MachineState>.standing: Standing
+    get() = Standing(
+        sessions = sumOf { it.sessions.size },
+        waiting = sumOf { machine -> machine.sessions.count { it.status == SessionStatus.BLOCKED } },
+        machines = size,
+        connected = count { it.status is Status.Connected },
+    )
 
 /** The machine's state in a few words, for its card. */
 fun MachineState.state(resources: Resources): String {

@@ -30,7 +30,7 @@ class HubService : Service() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                app.notifier.connection(app.hubs.machines.value),
+                app.notifier.connection(app.hubs.machines.value.standing),
                 // Foreground services have had types since Android 10.
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) 0 else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
@@ -45,12 +45,15 @@ class HubService : Service() {
             throw e
         }
         scope.launch {
+            val manager = NotificationManagerCompat.from(this@HubService)
+            var shown: Standing? = null
             app.hubs.machines.collect { machines ->
-                val manager = NotificationManagerCompat.from(this@HubService)
+                val standing = machines.standing
                 if (machines.none { it.active }) {
                     stopSelf()
-                } else if (manager.areNotificationsEnabled()) {
-                    manager.notify(NOTIFICATION_ID, app.notifier.connection(machines))
+                } else if (standing != shown && manager.areNotificationsEnabled()) {
+                    manager.notify(NOTIFICATION_ID, app.notifier.connection(standing))
+                    shown = standing
                 }
             }
         }

@@ -2,10 +2,13 @@ package dev.miniphant.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
+import uniffi.mphant_ffi.Status
 
 class SessionsTest {
     private fun session(status: SessionStatus = SessionStatus.IDLE, agent: String? = "claude", repo: String? = "miniphant") =
@@ -27,6 +30,20 @@ class SessionsTest {
             listOf(SessionFilter.All, SessionFilter.Waiting),
             SessionFilter.entries.filter { it.takes(blocked) },
         )
+    }
+
+    /** The machine as its hub reports it with this one session. */
+    private fun report(session: Session, status: Status = Status.Connected) =
+        listOf(MachineState("m", null, "mac", status, Machine("mac", 1u, "0.1.11", true, listOf(session))))
+
+    @Test
+    fun the_ongoing_notification_changes_only_with_what_it_counts() {
+        val before = report(session()).standing
+        assertEquals(Standing(sessions = 1, waiting = 0, machines = 1, connected = 1), before)
+        assertEquals(before, report(session(SessionStatus.WORKING).copy(title = "Fixing the relay", activeAt = 1_000u)).standing)
+        assertEquals(before, report(session().copy(branch = "fix")).standing)
+        assertNotEquals(before, report(session(SessionStatus.BLOCKED)).standing)
+        assertNotEquals(before, report(session(), Status.Retrying("asleep")).standing)
     }
 
     @Test
