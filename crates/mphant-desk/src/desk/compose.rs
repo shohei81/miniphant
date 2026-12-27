@@ -801,7 +801,8 @@ impl Desk {
         let text = draft.editor.whole();
         let back = draft.back.take().filter(|(_, shown, _)| *shown == text);
         let (step, written) = match back {
-            Some((step, _, written)) => (step, written),
+            // There may be fewer by now, as after `/clear`.
+            Some((step, _, written)) => (step.min(before.len() + 1), written),
             None => (0, text),
         };
         let step = match (up, step) {

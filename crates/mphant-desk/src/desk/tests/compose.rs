@@ -267,6 +267,34 @@ fn what_was_sent_before_comes_back() {
 }
 
 #[test]
+fn what_was_sent_before_may_grow_shorter_while_it_is_looked_through() {
+    let said = |texts: &[&str]| -> Vec<Block> {
+        let blocks = texts.iter().zip(1..).map(|(text, seq)| Block {
+            seq,
+            user: true,
+            text: (*text).into(),
+            ..Block::default()
+        });
+        blocks.collect()
+    };
+    for (left, newer) in [(&["five"][..], &["five", "new"][..]), (&[], &["new"])] {
+        let mut app = App::writing();
+        let all = said(&["one", "two", "three", "four", "five"]);
+        app.desk.set_blocks(&mac("1"), 0, all);
+        app.writes("new");
+        app.keys("<C-p><C-p><C-p><C-p><C-p>");
+        assert_eq!(app.field(), "one");
+        app.desk.set_blocks(&mac("1"), 0, said(left));
+        app.keys("<C-p>");
+        assert_eq!(app.field(), "one", "nothing is before it");
+        for text in newer {
+            app.keys("<C-n>");
+            assert_eq!(app.field(), *text);
+        }
+    }
+}
+
+#[test]
 fn control_c_empties_the_field_and_then_stops_the_agent() {
     let mut app = App::writing();
     app.status(Status::Working);
