@@ -135,10 +135,10 @@ impl Presence {
         Some(presence)
     }
 
+    /// The connection does not wait for that.
     fn mark(&self) {
-        if let Err(e) = devices::mark_seen(&self.hub.config.home, &self.token_sha256) {
-            eprintln!("mphd: {e:#}");
-        }
+        let (hub, device) = (self.hub.clone(), self.token_sha256.clone());
+        spawn_blocking(move || hub.mark_seen(&device));
     }
 }
 
@@ -644,24 +644,26 @@ impl Connection {
                 self.hub.peer.close_invitation(ticket);
                 self.done(id);
             }
-            Command::Devices => self.say_devices(id, Ok(())),
+            Command::Devices => self.say_devices(id, |_| Ok(())).await,
             Command::RenameDevice { from, to } => {
-                let renamed = devices::rename(&self.hub.config.home, &from, &to);
-                self.say_devices(id, renamed);
+                let rename = move |hub: &Hub| devices::rename(&hub.config.home, &from, &to);
+                self.say_devices(id, rename).await;
             }
             Command::RevokeDevice { name } => {
-                let home = &self.hub.config.home;
-                let revoked =
-                    devices::revoke(home, &name).and_then(|()| self.hub.refresh_devices());
-                self.say_devices(id, revoked);
+                let revoke = move |hub: &Hub| {
+                    devices::revoke(&hub.config.home, &name)?;
+                    hub.refresh_devices()
+                };
+                self.say_devices(id, revoke).await;
             }
             Command::Introduce { ticket, sealed } => match self.hub.introduce(ticket, sealed) {
                 Ok(()) => self.done(id),
                 Err(e) => self.answer(&failed(id, &e)),
             },
-            Command::OwnHub { hub } => {
-                let (home, digest) = (&self.hub.config.home, &self.device.token_sha256);
-                match devices::set_own_hub(home, digest, hub) {
+            Command::OwnHub { hub: own } => {
+                let device = self.device.token_sha256.clone();
+                let keep = move |hub: &Hub| devices::set_own_hub(&hub.config.home, &device, own);
+                match self.hub.aside(keep).await {
                     Ok(()) => self.done(id),
                     Err(e) => self.answer(&failed(id, &e)),
                 }
@@ -736,18 +738,22 @@ impl Connection {
         }
     }
 
-    /// Answers with the devices as they are now, unless `changed` went wrong.
-    fn say_devices(&mut self, id: u64, changed: Result<()>) {
-        let connected: Vec<String> = {
-            let connected = self.hub.connected.lock().expect("connected lock");
-            connected.keys().cloned().collect()
-        };
-        let listed = changed.and_then(|()| {
-            devices::info(&self.hub.config.home, &self.device.token_sha256, |device| {
+    /// Answers with the devices as they are after `change`, unless that goes
+    /// wrong.
+    async fn say_devices(
+        &mut self,
+        id: u64,
+        change: impl FnOnce(&Hub) -> Result<()> + Send + 'static,
+    ) {
+        let own = self.device.token_sha256.clone();
+        let list = move |hub: &Hub| {
+            change(hub)?;
+            let connected = hub.connected();
+            devices::info(&hub.config.home, &own, |device| {
                 connected.iter().any(|one| one == device)
             })
-        });
-        self.answer(&match listed {
+        };
+        self.answer(&match self.hub.aside(list).await {
             Ok(devices) => ServerMessage::Devices { id, devices },
             Err(e) => failed(id, &e),
         });
@@ -900,6 +906,28 @@ impl Connection {
 }
 
 impl Hub {
+    /// Does what waits for the disk or for another process where nobody else
+    /// waits with it.
+    async fn aside<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let hub = self.clone();
+        spawn_blocking(move || work(&hub)).await?
+    }
+
+    /// The devices that are connected, by the digests of their secrets.
+    fn connected(&self) -> Vec<String> {
+        let connected = self.connected.lock().expect("connected lock");
+        connected.keys().cloned().collect()
+    }
+
+    fn mark_seen(&self, device: &str) {
+        if let Err(e) = devices::mark_seen(&self.config.home, device) {
+            eprintln!("mphd: {e:#}");
+        }
+    }
+
     /// A WebSocket upgrade that only a paired device's secret or an invitation
     /// completes.
     async fn upgrade<S>(
@@ -987,7 +1015,7 @@ impl Hub {
     /// Pairs the device with the key `id`, which has an invitation: hears
     /// who it is and gives it its secret.
     async fn enroll<S>(
-        &self,
+        self: &Arc<Self>,
         mut ws: WebSocketStream<S>,
         admitted: Admitted,
         id: [u8; 32],
@@ -999,7 +1027,9 @@ impl Hub {
             bail!("it did not say who it is");
         };
         let asks: Enroll = serde_json::from_str(&text).context("malformed enrolling")?;
-        let answer = match self.redeem(admitted, id, &asks) {
+        let kind = asks.kind;
+        let redeem = move |hub: &Self| hub.redeem(admitted, id, &asks);
+        let answer = match self.aside(redeem).await {
             Ok(None) => Enrolling::Refused {
                 message: "this code was used, closed or is out of date".to_owned(),
             },
@@ -1010,7 +1040,7 @@ impl Hub {
                 eprintln!("mphd: {name} was paired");
                 let added = ServerMessage::DeviceAdded {
                     name: name.clone(),
-                    kind: asks.kind,
+                    kind,
                     ticket: Some(admitted.number),
                 };
                 let _ = self.added.send(serialize(&added).into());
@@ -1327,7 +1357,13 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     loop {
         let (stream, peer) = tokio::select! {
             accepted = listener.accept() => accepted?,
-            told = &mut stop => return told,
+            told = &mut stop => {
+                // What the connections note as they end now may come too late.
+                for device in hub.connected() {
+                    hub.mark_seen(&device);
+                }
+                return told;
+            }
         };
         // Keys and what they bring to the screen are small and many.
         let _ = stream.set_nodelay(true);

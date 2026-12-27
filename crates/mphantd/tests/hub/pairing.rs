@@ -10,7 +10,7 @@ use mphant_client::{
 };
 use mphant_protocol::login::Login;
 use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, NewSession, ServerMessage};
-use mphantd::devices;
+use mphantd::{devices, store};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
@@ -213,6 +213,73 @@ fn devices_paired_at_once_are_all_kept() {
         }
     });
     assert_eq!(devices::list(&home.0).unwrap().len(), DEVICES / 2);
+}
+
+#[tokio::test]
+async fn devices_come_while_others_wait_for_the_registry_and_no_change_is_lost() {
+    let home = Home::new("registry");
+    let _hub = Hub::start(&home).await;
+    let [laptop, phone, ..] =
+        ["laptop", "phone", "tablet", "watch"].map(|name| pair(&home.0, name, true));
+    let mut laptop = Connection::open(&laptop, None).await.unwrap();
+    timeout(WAIT, laptop.recv()).await.unwrap().unwrap();
+
+    // As `mphd` has it while it writes there.
+    let held = store::lock(&home.0.join("devices.lock")).unwrap();
+    let phone = Connection::open(&phone, None).await;
+    let mut phone = phone.expect("it waits for the registry");
+
+    let rename = |from: &str, to: &str| Command::RenameDevice {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    let (one, other, ()) = timeout(WAIT, async {
+        tokio::join!(
+            laptop.call(rename("tablet", "slate")),
+            phone.call(rename("watch", "clock")),
+            async {
+                sleep(Duration::from_millis(200)).await;
+                drop(held);
+            }
+        )
+    })
+    .await
+    .expect("nobody answers");
+    // Whoever is told of a change finds it on the disk.
+    let names = |answer: ServerMessage| -> Vec<String> {
+        let ServerMessage::Devices { devices, .. } = answer else {
+            panic!("no devices: {answer:?}");
+        };
+        devices.into_iter().map(|device| device.name).collect()
+    };
+    assert!(names(one.unwrap()).contains(&"slate".to_owned()));
+    assert!(names(other.unwrap()).contains(&"clock".to_owned()));
+    let kept = devices::list(&home.0).unwrap().into_iter();
+    let mut kept: Vec<String> = kept.map(|device| device.name).collect();
+    kept.sort();
+    assert_eq!(kept, ["clock", "laptop", "phone", "slate"]);
+}
+
+#[tokio::test]
+async fn a_device_was_last_connected_when_the_hub_stopped() {
+    let home = Home::new("lastseen");
+    let hub = Hub::start(&home).await;
+    let login = pair(&home.0, "phone", true);
+    let mut phone = Connection::open(&login, None).await.unwrap();
+    timeout(WAIT, phone.recv()).await.unwrap().unwrap();
+    let noted = || devices::last_seen(&home.0).unwrap().into_values().next();
+    let came = timeout(WAIT, async {
+        loop {
+            if let Some(at) = noted() {
+                return at;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let came = came.await.expect("it is never noted");
+    sleep(Duration::from_millis(1100)).await;
+    hub.stop();
+    assert!(noted() > Some(came));
 }
 
 /// The notices some device saw, as the next report says.

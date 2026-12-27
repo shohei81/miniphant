@@ -255,14 +255,12 @@ impl Terminals {
 
     /// The user's home folder, the harnesses the hub knows, the installed
     /// ones first, folders to start in, and whether more is on its way.
-    pub async fn start_options(&self) -> (String, Vec<Harness>, Vec<KnownFolder>, bool) {
+    pub async fn start_options(&self) -> Result<(String, Vec<Harness>, Vec<KnownFolder>, bool)> {
         let (harnesses, elsewhere, more) = self.0.offers.now().await;
-        (
-            self.0.user.to_string_lossy().into_owned(),
-            harnesses,
-            files::known(&self.0.setup.home, elsewhere),
-            more,
-        )
+        let this = self.clone();
+        let known = spawn_blocking(move || files::known(&this.0.setup.home, elsewhere));
+        let home = self.0.user.to_string_lossy().into_owned();
+        Ok((home, harnesses, known.await?, more))
     }
 
     /// Opens a session that installs the harness or signs the user in to
@@ -354,24 +352,20 @@ impl Terminals {
                         "Grok Build goes on with the effort the conversation had. Leave the effort out, and change it there."
                     );
                 }
-                let setup = &self.0.setup;
-                let dir = setup.home.join("terminals");
                 let mut how = self.0.offers.check(agent, model, effort).await?;
                 if told_later {
                     how = Choice::default();
                 }
                 chosen.model.clone_from(&how.model);
                 chosen.effort.clone_from(&how.effort);
-                let resume = new.resume.as_deref();
-                agents::start(
-                    agent,
-                    new.vim,
-                    &how,
-                    resume,
-                    &self.0.shell,
-                    &dir,
-                    &setup.cli,
-                )?
+                let (this, vim, resume) = (self.clone(), new.vim, new.resume.clone());
+                spawn_blocking(move || {
+                    let (setup, shell) = (&this.0.setup, &this.0.shell);
+                    let dir = setup.home.join("terminals");
+                    let resume = resume.as_deref();
+                    agents::start(agent, vim, &how, resume, shell, &dir, &setup.cli)
+                })
+                .await??
             }
             None if new.model.is_some() || new.effort.is_some() => {
                 bail!("a shell has no model and no effort to choose")
@@ -393,7 +387,11 @@ impl Terminals {
             .launch(&host, start, folder.clone(), new.viewport, labels)
             .await?;
         drop(resuming);
-        if let Err(e) = files::used(&self.0.setup.home, &folder.to_string_lossy(), unix_now()) {
+        let this = self.clone();
+        let used = spawn_blocking(move || {
+            files::used(&this.0.setup.home, &folder.to_string_lossy(), unix_now())
+        });
+        if let Err(e) = used.await.map_err(Into::into).flatten() {
             eprintln!("mphd: {e:#}");
         }
 

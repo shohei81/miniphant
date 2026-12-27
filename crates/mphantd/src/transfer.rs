@@ -59,15 +59,9 @@ impl Upload {
         let called = shown_name(name);
         let name = format!("{}{}", hex::encode(&random), extension(name));
         let part = folder.join(format!(".{name}"));
-        let file = File::options()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&part)
-            .with_context(|| format!("cannot create {}", part.display()))?;
         Ok(Self {
             id,
-            file,
+            file: create(&part)?,
             part,
             path: folder.join(name),
             called,
@@ -93,7 +87,8 @@ impl Upload {
     /// Puts the whole file in its place and says where that is.
     pub(crate) fn finish(self) -> Result<String> {
         if let Some(called) = &self.called {
-            store::write_private(&name_file(&self.path), called.as_bytes())?;
+            // It need not outlive a power cut any more than the file does.
+            create(&name_file(&self.path))?.write_all(called.as_bytes())?;
         }
         fs::rename(&self.part, &self.path)
             .with_context(|| format!("cannot create {}", self.path.display()))?;
@@ -109,6 +104,16 @@ impl Drop for Upload {
         // Nothing is there any more once it is in its place.
         let _ = fs::remove_file(&self.part);
     }
+}
+
+/// A new file for its owner only.
+fn create(path: &Path) -> Result<File> {
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("cannot create {}", path.display()))
 }
 
 /// Keeps `bytes` as if a device had sent them in a file called `name`, and

@@ -114,7 +114,7 @@ impl Hub {
         let mut notice = None;
         match command {
             Command::StartOptions => {
-                let (home, harnesses, folders, more) = terminals.start_options().await;
+                let (home, harnesses, folders, more) = terminals.start_options().await?;
                 return Ok(ServerMessage::StartOptions {
                     id,
                     home,
