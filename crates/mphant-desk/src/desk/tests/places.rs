@@ -828,3 +828,19 @@ fn a_mark_leads_to_its_place_from_anywhere() {
     assert_eq!(app.views(), ["diff*"]);
     assert_eq!(app.shown().status.number.as_deref(), Some("9"));
 }
+
+#[test]
+fn a_screen_in_a_window_of_its_own_is_left_and_found_again_or_closed() {
+    for (open, screen) in [("help.keys", "help"), ("machine.doctor", "diagnosis m1")] {
+        let mut app = beside();
+        app.does(open);
+        let there = ["1".to_string(), "2".into(), format!("{screen}*")];
+        assert_eq!(app.views(), there);
+        app.does("jump.back");
+        assert_eq!(app.views(), ["1", "2*", screen]);
+        app.does("jump.forward");
+        assert_eq!(app.views(), there);
+        app.keys("q");
+        assert_eq!(app.views(), ["1", "2*"]);
+    }
+}
