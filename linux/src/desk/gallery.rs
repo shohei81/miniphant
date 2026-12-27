@@ -1398,6 +1398,14 @@ fn gallery() {
     gallery.shoot("wants-in-long", 330, 560, || {
         wants_in(&"a computer with quite a name ".repeat(20))
     });
+    for width in [480, 400, 330, 280, 230] {
+        gallery.shoot(&format!("talk-row-{width}"), width, 180, || {
+            conversation(|_| (), &[])
+        });
+        gallery.shoot(&format!("talk-row-full-{width}"), width, 180, || {
+            conversation(nearly_full, &[])
+        });
+    }
     for (name, width) in [("talk-context", 960), ("talk-context-narrow", 480)] {
         gallery.shoot(name, width, 520, || conversation(nearly_full, &[]));
     }
