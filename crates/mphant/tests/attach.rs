@@ -140,6 +140,7 @@ async fn serve(
             effort: None,
             worktree: false,
             program: None,
+            run: None,
             subagents: 0,
             context: None,
         }],
@@ -173,7 +174,7 @@ async fn serve(
         };
         match message {
             Some(Ok(Message::Text(text))) => {
-                let Request { id, command } = serde_json::from_str(&text).unwrap();
+                let Request { id, command, .. } = serde_json::from_str(&text).unwrap();
                 match &command {
                     Command::NewSession(_) => {
                         answers.push(send(&ServerMessage::SessionOpened {

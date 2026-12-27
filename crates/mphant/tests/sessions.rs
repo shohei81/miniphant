@@ -38,7 +38,7 @@ fn greeting() -> Vec<Step> {
 /// What the waiting agent's terminal shows.
 const SCREEN: &str = "Edit src/lib.rs?\n  1. Yes\n  2. No\n\n";
 
-fn answer(Request { id, command }: Request) -> Vec<Step> {
+fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
     let failed = |message: &str| ServerMessage::Failed {
         id,
         message: message.into(),

@@ -8,16 +8,17 @@ use std::time::{Duration, Instant};
 use anyhow::{Error, Result};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
-use mphant_protocol::PROMPT_KEY_LASTS;
+use mphant_protocol::{MeantFor, PROMPT_KEY_LASTS, Why};
 
 use super::Terminals;
+use crate::refusal::{self, Refused};
 
 /// How long a key is known: twice the time a device uses it for, as its clock
 /// may be set meanwhile.
 const KNOWN: Duration = PROMPT_KEY_LASTS.saturating_mul(2);
 
 /// What came of a prompt, or will: that it was submitted, or why not.
-type Outcome = Shared<BoxFuture<'static, Result<(), String>>>;
+type Outcome = Shared<BoxFuture<'static, Result<(), (Option<Why>, String)>>>;
 
 /// The prompts that came lately and when, by their marks: the device and its
 /// key.
@@ -32,6 +33,7 @@ impl Terminals {
         &self,
         session: String,
         text: String,
+        meant: Option<MeantFor>,
         device: &str,
         key: u64,
     ) -> Result<()> {
@@ -41,24 +43,35 @@ impl Terminals {
             prompted.retain(|_, (since, _)| since.elapsed() < KNOWN);
             let known = prompted.entry(mark.clone()).or_insert_with(|| {
                 let this = self.clone();
-                let submitted =
-                    tokio::spawn(async move { this.submit_new(&session, &text, &mark).await });
+                let submitted = tokio::spawn(async move {
+                    let meant = meant.as_ref();
+                    this.submit_new(&session, &text, meant, &mark).await
+                });
                 let outcome = submitted
                     .map(|end| end.map_err(Error::from).flatten())
-                    .map(|end| end.map_err(|e| format!("{e:#}")));
+                    .map(|end| end.map_err(|e| (refusal::why(&e), format!("{e:#}"))));
                 (Instant::now(), outcome.boxed().shared())
             });
             known.1.clone()
         };
-        outcome.await.map_err(Error::msg)
+        outcome.await.map_err(|(why, said)| match why {
+            Some(why) => Refused(why, said).into(),
+            None => Error::msg(said),
+        })
     }
 
-    async fn submit_new(&self, session: &str, text: &str, mark: &str) -> Result<()> {
+    async fn submit_new(
+        &self,
+        session: &str,
+        text: &str,
+        meant: Option<&MeantFor>,
+        mark: &str,
+    ) -> Result<()> {
         let terminal = self.terminal(session)?;
         // The hub before this one was asked for it, and typed it.
         if terminal.live().had(mark) {
             return Ok(());
         }
-        self.submit(&terminal, text, Some(mark)).await
+        self.submit(&terminal, text, meant, Some(mark)).await
     }
 }

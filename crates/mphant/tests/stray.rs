@@ -7,7 +7,7 @@ mod common;
 use common::{Home, Step, start_fake_hub, welcome};
 use mphant_protocol::{Command, Request, ServerMessage};
 
-fn answer(Request { id, command }: Request) -> Vec<Step> {
+fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
     let reply = match command {
         Command::Usage { .. } => ServerMessage::Usage {
             id,

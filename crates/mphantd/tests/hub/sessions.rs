@@ -250,6 +250,35 @@ pub fn prompt(session: &str, text: &str) -> Command {
     }
 }
 
+/// The agent ends while no hub is there to see it, and what waited for it on a
+/// device comes then.
+#[tokio::test]
+async fn a_shell_runs_nothing_that_was_meant_for_the_agent_it_had() {
+    let home = Home::new("ended");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.done(prompt(&session, "hello")).await;
+    let run = laptop.session(&session).unwrap().run.clone().unwrap();
+    let (agent, _) = run.split_once('-').unwrap();
+    drop(laptop);
+    drop(hub);
+    let killed = std::process::Command::new("kill")
+        .args(["-9", agent])
+        .status();
+    assert!(killed.unwrap().success());
+
+    for _ in 0..2 {
+        let hub = Hub::start(&home).await;
+        let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+        let left = |d: &Device| d.session(&session).is_some_and(|s| s.agent.is_none());
+        laptop.until("the shell", left).await;
+        let refused = laptop.refused(prompt(&session, "touch leaked")).await;
+        assert!(refused.contains("has ended"), "{refused}");
+    }
+    assert!(!home.project().join("leaked").exists());
+}
+
 #[tokio::test]
 async fn a_shell_opens_is_typed_into_named_and_closed() {
     let home = Home::new("shell");
@@ -949,7 +978,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
         })
         .await;
     let refused = laptop.refused(prompt(&session, "echo ran")).await;
-    assert!(refused.contains("it has just ended"), "{refused}");
+    assert!(refused.contains("it has ended"), "{refused}");
 }
 
 #[tokio::test]

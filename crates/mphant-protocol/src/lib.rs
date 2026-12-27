@@ -49,6 +49,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   A session that is opened again keeps its number ([`NewSession::was`]).
 ///   What an agent asks to do is whole, or says that it is not
 ///   ([`Question::cut`]).
+///   What is typed says for which agent it is meant ([`Request::meant_for`]),
+///   and which run of one is there ([`Session::run`]).
 pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
@@ -226,6 +228,11 @@ pub struct Session {
     /// also when the user started it by hand in a shell. None for a shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// Which run of the agent this is: once it ended, the next one has another,
+    /// also in the same conversation. For [`MeantFor`]. Absent for a shell and
+    /// from hubs before 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     /// What a list calls it: the name the user gave it, else its folder's.
     pub name: String,
     /// The user keeps it at hand: lists have it before the others of its
@@ -972,8 +979,43 @@ pub struct UsageSum {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: u64,
+    /// The agent that what the command types is meant for, as the device knew it
+    /// when the user wrote that: for [`Command::Prompt`], [`Command::Keys`],
+    /// [`Command::Answer`], [`Command::Stop`] and [`Command::SetModel`]. The hub
+    /// types it to that agent or to nobody ([`Why::NoSession`]): a shell would
+    /// run the words, and another agent would act on them.
+    ///
+    /// Without it, as from devices before 22, a prompt goes to the agent there
+    /// is, or to a shell that no agent has left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meant_for: Option<MeantFor>,
     #[serde(flatten)]
     pub command: Command,
+}
+
+/// An agent in a session: [`Request::meant_for`]. It is the one with the same
+/// conversation, or in the same run where that is not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeantFor {
+    /// Its [`Session::agent`].
+    pub agent: String,
+    /// Its [`Session::run`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Its [`Session::conversation`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
+impl MeantFor {
+    /// The agent `session` has now, if it has one.
+    pub fn in_session(session: &Session) -> Option<Self> {
+        Some(Self {
+            agent: session.agent.clone()?,
+            run: session.run.clone(),
+            conversation: session.conversation.clone(),
+        })
+    }
 }
 
 /// `session` is a [`Session::id`]. Commands that change something or type
@@ -1991,6 +2033,7 @@ mod tests {
     fn request_is_one_flat_object() {
         let request = Request {
             id: 7,
+            meant_for: None,
             command: Command::Keys {
                 session: "3".into(),
                 keys: vec!["enter".into()],
@@ -2020,7 +2063,15 @@ mod tests {
                 entries: None,
             },
         ] {
-            let request = Request { id: 7, command };
+            let request = Request {
+                id: 7,
+                meant_for: Some(MeantFor {
+                    agent: "claude".into(),
+                    run: Some("812-1".into()),
+                    conversation: None,
+                }),
+                command,
+            };
             let json = serde_json::to_string(&request).unwrap();
             assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
         }

@@ -11,12 +11,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use mphant_term::{Host, Size, keys};
+use mphant_term::{Host, Size};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
 use super::commands::{Reading, let_go};
 use super::live::Live;
+use super::meant::To;
 use super::{SCROLLBACK, Terminal, Terminals};
 use crate::question::{self, Asked, More};
 
@@ -41,11 +42,12 @@ impl Terminals {
         let host = self.host()?;
         let _turn = terminal.submitting.lock().await;
         let interrupted = Arc::new(Notify::new());
-        let (before, number, more) = {
+        let (before, number, more, to) = {
             let mut live = terminal.live();
             let Some((before, number)) = live.may_unfold() else {
                 return Ok(());
             };
+            let to = live.addressed(None)?;
             let size = live.screen.size();
             live.reading = Some(Reading {
                 before: live.field.clone(),
@@ -59,11 +61,12 @@ impl Terminals {
             };
             live.screen.resize(tall);
             host.resize(terminal.id, tall);
-            (before, number, question::more(live.agent_name()))
+            (before, number, question::more(live.agent_name()), to)
         };
         let reader = Reader {
             host: &host,
             terminal,
+            to,
             more,
             pressed: AtomicBool::new(false),
         };
@@ -85,6 +88,7 @@ impl Terminals {
 struct Reader<'a> {
     host: &'a Host,
     terminal: &'a Terminal,
+    to: To,
     more: Option<More>,
     pressed: AtomicBool,
 }
@@ -118,9 +122,11 @@ impl Reader<'_> {
     }
 
     fn press(&self, name: &str) {
-        let modes = self.terminal.live().screen.modes();
-        let key = keys::named(name, modes).expect("the key is known");
-        self.host.write(self.terminal.id, key);
+        let key = self.terminal.key(name);
+        let live = self.terminal.live();
+        if live.reaches(&self.to).is_ok() {
+            self.host.write(self.terminal.id, key);
+        }
     }
 
     async fn read(&self, before: &Asked) -> Option<Asked> {

@@ -615,6 +615,7 @@ mod tests {
             effort: None,
             worktree: false,
             program: None,
+            run: None,
             subagents: 0,
             context: None,
             pinned: false,

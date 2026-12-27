@@ -126,6 +126,11 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
 
 /// A command as it goes over the connection.
 pub(crate) fn message(id: u64, command: Command) -> Message {
-    let json = serde_json::to_string(&Request { id, command }).expect("a request is JSON");
+    let request = Request {
+        id,
+        meant_for: None,
+        command,
+    };
+    let json = serde_json::to_string(&request).expect("a request is JSON");
     Message::text(json)
 }

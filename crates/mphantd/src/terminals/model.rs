@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use mphant_protocol::{Typing, Why};
+use anyhow::{Context, Result, anyhow, bail};
+use mphant_protocol::{MeantFor, Typing, Why};
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::live::{Agent, Live};
+use super::meant::{To, Typist};
 use super::{PASTE, SETTLES, SOON, TAKES, Terminal, Terminals, fill, insert, unix_millis};
 use crate::agents::{self, Listed, Uses, switches};
 use crate::refusal::{Refused, refuse};
@@ -74,22 +75,41 @@ impl Terminals {
         session: &str,
         model: Option<&str>,
         effort: Option<&str>,
+        meant: Option<&MeantFor>,
     ) -> Result<()> {
         if model.is_none() && effort.is_none() {
             bail!("Name a model, an effort or both.");
         }
         let terminal = self.terminal(session)?;
         let (this, model) = (self.clone(), model.map(str::to_owned));
-        let effort = effort.map(str::to_owned);
+        let (effort, meant) = (effort.map(str::to_owned), meant.cloned());
         let (tells, told) = oneshot::channel();
         // On its own, so that a device that goes away leaves no half of it.
         tokio::spawn(async move {
             terminal.live().interrupt_reading();
             // Until all of it is done: what is sent next is for the new model.
             let turn = terminal.submitting.lock().await;
+            let to = match terminal.live().addressed(meant.as_ref()) {
+                Ok(To::Agent(meant)) => meant,
+                Ok(To::Shell) => {
+                    let said = "A shell has no model and no effort to choose.";
+                    let _ = tells.send(Err(anyhow!(said)));
+                    return;
+                }
+                Err(e) => {
+                    let _ = tells.send(Err(e));
+                    return;
+                }
+            };
             let mut before = None;
             let told = this
-                .change(&terminal, model.as_deref(), effort.as_deref(), &mut before)
+                .change(
+                    &terminal,
+                    model.as_deref(),
+                    effort.as_deref(),
+                    &to,
+                    &mut before,
+                )
                 .await;
             let before = before.filter(|before| before.normal || !before.text.is_empty());
             let Some(before) = before else {
@@ -99,7 +119,7 @@ impl Terminals {
             let either = |live: &Live| asks(live) || shows_text(live);
             terminal.shows(TAKES, either).await;
             if !asks(&terminal.live()) {
-                let back = this.put_back(&terminal, &before).await;
+                let back = this.put_back(&terminal, &before, &to).await;
                 let _ = tells.send(told.and(back));
                 return;
             }
@@ -112,7 +132,7 @@ impl Terminals {
             let _turn = terminal.submitting.lock().await;
             if terminal.live().field.text() == Some("") {
                 // Whoever asked for the change has heard of it already.
-                let _ = this.put_back(&terminal, &before).await;
+                let _ = this.put_back(&terminal, &before, &to).await;
             }
         });
         told.await?
@@ -125,6 +145,7 @@ impl Terminals {
         terminal: &Terminal,
         model: Option<&str>,
         effort: Option<&str>,
+        to: &MeantFor,
         before: &mut Option<Before>,
     ) -> Result<()> {
         let running = |live: &Live| {
@@ -132,7 +153,7 @@ impl Terminals {
             Some((agent.known(), agent.using.told.clone()))
         };
         let running = running(&terminal.live());
-        let (known, now) = running.context("A shell has no model and no effort to choose.")?;
+        let (known, now) = running.with_context(not_taken)?;
         let offers = &self.0.offers;
         let title = known.title;
         if !switches(known) {
@@ -179,11 +200,11 @@ impl Terminals {
             agent.using.asked(Some(id));
         }
         let told = match known.name {
-            "opencode" => self.pick(terminal, model, &wanted).await,
+            "opencode" => self.pick(terminal, model, &wanted, to).await,
             name => {
                 let kept = effort.or(kept.as_deref());
-                self.tell(terminal, &commands(name, model, id, effort, kept), &wanted)
-                    .await
+                let commands = commands(name, model, id, effort, kept);
+                self.tell(terminal, &commands, &wanted, to).await
             }
         };
         // pi has its list open: it still uses what it did, even where its
@@ -200,13 +221,17 @@ impl Terminals {
     }
 
     /// Puts what stood in the text field back there, in the mode it was in.
-    async fn put_back(&self, terminal: &Terminal, before: &Before) -> Result<()> {
+    async fn put_back(&self, terminal: &Terminal, before: &Before, to: &MeantFor) -> Result<()> {
         let host = self.host()?;
-        let write = |bytes: Vec<u8>| terminal.types(&host, bytes);
+        let typist = Typist {
+            host: &host,
+            terminal,
+            to: To::Agent(to.clone()),
+        };
         let stands = terminal.live().field.text() == Some(before.text.as_str());
         if !stands && !before.text.is_empty() {
-            insert(terminal, &write).await?;
-            let filled = fill(terminal, &before.text, &write).await;
+            insert(&typist).await?;
+            let filled = fill(&typist, &before.text).await;
             filled.context("What stood in its text field could not be put back")?;
         }
         // The first one may only close the menu that a `/` opens.
@@ -214,7 +239,7 @@ impl Terminals {
             if !before.normal || terminal.live().field.typing != Typing::Insert {
                 break;
             }
-            write(terminal.key("esc"));
+            typist.press("esc", 1)?;
             let left = |live: &Live| live.field.typing == Typing::Normal;
             terminal.shows(SOON, left).await;
         }
@@ -222,9 +247,15 @@ impl Terminals {
     }
 
     /// Sends the commands, each once the one before it was taken.
-    async fn tell(&self, terminal: &Terminal, commands: &[String], wanted: &Uses) -> Result<()> {
+    async fn tell(
+        &self,
+        terminal: &Terminal,
+        commands: &[String],
+        wanted: &Uses,
+        to: &MeantFor,
+    ) -> Result<()> {
         for (at, command) in commands.iter().enumerate() {
-            self.submit_now(terminal, command, None).await?;
+            self.submit_now(terminal, command, Some(to), None).await?;
             let last = at + 1 == commands.len();
             let part = Uses {
                 effort: wanted.effort.clone().filter(|_| last),
@@ -281,7 +312,13 @@ impl Terminals {
 
     /// opencode takes no name behind its commands, only a choice in the lists
     /// they open.
-    async fn pick(&self, terminal: &Terminal, model: Option<&str>, wanted: &Uses) -> Result<()> {
+    async fn pick(
+        &self,
+        terminal: &Terminal,
+        model: Option<&str>,
+        wanted: &Uses,
+        to: &MeantFor,
+    ) -> Result<()> {
         const MODELS: &str = "Select model";
         const EFFORTS: &str = "Select variant";
         let opens = |title: &'static str| {
@@ -298,12 +335,13 @@ impl Terminals {
                 listed.model(id).map(|model| model.title.clone())
             });
             let title = title.with_context(not_taken)?;
-            self.submit_now(terminal, "/models", None).await?;
+            self.submit_now(terminal, "/models", Some(to), None).await?;
             let fits = |picked: &str, beside: &str| {
                 let ambiguous = |listed: Listed, _| listed.is_ambiguous(id, &title, beside);
                 picked == title && !self.0.offers.listed(known, ambiguous)
             };
-            self.choose(terminal, opens(MODELS), &title, fits).await?;
+            self.choose(terminal, opens(MODELS), &title, fits, to)
+                .await?;
             if !terminal.shows(TAKES, either).await {
                 bail!(not_taken());
             }
@@ -313,12 +351,14 @@ impl Terminals {
         match &wanted.effort {
             Some(effort) if asked || !terminal.live().uses(wanted) => {
                 if !asked {
-                    self.submit_now(terminal, "/variants", None).await?;
+                    self.submit_now(terminal, "/variants", Some(to), None)
+                        .await?;
                 }
                 let fits = |picked: &str, _: &str| picked == effort;
-                self.choose(terminal, opens(EFFORTS), effort, fits).await?;
+                self.choose(terminal, opens(EFFORTS), effort, fits, to)
+                    .await?;
             }
-            None if asked => self.type_into(terminal, terminal.key("esc"))?,
+            None if asked => self.type_into(terminal, terminal.key("esc"), to)?,
             _ => {}
         }
         let done = |live: &Live| field(live) && live.uses(wanted);
@@ -337,11 +377,12 @@ impl Terminals {
         opens: impl Fn(&Live) -> bool,
         name: &str,
         fits: impl Fn(&str, &str) -> bool,
+        to: &MeantFor,
     ) -> Result<()> {
         if !terminal.shows(TAKES, &opens).await {
             refuse!(Why::Screen, "Its terminal says why its list did not open.");
         }
-        self.type_into(terminal, name.as_bytes().to_vec())?;
+        self.type_into(terminal, name.as_bytes().to_vec(), to)?;
         let marked = |live: &Live| {
             opens(live)
                 && typing::list(&live.screen)
@@ -351,15 +392,19 @@ impl Terminals {
         if terminal.shows(TAKES, marked).await {
             sleep(PASTE).await;
             if marked(&terminal.live()) {
-                return self.type_into(terminal, terminal.key("enter"));
+                return self.type_into(terminal, terminal.key("enter"), to);
             }
         }
         refuse!(Why::Screen, "Pick `{name}` in its list, which is open.")
     }
 
-    fn type_into(&self, terminal: &Terminal, bytes: Vec<u8>) -> Result<()> {
-        terminal.types(&self.host()?, bytes);
-        Ok(())
+    fn type_into(&self, terminal: &Terminal, bytes: Vec<u8>, to: &MeantFor) -> Result<()> {
+        let typist = Typist {
+            host: &self.host()?,
+            terminal,
+            to: To::Agent(to.clone()),
+        };
+        typist.write(bytes)
     }
 
     /// Where the conversation of the session's agent is, and what people call
@@ -584,7 +629,7 @@ done
     async fn an_agent_is_told_to_use_another_model_as_a_person_would() {
         let (terminals, home, id, _view) = runs("model").await;
         let shell = open(&terminals, &home, None).await;
-        let told = terminals.set_model(&shell, Some("opus"), None).await;
+        let told = terminals.set_model(&shell, Some("opus"), None, None).await;
         assert_eq!(
             told.unwrap_err().to_string(),
             "A shell has no model and no effort to choose."
@@ -592,7 +637,7 @@ done
         let refused = |model, effort| {
             let (terminals, id) = (terminals.clone(), id.clone());
             async move {
-                let told = terminals.set_model(&id, model, effort).await;
+                let told = terminals.set_model(&id, model, effort, None).await;
                 format!("{:#}", told.unwrap_err())
             }
         };
@@ -601,11 +646,14 @@ done
             "Name a model, an effort or both."
         );
         terminals
-            .set_model(&id, Some("sonnet"), Some("high"))
+            .set_model(&id, Some("sonnet"), Some("high"), None)
             .await
             .unwrap();
         listed(&terminals, uses("sonnet", "high")).await;
-        terminals.set_model(&id, None, Some("low")).await.unwrap();
+        terminals
+            .set_model(&id, None, Some("low"), None)
+            .await
+            .unwrap();
         listed(&terminals, uses("sonnet", "low")).await;
 
         // What it asks back stands there, and is not answered.
@@ -616,7 +664,7 @@ done
         );
         let asks = refused(None, Some("high")).await;
         assert_eq!(asks, "Answer what it asks first.");
-        terminals.keys(&id, &["2".to_owned()]).unwrap();
+        terminals.keys(&id, &["2".to_owned()], None).unwrap();
         let terminal = terminals.terminal(&id).unwrap();
         let back = |live: &Live| live.field.text() == Some("") && !live.asks();
         assert!(terminal.shows(WAIT, back).await);
@@ -632,7 +680,7 @@ done
         );
 
         // Its transcript tells of a model that nothing on its screen does.
-        terminals.prompt(&id, "hello").await.unwrap();
+        terminals.prompt(&id, "hello", None).await.unwrap();
         listed(&terminals, uses("haiku", "low")).await;
         terminals.close(&id).await.unwrap();
         terminals.close(&shell).await.unwrap();
@@ -651,16 +699,19 @@ done
             }
         };
         assert_eq!(terminals.sessions().borrow()[0].context, None);
-        terminals.prompt(&id, "hello").await.unwrap();
+        terminals.prompt(&id, "hello", None).await.unwrap();
         listed(&terminals, filled(200_000, 42)).await;
         // The stand-in dates its answer up to a second ahead, and what is said
         // before that does not count.
         sleep(Duration::from_secs(1)).await;
-        terminals.set_model(&id, Some("opus"), None).await.unwrap();
+        terminals
+            .set_model(&id, Some("opus"), None, None)
+            .await
+            .unwrap();
         listed(&terminals, filled(1_000_000, 8)).await;
 
         // Another conversation has none yet.
-        terminals.prompt(&id, "/clear").await.unwrap();
+        terminals.prompt(&id, "/clear", None).await.unwrap();
         listed(&terminals, |session| session.context.is_none()).await;
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
@@ -677,14 +728,14 @@ done
             }
         };
         tokio::select! {
-            told = terminals.set_model(&id, Some("sonnet"), Some("high")) => told.unwrap(),
+            told = terminals.set_model(&id, Some("sonnet"), Some("high"), None) => told.unwrap(),
             () = begun => {}
         }
-        terminals.prompt(&id, "wait").await.unwrap();
+        terminals.prompt(&id, "wait", None).await.unwrap();
         listed(&terminals, uses("sonnet", "high")).await;
         let (one, other) = tokio::join!(
-            terminals.set_model(&id, Some("opus"), Some("low")),
-            terminals.set_model(&id, Some("sonnet"), Some("medium")),
+            terminals.set_model(&id, Some("opus"), Some("low"), None),
+            terminals.set_model(&id, Some("sonnet"), Some("medium"), None),
         );
         one.unwrap();
         other.unwrap();
@@ -708,7 +759,7 @@ done
         let (terminals, home, id, _view) = runs("late").await;
         std::fs::write(home.join("proj/slow"), "").unwrap();
         let sonnet = Some("sonnet");
-        terminals.set_model(&id, sonnet, None).await.unwrap();
+        terminals.set_model(&id, sonnet, None, None).await.unwrap();
         listed(&terminals, uses("sonnet", "medium")).await;
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
@@ -718,16 +769,19 @@ done
     async fn a_banner_that_stays_does_not_take_a_change_back() {
         let (terminals, home, id, _view) = runs("banner").await;
         let sonnet = Some("sonnet");
-        terminals.set_model(&id, sonnet, None).await.unwrap();
+        terminals.set_model(&id, sonnet, None, None).await.unwrap();
         // This takes away what `/model` said, and the banner is there.
-        terminals.prompt(&id, "wait").await.unwrap();
+        terminals.prompt(&id, "wait", None).await.unwrap();
         let terminal = terminals.terminal(&id).unwrap();
         let said = |live: &Live| live.screen.text(24).contains("you said wait");
         assert!(terminal.shows(WAIT, said).await);
         sleep(Duration::from_millis(300)).await;
         listed(&terminals, uses("sonnet", "medium")).await;
         let opus = Some("opus");
-        terminals.set_model(&id, opus, Some("high")).await.unwrap();
+        terminals
+            .set_model(&id, opus, Some("high"), None)
+            .await
+            .unwrap();
         listed(&terminals, uses("opus", "high")).await;
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
@@ -743,22 +797,22 @@ done
         view.write(b"half a thought").unwrap();
         view.write(b"\x1b").unwrap();
         assert!(terminal.shows(WAIT, draft).await);
-        let told = terminals.set_model(&id, Some("sonnet"), Some("high"));
+        let told = terminals.set_model(&id, Some("sonnet"), Some("high"), None);
         told.await.unwrap();
         assert!(terminal.shows(WAIT, draft).await);
 
         // What it asks back is answered first.
-        let told = terminals.set_model(&id, Some("haiku"), None);
+        let told = terminals.set_model(&id, Some("haiku"), None, None);
         told.await.unwrap();
         assert!(asks(&terminal.live()));
-        terminals.keys(&id, &["2".to_owned()]).unwrap();
+        terminals.keys(&id, &["2".to_owned()], None).unwrap();
         assert!(terminal.shows(WAIT, draft).await);
 
         // A picture is more than the words that stand for it.
         view.write(b"i [Image #1]").unwrap();
         let picture = |live: &Live| live.field.text() == Some("half a thought [Image #1]");
         assert!(terminal.shows(WAIT, picture).await);
-        let told = terminals.set_model(&id, Some("opus"), None).await;
+        let told = terminals.set_model(&id, Some("opus"), None, None).await;
         let why = told.unwrap_err().to_string();
         assert!(why.contains("could not be put back"), "{why}");
         assert!(picture(&terminal.live()));

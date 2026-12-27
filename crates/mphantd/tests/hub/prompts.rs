@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use mphant_client::Connection;
 use mphant_protocol::login::Login;
-use mphant_protocol::{ChatMessage, Command, NewSession, Role, ServerMessage};
+use mphant_protocol::{ChatMessage, Command, NewSession, Role, ServerMessage, Why};
 use tokio::time::{sleep, timeout};
 
 use crate::common::{Home, Hub, WAIT, at, pair};
@@ -51,9 +51,9 @@ async fn typed(device: &mut Connection, prompt: Command) {
     assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
 }
 
-async fn refused(device: &mut Connection, prompt: Command) -> String {
+async fn refused(device: &mut Connection, prompt: Command) -> (String, Option<Why>) {
     match ask(device, prompt).await {
-        ServerMessage::Failed { message, .. } => message,
+        ServerMessage::Failed { message, why, .. } => (message, why),
         answer => panic!("{answer:?}"),
     }
 }
@@ -185,6 +185,7 @@ async fn a_refused_prompt_is_refused_again_by_its_key_alone() {
 
     let hello = prompt(&session, "hello", 2);
     let why = refused(&mut device, hello.clone()).await;
+    assert_eq!(why.1, Some(Why::Asks));
     let press = Command::Keys {
         session: session.clone(),
         keys: vec!["2".into()],

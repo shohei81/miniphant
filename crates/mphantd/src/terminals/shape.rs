@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use mphant_term::{Host, Size};
 
 use super::live::Live;
+use super::meant::{To, Typed};
 use super::window::Window;
 use super::{SCROLLBACK, Terminals};
 use crate::typing::Field;
@@ -41,7 +42,7 @@ pub(super) struct Settling {
     first: Instant,
     last: Instant,
     /// What was typed meanwhile, for the program at its new size.
-    typed: Vec<Vec<u8>>,
+    typed: Vec<Typed>,
     /// The devices that asked, whose emulators went along.
     asked: Vec<Weak<Window>>,
     /// Something was printed meanwhile, for the size before.
@@ -95,9 +96,12 @@ impl Live {
     }
 
     /// Writes to the program, after a size that is on its way to it.
-    pub fn send(&mut self, host: &Host, id: u64, bytes: Vec<u8>) {
+    pub fn send(&mut self, host: &Host, id: u64, bytes: Vec<u8>, to: Option<&To>) {
         match &mut self.settling {
-            Some(settling) => settling.typed.push(bytes),
+            Some(settling) => settling.typed.push(Typed {
+                bytes,
+                to: to.cloned(),
+            }),
             None => host.write(id, bytes),
         }
     }
@@ -147,8 +151,10 @@ impl Terminals {
                 window.draw(live.screen.redraw(SCROLLBACK));
             }
         }
-        for bytes in settled.typed {
-            host.write(id, bytes);
+        for Typed { bytes, to } in settled.typed {
+            if to.is_none_or(|to| live.reaches(&to).is_ok()) {
+                host.write(id, bytes);
+            }
         }
         None
     }

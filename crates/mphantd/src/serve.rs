@@ -604,7 +604,14 @@ impl Connection {
         });
     }
 
-    async fn command(&mut self, Request { id, command }: Request) {
+    async fn command(
+        &mut self,
+        Request {
+            id,
+            meant_for,
+            command,
+        }: Request,
+    ) {
         if let Err(e) = permit(&self.device, &command) {
             return self.answer(&failed(id, &e));
         }
@@ -941,7 +948,9 @@ impl Connection {
                 let terminals = self.hub.terminals.clone();
                 let device = self.device.token_sha256.clone();
                 self.spawn(async move {
-                    let typed = terminals.prompt_once(session, text, &device, key).await;
+                    let typed = terminals
+                        .prompt_once(session, text, meant_for, &device, key)
+                        .await;
                     Finished::Reply(match typed {
                         Ok(()) => ServerMessage::Done { id, notice: None },
                         Err(e) => failed(id, &e),
@@ -958,7 +967,10 @@ impl Connection {
             | Command::Seen { .. }
             | Command::SeenNotice { .. }
             | Command::Notify { .. } => {
-                let reply = self.hub.reply(self.reader.clone(), id, command).await;
+                let reply = self
+                    .hub
+                    .reply(self.reader.clone(), id, command, meant_for)
+                    .await;
                 self.answer(&reply);
             }
             // Starting a harness, git and the disk take their time, and so
@@ -981,7 +993,9 @@ impl Connection {
             | Command::Subagents { .. }
             | Command::Usage { .. } => {
                 let (hub, reader) = (self.hub.clone(), self.reader.clone());
-                self.spawn(async move { Finished::Reply(hub.reply(reader, id, command).await) });
+                self.spawn(async move {
+                    Finished::Reply(hub.reply(reader, id, command, meant_for).await)
+                });
             }
         }
     }

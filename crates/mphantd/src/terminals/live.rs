@@ -34,7 +34,8 @@ use report::Misses;
 /// The labels a terminal has for a later hub: the name the user gave it,
 /// that they pinned it, the harness it was started with, until that runs, and
 /// the id that was told to use, that it is shown dark on light, its status, the
-/// prompts that were typed into it last, and the agent in it.
+/// prompts that were typed into it last, the agent in it, and the one that left
+/// it to its shell.
 pub(super) const NAME: &str = "name";
 pub(super) const PINNED: &str = "pinned";
 pub(super) const GIVEN: &str = "given";
@@ -42,6 +43,7 @@ pub(super) const LIGHT: &str = "light";
 pub(super) const TOLD: &str = "told";
 pub(super) const PROMPTED: &str = "prompted";
 const AGENT: &str = "agent";
+const ENDED: &str = "ended";
 
 /// How many prompts a terminal remembers by their marks. Only those a device
 /// may still ask for count, which has one under way for each session.
@@ -126,8 +128,8 @@ pub(super) struct Live {
     /// When a device last typed into it, and when last Enter was among
     /// that.
     typed: Option<Instant>,
-    /// When its agent left the terminal to the shell.
-    ended: Option<Instant>,
+    /// The agent that was here last, while there is only its shell.
+    ended: Option<String>,
     sent: Option<SystemTime>,
     /// What the devices were last told.
     pub shown: TerminalState,
@@ -180,6 +182,10 @@ pub(super) struct Agent {
     given: Option<String>,
     /// The one its own hook reported last.
     hooked: Option<String>,
+    /// The id of the conversation it was last seen in, and of the one before,
+    /// with when it left that.
+    seen_in: Option<String>,
+    before: Option<(String, Instant)>,
     /// How `found` was.
     found_from: ConversationFrom,
     found: Option<AgentSession>,
@@ -240,6 +246,8 @@ impl Agent {
             ours: false,
             given: None,
             hooked: None,
+            seen_in: None,
+            before: None,
             found_from: ConversationFrom::Earlier,
             found: None,
             resumed: Vec::new(),
@@ -256,13 +264,17 @@ impl Agent {
         self.known.name
     }
 
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
     fn age(&self) -> Duration {
         let (at, age) = self.seen;
         age + at.elapsed()
     }
 
     /// Its process did not end, nor does another one have its number by now.
-    fn lives(&self) -> bool {
+    pub fn lives(&self) -> bool {
         agents::started(self.pid) == Some(self.started)
     }
 
@@ -286,10 +298,29 @@ impl Agent {
     }
 
     /// The id it goes on with that conversation by.
-    fn conversation_id(&self) -> Option<&str> {
+    pub fn conversation_id(&self) -> Option<&str> {
         let found = || self.found.as_ref().and_then(transcript::id_of);
         let known = self.hooked.as_deref().or_else(found);
         known.or(self.given.as_deref())
+    }
+
+    /// Notes when it begins another conversation.
+    fn sees_conversation(&mut self) {
+        if self.conversation_id() == self.seen_in.as_deref() {
+            return;
+        }
+        let now = self.conversation_id().map(str::to_owned);
+        let left = std::mem::replace(&mut self.seen_in, now);
+        if let Some(left) = left {
+            self.before = Some((left, Instant::now()));
+        }
+    }
+
+    /// It was in this conversation until `lately`.
+    pub fn had(&self, id: &str, lately: Duration) -> bool {
+        let before = self.before.as_ref();
+        self.seen_in.as_deref() == Some(id)
+            || before.is_some_and(|(left, at)| left == id && at.elapsed() < lately)
     }
 
     fn note(&self) -> Noted {
@@ -379,6 +410,7 @@ impl Live {
             Some((name, id)) => (name.to_owned(), Some(id.to_owned())),
             None => (given, None),
         });
+        let ended = label(ENDED).or_else(|| Some(noted.as_ref()?.name.clone()));
         let mut live = Self {
             screen,
             offset: held.offset,
@@ -415,7 +447,7 @@ impl Live {
             active,
             turns: Turns::default(),
             typed: None,
-            ended: None,
+            ended,
             sent: None,
             shown: TerminalState::default(),
             told: now,
@@ -598,10 +630,15 @@ impl Live {
         }
     }
 
-    /// Its agent ended so lately that who writes may not know of it yet.
-    pub fn just_ended(&self) -> bool {
-        const NEWS: Duration = Duration::from_secs(5);
-        self.agent.is_none() && self.ended.is_some_and(|at| at.elapsed() < NEWS)
+    /// An agent was here before its shell was: what comes may be meant for it.
+    pub fn had_agent(&self) -> bool {
+        self.agent.is_some() || self.ended.is_some()
+    }
+
+    /// Its agent did not end, but has not got the keyboard (Ctrl-Z).
+    pub fn has_stopped_agent(&self) -> bool {
+        let mut agents = self.agent.iter().chain(&self.parked);
+        agents.any(|agent| agent.lives() && agents::is_agent(agent.pid))
     }
 
     /// Something was sent to its agent before.
@@ -760,7 +797,10 @@ impl Live {
         let changed = self.find_agent(now);
         // It did not start, and whatever the shell runs now is not it.
         if self.agent.is_none() && self.given.is_some() && self.left() {
-            self.given = None;
+            self.ended = self.given.take().map(|(name, _)| name);
+        }
+        if let Some(agent) = &mut self.agent {
+            agent.sees_conversation();
         }
         let look = self.sees();
         self.bare = look.is_bare();
@@ -974,11 +1014,13 @@ impl Live {
         self.healing.forget();
         self.misses = Misses::default();
         let before = self.agent.take();
+        if let Some(before) = &before {
+            self.ended = Some(before.name().to_owned());
+        }
         // One that is stopped may come back, one that is over does not.
         let parked = before.or_else(|| self.parked.take());
         self.parked = parked.filter(Agent::lives);
         let Some(running) = running else {
-            self.ended = Some(Instant::now());
             return true;
         };
         if self
@@ -987,6 +1029,7 @@ impl Live {
             .is_some_and(|agent| agent.pid == running.pid)
         {
             self.agent = self.parked.take();
+            self.ended = None;
             return true;
         }
         let watched = self.noted.is_none() && self.printed.is_some();
@@ -1005,6 +1048,7 @@ impl Live {
             agent.using.began(chosen);
         }
         self.agent = Some(agent);
+        self.ended = None;
         true
     }
 
@@ -1029,6 +1073,7 @@ impl Live {
         for (key, value) in [
             (AGENT, agent),
             (GIVEN, given),
+            (ENDED, self.ended.clone()),
             (TOLD, Some(self.told_label())),
         ] {
             if self.labelled.get(key) != value.as_ref() {
@@ -1215,6 +1260,7 @@ impl Live {
         Session {
             id: id.to_string(),
             agent: agent.map(|agent| agent.known.name.to_owned()),
+            run: agent.map(Agent::run),
             name: self
                 .name
                 .clone()
@@ -1260,7 +1306,7 @@ fn only_does(before: &TerminalState, now: &TerminalState) -> bool {
 
 /// The labels there are, to write only those that change.
 fn labelled(labels: &BTreeMap<String, String>) -> HashMap<&'static str, String> {
-    [AGENT, GIVEN, TOLD]
+    [AGENT, GIVEN, ENDED, TOLD]
         .into_iter()
         .filter_map(|key| Some((key, labels.get(key)?.clone())))
         .collect()
@@ -1531,7 +1577,8 @@ mod tests {
         shell.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
         until(|| probe(&mut live).is_none());
         assert_eq!(agents::process(codex).unwrap().started, started);
-        assert!(live.just_ended());
+        assert_eq!(live.ended.as_deref(), Some("codex"));
+        assert!(!live.has_stopped_agent());
         end(shell);
         std::fs::remove_dir_all(dir).unwrap();
     }

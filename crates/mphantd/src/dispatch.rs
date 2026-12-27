@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use mphant_protocol::{
-    Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage, UsageSpent, Why,
+    Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, MeantFor, ServerMessage, UsageSpent, Why,
 };
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -113,8 +113,9 @@ impl Hub {
         reader: Reader,
         id: u64,
         command: Command,
+        meant: Option<MeantFor>,
     ) -> ServerMessage {
-        self.execute(reader, id, command)
+        self.execute(reader, id, command, meant.as_ref())
             .await
             .unwrap_or_else(|e| failed(id, &e))
     }
@@ -124,6 +125,7 @@ impl Hub {
         reader: Reader,
         id: u64,
         command: Command,
+        meant: Option<&MeantFor>,
     ) -> Result<ServerMessage> {
         let terminals = &self.terminals;
         let mut notice = None;
@@ -185,7 +187,7 @@ impl Hub {
                 effort,
             } => {
                 let (model, effort) = (model.as_deref(), effort.as_deref());
-                terminals.set_model(&session, model, effort).await?;
+                terminals.set_model(&session, model, effort, meant).await?;
             }
             Command::CloseSession {
                 session,
@@ -195,16 +197,18 @@ impl Hub {
             Command::RenameSession { session, name } => terminals.rename(&session, name)?,
             Command::PinSession { session, on } => terminals.pin(&session, on)?,
             Command::Seen { session } => self.seen(&session)?,
-            Command::Prompt { session, text, .. } => terminals.prompt(&session, &text).await?,
-            Command::Stop { session } => terminals.stop(&session)?,
-            Command::Keys { session, keys } => terminals.keys(&session, &keys)?,
+            Command::Prompt { session, text, .. } => {
+                terminals.prompt(&session, &text, meant).await?;
+            }
+            Command::Stop { session } => terminals.stop(&session, meant)?,
+            Command::Keys { session, keys } => terminals.keys(&session, &keys, meant)?,
             Command::Answer {
                 session,
                 seen,
                 keys,
                 text,
             } => {
-                let answered = terminals.answer(&session, &seen, &keys, text.as_deref());
+                let answered = terminals.answer(&session, &seen, &keys, text.as_deref(), meant);
                 if let Err(question) = answered.await? {
                     return Ok(ServerMessage::Question {
                         id,

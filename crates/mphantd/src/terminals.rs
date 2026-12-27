@@ -11,6 +11,7 @@
 mod asked;
 mod commands;
 mod live;
+mod meant;
 mod mention;
 mod model;
 mod once;
@@ -32,9 +33,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::{
-    Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, NewSession,
-    Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
-    Why,
+    Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, MeantFor,
+    NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing,
+    Viewport, Why,
 };
 use mphant_term::{Host, HostEvent, Incompatible, Modes, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -51,6 +52,7 @@ use crate::trees::Tree;
 use crate::{agents, files, status, transcript, trees, worktree};
 use commands::Offered;
 use live::{Live, Look, Told};
+use meant::{To, Typist};
 pub(crate) use subagents::parts;
 use window::{Taken, Window};
 pub(crate) use writes::Text;
@@ -204,13 +206,6 @@ impl Terminal {
     fn key(&self, name: &str) -> Vec<u8> {
         let modes = self.live().screen.modes();
         keys::named(name, modes).expect("the key is known")
-    }
-
-    /// The hub types `bytes` into it.
-    fn types(&self, host: &Host, bytes: Vec<u8>) {
-        let mut live = self.live();
-        live.types(&bytes);
-        live.send(host, self.id, bytes);
     }
 
     /// Waits until what was typed just now shows on the screen and was read.
@@ -508,7 +503,7 @@ impl Terminals {
         let runs = terminal.live().agent.is_some();
         if told_later && ready && runs && (model.is_some() || effort.is_some()) {
             // What is said first is meant for the model that was chosen.
-            if let Err(e) = self.set_model(&session, model, effort).await {
+            if let Err(e) = self.set_model(&session, model, effort, None).await {
                 return Ok((session, Some(e.into())));
             }
         }
@@ -516,24 +511,31 @@ impl Terminals {
         // answer names it either way: asked again, the client would open a
         // second one.
         let text = new.text.filter(|text| !text.trim().is_empty());
-        let unsent =
-            match text {
-                None => None,
-                Some(_) if agent.is_some() && ready && !runs => {
-                    let said = "Its terminal says why it did not start.";
-                    Some(Refused(Why::Screen, said.into()))
-                }
-                Some(_) if agent.is_some() && !ready => {
-                    let said = "Send it once it takes input: it is slow to start.";
-                    Some(Refused(Why::Soon, said.into()))
-                }
-                Some(text) => self.submit(&terminal, &text, None).await.err().map(|e| {
-                    match Refused::from(e) {
-                        Refused(Why::Asks, _) => Refused(Why::Asks, ASKS_FIRST.into()),
-                        refused => refused,
-                    }
+        let meant = agent.map(|agent| MeantFor {
+            agent: agent.name.to_owned(),
+            run: None,
+            conversation: None,
+        });
+        let meant = meant.as_ref();
+        let unsent = match text {
+            None => None,
+            Some(_) if agent.is_some() && ready && !runs => {
+                let said = "Its terminal says why it did not start.";
+                Some(Refused(Why::Screen, said.into()))
+            }
+            Some(_) if agent.is_some() && !ready => {
+                let said = "Send it once it takes input: it is slow to start.";
+                Some(Refused(Why::Soon, said.into()))
+            }
+            Some(text) => self
+                .submit(&terminal, &text, meant, None)
+                .await
+                .err()
+                .map(|e| match Refused::from(e) {
+                    Refused(Why::Asks, _) => Refused(Why::Asks, ASKS_FIRST.into()),
+                    refused => refused,
                 }),
-            };
+        };
         Ok((session, unsent))
     }
 
@@ -756,28 +758,40 @@ impl Terminals {
         Ok(())
     }
 
-    /// Submits `text` to the agent in place of what stands in its text
-    /// field, or as a command line to the shell.
-    pub async fn prompt(&self, session: &str, text: &str) -> Result<()> {
+    /// Submits `text` to the agent it is `meant` for in place of what stands
+    /// in its text field. Without one it goes to the agent there is, or as a
+    /// command line to a shell that no agent has left.
+    pub async fn prompt(&self, session: &str, text: &str, meant: Option<&MeantFor>) -> Result<()> {
         let terminal = self.terminal(session)?;
-        self.submit(&terminal, text, None).await
+        self.submit(&terminal, text, meant, None).await
     }
 
     /// Submits `text`, and with a `mark` ([`once`]) notes it on the terminal
     /// as it goes out.
-    async fn submit(&self, terminal: &Terminal, text: &str, mark: Option<&str>) -> Result<()> {
+    async fn submit(
+        &self,
+        terminal: &Terminal,
+        text: &str,
+        meant: Option<&MeantFor>,
+        mark: Option<&str>,
+    ) -> Result<()> {
         terminal.live().interrupt_reading();
         let _turn = terminal.submitting.lock().await;
         let text = self.with_mentioned(terminal, text).await?;
-        self.submit_now(terminal, &text, mark).await
+        self.submit_now(terminal, &text, meant, mark).await
     }
 
     /// The same for one who holds [`Terminal::submitting`].
-    async fn submit_now(&self, terminal: &Terminal, text: &str, mark: Option<&str>) -> Result<()> {
+    async fn submit_now(
+        &self,
+        terminal: &Terminal,
+        text: &str,
+        meant: Option<&MeantFor>,
+        mark: Option<&str>,
+    ) -> Result<()> {
         let host = self.host()?;
         // What was typed just now may not show yet, and would stay.
         terminal.echoes().await;
-        let write = |bytes: Vec<u8>| terminal.types(&host, bytes);
         let goes_out = || {
             if let Some(mark) = mark {
                 let label = terminal.live().went_out(mark);
@@ -786,19 +800,26 @@ impl Terminals {
         };
         // Before it takes input there is nobody to read it: some throw away
         // what was typed until then, and a shell would run it.
-        let starting = terminal.live().starts();
+        let starting = {
+            let live = terminal.live();
+            if live.agent.is_some() {
+                live.addressed(meant)?;
+            }
+            live.starts()
+        };
         if starting && !terminal.shows(STARTUP, |live| !live.starts()).await {
             refuse!(Why::Soon, "Send it once it takes input: it is starting.");
         }
         if starting && terminal.live().agent.is_none() {
             refuse!(Why::Screen, "Its terminal says why it did not start.");
         }
-        if terminal.live().just_ended() {
-            refuse!(
-                Why::NoSession,
-                "Start it again first: it has just ended, and the shell would run this."
-            );
-        }
+        let to = terminal.live().addressed(meant)?;
+        let agent = matches!(to, To::Agent(_));
+        let typist = Typist {
+            host: &host,
+            terminal,
+            to,
+        };
         // The status follows the screen only after a moment: one who sends
         // right after answering a question would hear that it is still open.
         // Its text field back on show says that it is gone.
@@ -812,16 +833,15 @@ impl Terminals {
         if blocked && !terminal.shows(TAKES, there).await {
             return Err(asks_first());
         }
-        let agent = {
+        {
             let live = terminal.live();
             if live.asks() {
                 return Err(asks_first());
             }
-            if live.agent.is_some() && live.field.has_dialog() {
+            if agent && live.field.has_dialog() {
                 refuse!(Why::Screen, "Close the menu that is open in it, then send.");
             }
-            live.agent.is_some()
-        };
+        }
         let first = agent && !terminal.live().was_told();
         let text = text.trim_end_matches(['\n', '\r']);
         if agent && !terminal.shows(TAKES, there).await {
@@ -829,12 +849,12 @@ impl Terminals {
         }
         if !agent {
             let modes = terminal.live().screen.modes();
+            terminal.live().reaches(&typist.to)?;
             goes_out();
-            write(keys::paste(text, modes));
-            write(terminal.key("enter"));
-            return Ok(());
+            typist.write(keys::paste(text, modes))?;
+            return typist.press("enter", 1);
         }
-        insert(terminal, &write).await?;
+        insert(&typist).await?;
         if first {
             // It may put a question of its own over its first screen, which
             // the key that sends the text would answer.
@@ -853,15 +873,16 @@ impl Terminals {
         if asks() {
             return Err(asks_first());
         }
-        fill(terminal, text, &write).await?;
+        fill(&typist, text).await?;
         if command(text) == Some(text) {
-            choose(terminal, text, &write);
+            choose(&typist, text)?;
         }
         if asks() {
             return Err(asks_first());
         }
+        terminal.live().reaches(&typist.to)?;
         goes_out();
-        write(terminal.key("enter"));
+        typist.press("enter", 1)?;
         // Without a field to read there is no telling.
         if !terminal.live().shows_field() {
             return Ok(());
@@ -880,7 +901,7 @@ impl Terminals {
         };
         let either = |live: &Live| sent(live) || completed(live);
         if terminal.shows(SENDS, either).await && completed(&terminal.live()) {
-            write(terminal.key("enter"));
+            typist.press("enter", 1)?;
         }
         if !terminal.shows(SENDS, sent).await {
             refuse!(
@@ -911,7 +932,7 @@ impl Terminals {
     /// The first key is pressed at once, more only if that was not enough:
     /// Escape first leaves Insert mode, or has to be pressed twice, and
     /// Ctrl-C first empties the text field.
-    pub fn stop(&self, session: &str) -> Result<()> {
+    pub fn stop(&self, session: &str, meant: Option<&MeantFor>) -> Result<()> {
         /// How long a key may take to have its effect.
         const STOPS: Duration = Duration::from_millis(700);
         let host = self.host()?;
@@ -919,13 +940,18 @@ impl Terminals {
         let busy = |live: &Live| {
             live.reading.is_none() && live.does() != Doing::Nothing && !live.others_ask()
         };
-        let (names, times): (&[&str], usize) = {
+        let (to, (names, times)): (To, (&[&str], usize)) = {
             let live = terminal.live();
             if !busy(&live) {
                 return Ok(());
             }
+            // A command that the user runs where an agent was is theirs to stop.
+            let to = match meant {
+                None if live.agent.is_none() => To::Shell,
+                _ => live.addressed(meant)?,
+            };
             let asks = live.asks();
-            match live.agent.as_ref().map(live::Agent::name) {
+            let how: (&[&str], usize) = match live.agent.as_ref().map(live::Agent::name) {
                 // A second one would be on its way to ending it.
                 Some("claude") if !asks => (&["ctrl+c"], 1),
                 Some("grok") => (&["ctrl+c"], if asks { 1 } else { 2 }),
@@ -937,10 +963,11 @@ impl Terminals {
                 Some("agy") => (&["esc"], 3),
                 Some(_) => (&["esc"], 1),
                 None => (&["ctrl+c"], 1),
-            }
+            };
+            (to, how)
         };
         let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
-        press(&host, &terminal, &names)?;
+        press(&host, &terminal, &names, Some(&to))?;
         if times == 1 {
             return Ok(());
         }
@@ -950,7 +977,7 @@ impl Terminals {
                 let answered = |live: &Live| !busy(live) || live.field.typing != typing;
                 terminal.shows(STOPS, answered).await;
                 let goes_on = busy(&terminal.live());
-                if !goes_on || press(&host, &terminal, &names).is_err() {
+                if !goes_on || press(&host, &terminal, &names, Some(&to)).is_err() {
                     return;
                 }
             }
@@ -958,11 +985,13 @@ impl Terminals {
         Ok(())
     }
 
-    /// Presses keys, e.g. `shift+tab`.
-    pub fn keys(&self, session: &str, names: &[String]) -> Result<()> {
+    /// Presses keys, e.g. `shift+tab`, in whatever is there unless they are
+    /// `meant` for an agent.
+    pub fn keys(&self, session: &str, names: &[String], meant: Option<&MeantFor>) -> Result<()> {
         let host = self.host()?;
         let terminal = self.terminal(session)?;
-        press(&host, &terminal, names)
+        let to = meant.map(|meant| terminal.live().addressed(Some(meant)));
+        press(&host, &terminal, names, to.transpose()?.as_ref())
     }
 
     /// Presses `names` if the session still asks what `seen` stands for,
@@ -974,6 +1003,7 @@ impl Terminals {
         seen: &str,
         names: &[String],
         text: Option<&str>,
+        meant: Option<&MeantFor>,
     ) -> Result<Result<(), Option<Question>>> {
         let host = self.host()?;
         let terminal = self.terminal(session)?;
@@ -981,6 +1011,7 @@ impl Terminals {
         let Some(question) = now.as_ref().filter(|question| question.seen == seen) else {
             return Ok(Err(now));
         };
+        let to = terminal.live().addressed(meant)?;
         let Some(text) = text else {
             // What stands there still was answered, perhaps on another device,
             // and the next one may look the same.
@@ -1006,7 +1037,7 @@ impl Terminals {
                     return Ok(Err(now));
                 }
             }
-            press(&host, &terminal, names)?;
+            press(&host, &terminal, names, Some(&to))?;
             return Ok(Ok(()));
         };
         // A line of its own would send the ones before it.
@@ -1019,7 +1050,7 @@ impl Terminals {
             bail!("Write an answer first.");
         }
         let _turn = terminal.submitting.lock().await;
-        press(&host, &terminal, names)?;
+        press(&host, &terminal, names, Some(&to))?;
         if !terminal.shows(TAKES, Live::takes_words).await {
             refuse!(
                 Why::Screen,
@@ -1028,14 +1059,16 @@ impl Terminals {
         }
         let write = |bytes: Vec<u8>| {
             let mut live = terminal.live();
+            live.reaches(&to)?;
             live.types(&bytes);
-            live.write(&host, terminal.id, bytes);
+            live.write(&host, terminal.id, bytes, Some(&to));
+            anyhow::Ok(())
         };
         // It may still be drawing the field it takes them in.
         sleep(PASTE).await;
-        write(text.into_bytes());
+        write(text.into_bytes())?;
         sleep(PASTE).await;
-        write(terminal.key("enter"));
+        write(terminal.key("enter"))?;
         Ok(Ok(()))
     }
 
@@ -1684,11 +1717,12 @@ fn command(text: &str) -> Option<&str> {
 }
 
 /// Has the agent's text field take text if it is in Normal mode.
-async fn insert(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
+async fn insert(typist: &Typist<'_>) -> Result<()> {
+    let terminal = typist.terminal;
     if terminal.live().field.typing != Typing::Normal {
         return Ok(());
     }
-    write(terminal.key("i"));
+    typist.press("i", 1)?;
     let inserts = |live: &Live| live.field.typing == Typing::Insert;
     if !terminal.shows(TAKES, inserts).await {
         refuse!(
@@ -1702,14 +1736,15 @@ async fn insert(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
 /// Writes `text` into the agent's text field in place of what stands there,
 /// and sees that it stays. An agent that just started may draw its field
 /// before it reads from it, or clear it once more.
-async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Result<()> {
+async fn fill(typist: &Typist<'_>, text: &str) -> Result<()> {
     const TRIES: usize = 3;
+    let terminal = typist.terminal;
     for again in 0..TRIES {
         if again > 0 {
             // Should it only be late, this takes it away again.
-            write(terminal.key("backspace").repeat(text.chars().count() + 1));
+            typist.press("backspace", text.chars().count() + 1)?;
         }
-        empty(terminal, write).await?;
+        empty(typist).await?;
         // A command is typed, so that the agent knows it for one. What
         // follows is not: typed so fast, some would take it for a paste
         // and the key that sends it for a part of that.
@@ -1719,7 +1754,7 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
         };
         let mut rest = &text[name.len()..];
         if !name.is_empty() {
-            write(name.as_bytes().to_vec());
+            typist.write(name.as_bytes().to_vec())?;
             let begins = |live: &Live| {
                 let text = live.field.text();
                 text.is_none_or(|text| text.starts_with(name))
@@ -1728,7 +1763,7 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
             if name != "!" && !rest.is_empty() {
                 // The blank closes the menu, which opencode has to have
                 // done before it takes a paste.
-                write(b" ".to_vec());
+                typist.write(b" ".to_vec())?;
                 sleep(PASTE).await;
                 rest = rest.strip_prefix(' ').unwrap_or(rest);
             }
@@ -1736,14 +1771,19 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
         let mut read = terminal.read.subscribe();
         if !rest.is_empty() {
             let modes = terminal.live().screen.modes();
-            write(keys::paste(rest, modes));
+            typist.write(keys::paste(rest, modes))?;
         }
         if !terminal.live().shows_field() {
             let _ = timeout(SOON, read.changed()).await;
             sleep(PASTE).await;
             return Ok(());
         }
-        let there = |live: &Live| live.field.text().is_some_and(|text| !text.is_empty());
+        // In the mode for a shell's commands the agent would run it.
+        let shell = text.starts_with('!');
+        let there = |live: &Live| {
+            let text = live.field.text();
+            text.is_some_and(|text| !text.is_empty() && (shell || !text.starts_with('!')))
+        };
         if terminal.shows(SOON * 2, there).await {
             sleep(PASTE).await;
             if there(&terminal.live()) {
@@ -1759,9 +1799,10 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
 
 /// Empties the agent's text field, where the hub can read it, also while the
 /// agent works. Its own key for that is Ctrl-C, which would stop it.
-async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
+async fn empty(typist: &Typist<'_>) -> Result<()> {
     // Of a long text only a part shows.
     const ROUNDS: usize = 200;
+    let terminal = typist.terminal;
     // What is in front of the cursor, then what is behind it.
     let mut keys = ["backspace", "delete"].into_iter().cycle();
     let mut key = keys.next().expect("there are two");
@@ -1777,7 +1818,7 @@ async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
             return Ok(());
         };
         // One more leaves the mode for a shell's commands.
-        write(terminal.key(key).repeat(before.chars().count() + 1));
+        typist.press(key, before.chars().count() + 1)?;
         let changed = |live: &Live| live.field.text() != Some(before.as_str());
         if terminal.shows(SOON / 2, changed).await {
             unmoved = 0;
@@ -1796,8 +1837,8 @@ async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
 
 /// Moves the mark in the agent's menu to the command `name`, if it stands
 /// at another one, which enter would run.
-fn choose(terminal: &Terminal, name: &str, write: &impl Fn(Vec<u8>)) {
-    let menu = terminal.live().menu();
+fn choose(typist: &Typist<'_>, name: &str) -> Result<()> {
+    let menu = typist.terminal.live().menu();
     let wanted = menu
         .commands
         .iter()
@@ -1806,8 +1847,9 @@ fn choose(terminal: &Terminal, name: &str, write: &impl Fn(Vec<u8>)) {
         && mark != wanted
     {
         let key = if wanted < mark { "up" } else { "down" };
-        write(terminal.key(key).repeat(wanted.abs_diff(mark)));
+        typist.press(key, wanted.abs_diff(mark))?;
     }
+    Ok(())
 }
 
 /// What the keys `names` send, in the pieces that an Escape stands at the end of.
@@ -1824,28 +1866,36 @@ fn pieces(names: &[String], modes: Modes) -> Result<Vec<Vec<u8>>> {
     Ok(pieces)
 }
 
-/// Presses keys in the terminal without waiting for them to be pressed.
-fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String]) -> Result<()> {
+/// Presses keys in the terminal, for as long as `to` has the keyboard if it is
+/// given, without waiting for them to be pressed.
+fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String], to: Option<&To>) -> Result<()> {
     let modes = terminal.live().screen.modes();
     let pieces = pieces(names, modes)?;
     let mut live = terminal.live();
+    if let Some(to) = to {
+        live.reaches(to)?;
+    }
     live.types(&pieces.concat());
     let mut pieces = pieces.into_iter();
     if live.reading.is_some() {
         // They are kept apart there, too.
-        pieces.for_each(|piece| live.write(host, terminal.id, piece));
+        pieces.for_each(|piece| live.write(host, terminal.id, piece, to));
         return Ok(());
     }
     if let Some(first) = pieces.next() {
-        live.send(host, terminal.id, first);
+        live.send(host, terminal.id, first, to);
     }
     drop(live);
     if pieces.len() > 0 {
-        let (host, terminal) = (host.clone(), terminal.clone());
+        let (host, terminal, to) = (host.clone(), terminal.clone(), to.cloned());
         tokio::spawn(async move {
             for piece in pieces {
                 sleep(ESCAPE).await;
-                terminal.live().write(&host, terminal.id, piece);
+                let mut live = terminal.live();
+                if to.as_ref().is_some_and(|to| live.reaches(to).is_err()) {
+                    return;
+                }
+                live.write(&host, terminal.id, piece, to.as_ref());
             }
         });
     }
@@ -1945,7 +1995,7 @@ impl View {
             self.terminals
                 .claim(&host, &self.terminal, &mut live, &self.window, viewport);
         }
-        live.write(&host, self.terminal.id, bytes.to_vec());
+        live.write(&host, self.terminal.id, bytes.to_vec(), None);
         Ok(())
     }
 
@@ -2005,7 +2055,10 @@ pub(crate) mod tests {
     }
 
     /// The same with the shell that `shell` puts into the home folder.
-    async fn sessions_in(name: &str, shell: fn(&Path) -> String) -> (Terminals, PathBuf) {
+    pub(super) async fn sessions_in(
+        name: &str,
+        shell: fn(&Path) -> String,
+    ) -> (Terminals, PathBuf) {
         let home = std::env::temp_dir().join(format!("mphd-t-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("proj")).unwrap();
@@ -2032,7 +2085,7 @@ pub(crate) mod tests {
 
     /// A shell that finds the stand-in for Claude Code, and nothing of the
     /// user who runs the tests.
-    fn with_claude(home: &Path) -> String {
+    pub(super) fn with_claude(home: &Path) -> String {
         use std::os::unix::fs::PermissionsExt;
         let bin = home.join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -2075,7 +2128,7 @@ pub(crate) mod tests {
         sleep(KEEP * 2).await;
         let empty = listed(&terminals, |s| s.agent.is_some()).await;
         assert_eq!(empty.conversation, None, "nothing was said yet");
-        terminals.prompt(&first, "hello").await.unwrap();
+        terminals.prompt(&first, "hello", None).await.unwrap();
         let session = listed(&terminals, |s| s.conversation.is_some()).await;
         let id = session.conversation.unwrap();
         let kept = terminals.kept_conversations(10).await.unwrap();
@@ -2448,6 +2501,7 @@ pub(crate) mod tests {
             .prompt(
                 &id,
                 "while [ ! -e seen ]; do sleep 0.05; done; echo so-$((1+1))",
+                None,
             )
             .await
             .unwrap();
@@ -2457,14 +2511,14 @@ pub(crate) mod tests {
         assert!(terminals.read(&id, 10).unwrap().contains("so-2"));
         terminals.seen(&id).unwrap();
         assert_eq!(terminals.sessions().borrow()[0].status, SessionStatus::Idle);
-        terminals.keys(&id, &["ctrl+d".to_owned()]).unwrap();
+        terminals.keys(&id, &["ctrl+d".to_owned()], None).unwrap();
         let mut list = terminals.sessions();
         let gone = list.wait_for(|list| list.is_empty());
         timeout(WAIT, gone)
             .await
             .expect("the session ends")
             .unwrap();
-        assert!(terminals.keys(&id, &["enter".to_owned()]).is_err());
+        assert!(terminals.keys(&id, &["enter".to_owned()], None).is_err());
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -2768,7 +2822,7 @@ done
         shows("hey").await;
         // With text in its field there is no menu to open.
         assert_eq!(terminals.agent_commands(&id, true).await.unwrap(), []);
-        terminals.prompt(&id, "hello").await.unwrap();
+        terminals.prompt(&id, "hello", None).await.unwrap();
         shows("").await;
         let said = |live: &Live| live.screen.rows()[0].contains("[hello]");
         assert!(terminal.shows(WAIT, said).await);

@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use mphant_protocol::{AgentCommand, Typing};
-use mphant_term::{Host, keys};
+use mphant_term::Host;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout, timeout_at};
 
 use super::live::Live;
+use super::meant::{To, Typed};
 use super::{ESCAPE, Terminal, Terminals};
 use crate::typing::{Field, Menu};
 
@@ -45,20 +46,23 @@ pub(super) struct Reading {
     /// The text field as it was, which is what devices go on hearing of.
     pub before: Field,
     /// What was typed meanwhile, each piece on its own.
-    pub held: VecDeque<Vec<u8>>,
+    pub held: VecDeque<Typed>,
     pub interrupted: Arc<Notify>,
 }
 
 impl Live {
     /// Types into the terminal: at once, or right after it was read behind the
     /// devices' backs, which this puts an end to.
-    pub fn write(&mut self, host: &Host, id: u64, bytes: Vec<u8>) {
+    pub fn write(&mut self, host: &Host, id: u64, bytes: Vec<u8>, to: Option<&To>) {
         match &mut self.reading {
             Some(reading) => {
-                reading.held.push_back(bytes);
+                reading.held.push_back(Typed {
+                    bytes,
+                    to: to.cloned(),
+                });
                 reading.interrupted.notify_one();
             }
-            None => self.send(host, id, bytes),
+            None => self.send(host, id, bytes, to),
         }
     }
 
@@ -149,11 +153,12 @@ impl Terminals {
             return Some(commands.clone());
         }
         let interrupted = Arc::new(Notify::new());
-        let normal = {
+        let (normal, to) = {
             let mut live = terminal.live();
             if !live.rests() || live.source().as_ref() != Some(source) {
                 return None;
             }
+            let to = live.addressed(None).ok()?;
             let before = live.field.clone();
             let normal = before.typing == Typing::Normal;
             live.reading = Some(Reading {
@@ -161,11 +166,12 @@ impl Terminals {
                 held: VecDeque::new(),
                 interrupted: interrupted.clone(),
             });
-            normal
+            (normal, to)
         };
         let reader = Reader {
             host: &host,
             terminal,
+            to,
             written: AtomicUsize::new(0),
         };
         let commands = tokio::select! {
@@ -186,21 +192,28 @@ impl Terminals {
 struct Reader<'a> {
     host: &'a Host,
     terminal: &'a Terminal,
+    to: To,
     /// How many characters it wrote into the text field.
     written: AtomicUsize,
 }
 
 impl Reader<'_> {
     fn press(&self, name: &str, times: usize) {
-        let modes = self.terminal.live().screen.modes();
-        let key = keys::named(name, modes).expect("the key is known");
-        self.host.write(self.terminal.id, key.repeat(times));
+        self.types(self.terminal.key(name).repeat(times));
+    }
+
+    /// Should the agent end meanwhile, what is left to type goes nowhere.
+    fn types(&self, bytes: Vec<u8>) {
+        let live = self.terminal.live();
+        if live.reaches(&self.to).is_ok() {
+            self.host.write(self.terminal.id, bytes);
+        }
     }
 
     fn write(&self, text: &str) {
         self.written
             .fetch_add(text.chars().count(), Ordering::Relaxed);
-        self.host.write(self.terminal.id, text.as_bytes().to_vec());
+        self.types(text.as_bytes().to_vec());
     }
 
     fn erase(&self, characters: usize) {
@@ -389,12 +402,14 @@ pub(super) async fn let_go(host: &Host, terminal: &Terminal) {
         let piece = {
             let mut live = terminal.live();
             let held = live.reading.as_mut().and_then(|r| r.held.pop_front());
-            let Some(piece) = held else {
+            let Some(Typed { bytes, to }) = held else {
                 live.reading = None;
                 return;
             };
-            host.write(terminal.id, piece.clone());
-            piece
+            if to.is_none_or(|to| live.reaches(&to).is_ok()) {
+                host.write(terminal.id, bytes.clone());
+            }
+            bytes
         };
         if piece == b"\x1b" {
             sleep(ESCAPE).await;

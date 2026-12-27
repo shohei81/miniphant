@@ -64,6 +64,10 @@ pub struct Session {
     /// its prompt and for an agent.
     #[uniffi(default = None)]
     pub program: Option<String>,
+    /// Which run of the agent this is: the next one has another. What is typed
+    /// for it goes to no other.
+    #[uniffi(default = None)]
+    pub run: Option<String>,
     /// How many agents work for this one now that it started itself, also when
     /// its own turn is over: the session counts as working then. It takes
     /// prompts as ever, and [`Hub::stop`] does not stop them.

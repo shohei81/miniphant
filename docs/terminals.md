@@ -172,7 +172,7 @@ The hub keeps a copy of each screen and reads from it.
 
 **Which agent runs** is told by the command in the foreground, so one you
 started by hand in a shell counts too, and when it exits the session is a
-shell again.
+shell again, which remembers that an agent was there.
 
 **Who reads what is typed** decides whose the keys are ([keys.md](keys.md)):
 
@@ -286,7 +286,24 @@ was.
 **Sending** (`Command::Prompt`) replaces what stands in the agent's field,
 whatever its Vim mode, and is refused while it asks something or has a dialog
 open. A command such as `/model` is typed, so that the agent knows it for one;
-other text is pasted. **Stopping** (`Command::Stop`) presses what that agent
+other text is pasted.
+
+What is typed for an agent reaches that agent or nobody, as a shell would run it.
+A request says for whom it is meant (`Request.meant_for`): the harness, its
+conversation, and which run of it (`Session.run`) where no conversation is known.
+Each time the hub types a piece of it, it asks the system whether that agent has
+the keyboard at that moment. If it ended, if it is stopped with `Ctrl-Z`, or if an
+editor, another agent or another conversation is there instead, the hub refuses
+and types nothing (`crates/mphantd/src/terminals/meant.rs`). What was written
+within half a minute before `/clear` still counts for the same agent.
+
+A device before protocol 22 does not say that. Its prompt goes to the agent there
+is. A shell takes it as a command only if no agent was in that terminal before:
+a label on the terminal says so, also to the next hub. For the same reason
+`mph prompt` runs nothing in a shell that an agent left; type into its terminal
+there.
+
+**Stopping** (`Command::Stop`) presses what that agent
 wants, and only while it does something. For Antigravity that is `Esc`, once more
 where it only left Insert mode or a question; what you had sent during the turn
 is then in its field again.

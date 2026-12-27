@@ -352,7 +352,7 @@ mod tests {
         let read = Instant::now();
         assert_eq!(signs.due(read, read), read + QUIET);
 
-        terminals.keys(&id, &["a".to_owned()]).unwrap();
+        terminals.keys(&id, &["a".to_owned()], None).unwrap();
         let stirs = async {
             while signs.stirred == long_ago {
                 signs.next(Instant::now()).await;
