@@ -54,6 +54,7 @@ import dev.miniphant.app.SessionKey
 import dev.miniphant.app.Updates
 import dev.miniphant.app.age
 import dev.miniphant.app.heading
+import dev.miniphant.app.listsEarlier
 import dev.miniphant.app.matches
 import dev.miniphant.app.place
 import dev.miniphant.app.runs
@@ -90,6 +91,8 @@ class HomeWays(
     val newSession: () -> Unit,
     val addMachine: () -> Unit,
     val settings: () -> Unit,
+    /** The conversations the agents kept, those with these words first. */
+    val earlier: (query: String) -> Unit,
 )
 
 /** Every session on the machines the user leaves in, or the machines; the switch at the top left tells which. */
@@ -289,6 +292,16 @@ private fun Sessions(
             }
         }
         if (narrowed && shown.isEmpty()) item(key = "none") { Note(stringResource(R.string.no_sessions_found)) }
+        if (chosen.any { it.listsEarlier }) {
+            item(key = "earlier") {
+                SettingsRow(
+                    stringResource(R.string.earlier),
+                    Modifier.padding(top = Theme.space.x12),
+                    icon = R.drawable.ic_history,
+                    onClick = { ways.earlier(query.trim()) },
+                )
+            }
+        }
     }
 }
 

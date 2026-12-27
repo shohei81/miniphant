@@ -651,6 +651,12 @@ pin, terminal, changes, rename and close; a shell is its terminal already. Closi
 asks once; where the hub made the working tree, with a button that keeps it and one
 in danger that removes it.
 
+**Earlier conversations** is the last row of Sessions (`history`), and takes along what
+is in the search field. Its page has a search field and the same rows on the ground:
+the agent's mark, the title, the folder and, when there are several, the machine, and
+the age, or *open*. From three letters on *In what was said* follows: the line with the
+words, on two lines at most, the words on the pressed fill, and the title under it.
+
 **Machines.** A card each: name, a switch that leaves it out, the dot and
 words of its connection and how many sessions, the usage of its agents as bars
 of 4. Its page has the connection check, how it is reached, a shell, the folders

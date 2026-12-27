@@ -457,7 +457,8 @@ fun Spinner(modifier: Modifier = Modifier) {
 /**
  * A name, a second line, and one trailing slot, holding the mark or, when
  * there is none, the age of the last activity. [leading] is what the row
- * begins with. The name of a [pinned] one has a pin after it.
+ * begins with. The name of a [pinned] one has a pin after it. A [note] stands
+ * in place of the age.
  */
 @Composable
 fun ListRow(
@@ -469,6 +470,9 @@ fun ListRow(
     activeAt: ULong? = null,
     strong: Boolean = false,
     pinned: Boolean = false,
+    note: String? = null,
+    titleLines: Int = 1,
+    highlight: Highlight? = null,
     onLongClick: Pair<String, () -> Unit>? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
@@ -489,10 +493,10 @@ fun ListRow(
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x4), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    title,
+                    highlighted(AnnotatedString(title), highlight),
                     Modifier.weight(1f, fill = false),
                     style = if (strong) Theme.type.strong else Theme.type.body,
-                    maxLines = 1,
+                    maxLines = titleLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (pinned) {
@@ -509,9 +513,10 @@ fun ListRow(
                 )
             }
         }
-        if (mark == Mark.None && activeAt != null) {
+        val told = note ?: activeAt?.let { LocalResources.current.age(System.currentTimeMillis() / 1000 - it.toLong()) }
+        if (mark == Mark.None && told != null) {
             Text(
-                LocalResources.current.age(System.currentTimeMillis() / 1000 - activeAt.toLong()),
+                told,
                 style = Theme.type.label,
                 color = Theme.colors.tertiary,
                 maxLines = 1,

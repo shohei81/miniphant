@@ -153,6 +153,15 @@
     <string name="age_days">%1$d日</string>
     <string name="age_weeks">%1$d週</string>
 
+    <!-- Earlier conversations -->
+    <string name="earlier">以前の会話</string>
+    <string name="earlier_reading">会話を読み込み中…</string>
+    <string name="earlier_none">以前の会話はありません</string>
+    <string name="earlier_open">開いています</string>
+    <string name="earlier_said">会話の中</string>
+    <string name="earlier_more">ほかにもあるかもしれません。</string>
+    <string name="earlier_failed">%1$s: %2$s</string>
+
     <!-- New session -->
     <string name="new_session">新しいセッション</string>
     <string name="machine">マシン</string>

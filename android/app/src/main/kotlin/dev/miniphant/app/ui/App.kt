@@ -32,6 +32,9 @@ private sealed interface Screen {
     /** At first on [machine] and in [folder], where the user came from one. */
     data class NewSession(val machine: String? = null, val folder: String? = null) : Screen
 
+    /** The conversations the agents kept, at first those with [query]. */
+    data class Earlier(val query: String) : Screen
+
     data class Session(val key: SessionKey) : Screen
 
     data class SessionPart(val part: Part, val key: SessionKey) : Screen
@@ -59,6 +62,7 @@ private sealed interface Screen {
         when (this) {
             Home -> "home"
             is NewSession -> "new-session|${machine.orEmpty()}|${folder.orEmpty()}"
+            is Earlier -> "earlier|$query"
             Settings -> "settings"
             is Setting -> "setting|${page.key}"
             is Machine -> "machine|$id"
@@ -77,6 +81,7 @@ private sealed interface Screen {
             Part.entries.find { it.key == parts[0] }?.let { return SessionPart(it, key()) }
             return when (parts[0]) {
                 "new-session" -> NewSession(parts[1].ifEmpty { null }, parts[2].ifEmpty { null })
+                "earlier" -> Earlier(text.substringAfter('|'))
                 "settings" -> Settings
                 "setting" -> SettingsPage.entries.find { it.key == parts[1] }?.let(::Setting) ?: Settings
                 "machine" -> Machine(parts[1])
@@ -207,6 +212,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     newSession = { open(Screen.NewSession()) },
                     addMachine = { open(Screen.AddMachine()) },
                     settings = { open(Screen.Settings) },
+                    earlier = { open(Screen.Earlier(it)) },
                 ),
             )
 
@@ -220,6 +226,8 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 onSetUp = { open(Screen.SetUp(it)) },
                 onBack = { leave() },
             )
+
+            is Screen.Earlier -> EarlierScreen(hubs, habits, machines, screen.query, onOpened = ::show, onBack = { leave() })
 
             is Screen.SetUp -> SetUpScreen(app, machines, screen.key, onBack = { leave() })
 

@@ -101,12 +101,12 @@ enum class SessionFilter {
 }
 
 /** Whether every word of [query] is in the session's name, agent, title, folder, repository or branch. */
-fun Session.matches(query: String): Boolean {
-    val words = query.split(' ', '　').filter { it.isNotEmpty() }
-    if (words.isEmpty()) return true
-    val said = listOfNotNull(name, agent, agent?.let(::agentName), title, cwd, repo, branch)
-    return words.all { word -> said.any { it.contains(word, ignoreCase = true) } }
-}
+fun Session.matches(query: String): Boolean =
+    hasWords(query, listOfNotNull(name, agent, agent?.let(::agentName), title, cwd, repo, branch))
+
+/** Whether each word of [query] is in one of [texts]. */
+internal fun hasWords(query: String, texts: List<String>): Boolean =
+    query.split(' ', '　').filter { it.isNotEmpty() }.all { word -> texts.any { it.contains(word, ignoreCase = true) } }
 
 /** What the ongoing notification counts: the sessions, those that wait for the user, the machines and those connected. */
 data class Standing(val sessions: Int, val waiting: Int, val machines: Int, val connected: Int)

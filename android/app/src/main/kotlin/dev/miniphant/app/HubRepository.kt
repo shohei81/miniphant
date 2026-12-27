@@ -22,12 +22,14 @@ import uniffi.mphant_ffi.CameAlong
 import uniffi.mphant_ffi.Changes
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ConnectionCheck
+import uniffi.mphant_ffi.Conversation
 import uniffi.mphant_ffi.DeviceAdded
 import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.EnrollException
 import uniffi.mphant_ffi.FileText
 import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.Folders
+import uniffi.mphant_ffi.FoundConversations
 import uniffi.mphant_ffi.FoundFiles
 import uniffi.mphant_ffi.FoundText
 import uniffi.mphant_ffi.Hub
@@ -129,6 +131,10 @@ private const val ANEW_MILLIS = 150L
 
 /** How many files or lines a search in a session's folder lists. */
 private const val FOUND_LIMIT = 200u
+
+/** How many earlier conversations of a machine are listed, and how many a search in them finds. */
+private const val EARLIER_LIMIT = 300u
+private const val EARLIER_FOUND_LIMIT = 50u
 
 /** Keeps one live [Hub] per paired machine and publishes what they report. */
 class HubRepository(
@@ -395,6 +401,15 @@ class HubRepository(
     /** The folders in [path] on the machine: absolute, or `~` for the home folder. */
     @Throws(HubException::class)
     suspend fun folders(machineId: String, path: String): Folders = hub(machineId).folders(path)
+
+    /** What the agents on the machine kept of earlier conversations and can go on with, the one used last first. */
+    @Throws(HubException::class)
+    suspend fun conversations(machineId: String): List<Conversation> = hub(machineId).conversations(EARLIER_LIMIT)
+
+    /** Those in which the user or the agent said [query]. A new search ends the one before, which is refused then. */
+    @Throws(HubException::class)
+    suspend fun findConversations(machineId: String, query: String): FoundConversations =
+        hub(machineId).findConversations(query, EARLIER_FOUND_LIMIT)
 
     /** Opens a session, of the user's shell when [new] has no harness, and returns its id. */
     @Throws(HubException::class)

@@ -158,6 +158,15 @@
     <string name="age_days">%1$d d</string>
     <string name="age_weeks">%1$d w</string>
 
+    <!-- Earlier conversations -->
+    <string name="earlier">Earlier conversations</string>
+    <string name="earlier_reading">Reading the conversations…</string>
+    <string name="earlier_none">No earlier conversations</string>
+    <string name="earlier_open">open</string>
+    <string name="earlier_said">In what was said</string>
+    <string name="earlier_more">There may be more.</string>
+    <string name="earlier_failed">%1$s: %2$s</string>
+
     <!-- New session -->
     <string name="new_session">New session</string>
     <string name="machine">Machine</string>
