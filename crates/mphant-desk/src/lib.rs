@@ -44,6 +44,7 @@ pub mod key;
 mod keymap;
 mod layout;
 mod motion;
+mod near;
 pub mod palette;
 mod pending;
 mod picker;

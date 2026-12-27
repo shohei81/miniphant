@@ -723,14 +723,18 @@ first line says what is in it, so read that before you send it to somebody.
 `~/.config/miniphant/config.toml` (or under `$XDG_CONFIG_HOME`), the same on
 macOS and Linux. `app.config` opens it, and writes one with every setting
 commented out when there is none. A change counts as soon as the file is
-saved. Everything in it is optional; what is wrong is said in the app and
-keeps its default, and the rest counts.
+saved. Everything in it is optional; what is wrong is said in the app
+(below).
 
 The app's settings (`<leader>,`) and `:se` change the same file, one line at a time: your
 order, your comments and everything else stay. A setting that stands there
 commented out is uncommented in its place, and taking it back makes it a
 comment again. While the file has a mistake that keeps it from being read,
 nothing is written.
+
+What is wrong in the file stays as it was before, and the rest counts. The status line
+has the first mistake, its line and how many more there are; a click on it, or `:Config`,
+opens the file there in your `$VISUAL` or `$EDITOR`, in a shell on this computer.
 
 ```toml
 leader = "space"          # any key, or a chord such as "ctrl+a"

@@ -150,12 +150,12 @@ fn what_must_stay_possible_keeps_its_key() {
     assert!(
         problems
             .iter()
-            .any(|one| one.starts_with("[keys.insert] Before “<Esc>” can change"))
+            .any(|one| one.contains(": [keys.insert] Before “<Esc>” can change"))
     );
     assert!(
         problems
             .iter()
-            .any(|one| one.starts_with("[keys.terminal] Before “<C-\\><C-n>” can change"))
+            .any(|one| one.contains(": [keys.terminal] Before “<C-\\><C-n>” can change"))
     );
     assert_eq!(app.keys("<C-\\><C-n>"), [Effect::Freeze { window: 1 }]);
     // Another key does it now, so this one is free.

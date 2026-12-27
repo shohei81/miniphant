@@ -50,7 +50,8 @@ use toml::Value;
 use crate::command::{self, Does, Table};
 use crate::key::{self, Key};
 use crate::keymap::Map;
-use crate::themes;
+use crate::near::nearest;
+use crate::{file, settings, themes};
 
 /// The file as the app writes it for a user who has none yet: every setting
 /// with its default, commented out, so that it changes nothing.
@@ -191,11 +192,16 @@ pub(crate) struct Problem {
     pub key: String,
     /// A sentence.
     pub text: String,
+    /// Where it stands in the file, counted from 1.
+    pub line: usize,
+    /// The names of what is wrong there, from the outermost.
+    at: Vec<String>,
 }
 
 /// Reads the file. None when it is no TOML at all; the sentences say what is
-/// wrong either way.
-pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>) {
+/// wrong either way, in the order of the file. What is wrong stays as it was
+/// `before`.
+pub(crate) fn read(text: &str, before: &Config, japanese: bool) -> (Option<Config>, Vec<Problem>) {
     let table: toml::Table = match text.parse() {
         Ok(table) => table,
         Err(error) => {
@@ -204,25 +210,23 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>)
                 .span()
                 .and_then(|span| text.get(..span.start))
                 .map_or(1, |before| before.matches('\n').count() + 1);
-            let why = error.message().lines().next().unwrap_or_default();
-            let problem = if japanese {
-                format!(
-                    "設定ファイルの{line}行目を直してください（それまでは以前の設定を使います）: {why}"
-                )
+            let text = if japanese {
+                "「名前 = 値」か「[セクション]」の形で書いてください。"
             } else {
-                format!(
-                    "Put line {line} of the configuration file right, until then it counts as it was: {why}"
-                )
+                "Write “name = value” or “[section]”."
             };
             let problem = Problem {
                 key: String::new(),
-                text: problem,
+                text: text.into(),
+                line,
+                at: Vec::new(),
             };
             return (None, vec![problem]);
         }
     };
     let mut reader = Reader {
         config: Config::default(),
+        before,
         problems: Vec::new(),
         japanese,
     };
@@ -234,32 +238,107 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>)
         reader.top(name, value);
     }
     reader.keep_needed();
-    (Some(reader.config), reader.problems)
+    let Reader {
+        config,
+        mut problems,
+        ..
+    } = reader;
+    let line = file::lines_of(text);
+    for problem in &mut problems {
+        problem.line = line(&problem.at);
+    }
+    problems.sort_by_key(|problem| problem.line);
+    (Some(config), problems)
 }
 
-struct Reader {
+struct Reader<'a> {
     config: Config,
+    before: &'a Config,
     problems: Vec<Problem>,
     japanese: bool,
 }
 
-impl Reader {
-    fn problem(&mut self, english: String, japanese: String) {
-        self.problem_of("", english, japanese);
-    }
-
-    fn problem_of(&mut self, key: &str, english: String, japanese: String) {
+impl Reader<'_> {
+    fn problem(&mut self, at: &[&str], english: String, japanese: String) {
         self.problems.push(Problem {
-            key: key.into(),
+            key: String::new(),
             text: if self.japanese { japanese } else { english },
+            line: 1,
+            at: at.iter().map(|name| (*name).into()).collect(),
         });
     }
 
-    fn unknown(&mut self, name: &str) {
-        self.problem(
-            format!("Unknown setting “{name}”."),
-            format!("不明な設定「{name}」。"),
-        );
+    /// A setting's value is wrong: it stays what it was.
+    fn problem_of(&mut self, key: &str, english: String, japanese: String) {
+        self.keep(key);
+        self.problem(&key.split('.').collect::<Vec<_>>(), english, japanese);
+        if let Some(problem) = self.problems.last_mut() {
+            problem.key = key.into();
+        }
+    }
+
+    fn unknown(&mut self, at: &[&str]) {
+        let name = at.join(".");
+        let known = settings::keys().chain(["leader", "hint_ms", "hints"]);
+        let near = nearest(&name, known.map(str::to_owned));
+        let (english, japanese) = match near {
+            Some(near) => (
+                format!("Did you mean “{near}”? It says “{name}”."),
+                format!("「{near}」のことですか？「{name}」とあります。"),
+            ),
+            None => (
+                format!("Take a name from the settings in place of “{name}”."),
+                format!("「{name}」の代わりに、設定にある名前を書いてください。"),
+            ),
+        };
+        self.problem(at, english, japanese);
+    }
+
+    /// Takes a setting, or all of a section, from before.
+    fn keep(&mut self, key: &str) {
+        let (now, before) = (&mut self.config.options, &self.before.options);
+        match key {
+            "leader" => self.config.leader = self.before.leader,
+            "hint_ms" => now.hint_ms = before.hint_ms,
+            "hints" => now.hints = before.hints,
+            "agents.vim" => now.vim = before.vim,
+            "agents.view" => now.chat = before.chat,
+            "appearance.colors" => now.colors.clone_from(&before.colors),
+            "appearance.theme" => now.theme = before.theme,
+            "appearance.opacity" => now.opacity = before.opacity,
+            "appearance.blur" => now.blur = before.blur,
+            "appearance.font" => now.font.clone_from(&before.font),
+            "appearance.font_size" => now.font_size = before.font_size,
+            "appearance.sidebar" => now.sidebar_right = before.sidebar_right,
+            "shell.esc" => now.shell_esc = before.shell_esc,
+            "text.wrap" => now.text_wrap = before.text_wrap,
+            "text.numbers" => now.text_numbers = before.text_numbers,
+            "terminal.window_keys" => now.window_keys = before.window_keys,
+            "sound.waiting" => now.sound_waiting.clone_from(&before.sound_waiting),
+            "sound.done" => now.sound_done.clone_from(&before.sound_done),
+            "keys" => self.config.keys.clone_from(&self.before.keys),
+            "commands" => self.config.commands.clone_from(&self.before.commands),
+            _ => match key.split_once('.') {
+                Some(("commands", name)) => {
+                    let mut known = self.before.commands.iter();
+                    let known = known.find(|(known, _)| known == name);
+                    self.config.commands.extend(known.cloned());
+                }
+                Some(("keys", scope)) => {
+                    let mode = Table::named(scope);
+                    let known = self.before.keys.iter();
+                    let known = known.filter(|(of, ..)| Some(*of) == mode);
+                    self.config.keys.extend(known.cloned());
+                }
+                Some(_) => {}
+                None => {
+                    let section = format!("{key}.");
+                    for key in settings::keys().filter(|key| key.starts_with(&section)) {
+                        self.keep(key);
+                    }
+                }
+            },
+        }
     }
 
     fn wrong(&mut self, name: &str, english: &str, japanese: &str) {
@@ -330,7 +409,7 @@ impl Reader {
                 &format!("a section, [{name}]"),
                 &format!("[{name}]というセクション"),
             ),
-            _ => self.unknown(name),
+            _ => self.unknown(&[name]),
         }
     }
 
@@ -351,12 +430,8 @@ impl Reader {
                     Some(family) => options.colors = Colors::Family(family.name.into()),
                     None => self.problem_of(
                         name,
-                        format!(
-                            "Take a theme from the settings in place of “{theme}”; until then the terminal's colours count."
-                        ),
-                        format!(
-                            "「{theme}」の代わりに、設定にあるテーマの名前を書いてください。それまではターミナルの色を使います。"
-                        ),
+                        format!("Take a theme from the settings in place of “{theme}”."),
+                        format!("「{theme}」の代わりに、設定にあるテーマの名前を書いてください。"),
                     ),
                 },
                 None => self.wrong(
@@ -422,14 +497,20 @@ impl Reader {
             ("sound.waiting" | "sound.done", _) => {
                 self.wrong(name, "the path of a file", "ファイルのパス")
             }
-            _ => self.unknown(name),
+            _ => self.unknown(&name.split('.').collect::<Vec<_>>()),
         }
     }
 
     fn keys(&mut self, scope: &str, value: &Value) {
         let section = format!("keys.{scope}");
         let Some(mode) = Table::named(scope) else {
-            return self.unknown(&section);
+            return self.problem(
+                &["keys", scope],
+                format!("Take [keys.normal], [keys.insert] or [keys.always] in place of [{section}]."),
+                format!(
+                    "[{section}] の代わりに [keys.normal]、[keys.insert]、[keys.always] などを使ってください。"
+                ),
+            );
         };
         let Value::Table(table) = value else {
             return self.wrong(
@@ -446,10 +527,12 @@ impl Reader {
     }
 
     fn map(&mut self, section: &str, mode: Table, written: &str, does: &Value) -> Option<Map> {
+        let at = ["keys", mode.name(), written];
         let keys = match key::read(written, Some(self.config.leader)) {
             Ok(keys) => keys,
             Err(piece) => {
                 self.problem(
+                    &at,
                     format!("[{section}] “{written}”: write “{piece}” as in “<C-w>v” or “<F5>”."),
                     format!(
                         "[{section}]「{written}」: 「{piece}」は「<C-w>v」や「<F5>」のように書いてください。"
@@ -461,30 +544,35 @@ impl Reader {
         if let Some(problem) = refused(mode, &keys) {
             let (english, japanese) = problem.words();
             self.problem(
+                &at,
                 format!("[{section}] “{written}” {english}"),
                 format!("[{section}]「{written}」{japanese}"),
             );
             return None;
         }
+        let mut known = self.before.keys.iter();
+        let known = known.find(|(of, before, _)| (*of, before) == (mode, &keys));
         let Some(does) = does.as_str() else {
             self.problem(
+                &at,
                 format!("[{section}] “{written}” must have the name of a command, a line or keys, in quotes."),
                 format!(
                     "[{section}]「{written}」にはコマンドの名前、コマンドライン、キーのどれかを引用符で囲んで書いてください。"
                 ),
             );
-            return None;
+            return known.cloned();
         };
         match Does::read(does, self.config.leader) {
             Ok(does) => Some((mode, keys, does)),
             Err(name) => {
                 self.problem(
+                    &at,
                     format!("[{section}] “{written}”: take a command from :help in place of “{name}”."),
                     format!(
                         "[{section}]「{written}」: 「{name}」の代わりに :help にあるコマンドを書いてください。"
                     ),
                 );
-                None
+                known.cloned()
             }
         }
     }
@@ -499,6 +587,7 @@ impl Reader {
         };
         if !is_command_name(name) {
             return self.problem(
+                &["commands", name],
                 format!("[commands] “{name}” must begin with a capital and have letters alone."),
                 format!("[commands]「{name}」は大文字で始まる英字だけの名前にしてください。"),
             );
@@ -519,6 +608,7 @@ impl Reader {
             let keys = key::written(&keys);
             let what = |japanese| command::find(command).map_or("", |spec| spec.title(japanese));
             self.problem(
+                &["keys", mode.name()],
                 format!(
                     "[keys.{}] Before “{keys}” can change, give another key to: {}.",
                     mode.name(),
@@ -590,7 +680,7 @@ mod tests {
     use super::*;
 
     fn good(text: &str) -> Config {
-        let (config, problems) = read(text, false);
+        let (config, problems) = read(text, &Config::default(), false);
         assert_eq!(problems, []);
         config.expect("the file is read")
     }
@@ -720,6 +810,7 @@ mod tests {
             "x" = "tab.new"
             [keys.pending]
             "#,
+            &Config::default(),
             false,
         );
         let config = config.expect("the file is read");
@@ -728,13 +819,13 @@ mod tests {
         assert_eq!(config.keys.len(), 1);
         for part in [
             "“hint_ms” must be a whole number",
-            "Unknown setting “colour”",
+            "in place of “colour”",
             "“leader” must be one key",
             "“agents.view” must be",
             "in place of “window.explode”",
             "write “<foo>” as in",
             "“x” must start with Ctrl",
-            "Unknown setting “keys.pending”",
+            "in place of [keys.pending]",
         ] {
             assert!(
                 problems.iter().any(|problem| problem.text.contains(part)),
@@ -746,9 +837,10 @@ mod tests {
 
     #[test]
     fn a_file_that_is_no_toml_says_where() {
-        let (config, problems) = read("leader = \"space\"\n[agents\nvim = true\n", true);
+        let text = "leader = \"space\"\n[agents\nvim = true\n";
+        let (config, problems) = read(text, &Config::default(), true);
         assert_eq!(config, None);
         assert_eq!(problems.len(), 1);
-        assert!(problems[0].text.contains("2行目"), "{problems:?}");
+        assert_eq!(problems[0].line, 2);
     }
 }

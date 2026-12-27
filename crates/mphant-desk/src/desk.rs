@@ -74,6 +74,8 @@ pub struct Desk {
     /// Tried out and not in the file.
     preview: Option<Preview>,
     terminal_look: TerminalLook,
+    /// Where the configuration file is; empty until the app says so.
+    config_file: String,
     /// From the terminal's configuration.
     always: Vec<(Key, String)>,
     keymap: Keymap,
@@ -623,6 +625,7 @@ impl Desk {
             written: Written::default(),
             preview: None,
             terminal_look: TerminalLook::default(),
+            config_file: String::new(),
             always: Vec::new(),
             keymap: Keymap::default(),
             mapped: Vec::new(),

@@ -1,7 +1,7 @@
 //! Settings changed from the app.
 
 use super::*;
-use crate::config::{Colors, TEMPLATE};
+use crate::config::{Colors, TEMPLATE, Theme};
 use crate::{Setting, SettingValue, TerminalLook, palette};
 
 fn text(value: &str) -> SettingValue {
@@ -93,13 +93,100 @@ fn a_file_that_cannot_be_read_is_left_alone() {
     app.desk.configure("[agents]\nvim = false\n");
     app.desk.configure("[agents\nvim = true\n");
     let settings = app.desk.settings();
-    assert!(settings.broken.unwrap().contains("line 1"));
+    assert!(settings.broken.unwrap().starts_with("Line 1: "));
     assert_eq!(app.setting("agents.vim").value, SettingValue::Bool(false));
     let response = app.desk.set_setting("agents.vim", SettingValue::Bool(true));
     assert_eq!(response.effects, []);
     assert!(app.message().contains(":Config opens it"));
     let response = app.desk.reset_setting("agents.vim");
     assert_eq!(response.effects, []);
+}
+
+#[test]
+fn what_is_wrong_in_the_file_stays_as_it_was() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.desk.configure(
+        "hint_ms = 50\n[appearance]\ntheme = \"dark\"\nfont_size = 15\n\
+         [keys.normal]\n\"<leader>zz\" = \"tab.new\"\n[commands]\nMine = \":vs<CR>\"\n",
+    );
+    app.desk.configure(
+        "hint_ms = 60\n[appearance]\ntheme = \"drak\"\n\
+         [keys.normal]\n\"<leader>zz\" = \"tab.nwe\"\n[commands]\nMine = 3\n",
+    );
+    assert_eq!(
+        app.desk.options().theme,
+        Theme::Dark,
+        "the dark app stays dark"
+    );
+    let options = app.desk.options();
+    assert_eq!(
+        (options.hint_ms, options.font_size),
+        (60, None),
+        "the rest counts"
+    );
+    app.keys("<Space>zz");
+    assert_eq!(app.shown().tabs.len(), 2, "its key works on");
+    app.keys(":");
+    app.types("Mine");
+    app.keys("<CR>");
+    assert_eq!(app.shown().windows.len(), 2);
+    // What is a setting no more is no mistake.
+    app.desk.configure("");
+    assert_eq!(app.desk.options().theme, Theme::System);
+}
+
+#[test]
+fn mistakes_are_counted_and_the_first_is_opened_where_it_stands() {
+    let mut app = App::new();
+    app.desk
+        .set_config_file("/Users/me/.config/it's/config.toml");
+    let file = "leader = \"space\"\n\n[text]\nwrap = 3\n[appearance]\nthme = \"dark\"\nblur = -1\n";
+    let said = app.desk.configure(file);
+    assert_eq!(said.len(), 3);
+    assert!(
+        said[1].starts_with("Line 6: Did you mean “appearance.theme”?"),
+        "{said:?}"
+    );
+    let first =
+        ":Config opens config.toml at line 4 (and 2 more): “text.wrap” must be true or false.";
+    assert_eq!(app.message(), first);
+    let started = app.runs("app.config").to_vec();
+    let [
+        Effect::Start {
+            window,
+            machine,
+            harness: None,
+            ..
+        },
+    ] = &started[..]
+    else {
+        panic!("{started:?}")
+    };
+    assert_eq!(machine, "m1", "on this computer");
+    app.desk.opened(*window, mac("9"));
+    let mut all = machines();
+    let shell = SessionInfo {
+        id: "9".into(),
+        ..all[0].sessions[1].clone()
+    };
+    all[0].sessions.push(shell);
+    let sent = app.machines(all).to_vec();
+    let Some(Effect::Send { text, .. }) = sent.first() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(
+        text,
+        "sh -c '${VISUAL:-${EDITOR:-vi}} +4 \"$0\"' '/Users/me/.config/it'\\''s/config.toml'"
+    );
+    // Without a mistake, or a shell here, the app opens it.
+    app.desk.configure("");
+    assert_eq!(app.runs("app.config"), [Effect::OpenConfig]);
+    app.desk.set_japanese(true);
+    app.desk.configure("[text\n");
+    assert_eq!(
+        app.message(),
+        ":Config で config.toml の1行目を開けます: 「名前 = 値」か「[セクション]」の形で書いてください。"
+    );
 }
 
 #[test]

@@ -2330,6 +2330,11 @@ impl Desk {
         Self(Mutex::new(mphant_desk::Desk::new(saved.as_deref())))
     }
 
+    /// Where the configuration file is, for an editor.
+    pub fn set_config_file(&self, path: String) {
+        self.desk().set_config_file(&path);
+    }
+
     /// The tabs and windows, to open with the next time.
     pub fn save(&self) -> String {
         self.desk().save()

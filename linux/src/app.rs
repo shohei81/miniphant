@@ -1173,18 +1173,22 @@ impl App {
             None => self.look_for_ghostty(),
         }
         let problems = match config::read() {
-            Ok(text) => self.desk.borrow_mut().configure(&text),
-            Err(e) => vec![tr(
-                format!("Make the configuration file readable: {e}"),
-                format!("設定ファイルを読めるようにしてください: {e}"),
-            )],
+            Ok(text) => {
+                let mut desk = self.desk.borrow_mut();
+                desk.set_config_file(&config::path().to_string_lossy());
+                desk.configure(&text)
+            }
+            Err(e) => {
+                eprintln!("miniphant: cannot read the configuration file: {e}");
+                let why = tr(
+                    "Make config.toml readable for you",
+                    "config.toml を読めるようにしてください",
+                );
+                self.desk.borrow_mut().say(why, true);
+                vec![why.to_owned()]
+            }
         };
         self.commands.replace(self.desk.borrow().commands());
-        if let Some(first) = problems.first() {
-            self.desk
-                .borrow_mut()
-                .say(&format!("config.toml: {first}"), true);
-        }
         self.state.borrow_mut().problems = problems;
         self.dress();
     }

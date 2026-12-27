@@ -30,8 +30,8 @@ impl Desk {
     /// in it is wrong; that keeps its default, the rest counts. A file that
     /// cannot be read at all changes nothing.
     pub fn configure(&mut self, toml: &str) -> Vec<String> {
-        let (config, problems) = config::read(toml, self.japanese);
-        let said = problems.iter().map(|one| one.text.clone()).collect();
+        let (config, problems) = config::read(toml, &self.config, self.japanese);
+        let said = problems.iter().map(|one| self.told_mistake(one)).collect();
         self.written = Written {
             text: toml.into(),
             problems,
@@ -42,11 +42,64 @@ impl Desk {
             self.map_keys();
             self.tidy();
         }
+        self.say_mistakes();
         // What is tried out stays so over what the file says now.
         if let Some(Preview { key, value, .. }) = self.preview.take() {
             self.preview_setting(&key, value);
         }
         said
+    }
+
+    /// A mistake with its line.
+    fn told_mistake(&self, problem: &Problem) -> String {
+        let line = self.tr("Line {}: ", "{}行目: ");
+        line.replace("{}", &problem.line.to_string()) + &problem.text
+    }
+
+    /// Where the configuration file is, for an editor.
+    pub fn set_config_file(&mut self, path: &str) {
+        self.config_file = path.into();
+    }
+
+    /// Names the first mistake in the file, and what opens it there.
+    fn say_mistakes(&mut self) {
+        let Some(first) = self.written.problems.first() else {
+            return;
+        };
+        let more = self.written.problems.len() - 1;
+        let more = match (more, self.japanese) {
+            (0, _) => String::new(),
+            (more, true) => format!("（ほか{more}件）"),
+            (more, false) => format!(" (and {more} more)"),
+        };
+        let text = self
+            .tr(
+                "{keys} opens config.toml at line {line}{more}: {why}",
+                "{keys} で config.toml の{line}行目を開けます{more}: {why}",
+            )
+            .replace("{line}", &first.line.to_string())
+            .replace("{more}", &more)
+            .replace("{why}", &first.text);
+        self.propose("app.config", &text);
+        if let Some((message, _)) = &mut self.message {
+            message.error = true;
+        }
+    }
+
+    /// Opens the file: at its first mistake in the user's editor, where a shell on
+    /// this computer can be had, else as the app does.
+    pub(super) fn open_config(&mut self, out: &mut Vec<Effect>) {
+        let line = self.written.problems.first().map(|first| first.line);
+        let here = self.machines.iter();
+        let here = here.filter(|machine| machine.here && machine.connected && machine.control);
+        let here = here.map(|machine| machine.id.clone()).next();
+        let (Some(line), Some(machine), false) = (line, here, self.config_file.is_empty()) else {
+            return out.push(Effect::OpenConfig);
+        };
+        let file = self.config_file.replace('\'', r"'\''");
+        // Not every shell of a user's reads `${…}`.
+        let edits = format!("sh -c '${{VISUAL:-${{EDITOR:-vi}}}} +{line} \"$0\"' '{file}'");
+        self.run_in_shell_on(machine, edits, out);
     }
 
     /// What counts now: the file, and over it what is tried out.
@@ -73,7 +126,7 @@ impl Desk {
         let broken = self.written.broken;
         let problem = self.written.problems.first().filter(|_| broken);
         Settings {
-            broken: problem.map(|problem| problem.text.clone()),
+            broken: problem.map(|problem| self.told_mistake(problem)),
             pages: self.now(&file::sets(&self.written.text)).pages(),
         }
     }
@@ -146,7 +199,7 @@ impl Desk {
         let Ok(text) = self.with_setting(key, &value) else {
             return;
         };
-        if let (Some(config), _) = config::read(&text, self.japanese) {
+        if let (Some(config), _) = config::read(&text, &self.config, self.japanese) {
             self.preview = Some(Preview {
                 key: key.into(),
                 value,
@@ -163,9 +216,7 @@ impl Desk {
     /// The file's text with the setting in it, or why that cannot be.
     pub(super) fn with_setting(&self, key: &str, value: &SettingValue) -> Result<String, String> {
         if !settings::is_known(key) {
-            return Err(self
-                .tr("Unknown setting “{}”", "不明な設定「{}」")
-                .replace("{}", key));
+            return Err(self.lists_settings());
         }
         // Who has no file yet gets one that tells of all the others.
         let text = match self.written.text.trim() {
@@ -177,11 +228,19 @@ impl Desk {
             None => file::reset(text, key, &settings::template_value(key)),
         }
         .map_err(|refused| self.refusal(refused, key))?;
-        let (_, problems) = config::read(&text, self.japanese);
+        let (_, problems) = config::read(&text, &self.config, self.japanese);
         match problems.into_iter().find(|problem| problem.key == key) {
             Some(problem) => Err(problem.text),
             None => Ok(text),
         }
+    }
+
+    pub(super) fn lists_settings(&self) -> String {
+        self.tr(
+            ":Settings has them all with their names",
+            "設定の名前は :Settings で確認できます",
+        )
+        .into()
     }
 
     fn write_config(&mut self, text: String, out: &mut Vec<Effect>) {

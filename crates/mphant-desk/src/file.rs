@@ -37,6 +37,23 @@ pub(crate) fn sets(text: &str) -> impl Fn(&str) -> bool {
     }
 }
 
+/// The line on which something stands in the file, by its names from the outermost
+/// on; that of what is around it where it has none.
+pub(crate) fn lines_of(text: &str) -> impl Fn(&[String]) -> usize {
+    let file = Document::parse(text);
+    move |at| {
+        let mut found = 0;
+        let mut item = file.as_ref().ok().map(Document::as_item);
+        for name in at {
+            item = item.and_then(|item| item.get(name.as_str()));
+            if let Some(span) = item.and_then(Item::span) {
+                found = span.start;
+            }
+        }
+        text[..found].matches('\n').count() + 1
+    }
+}
+
 fn is_set(text: &str, key: &str) -> bool {
     sets(text)(key)
 }

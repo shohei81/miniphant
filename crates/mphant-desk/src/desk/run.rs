@@ -475,7 +475,7 @@ impl Desk {
             "help.commands" | "line.open" => self.open_line(command == "help.commands", out),
             "help.keys" => self.list_keys(Listing::All),
             "app.settings" => out.push(Effect::Settings),
-            "app.config" => out.push(Effect::OpenConfig),
+            "app.config" => self.open_config(out),
             "app.welcome" => out.push(Effect::Welcome),
             "device.add" => self.open_invite(out),
             "machine.add" => self.pick_machine(out),
@@ -1163,10 +1163,13 @@ impl Desk {
 
     fn new_terminal(&mut self, out: &mut Vec<Effect>) {
         let here = self.session_near();
-        let Some(machine) = self.start_machine(here.as_ref(), out) else {
-            return;
-        };
-        let cwd = self.folder_of(here.as_ref(), &machine);
+        if let Some(machine) = self.start_machine(here.as_ref(), out) {
+            self.new_terminal_on(machine, out);
+        }
+    }
+
+    pub(super) fn new_terminal_on(&mut self, machine: String, out: &mut Vec<Effect>) {
+        let cwd = self.folder_of(self.session_near().as_ref(), &machine);
         let place = if self.is_free() {
             Where::Here
         } else {

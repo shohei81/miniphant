@@ -176,10 +176,8 @@ final class DeskModel {
     // MARK: - Settings and look
 
     private func configure(_ text: String) {
-        let problems = desk.configure(toml: text)
-        if let first = problems.first {
-            desk.say(text: "\(config.name): \(first)", error: true)
-        }
+        desk.setConfigFile(path: config.url.path)
+        _ = desk.configure(toml: text)
         optionsChanged()
         commands = desk.commands()
         settings = desk.settings()

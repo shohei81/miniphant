@@ -16,6 +16,7 @@ use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
 use crate::key::{self, Key, written};
 use crate::keymap::{Origin, Scope, title};
+use crate::near::distance;
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
 use crate::reader::Search;
 use crate::settings::{self, SettingKind, SettingValue};
@@ -707,11 +708,8 @@ impl Desk {
         if self.is_in_help(wanted) {
             return Ok(wanted.into());
         }
-        let text = self.tr(
-            ":help lists every key; no matches for “{}”",
-            "すべてのキーは :help にあります（「{}」: 一致なし）",
-        );
-        Err(text.replace("{}", wanted))
+        let text = self.tr(":help lists every key", "すべてのキーは :help にあります");
+        Err(text.into())
     }
 
     /// The names of the line, for the list of keys.
@@ -958,10 +956,10 @@ impl Desk {
             let of_number = all.iter().filter(|(one, _)| one.session == wanted);
             let found: Vec<_> = of_number.map(|(one, _)| one).collect();
             let text = self.tr(
-                ":ls lists the sessions; {} is none of them",
-                "セッションの一覧は :ls です（番号{}: 該当なし）",
+                ":ls lists the sessions with their numbers",
+                "セッションの番号は :ls で確認できます",
             );
-            return near(found).ok_or_else(|| text.replace("{}", wanted));
+            return near(found).ok_or_else(|| text.into());
         }
         let name = wanted.to_lowercase();
         let fits: [&dyn Fn(&str) -> bool; 3] = [
@@ -991,8 +989,8 @@ impl Desk {
             near
         } else {
             self.tr(
-                ":ls lists the sessions; “{}” is none of them",
-                "セッションの一覧は :ls です（「{}」: 該当なし）",
+                ":ls lists the sessions with their names",
+                "セッションの名前は :ls で確認できます",
             )
             .into()
         };
@@ -1069,10 +1067,7 @@ impl Desk {
         let Some((key, now)) = now else {
             let names = settings::keys().filter_map(|key| key.rsplit('.').next());
             let near = self.similar(name, names.map(Into::into));
-            return Err(near.unwrap_or_else(|| {
-                let text = self.tr("Unknown setting “{}”", "不明な設定「{}」");
-                text.replace("{}", name)
-            }));
+            return Err(near.unwrap_or_else(|| self.lists_settings()));
         };
         if asks.is_some() {
             return Ok(Order::Tell(key));
@@ -1380,6 +1375,22 @@ impl Desk {
     fn run_in_shell(&mut self, command: String, out: &mut Vec<Effect>) {
         let before = self.starts.len();
         self.execute("terminal.new", None, out);
+        self.new_shell_runs(before, command);
+    }
+
+    /// The same on a certain machine.
+    pub(super) fn run_in_shell_on(
+        &mut self,
+        machine: String,
+        command: String,
+        out: &mut Vec<Effect>,
+    ) {
+        let before = self.starts.len();
+        self.new_terminal_on(machine, out);
+        self.new_shell_runs(before, command);
+    }
+
+    fn new_shell_runs(&mut self, before: usize, command: String) {
         if self.starts.len() > before
             && let Some(start) = self.starts.last_mut()
         {
@@ -1940,26 +1951,6 @@ fn begins(words: &str, title: &str) -> bool {
             title.contains(word)
         }
     })
-}
-
-/// How many letters are to be added, taken away, changed, or to change places
-/// with the next.
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut last: Vec<usize> = Vec::new();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for at in 1..=a.len() {
-        let mut next = vec![at; b.len() + 1];
-        for to in 1..=b.len() {
-            let changed = row[to - 1] + usize::from(a[at - 1] != b[to - 1]);
-            next[to] = changed.min(row[to] + 1).min(next[to - 1] + 1);
-            if at > 1 && to > 1 && a[at - 1] == b[to - 2] && a[at - 2] == b[to - 1] {
-                next[to] = next[to].min(last[to - 2] + 1);
-            }
-        }
-        last = std::mem::replace(&mut row, next);
-    }
-    row[b.len()]
 }
 
 #[cfg(test)]
