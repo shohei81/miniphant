@@ -52,7 +52,9 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
                 key: nil,
                 says: allAnswers.maxY - shownAnswers < Space.x4
                     ? lang.t("More answers above", "上にも回答があります")
-                    : lang.t("More answers below", "下にも回答があります"))
+                    : lang.t("More answers below", "下にも回答があります")
+            )
+            .accessibilityHidden(allAnswers.height <= shownAnswers + 1)
             VStack(alignment: .leading, spacing: AskedLayout.gap) { foot }
         }
         .onChange(of: move) { if let move = $1 { go(move.by) } }
@@ -66,7 +68,9 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
         let ends = below < Space.x4
         let left = lang.t(lines == 1 ? "1 more line" : "\(lines) more lines", "あと\(lines)行")
         return SignRow(
-            key: ends ? keys.up : keys.down, says: ends ? lang.t("The end", "ここまで") : left)
+            key: ends ? keys.up : keys.down, says: ends ? lang.t("The end", "ここまで") : left
+        )
+        .accessibilityHidden(whole.height <= shown + 1)
     }
 
     private var answers: some View {

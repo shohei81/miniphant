@@ -52,20 +52,19 @@ struct DeskQuestionView<Words: View>: View {
         } foot: {
             words
             // The offer above leads there already.
-            if card.writing || !card.cut {
-                HStack(spacing: Space.x6) {
-                    KeyLabel(keys: card.writing ? "esc" : "⇥")
-                    Text(
-                        card.writing
-                            ? lang.t("Another answer", "ほかの回答")
-                            : lang.t("\(card.agent)'s own dialog", "\(card.agent)の画面で答える")
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if card.writing {
+                    way("esc", lang.t("Another answer", "ほかの回答"))
+                } else if !card.cut {
+                    Button(action: onWhole) {
+                        way("⇥", lang.t("\(card.agent)'s own dialog", "\(card.agent)の画面で答える"))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
                 }
-                .font(TextStyle.detail.font())
-                .foregroundStyle(theme.secondary)
-                .frame(maxWidth: .infinity, minHeight: Space.x20, alignment: .trailing)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, Space.x14)
         .padding(.vertical, Space.x14)
@@ -73,6 +72,16 @@ struct DeskQuestionView<Words: View>: View {
         .holdsKeyboard(focused, radius: Radius.panel)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+    }
+
+    private func way(_ keys: String, _ says: String) -> some View {
+        HStack(spacing: Space.x6) {
+            KeyLabel(keys: keys)
+            Text(says).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(TextStyle.detail.font())
+        .foregroundStyle(theme.secondary)
+        .frame(minHeight: Space.x20)
     }
 
     /// The agent's name only where all of the title is beside it.

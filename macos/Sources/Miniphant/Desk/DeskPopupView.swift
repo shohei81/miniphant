@@ -21,6 +21,7 @@ struct DeskPopupView<Terminal: View>: View {
     /// The live terminal, cut to the popup's rows: it gets just their height,
     /// and the column's width less 12 at both sides.
     @ViewBuilder let terminal: Terminal
+    @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -37,7 +38,12 @@ struct DeskPopupView<Terminal: View>: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
-                    if let leave { KeyLabel(keys: leave) }
+                    if let leave {
+                        Button(action: onAway) { KeyLabel(keys: leave) }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .accessibilityLabel(lang.t("Close", "閉じる"))
+                    }
                 }
                 .foregroundStyle(theme.secondary)
                 .frame(height: Size.row)

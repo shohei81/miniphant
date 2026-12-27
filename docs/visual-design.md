@@ -578,7 +578,8 @@ away, and is the chosen one when the card comes: *Show all of it?* with the butt
 left out then. It has the
 composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
 fill) when the agent says so. The refusal is in danger, an answer in your own words in
-secondary. The row at the bottom is quiet: `⇥` for the agent's own dialog. The answers
+secondary. The row at the bottom is a quiet button: `⇥` for the agent's own dialog. The
+answers
 keep the agent's words and order.
 
 **Popup.** What the agent opens itself, as its real terminal, cut to the rows that
