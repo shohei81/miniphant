@@ -496,7 +496,7 @@ fn the_keys_are_listed_in_a_window_of_their_own() {
     assert_eq!(
         pieces,
         [
-            (Paint::Key, "<C-w>v  <Space>wv"),
+            (Paint::Key, "<C-w>v  <Space>wv  <Space>|"),
             (Paint::Command, "window.vsplit")
         ]
     );
@@ -544,7 +544,7 @@ fn the_list_of_keys_fits_its_window() {
         app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
         assert!(has_names(&app));
         // One window for a while: wider without a new area.
-        app.desk.set_area(1200.0, 600.0, 10.0, 20.0);
+        app.desk.set_area(1500.0, 600.0, 10.0, 20.0);
         app.runs("window.zoom");
         assert!(has_names(&app));
         app.runs("window.zoom");

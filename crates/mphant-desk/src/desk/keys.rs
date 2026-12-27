@@ -420,6 +420,11 @@ impl Desk {
         let Some(command) = hit.command else {
             if hit.more {
                 self.sequence = Some(sequence);
+            } else if scope == Scope::Composer {
+                // It was a command of the field, such as `gg`.
+                for key in sequence.keys {
+                    self.edit(key, out);
+                }
             }
             return;
         };

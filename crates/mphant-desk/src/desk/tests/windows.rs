@@ -118,7 +118,7 @@ fn a_window_of_an_agent_that_ended_says_so() {
     let windows = app.shown().windows;
     assert_eq!(
         windows[0].problem.as_deref(),
-        Some("omp  miniphant has ended. ␣au opens it again")
+        Some("omp  miniphant has ended. ␣bu opens it again")
     );
 }
 
@@ -696,7 +696,7 @@ fn sessions_that_are_gone_when_the_app_opens_leave_no_dead_windows() {
             (session(mac("1")), None),
             (
                 View::Empty,
-                Some("claude  site has ended. ␣au opens it again".into())
+                Some("claude  site has ended. ␣bu opens it again".into())
             ),
             (session(lab("7")), None),
         ]
@@ -950,10 +950,10 @@ fn keys_are_drawn_in_the_systems_symbols() {
         split.unwrap()
     };
     app.desk.set_symbols(true);
-    assert_eq!(split(&app).shown, ["⌃w v", "␣wv"]);
+    assert_eq!(split(&app).shown, ["⌃w v", "␣wv", "␣|"]);
     app.desk.set_symbols(false);
-    assert_eq!(split(&app).shown, ["^w v", "␣wv"]);
-    assert_eq!(split(&app).keys, ["<C-w>v", "<Space>wv"]);
+    assert_eq!(split(&app).shown, ["^w v", "␣wv", "␣|"]);
+    assert_eq!(split(&app).keys, ["<C-w>v", "<Space>wv", "<Space>|"]);
     assert_eq!(split(&app).icon.as_deref(), Some("columns-2"));
     app.keys("<Space>");
     app.waits();

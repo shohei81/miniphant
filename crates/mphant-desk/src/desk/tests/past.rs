@@ -68,7 +68,7 @@ fn a_session_that_is_ended_takes_its_window_along_and_comes_back() {
     assert_eq!(app.views(), ["2*"]);
     assert_eq!(
         app.message(),
-        "omp  miniphant has ended. ␣au opens it again"
+        "omp  miniphant has ended. ␣bu opens it again"
     );
 
     app.runs("session.reopen");
@@ -97,7 +97,7 @@ fn the_last_window_goes_back_to_the_session_before() {
     assert_eq!(app.views(), ["empty*"]);
     assert_eq!(
         app.window().problem.as_deref(),
-        Some("claude  site has ended. ␣au opens it again")
+        Some("claude  site has ended. ␣bu opens it again")
     );
     app.runs("session.reopen");
     assert_eq!(app.shown().tabs.len(), 1);
@@ -238,7 +238,7 @@ fn a_window_opens_again_what_it_says() {
     machines[0].sessions.clear();
     app.machines(machines);
     app.keys("<C-w>h");
-    let says = "omp  miniphant has ended. ␣au opens it again";
+    let says = "omp  miniphant has ended. ␣bu opens it again";
     assert_eq!(app.window().problem.as_deref(), Some(says));
     app.keys("<Space>au");
     assert_eq!(started(&app).3.as_deref(), Some("c1"));

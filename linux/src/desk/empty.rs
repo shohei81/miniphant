@@ -18,7 +18,7 @@ const COMMANDS: [&str; 7] = [
     "session.resume",
     "terminal.new",
     "session.find",
-    "agent.waiting",
+    "waiting.next",
     "help.commands",
     "help.keys",
 ];

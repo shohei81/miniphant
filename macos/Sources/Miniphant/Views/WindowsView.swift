@@ -28,7 +28,7 @@ struct WindowsView: View {
                 status: shown.status, mode: setsUp ? .program : shown.mode,
                 words: setsUp ? "PROGRAM" : shown.status.mode, prompt: shown.prompt,
                 detailIcon: shown.windows.first(where: \.focused)?.view.icon,
-                onType: desk.typed, onWaiting: { desk.run("agent.waiting") })
+                onType: desk.typed, onWaiting: { desk.run("waiting.next") })
         }
         .overlay(alignment: .bottom) {
             if !shown.hints.isEmpty {
@@ -256,7 +256,7 @@ private struct WindowView: View {
 
     /// What a window without anything in it offers, with its keys.
     private static let offered = [
-        "agent.new", "session.resume", "session.find", "terminal.new", "agent.waiting",
+        "agent.new", "session.resume", "session.find", "terminal.new", "waiting.next",
         "help.keys",
     ]
 

@@ -241,6 +241,18 @@ impl Desk {
             "window.move_down" => self.layout.move_to(Side::Down),
             "window.move_up" => self.layout.move_to(Side::Up),
             "window.move_right" => self.layout.move_to(Side::Right),
+            "window.top"
+            | "window.bottom"
+            | "window.exchange"
+            | "window.rotate_down"
+            | "window.rotate_up"
+            | "window.tallest"
+            | "window.widest"
+            | "window.split_alternate"
+            | "window.new" => {}
+            "tab.first" | "tab.last" | "tab.only" | "tab.rename" | "tab.move" => {}
+            "session.close_tree" | "session.close_others" => {}
+            "jump.back" | "jump.forward" | "mark.set" | "mark.go" => {}
             "window.wider" => self.layout.grow(true, f64::from(times)),
             "window.narrower" => self.layout.grow(true, -f64::from(times)),
             "window.taller" => self.layout.grow(false, f64::from(times)),
@@ -264,8 +276,9 @@ impl Desk {
                 });
             }
             "agent.new" => self.pick_start(out),
-            "agent.waiting" => {
-                match self.session_beside(1, |info| info.status == Status::Blocked) {
+            "waiting.next" | "waiting.previous" => {
+                let by = if command == "waiting.next" { 1 } else { -1 };
+                match self.session_beside(by, |info| info.status == Status::Blocked) {
                     Some(session) => self.go_to_session(session, Where::Here),
                     None => {
                         let text = self.tr(
@@ -301,7 +314,7 @@ impl Desk {
             "session.find" => self.pick_session(out),
             "session.resume" => self.pick_past(out),
             "session.reopen" => self.reopen(out),
-            "session.last" => {
+            "session.alternate" => {
                 let current = self.pane().content.session();
                 let last = self
                     .recent
@@ -380,7 +393,8 @@ impl Desk {
                 let side = SettingValue::Text(side.into());
                 self.write_setting("appearance.sidebar", &side, out);
             }
-            "help.commands" => self.pick_command(out),
+            "hints.toggle" | "text.wrap" | "text.numbers" | "app.theme" | "help.here" => {}
+            "help.commands" | "line.open" => self.pick_command(out),
             "help.keys" => self.show_help(),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => out.push(Effect::OpenConfig),

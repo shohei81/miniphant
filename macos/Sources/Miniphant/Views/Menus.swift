@@ -62,13 +62,13 @@ struct Menus: Commands {
         }
         CommandMenu(lang.t("Session", "セッション")) {
             Item(model: model, name: "session.find", key: "k")
-            Item(model: model, name: "agent.waiting", key: "j")
+            Item(model: model, name: "waiting.next", key: "j")
             Item(model: model, name: "agent.model")
             Item(model: model, name: "agent.take_back")
             Divider()
             Item(model: model, name: "session.previous", key: .upArrow, [.command, .option])
             Item(model: model, name: "session.next", key: .downArrow, [.command, .option])
-            Item(model: model, name: "session.last")
+            Item(model: model, name: "session.alternate")
             Divider()
             Item(model: model, name: "session.rename")
             Item(model: model, name: "session.pin")

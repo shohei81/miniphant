@@ -35,6 +35,8 @@ pub(crate) struct Keymap {
     reading: Vec<Bind>,
     sidebar: Vec<Bind>,
     composer: Vec<Bind>,
+    /// The defaults of before, where nothing above has taken them.
+    old: Vec<Bind>,
 }
 
 /// What keys typed so far lead to.
@@ -86,6 +88,7 @@ impl Keymap {
             })
         };
         reading.extend(more(command::READING));
+        let old = merged(&config.normal, more(command::OLD));
         let always = always.iter().filter_map(|(key, name)| {
             let command = command::find(name)?.name;
             Some((vec![key.canonical()], command))
@@ -101,6 +104,7 @@ impl Keymap {
                 .filter(|bind| config.reading.iter().all(|(taken, _)| *taken != bind.keys))
                 .collect(),
             reading: merged(&config.reading, reading),
+            old,
         }
     }
 
@@ -117,7 +121,8 @@ impl Keymap {
 
     pub fn look(&self, scope: Scope, keys: &[Key]) -> Hit {
         let mut hit = Hit::default();
-        for bind in self.binds(scope) {
+        let old = self.old.iter().filter(|_| scope != Scope::Always);
+        for bind in self.binds(scope).chain(old) {
             if !bind.keys.starts_with(keys) {
                 continue;
             }

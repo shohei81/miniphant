@@ -646,7 +646,7 @@ impl App {
         let weak = Rc::downgrade(self);
         status.on_waiting(move || {
             if let Some(app) = weak.upgrade() {
-                app.run("agent.waiting");
+                app.run("waiting.next");
             }
         });
     }

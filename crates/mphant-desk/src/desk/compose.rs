@@ -743,6 +743,11 @@ impl Desk {
                 return self.press(key, out);
             }
         }
+        self.edit(key, out);
+    }
+
+    /// A key of a command in Normal or Visual mode.
+    pub(super) fn edit(&mut self, key: Key, out: &mut Vec<Effect>) {
         let Some(draft) = self.draft_here() else {
             return;
         };
