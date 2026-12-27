@@ -41,7 +41,8 @@ struct SessionListTests {
     private func session(_ status: SessionStatus = .idle, agent: String? = "claude") -> Session {
         Session(
             id: "3", agent: agent, name: "web", status: status, title: "Fixing the login",
-            cwd: "/Users/a/src/web", chat: true, repo: "web", branch: "login", activeAt: nil, changes: nil)
+            cwd: "/Users/a/src/web", chat: true, repo: "web", branch: "login", activeAt: nil,
+            changes: nil)
     }
 
     @Test func everyWordHasToBeSomewhere() {
@@ -66,7 +67,9 @@ struct SessionListTests {
 @MainActor
 struct DraftTests {
     @Test func filesGoInFrontOfTheTextOneALine() {
-        #expect(Draft.message(" look \n", paths: ["/t/a.jpg", "/t/b.txt"]) == "/t/a.jpg\n/t/b.txt\nlook")
+        #expect(
+            Draft.message(" look \n", paths: ["/t/a.jpg", "/t/b.txt"]) == "/t/a.jpg\n/t/b.txt\nlook"
+        )
         #expect(Draft.message("", paths: ["/t/a.jpg"]) == "/t/a.jpg")
     }
 
@@ -106,6 +109,25 @@ struct DraftTests {
         #expect(draft.paths == ["/u/stays.png"])
         #expect(kept("/u/stays.png") != nil)
         #expect(kept("/u/out.png") == nil)
+    }
+
+    @Test func aFileTakenOutIsNotSentToItsEnd() async {
+        let draft = Draft()
+        var isSent = false
+        var ended: (any Error)?
+        let film = PickedFile(name: "film.mov", data: Data("film".utf8), picture: nil)
+        draft.attach(film, to: UUID()) { _, _ in
+            isSent = true
+            do { try await Task.sleep(for: .seconds(60)) } catch {
+                ended = error
+                throw error
+            }
+            return "/u/film.mov"
+        }
+        while !isSent { await Task.yield() }
+        draft.remove(draft.attachments[0])
+        for _ in 0..<1000 where ended == nil { await Task.yield() }
+        #expect(ended is CancellationError)
     }
 
     @Test func aPhotoIsMadeSmallEnoughForAgents() throws {
@@ -170,7 +192,8 @@ struct QuickPromptTests {
     }
 
     @Test func onesKeptBeforeTheyHadNamesAreCalledByTheirFirstLine() throws {
-        let kept = #"[{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","text":"Look again\nand again"}]"#
+        let kept =
+            #"[{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","text":"Look again\nand again"}]"#
         let prompts = try JSONDecoder().decode([QuickPrompt].self, from: Data(kept.utf8))
         #expect(prompts.map(\.name) == ["Look again"])
         #expect(prompts.map(\.text) == ["Look again\nand again"])
@@ -213,6 +236,7 @@ struct ProblemTests {
         #expect(Problem(EnrollError.Link(link: .Old)) == .tooOld)
         #expect(Problem(EnrollError.Link(link: .Newer)) == .newer)
         #expect(Problem(EnrollError.Link(link: .Login)) == .foreign)
-        #expect(Problem(EnrollError.Failed(reason: "The disk is full")) == .other("The disk is full"))
+        #expect(
+            Problem(EnrollError.Failed(reason: "The disk is full")) == .other("The disk is full"))
     }
 }

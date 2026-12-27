@@ -24,6 +24,7 @@ final class Attachment: Identifiable {
     fileprivate(set) var state = State.sending
     /// Kept until it arrived, for another try.
     @ObservationIgnored fileprivate var data: Data?
+    @ObservationIgnored fileprivate var upload: Task<Void, Never>?
 
     init(name: String, data: Data, picture: UIImage?) {
         self.name = name
@@ -73,7 +74,7 @@ final class Draft {
     func send(_ attachment: Attachment, to machine: UUID, upload: @escaping Upload) {
         guard let data = attachment.data else { return }
         attachment.state = .sending
-        Task {
+        attachment.upload = Task {
             do {
                 let path = try await upload(attachment.name, data)
                 // Taken out meanwhile, nobody will ask for it.
@@ -90,6 +91,7 @@ final class Draft {
     }
 
     func remove(_ attachment: Attachment) {
+        attachment.upload?.cancel()
         attachments.removeAll { $0 === attachment }
     }
 
