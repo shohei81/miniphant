@@ -227,7 +227,7 @@ fn every_way_to_end_a_session_asks_about_its_tree() {
         &|app| {
             app.runs("session.find");
             app.types("miniphant");
-            app.keys("<C-d>");
+            app.keys("<C-x>");
         },
         &|app| _ = app.clicks(end.clone()),
     ];
@@ -325,7 +325,7 @@ fn several_sessions_are_ended_one_after_another() {
     app.types("repo");
     app.types("");
     // The one that waits stands first.
-    app.keys("<C-d>");
+    app.keys("<C-x>");
     assert_eq!(question(&app).title, "End claude  site?");
     assert_eq!(app.keys("2"), [Effect::CloseAndRemove(mac("3"))]);
     assert_eq!(app.rows().len(), 4, "the list is back");
@@ -333,13 +333,13 @@ fn several_sessions_are_ended_one_after_another() {
 
     // One without a tree ends as ever, and what is typed stays.
     app.types("dotfiles");
-    assert_eq!(app.keys("<C-d>"), [Effect::Close(mac("2"))]);
+    assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("2"))]);
     app.types("miniphant");
-    app.keys("<C-d>");
+    app.keys("<C-x>");
     assert_eq!(question(&app).title, "End omp  miniphant?");
     app.keys("<Esc>");
     assert_eq!(app.picker().query, "miniphant");
-    app.keys("<C-d>");
+    app.keys("<C-x>");
     // It ends by itself while the question stands.
     app.session(&mac("1"), |_| false);
     assert_eq!(app.shown().sheet, None);

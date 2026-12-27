@@ -459,15 +459,15 @@ fn sessions_are_ended_from_their_lists() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("session.find");
     app.types("dotfiles");
-    assert_eq!(app.keys("<C-d>"), [Effect::Close(mac("2"))]);
+    assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("2"))]);
     app.session(&mac("2"), |_| false);
     app.types("");
     assert_eq!(app.rows().len(), 3, "the list stays");
     // One that works is asked about, as everywhere.
     app.types("train");
-    assert_eq!(app.keys("<C-d>"), []);
+    assert_eq!(app.keys("<C-x>"), []);
     assert!(app.message().contains("still working"));
-    assert_eq!(app.keys("<C-d>"), [Effect::Close(lab("7"))]);
+    assert_eq!(app.keys("<C-x>"), [Effect::Close(lab("7"))]);
     app.keys("<Esc>");
 
     // In the sidebar the cursor stays where the list goes on.
@@ -489,17 +489,17 @@ fn only_the_chosen_session_is_ended_from_the_list() {
     app.status_of(&mac("1"), Status::Working);
     app.desk.open(mac("2"));
     app.runs("session.find");
-    assert_eq!(app.keys("<C-d>"), []);
+    assert_eq!(app.keys("<C-x>"), []);
     assert!(app.message().starts_with("omp  miniphant is still working"));
     app.status_of(&mac("3"), Status::Blocked);
-    assert_eq!(app.keys("<C-d>"), [Effect::Close(mac("1"))]);
+    assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("1"))]);
 
     // After it is gone the next one is chosen, not the first.
     let mut app = App::on(mac("2"), Typing::Normal);
     app.runs("session.find");
-    assert_eq!(app.keys("<C-j><C-d>"), [Effect::Close(mac("1"))]);
+    assert_eq!(app.keys("<C-j><C-x>"), [Effect::Close(mac("1"))]);
     app.session(&mac("1"), |_| false);
-    assert_ne!(app.keys("<C-d>"), [Effect::Close(mac("3"))]);
+    assert_ne!(app.keys("<C-x>"), [Effect::Close(mac("3"))]);
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::compose::is_send;
+use super::connect::PAUSE;
 use super::overview::Group;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
 use crate::key::{Code, Key};
@@ -154,6 +155,14 @@ impl Desk {
         self.message
             .take_if(|(message, since)| !message.error || since.elapsed() >= ERROR_STAYS);
         self.arm_card();
+        if key.code != Code::Enter {
+            self.left_shell = None;
+        }
+        self.escapes = if key.canonical().is(Code::Esc) {
+            self.escapes + 1
+        } else {
+            0
+        };
         let fate = self.route(key.canonical(), event, &mut out);
         self.respond(fate != Fate::Pass, out)
     }
@@ -218,6 +227,13 @@ impl Desk {
                         self.leave_shell(out);
                         Fate::Taken
                     }
+                    // `q<CR>` out of habit is no command for the shell.
+                    Typing::Shell
+                        if key.is(Code::Enter)
+                            && self.left_shell.is_some_and(|at| at.elapsed() < PAUSE) =>
+                    {
+                        Fate::Taken
+                    }
                     Typing::Insert if key.is(Code::Esc) => {
                         let terminal = self.terminals.entry(session.clone()).or_default();
                         terminal.assumed = None;
@@ -277,8 +293,12 @@ impl Desk {
                     self.show_group(Some(group));
                 } else if is_count {
                     self.follow(Sequence::new(scope), key, out);
-                } else if !self.begins(scope, key, out) && key.is(Code::Esc) {
+                } else if self.begins(scope, key, out) {
+                    return Fate::Taken;
+                } else if key.is(Code::Esc) {
                     self.escape(out);
+                } else if key == Key::ctrl('c') && self.is_chat(self.pane()) {
+                    self.stop(out);
                 }
                 Fate::Taken
             }
@@ -722,10 +742,11 @@ impl Desk {
                 let Some(mut sequence) = self.sequence.take() else {
                     return;
                 };
-                // Longer keys start with these, but the user stopped here.
+                // Longer keys start with these, but the user stopped here, and
+                // gave them this meaning himself.
                 let hit = self.keymap.look(sequence.scope, &sequence.keys);
                 match hit.command {
-                    Some(command) if sequence.motion.is_none() => {
+                    Some(command) if hit.own && sequence.motion.is_none() => {
                         self.execute(command, sequence.total(), out);
                     }
                     _ => {

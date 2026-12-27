@@ -192,6 +192,9 @@ impl Desk {
         if !self.card_armed || key.cmd {
             return false;
         }
+        if self.is_mistyped() {
+            return true;
+        }
         if self.joining.is_empty() {
             self.question_key_pressed(key, out);
         } else {
@@ -237,6 +240,8 @@ impl Desk {
             };
             if let Some(answer) = answer {
                 self.answer_question(answer, out);
+            } else if !key.is(Code::Enter) {
+                self.mistyped = Some(Instant::now());
             }
             return;
         };

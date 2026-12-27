@@ -1,6 +1,8 @@
 //! Reading: a text, a conversation, a frozen shell and the sidebar's list.
 //! What each command does is told in [`crate::reader`].
 
+use std::time::Instant;
+
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -65,6 +67,7 @@ impl Desk {
             return self.show_group(None);
         }
         self.marks = false;
+        self.say_what_stops();
         // A shell this device may only watch can be read all the same.
         let pane = self.pane();
         if let Content::Session(session) = &pane.content
@@ -126,7 +129,10 @@ impl Desk {
                 }
                 return;
             }
-            "read.close" if is_frozen => return self.thaw(),
+            "read.close" if is_frozen => {
+                self.left_shell = Some(Instant::now());
+                return self.thaw();
+            }
             "read.close" => return self.close_text(out),
             "read.reload" if is_frozen => return out.push(Effect::Freeze { window }),
             "read.reload" => {

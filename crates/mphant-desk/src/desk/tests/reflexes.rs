@@ -1,0 +1,203 @@
+//! Keys typed out of habit do no harm.
+
+use super::compose::{info, input, question};
+use super::*;
+
+const LONG: Duration = Duration::from_secs(1);
+
+/// The agent wants to know whether it may run something.
+fn asked() -> App {
+    let mut app = App::talk();
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    assert!(app.window().question.is_some());
+    app
+}
+
+/// Nothing was typed for a while.
+fn pauses(app: &mut App) {
+    app.desk.typed_at = Instant::now().checked_sub(LONG);
+    app.desk.last_key = Instant::now().checked_sub(LONG);
+    app.desk.mistyped = None;
+}
+
+fn working(mut app: App) -> App {
+    app.status_of(&mac("1"), Status::Working);
+    app
+}
+
+#[test]
+fn escape_never_stops_an_agent_and_says_what_does() {
+    let mut app = working(App::writing());
+    app.writes("draft");
+    assert_eq!(app.keys("<Esc><Esc>"), []);
+    assert_eq!(app.message(), "^c or ␣as stops the agent");
+    assert_eq!(app.keys("<Esc><Esc><Esc>"), []);
+    assert_eq!(app.keys("d<Esc>"), []);
+    assert_eq!(app.message(), "", "that gave up the operator");
+    assert_eq!(app.field(), "draft");
+    app.keys("<C-w>k<Esc>");
+    assert_eq!(app.keys("<Esc>"), []);
+    assert_eq!(app.message(), "^c or ␣as stops the agent");
+    app.status_of(&mac("1"), Status::Idle);
+    app.keys("j<Esc><Esc>");
+    assert_eq!(app.message(), "", "there is nothing to stop");
+}
+
+#[test]
+fn control_c_in_normal_stops_the_agent_and_leaves_the_draft() {
+    let mut app = working(App::writing());
+    app.writes("draft");
+    app.keys("<Esc>");
+    assert_eq!(app.keys("d<C-c>"), [], "that gave up the operator");
+    assert_eq!(app.keys("<C-c>"), [Effect::Stop(mac("1"))]);
+    assert_eq!(app.field(), "draft");
+    app.keys("<C-w>k");
+    assert_eq!(app.keys("<C-c>"), [Effect::Stop(mac("1"))]);
+    app.status_of(&mac("1"), Status::Idle);
+    assert_eq!(app.keys("<C-c>"), []);
+}
+
+#[test]
+fn what_control_c_took_from_the_field_comes_back() {
+    let mut app = App::writing();
+    app.writes("a long message");
+    let draft = app.draft();
+    app.desk.attached(draft, "a.png", "/tmp/a.png", 3);
+    app.keys("<C-c>");
+    assert_eq!(app.written(), (String::new(), vec![]));
+    app.keys("<Esc>u");
+    let file = vec!["/tmp/a.png".into()];
+    assert_eq!(app.written(), ("a long message".into(), file));
+
+    // Also when something else was written since.
+    app.keys("A<C-c>");
+    app.writes("other");
+    app.keys("<Esc>uu");
+    assert_eq!(app.field(), "a long message");
+    app.keys("<C-r><C-r>");
+    assert_eq!(app.field(), "other");
+}
+
+#[test]
+fn control_keys_without_a_meaning_never_reach_the_agent() {
+    let mut app = App::writing();
+    app.writes("draft");
+    app.keys("<Esc>");
+    for key in ('a'..='z')
+        .map(Key::ctrl)
+        .filter(|key| *key != Key::ctrl('w'))
+    {
+        app.press(key);
+        assert_eq!(
+            app.effects
+                .iter()
+                .find(|effect| matches!(effect, Effect::Press { .. })),
+            None,
+            "{key}"
+        );
+        app.keys("<Esc>");
+        assert_eq!(app.views(), ["1 chat*"], "{key}");
+    }
+    for keys in ["<A-p>", "<A-x>", "<C-g>", "<C-Space>"] {
+        assert_eq!(app.keys(keys), [], "{keys}");
+    }
+    assert_eq!((app.got().as_str(), app.field().as_str()), ("", "draft"));
+}
+
+#[test]
+fn a_word_typed_on_a_card_answers_nothing() {
+    for word in [
+        "ls<CR>",
+        "no<CR>",
+        "quit<CR>",
+        "exit<CR>",
+        "yes<CR>",
+        "a1<CR>",
+        "make<Space>1<CR>",
+        "join<CR>",
+        "kill<CR>",
+        "Later<CR>",
+        "gg<CR>",
+        "<Esc><CR>",
+        "zz2",
+        "?1",
+    ] {
+        let mut app = asked();
+        pauses(&mut app);
+        let effects = app.hits(word).to_vec();
+        assert_eq!(effects, [], "{word}");
+        assert!(app.window().question.is_some(), "{word}");
+        assert_eq!(app.views(), ["1 chat*"], "{word}");
+        // After a pause it is armed again.
+        pauses(&mut app);
+        assert!(matches!(app.keys("1"), [Effect::Answer { .. }]), "{word}");
+    }
+}
+
+#[test]
+fn a_moments_thought_runs_nothing() {
+    let mut app = App::reading(&["one", "two"]);
+    app.keys("y");
+    app.waits();
+    assert_eq!((app.effects.len(), app.wait_ms), (0, None), "however long");
+    assert!(!app.shown().hints.is_empty());
+    app.keys("j");
+    assert_eq!(app.copied(), "one\ntwo");
+
+    let mut app = App::talk();
+    let said = Block {
+        seq: 1,
+        text: "Here:\n```\nls\n```".into(),
+        code: vec!["ls".into()],
+        ..Block::default()
+    };
+    app.desk.set_blocks(&mac("1"), 0, vec![said]);
+    app.keys("<C-w>ky");
+    app.waits();
+    assert_eq!(app.effects, [], "the message is not copied");
+    app.keys("c");
+    assert_eq!(app.copied(), "ls");
+    app.keys("y");
+    app.waits();
+    assert_eq!(app.keys("x"), []);
+    assert_eq!(app.shown().status.pending, "", "it gave up");
+}
+
+#[test]
+fn control_d_in_a_picker_scrolls() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("help.commands");
+    assert_eq!(app.keys("<C-d>"), []);
+    let down = app.picker().chosen;
+    assert!(down > 1);
+    app.keys("<C-u>");
+    assert_eq!(app.picker().chosen, 0);
+    app.keys("<C-u>");
+    assert_eq!(app.picker().chosen, 0, "it stops at the ends");
+    app.keys("<Esc>");
+
+    app.runs("session.find");
+    app.types("dotfiles");
+    assert_eq!(app.keys("<C-d>"), []);
+    assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("2"))]);
+    app.types("train");
+    assert_eq!(app.keys("<C-x>"), []);
+    let said = app.picker().footnote;
+    assert!(said.contains("still working"), "{said}");
+}
+
+#[test]
+fn enter_after_leaving_a_shells_text_runs_nothing() {
+    let mut app = App::on(mac("2"), Typing::Shell);
+    app.keys("rm<Space>x<Esc>");
+    app.desk.set_text(1, text(&["$ rm x"]));
+    app.got();
+    app.keys("<CR>");
+    assert_eq!(app.got(), "");
+    app.keys("q<CR>");
+    assert_eq!(app.got(), "");
+    assert!(!app.window().frozen);
+    app.keys("<Esc>i<CR>");
+    assert_eq!(app.got(), "2: <CR>", "that was meant");
+}

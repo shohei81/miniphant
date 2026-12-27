@@ -120,7 +120,20 @@ impl Picker {
             self.chosen = (self.chosen as i32 + by).rem_euclid(count) as usize;
         }
     }
+
+    /// Half a page on, or back, as far as the list goes.
+    pub fn scroll(&mut self, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        self.chosen = if down {
+            (self.chosen + HALF_PAGE).min(last)
+        } else {
+            self.chosen.saturating_sub(HALF_PAGE)
+        };
+    }
 }
+
+/// How many rows `<C-d>` and `<C-u>` go.
+const HALF_PAGE: usize = 8;
 
 /// What runs in a new session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

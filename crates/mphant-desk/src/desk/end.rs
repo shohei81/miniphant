@@ -98,14 +98,21 @@ impl Desk {
             self.over = Some(Over::End(ending));
             return false;
         }
+        if self.is_mistyped() {
+            self.over = Some(Over::End(ending));
+            return true;
+        }
         let typed = key.text();
         let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
         let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
-        if typed == Some('j') || down.contains(&key) {
-            ending.removes = true;
+        let moves = if typed == Some('j') || down.contains(&key) {
+            Some(true)
         } else if typed == Some('k') || up.contains(&key) {
-            ending.removes = false;
-        }
+            Some(false)
+        } else {
+            None
+        };
+        ending.removes = moves.unwrap_or(ending.removes);
         let action = match typed {
             Some('1') => Some(SheetAction::Keep),
             Some('2') => Some(SheetAction::Remove),
@@ -118,6 +125,8 @@ impl Desk {
         self.over = Some(Over::End(ending));
         if let Some(action) = action {
             self.answer_ending(action, out);
+        } else if moves.is_none() {
+            self.mistyped = Some(Instant::now());
         }
         true
     }

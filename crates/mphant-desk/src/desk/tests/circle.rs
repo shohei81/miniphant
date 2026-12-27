@@ -63,6 +63,7 @@ fn answers(card: &AskCard) -> Vec<&str> {
 /// The user has looked at the card for a while, and typed nothing.
 fn pauses(app: &mut App) {
     app.desk.last_key = Instant::now().checked_sub(Duration::from_secs(1));
+    app.desk.mistyped = None;
     if let Some((_, since)) = &mut app.desk.card {
         *since = Instant::now().checked_sub(PAUSE).unwrap();
     }
@@ -179,6 +180,7 @@ fn joining_names_everybody_and_waits_for_an_answer_of_its_own() {
     assert_eq!(asked.chosen, None);
     pauses(&mut app);
     assert_eq!(app.keys("<CR>x<Space>"), [], "Enter chooses neither");
+    pauses(&mut app);
     assert_eq!(app.keys("j<CR>"), [Effect::Join { number: 7 }]);
     assert_eq!(app.got(), "", "the agent gets none of the keys");
     let mut app = asks_to_join(joining());

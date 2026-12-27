@@ -168,6 +168,13 @@ pub struct Desk {
     /// The user has paused since it came up: keys are meant for it.
     card_armed: bool,
     last_key: Option<Instant>,
+    /// A key that means nothing on the card with the keyboard was typed: until
+    /// the user pauses, none does.
+    mistyped: Option<Instant>,
+    /// How often `<Esc>` was pressed in a row.
+    escapes: u32,
+    /// When `q` led back to a live shell.
+    left_shell: Option<Instant>,
     /// When text was last typed in a composer: a question that comes up
     /// meanwhile must not take it for an answer.
     typed_at: Option<Instant>,
@@ -598,6 +605,9 @@ impl Desk {
             card: None,
             card_armed: false,
             last_key: None,
+            mistyped: None,
+            escapes: 0,
+            left_shell: None,
             typed_at: None,
             copied: None,
         };

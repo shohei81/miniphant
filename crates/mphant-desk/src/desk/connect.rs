@@ -932,6 +932,8 @@ impl Desk {
         };
         if let Some(answer) = answer {
             self.answer_joining(answer, out);
+        } else {
+            self.mistyped = Some(Instant::now());
         }
     }
 

@@ -50,6 +50,8 @@ pub(super) struct Draft {
     offering: Option<Offering>,
     /// The word whose offers the user closed.
     declined: Option<String>,
+    /// The text and the files `<C-c>` took away.
+    cleared: Option<(String, Vec<Attachment>)>,
     /// To be sent as soon as the agent is there.
     pub waits: bool,
     /// Its beginning went out before the app was closed, and nobody knows
@@ -93,6 +95,7 @@ impl Default for Draft {
             back: None,
             offering: None,
             declined: None,
+            cleared: None,
             waits: false,
             unsure: false,
             native: Default::default(),
@@ -704,11 +707,22 @@ impl Desk {
             return;
         };
         let editor = &mut draft.editor;
+        if key == Key::ctrl('c') {
+            if editor.is_busy() {
+                editor.give_up();
+            } else if draft.waits {
+                draft.waits = false;
+            } else {
+                self.stop(out);
+            }
+            return;
+        }
         if key.is(Code::Esc) {
             if editor.is_busy() {
                 editor.give_up();
             } else {
-                self.stop(out);
+                self.marks = false;
+                self.say_what_stops();
             }
             return;
         }
@@ -736,10 +750,7 @@ impl Desk {
             if is_send(key) {
                 return self.send(out);
             }
-            if key == Key::ctrl('c') {
-                return self.clear_or_stop(out);
-            }
-            if is_agents(key) && key != Key::ctrl('r') {
+            if key.code == Code::Tab && key.shift {
                 return self.press(key, out);
             }
         }
@@ -751,7 +762,16 @@ impl Desk {
         let Some(draft) = self.draft_here() else {
             return;
         };
-        match draft.editor.key(key) {
+        let takes_back = !draft.editor.waits() && key.is(Code::Char('u'));
+        let did = draft.editor.key(key);
+        if takes_back
+            && let Some((text, files)) = &mut draft.cleared
+            && draft.editor.is(text)
+        {
+            draft.files.append(files);
+            draft.cleared = None;
+        }
+        match did {
             Did::Done { copied: Some(text) } => self.copy(text, out),
             Did::Above => {
                 self.go_back(true);
@@ -780,14 +800,35 @@ impl Desk {
         if draft.is_empty() {
             self.stop(out);
         } else {
-            draft.editor.set("");
-            draft.files.clear();
+            let files = std::mem::take(&mut draft.files);
+            draft.cleared = Some((draft.editor.whole(), files));
+            draft.editor.clear();
             draft.waits = false;
         }
     }
 
+    /// `<Esc>` again and again is meant for the agent: says what is.
+    pub(super) fn say_what_stops(&mut self) {
+        if self.escapes < 2 || !self.may_stop(self.pane()) {
+            return;
+        }
+        let keys = symbols(&[Key::ctrl('c')], self.mac);
+        let text = match self.keys_of("agent.stop") {
+            Some(also) => self
+                .tr(
+                    "{} or {also} stops the agent",
+                    "エージェントは {} か {also} で止まります",
+                )
+                .replace("{also}", &also),
+            None => self
+                .tr("{} stops the agent", "エージェントは {} で止まります")
+                .into(),
+        };
+        self.say(&text.replace("{}", &keys), false);
+    }
+
     /// Stops the agent; false when it does not work.
-    fn stop(&mut self, out: &mut Vec<Effect>) -> bool {
+    pub(super) fn stop(&mut self, out: &mut Vec<Effect>) -> bool {
         let pane = self.pane();
         if !self.may_stop(pane) {
             return false;
@@ -1231,7 +1272,7 @@ impl Desk {
             self.typed_at = Some(Instant::now());
             return;
         }
-        if self.begins(Scope::Normal, key, out) {
+        if self.is_mistyped() || self.begins(Scope::Normal, key, out) {
             return;
         }
         let is_answered = |terminal: &super::Terminal| terminal.answered.is_some();
@@ -1248,6 +1289,8 @@ impl Desk {
         if let Some(digit) = digit {
             if (1..=count).contains(&digit) {
                 self.answer(digit - 1, out);
+            } else {
+                self.mistyped = Some(Instant::now());
             }
         } else if key.is(Code::Char('j')) || key.is(Code::Down) || key == Key::ctrl('n') {
             terminal.chosen = (terminal.chosen + 1) % count.max(1);
@@ -1262,7 +1305,17 @@ impl Desk {
             self.read_talk("read.half_down", None, out);
         } else if key == Key::ctrl('u') {
             self.read_talk("read.half_up", None, out);
+        } else {
+            self.mistyped = Some(Instant::now());
         }
+    }
+
+    /// A key right after one that meant nothing on a card means nothing
+    /// either: it is a word, and no answer.
+    pub(super) fn is_mistyped(&mut self) -> bool {
+        let goes_on = |at: &mut Instant| at.elapsed() < TYPING;
+        self.mistyped = self.mistyped.take_if(goes_on).map(|_| Instant::now());
+        self.mistyped.is_some()
     }
 
     pub(super) fn answer(&mut self, index: u32, out: &mut Vec<Effect>) {

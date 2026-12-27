@@ -13,6 +13,7 @@ mod overview;
 mod past;
 mod pickers;
 mod reading;
+mod reflexes;
 mod said;
 mod settings;
 mod starting;
@@ -207,6 +208,33 @@ impl App {
         {
             self.writes(&c.to_string());
         }
+    }
+
+    /// Types as a person does: what a field is left with stands in it.
+    fn hits(&mut self, keys: &str) -> &[Effect] {
+        for key in key::parse(keys).unwrap_or_else(|| panic!("{keys} are no keys")) {
+            let before = std::mem::take(&mut self.got);
+            self.press(key);
+            let left = std::mem::replace(&mut self.got, before);
+            let Some(c) = key.text().filter(|_| !left.is_empty()) else {
+                self.got.extend(left);
+                continue;
+            };
+            let text = match &self.desk.over {
+                Some(Over::Prompt(prompt)) => Some(&prompt.text),
+                Some(Over::Picker(picker)) => Some(&picker.query),
+                _ => None,
+            };
+            if let Some(text) = text {
+                let text = format!("{text}{c}");
+                self.types(&text);
+            } else if self.window().part == Part::Composer {
+                self.writes(&c.to_string());
+            } else {
+                self.got.extend(left);
+            }
+        }
+        &self.effects
     }
 
     fn reach(&mut self, window: WindowId, key: Key) {

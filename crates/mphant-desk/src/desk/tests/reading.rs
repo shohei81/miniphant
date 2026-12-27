@@ -687,8 +687,7 @@ fn messages_and_their_code_are_copied() {
     app.keys("yc");
     assert_eq!(app.effects, []);
     assert_eq!(app.message(), "There is no code block here");
-    app.keys("[[y");
-    app.waits();
+    app.keys("[[yy");
     assert!(app.copied().starts_with("Here:"));
     app.keys("yc");
     assert_eq!(app.copied(), "one");

@@ -798,6 +798,7 @@ fn asks(app: &mut App, id: u64, name: &str) {
 /// The user has looked at the card for a while.
 fn pauses(app: &mut App) {
     app.desk.last_key = Instant::now().checked_sub(Duration::from_secs(1));
+    app.desk.mistyped = None;
 }
 
 fn answer(id: u64, answer: JoinAnswer) -> Effect {
@@ -825,6 +826,8 @@ fn a_machine_is_let_in_by_a_key() {
         assert_eq!(card.number, "048 192");
         pauses(&mut app);
         assert_eq!(app.keys("x<CR>"), [], "only the three keys answer");
+        assert_eq!(app.keys(key), [], "that is still the word");
+        pauses(&mut app);
         assert_eq!(app.keys(key), [answer(5, meant)]);
         assert_eq!(app.shown().request, None);
         assert_eq!(app.got(), "", "the agent gets none of them");
@@ -850,6 +853,7 @@ fn a_machine_of_the_users_own_is_said_to_be_one() {
         assert!(card.joins && !card.both, "that is more than both ways");
         pauses(&mut app);
         assert_eq!(app.keys("b4<CR>"), []);
+        pauses(&mut app);
         assert_eq!(app.keys(key), [answer(5, meant)]);
     }
     // Where that cannot be, there is no such answer.

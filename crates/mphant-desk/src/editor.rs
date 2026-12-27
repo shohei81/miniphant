@@ -184,6 +184,24 @@ impl Editor {
         }
     }
 
+    /// Empties the text, which `u` brings back. Insert mode goes on.
+    pub fn clear(&mut self) {
+        let insert = self.insert.take();
+        let before = self.state();
+        let is_insert = insert.is_some();
+        if let Some(insert) = insert {
+            self.keep(insert.before);
+        }
+        self.visual = None;
+        self.forget_keys();
+        self.lines = vec![String::new()];
+        self.keep(before);
+        self.go_to(Position::default());
+        if is_insert {
+            self.start_insert(None);
+        }
+    }
+
     fn end(&self) -> Position {
         Position {
             line: self.last_line(),

@@ -267,7 +267,7 @@ fn the_list_of_sessions_has_it_below_the_others() {
     let (ask, _) = asked(&app);
     // A question about the session under the cursor; the answer comes
     // meanwhile.
-    app.keys("<C-d>");
+    app.keys("<C-x>");
     assert!(app.shown().sheet.is_some());
     let answer = found(vec![
         // Session `3` is in the list, session `1` is not.

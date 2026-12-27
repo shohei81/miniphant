@@ -24,6 +24,7 @@ pub(crate) enum Scope {
 struct Bind {
     keys: Vec<Key>,
     command: &'static str,
+    own: bool,
 }
 
 /// In each list the user's own keys come first.
@@ -45,6 +46,8 @@ pub(crate) struct Hit {
     pub command: Option<&'static str>,
     /// Longer ones start with them too.
     pub more: bool,
+    /// The user bound the command to them.
+    pub own: bool,
 }
 
 impl Hit {
@@ -130,6 +133,7 @@ impl Keymap {
                 hit.more = true;
             } else if hit.command.is_none() {
                 hit.command = Some(bind.command);
+                hit.own = bind.own;
             }
         }
         hit
@@ -263,6 +267,7 @@ fn merged(
             Some(Bind {
                 keys: keys.clone(),
                 command: (*command)?,
+                own: true,
             })
         })
         .collect();
@@ -270,7 +275,11 @@ fn merged(
         defaults
             .into_iter()
             .filter(|(keys, _)| own.iter().all(|(taken, _)| taken != keys))
-            .map(|(keys, command)| Bind { keys, command }),
+            .map(|(keys, command)| Bind {
+                keys,
+                command,
+                own: false,
+            }),
     );
     binds
 }

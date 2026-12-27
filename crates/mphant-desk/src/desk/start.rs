@@ -364,6 +364,12 @@ impl Desk {
                 )
                 .into();
         }
+        // It is about the session `<C-x>` was pressed on.
+        if let Kind::Sessions = picker.kind
+            && let Some((message, _)) = &self.message
+        {
+            return message.text.clone();
+        }
         if picker.said.truncated && picker.said.asked.is_empty() {
             let text = self.tr("There may be more.", "ほかにもあるかもしれません。");
             return text.into();

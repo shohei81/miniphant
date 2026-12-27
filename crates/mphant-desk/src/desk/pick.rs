@@ -92,10 +92,12 @@ impl Desk {
                     self.over = Some(Over::Picker(picker));
                     return true;
                 }
+                let ends = matches!(picker.kind, Kind::Sessions);
                 let place = match key.code {
                     Code::Enter if key.is(Code::Enter) => Some(Where::Here),
                     Code::Char('v') if key == Key::ctrl('v') => Some(Where::Right),
-                    Code::Char('x') if key == Key::ctrl('x') => Some(Where::Below),
+                    Code::Char('s') if key == Key::ctrl('s') => Some(Where::Below),
+                    Code::Char('x') if key == Key::ctrl('x') && !ends => Some(Where::Below),
                     Code::Char('t') if key == Key::ctrl('t') => Some(Where::Tab),
                     _ => None,
                 };
@@ -111,7 +113,11 @@ impl Desk {
                 } else if up.contains(&key) {
                     self.choose(&mut picker, -1);
                     true
-                } else if key == Key::ctrl('d') && matches!(picker.kind, Kind::Sessions) {
+                } else if key == Key::ctrl('d') || key == Key::ctrl('u') {
+                    picker.scroll(key == Key::ctrl('d'));
+                    self.complete_quietly(&mut picker);
+                    true
+                } else if key == Key::ctrl('x') {
                     self.over = Some(Over::Picker(picker));
                     self.end_chosen(out);
                     return true;
@@ -405,7 +411,7 @@ impl Desk {
                 return;
             }
         };
-        // `<C-d>` ends the chosen session, so no other one takes its place by
+        // `<C-x>` ends the chosen session, so no other one takes its place by
         // itself. After that one is gone the next is chosen.
         let ends = matches!(picker.kind, Kind::Sessions);
         let place = picker.chosen;
