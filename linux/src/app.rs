@@ -272,8 +272,6 @@ pub struct App {
     retyping: RefCell<Retyping>,
     /// Runs [`Desk::timeout`].
     waiting: RefCell<Option<glib::SourceId>>,
-    /// Finished sessions the hubs were told were seen.
-    seen: RefCell<HashSet<SessionRef>>,
     /// The machines that are asked for their agents again in a moment.
     asking: RefCell<HashSet<MachineId>>,
     refresh_queued: Cell<bool>,
@@ -377,7 +375,6 @@ impl App {
             held: RefCell::default(),
             retyping: RefCell::default(),
             waiting: RefCell::new(None),
-            seen: RefCell::default(),
             asking: RefCell::default(),
             refresh_queued: Cell::new(false),
             save_queued: Cell::new(false),
@@ -999,14 +996,12 @@ impl App {
             })
             .collect();
         for session in sessions {
-            let done = self
-                .state
-                .borrow()
-                .session(&session)
-                .is_some_and(|(_, s)| s.status == mphant_protocol::SessionStatus::Done);
-            if !done {
-                self.seen.borrow_mut().remove(&session);
-            } else if self.seen.borrow_mut().insert(session.clone()) {
+            let is_news = {
+                let mut state = self.state.borrow_mut();
+                let machine = state.machine_mut(&session.machine);
+                machine.is_some_and(|machine| machine.see(&session.session))
+            };
+            if is_news {
                 notify::withdraw(&self.app, &notify::session_id(&session));
                 let command = mphant_protocol::Command::Seen {
                     session: session.session.clone(),

@@ -212,6 +212,9 @@ impl App {
         self.handed
             .borrow_mut()
             .retain(|session, _| model::remembers(&machines, session));
+        self.thumbnails
+            .borrow_mut()
+            .retain(|(session, _), _| model::remembers(&machines, session));
         let response = self.desk.borrow_mut().set_machines(machines);
         self.respond(response);
         self.changed();

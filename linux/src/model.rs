@@ -272,6 +272,8 @@ pub struct Machine {
     followed: HashSet<String>,
     /// Statuses in the last update; `None` until the first.
     known: Option<HashMap<String, SessionStatus>>,
+    /// The finished sessions its hub was told were seen.
+    seen: HashSet<String>,
 }
 
 impl Machine {
@@ -298,6 +300,7 @@ impl Machine {
             chats: HashMap::new(),
             followed: HashSet::new(),
             known: None,
+            seen: HashSet::new(),
         }
     }
 
@@ -332,6 +335,13 @@ impl Machine {
 
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
+    }
+
+    /// A session is on screen. Whether its hub is to be told: once each time
+    /// it finished.
+    pub fn see(&mut self, id: &str) -> bool {
+        let is_done = |s: &Session| s.status == SessionStatus::Done;
+        self.session(id).is_some_and(is_done) && self.seen.insert(id.to_owned())
     }
 
     /// How it is reached, as far as that is known.
@@ -383,6 +393,7 @@ impl Machine {
         self.state = ConnState::Connecting;
         self.sessions.clear();
         self.followed.clear();
+        self.seen.clear();
         self.known = None;
     }
 
@@ -393,6 +404,7 @@ impl Machine {
         self.client = None;
         self.chats.clear();
         self.followed.clear();
+        self.seen.clear();
         self.known = None;
         std::mem::take(&mut self.sessions)
     }
@@ -436,6 +448,9 @@ impl Machine {
         );
         self.chats
             .retain(|id, _| self.sessions.iter().any(|s| s.id == *id));
+        let is_done = |s: &Session| s.status == SessionStatus::Done;
+        self.seen
+            .retain(|id| self.sessions.iter().any(|s| s.id == *id && is_done(s)));
         changes
     }
 
@@ -595,6 +610,22 @@ mod tests {
         assert!(next.settled.is_empty());
         let next = m.apply(update(vec![session("3", None, Done)]));
         assert_eq!(next.settled, ["2"]);
+    }
+
+    #[test]
+    fn a_hub_is_told_each_time_a_finished_session_is_seen() {
+        let mut m = Machine::new("m".into(), None);
+        let mut is = |status| {
+            m.apply(update(vec![session("1", Some("omp"), status)]));
+            [m.see("1"), m.see("1")]
+        };
+        assert_eq!(is(SessionStatus::Working), [false, false]);
+        assert_eq!(is(SessionStatus::Done), [true, false]);
+        // Nobody looks at it while it goes on.
+        m.apply(update(vec![session("1", Some("omp"), SessionStatus::Idle)]));
+        m.apply(update(vec![session("1", Some("omp"), SessionStatus::Done)]));
+        assert!(m.see("1"));
+        assert!(!m.see("2"), "there is no such session");
     }
 
     #[test]

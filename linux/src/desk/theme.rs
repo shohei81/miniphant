@@ -3,6 +3,7 @@
 //! drawn by hand, and can be called again at any time.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -57,13 +58,14 @@ fn ground(hex: u32) -> RGBA {
     at(hex, 0.99)
 }
 
-/// Runs after a change, and says whether it is still needed.
-type Watcher = Box<dyn Fn() -> bool>;
+/// Runs after a change.
+type Watcher = Rc<dyn Fn()>;
 
 thread_local! {
     static NOW: RefCell<Option<Rc<Theme>>> = const { RefCell::new(None) };
     static SHEET: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
-    static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
+    /// In the order they came.
+    static WATCHERS: RefCell<BTreeMap<u64, Watcher>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// The colours the app is drawn in now: its own, until others are set.
@@ -100,27 +102,29 @@ pub fn set(palette: &Palette, opacity: f64, font: &pango::FontDescription) {
             .clone()
     });
     provider.load_from_string(&sheet);
-    // Outside of the list: a watcher may make widgets that watch, too.
-    let mut watchers = WATCHERS.take();
-    watchers.retain(|still| still());
-    WATCHERS.with_borrow_mut(|new| {
-        watchers.append(new);
-        *new = watchers;
-    });
+    // Outside of the list: a watcher may make widgets that watch, too, and
+    // let go of others.
+    let watchers: Vec<Watcher> = WATCHERS.with_borrow(|all| all.values().cloned().collect());
+    watchers.iter().for_each(|changed| changed());
 }
 
 /// Calls `change` after each change of the theme for as long as the widget
 /// lives.
 pub fn watch<W: IsA<glib::Object>>(widget: &W, change: impl Fn(&W) + 'static) {
-    let widget = widget.downgrade();
-    WATCHERS.with_borrow_mut(|watchers| {
-        watchers.push(Box::new(move || match widget.upgrade() {
-            Some(widget) => {
-                change(&widget);
-                true
-            }
-            None => false,
-        }));
+    let weak = widget.downgrade();
+    let changed = Rc::new(move || {
+        if let Some(widget) = weak.upgrade() {
+            change(&widget);
+        }
+    });
+    let at = WATCHERS.with_borrow_mut(|watchers| {
+        let at = watchers.last_key_value().map_or(0, |(last, _)| last + 1);
+        watchers.insert(at, changed);
+        at
+    });
+    widget.add_weak_ref_notify_local(move || {
+        // A widget may outlive the list when the app ends.
+        let _ = WATCHERS.try_with(|watchers| watchers.borrow_mut().remove(&at));
     });
 }
 
@@ -221,4 +225,32 @@ impl Theme {
 pub fn bytes(colour: RGBA) -> [u8; 4] {
     [colour.red(), colour.green(), colour.blue(), colour.alpha()]
         .map(|part| (part * 255.0).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[gtk::test]
+    fn what_a_widget_does_with_the_theme_goes_with_it() {
+        let changes = Rc::new(Cell::new(0));
+        let watched = || {
+            let widget = gtk::Label::new(None);
+            let changes = changes.clone();
+            watch(&widget, move |_| changes.set(changes.get() + 1));
+            widget
+        };
+        let stays = watched();
+        for _ in 0..100 {
+            watched();
+        }
+        // Beside this one only the widget that stays holds it.
+        assert_eq!(Rc::strong_count(&changes), 2);
+        set(&palette(&own(true)), 1.0, &pango::FontDescription::new());
+        assert_eq!(changes.get(), 1);
+        drop(stays);
+        assert_eq!(Rc::strong_count(&changes), 1);
+    }
 }

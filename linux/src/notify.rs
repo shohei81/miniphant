@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -57,15 +57,16 @@ pub fn post(app: &adw::Application, id: &str, title: &str, body: &str, target: &
     notification
         .set_default_action_and_target_value("app.open", Some(&target.encode().to_variant()));
     POSTED.with_borrow_mut(|posted| {
-        *posted.entry(id.to_owned()).or_default() += 1;
+        posted.retain(|_, at| at.elapsed() < SETTLING);
+        posted.insert(id.to_owned(), Instant::now());
     });
     app.send_notification(Some(id), &notification);
 }
 
 thread_local! {
-    /// How many times each notification was posted, for a withdrawal to
-    /// tell whether it was posted again since.
-    static POSTED: RefCell<HashMap<String, u64>> = RefCell::default();
+    /// When each notification was posted that the desktop may not have
+    /// answered for yet.
+    static POSTED: RefCell<HashMap<String, Instant>> = RefCell::default();
 }
 
 /// How long the desktop may take to answer for a notification just posted.
@@ -81,21 +82,15 @@ const SETTLING: Duration = Duration::from_secs(2);
 pub fn withdraw(app: &adw::Application, id: &str) {
     // Also one from an earlier run, which some desktops keep.
     app.withdraw_notification(id);
-    let Some(posted) = POSTED.with_borrow(|posted| posted.get(id).copied()) else {
+    let posted = |id: &str| POSTED.with_borrow(|posted| posted.get(id).copied());
+    let Some(at) = posted(id).filter(|at| at.elapsed() < SETTLING) else {
         return;
     };
     let app = app.downgrade();
     let id = id.to_owned();
     glib::timeout_add_local_once(SETTLING, move || {
-        let current = POSTED.with_borrow_mut(|all| {
-            let current = all.get(&id).copied();
-            if current == Some(posted) {
-                all.remove(&id);
-            }
-            current
-        });
-        if let (Some(app), Some(current)) = (app.upgrade(), current)
-            && current == posted
+        if let Some(app) = app.upgrade()
+            && posted(&id).is_none_or(|last| last == at)
         {
             app.withdraw_notification(&id);
         }
