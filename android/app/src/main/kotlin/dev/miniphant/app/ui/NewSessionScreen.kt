@@ -118,6 +118,8 @@ fun NewSessionScreen(
         ?: known?.folders?.firstOrNull { it.usedAt != null }?.path
     var query by rememberSaveable { mutableStateOf("") }
     var browsing by rememberSaveable { mutableStateOf<String?>(null) }
+    // The repository that was chosen by browsing: it may not be among the machine's own folders.
+    var browsed by rememberSaveable(machine?.id) { mutableStateOf<String?>(null) }
     var picked by rememberSaveable(stateSaver = pickedSaver) { mutableStateOf(Picked()) }
     var lacking by remember { mutableStateOf<Harness?>(null) }
     var ownTree by rememberSaveable { mutableStateOf(false) }
@@ -131,8 +133,9 @@ fun NewSessionScreen(
             known?.home.orEmpty(),
             from,
             onPath = { browsing = it },
-            onUse = {
-                chosenFolder = it
+            onUse = { path, repo ->
+                chosenFolder = path
+                browsed = path.takeIf { repo }
                 query = ""
                 browsing = null
             },
@@ -146,7 +149,7 @@ fun NewSessionScreen(
     val place = if (machine != null && known != null && cwd != null) Starts.placeOf(machine.id, longPath(cwd, known.home)) else null
     val starts by habits.starts.flow.collectAsStateWithLifecycle()
     val start = remember(starts, picked, place, known) { starts.next(picked, place, known?.harnesses.orEmpty()) }
-    val repo = known != null && cwd != null && inRepo(longPath(cwd, known.home), known.folders)
+    val repo = known != null && cwd != null && longPath(cwd, known.home).let { it == browsed || inRepo(it, known.folders) }
     // Chosen for a folder, not for whatever is chosen after one that has no repository.
     LaunchedEffect(repo, known != null) { if (known != null && !repo) ownTree = false }
     val viewport = rememberViewport()
@@ -196,7 +199,7 @@ fun NewSessionScreen(
                 }
                 Column {
                     SearchField(query, { query = it }, stringResource(R.string.new_session_search))
-                    FolderCard(machine, known, query, typed, folder, onChoose = { chosenFolder = it }, onBrowse = { browsing = it })
+                    FolderCard(machine, known, query, typed, folder, browsed, onChoose = { chosenFolder = it }, onBrowse = { browsing = it })
                 }
                 StartCard(
                     known,
@@ -258,7 +261,7 @@ fun NewSessionScreen(
     )
 }
 
-/** Says how large the terminal of a session opened here is to be. */
+/** Says how large the terminal of a session opened here is to be: that of an agent, which stands behind its conversation, as large as the hub needs it. */
 @Composable
 fun rememberViewport(): () -> Viewport {
     val context = LocalContext.current
@@ -282,6 +285,7 @@ private fun FolderCard(
     query: String,
     typed: String?,
     chosen: String?,
+    browsed: String?,
     onChoose: (String) -> Unit,
     onBrowse: (String) -> Unit,
 ) {
@@ -291,7 +295,7 @@ private fun FolderCard(
     val apart = chosen?.takeIf { !searching && found.none { folder -> folder.path == it } }
     SettingsGroup(label = null, Modifier.padding(top = Theme.space.x8)) {
         if (apart != null) {
-            row { FolderCell(apart, known.home, null, isRepo(machine, apart), onClick = {}) { EndIcon(R.drawable.ic_check, Theme.colors.accent) } }
+            row { FolderCell(apart, known.home, null, apart == browsed || isRepo(machine, apart), onClick = {}) { EndIcon(R.drawable.ic_check, Theme.colors.accent) } }
         }
         for (folder in found) {
             row {
@@ -496,12 +500,14 @@ private fun BrowseFolders(
     home: String,
     path: String,
     onPath: (String) -> Unit,
-    onUse: (String) -> Unit,
+    onUse: (path: String, repo: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     var listed by remember { mutableStateOf<Folders?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // Only the folder above says that one is a repository.
+    var repo by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(path) {
         problem = null
         try {
@@ -530,14 +536,18 @@ private fun BrowseFolders(
                             SettingsRow(
                                 entry.name,
                                 icon = if (entry.repo) R.drawable.ic_folder_git_2 else R.drawable.ic_folder,
-                                onClick = { onPath(if (here == "/") "/${entry.name}" else "$here/${entry.name}") },
+                                onClick = {
+                                    val into = if (here == "/") "/${entry.name}" else "$here/${entry.name}"
+                                    if (entry.repo) repo = into
+                                    onPath(into)
+                                },
                             )
                         }
                         if (shown.truncated) item { Note(stringResource(R.string.browse_more)) }
                     }
                 }
             }
-            BottomButton(stringResource(R.string.browse_use), enabled = shown != null && problem == null) { onUse(here) }
+            BottomButton(stringResource(R.string.browse_use), enabled = shown != null && problem == null) { onUse(here, here == repo) }
         }
     }
 }
