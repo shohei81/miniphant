@@ -846,7 +846,8 @@ is sent while the machine is away stands last, with `clock`, *Sends once connect
 `undo-2`, which puts it back into the composer. What did not work is said in a line in
 danger over the composer, never on it, until the user writes on or it no longer holds;
 where there is little room, the offers and the conversation give way, and over the
-keyboard of a phone that is turned the bar too. The composer is
+keyboard of a phone that is turned the bar too, as over every form there, whose last
+button does the same. What is written and attached is kept as it is typed. The composer is
 a panel of two rows, under them if there are any: the text; `plus`, the agent's chip (its
 mark and what it says of itself), how full its context is, `42 %` in secondary, and
 send or stop, 36 and round. A tap on the figure says it in tokens and offers the

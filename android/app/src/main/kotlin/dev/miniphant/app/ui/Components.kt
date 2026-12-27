@@ -292,7 +292,11 @@ fun BackButton(onBack: () -> Unit, @DrawableRes icon: Int = R.drawable.ic_arrow_
     Capsule { IconAction(icon, stringResource(R.string.back), onBack) }
 }
 
-/** The bar of a screen reached from somewhere: the way back, what it is, and what can be done with it in a capsule. */
+/**
+ * The bar of a screen reached from somewhere: the way back, what it is, and
+ * what can be done with it in a capsule. Its place goes to what is written
+ * where the keyboard leaves too little.
+ */
 @Composable
 fun DetailBar(
     title: String,
@@ -302,6 +306,7 @@ fun DetailBar(
     mark: (@Composable () -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    if (rememberCrowded()) return
     Header(
         leading = { BackButton(onBack, backIcon) },
         trailing = { if (actions != null) Capsule(content = actions) },

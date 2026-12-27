@@ -460,6 +460,7 @@ private fun Added(machine: MachineState) {
 /** The button a page ends with, always in reach. */
 @Composable
 fun BottomButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    if (rememberCrowded()) return
     PillButton(
         text,
         onClick,
