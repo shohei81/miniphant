@@ -42,6 +42,22 @@ final class GhosttyRuntime {
     /// The configuration's keys for splits.
     var splitKeys: [DeskBinding] { config.map(SplitKeys.all) ?? [] }
 
+    /// Whether ⌥, the one that is held, is Alt in the user's terminals; `nil`
+    /// where the configuration leaves that to the keyboard's layout.
+    func optionIsAlt(_ flags: NSEvent.ModifierFlags) -> Bool? {
+        guard let config,
+            let set = Self.value("macos-option-as-alt", in: config, UnsafePointer<CChar>?.none),
+            let set
+        else { return nil }
+        let held = { (side: Int32) in flags.rawValue & UInt(side) != 0 }
+        return switch String(cString: set) {
+        case "true": true
+        case "left": held(NX_DEVICELALTKEYMASK)
+        case "right": held(NX_DEVICERALTKEYMASK)
+        default: false
+        }
+    }
+
     private var systemAppearance: NSKeyValueObservation?
 
     private init?() {

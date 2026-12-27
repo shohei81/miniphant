@@ -237,6 +237,13 @@ private struct WithComposer<Messages: View>: View {
 
 extension DeskWindow {
     var size: CGSize { CGSize(width: frame.width, height: frame.height) }
+
+    /// With its head.
+    var place: CGRect {
+        let head = head?.frame.height ?? 0
+        return CGRect(
+            x: frame.x, y: frame.y - head, width: frame.width, height: frame.height + head)
+    }
 }
 
 /// One sentence over the top of a terminal, when there is something to say.

@@ -154,6 +154,9 @@ private struct App {
     private let home = FileManager.default.temporaryDirectory
         .appending(path: "miniphant-\(UUID().uuidString)")
 
+    /// What a test has asked of the hub may be answered after its end.
+    private static var kept: [AppModel] = []
+
     var desk: DeskModel { model.desk }
     var machine: HubSession { model.machines[0] }
 
@@ -167,6 +170,7 @@ private struct App {
             localNetwork: localNetwork,
             secrets: SecretStore(folder: home.appending(path: "access")),
             circle: MadeUpCircle.init)
+        Self.kept.append(model)
         let code = String(repeating: "00", count: 32)
         let login = "mphant://127.0.0.1:1/mph1.\(code).\(code)"
         let machine = try model.connect(login: login)
@@ -268,6 +272,30 @@ private func agent(_ id: String) -> Session {
     #expect(desk.shown.status.message?.text == StartingHub.refusal)
     #expect(app.hub.removed.withLock { $0 } == ["7"])
     #expect(desk.shown.windows.first?.view.session?.session == "7")
+}
+
+@MainActor
+@Test func aMouseLeadsBackInTheWindowItIsOver() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    app.tell(sessions: [agent("7"), agent("8")])
+    try await wait { app.machine.session(id: "8") != nil }
+    desk.open(SessionRef(machine: app.machine.id, session: "7"))
+    desk.run("session.overview")
+    let left = try #require(desk.shown.windows.first).id
+    #expect(desk.shown.windows[0].view == .overview)
+    desk.click(
+        .session(
+            session: DeskSessionRef(machine: app.machine.id.uuidString, session: "8"),
+            split: true))
+    #expect(desk.shown.windows.map(\.focused) == [false, true])
+
+    desk.jump(back: true, at: CGPoint(x: 10, y: 10))
+    #expect(desk.shown.windows[0].id == left && desk.shown.windows[0].focused)
+    #expect(desk.shown.windows[0].view.session?.session == "7")
+    desk.jump(back: false, at: CGPoint(x: 10, y: 400))
+    #expect(desk.shown.windows[0].view == .overview)
 }
 
 @MainActor

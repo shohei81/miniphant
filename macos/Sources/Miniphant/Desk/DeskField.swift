@@ -102,12 +102,14 @@ final class DeskFieldView: NSView, NSTextFieldDelegate {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
         // After SwiftUI has placed it: a field without a size takes no keyboard.
-        Task { [weak self] in
-            guard let self, let window, editor == nil else { return }
-            window.makeFirstResponder(field)
-            editor?.insertionPointColor = caret
-            editor?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
-        }
+        Task { [weak self] in self?.takeKeyboard() }
+    }
+
+    func takeKeyboard() {
+        guard let window, editor == nil else { return }
+        window.makeFirstResponder(field)
+        editor?.insertionPointColor = caret
+        editor?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
     }
 
     /// The placeholder or the ghost, on the field's own baseline.

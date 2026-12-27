@@ -84,6 +84,7 @@ struct WindowsView: View {
                 )
                 .coordinateSpace(.named(DividerView.space))
                 .onChange(of: area.size, initial: true) { desk.setArea(area.size) }
+                .onChange(of: area.frame(in: .global).origin, initial: true) { desk.corner = $1 }
             }
         }
     }

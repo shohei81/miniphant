@@ -12,13 +12,20 @@ import Testing
     #expect(AppLanguage.ResolvedLanguage.ja.t("Close", "閉じる") == "閉じる")
 }
 
-@Test func menusShowTheCommandKeysOfTheConfiguration() {
-    #expect(MenuKey.shortcut("<D-l>") == KeyboardShortcut("l", modifiers: .command))
-    #expect(MenuKey.shortcut("<D-L>") == KeyboardShortcut("l", modifiers: [.command, .shift]))
-    #expect(
-        MenuKey.shortcut("<D-A-Left>")
-            == KeyboardShortcut(.leftArrow, modifiers: [.command, .option]))
-    #expect(MenuKey.shortcut("<D-->") == KeyboardShortcut("-", modifiers: .command))
+@MainActor
+@Test func menusShowTheCommandKeysOfTheConfiguration() throws {
+    func shortcut(_ key: KeyEquivalent, _ modifiers: SwiftUI.EventModifiers) -> KeyboardShortcut {
+        KeyboardShortcut(key, modifiers: modifiers, localization: .custom)
+    }
+    #expect(MenuKey.shortcut("<D-l>") == shortcut("l", .command))
+    #expect(MenuKey.shortcut("<D-L>") == shortcut("l", [.command, .shift]))
+    #expect(MenuKey.shortcut("<D-S-d>") == shortcut("d", [.command, .shift]))
+    #expect(MenuKey.shortcut("<D-A-Left>") == shortcut(.leftArrow, [.command, .option]))
+    #expect(MenuKey.shortcut("<D-->") == shortcut("-", .command))
+    // The key that types it with shift, as it is drawn on the keyboard.
+    if let plain = LatinKeys.shared.plain(of: "}") {
+        #expect(MenuKey.shortcut("<D-}>") == shortcut(.init(Character(plain)), [.command, .shift]))
+    }
     // These are typed in the windows, not chosen in a menu.
     #expect(MenuKey.shortcut("<C-w>v") == nil)
     #expect(MenuKey.shortcut("<leader>ff") == nil)

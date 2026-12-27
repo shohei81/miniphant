@@ -547,7 +547,7 @@ final class GhosttySurfaceView: NSView {
             (translationFlags ?? event.modifierFlags).subtracting([.control, .command]))
         if event.type == .keyDown || event.type == .keyUp,
             let scalar =
-                (LatinKeys.shared.text(event.keyCode, shift: false)
+                (LatinKeys.shared.unshifted(event)
                 ?? event.characters(byApplyingModifiers: []))?.unicodeScalars.first
         {
             key.unshifted_codepoint = scalar.value

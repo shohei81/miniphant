@@ -54,6 +54,8 @@ final class DeskModel {
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var tabsRoom = 0
     @ObservationIgnored private var area = CGSize.zero
+    /// Where the windows' area begins in the app's window.
+    @ObservationIgnored var corner = CGPoint.zero
     /// How large a character of the terminals is, as they last drew it.
     @ObservationIgnored private var cell: CGSize?
 
@@ -135,10 +137,15 @@ final class DeskModel {
             self?.refresh()
         }
         config.watch()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
-            [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .keyUp, .otherMouseDown, .otherMouseUp, .swipe]
+        ) { [weak self] event in
             nonisolated(unsafe) let event = event
-            let kept = MainActor.assumeIsolated { self?.keeps(event) ?? false }
+            let kept = MainActor.assumeIsolated {
+                guard let self else { return false }
+                return [.keyDown, .keyUp].contains(event.type)
+                    ? self.keeps(event) : self.jumps(event)
+            }
             return kept ? nil : event
         }
         machinesChanged()
@@ -484,7 +491,15 @@ final class DeskModel {
         if event.type == .keyUp { return keptDown.remove(event.keyCode) != nil }
         // The keys of a word that is being composed are the input method's.
         if DeskField.isComposing(in: window) { return false }
-        guard let key = LatinKeys.shared.key(event) else { return false }
+        guard var key = LatinKeys.shared.key(event) else { return false }
+        // Where ⌥ types signs, a text field has them, unless somebody gave the
+        // chord a meaning.
+        if writing, key.alt, let sign = LatinKeys.shared.typedWithOption(event),
+            case let chord = writtenKey(key: key),
+            !commands.contains(where: { $0.keys.contains { $0.hasPrefix(chord) } })
+        {
+            key = DeskKey(code: .char(sign), ctrl: false, alt: false, shift: false, cmd: false)
+        }
         // What came up by itself stands over everything else, and has the keys
         // once the user has paused.
         if shown.request != nil || shown.asks != nil, let answered = desk.cardKey(key: key) {
@@ -513,6 +528,11 @@ final class DeskModel {
         if key.cmd { return false }
         switch shown.mode {
         case .prompt, .pick:
+            if (window.firstResponder as? NSTextView)?.isFieldEditor != true {
+                // What is typed right after `:` or `/` comes before the field is drawn.
+                window.layoutIfNeeded()
+                window.contentView?.field?.takeKeyboard()
+            }
             return false
         case .normal, .insert, .program, .visual, .visualLine:
             guard let terminal = focusedTerminal else {
@@ -526,6 +546,39 @@ final class DeskModel {
             }
             return false
         }
+    }
+
+    /// A mouse's back and forward buttons, and a swipe with three fingers, lead
+    /// back and forward in the window they were used over. Whether that was one.
+    private func jumps(_ event: NSEvent) -> Bool {
+        let back: Bool
+        switch event.type {
+        case .swipe where event.deltaX != 0: back = event.deltaX > 0
+        case .otherMouseDown where [3, 4].contains(event.buttonNumber):
+            back = event.buttonNumber == 3
+        case .otherMouseUp: return [3, 4].contains(event.buttonNumber)
+        default: return false
+        }
+        guard let window = MiniphantApp.window, event.window === window,
+            window.attachedSheet == nil, let content = window.contentView
+        else { return false }
+        guard app.settings == nil, app.agents.setUp == nil, !app.welcoming, shown.picker == nil,
+            shown.sheet == nil, shown.request == nil, shown.asks == nil
+        else { return true }
+        let point = CGPoint(
+            x: event.locationInWindow.x - corner.x,
+            y: content.bounds.height - event.locationInWindow.y - corner.y)
+        jump(back: back, at: point)
+        return true
+    }
+
+    /// `point` counts from the corner of the windows' area.
+    func jump(back: Bool, at point: CGPoint) {
+        let under = shown.windows.first { $0.place.contains(point) }
+        if let under, !under.focused || shown.sidebar.focused {
+            click(.window(window: under.id, part: under.part))
+        }
+        run(back ? "jump.back" : "jump.forward")
     }
 
     /// What stands over the windows, or in their place, has the key first.
@@ -1278,6 +1331,11 @@ extension NSView {
     fileprivate var composer: ComposerText? {
         if let field = self as? ComposerText, field.focused { return field }
         return subviews.lazy.compactMap(\.composer).first
+    }
+
+    /// The field of the picker or the prompt in this view.
+    fileprivate var field: DeskFieldView? {
+        self as? DeskFieldView ?? subviews.lazy.compactMap(\.field).first
     }
 }
 
