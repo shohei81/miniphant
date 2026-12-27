@@ -57,7 +57,7 @@ fn started(app: &App) -> (WindowId, String, Option<String>, Option<String>) {
 }
 
 #[test]
-fn a_session_that_is_ended_takes_its_window_along_and_comes_back() {
+fn a_session_that_is_ended_leaves_its_window_and_comes_back_there() {
     let mut app = at_work();
     app.runs("window.vsplit");
     app.desk.open(mac("2"));
@@ -65,15 +65,13 @@ fn a_session_that_is_ended_takes_its_window_along_and_comes_back() {
     assert_eq!(app.keys("<Space>ak"), [Effect::Close(mac("1"))]);
     assert_eq!(app.views(), ["1*", "2"], "its hub has not ended it yet");
     app.session(&mac("1"), |_| false);
-    assert_eq!(app.views(), ["2*"]);
-    assert_eq!(
-        app.message(),
-        "omp  miniphant has ended. ␣bu opens it again"
-    );
+    assert_eq!(app.views(), ["empty*", "2"]);
+    let says = "omp  miniphant has ended. ␣bu opens it again";
+    assert_eq!(app.message(), says);
+    assert_eq!(app.window().problem.as_deref(), Some(says));
 
     app.runs("session.reopen");
-    assert_eq!(app.views(), ["starting*"], "nothing gives way to it");
-    assert_eq!(app.shown().tabs.len(), 2);
+    assert_eq!(app.views(), ["starting*", "2"]);
     let (window, cwd, run, resume) = started(&app);
     assert_eq!(cwd, "/Users/me/repo/miniphant");
     assert_eq!(run.as_deref(), Some("omp kimi high"));
@@ -97,7 +95,7 @@ fn the_last_window_goes_back_to_the_session_before() {
     assert_eq!(app.views(), ["empty*"]);
     assert_eq!(
         app.window().problem.as_deref(),
-        Some("claude  site has ended. ␣bu opens it again")
+        Some("claude  site has ended. ␣bu opens it again, without its conversation")
     );
     app.runs("session.reopen");
     assert_eq!(app.shown().tabs.len(), 1);

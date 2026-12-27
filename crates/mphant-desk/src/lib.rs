@@ -1669,6 +1669,8 @@ pub struct Listed {
     pub subagents: u32,
     /// The pinned ones of a machine come first.
     pub pinned: bool,
+    /// It is among those `V` selects.
+    pub selected: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

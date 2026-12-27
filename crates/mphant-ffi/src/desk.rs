@@ -1515,6 +1515,8 @@ pub struct DeskListed {
     pub subagents: u32,
     /// The pinned ones of a machine come first.
     pub pinned: bool,
+    /// It is among those `V` selects.
+    pub selected: bool,
 }
 
 #[uniffi::remote(Record)]

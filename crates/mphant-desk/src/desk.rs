@@ -44,7 +44,7 @@ use crate::{
 use circle::{Asked, Came, Card};
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
-use end::Ending;
+use end::{Closing, Ending};
 use keys::{Hold, Sequence};
 use options::{Preview, Written};
 use outbox::Posted;
@@ -93,6 +93,9 @@ pub struct Desk {
     message: Option<(Message, Instant)>,
     /// A command that would end work waits to be given again.
     confirm: Option<(SessionRef, Instant)>,
+    /// What the keys were about went away by itself, and something else came
+    /// there: what is pressed now may be meant for the one before.
+    came_up: Option<Instant>,
     /// The number of the last [`Effect::Find`].
     asks: u32,
     /// When the picker's query changed, until it is searched for.
@@ -133,9 +136,12 @@ pub struct Desk {
     known: Vec<Ended>,
     /// Opened a moment ago; their machine need not list them yet.
     fresh: HashSet<SessionRef>,
-    /// Sessions the user ended here, until their machine lists them no more,
-    /// and whether their working tree goes with them.
-    closing: HashMap<SessionRef, bool>,
+    /// Sessions the user ended here, until their machine lists them no more.
+    closing: HashMap<SessionRef, Closing>,
+    /// The number of the last command that ended some.
+    batch: u32,
+    /// They are to open again as soon as they have ended.
+    undoes: bool,
     /// The machine and the working tree of a session that did not start, for
     /// the next one.
     refused: Option<(String, NewWorktree)>,
@@ -447,6 +453,8 @@ struct Sidebar {
     visible: bool,
     focused: bool,
     cursor: Option<SessionRef>,
+    /// The other end of what is selected.
+    anchor: Option<SessionRef>,
     filter: String,
 }
 
@@ -571,6 +579,7 @@ impl Desk {
                 (window, pane)
             })
             .collect();
+        let batch = Ended::last_batch(&saved.ended);
         let mut desk = Self {
             focused: layout.focus(),
             layout,
@@ -592,6 +601,7 @@ impl Desk {
                 visible: saved.sidebar,
                 focused: false,
                 cursor: None,
+                anchor: None,
                 filter: String::new(),
             },
             over: None,
@@ -601,6 +611,7 @@ impl Desk {
             marks: false,
             message: None,
             confirm: None,
+            came_up: None,
             asks: 0,
             find_since: None,
             history: Vec::new(),
@@ -621,6 +632,8 @@ impl Desk {
             known: saved.known,
             fresh: HashSet::new(),
             closing: HashMap::new(),
+            batch,
+            undoes: false,
             refused: None,
             harness: saved.harness,
             memory: saved.memory,
@@ -756,6 +769,8 @@ impl Desk {
     /// of a machine that has just connected are asked for.
     pub fn set_machines(&mut self, machines: Vec<Machine>) -> Response {
         let mut out = Vec::new();
+        let here = self.session_here();
+        let in_list = self.sidebar.focused || self.in_overview();
         let listed = self.listed_refs();
         let before = std::mem::replace(&mut self.machines, machines);
         for machine in &before {
@@ -812,6 +827,13 @@ impl Desk {
         });
         self.posted.retain(|session, _| !gone(session));
         self.agent_commands.retain(|session, _| !gone(session));
+        // A window that was opened for the shell of a session goes with it.
+        let hung: Vec<SessionRef> = self
+            .shells
+            .values()
+            .filter(|shell| gone(shell))
+            .cloned()
+            .collect();
         self.shells
             .retain(|session, shell| !gone(session) && !gone(shell));
         self.recent.retain(|session| !gone(session));
@@ -828,23 +850,35 @@ impl Desk {
             .retain(|_, spot| spot.content.session().is_none_or(stays));
 
         let mut ended = Vec::new();
+        let focus = self.layout.focus();
         let closed: HashSet<SessionRef> =
             self.closing.keys().filter(|s| gone(s)).cloned().collect();
         self.closing.retain(|session, _| !closed.contains(session));
         for (window, pane) in &mut self.panes {
             pane.before
                 .take_if(|before| before.content.session().is_some_and(gone));
-            // A text that was read before its session ended stays.
             let Some(session) = pane.content.session().filter(|session| gone(session)) else {
                 continue;
             };
-            if pane.text.is_none() || pane.frozen {
-                ended.push((*window, closed.contains(session)));
+            let by_user = closed.contains(session);
+            // A text that was read before its session ended stays, unless the
+            // user ended that from here.
+            let is_here = *window == focus && by_user;
+            if pane.text.is_none() || pane.frozen || is_here {
+                let name = info_in(&before, session).map(label);
+                ended.push((*window, by_user, name));
             }
         }
-        ended.sort_unstable();
-        for (window, by_user) in ended {
-            self.ended(window, by_user);
+        let is_gone = here.as_ref().is_some_and(gone);
+        ended.sort_unstable_by_key(|(window, ..)| *window);
+        for (window, by_user, name) in ended {
+            let session = self.panes[&window].content.session();
+            let is_hung = session.is_some_and(|session| hung.contains(session));
+            self.ended(window, by_user, is_hung, name, &mut out);
+        }
+        // In a list one goes on with the next; elsewhere it came by itself.
+        if is_gone && !(in_list && here.is_some_and(|here| closed.contains(&here))) {
+            self.came_up = Some(Instant::now());
         }
         let mut listed = listed.iter();
         let cursor = listed.position(|session| Some(session) == self.sidebar.cursor.as_ref());
@@ -912,40 +946,43 @@ impl Desk {
         self.settle_popup(&mut out);
         self.settle_ending();
         self.refresh_picker();
+        if self.undoes && !self.is_ending() {
+            self.reopen(&mut out);
+        }
         self.respond(true, out)
     }
 
-    /// The session of a window has ended. One the user ended leaves nothing to
-    /// say: its window goes too or, when it is the last one, has the session
-    /// the user was in before.
-    fn ended(&mut self, window: WindowId, by_user: bool) {
-        if by_user {
-            let is_last = self.panes.len() == 1;
-            self.close_window(window);
-            let before = self
-                .recent
-                .iter()
-                .find(|session| self.info(session).is_some());
-            if let Some(before) = before.filter(|_| is_last).cloned() {
-                self.show(window, Content::Session(before));
-            }
-            return;
-        }
-        let session = self.panes.get(&window);
-        let session = session.and_then(|pane| pane.content.session());
-        let was = session.filter(|session| self.may_reopen(session)).cloned();
-        let again = self.keys_of("session.reopen").filter(|_| was.is_some());
-        let Some(pane) = self.panes.get_mut(&window) else {
+    /// The session of a window has ended. What was there before comes back when
+    /// the user ended it, or it was a shell; else the window says so.
+    fn ended(
+        &mut self,
+        window: WindowId,
+        by_user: bool,
+        is_hung: bool,
+        name: Option<String>,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(pane) = self.panes.get(&window) else {
             return;
         };
-        let agent = pane.agent.take();
-        if let (Content::Session(_), Some(agent)) = (&pane.content, agent) {
-            let problem = match (self.japanese, again) {
-                (true, Some(keys)) => format!("{agent}は終了しました。{keys} で開き直せます"),
-                (true, None) => format!("{agent}は終了しました"),
-                (false, Some(keys)) => format!("{agent} has ended. {keys} opens it again"),
-                (false, None) => format!("{agent} has ended"),
-            };
+        let agent = pane.agent.clone();
+        let is_own = matches!(pane.content, Content::Session(_));
+        let was = pane.content.session().cloned();
+        let comes_back = by_user || agent.is_none() || !is_own;
+        if comes_back && self.step_back(window, out) {
+            return;
+        }
+        if is_hung || !by_user && (agent.is_none() || !is_own) {
+            return self.close_window(window);
+        }
+        let ended = self.ended.iter().find(|ended| {
+            let was = was.as_ref();
+            was.is_some_and(|was| ended.is(was))
+        });
+        let name = name.or(agent).unwrap_or_default();
+        let problem = self.has_ended(&name, ended);
+        let was = was.filter(|_| ended.is_some());
+        if let Some(pane) = self.panes.get_mut(&window) {
             *pane = Pane {
                 problem: Some(problem),
                 was,
@@ -954,8 +991,6 @@ impl Desk {
                 jumps: std::mem::take(&mut pane.jumps),
                 ..Pane::default()
             };
-        } else {
-            self.close_window(window);
         }
     }
 
@@ -1085,8 +1120,12 @@ impl Desk {
             parent,
             draft,
             runs,
+            ended,
             ..
         } = self.starts.remove(at);
+        if let Some(ended) = ended {
+            self.is_again(&ended, &session);
+        }
         if let Some(parent) = parent {
             self.shells.insert(parent, session.clone());
         }
@@ -1276,6 +1315,9 @@ impl Desk {
     fn tidy(&mut self) {
         self.watch_card();
         self.tidy_composers();
+        if !self.sidebar.focused {
+            self.sidebar.anchor = None;
+        }
         let focus = self.layout.focus();
         let left = [
             (self.focused != focus).then_some(self.focused),

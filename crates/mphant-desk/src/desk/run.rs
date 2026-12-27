@@ -1,8 +1,9 @@
 //! What the commands do, and the mouse.
 
 use super::compose::Draft;
+use super::end::End;
 use super::past::Ended;
-use super::{Content, Desk, Land, Pane, Start};
+use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
@@ -170,7 +171,7 @@ impl Desk {
             }
             Click::Attachment { path, .. } => self.open_beside(path, &mut out),
             Click::TakeBack { key, .. } => self.take_back(Some(key), &mut out),
-            Click::CloseWindow { window } => self.close_window(window),
+            Click::CloseWindow { window } => self.leave_window(window, &mut out),
             Click::Split { .. } => self.split_view(Where::Right, &mut out),
             Click::Back { .. } => self.close_text(&mut out),
             Click::Tab { index } => self.select_tab(index as usize),
@@ -179,7 +180,7 @@ impl Desk {
                 let place = if split { Where::Right } else { Where::Here };
                 self.go_to_session(session, place, &mut out);
             }
-            Click::End { session } => self.end(session, &mut out),
+            Click::End { session } => self.end_all(vec![session], End::default(), &mut out),
             Click::Pin { session } => self.pin(session, &mut out),
             Click::Run { part, .. } => self.pick_change(part, &mut out),
             Click::Compact { .. } => self.write_compact(),
@@ -211,8 +212,12 @@ impl Desk {
         out: &mut Vec<Effect>,
     ) {
         // Only the same command again confirms what one asked about.
-        if !matches!(command, "session.close" | "terminal.kill") {
+        if !matches!(
+            command,
+            "session.close" | "session.close_tree" | "terminal.kill"
+        ) {
             self.confirm = None;
+            self.came_up = None;
         }
         let times = count.unwrap_or(1);
         match command {
@@ -230,8 +235,7 @@ impl Desk {
             }
             "window.split" => self.split_view(Where::Below, out),
             "window.vsplit" => self.split_view(Where::Right, out),
-            "window.close" if self.sidebar.focused => self.hide_sidebar(),
-            "window.close" => self.close_window(self.layout.focus()),
+            "window.close" => self.close_here(out),
             "window.only" => {
                 let focus = self.layout.focus();
                 for window in self.layout.windows_of(self.layout.current()) {
@@ -254,7 +258,6 @@ impl Desk {
             | "window.split_alternate"
             | "window.new" => {}
             "tab.first" | "tab.last" | "tab.only" | "tab.rename" | "tab.move" => {}
-            "session.close_tree" | "session.close_others" => {}
             "jump.back" | "jump.forward" => self.walk(command == "jump.forward", times, out),
             "mark.set" | "mark.go" => {}
             "window.wider" => self.layout.grow(true, f64::from(times)),
@@ -334,11 +337,15 @@ impl Desk {
                     self.pin(session, out);
                 }
             }
-            "session.close" => {
-                if let Some(session) = self.some_session() {
-                    self.end(session, out);
-                }
+            "session.close" => self.end_here(count, End::default(), out),
+            "session.close_tree" => {
+                let how = End {
+                    tree: true,
+                    ..End::default()
+                };
+                self.end_here(count, how, out);
             }
+            "session.close_others" => self.end_others(),
             "terminal.new" => self.new_terminal(out),
             "terminal.toggle" => self.toggle_terminal(out),
             "terminal.kill" => {
@@ -346,7 +353,7 @@ impl Desk {
                     // From the agent it is the shell that belongs to it.
                     let is_agent = self.info(&session).is_some_and(|info| info.agent.is_some());
                     match self.shells.get(&session) {
-                        Some(shell) => self.end(shell.clone(), out),
+                        Some(shell) => self.end_all(vec![shell.clone()], End::default(), out),
                         None if is_agent => {
                             let text = self.tr(
                                 "This session has no terminal",
@@ -354,7 +361,7 @@ impl Desk {
                             );
                             self.say(text, false);
                         }
-                        None => self.end(session, out),
+                        None => self.end_all(vec![session], End::default(), out),
                     }
                 }
             }
@@ -535,11 +542,68 @@ impl Desk {
         }
     }
 
+    /// `<C-w>c`: closes what has the keyboard.
+    pub(super) fn close_here(&mut self, out: &mut Vec<Effect>) {
+        if self.sidebar.focused {
+            return self.hide_sidebar();
+        }
+        self.leave_window(self.layout.focus(), out);
+    }
+
+    /// `:q`: a step back from what one went to, else closes the window.
+    pub(super) fn quit_here(&mut self, out: &mut Vec<Effect>) {
+        if !self.sidebar.focused && matches!(self.pane().content, Content::Text(_)) {
+            return self.close_text(out);
+        }
+        self.close_here(out);
+    }
+
+    /// The user closes a window, and is told how to get back to the session in
+    /// it. The last one of all stays.
+    fn leave_window(&mut self, window: WindowId, out: &mut Vec<Effect>) {
+        let content = self.panes[&window].content.clone();
+        if self.panes.len() == 1 {
+            if matches!(content, Content::Text(_)) {
+                return self.close_text(out);
+            }
+            return self.last_stays();
+        }
+        self.close_window(window);
+        let Content::Session(session) = content else {
+            return;
+        };
+        let name = self.info(&session).map(label);
+        if self.pane().content.session() != Some(&session)
+            && let Some(name) = name
+        {
+            self.pane_mut().jumps.before = Some(session);
+            let keys = self.keys_of("session.alternate").unwrap_or_default();
+            let text = self.tr(
+                "{} goes on. {keys} shows it again",
+                "{}は動き続けています。{keys} でまた表示できます",
+            );
+            let text = text.replace("{}", &name).replace("{keys}", &keys);
+            self.say(&text, false);
+        }
+    }
+
+    fn last_stays(&mut self) {
+        let text = self.tr(
+            "This is the last window. :qa quits, and sessions go on",
+            "最後のウィンドウです。:qa で終了しても、セッションは動き続けます",
+        );
+        self.say(text, false);
+    }
+
     /// Closes a window; what it shows goes on. The last one of all stays,
     /// empty.
     pub(super) fn close_window(&mut self, window: WindowId) {
+        let berth = self.layout.berth(window);
         if self.layout.close(window) {
             self.panes.remove(&window);
+            for ended in &mut self.ended {
+                ended.leaves(window, berth.as_ref());
+            }
         } else {
             self.clear(window);
         }
@@ -572,6 +636,9 @@ impl Desk {
         for pane in self.panes.values_mut() {
             pane.jumps.renumber(window, new);
         }
+        for ended in &mut self.ended {
+            ended.renumber(window, new);
+        }
         new
     }
 
@@ -583,6 +650,9 @@ impl Desk {
     fn close_tab(&mut self, tab: usize) {
         if tab >= self.layout.tab_count() {
             return;
+        }
+        if self.layout.tab_count() == 1 {
+            return self.last_stays();
         }
         for window in self.layout.windows_of(tab) {
             self.close_window(window);
@@ -778,7 +848,9 @@ impl Desk {
         let start = self.occupy(window, title, draft);
         start.parent = parent;
         start.ended = ended;
-        start.worktree = worktree.clone().map(|tree| (machine.clone(), tree));
+        // One that was there before is nothing to ask for the next session.
+        let tree = worktree.clone().filter(|tree| !tree.again);
+        start.worktree = tree.map(|tree| (machine.clone(), tree));
         let window = start.window;
         let vim = run.is_some() && self.config.options.vim;
         let (harness, model, effort) = run.map_or((None, None, None), |run| {
@@ -836,7 +908,10 @@ impl Desk {
             },
             ..Pane::default()
         };
-        self.panes.insert(window, pane);
+        // One that ended out of sight begins there again.
+        if self.layout.tab_of(window).is_some() {
+            self.panes.insert(window, pane);
+        }
         self.starts.push(Start {
             window,
             parent: None,

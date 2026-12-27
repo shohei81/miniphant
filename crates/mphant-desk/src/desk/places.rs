@@ -358,19 +358,25 @@ impl Desk {
         })
     }
 
-    /// Goes back to the last place of this window. False when it had none.
+    /// Goes back to the last place of this window that shows something. False
+    /// when it had none.
     pub(super) fn step_back(&mut self, window: WindowId, out: &mut Vec<Effect>) -> bool {
-        let Some(at) = self.below(window) else {
-            return false;
-        };
-        let Some(pane) = self.panes.get_mut(&window) else {
-            return false;
-        };
-        let spot = pane.jumps.back.drain(at..).next();
+        let at = self.below(window).filter(|at| {
+            let spot = self.panes[&window].jumps.back[*at].spot();
+            spot.is_some_and(|spot| spot.content != Content::Empty)
+        });
+        if let Some(at) = at {
+            self.step_to(window, at, out);
+        }
+        at.is_some()
+    }
+
+    fn step_to(&mut self, window: WindowId, at: usize, out: &mut Vec<Effect>) {
+        let pane = self.panes.get_mut(&window);
+        let spot = pane.and_then(|pane| pane.jumps.back.drain(at..).next());
         if let Some(Jump::Here(spot)) = spot {
             self.restore(window, *spot, out);
         }
-        true
     }
 
     /// `q`: one step back from what one went to, or its window closes. The only
@@ -378,22 +384,21 @@ impl Desk {
     pub(super) fn close_text(&mut self, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         let here = Jump::Here(self.pane().spot().into());
-        if self.step_back(window, out) {
-            self.pane_mut().jumps.ahead.push(here);
-            return;
-        }
-        let from = self.came_from(window);
-        if self.panes.len() > 1 {
+        if let Some(at) = self.below(window) {
+            self.step_to(window, at, out);
+        } else if self.panes.len() > 1 {
+            let from = self.came_from(window);
             self.close_window(window);
             if let Some(from) = from {
                 self.focus(from);
             }
             return;
+        } else {
+            let mut recent = self.recent.iter();
+            let last = recent.find(|session| !self.is_gone(session));
+            let last = last.map_or(Content::Empty, |last| Content::Session(last.clone()));
+            self.show(window, last);
         }
-        let mut recent = self.recent.iter();
-        let last = recent.find(|session| !self.is_gone(session));
-        let last = last.map_or(Content::Empty, |last| Content::Session(last.clone()));
-        self.show(window, last);
         self.pane_mut().jumps.ahead.push(here);
     }
 

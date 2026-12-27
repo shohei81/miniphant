@@ -252,10 +252,11 @@ fn commands_are_about_the_session_under_the_cursor() {
     let session = mac("3");
     assert_eq!(app.keys("<CR>"), [Effect::Rename { session, name }]);
     assert_eq!(app.keys("x"), [Effect::Close(mac("3"))]);
-    assert_eq!(app.keys("jjjx"), []);
+    // The cursor has gone on to the next one.
+    assert_eq!(app.keys("x"), []);
     assert_eq!(
         app.message(),
-        "codex  train is still working. The same again ends it"
+        "codex  train is still working. The same again ends it, or :bd!"
     );
     assert_eq!(app.keys("x"), [Effect::Close(lab("7"))]);
     app.keys("i");

@@ -618,6 +618,26 @@ impl Reader {
         )
     }
 
+    /// The cursor's line and all below it.
+    pub fn lines_below(&self) -> &[TextLine] {
+        let lines = self.lines.get(self.cursor.line as usize..);
+        lines.unwrap_or_default()
+    }
+
+    /// Goes to the next line from this one on that is so, else to the last one
+    /// before.
+    pub fn go_past(&mut self, is: impl Fn(&TextLine) -> bool) {
+        let at = self.cursor.line as usize;
+        let next = (at..self.lines.len()).find(|at| is(&self.lines[*at]));
+        let next = next.or_else(|| (0..at).rev().find(|at| is(&self.lines[*at])));
+        if let Some(line) = next.filter(|line| *line != at) {
+            self.go_to(Position {
+                line: line as u32,
+                column: 0,
+            });
+        }
+    }
+
     /// Ends the selection and gives its text.
     pub fn take_selected(&mut self) -> Option<String> {
         let (from, to, lines) = self.selected()?;

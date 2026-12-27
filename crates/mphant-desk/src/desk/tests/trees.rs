@@ -306,15 +306,58 @@ fn only_a_session_whose_folder_is_there_opens_again() {
     app.runs("session.close");
     app.keys("1");
     app.session(&mac("1"), |_| false);
-    assert!(app.message().ends_with("opens it again"));
+    assert!(app.message().contains("opens it again"));
     assert!(matches!(app.runs("session.reopen"), [Effect::Start { .. }]));
 
     let mut app = in_tree();
     app.runs("session.close");
     app.keys("2");
     app.session(&mac("1"), |_| false);
-    assert_eq!(app.message(), "omp  miniphant has ended");
+    assert_eq!(
+        app.message(),
+        "omp  miniphant has ended. Its working tree is gone, so it does not open again"
+    );
     assert_eq!(app.runs("session.reopen"), []);
+}
+
+#[test]
+fn a_tree_that_went_with_its_session_comes_back_with_it() {
+    let mut app = in_tree();
+    let mut machines = app.desk.machines.clone();
+    machines[0].protocol = 22;
+    app.machines(machines);
+    app.runs("session.close");
+    app.keys("2");
+    app.session(&mac("1"), |_| false);
+    assert_eq!(
+        app.message(),
+        "omp  miniphant has ended. ␣bu opens it again with its working tree, without its conversation"
+    );
+    // Also after the app was closed.
+    let mut again = Desk::new(Some(&app.desk.save()));
+    again.set_machines(app.desk.machines.clone());
+    let effects = again.run("session.reopen").effects;
+    let [
+        Effect::Start {
+            cwd,
+            worktree,
+            window,
+            ..
+        },
+    ] = &effects[..]
+    else {
+        panic!("it starts: {effects:?}");
+    };
+    assert_eq!(cwd, "/Users/me/repo/miniphant");
+    let tree = NewWorktree {
+        again: true,
+        ..NewWorktree::default()
+    };
+    assert_eq!(*worktree, Some(tree));
+    // When it cannot, that is said, and it can be tried again.
+    again.failed(*window, "The branch is in use.");
+    let effects = again.run("session.reopen").effects;
+    assert!(matches!(effects[..], [Effect::Start { .. }]));
 }
 
 #[test]

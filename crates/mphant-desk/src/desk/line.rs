@@ -6,6 +6,7 @@ use std::cmp::Reverse;
 use std::time::Instant;
 
 use super::compose::Draft;
+use super::end::End;
 use super::overview::Group;
 use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
@@ -740,11 +741,11 @@ impl Desk {
     fn obey(&mut self, order: Order, out: &mut Vec<Effect>) {
         match order {
             Order::Run(command, count) => self.execute(command, count, out),
-            Order::End { sessions, .. } => {
-                for session in sessions {
-                    self.end(session, out);
-                }
-            }
+            Order::End {
+                sessions,
+                force,
+                tree,
+            } => self.end_all(sessions, End { force, tree }, out),
             Order::Go(session, place) => self.go_to_session(session, place, out),
             Order::Open(view, line, place) => {
                 self.open_view(view, line.map(Land::at), place, out);

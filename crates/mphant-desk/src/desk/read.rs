@@ -39,17 +39,26 @@ impl Desk {
     }
 
     pub(super) fn has_selection(&self) -> bool {
-        self.reads_text()
-            && self
-                .pane()
-                .text
-                .as_ref()
-                .is_some_and(|text| text.selection().is_some())
+        self.sidebar.anchor.is_some()
+            || self.reads_text()
+                && self
+                    .pane()
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.selection().is_some())
+    }
+
+    /// Sessions are selected, in the sidebar or the overview.
+    pub(super) fn selects_sessions(&self) -> bool {
+        (self.sidebar.focused || self.in_overview()) && self.has_selection()
     }
 
     /// `<Esc>` where nobody else reads it.
     pub(super) fn escape(&mut self, out: &mut Vec<Effect>) {
         if self.sidebar.focused {
+            if self.sidebar.anchor.take().is_some() {
+                return;
+            }
             if self.sidebar.filter.is_empty() {
                 self.sidebar.focused = false;
             } else {
@@ -560,6 +569,13 @@ impl Desk {
                 return;
             }
             "read.search" | "read.search_back" => return self.ask_filter(),
+            "read.select" | "read.select_lines" => {
+                self.sidebar.anchor = match self.sidebar.anchor.take() {
+                    Some(_) => None,
+                    None => self.sidebar.cursor.clone(),
+                };
+                return;
+            }
             "read.close" => return self.hide_sidebar(),
             "read.type" => {
                 self.sidebar.focused = false;

@@ -14,7 +14,7 @@ const LEAST_ROWS: f64 = 4.0;
 /// The line on top of a window that is not alone in its tab.
 pub(crate) const HEAD: f64 = 28.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Side {
     Left,
     Down,
@@ -233,6 +233,72 @@ impl Node {
                 };
             }
         }
+    }
+
+    /// Beside which windows this one stands, on which side of them, and its
+    /// share of the space. None for the only one.
+    fn stands(&self, window: WindowId) -> Option<(Vec<WindowId>, Side, f64)> {
+        let Self::Split { beside, parts } = self else {
+            return None;
+        };
+        let at = parts.iter().position(|part| part.node.has(window))?;
+        if !matches!(parts[at].node, Self::Window(_)) {
+            return parts[at].node.stands(window);
+        }
+        let (near, side) = match (at, beside) {
+            (0, true) => (1, Side::Left),
+            (0, false) => (1, Side::Up),
+            (at, true) => (at - 1, Side::Right),
+            (at, false) => (at - 1, Side::Down),
+        };
+        let mut windows = Vec::new();
+        parts[near].node.windows(&mut windows);
+        Some((windows, side, parts[at].share))
+    }
+
+    /// Puts a part back beside all of these windows. `spare` may name another
+    /// line.
+    fn put_back(&mut self, near: &[WindowId], side: Side, new: Part, spare: u32) {
+        let Self::Split { beside, parts } = self else {
+            return self.join(side, new);
+        };
+        let holds = |part: &Part| near.iter().any(|window| part.node.has(*window));
+        let Some(first) = parts.iter().position(holds) else {
+            return self.join(side, new);
+        };
+        let last = parts.iter().rposition(holds).unwrap_or(first);
+        let along = *beside == side.beside();
+        if first == last {
+            let mut windows = Vec::new();
+            parts[first].node.windows(&mut windows);
+            let is_whole = windows.iter().all(|window| near.contains(window));
+            if !is_whole {
+                return parts[first].node.put_back(near, side, new, spare);
+            }
+            if !along {
+                return parts[first].node.join(side, new);
+            }
+        }
+        if along {
+            let rest = 1.0 - new.share;
+            parts.iter_mut().for_each(|part| part.share *= rest);
+            let at = if side.after() { last + 1 } else { first };
+            return parts.insert(at, new);
+        }
+        if last - first + 1 == parts.len() {
+            return self.join(side, new);
+        }
+        // They were a part of their own until the window closed.
+        let mut inner: Vec<Part> = parts.drain(first..=last).collect();
+        let share: f64 = inner.iter().map(|part| part.share).sum();
+        inner.iter_mut().for_each(|part| part.share /= share);
+        let id = std::mem::replace(&mut inner[0].id, spare);
+        let mut node = Self::Split {
+            beside: *beside,
+            parts: inner,
+        };
+        node.join(side, new);
+        parts.insert(first, Part { id, share, node });
     }
 
     /// Takes a window out; the others get its space. Not for the only one.
@@ -529,6 +595,29 @@ impl Tab {
     }
 }
 
+/// Where a window stood, to open it there again once it has closed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Berth {
+    /// Those it stood beside; none when it was alone in its tab.
+    beside: Vec<WindowId>,
+    side: Side,
+    share: f64,
+    /// All windows of its tab had the same size.
+    even: bool,
+    /// The others of its tab, and which one that was.
+    others: Vec<WindowId>,
+    tab: usize,
+}
+
+impl Berth {
+    pub fn renumber(&mut self, window: WindowId, new: WindowId) {
+        let known = self.beside.iter_mut().chain(&mut self.others);
+        for id in known.filter(|id| **id == window) {
+            *id = new;
+        }
+    }
+}
+
 /// All tabs of an app window.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Layout {
@@ -719,6 +808,66 @@ impl Layout {
         let closes = self.tabs.len() > 1;
         self.close_tab(tab);
         closes
+    }
+
+    pub fn berth(&self, window: WindowId) -> Option<Berth> {
+        let at = self.tab_of(window)?;
+        let tab = &self.tabs[at];
+        let (beside, side, share) =
+            tab.root
+                .stands(window)
+                .unwrap_or((Vec::new(), Side::Right, 0.5));
+        let mut others = tab.windows();
+        others.retain(|other| *other != window && !beside.contains(other));
+        Some(Berth {
+            beside,
+            side,
+            share,
+            even: tab.root.is_even(),
+            others,
+            tab: at,
+        })
+    }
+
+    /// Opens a window where one has closed, as near as can be, and leaves the
+    /// keyboard where it is.
+    pub fn reopen(&mut self, berth: &Berth) -> WindowId {
+        let window = self.id();
+        let (line, spare) = (self.id(), self.id());
+        let known = berth.beside.iter().chain(&berth.others);
+        let tabs: Vec<usize> = known.filter_map(|id| self.tab_of(*id)).collect();
+        let Some(tab) = tabs.first() else {
+            let at = berth.tab.min(self.tabs.len());
+            self.tabs.insert(at, Tab::new(window));
+            if at <= self.current {
+                self.current += 1;
+            }
+            return window;
+        };
+        let tab = &mut self.tabs[*tab];
+        let near = |id: &WindowId| tab.root.has(*id).then_some(*id);
+        let near: Vec<WindowId> = berth.beside.iter().filter_map(near).collect();
+        let part = Part {
+            id: line,
+            share: berth.share,
+            node: Node::Window(window),
+        };
+        if near.is_empty() {
+            tab.root.join(berth.side, part);
+        } else {
+            tab.root.put_back(&near, berth.side, part, spare);
+        }
+        if berth.even {
+            tab.root.even_out();
+        }
+        tab.zoomed = false;
+        tab.recent.push(window);
+        window
+    }
+
+    /// A number for something that is in no window.
+    pub fn number(&mut self) -> WindowId {
+        self.id()
     }
 
     /// Gives a window another number, and leaves it where it stands.
@@ -1074,6 +1223,71 @@ mod tests {
         let heights: Vec<f64> = layout.shown().0.iter().map(|(_, r)| r.height).collect();
         assert_eq!(layout.windows_of(0), [1, c, d]);
         assert_eq!(heights, [200.0, 199.0, 200.0]);
+    }
+
+    #[test]
+    fn a_window_that_closed_opens_where_it_stood() {
+        for seed in 0..300_u64 {
+            let mut state = seed;
+            let mut roll = |sides: usize| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (state >> 33) as usize % sides
+            };
+            let mut layout = layout();
+            layout.set_space(Space {
+                width: 4001.0,
+                height: 3001.0,
+                ..*layout.space()
+            });
+            for _ in 0..1 + roll(7) {
+                let windows = layout.windows_of(0);
+                layout.set_focus(windows[roll(windows.len())]);
+                let side = [Side::Left, Side::Down, Side::Up, Side::Right][roll(4)];
+                if layout.split(side, None).is_some() && roll(3) == 0 {
+                    layout.grow(side.beside(), 5.0);
+                }
+            }
+            let (before, _) = layout.shown();
+            let windows = layout.windows_of(0);
+            let closed = windows[roll(windows.len())];
+            let berth = layout.berth(closed).unwrap();
+            layout.close(closed);
+            let focus = layout.focus();
+            let new = layout.reopen(&berth);
+            assert!(layout.is_sound(), "seed {seed}");
+            assert_eq!(layout.focus(), focus);
+            let (after, _) = layout.shown();
+            for ((id, was), (now, is)) in before.iter().zip(&after) {
+                assert_eq!(if *id == closed { new } else { *id }, *now, "seed {seed}");
+                let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
+                assert!(
+                    near(was.x, is.x) && near(was.y, is.y) && near(was.width, is.width),
+                    "seed {seed}: {was:?} {is:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_whose_neighbours_or_tab_are_gone_opens_near_there() {
+        let mut layout = layout();
+        let right = layout.split(Side::Right, None).unwrap();
+        let below = layout.split(Side::Down, None).unwrap();
+        let berth = layout.berth(below).unwrap();
+        layout.close(below);
+        layout.close(right);
+        let new = layout.reopen(&berth);
+        assert_eq!(layout.windows_of(0), [1, new]);
+
+        let alone = layout.new_tab();
+        let berth = layout.berth(alone).unwrap();
+        layout.close(alone);
+        assert_eq!(layout.tab_count(), 1);
+        let new = layout.reopen(&berth);
+        assert_eq!((layout.current(), layout.tab_of(new)), (0, Some(1)));
+        assert!(layout.is_sound());
     }
 
     #[test]

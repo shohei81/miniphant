@@ -302,3 +302,246 @@ fn as_many_steps_back_as_one_went_lead_to_where_one_began() {
         }
     }
 }
+
+/// `1` beside `2`, which came after `3` in its window; the keyboard in it.
+fn beside() -> App {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let split = true;
+    app.clicks(Click::Session {
+        session: mac("3"),
+        split,
+    });
+    app.goes_to(mac("2"));
+    app.runs("window.wider");
+    assert_eq!(app.views(), ["1", "2*"]);
+    app
+}
+
+/// The hub ends what it was told to, and tells of each session that starts,
+/// which is as the one of this number was.
+fn obeys(app: &mut App, like: &str, new: &str) {
+    let effects = std::mem::take(&mut app.effects);
+    let mut machines = app.desk.machines.clone();
+    let before = super::machines();
+    for effect in effects {
+        match effect {
+            Effect::Close(session) | Effect::CloseAndRemove(session) => {
+                machines[0]
+                    .sessions
+                    .retain(|info| info.id != session.session);
+            }
+            Effect::Start { window, .. } => {
+                app.desk.opened(window, mac(new));
+                let mut sessions = before[0].sessions.iter();
+                let info = sessions.find(|info| info.id == like).unwrap().clone();
+                machines[0].sessions.push(SessionInfo {
+                    id: new.into(),
+                    ..info
+                });
+            }
+            _ => {}
+        }
+    }
+    let response = app.desk.set_machines(machines);
+    app.take(response);
+}
+
+#[test]
+fn ending_keeps_the_windows_and_undoing_it_gives_them_back() {
+    let mut app = beside();
+    let frames = |app: &App| -> Vec<_> {
+        let windows = app.shown().windows.into_iter();
+        windows.map(|window| window.frame).collect()
+    };
+    let before = frames(&app);
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    assert_eq!(app.views(), ["1", "3*"], "what was there before");
+    app.runs("session.reopen");
+    assert_eq!(app.views(), ["1", "starting*"]);
+    obeys(&mut app, "2", "9");
+    assert_eq!(
+        (app.views(), frames(&app)),
+        (vec!["1".into(), "9*".into()], before.clone())
+    );
+    app.runs("jump.back");
+    assert_eq!(app.views(), ["1", "3*"]);
+
+    // The same when the window has closed since, and the app with it.
+    let mut app = beside();
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    app.runs("window.close");
+    assert_eq!(app.views(), ["1*"]);
+    let mut desk = Desk::new(Some(&app.desk.save()));
+    desk.chats.insert(mac("9"), false);
+    let mut machines = app.desk.machines.clone();
+    machines[0].sessions.retain(|info| info.id != "2");
+    let mut app = App::from(desk);
+    app.machines(machines);
+    app.runs("session.reopen");
+    obeys(&mut app, "2", "9");
+    assert_eq!(
+        (app.views(), frames(&app)),
+        (vec!["1".into(), "9*".into()], before)
+    );
+}
+
+#[test]
+fn undoing_waits_for_what_is_still_ending() {
+    let mut app = beside();
+    app.runs("session.close");
+    let close = std::mem::take(&mut app.effects);
+    assert_eq!(app.runs("session.close"), [], "it is on its way");
+    assert_eq!(app.runs("session.reopen"), []);
+    app.effects = close;
+    obeys(&mut app, "", "");
+    assert!(matches!(app.effects[..], [Effect::Start { .. }]));
+    assert_eq!(app.views(), ["1", "starting*"]);
+}
+
+#[test]
+fn a_second_press_never_ends_what_came_there_by_itself() {
+    let mut app = beside();
+    app.status_of(&mac("3"), Status::Idle);
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    assert_eq!(app.views(), ["1", "3*"]);
+    assert_eq!(app.runs("session.close"), []);
+    assert_eq!(
+        app.message(),
+        "claude  site is what is here now. The same again ends it"
+    );
+    assert_eq!(app.runs("session.close"), [Effect::Close(mac("3"))]);
+
+    // One that works ends by itself between the two.
+    let mut app = beside();
+    app.status_of(&mac("3"), Status::Idle);
+    app.status_of(&mac("2"), Status::Working);
+    app.runs("session.close");
+    app.session(&mac("2"), |_| false);
+    assert_eq!(app.runs("session.close"), []);
+    // In a list, too, where the cursor has gone on.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.status_of(&mac("2"), Status::Working);
+    app.status_of(&mac("3"), Status::Idle);
+    app.runs("sidebar.focus");
+    app.keys("ggj");
+    assert_eq!(app.runs("session.close"), []);
+    app.session(&mac("2"), |_| false);
+    assert_eq!(app.shown().sidebar.cursor, Some(mac("3")));
+    assert_eq!(app.runs("session.close"), []);
+    app.keys("k");
+    assert_eq!(app.runs("session.close"), [Effect::Close(mac("1"))]);
+}
+
+#[test]
+fn sessions_are_ended_in_the_sidebar_as_lines_are_and_come_back_together() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.status_of(&mac("3"), Status::Idle);
+    app.runs("sidebar.focus");
+    app.keys("gg");
+    let close =
+        |ids: &[&str]| -> Vec<Effect> { ids.iter().map(|id| Effect::Close(mac(id))).collect() };
+    assert_eq!(app.keys("2dd"), close(&["1", "2"]));
+    assert_eq!(app.shown().sidebar.cursor, Some(mac("3")));
+    obeys(&mut app, "", "");
+    assert_eq!(app.message(), "2 sessions have ended. ␣bu opens them again");
+    assert_eq!(app.views(), ["empty*"]);
+    app.keys("u");
+    let starts = |app: &App| {
+        let effects = app.effects.iter();
+        effects
+            .filter(|effect| matches!(effect, Effect::Start { .. }))
+            .count()
+    };
+    assert_eq!(starts(&app), 2);
+    assert!(app.shown().sidebar.focused);
+    assert_eq!(app.views(), ["starting*"], "one was in no window");
+
+    // What is selected.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.status_of(&mac("3"), Status::Idle);
+    app.runs("sidebar.focus");
+    app.keys("ggjVj");
+    assert_eq!(app.mode(), Mode::VisualLine);
+    let listed = app.shown().sidebar.listed.into_iter();
+    let selected: Vec<bool> = listed.map(|row| row.selected).collect();
+    assert_eq!(selected, [false, true, true, false]);
+    assert_eq!(app.keys("x"), close(&["2", "3"]));
+    assert_eq!(app.mode(), Mode::Normal);
+    app.keys("V<Esc>");
+    assert!(
+        app.shown().sidebar.focused,
+        "that ended the selection alone"
+    );
+
+    // Several of which one works are asked about, with their names.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.does("session.overview");
+    app.keys("ggj");
+    assert_eq!(app.keys("9dd"), []);
+    let Some(crate::Sheet::End(card)) = app.shown().sheet else {
+        panic!("there is a question");
+    };
+    assert_eq!(card.title, "End 4 sessions?");
+    let text = card.text.unwrap();
+    assert!(
+        text.ends_with("shell  dotfiles\nOne of them is still working."),
+        "{text}"
+    );
+    assert_eq!(card.choices.len(), 1);
+    app.keys("<CR>");
+    assert_eq!(app.effects.len(), 4);
+}
+
+#[test]
+fn the_other_sessions_at_rest_end_after_a_question() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    assert_eq!(app.runs("session.close_others"), []);
+    let Some(crate::Sheet::End(card)) = app.shown().sheet else {
+        panic!("there is a question");
+    };
+    // `3` waits, and `7` is on another machine.
+    assert_eq!(card.title, "End shell  dotfiles?");
+    assert_eq!(app.keys("<Esc>"), []);
+    app.runs("session.close_others");
+    assert_eq!(app.keys("1"), [Effect::Close(mac("2"))]);
+}
+
+/// Goes, looks and closes at random.
+fn walk(seed: u64) -> App {
+    let mut dice = Dice(seed);
+    let mut app = App::on(mac("1"), Typing::Normal);
+    for _ in 0..40 {
+        match dice.roll(8) {
+            0..=3 => go_somewhere(&mut app, &mut dice),
+            4 => app.does("window.close"),
+            5 => app.does("read.close"),
+            6 => {
+                let command = ["window.next", "tab.next", "jump.back", "jump.forward"];
+                app.does(command[dice.roll(4)]);
+            }
+            _ => app.does("tab.close"),
+        }
+    }
+    app
+}
+
+#[test]
+fn no_walk_ends_where_there_is_no_way_on() {
+    for seed in 0..300 {
+        let leads_on = ["jump.back", "read.close", "window.close"]
+            .iter()
+            .any(|way| {
+                let mut app = walk(seed);
+                let shown = (app.here(), app.views(), app.shown().tabs.len());
+                app.does(way);
+                shown != (app.here(), app.views(), app.shown().tabs.len())
+            });
+        let app = walk(seed);
+        // One window with nothing before it is where it all begins.
+        let is_first = app.desk.panes.len() == 1;
+        assert!(leads_on || is_first, "seed {seed}: {:?}", app.views());
+    }
+}

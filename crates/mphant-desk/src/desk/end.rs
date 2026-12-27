@@ -1,73 +1,153 @@
-//! Ending a session, and what becomes of the working tree its hub made for it.
+//! Ending sessions, and what becomes of the working trees their hub made for
+//! them.
 
 use std::time::Instant;
 
-use super::{Desk, Over, label};
+use super::{CONFIRM, Desk, Over, label};
 use crate::key::{Code, Key};
 use crate::picker::{Picker, short};
 use crate::{
-    AskCard, CardChoice, ChoiceKind, Effect, SessionRef, Sheet, SheetAction, Status, icon,
+    AskCard, CardChoice, ChoiceKind, Effect, SessionInfo, SessionRef, Sheet, SheetAction, Status,
+    Target, TextLine, icon,
 };
 
-/// A session is to end, and the user says whether its working tree goes too.
+/// Sessions are to end, and the user says so once more, or whether their
+/// working trees go too.
 #[derive(Debug)]
 pub(super) struct Ending {
-    session: SessionRef,
+    sessions: Vec<SessionRef>,
     /// That is the answer chosen.
     removes: bool,
     /// The list it was chosen in, which comes back.
     list: Option<Box<Picker>>,
 }
 
+/// How sessions are to end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct End {
+    /// Also while they work, without a question.
+    pub force: bool,
+    /// Their working trees go as well.
+    pub tree: bool,
+}
+
+/// A session the user ended here, until its machine lists it no more.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Closing {
+    /// Its working tree goes with it.
+    pub removes: bool,
+    /// Those of one command have the same number, and open again together.
+    pub batch: u32,
+}
+
 impl Desk {
-    /// Ends a session. Asks once more while it works, or what becomes of its
-    /// working tree.
-    pub(super) fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
-        if self.machine_problem(&session) {
-            return;
+    /// Ends the session here, or in a list as many as there are meant.
+    pub(super) fn end_here(&mut self, count: Option<u32>, how: End, out: &mut Vec<Effect>) {
+        let sessions = if self.sidebar.focused || self.in_overview() {
+            self.meant_in_list(count.unwrap_or(1) as usize)
+        } else {
+            self.session_here().into_iter().collect()
+        };
+        if sessions.is_empty() {
+            let text = self.tr("There is no session here", "ここにセッションはありません");
+            return self.say(text, false);
         }
-        let asked = self
-            .confirm
-            .take()
-            .is_some_and(|(asked, _)| asked == session);
-        if self.may_remove_tree(&session) {
-            let list = match self.over.take() {
-                Some(Over::Picker(list)) => Some(list),
-                _ => None,
-            };
-            self.over = Some(Over::End(Ending {
-                session,
-                removes: false,
-                list,
-            }));
-            return;
-        }
-        let info = self.info(&session);
-        let works = info
-            .filter(|info| info.status == Status::Working)
-            .map(label);
-        if let Some(name) = works
-            && !asked
-        {
-            let text = if self.japanese {
-                format!("{name}は作業中です。もう一度押すと終了します")
-            } else {
-                format!("{name} is still working. The same again ends it")
-            };
-            self.say(&text, false);
-            self.confirm = Some((session, Instant::now()));
-            return;
-        }
-        self.close(session, false, out);
+        self.end_all(sessions, how, out);
     }
 
-    fn close(&mut self, session: SessionRef, removes: bool, out: &mut Vec<Effect>) {
-        self.closing.insert(session.clone(), removes);
-        out.push(if removes {
-            Effect::CloseAndRemove(session)
-        } else {
-            Effect::Close(session)
+    /// The other sessions of this machine that are at rest.
+    pub(super) fn end_others(&mut self) {
+        let Some(here) = self.some_session() else {
+            return;
+        };
+        let rests = |info: &SessionInfo| {
+            matches!(info.status, Status::Idle | Status::Done) && info.subagents == 0
+        };
+        let others = self.sessions();
+        let others = others.map(|(machine, info)| (SessionRef::of(machine, info), info));
+        let others = others.filter(|(session, info)| {
+            session.machine == here.machine && *session != here && rests(info)
         });
+        let others: Vec<SessionRef> = others.map(|(session, _)| session).collect();
+        if others.is_empty() {
+            let text = self.tr(
+                "No other session is at rest here",
+                "休止中のセッションはほかにありません",
+            );
+            return self.say(text, false);
+        }
+        if !self.machine_problem(&here) {
+            self.ask_ending(others);
+        }
+    }
+
+    /// Ends sessions. Asks once more about one that works, and what becomes of
+    /// working trees.
+    pub(super) fn end_all(
+        &mut self,
+        mut sessions: Vec<SessionRef>,
+        how: End,
+        out: &mut Vec<Effect>,
+    ) {
+        let asked = self.confirm.take().map(|(asked, _)| asked);
+        let came = self.came_up.take().filter(|at| at.elapsed() < CONFIRM);
+        // Pressed twice: it is on its way.
+        sessions.retain(|session| !self.closing.contains_key(session));
+        if sessions.iter().any(|session| self.machine_problem(session)) {
+            return;
+        }
+        let has_tree = sessions.iter().any(|session| self.may_remove_tree(session));
+        let works = |session: &SessionRef| {
+            let info = self.info(session);
+            info.is_some_and(|info| info.status == Status::Working)
+        };
+        let many = sessions.len() > 1;
+        if !how.force && (has_tree && !how.tree || many && sessions.iter().any(works)) {
+            return self.ask_ending(sessions);
+        }
+        if let [session] = &sessions[..]
+            && !how.force
+            && asked.as_ref() != Some(session)
+        {
+            // What was meant for one that has gone is not for the next.
+            let is_other = came.is_some() || asked.is_some();
+            let name = self.info(session).map(label).unwrap_or_default();
+            let text = if works(session) {
+                self.tr(
+                    "{} is still working. The same again ends it, or :bd!",
+                    "{}は作業中です。もう一度押すか :bd! で終了します",
+                )
+            } else if is_other {
+                self.tr(
+                    "{} is what is here now. The same again ends it",
+                    "ここにあるのは{}です。もう一度押すと終了します",
+                )
+            } else {
+                ""
+            };
+            if !text.is_empty() {
+                let text = text.replace("{}", &name);
+                self.confirm = Some((session.clone(), Instant::now()));
+                return self.say(&text, false);
+            }
+        }
+        self.close(sessions, how.tree, out);
+    }
+
+    fn close(&mut self, sessions: Vec<SessionRef>, removes: bool, out: &mut Vec<Effect>) {
+        self.batch += 1;
+        let batch = self.batch;
+        for session in sessions {
+            let removes = removes && self.may_remove_tree(&session);
+            self.closing
+                .insert(session.clone(), Closing { removes, batch });
+            out.push(if removes {
+                Effect::CloseAndRemove(session)
+            } else {
+                Effect::Close(session)
+            });
+        }
+        self.go_past_ending();
     }
 
     /// Its hub made its working tree. That of a shell stays with the session
@@ -82,10 +162,85 @@ impl Desk {
     /// session goes on.
     pub fn not_ended(&mut self, session: &SessionRef, problem: &str) {
         self.closing.remove(session);
+        self.undoes = false;
         self.say(problem, true);
     }
 
+    /// The sessions of a list that are selected, or so many from the cursor on.
+    fn meant_in_list(&self, count: usize) -> Vec<SessionRef> {
+        if self.sidebar.focused {
+            let selected = self.selected_in_sidebar();
+            if !selected.is_empty() {
+                return selected;
+            }
+            let listed = self.listed_refs().into_iter();
+            let from_here = listed.skip_while(|one| Some(one) != self.sidebar.cursor.as_ref());
+            return from_here.take(count).collect();
+        }
+        let Some(text) = &self.pane().text else {
+            return Vec::new();
+        };
+        let session = |line: &TextLine| match &line.target {
+            Some(Target::Session { session }) => Some(session.clone()),
+            _ => None,
+        };
+        if text.selection().is_some() {
+            let (_, lines) = text.lines_here();
+            return lines.iter().filter_map(session).collect();
+        }
+        // Between two groups stand headings; on one there is nothing to end.
+        let lines = text.lines_below();
+        if lines.first().is_none_or(|line| line.target.is_none()) {
+            return Vec::new();
+        }
+        lines.iter().filter_map(session).take(count).collect()
+    }
+
+    /// The cursor of the list it is in goes on to the next session that stays,
+    /// else to the one before.
+    fn go_past_ending(&mut self) {
+        if self.sidebar.focused {
+            self.sidebar.anchor = None;
+            let listed = self.listed_refs();
+            let here = |one: &SessionRef| Some(one) == self.sidebar.cursor.as_ref();
+            let at = listed.iter().position(here).unwrap_or(0);
+            let stays = |one: &&SessionRef| !self.closing.contains_key(one);
+            let next = listed[at..].iter().find(stays);
+            let next = next.or_else(|| listed[..at].iter().rfind(stays));
+            if let Some(next) = next {
+                self.sidebar.cursor = Some(next.clone());
+            }
+        } else if self.in_overview() {
+            let closing = std::mem::take(&mut self.closing);
+            if let Some(text) = &mut self.pane_mut().text {
+                text.unselect();
+                text.go_past(|line| match &line.target {
+                    Some(Target::Session { session }) => !closing.contains_key(session),
+                    _ => false,
+                });
+            }
+            self.closing = closing;
+        }
+    }
+
     // ── The question ───────────────────────────────────────────────────
+
+    fn ask_ending(&mut self, sessions: Vec<SessionRef>) {
+        let list = match self.over.take() {
+            Some(Over::Picker(list)) => Some(list),
+            _ => None,
+        };
+        self.over = Some(Over::End(Ending {
+            sessions,
+            removes: false,
+            list,
+        }));
+    }
+
+    fn has_trees(&self, ending: &Ending) -> bool {
+        let mut sessions = ending.sessions.iter();
+        sessions.any(|session| self.may_remove_tree(session))
+    }
 
     /// False for a key of the app's own menu.
     pub(super) fn ending_key(
@@ -132,26 +287,25 @@ impl Desk {
     }
 
     pub(super) fn answer_ending(&mut self, action: SheetAction, out: &mut Vec<Effect>) {
-        let Some(session) = self.leave_ending() else {
-            return;
-        };
+        let sessions = self.leave_ending();
         let removes = action == SheetAction::Remove;
-        if (removes || action == SheetAction::Keep) && !self.machine_problem(&session) {
-            self.close(session, removes, out);
+        let ends = removes || action == SheetAction::Keep;
+        if ends && !sessions.iter().any(|session| self.machine_problem(session)) {
+            self.close(sessions, removes, out);
         }
     }
 
-    /// Closes the question. Which session it was about.
-    fn leave_ending(&mut self) -> Option<SessionRef> {
+    /// Closes the question. Which sessions it was about.
+    fn leave_ending(&mut self) -> Vec<SessionRef> {
         match self.over.take() {
             Some(Over::End(ending)) => {
                 self.over = ending.list.map(Over::Picker);
                 self.refresh_picker();
-                Some(ending.session)
+                ending.sessions
             }
             over => {
                 self.over = over;
-                None
+                Vec::new()
             }
         }
     }
@@ -165,11 +319,18 @@ impl Desk {
         }
     }
 
-    /// Nothing is left to ask about a session that has ended by itself.
+    /// Nothing is left to ask about sessions that have ended by themselves.
     pub(super) fn settle_ending(&mut self) {
-        if let Some(Over::End(ending)) = &self.over
-            && self.info(&ending.session).is_none()
-        {
+        let Some(Over::End(mut ending)) = self.over.take_if(|over| matches!(over, Over::End(_)))
+        else {
+            return;
+        };
+        ending
+            .sessions
+            .retain(|session| self.info(session).is_some());
+        let is_over = ending.sessions.is_empty();
+        self.over = Some(Over::End(ending));
+        if is_over {
             self.leave_ending();
         }
     }
@@ -178,8 +339,13 @@ impl Desk {
         let Some(Over::End(ending)) = &self.over else {
             return None;
         };
-        let info = self.info(&ending.session)?;
-        let home = self.home(&ending.session.machine);
+        let infos: Vec<&SessionInfo> = ending
+            .sessions
+            .iter()
+            .filter_map(|session| self.info(session))
+            .collect();
+        let first = *infos.first()?;
+        let home = self.home(&ending.sessions[0].machine);
         let answer = |label: &str, detail: Option<String>, kind| CardChoice {
             label: label.into(),
             detail,
@@ -190,29 +356,59 @@ impl Desk {
             "Its branch stays when it has commits of its own",
             "独自のコミットがあるブランチは残ります",
         );
-        let works = info.status == Status::Working;
-        let works = works.then(|| self.tr("It is still working.", "まだ作業中です。").into());
+        let work = infos.iter();
+        let work = work.filter(|info| info.status == Status::Working).count();
+        let is_one = infos.len() == 1;
+        let works = match (work, is_one, self.japanese) {
+            (0, ..) => None,
+            (_, true, false) => Some("It is still working.".into()),
+            (_, true, true) => Some("まだ作業中です。".into()),
+            (1, _, false) => Some("One of them is still working.".into()),
+            (_, _, false) => Some(format!("{work} of them are still working.")),
+            (_, _, true) => Some(format!("うち{work}件はまだ作業中です。")),
+        };
+        let has_trees = self.has_trees(ending);
+        let (title, names) = if is_one {
+            let title = self.tr("End {}?", "{}を終了しますか？");
+            (title.replace("{}", &label(first)), None)
+        } else {
+            let title = self.tr("End {} sessions?", "{}件のセッションを終了しますか？");
+            let names: Vec<String> = infos.iter().map(|info| label(info)).collect();
+            let title = title.replace("{}", &infos.len().to_string());
+            (title, Some(names.join("\n")))
+        };
+        let text: Vec<String> = names.into_iter().chain(works).collect();
+        let keep = match (has_trees, is_one) {
+            (false, true) => self.tr("End it", "終了する"),
+            (false, false) => self.tr("End them", "すべて終了する"),
+            (true, true) => self.tr(
+                "End and keep its working tree",
+                "終了してワークツリーを残す",
+            ),
+            (true, false) => self.tr(
+                "End and keep the working trees",
+                "終了してワークツリーを残す",
+            ),
+        };
+        let folder = first.cwd.as_deref().filter(|_| is_one && has_trees);
+        let mut choices = vec![answer(
+            keep,
+            folder.map(|cwd| short(cwd, home)),
+            ChoiceKind::Pick,
+        )];
+        if has_trees {
+            let remove = if is_one {
+                self.tr("End and remove it", "終了してワークツリーも削除")
+            } else {
+                self.tr("End and remove them", "終了してワークツリーも削除")
+            };
+            choices.push(answer(remove, Some(branch.into()), ChoiceKind::Deny));
+        }
         Some(Sheet::End(AskCard {
-            title: self
-                .tr("End {}?", "{}を終了しますか？")
-                .replace("{}", &label(info)),
-            icon: icon::agent(info.agent.as_deref()),
-            text: works,
-            choices: vec![
-                answer(
-                    self.tr(
-                        "End and keep its working tree",
-                        "終了してワークツリーを残す",
-                    ),
-                    info.cwd.as_deref().map(|cwd| short(cwd, home)),
-                    ChoiceKind::Pick,
-                ),
-                answer(
-                    self.tr("End and remove it", "終了してワークツリーも削除"),
-                    Some(branch.into()),
-                    ChoiceKind::Deny,
-                ),
-            ],
+            title,
+            icon: icon::agent(first.agent.as_deref()),
+            text: (!text.is_empty()).then(|| text.join("\n")),
+            choices,
             chosen: Some(ending.removes.into()),
         }))
     }

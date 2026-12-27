@@ -84,16 +84,19 @@ fn tabs_are_opened_chosen_and_closed_by_keys() {
 }
 
 #[test]
-fn closing_the_last_window_leaves_an_empty_one_and_ends_nothing() {
+fn closing_a_window_ends_nothing_and_the_last_one_stays() {
     let mut app = two();
     let effects = app.runs("window.close").to_vec();
     assert_eq!(effects, []);
     assert_eq!(app.views(), ["1*"]);
+    assert_eq!(app.message(), "shell  dotfiles goes on. ^^ shows it again");
     app.runs("window.close");
-    assert_eq!(app.views(), ["empty*"]);
-    app.runs("window.close");
-    assert_eq!(app.views(), ["empty*"]);
+    assert_eq!(app.views(), ["1*"]);
+    let last = "This is the last window. :qa quits, and sessions go on";
+    assert_eq!(app.message(), last);
     assert_eq!(app.effects, []);
+    app.runs("session.alternate");
+    assert_eq!(app.views(), ["2*"]);
     assert_eq!(app.shown().sidebar.listed.len(), 4);
 }
 
@@ -118,7 +121,7 @@ fn a_window_of_an_agent_that_ended_says_so() {
     let windows = app.shown().windows;
     assert_eq!(
         windows[0].problem.as_deref(),
-        Some("omp  miniphant has ended. ␣bu opens it again")
+        Some("omp  miniphant has ended. ␣bu opens it again, without its conversation")
     );
 }
 
@@ -314,6 +317,7 @@ fn ending_a_session_that_works_is_asked_about_once() {
     assert_eq!(app.keys("<Space>ak"), [Effect::Close(lab("7"))]);
 
     // Too late.
+    let mut app = App::on(lab("7"), Typing::Normal);
     app.keys("<Space>ak");
     app.waits();
     assert_eq!(app.message(), "");
@@ -698,7 +702,7 @@ fn sessions_that_are_gone_when_the_app_opens_leave_no_dead_windows() {
             (session(mac("1")), None),
             (
                 View::Empty,
-                Some("claude  site has ended. ␣bu opens it again".into())
+                Some("claude  site has ended. ␣bu opens it again, without its conversation".into())
             ),
             (session(lab("7")), None),
         ]

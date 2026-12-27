@@ -118,6 +118,7 @@ impl Desk {
         let (before, after) = tabs.split_at(self.first_tab.min(tabs.len()));
         let alike = self.alike();
         let heard: Vec<_> = self.heard().collect();
+        let selected = self.selected_in_sidebar();
         Shown {
             mode,
             tabs_before: count(before),
@@ -145,6 +146,7 @@ impl Desk {
                             removed,
                             subagents: info.subagents,
                             pinned: info.pinned,
+                            selected: selected.contains(&session),
                             session,
                         }
                     })
@@ -180,6 +182,18 @@ impl Desk {
             text,
             key: self.keys_of("read.close").unwrap_or_default(),
         })
+    }
+
+    pub(super) fn selected_in_sidebar(&self) -> Vec<SessionRef> {
+        let (Some(anchor), Some(cursor)) = (&self.sidebar.anchor, &self.sidebar.cursor) else {
+            return Vec::new();
+        };
+        let listed = self.listed_refs();
+        let find = |session| listed.iter().position(|other| other == session);
+        match find(anchor).zip(find(cursor)) {
+            Some((a, b)) => listed[a.min(b)..=a.max(b)].to_vec(),
+            None => Vec::new(),
+        }
     }
 
     pub(super) fn alike(&self) -> Alike<'_> {
@@ -234,6 +248,7 @@ impl Desk {
             Some(Typing::Program) => Mode::Program,
             Some(Typing::Normal) => Mode::Normal,
             None if self.in_composer() => self.composer_mode(),
+            None if self.sidebar.anchor.is_some() => Mode::VisualLine,
             None => {
                 let selection = if self.reads_text() {
                     self.pane().text.as_ref().and_then(|text| text.selection())
