@@ -291,9 +291,13 @@ fn message(channel: u32, shown: Shown) -> Message {
 
 /// A session whose conversation the connection follows.
 enum Following {
-    /// Its history is being read. What changes meanwhile goes after it. Holds
-    /// the reader the connection held before it asked anew.
-    Reading(Option<Arc<Followed>>),
+    /// Its history is being read for the request `id`, the last one that asked
+    /// for it. What changes meanwhile goes after it. Holds the reader the
+    /// connection held before it asked anew.
+    Reading {
+        id: u64,
+        held: Option<Arc<Followed>>,
+    },
     /// It has heard the updates up to `rev` with the history.
     Open { followed: Arc<Followed>, rev: u64 },
 }
@@ -336,7 +340,7 @@ impl Unheard {
 
     /// The next one, but for sessions whose history is to be heard before.
     fn next(&mut self, following: &HashMap<String, Following>) -> Option<Message> {
-        let reads = |of: &str| matches!(following.get(of), Some(Following::Reading(_)));
+        let reads = |of: &str| matches!(following.get(of), Some(Following::Reading { .. }));
         let at = self.0.iter().position(|(of, _)| !reads(of))?;
         let (_, change) = self.0.remove(at)?;
         Some(Message::text(&*change.json))
@@ -572,7 +576,7 @@ impl Connection {
                 self.unheard.forget(&session);
                 let held = match self.following.remove(&session) {
                     Some(Following::Open { followed, .. }) => Some(followed),
-                    Some(Following::Reading(held)) => held,
+                    Some(Following::Reading { held, .. }) => held,
                     None if self.following.len() >= MAX_FOLLOWED => {
                         let e = anyhow::anyhow!(
                             "this connection follows {MAX_FOLLOWED} sessions already"
@@ -582,7 +586,7 @@ impl Connection {
                     None => None,
                 };
                 self.following
-                    .insert(session.clone(), Following::Reading(held));
+                    .insert(session.clone(), Following::Reading { id, held });
                 let hub = self.hub.clone();
                 self.spawn(async move {
                     let history = hub.session_history(&session, limit).await;
@@ -810,8 +814,12 @@ impl Connection {
                 } = match history {
                     Ok(history) => history,
                     Err(e) => {
-                        self.following.remove(&session);
-                        self.unheard.forget(&session);
+                        // One that was asked for since goes on.
+                        let now = self.following.get(&session);
+                        if matches!(now, Some(Following::Reading { id: by, .. }) if *by == id) {
+                            self.following.remove(&session);
+                            self.unheard.forget(&session);
+                        }
                         return self.answer(&failed(id, &e));
                     }
                 };
@@ -855,7 +863,7 @@ impl Connection {
     fn follow(&mut self, event: SessionEvent) {
         let heard = match self.following.get(&*event.session) {
             Some(Following::Open { rev, .. }) => *rev,
-            Some(Following::Reading(_)) => 0,
+            Some(Following::Reading { .. }) => 0,
             None => return,
         };
         for change in event.changes.iter().filter(|change| change.rev > heard) {
@@ -1456,7 +1464,8 @@ mod tests {
             message: Some(message),
             json: json.into(),
         };
-        let mut following = HashMap::from([("1".to_owned(), Following::Reading(None))]);
+        let reading = Following::Reading { id: 1, held: None };
+        let mut following = HashMap::from([("1".to_owned(), reading)]);
         unheard.push(&one, change(1, 1, "in the history".into()));
         // An agent writes on for as long as the device does not read.
         for rev in 2..=1000 {

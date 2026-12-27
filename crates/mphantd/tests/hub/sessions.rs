@@ -1463,6 +1463,63 @@ async fn a_long_conversation_arrives_whole_and_drops_nobody() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_asked_for_again_is_followed_though_the_first_time_failed() {
+    let home = Home::new("askedagain");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let shell = laptop.open(&home.project(), None).await;
+    let large = MAX_TRANSFER_BYTES as usize;
+    std::fs::write(home.project().join("large"), vec![7; large]).unwrap();
+    let mut phone = Device::connect(&home, &hub, "phone", false).await;
+    let download = Command::Download {
+        session: shell.clone(),
+        path: "large".into(),
+        channel: 3,
+    };
+    phone.ask(download).await;
+    // It reads nothing while more comes than the network holds, so that it is
+    // told only later what became of its commands.
+    let credit = Frame::Credit {
+        channel: 3,
+        bytes: large as u32,
+    };
+    phone.hub.send_frame(credit).await.unwrap();
+    let moment = Duration::from_millis(500);
+    tokio::time::sleep(moment).await;
+
+    let next = shell.parse::<u64>().unwrap() + 1;
+    let chat = Command::SessionChat {
+        session: next.to_string(),
+        limit: 10,
+    };
+    phone.hub.send(chat.clone()).await.unwrap();
+    tokio::time::sleep(moment).await;
+    let claude = laptop.open(&home.project(), Some("claude")).await;
+    assert_eq!(claude, next.to_string());
+    phone.hub.send(chat).await.unwrap();
+    tokio::time::sleep(moment).await;
+    let mut answers = Vec::new();
+    let answered = timeout(WAIT, async {
+        while answers.len() < 2 {
+            answers.extend(phone.step().await);
+        }
+    });
+    answered.await.expect("no answers");
+    let [first, second] = &answers[..] else {
+        panic!("{answers:?}");
+    };
+    assert!(matches!(first, ServerMessage::Failed { .. }), "{first:?}");
+    let is_history = matches!(second, ServerMessage::SessionHistory { .. });
+    assert!(is_history, "{second:?}");
+    laptop.done(prompt(&claude, "hello")).await;
+    phone
+        .until("what is said now", |d| {
+            d.chat.iter().any(|said| said.text == "you said hello")
+        })
+        .await;
+}
+
 /// An app that sleeps while its system still takes bytes: it stays connected,
 /// and what waits for it does not grow for as long as it sleeps.
 #[tokio::test(flavor = "multi_thread")]
