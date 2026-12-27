@@ -100,6 +100,11 @@ impl Terminals {
         Ok(commands.map_or_else(Vec::new, |commands| commands.to_vec()))
     }
 
+    #[cfg(test)]
+    pub(super) fn forget_commands(&self) {
+        self.offered().known.clear();
+    }
+
     fn offered(&self) -> std::sync::MutexGuard<'_, Offered> {
         self.0.offered.lock().expect("offered lock")
     }

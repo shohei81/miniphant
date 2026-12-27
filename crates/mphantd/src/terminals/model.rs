@@ -11,7 +11,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::live::{Agent, Live};
-use super::{PASTE, SETTLES, TAKES, Terminal, Terminals, fill, insert, unix_millis};
+use super::{PASTE, SETTLES, SOON, TAKES, Terminal, Terminals, fill, insert, unix_millis};
 use crate::agents::{self, Listed, Uses, switches};
 use crate::refusal::{Refused, refuse};
 use crate::transcript::Reference;
@@ -216,7 +216,7 @@ impl Terminals {
             }
             write(terminal.key("esc"));
             let left = |live: &Live| live.field.typing == Typing::Normal;
-            terminal.shows(TAKES, left).await;
+            terminal.shows(SOON, left).await;
         }
         Ok(())
     }
@@ -231,8 +231,11 @@ impl Terminals {
                 ..wanted.clone()
             };
             let done = |live: &Live| asks(live) || live.uses(&part);
-            if !terminal.shows(TAKES, done).await {
-                self.takes(terminal, &part)?;
+            if !terminal.shows(SOON, done).await
+                && let Err(why) = self.takes(terminal, &part)
+                && !terminal.shows(TAKES, done).await
+            {
+                return Err(why);
             }
             // pi has the list open only after its text field is empty again,
             // and may name two models alike.
@@ -319,7 +322,7 @@ impl Terminals {
             _ => {}
         }
         let done = |live: &Live| field(live) && live.uses(wanted);
-        if !terminal.shows(TAKES * 2, done).await {
+        if !terminal.shows(TAKES, done).await {
             bail!(not_taken());
         }
         Ok(())
@@ -345,7 +348,7 @@ impl Terminals {
                     .is_some_and(|list| list.search == name && fits(&list.marked, &list.beside))
         };
         // The list may still turn after the first look.
-        if terminal.shows(TAKES * 2, marked).await {
+        if terminal.shows(TAKES, marked).await {
             sleep(PASTE).await;
             if marked(&terminal.live()) {
                 return self.type_into(terminal, terminal.key("enter"));
@@ -466,14 +469,11 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use mphant_protocol::Session;
-    use tokio::time::timeout;
 
     use super::super::View;
-    use super::super::tests::{listed, open, sessions, viewport};
+    use super::super::tests::{WAIT, listed, open, sessions, viewport};
     use super::*;
     use crate::agents::{Models, Offers};
-
-    const WAIT: Duration = Duration::from_secs(10);
 
     /// Says in its banner what it began with, as Claude Code does, and above
     /// its text field, which has Vim's modes, what `/model` and `/effort` came
@@ -506,7 +506,10 @@ while IFS= read -rsn1 key; do
     '/model haiku')
       printf "\033[H\033[2J$rule\r\n  Switch model?\r\n\r\n  ❯ 1. Yes\r\n    2. No\r\n\r\n  enter to confirm · esc to cancel"
       IFS= read -rsn1 key ;;
-    '/model sonnet') says 'Set model to Sonnet 5.6 and saved as your default for new sessions' ;;
+    '/model sonnet')
+      # On a busy machine what it says comes seconds after its field is empty.
+      [ -e slow ] && text= draw && sleep 3
+      says 'Set model to Sonnet 5.6 and saved as your default for new sessions' ;;
     '/model opus') says 'Set model to Opus 5.6 and saved as your default for new sessions' ;;
     '/effort '*) says "Set effort level to ${text#/effort }" ;;
     /clear)
@@ -667,8 +670,16 @@ done
     async fn a_change_is_made_as_a_whole_whoever_waits_for_it() {
         let (terminals, home, id, _view) = runs("whole").await;
         // The connection of the device that asks for it is lost.
-        let asks = terminals.set_model(&id, Some("sonnet"), Some("high"));
-        assert!(timeout(Duration::from_millis(50), asks).await.is_err());
+        let terminal = terminals.terminal(&id).unwrap();
+        let begun = async {
+            while terminal.submitting.try_lock().is_ok() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            told = terminals.set_model(&id, Some("sonnet"), Some("high")) => told.unwrap(),
+            () = begun => {}
+        }
         terminals.prompt(&id, "wait").await.unwrap();
         listed(&terminals, uses("sonnet", "high")).await;
         let (one, other) = tokio::join!(
@@ -688,6 +699,17 @@ done
                 ["/model sonnet", "/effort medium"]
             ]
         );
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_may_take_seconds_to_change_its_model() {
+        let (terminals, home, id, _view) = runs("late").await;
+        std::fs::write(home.join("proj/slow"), "").unwrap();
+        let sonnet = Some("sonnet");
+        terminals.set_model(&id, sonnet, None).await.unwrap();
+        listed(&terminals, uses("sonnet", "medium")).await;
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }

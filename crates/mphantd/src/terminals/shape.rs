@@ -19,8 +19,8 @@ use crate::typing::Field;
 
 /// How long a size has to stand still, and how long one that does not is
 /// waited for.
-const STILL: Duration = Duration::from_millis(25);
-const MOVES: Duration = Duration::from_millis(60);
+pub(super) const STILL: Duration = Duration::from_millis(25);
+pub(super) const MOVES: Duration = Duration::from_millis(60);
 
 /// How long an agent's text field cannot be read, with nothing printed,
 /// before its program is asked to draw itself anew.
@@ -280,6 +280,28 @@ mod tests {
 
     fn rows(text: &str) -> Vec<String> {
         vec![text.to_owned()]
+    }
+
+    #[test]
+    fn a_size_counts_once_it_stands_still_or_after_a_while() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let window = Arc::new(Window::new());
+        let mut settling = Settling::new(SIZE, at(0));
+        assert_eq!(settling.due(), at(25));
+        // A window that is dragged.
+        for step in 1..=5 {
+            let to = Size {
+                cols: SIZE.cols + step,
+                ..SIZE
+            };
+            settling.asks(to, &window, at(10 * u64::from(step)));
+        }
+        assert_eq!(settling.due(), at(60));
+        assert_eq!(settling.to.cols, 89);
+        let mut settling = Settling::new(SIZE, at(0));
+        settling.asks(SIZE, &window, at(20));
+        assert_eq!(settling.due(), at(25), "it is the same one");
     }
 
     #[test]

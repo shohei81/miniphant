@@ -98,8 +98,11 @@ const GUARDS: Duration = Duration::from_millis(700);
 const SETTLES: Duration = Duration::from_millis(300);
 /// How long an agent may take to send what stands in its text field.
 const SENDS: Duration = Duration::from_secs(5);
-/// How long a program may take to show what it was given.
-const TAKES: Duration = Duration::from_secs(1);
+/// How long a program may take to show what it was given: on a busy machine
+/// seconds. Whoever sees that it did waits no longer.
+const TAKES: Duration = Duration::from_secs(5);
+/// How long it is waited for where it may as well show nothing.
+const SOON: Duration = Duration::from_secs(1);
 /// How long after the last sign of life of a session the keeper goes on
 /// looking at what may have changed with it.
 const STIRRED: Duration = Duration::from_secs(6);
@@ -840,7 +843,7 @@ impl Terminals {
                     terminal.shows(TAKES, Live::printed).await;
                 }
             };
-            let _ = timeout(TAKES * 2, stands).await;
+            let _ = timeout(SOON * 2, stands).await;
         }
         // Nothing is typed into a question, and none answered by accident.
         let asks = || {
@@ -1736,12 +1739,12 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
             write(keys::paste(rest, modes));
         }
         if !terminal.live().shows_field() {
-            let _ = timeout(TAKES, read.changed()).await;
+            let _ = timeout(SOON, read.changed()).await;
             sleep(PASTE).await;
             return Ok(());
         }
         let there = |live: &Live| live.field.text().is_some_and(|text| !text.is_empty());
-        if terminal.shows(TAKES * 2, there).await {
+        if terminal.shows(SOON * 2, there).await {
             sleep(PASTE).await;
             if there(&terminal.live()) {
                 return Ok(());
@@ -1776,7 +1779,7 @@ async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
         // One more leaves the mode for a shell's commands.
         write(terminal.key(key).repeat(before.chars().count() + 1));
         let changed = |live: &Live| live.field.text() != Some(before.as_str());
-        if terminal.shows(TAKES / 2, changed).await {
+        if terminal.shows(SOON / 2, changed).await {
             unmoved = 0;
             continue;
         }
@@ -1972,6 +1975,10 @@ impl Drop for View {
 pub(crate) mod tests {
     use super::*;
 
+    /// For what a machine busy with other work may take long over. A wait ends as
+    /// soon as what it waits for is seen, so only a failure waits this out.
+    pub(crate) const WAIT: Duration = Duration::from_secs(60);
+
     impl View {
         pub async fn next(&mut self) -> Shown {
             std::future::poll_fn(|cx| self.poll_next(cx)).await
@@ -2123,7 +2130,7 @@ pub(crate) mod tests {
                 sleep(Duration::from_millis(20)).await;
             }
         };
-        let said = timeout(Duration::from_secs(10), said).await.unwrap();
+        let said = timeout(WAIT, said).await.unwrap();
         assert_eq!(said, ["hello", "you said hello", "again", "you said again"]);
 
         terminals.close(&second).await.unwrap();
@@ -2155,7 +2162,7 @@ pub(crate) mod tests {
         let (terminals, home) = sessions_in("greets", with_claude).await;
         let rule = "─".repeat(40);
         let claude = format!(
-            "#!/bin/sh\nsleep 2\nprintf '{rule}\\n❯ \\n{rule}\\n  ? for shortcuts\\033[2A\\033[3G'\nread line\n"
+            "#!/bin/sh\nwhile [ ! -e greeted ]; do sleep 0.05; done\nprintf '{rule}\\n❯ \\n{rule}\\n  ? for shortcuts\\033[2A\\033[3G'\nread line\n"
         );
         std::fs::write(home.join("bin/claude"), claude).unwrap();
         let profile = format!("PATH={}:$PATH\necho Welcome\n", home.join("bin").display());
@@ -2184,8 +2191,11 @@ pub(crate) mod tests {
             if draws {
                 break;
             }
-            greeted |= shown.contains("Welcome");
-            let changed = timeout(Duration::from_secs(10), read.changed());
+            if !greeted && shown.contains("Welcome") {
+                greeted = true;
+                std::fs::write(home.join("proj/greeted"), "").unwrap();
+            }
+            let changed = timeout(WAIT, read.changed());
             changed.await.unwrap().unwrap();
         }
         assert!(greeted);
@@ -2213,10 +2223,10 @@ pub(crate) mod tests {
         let why = "Its terminal says why it did not start.";
         assert_eq!(unsent, Some(Refused(Why::Screen, why.into())));
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
-        view.write(b"/bin/sleep 9\n").unwrap();
+        view.write(b"/bin/sleep 600\n").unwrap();
         let terminal = terminals.terminal(&id).unwrap();
         let works = |live: &Live| live.status.told() == SessionStatus::Working;
-        assert!(terminal.shows(Duration::from_secs(10), works).await);
+        assert!(terminal.shows(WAIT, works).await);
         let (starting, has) = {
             let live = terminal.live();
             let starting = live.state().starting || live.starts();
@@ -2266,7 +2276,7 @@ pub(crate) mod tests {
                 }
             }
         };
-        let found = timeout(Duration::from_secs(10), shown).await;
+        let found = timeout(WAIT, shown).await;
         let text = String::from_utf8_lossy(&text).into_owned();
         assert!(found.is_ok(), "no `{wanted}` in {text:?}");
         (state, text)
@@ -2277,10 +2287,7 @@ pub(crate) mod tests {
         wanted: impl Fn(&Session) -> bool,
     ) -> Session {
         let mut list = terminals.sessions();
-        let found = timeout(
-            Duration::from_secs(10),
-            list.wait_for(|list| list.iter().any(&wanted)),
-        );
+        let found = timeout(WAIT, list.wait_for(|list| list.iter().any(&wanted)));
         let list = found.await.expect("a session is as wanted").unwrap();
         list.iter().find(|session| wanted(session)).unwrap().clone()
     }
@@ -2339,7 +2346,7 @@ pub(crate) mod tests {
                 }
             }
         };
-        timeout(Duration::from_secs(5), program).await.unwrap();
+        timeout(WAIT, program).await.unwrap();
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -2369,7 +2376,7 @@ pub(crate) mod tests {
             }
             let _ = tells.send(());
         });
-        let read = told.recv_timeout(Duration::from_secs(10));
+        let read = told.recv_timeout(WAIT);
         drop(live);
         making.join().unwrap();
         read.expect("it waited for the other one");
@@ -2391,16 +2398,14 @@ pub(crate) mod tests {
         let id = open(&terminals, &home, viewport(80, 24)).await;
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
         view.write(b"yes flood; echo over-$((1+1))\n").unwrap();
+        until(&mut view, "flood\r\nflood").await;
+        // Many megabytes, of which the device takes none.
         sleep(Duration::from_millis(500)).await;
         view.write(b"\x03").unwrap();
-        let started = Instant::now();
         view.write(b"echo over-$((1+1))\n").unwrap();
-        until(&mut view, "over-2").await;
-        assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "{:?}",
-            started.elapsed()
-        );
+        let (_, text) = until(&mut view, "over-2").await;
+        let most = 4 * mphant_protocol::stream::WINDOW as usize;
+        assert!(text.len() < most, "{} of {most}", text.len());
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -2440,10 +2445,14 @@ pub(crate) mod tests {
         let (terminals, home) = sessions("works").await;
         let id = open(&terminals, &home, None).await;
         terminals
-            .prompt(&id, "sleep 2; echo so-$((1+1))")
+            .prompt(
+                &id,
+                "while [ ! -e seen ]; do sleep 0.05; done; echo so-$((1+1))",
+            )
             .await
             .unwrap();
         listed(&terminals, |s| s.status == SessionStatus::Working).await;
+        std::fs::write(home.join("proj/seen"), "").unwrap();
         listed(&terminals, |s| s.status == SessionStatus::Done).await;
         assert!(terminals.read(&id, 10).unwrap().contains("so-2"));
         terminals.seen(&id).unwrap();
@@ -2451,7 +2460,7 @@ pub(crate) mod tests {
         terminals.keys(&id, &["ctrl+d".to_owned()]).unwrap();
         let mut list = terminals.sessions();
         let gone = list.wait_for(|list| list.is_empty());
-        timeout(Duration::from_secs(5), gone)
+        timeout(WAIT, gone)
             .await
             .expect("the session ends")
             .unwrap();
@@ -2498,14 +2507,23 @@ while :; do sleep 0.01; done
 
         // There and back: the program hears nothing, and the device, whose
         // emulator went along, gets the screen anew.
-        view.resize(viewport(100, 37).unwrap()).unwrap();
-        view.resize(viewport(84, 42).unwrap()).unwrap();
-        let (states, text) = sent(&mut view, Duration::from_millis(300)).await;
-        assert!(states.iter().all(|s| (s.cols, s.rows) == (84, 42)));
-        assert!(
-            text.contains("ready") && !text.contains("became"),
-            "{text:?}"
-        );
+        loop {
+            let started = Instant::now();
+            view.resize(viewport(100, 37).unwrap()).unwrap();
+            view.resize(viewport(84, 42).unwrap()).unwrap();
+            let at_once = started.elapsed() < shape::STILL;
+            let (state, mut text) = until(&mut view, "ready").await;
+            let (states, more) = sent(&mut view, Duration::from_millis(300)).await;
+            text += &more;
+            if !at_once {
+                // The first one stood still.
+                continue;
+            }
+            let mut states = states.iter().chain(&state);
+            assert!(states.all(|s| (s.cols, s.rows) == (84, 42)));
+            assert!(!text.contains("became"), "{text:?}");
+            break;
+        }
 
         // A window that is dragged.
         let started = Instant::now();
@@ -2513,14 +2531,13 @@ while :; do sleep 0.01; done
             view.resize(viewport(84 + step, 42).unwrap()).unwrap();
             sleep(Duration::from_millis(10)).await;
         }
-        let most = started.elapsed().as_millis() / 60 + 1;
-        let (states, text) = sent(&mut view, Duration::from_millis(300)).await;
+        let most = started.elapsed().as_millis() / shape::MOVES.as_millis() + 1;
+        let (state, text) = until(&mut view, "became 42 114;").await;
         // Where it was printed for the size before, it is drawn anew as well.
         let sizes: HashSet<&str> = text.lines().filter(|l| l.contains("became")).collect();
         let sizes = sizes.len() as u128;
-        assert!((2..=most).contains(&sizes), "{sizes} of {most}: {text:?}");
-        assert!(text.trim_end().ends_with("became 42 114;"), "{text:?}");
-        assert_eq!(states.last().map(|s| s.cols), Some(114));
+        assert!(sizes <= most, "{sizes} of {most}: {text:?}");
+        assert_eq!(state.map(|s| s.cols), Some(114));
 
         // What is typed comes after the size it was typed at.
         view.write(b"\x03").unwrap();
@@ -2560,19 +2577,25 @@ done
                 .unwrap();
             let terminal = terminals.terminal(&id).unwrap();
             let there = |live: &Live| live.agent.is_some() && live.field.area.is_some();
-            assert!(terminal.shows(Duration::from_secs(10), there).await);
+            assert!(terminal.shows(WAIT, there).await);
             let _ = sent(&mut view, Duration::from_millis(100)).await;
 
             std::fs::write(home.join("proj/lose"), "").unwrap();
-            let (states, text) = sent(&mut view, Duration::from_millis(2500)).await;
-            let told = states.iter().any(|state| state.input.is_none());
-            assert!(states.iter().all(|state| state.rows == 24));
-            // The program has a row less, and its size again.
-            assert_eq!(told, draws == "half", "{states:?}");
+            // The program has a row less, and its size again, of which it may
+            // see both or only the last.
+            let asked = if draws == "half" { "half" } else { "drawn" };
+            let (_, mut text) = until(&mut view, &format!("{asked} 1")).await;
             assert!(text.contains("half 0"), "{text:?}");
-            let last = format!("{} 2", if told { "half" } else { "drawn" });
-            assert!(text.contains(&last), "{text:?}");
+            let lost = draws == "half";
+            let known = |live: &Live| {
+                live.shown.rows == 24 && live.shown.input.is_none() == lost && {
+                    live.field.area.is_none() == lost
+                }
+            };
+            assert!(terminal.shows(WAIT, known).await);
+            text += &sent(&mut view, Duration::from_millis(1500)).await.1;
             assert!(!text.contains(" 3"), "once: {text:?}");
+            assert!(known(&terminal.live()));
             terminals.close(&id).await.unwrap();
         }
 
@@ -2581,11 +2604,9 @@ done
         std::fs::write(home.join("sizes"), SIZES).unwrap();
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
         view.write(b"sh ../sizes\n").unwrap();
+        until(&mut view, "ready").await;
         let (_, text) = sent(&mut view, Duration::from_millis(1500)).await;
-        assert!(
-            text.contains("ready") && !text.contains("became"),
-            "{text:?}"
-        );
+        assert!(!text.contains("became"), "{text:?}");
         terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -2626,7 +2647,7 @@ done
                 signs.changed().await.unwrap();
             }
         };
-        let heard = timeout(Duration::from_secs(5), heard).await.unwrap();
+        let heard = timeout(WAIT, heard).await.unwrap();
         assert_eq!(heard, "Hello you");
         // The next hub gets what the terminal remembers. What was heard is
         // taken back from it a moment later.
@@ -2643,7 +2664,7 @@ done
                 sleep(Duration::from_millis(20)).await;
             }
         };
-        let forgotten = timeout(Duration::from_secs(5), forgotten).await;
+        let forgotten = timeout(WAIT, forgotten).await;
         forgotten.expect("the terminal keeps it");
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -2680,6 +2701,7 @@ while IFS= read -rsn1 key; do
     case $key in
     '[A') mark=$(((mark + 29) % 30)) ;;
     '[B') mark=$(((mark + 1) % 30)) ;;
+    '[3') IFS= read -rsn1 key ;;
     esac ;;
   *) text=$text$key ;;
   esac
@@ -2703,7 +2725,7 @@ done
                 let text =
                     |live: &Live| live.reading.is_none() && live.field.text() == Some(wanted);
                 assert!(
-                    terminal.shows(Duration::from_secs(10), text).await,
+                    terminal.shows(WAIT, text).await,
                     "no `{wanted}` in {:?}",
                     terminal.live().screen.rows()
                 );
@@ -2713,28 +2735,45 @@ done
         // Only who may type makes the hub open it.
         assert_eq!(terminals.agent_commands(&id, false).await.unwrap(), []);
 
-        // Typed while it is read, `hey` comes behind it as if nothing was.
-        let reads = {
-            let (terminals, id) = (terminals.clone(), id.clone());
-            tokio::spawn(async move { terminals.agent_commands(&id, true).await })
+        // Typed while it is read, `hey` comes behind it as if nothing was. Where
+        // all was read before that, it is read once more.
+        let begun = |live: &Live| {
+            let begun = live.reading.is_some() && live.field.text() == Some("/");
+            if begun {
+                let heard = live.state();
+                assert_eq!(heard.agent.unwrap().text, "");
+                assert!(!heard.input.unwrap().open);
+            }
+            begun
         };
-        let begun = |live: &Live| live.reading.is_some() && live.field.text() == Some("/");
-        assert!(terminal.shows(Duration::from_secs(10), begun).await);
-        let heard = terminal.live().state();
-        assert_eq!(heard.agent.unwrap().text, "");
-        assert!(!heard.input.unwrap().open);
-        view.write(b"he").unwrap();
-        view.write(b"y").unwrap();
-        assert_eq!(reads.await.unwrap().unwrap(), []);
+        loop {
+            terminals.forget_commands();
+            let mut reads = {
+                let (terminals, id) = (terminals.clone(), id.clone());
+                tokio::spawn(async move { terminals.agent_commands(&id, true).await })
+            };
+            tokio::select! {
+                begun = terminal.shows(WAIT, begun) => assert!(begun),
+                _ = &mut reads => continue,
+            }
+            view.write(b"he").unwrap();
+            view.write(b"y").unwrap();
+            if reads.await.unwrap().unwrap().is_empty() {
+                break;
+            }
+            shows("hey").await;
+            view.write(b"\x7f\x7f\x7f").unwrap();
+            shows("").await;
+        }
         shows("hey").await;
         // With text in its field there is no menu to open.
         assert_eq!(terminals.agent_commands(&id, true).await.unwrap(), []);
         terminals.prompt(&id, "hello").await.unwrap();
         shows("").await;
         let said = |live: &Live| live.screen.rows()[0].contains("[hello]");
-        assert!(terminal.shows(Duration::from_secs(10), said).await);
+        assert!(terminal.shows(WAIT, said).await);
 
-        let commands = timeout(Duration::from_secs(20), async {
+        let commands = timeout(WAIT, async {
             loop {
                 let commands = terminals.agent_commands(&id, true).await.unwrap();
                 if !commands.is_empty() {
