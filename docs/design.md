@@ -201,9 +201,9 @@ From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
   machine's name on its network, such as `studio.local`. The likeliest address is
   first: that of the network the machine is on, then Tailscale's, those of
   further networks, and one of IPv6; those of containers and virtual machines are
-  left out. The device begins with the address that answered last. It tries the
-  next one 250 ms later beside it, or at once when one fails, the name last,
-  and keeps the first that shows the right certificate. All of it has ten
+  left out. The device begins with the one of these addresses that answered last. It
+  tries the next one 250 ms later beside it, or at once when one fails, the name
+  last, and keeps the first that shows the right certificate. All of it has ten
   seconds.
 - **Keeping up.** While the port is open the hub looks at its networks every five
   seconds. When its addresses change it tells the connected devices, which

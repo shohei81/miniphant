@@ -268,6 +268,29 @@ async fn a_hub_is_found_past_an_address_that_leads_elsewhere() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_moved_is_not_looked_for_where_it_answered_before() {
+    let studio = Studio::new("moved").await;
+    let phone = phone();
+    let mut login = studio.pair(&phone, "Pixel").await.login;
+    let before = address(&login).clone();
+    let now = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    login.reach = Reach::Peer(Address {
+        port: now.local_addr().unwrap().port(),
+        name: None,
+        ips: before.ips.clone(),
+    });
+    let comes = timeout(Duration::from_secs(3), now.accept());
+    let (hub, ()) = tokio::join!(Connection::open(&login, Some(&phone)), async {
+        let (mut near, _) = comes.await.expect("it went elsewhere").unwrap();
+        let mut far = TcpStream::connect((before.ips[0], before.port))
+            .await
+            .unwrap();
+        tokio::spawn(async move { tokio::io::copy_bidirectional(&mut near, &mut far).await });
+    });
+    hub.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn another_hub_at_the_address_is_not_taken_for_it_and_ends_nothing() {
     let studio = Studio::new("mine").await;
     let attic = Studio::new("other").await;

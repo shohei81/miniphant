@@ -246,7 +246,8 @@ impl Device {
     }
 
     /// A TLS session for `alpn` with the hub that has the certificate `hub`,
-    /// at whichever of `places` it answers first.
+    /// at whichever of `places` it answers first. The one where it answered
+    /// last is tried before the others.
     pub(crate) async fn reach(
         self: &Arc<Self>,
         hub: [u8; 32],
@@ -258,10 +259,10 @@ impl Device {
         }
         self.look_after();
         let answered = || self.answered.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(last) = answered().get(&hub) {
-            let last = Place::At(*last);
-            places.retain(|place| *place != last);
-            places.insert(0, last);
+        if let Some(last) = answered().get(&hub).copied().map(Place::At)
+            && let Some(at) = places.iter().position(|place| *place == last)
+        {
+            places[..=at].rotate_right(1);
         }
         let tls = Arc::new(self.tls(&hub, alpn));
         let mut places = places.into_iter();
