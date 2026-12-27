@@ -1,3 +1,4 @@
+import ConnectionRules
 import HubSession
 import MphantFFI
 import SwiftUI
@@ -34,6 +35,8 @@ struct SshPage: View {
     @ViewState private var step: SshStep?
     @ViewState private var work: Task<Void, Never>?
     @ViewState private var failure: String?
+    /// Whether iOS lets the app through to the machine.
+    @ViewState private var access = LocalNetworkAccess.free
     @ViewState private var imports = false
 
     private struct Asked: Identifiable {
@@ -125,18 +128,21 @@ struct SshPage: View {
         }
         .disabled(work != nil)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomButton(kind: work == nil ? .primary : .standard) {
-                if let work { work.cancel() } else { connect() }
-            } label: {
-                if work != nil {
-                    Spinner()
-                    Text(verbatim: stepText)
-                } else {
-                    Text("Connect")
+            VStack(spacing: 0) {
+                if let said = access.sentence(japanese: speaksJapanese) { keptBack(said) }
+                BottomButton(kind: work == nil ? .primary : .standard) {
+                    if let work { work.cancel() } else { connect() }
+                } label: {
+                    if work != nil {
+                        Spinner()
+                        Text(verbatim: stepText)
+                    } else {
+                        Text("Connect")
+                    }
                 }
+                .disabled(work == nil && !isComplete)
+                .accessibilityHint(work == nil ? "" : "Tap to cancel")
             }
-            .disabled(work == nil && !isComplete)
-            .accessibilityHint(work == nil ? "" : "Tap to cancel")
         }
         .onAppear(perform: fill)
         .onDisappear { if asks == nil { work?.cancel() } }
@@ -155,6 +161,19 @@ struct SshPage: View {
     }
 
     private func hint(_ text: String) -> Text { Text(verbatim: text).foregroundStyle(Theme.tertiary) }
+
+    /// That iOS is in the way. It goes on by itself once it no longer is.
+    private func keptBack(_ said: String) -> some View {
+        VStack(alignment: .leading, spacing: Space.x12) {
+            ErrorLine(text: said)
+            if access == .denied {
+                Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
+            }
+        }
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x12)
+        .background(Theme.background)
+    }
 
     // MARK: - Signing in
 
@@ -265,7 +284,17 @@ struct SshPage: View {
         work = Task {
             await join(access)
             work = nil
+            self.access = .free
         }
+    }
+
+    /// Does `work`, which signs in to `host`, again once iOS lets the app
+    /// through to it.
+    private func reach<Reached>(
+        _ host: String, _ work: @MainActor () async throws -> Reached
+    ) async throws -> Reached {
+        try await model.localNetwork.reach(
+            { [host] }, unreached: isUnreached, tell: { access = $0 }, work: work)
     }
 
     private func join(_ asked: SshAccess) async {
@@ -276,7 +305,11 @@ struct SshPage: View {
             if withPassword {
                 auth = SshAuth.password(password: password)
                 if installsKey, let own = try chosenKey ?? model.keys.make(for: model.preferences.deviceName) as SshKey? {
-                    try await sshInstallKey(target: access.target, auth: auth, publicKey: own.line)
+                    let once = auth
+                    try await reach(access.host) {
+                        try await sshInstallKey(
+                            target: access.target, auth: once, publicKey: own.line)
+                    }
                     auth = try await model.keys.auth(own.id)
                     access.key = own.id
                 }
@@ -286,9 +319,11 @@ struct SshPage: View {
                 access.key = chosenKey.id
             }
             do {
-                let joined = try await sshJoin(
-                    target: access.target, auth: auth, device: model.preferences.deviceName,
-                    kind: AppModel.kind, listener: Steps { step = $0 })
+                let joined = try await reach(access.host) {
+                    try await sshJoin(
+                        target: access.target, auth: auth, device: model.preferences.deviceName,
+                        kind: AppModel.kind, listener: Steps { step = $0 })
+                }
                 try Task.checkCancellation()
                 let name = name.trimmed
                 let machine = try model.add(

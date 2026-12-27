@@ -14,6 +14,14 @@ struct PhoneSession: HubSessionDelegate {
     var noLogin: String { String(localized: "This phone has no login for the machine.") }
 }
 
+/// Whether a machine did not answer at all, for which iOS may be the reason.
+func isUnreached(_ error: any Error) -> Bool {
+    switch error {
+    case EnrollError.Unreachable, SshError.Unreachable: true
+    default: false
+    }
+}
+
 extension HubSession {
     /// What the connection is, in a word or two.
     var stateText: String {

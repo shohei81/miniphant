@@ -221,6 +221,12 @@ struct EmptyPage<Actions: View>: View {
     }
 }
 
+/// Opens this app's page in the system's settings.
+@MainActor
+func openSystemSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+}
+
 /// What failed, in one direct sentence in red under the thing that failed.
 struct ErrorLine: View {
     let text: String

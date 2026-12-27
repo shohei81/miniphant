@@ -1,6 +1,6 @@
 /// What a failed Check connection asks the user to look at: the hints of the
 /// check in its order, and before them the permission to use the local
-/// network when that may be what is in the way. Never trusting another
+/// network when that is what is in the way. Never trusting another
 /// certificate.
 public enum CheckAdvice: Equatable, Sendable {
     /// The app may not reach the local network (iOS: Settings › Privacy &
@@ -20,11 +20,11 @@ public enum CheckAdvice: Equatable, Sendable {
     /// The advice for a check that did not reach the machine: `hints`, the
     /// check's own, mapped one to one; first the local-network permission when
     /// the machine is silent on whatever network it is (`tailscaleOn` or
-    /// `sameNetwork` is among them) and the app is not known to be allowed on
-    /// the local one (`localNetworkAllowed`; the system cannot say, so `nil`).
-    public static func advice(hints: [CheckAdvice], localNetworkAllowed: Bool?) -> [CheckAdvice] {
+    /// `sameNetwork` is among them) and the system keeps the app from the local
+    /// one.
+    public static func advice(hints: [CheckAdvice], localNetworkAllowed: Bool) -> [CheckAdvice] {
         let overNetwork = hints.contains(.tailscaleOn) || hints.contains(.sameNetwork)
-        return (overNetwork && localNetworkAllowed != true ? [.localNetwork] : []) + hints
+        return (overNetwork && !localNetworkAllowed ? [.localNetwork] : []) + hints
     }
 
     /// The machine itself said why: there is nothing to look for.

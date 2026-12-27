@@ -1,3 +1,4 @@
+import ConnectionRules
 import HubSession
 import MphantFFI
 import SwiftUI
@@ -16,10 +17,18 @@ struct AddMachineView: View {
     @ViewState private var problem: Problem?
     /// The invitation that is being taken, to try it again.
     @ViewState private var link: String?
+    /// What takes it, and the number of that attempt: one that was given up
+    /// says nothing any more.
+    @ViewState private var work: Task<Void, Never>?
+    @ViewState private var attempt = 0
+    /// Whether iOS lets the app through to the machine.
+    @ViewState private var access = LocalNetworkAccess.free
 
     var body: some View {
         Group {
-            if let problem {
+            if access != .free {
+                KeptBackPage(access: access)
+            } else if let problem {
                 ProblemPage(
                     problem: problem, busy: connecting, scan: startScanning, paste: paste,
                     again: { if let link { connect(link) } })
@@ -39,7 +48,7 @@ struct AddMachineView: View {
                 ways
             }
         }
-        .page(back: .chevronLeft, goBack: problem == nil ? nil : { (problem, model.invitation) = (nil, nil) }) {
+        .page(back: .chevronLeft, goBack: problem == nil && access == .free ? nil : { startOver() }) {
             PageTitle(
                 name: replaces == nil
                     ? String(localized: "Add a machine") : String(localized: "Connect again"),
@@ -55,7 +64,22 @@ struct AddMachineView: View {
         .onChange(of: model.invitation) { _, opened in
             if opened != nil { problem = nil }
         }
-        .onDisappear { if !scans { model.invitation = nil } }
+        .onDisappear {
+            if !scans { model.invitation = nil }
+            if access != .free { giveUp() }
+        }
+    }
+
+    private func startOver() {
+        if access != .free { giveUp() }
+        (problem, model.invitation) = (nil, nil)
+    }
+
+    /// Nothing waits for iOS any more.
+    private func giveUp() {
+        work?.cancel()
+        attempt += 1
+        (connecting, access) = (false, .free)
     }
 
     private var ways: some View {
@@ -134,17 +158,21 @@ struct AddMachineView: View {
         }
         link = text
         connecting = true
-        Task {
-            defer { connecting = false }
+        attempt += 1
+        work = Task { [attempt] in
             do {
-                let machine = try await model.enroll(text)
+                let machine = try await model.enroll(text) { said in
+                    if attempt == self.attempt { access = said }
+                }
                 model.invitation = nil
                 // The page may have been left meanwhile; the machine is there.
                 if model.path.contains(where: \.isAddMachine) { model.connected(to: machine, asked: replaces) }
             } catch {
+                guard attempt == self.attempt else { return }
                 model.invitation = nil
                 problem = Problem(error)
             }
+            if attempt == self.attempt { (connecting, access) = (false, .free) }
         }
     }
 }
@@ -239,6 +267,26 @@ enum Problem: Equatable {
     }
 }
 
+/// While iOS keeps the app from the machine. It goes on by itself once it no
+/// longer does.
+private struct KeptBackPage: View {
+    let access: LocalNetworkAccess
+
+    var body: some View {
+        MiddlePage(
+            symbol: .wifiOff,
+            title: access == .denied
+                ? String(localized: "The machine cannot be reached")
+                : String(localized: "Waiting for your answer"),
+            detail: access.sentence(japanese: speaksJapanese) ?? ""
+        ) {
+            if access == .denied {
+                Button("Open settings", action: openSystemSettings).buttonStyle(.pill(.primary))
+            }
+        }
+    }
+}
+
 private struct ProblemPage: View {
     let problem: Problem
     let busy: Bool
@@ -260,12 +308,8 @@ private struct ProblemPage: View {
                 .buttonStyle(.pill(.primary))
                 .disabled(busy)
             case .camera:
-                Button("Open settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .buttonStyle(.pill(.primary))
+                Button("Open settings", action: openSystemSettings)
+                    .buttonStyle(.pill(.primary))
                 Button("Paste a link", action: paste).buttonStyle(.pill)
             default:
                 Button(action: scan) {

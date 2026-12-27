@@ -1,3 +1,4 @@
+import ConnectionRules
 import Foundation
 import HubSession
 import MphantFFI
@@ -57,6 +58,10 @@ final class AppModel {
     /// be added then, since the next start would be a stranger to it.
     @ObservationIgnored private let keyFailure: (any Error)?
     @ObservationIgnored private let network = NWPathMonitor()
+    /// What iOS says about the local network.
+    @ObservationIgnored let localNetwork = LocalNetworkPermission.system
+    /// The machines iOS keeps the app from.
+    @ObservationIgnored let kept = KeptBack(.system)
     /// What iOS lets the app run on for behind another one.
     @ObservationIgnored private var leaving = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var asleep = false
@@ -213,6 +218,7 @@ final class AppModel {
         saveRecords()
         if off {
             machine.disconnect()
+            kept.forget(machine.id)
             log.note(String(localized: "Off"), of: machine.id, named: name(of: machine))
             plan { $0.machineGone(machine.id) }
             path.removeAll { $0.session?.machine == machine.id }
@@ -269,13 +275,45 @@ final class AppModel {
     }
 
     /// Takes an invitation: adds the machine it is from, or connects it again
-    /// when it is here already.
-    func enroll(_ link: String) async throws -> HubSession {
+    /// when it is here already. `tell` hears when iOS keeps the app from it,
+    /// and when no longer.
+    func enroll(
+        _ link: String, tell: @escaping @MainActor (LocalNetworkAccess) -> Void
+    ) async throws -> HubSession {
         if let keyFailure { throw keyFailure }
-        let enrolled = try await device.enroll(
-            link: link.trimmingCharacters(in: .whitespacesAndNewlines), name: UIDevice.current.name,
-            kind: Self.kind)
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enrolled = try await localNetwork.reach(
+            { linkAddresses(link: link) }, unreached: isUnreached, tell: tell
+        ) {
+            try await device.enroll(link: link, name: UIDevice.current.name, kind: Self.kind)
+        }
         return try add(enrolled)
+    }
+
+    /// Asks iOS whether it is why a machine is not reached.
+    private func noteWay(to machine: HubSession) {
+        switch machine.state {
+        // Behind another app nothing is allowed that the user was not asked.
+        case .retrying where !asleep:
+            kept.missed(machine.id) { [weak self, id = machine.id] in
+                self?.places(of: id) ?? []
+            } again: { [weak machine] in
+                machine?.reconnect()
+            }
+        case .retrying, .connecting: break
+        default: kept.forget(machine.id)
+        }
+    }
+
+    /// Where this phone connects to on the way to a machine.
+    private func places(of id: UUID) -> [String] {
+        if let ssh = records[id]?.ssh { return [ssh.host] }
+        return SecretStore.logins.text(id).map(linkAddresses) ?? []
+    }
+
+    /// Whether iOS lets the app through to a machine that was not reached.
+    func access(to machine: HubSession) async -> LocalNetworkAccess {
+        await localNetwork.now(places(of: machine.id))
     }
 
     static var kind: DeviceKind { UIDevice.current.model.hasPrefix("iPad") ? .tablet : .phone }
@@ -504,6 +542,7 @@ final class AppModel {
 
     func remove(_ machine: HubSession) {
         machine.disconnect()
+        kept.forget(machine.id)
         plan { $0.machineGone(machine.id) }
         SecretStore.logins.remove(machine.id)
         SecretStore.passwords.remove(machine.id)
@@ -550,6 +589,7 @@ final class AppModel {
             guard let self, let machine else { return }
             self.updateBadge()
             self.noteAsk(of: machine)
+            self.noteWay(to: machine)
             if !self.isOff(machine) {
                 self.log.note(machine.logText, of: machine.id, named: self.name(of: machine))
             }

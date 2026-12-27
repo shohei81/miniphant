@@ -316,7 +316,14 @@ struct MachinePage: View {
     @ViewBuilder
     private var trouble: some View {
         if !model.isOff(machine) {
-            if let trouble = machine.trouble {
+            if let kept = model.kept[machine.id], let said = kept.sentence(japanese: speaksJapanese) {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    ErrorLine(text: said)
+                    if kept == .denied {
+                        Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
+                    }
+                }
+            } else if let trouble = machine.trouble {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     ErrorLine(text: trouble)
                     if case .hostKeyChanged = machine.state {

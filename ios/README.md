@@ -300,4 +300,6 @@ network meanwhile, and a machine over SSH.
    after that.
 
 The first connection to a machine on the local network makes iOS ask for
-Local Network access. If it was refused, *Check the connection* says so first.
+Local Network access. It fails before the user can answer; the app tries it again
+once access is allowed, and says so where a machine is added and on its page
+while it is not.

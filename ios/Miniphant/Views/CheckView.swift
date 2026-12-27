@@ -12,6 +12,8 @@ struct CheckView: View {
     let machine: HubSession
     @ViewState private var round = 0
     @ViewState private var found: ConnectionCheck?
+    /// Whether iOS lets the app through to the machine.
+    @ViewState private var access = LocalNetworkAccess.free
     @ViewState private var failure: String?
 
     var body: some View {
@@ -26,7 +28,7 @@ struct CheckView: View {
                     case .unreached(let hints, let detail):
                         unreached(
                             CheckAdvice.advice(
-                                hints: hints.map(Self.advice), localNetworkAllowed: nil),
+                                hints: hints.map(Self.advice), localNetworkAllowed: access == .free),
                             detail: detail)
                     }
                 } else {
@@ -53,10 +55,14 @@ struct CheckView: View {
                     let took = ContinuousClock.now - began
                     model.answeredIn[machine.id] = Int(took / .milliseconds(1))
                 }
+                if case .unreached = check { access = await model.access(to: machine) }
                 found = check
             } catch let error as SshError {
                 let ssh = model.ssh(of: machine)
-                failure = error.sentence(host: ssh?.host ?? name, withPassword: ssh?.key == nil)
+                let kept = isUnreached(error) ? await model.access(to: machine) : .free
+                failure =
+                    kept.sentence(japanese: speaksJapanese)
+                    ?? error.sentence(host: ssh?.host ?? name, withPassword: ssh?.key == nil)
             } catch {
                 failure = error.userMessage
             }
@@ -103,12 +109,8 @@ struct CheckView: View {
                 Text(verbatim: "• " + text(for: item)).type(.control).foregroundStyle(Theme.ink)
             }
             if advice.contains(.localNetwork) {
-                Button("Open settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .buttonStyle(.pill)
+                Button("Open settings", action: openSystemSettings)
+                    .buttonStyle(.pill)
             }
         }
         if !detail.isEmpty {
