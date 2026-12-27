@@ -215,6 +215,28 @@ private final class Bench {
     #expect(bench.view.height(for: 400) == line * 3)
 }
 
+/// The letter under the block cursor takes the colour of the panel, and the one
+/// it left its own again.
+@MainActor
+@Test func theLetterUnderTheCursorIsPaintedWhereverTheDeskPutsIt() {
+    let bench = Bench()
+    func painted() -> [Int] {
+        (0..<3).filter {
+            bench.view.layoutManager?.temporaryAttribute(
+                .foregroundColor, atCharacterIndex: $0, effectiveRange: nil) != nil
+        }
+    }
+    bench.show("abc", revision: 1, cursor: 0, insert: false)
+    #expect(painted() == [0])
+    bench.show("abc", revision: 1, cursor: 2, insert: false)
+    #expect(painted() == [2])
+    // Text of the same length, with the cursor where it was.
+    bench.show("xyz", revision: 2, cursor: 2, insert: false)
+    #expect(painted() == [2])
+    bench.show("xyz", revision: 2, cursor: 2, insert: false, focused: false)
+    #expect(painted() == [])
+}
+
 /// The composer as a conversation shows it: at the foot of a window, as tall as
 /// its text, with a desk that repeats what it is told.
 @MainActor
@@ -222,6 +244,9 @@ private final class Foot {
     @Observable final class Said {
         var text = ""
         var cursor: UInt32 = 0
+        var revision: UInt32 = 1
+        var insert = true
+        var about = "omp"
     }
 
     private struct Shown: View {
@@ -233,9 +258,9 @@ private final class Foot {
                 DeskComposerView(
                     composer: DeskComposer(
                         draft: 1,
-                        text: said.text, revision: 1, cursor: said.cursor, selected: nil,
-                        insert: true, placeholder: "", attachments: [], strip: [], about: ["omp"],
-                        working: false, offers: nil),
+                        text: said.text, revision: said.revision, cursor: said.cursor,
+                        selected: nil, insert: said.insert, placeholder: "", attachments: [],
+                        strip: [], about: [said.about], working: false, offers: nil),
                     session: nil, icon: nil, focused: true, limit: 240,
                     actions: ComposerActions(
                         written: { (said.text, said.cursor) = ($0, UInt32($1)) },
@@ -342,6 +367,29 @@ private final class Foot {
         "な", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
     try await foot.settle()
     #expect(foot.lines == 1 && foot.showsAll, "\(foot.field.visibleRect)")
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func aDraftStaysWhereItWasScrolledUntilItChanges(insert: Bool) async throws {
+    let foot = try Foot()
+    let text = (0..<40).map { "line \($0)" }.joined(separator: "\n")
+    foot.said.insert = insert
+    (foot.said.text, foot.said.revision) = (text, 2)
+    foot.said.cursor = UInt32(text.unicodeScalars.count - 1)
+    try await foot.settle()
+    #expect(foot.field.visibleRect.minY > 0)
+
+    foot.field.scroll(.zero)
+    #expect(foot.field.visibleRect.minY == 0)
+    // What the agent says of itself, below the text.
+    foot.said.about = "omp · 12 %"
+    try await foot.settle()
+    #expect(foot.field.visibleRect.minY == 0)
+
+    foot.said.cursor -= 1
+    try await foot.settle()
+    #expect(foot.field.visibleRect.minY > 0)
 }
 
 @MainActor

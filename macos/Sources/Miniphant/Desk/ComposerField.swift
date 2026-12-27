@@ -120,13 +120,15 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
         _ next: DeskComposer, of session: DeskSessionRef?, focused: Bool, theme: Theme
     ) {
         let earlier = composer
+        let wasFocused = self.focused
         let wasEditing = editing
         // The one that was on its way is there now: the same message goes on.
         let another = self.session != nil && self.session != session
         self.session = session
         composer = next
         self.focused = focused
-        if self.theme != theme {
+        let dressed = self.theme != theme
+        if dressed {
             self.theme = theme
             dress()
         }
@@ -150,6 +152,13 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
                 self.window?.makeFirstResponder(self)
             }
         }
+        // Most updates are about something beside the text, which the user may
+        // have scrolled.
+        guard
+            another || changed || dressed || focused != wasFocused
+                || earlier?.cursor != next.cursor || earlier?.insert != next.insert
+                || earlier?.selected != next.selected || earlier?.placeholder != next.placeholder
+        else { return }
         paintCursor()
         reveal()
         needsDisplay = true
