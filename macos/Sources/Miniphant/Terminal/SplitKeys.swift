@@ -17,6 +17,18 @@ enum SplitKeys {
         }
     }
 
+    /// What the user bound counts before the keys of the app; what Ghostty binds
+    /// by itself after them: its `cmd+[` goes to another split, the app's back.
+    static func wanted(
+        _ bound: [DeskBinding], ghosttys: [DeskBinding], beside commands: [DeskCommand]
+    ) -> [DeskBinding] {
+        bound.filter { binding in
+            guard ghosttys.contains(binding) else { return true }
+            let key = writtenKey(key: binding.key)
+            return !commands.contains { $0.name != binding.command && $0.keys.contains(key) }
+        }
+    }
+
     /// A `resize_split` binding names its amount, and libghostty finds a
     /// binding only by its whole action, so every amount up to this many
     /// points is looked for.

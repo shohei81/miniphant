@@ -241,7 +241,9 @@ final class DeskModel {
     }
 
     private func takeSplitKeys() {
-        desk.setAlways(keys: GhosttyRuntime.shared?.splitKeys ?? [])
+        desk.setAlways(keys: [])
+        desk.setAlways(
+            keys: GhosttyRuntime.shared?.splitKeys(beside: desk.commands()) ?? [])
         commands = desk.commands()
     }
 

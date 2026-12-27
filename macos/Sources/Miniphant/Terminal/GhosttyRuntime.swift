@@ -39,8 +39,15 @@ final class GhosttyRuntime {
 
     private var wear: Wear?
 
-    /// The configuration's keys for splits.
-    var splitKeys: [DeskBinding] { config.map(SplitKeys.all) ?? [] }
+    /// The configuration's keys for splits, without those of Ghostty's own that
+    /// one of the app's `commands` has.
+    func splitKeys(beside commands: [DeskCommand]) -> [DeskBinding] {
+        guard let config, let plain = ghostty_config_new() else { return [] }
+        ghostty_config_finalize(plain)
+        defer { ghostty_config_free(plain) }
+        return SplitKeys.wanted(
+            SplitKeys.all(in: config), ghosttys: SplitKeys.all(in: plain), beside: commands)
+    }
 
     /// Whether ⌥, the one that is held, is Alt in the user's terminals; `nil`
     /// where the configuration leaves that to the keyboard's layout.
