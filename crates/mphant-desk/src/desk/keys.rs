@@ -1051,8 +1051,9 @@ impl Desk {
         self.sequence = None;
         match self.over.take() {
             Some(Over::Prompt(prompt)) => self.cancel(prompt, out),
-            Some(Over::Picker(_)) => {
+            Some(Over::Picker(picker)) => {
                 self.find_since = None;
+                self.leave_line(&picker);
                 self.cancel_add(out);
             }
             Some(Over::Invite(invite)) => self.close_invite(&invite, out),

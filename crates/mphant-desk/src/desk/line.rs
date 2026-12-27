@@ -14,7 +14,7 @@ use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
 use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
-use crate::key::{self, Key, written};
+use crate::key::{self, Key, capped, symbols, uncapped, written};
 use crate::keymap::{Origin, Scope, title};
 use crate::near::distance;
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
@@ -738,10 +738,8 @@ impl Desk {
                 let longest = bare.chars().count().max(length);
                 let rank = if length > 1 && bare.starts_with(&wanted) {
                     0
-                } else if length > 2 && bare.contains(&wanted) {
-                    1
-                } else if far * 2 < longest {
-                    1 + far
+                } else if far * 2 < longest && far <= 1 + longest / 6 {
+                    far
                 } else {
                     return None;
                 };
@@ -749,9 +747,14 @@ impl Desk {
             })
             .collect();
         near.sort_by_key(|(rank, _)| *rank);
+        // Only those that are as near as the nearest.
+        let nearest = near.first().map(|(rank, _)| *rank);
+        near.retain(|(rank, _)| Some(*rank) == nearest);
         let mut names: Vec<String> = Vec::new();
         for (_, name) in near {
-            if !names.contains(&name) && names.len() < 3 {
+            // `:tabNext` is said by `:tabnext` already.
+            let is_said = names.iter().any(|other| other.eq_ignore_ascii_case(&name));
+            if !is_said && names.len() < 3 {
                 names.push(name);
             }
         }
@@ -913,15 +916,40 @@ impl Desk {
         // `:Q` is `:q` with a finger still on Shift.
         let near = match Ex::find(&name.to_lowercase()).map(Ex::full) {
             Some(full) => self.similar(&full, std::iter::once(format!(":{full}"))),
-            None => self.similar(name, ALL.iter().map(|ex| format!(":{}", ex.full()))),
+            None => {
+                let near = || self.similar(name, ALL.iter().map(|ex| format!(":{}", ex.full())));
+                self.said_by(name).or_else(near)
+            }
         };
-        near.unwrap_or_else(|| {
-            let text = self.tr(
-                ":help lists every command; “{}” is none",
-                "すべてのコマンドは :help にあります（「{}」: 該当なし）",
-            );
-            text.replace("{}", line.trim_start_matches([':', ' ']))
-        })
+        near.unwrap_or_else(|| self.nowhere(line))
+    }
+
+    fn nowhere(&self, line: &str) -> String {
+        let text = self.tr(
+            ":help lists every command; “{}” is none",
+            "すべてのコマンドは :help にあります（「{}」: 該当なし）",
+        );
+        text.replace("{}", line.trim().trim_start_matches([':', ' ']))
+    }
+
+    /// The name in the line for what other editors call so.
+    fn said_by(&self, name: &str) -> Option<String> {
+        let command = command::called(&name.to_lowercase()).first()?;
+        let name = Ex::of(command)?.full();
+        let title = command::find(command)?.title(self.japanese);
+        let text = self.tr(
+            "Did you mean :{} ({title})?",
+            ":{}（{title}）のことですか？",
+        );
+        Some(text.replace("{}", &name).replace("{title}", title))
+    }
+
+    /// Nothing is called as this line, but rows below it may be meant.
+    fn leads_below(&self) -> String {
+        let keys = self.keymap.key_of(Scope::Picker, "pick.next");
+        let keys = keys.map_or_else(String::new, |keys| capped(&symbols(keys, self.mac)));
+        self.tr("{} chooses one of these", "{} で選べます")
+            .replace("{}", &keys)
     }
 
     /// The session the user was in before the one here.
@@ -1179,6 +1207,12 @@ impl Desk {
                     self.obey(order, out);
                 }
                 Err(problem) => {
+                    // The first row says what leads on from here.
+                    let first = picker.rows.first().map(|row| &row.go);
+                    let problem = match first {
+                        Some(Go::No(said)) => said.clone(),
+                        _ => problem,
+                    };
                     self.over = Some(Over::Picker(picker));
                     self.say(&problem, true);
                 }
@@ -1193,6 +1227,13 @@ impl Desk {
                 self.say(&problem, true);
             }
             _ => {}
+        }
+    }
+
+    /// What was said of a line goes with it.
+    pub(super) fn leave_line(&mut self, picker: &Picker) {
+        if matches!(picker.kind, Kind::Line(_)) {
+            self.forget_error();
         }
     }
 
@@ -1484,9 +1525,17 @@ impl Desk {
         if let Some(order) = &order {
             rows.push(self.order_row(order, query));
         }
+        let meant = self.meant(query, runs);
+        let problem = problem.map(|problem| {
+            if problem == self.nowhere(query) && !meant.is_empty() {
+                self.leads_below()
+            } else {
+                problem
+            }
+        });
         rows.extend(problem.map(|problem| Row {
             shown: PickerRow {
-                text: problem.clone(),
+                text: uncapped(&problem).0,
                 prose: true,
                 quiet: true,
                 ..PickerRow::default()
@@ -1510,7 +1559,7 @@ impl Desk {
             _ => true,
         };
         rows.extend(completed.into_iter().flatten().filter(is_new));
-        rows.extend(self.meant(query, runs));
+        rows.extend(meant);
         rows
     }
 

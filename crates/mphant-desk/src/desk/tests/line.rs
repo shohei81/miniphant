@@ -657,3 +657,72 @@ fn more_of_what_vim_calls_things() {
     let line = app.desk.lines(app.focus(), at, 1).remove(0).text;
     assert!(line.contains(":q[uit]"), "{line}");
 }
+
+#[test]
+fn a_word_with_rows_below_it_leads_to_them() {
+    let mut app = App::reading(&["one"]);
+    app.desk.set_japanese(true);
+    for word in ["終了", "戻る", "消す", "閉じる"] {
+        app.keys(":");
+        app.types(word);
+        app.keys("<CR>");
+        assert_eq!(app.message(), "^n で選べます", "{word}");
+        assert_eq!(app.rows()[0], "^n で選べます", "{word}");
+        assert!(app.rows().len() > 2, "{word}");
+        app.keys("<Esc>");
+    }
+    app.desk.set_japanese(false);
+    app.keys(":");
+    app.types("back");
+    app.keys("<CR>");
+    assert_eq!(app.message(), "^n chooses one of these");
+    // Only where there is nothing at all it says where everything is.
+    app.types("xyzzyx");
+    app.keys("<CR>");
+    assert!(app.message().contains(":help"), "{}", app.message());
+}
+
+#[test]
+fn what_is_suggested_is_what_one_means_by_the_word() {
+    let mut app = App::reading(&["one"]);
+    app.keys(":");
+    for (word, said) in [
+        ("del", "Did you mean :bdelete (End session)?"),
+        ("delete", "Did you mean :bdelete (End session)?"),
+        ("kill", "Did you mean :bdelete (End session)?"),
+        ("shell", "Did you mean :terminal (New terminal)?"),
+        ("Q", "Did you mean :quit?"),
+        ("wqq", "Did you mean :wq?"),
+        ("splt", "Did you mean :split?"),
+        ("tabnxt", "Did you mean :tabnext?"),
+    ] {
+        app.types(word);
+        app.keys("<CR>");
+        assert_eq!(app.message(), said, "{word}");
+    }
+}
+
+#[test]
+fn what_a_line_was_told_goes_with_it() {
+    for leaves in ["<Esc>", "<C-c>"] {
+        let mut app = App::reading(&["one"]);
+        app.keys(":");
+        app.types("wqq");
+        app.keys("<CR>");
+        assert_ne!(app.message(), "");
+        app.keys(leaves);
+        assert_eq!(app.message(), "", "{leaves}");
+        // Also once it is another line.
+        app.keys(":");
+        app.types("wqq");
+        app.keys("<CR>");
+        app.types("wq");
+        assert_eq!(app.message(), "");
+    }
+    let mut app = App::reading(&["one"]);
+    app.keys(":");
+    app.types("wqq");
+    app.keys("<CR>");
+    app.clicks(Click::Away);
+    assert_eq!(app.message(), "");
+}

@@ -94,6 +94,7 @@ impl Desk {
         // As in Vim, there is no line any more.
         let is_line = matches!(&picker.kind, Kind::Line(line) if !line.all);
         if is_line && key.is(Code::Backspace) && picker.query.is_empty() {
+            self.leave_line(&picker);
             self.find_since = None;
             return true;
         }
@@ -134,6 +135,7 @@ impl Desk {
         match does {
             "pick.close" => {
                 self.find_since = None;
+                self.leave_line(&picker);
                 if self.leave_choices(&mut picker, out) {
                     self.over = Some(Over::Picker(picker));
                 }
@@ -515,6 +517,7 @@ impl Desk {
     }
 
     pub(super) fn query(&mut self, picker: &mut Picker, mut query: String, out: &mut Vec<Effect>) {
+        self.leave_line(picker);
         if let Kind::Line(line) = &mut picker.kind {
             // `:` in the list of commands makes a line of it.
             let is_line = !line.all || query.starts_with(':');
