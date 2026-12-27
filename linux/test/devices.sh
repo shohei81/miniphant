@@ -70,7 +70,7 @@ computer() {
     open_app
     shows "$1: the app greets" "$(either "Welcome to Miniphant" "Miniphantへようこそ")"
     key Return
-    shows "$1: its hub lets it in" "$(either "No sessions" "セッションはありません")"
+    shows "$1: its hub lets it in" "Claude Max"
     key space f c
     sleep 0.5
     key Escape

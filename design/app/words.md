@@ -130,7 +130,6 @@ table: the one of the screen counts.
 | They go on when Miniphant is closed | Miniphantを閉じても動き続けます |
 | Setting up… | 準備中… |
 | Agents | エージェント |
-| {version} · Not signed in | {version} · 未サインイン |
 | Sign in to {name} | {name}にサインイン |
 | Install {name} | {name}をインストール |
 | Appearance | 外観 |

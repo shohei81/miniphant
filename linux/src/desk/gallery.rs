@@ -450,13 +450,8 @@ fn agents() -> gtk::Widget {
     let rows = vec![
         agent("claude", "Claude Code", "Claude Max", None),
         agent("codex", "Codex", "ChatGPT", None),
-        agent("grok", "Grok", "Not signed in", Some("Sign in")),
-        agent(
-            "opencode",
-            "opencode",
-            "未インストール",
-            Some("インストール"),
-        ),
+        agent("grok", "Grok", "", Some("Sign in")),
+        agent("opencode", "opencode", "", Some("インストール")),
     ];
     picker("", "", 2, rows, strip(Some(StripPart::Agent)))
 }

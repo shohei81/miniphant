@@ -807,8 +807,14 @@ impl Desk {
     ) {
         let Some(step) = harness.set_up else {
             let problem = harness.detail.unwrap_or_else(|| {
-                let state = self.state_title(harness.state);
-                format!("{}: {state}", harness.title)
+                let first = match harness.state {
+                    HarnessState::NotInstalled => self.tr(
+                        "Install {} on that machine first",
+                        "先にそのマシンに{}をインストールしてください",
+                    ),
+                    _ => self.tr("Sign in to {} first", "先に{}にサインインしてください"),
+                };
+                first.replace("{}", &harness.title)
             });
             self.say(&problem, true);
             self.over = Some(Over::Picker(picker));
@@ -874,8 +880,10 @@ impl Desk {
         }
     }
 
-    fn state_title(&self, state: HarnessState) -> &'static str {
-        match state {
+    /// Why an agent cannot be used, where nothing beside it puts that right.
+    fn state_title(&self, harness: &Harness) -> &'static str {
+        match harness.state {
+            _ if harness.set_up.is_some() => "",
             HarnessState::Ready => "",
             HarnessState::SignedOut => self.tr("Not signed in", "未サインイン"),
             HarnessState::NotInstalled => self.tr("Not installed", "未インストール"),
@@ -938,7 +946,7 @@ impl Desk {
                         text: harness.title.clone(),
                         detail: match (harness.state, &harness.account) {
                             (HarnessState::Ready, Some(account)) => self.account_title(account),
-                            (state, _) => self.state_title(state).into(),
+                            _ => self.state_title(harness).into(),
                         },
                         icon: Some(icon::agent(Some(&harness.name))),
                         current: harness.name == planned.harness.name
@@ -1063,7 +1071,7 @@ impl Desk {
         });
         let row = |harness: &&Harness| {
             let ready = harness.state == HarnessState::Ready;
-            let state = self.state_title(harness.state);
+            let state = self.state_title(harness);
             let does = match (harness.resumes, harness.switches) {
                 (true, true) => self.tr(
                     "Conversations, resuming, changing the model",
@@ -1078,7 +1086,7 @@ impl Desk {
                 group: if ready {
                     self.tr("Ready", "利用できます")
                 } else {
-                    self.tr("Supported", "対応しています（準備が必要）")
+                    self.tr("Supported", "対応しています")
                 }
                 .into(),
                 name: harness.name.clone(),

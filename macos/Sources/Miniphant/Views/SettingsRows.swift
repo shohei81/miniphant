@@ -393,7 +393,9 @@ struct SettingsRows {
 
     private var hereDetail: String {
         let name = model.localConnection?.name ?? HubInstall.thisMac
-        guard let machine = model.localConnection, machine.state == .connected else { return name }
+        guard let machine = model.localConnection, machine.state == .connected,
+            !machine.sessions.isEmpty
+        else { return name }
         let count = machine.sessions.count
         return name + " · "
             + lang.t(count == 1 ? "1 session" : "\(count) sessions", "\(count)セッション")
@@ -489,7 +491,7 @@ struct SettingsRows {
                         PageRow(
                             id: "shows", icon: "message-square",
                             title: lang.t("Its sessions show here", "セッションをここに表示"),
-                            detail: machine?.state == .connected
+                            detail: machine?.state == .connected && count > 0
                                 ? lang.t(
                                     count == 1 ? "1 session" : "\(count) sessions",
                                     "\(count)セッション") : nil,

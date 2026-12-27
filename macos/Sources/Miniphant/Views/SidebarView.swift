@@ -121,9 +121,6 @@ private struct SessionList: View {
                         if sidebar.filter.isEmpty || !rows.isEmpty {
                             header(machine)
                             MachineNotice(model: model, machine: machine)
-                            if machine.state == .connected, machine.sessions.isEmpty {
-                                ListNote(lang.t("No sessions", "セッションなし"))
-                            }
                             ForEach(rows, id: \.session) { row in
                                 let ref = row.session
                                 if let session = machine.session(id: ref.session) {

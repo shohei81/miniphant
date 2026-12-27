@@ -437,7 +437,7 @@ impl Known {
         let mut sections = vec![Section::new("", about)];
         if let Some(machine) = machine {
             let count = machine.sessions.len();
-            let detail = if machine.connected() {
+            let detail = if machine.connected() && count > 0 {
                 sessions(count)
             } else {
                 String::new()

@@ -309,12 +309,7 @@ fn the_settings_list_every_harness_there_is() {
                 None
             ),
             ("Ready", "Codex", "As a terminal", Some("API key")),
-            (
-                "Supported",
-                "Claude Code",
-                "Not installed · As a terminal",
-                None
-            ),
+            ("Supported", "Claude Code", "As a terminal", None),
         ]
     );
     assert_eq!(rows[2].action.as_deref(), Some("Install"));

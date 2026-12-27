@@ -215,12 +215,12 @@ fn an_agent_that_cannot_be_used_is_set_up() {
             rows[2].detail.as_str(),
             rows[2].action.as_deref()
         ),
-        (true, "Not signed in", Some("Sign in"))
+        (true, "", Some("Sign in"))
     );
     app.types("opencode");
     app.keys("<CR>");
     assert_eq!(app.effects, [], "the hub cannot do that");
-    assert_eq!(app.message(), "opencode: Not installed");
+    assert_eq!(app.message(), "Install opencode on that machine first");
     app.types("codex");
     app.keys("<CR>");
     let window = app.focus();

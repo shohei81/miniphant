@@ -582,8 +582,8 @@ of the list, one a path was completed to, a folder below either, or one where a
 session works. When a start is refused, the next panel has the tree and its
 branch as you chose them.
 
-An agent that is not installed or not signed in stays in the list and says so:
-`Enter` on it opens a terminal that installs it or signs you in.
+An agent that has to be installed or signed in to first stays in the list, with
+*Install* or *Sign in* beside it: `Enter` opens a terminal that does it.
 
 ### Splitting
 

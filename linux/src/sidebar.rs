@@ -89,7 +89,8 @@ enum Item {
     Connecting,
     /// Its login is gone.
     ConnectAgain(String),
-    AddAgain,
+    /// Opens what adds a machine; the text of its button.
+    Add(&'static str),
     Session(Box<Session>),
 }
 
@@ -720,8 +721,8 @@ impl Sidebar {
                 button.set_margin_bottom(6);
                 button.upcast()
             }
-            Item::AddAgain => {
-                let button = widgets::small_pill(tr("Add again", "もう一度追加"), Pill::Normal);
+            Item::Add(title) => {
+                let button = widgets::small_pill(title, Pill::Normal);
                 runs(app, &button, "machine.add");
                 button.set_halign(gtk::Align::Start);
                 button.set_margin_start(38);
@@ -855,27 +856,29 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 items.push(Item::ConnectAgain(machine.id.clone()));
             }
             ConnState::Rejected => {
+                let name = machine.name();
                 items.push(note(
                     tr(
-                        "Add this computer there again",
-                        "このパソコンをもう一度追加してください",
-                    )
-                    .into(),
+                        format!("Connect to {name} again? This computer was removed there"),
+                        format!(
+                            "{name}にもう一度接続しますか？このパソコンは相手側で削除されています"
+                        ),
+                    ),
                     false,
                 ));
-                items.push(Item::AddAgain);
+                items.push(Item::Add(tr("Connect it again", "もう一度接続")));
             }
             // Its host is in the picker, which opens the terminal.
             ConnState::SignIn => {
                 let name = machine.name();
                 items.push(note(
                     tr(
-                        format!("{name} wants you to sign in"),
-                        format!("{name}へのサインインが必要です"),
+                        format!("Sign in to {name}?"),
+                        format!("{name}にサインインしますか？"),
                     ),
                     false,
                 ));
-                items.push(Item::AddAgain);
+                items.push(Item::Add(tr("Sign in", "サインイン")));
             }
             // That it can be added again is not said: it is only right after
             // the hub itself was checked.
@@ -889,9 +892,6 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
             )),
             ConnState::Outdated(why) => items.push(note(why.clone(), true)),
             ConnState::Retrying => items.push(note(machine.reconnecting(), false)),
-            ConnState::Connected if machine.sessions.is_empty() => {
-                items.push(note(tr("No sessions", "セッションはありません").into(), false));
-            }
             ConnState::Connected | ConnState::Connecting => {}
         }
         items.extend(listed.into_iter().map(|(session, row)| {
@@ -950,7 +950,7 @@ mod tests {
     fn a_sessions_row_stays_while_what_it_says_changes() {
         let row = |id, note| Item::Session(Box::new(session(id, note)));
         let none = || Item::Note {
-            text: "No sessions".into(),
+            text: "Reconnecting…".into(),
             failed: false,
         };
         let before = [none(), row("1", "3 s"), row("2", "8 s"), none()];

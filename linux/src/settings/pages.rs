@@ -244,6 +244,9 @@ pub fn here(app: &App, detail: &str) -> Row {
         _ if state.here.setting_up => (tr("Setting up…", "準備中…").to_owned(), false),
         (Some(why), _) => (why.clone(), true),
         (None, Some(machine)) => match &machine.state {
+            ConnState::Connected if detail.is_empty() && machine.sessions.is_empty() => {
+                (machine.name(), false)
+            }
             ConnState::Connected if detail.is_empty() => {
                 let sessions = devices::sessions(machine.sessions.len());
                 (format!("{} · {sessions}", machine.name()), false)
