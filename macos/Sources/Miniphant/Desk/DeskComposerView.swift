@@ -113,31 +113,11 @@ struct DeskComposerView: View {
 
     private var quiet: some View {
         HStack(spacing: Space.x6) {
-            if !composer.strip.isEmpty {
-                HStack(spacing: Space.x2) {
-                    ForEach(composer.strip, id: \.part) { item in
-                        RunButton(item: item) { actions.run(item.part) }
-                    }
-                }
-                // Its first button's icon stands under the text.
-                .padding(.leading, -Space.x6)
-                .layoutPriority(2)
-            } else if let icon {
-                AgentMark(icon: icon, size: Size.smallIcon)
-                    .foregroundStyle(theme.secondary)
+            // The fullest of these that there is room for.
+            ViewThatFits(in: .horizontal) {
+                ForEach(QuietRow.steps(of: composer), id: \.self) { about(as: $0) }
             }
-            if let context = composer.context {
-                ContextFigure(context: context, action: actions.compact)
-                    // Beside the last button as they are beside each other.
-                    .padding(.leading, -Space.x4)
-                    .layoutPriority(1)
-            }
-            Text(composer.about.joined(separator: " · "))
-                .font(TextStyle.detail.font())
-                .foregroundStyle(theme.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let attach = actions.attach {
                 Button(action: attach) {
                     Icon(.paperclip, size: Size.largeIcon)
@@ -153,6 +133,38 @@ struct DeskComposerView: View {
         }
         .frame(height: Self.quietRow)
         .padding(.trailing, -Space.x4)
+    }
+
+    private func about(as row: QuietRow) -> some View {
+        HStack(spacing: Space.x6) {
+            if !composer.strip.isEmpty {
+                HStack(spacing: Space.x2) {
+                    ForEach(composer.strip.filter { row.shows($0.part) }, id: \.part) { item in
+                        RunButton(
+                            item: item, named: row.agent || item.part != .agent,
+                            bare: row.cut
+                        ) { actions.run(item.part) }
+                    }
+                }
+                // Its first button's icon stands under the text.
+                .padding(.leading, -Space.x6)
+            } else if let icon {
+                AgentMark(icon: icon, size: Size.smallIcon)
+                    .foregroundStyle(theme.secondary)
+            }
+            if row.figure, let context = composer.context {
+                ContextFigure(context: context, warns: row.warning, action: actions.compact)
+                    // Beside the last button as they are beside each other.
+                    .padding(.leading, -Space.x4)
+            }
+            if row.about > 0 {
+                Text(composer.about.prefix(row.about).joined(separator: " · "))
+                    .font(TextStyle.detail.font())
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
     }
 
     /// Its edge stands 10 from the panel's, as the row's foot does.
@@ -208,25 +220,76 @@ struct DeskComposerView: View {
     }
 }
 
+/// What the row under the text has. Its parts go whole where there is little
+/// room: what the agent says of itself, the words of a warning, the effort, the
+/// agent's name and then its mark, and the figure of the context; the model
+/// stays and is cut in its middle, but not below a few letters before those.
+struct QuietRow: Hashable {
+    var about: Int
+    var warning = true
+    var effort = true
+    var agent = true
+    var cut = false
+    var mark = true
+    var figure = true
+
+    static func steps(of composer: DeskComposer) -> [QuietRow] {
+        var steps = (0...composer.about.count).reversed().map { QuietRow(about: $0) }
+        var row = QuietRow(about: 0)
+        for part in [\QuietRow.warning, \.effort, \.agent] {
+            row[keyPath: part] = false
+            steps.append(row)
+        }
+        row.cut = true
+        steps.append(row)
+        for part in [\QuietRow.mark, \.figure] {
+            row[keyPath: part] = false
+            steps.append(row)
+        }
+        return steps
+    }
+
+    func shows(_ part: DeskStripPart) -> Bool {
+        switch part {
+        case .effort: effort
+        case .agent: mark
+        default: true
+        }
+    }
+}
+
 /// The agent, its model or its effort: what it is, and a click lists what else
 /// it can be.
 private struct RunButton: View {
     let item: DeskStripItem
+    /// Not its mark alone.
+    let named: Bool
+    /// Its text may be cut, and there is no room for the arrow.
+    let bare: Bool
     let action: () -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
     @ViewState private var hovered = false
 
+    /// About eight of a model's name, less than which tells nothing.
+    private static let letters: CGFloat = 64
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.x4) {
                 if let icon = item.icon { AgentMark(icon: icon, size: Size.smallIcon) }
-                Text(item.text)
-                    .font(TextStyle.detail.font())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Icon(.chevronDown, size: Size.smallIcon)
-                    .foregroundStyle(theme.tertiary)
+                if named || item.icon == nil {
+                    Text(item.text)
+                        .font(TextStyle.detail.font())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: !bare, vertical: false)
+                        .frame(idealWidth: bare ? Self.letters : nil, alignment: .leading)
+                }
+                if !bare {
+                    Icon(.chevronDown, size: Size.smallIcon)
+                        .foregroundStyle(theme.tertiary)
+                }
             }
             .foregroundStyle(hovered ? theme.ink : theme.secondary)
             .padding(.horizontal, Space.x6)
@@ -258,6 +321,8 @@ private struct RunButton: View {
 /// command that shortens it, which stands there where there is room.
 private struct ContextFigure: View {
     let context: DeskContextShown
+    /// There is room for the words of its warning.
+    let warns: Bool
     let action: () -> Void
     @Environment(\.theme) private var theme
     @ViewState private var hovered = false
@@ -265,10 +330,7 @@ private struct ContextFigure: View {
     var body: some View {
         if let warning = context.warning {
             Button(action: action) {
-                ViewThatFits(in: .horizontal) {
-                    face(warning)
-                    face(context.figure)
-                }
+                face(warns ? warning : context.figure)
             }
             .buttonStyle(.plain)
             .focusable(false)

@@ -2,12 +2,15 @@ import MphantFFI
 import SwiftUI
 
 /// What the agent asks, in the composer's place: whether it may do something,
-/// or a question; the command it is about; and its answers under their
-/// numbers. An answer of the user's own words has its field below.
+/// or a question; the command it is about, all of it; and its answers under
+/// their numbers. An answer of the user's own words has its field below.
 struct DeskQuestionView<Words: View>: View {
     let card: DeskQuestionCard
     /// It has the keyboard.
     let focused: Bool
+    /// How tall it may be, its edges included.
+    let room: AskedLayout.Room
+    let move: DeskModel.CardMove?
     let onChoice: (Int) -> Void
     /// The field for the user's own words, while one is written.
     @ViewBuilder let words: Words
@@ -15,8 +18,14 @@ struct DeskQuestionView<Words: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x10) {
+        AskedView(
+            name: [card.title ?? "", card.text, card.code ?? ""].joined(separator: "\n"),
+            choices: card.choices, chosen: Int(card.chosen), keys: card.scrollKeys, move: move,
+            room: .init(usual: room.usual - Space.x14 * 2, most: room.most - Space.x14 * 2),
+            pick: onChoice
+        ) {
             heading
+        } matter: {
             if !card.text.isEmpty {
                 // The blank lines of the agent's own dialog only push the
                 // answers down.
@@ -29,37 +38,27 @@ struct DeskQuestionView<Words: View>: View {
             if let code = card.code {
                 Text(code)
                     .mono()
-                    .lineLimit(12)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Space.x12)
                     .padding(.vertical, Space.x8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.code, in: RoundedRectangle(cornerRadius: Radius.row))
             }
-            VStack(spacing: 0) {
-                ForEach(card.choices.indices, id: \.self) { index in
-                    ChoiceRow(
-                        number: index + 1, choice: card.choices[index],
-                        chosen: index == Int(card.chosen)
-                    ) { onChoice(index) }
-                }
-            }
-            // The keys stand under the text, their rows' faces around them.
-            .padding(.horizontal, -Space.x8)
+        } foot: {
             words
             HStack(spacing: Space.x6) {
-                Spacer()
                 KeyLabel(keys: card.writing ? "esc" : "⇥")
                 Text(
                     card.writing
                         ? lang.t("Another answer", "ほかの回答")
                         : lang.t("\(card.agent)'s own dialog", "\(card.agent)の画面で答える")
                 )
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
             }
             .font(TextStyle.detail.font())
             .foregroundStyle(theme.secondary)
-            .frame(height: Space.x20)
+            .frame(maxWidth: .infinity, minHeight: Space.x20, alignment: .trailing)
         }
         .padding(.horizontal, Space.x14)
         .padding(.vertical, Space.x14)
@@ -69,22 +68,33 @@ struct DeskQuestionView<Words: View>: View {
         .accessibilityLabel(title)
     }
 
+    /// The agent's name only where all of the title is beside it.
     private var heading: some View {
-        HStack(spacing: Space.x8) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.x8) {
+                titled.fixedSize()
+                Spacer(minLength: Space.x8)
+                HStack(spacing: Space.x6) {
+                    AgentMark(icon: card.agentIcon, size: Size.smallIcon)
+                    Text(card.agent).font(TextStyle.detail.font())
+                }
+                .foregroundStyle(theme.secondary)
+                .fixedSize()
+            }
+            titled
+        }
+    }
+
+    private var titled: some View {
+        HStack(alignment: .top, spacing: Space.x8) {
             Icon(card.icon, size: Size.largeIcon)
                 .foregroundStyle(card.kind == .approval ? theme.attention : theme.secondary)
+                .frame(height: TextStyle.name.lineHeight)
             Text(title)
                 .text(.name, .semibold)
                 .foregroundStyle(theme.ink)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: Space.x8)
-            HStack(spacing: Space.x6) {
-                AgentMark(icon: card.agentIcon, size: Size.smallIcon)
-                Text(card.agent).font(TextStyle.detail.font())
-            }
-            .foregroundStyle(theme.secondary)
-            .fixedSize()
         }
     }
 
@@ -120,31 +130,33 @@ struct ChoiceRow: View {
                     .padding(.top, Space.x2)
                 VStack(alignment: .leading, spacing: 0) {
                     let (label, recommended) = Self.read(choice.label)
-                    HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
-                        Text(label)
-                            .text(.name)
-                            .foregroundStyle(
-                                choice.kind == .deny
-                                    ? theme.danger : choice.writes ? theme.secondary : theme.ink
-                            )
-                            .lineLimit(3)
-                            .multilineTextAlignment(.leading)
-                        if recommended {
-                            Text(lang.t("Recommended", "おすすめ"))
-                                .font(TextStyle.detail.font())
-                                .foregroundStyle(theme.secondary)
-                                .padding(.horizontal, Space.x6)
-                                .frame(height: Space.x18)
-                                .background(
-                                    chosen ? theme.raised : theme.fill,
-                                    in: RoundedRectangle(cornerRadius: Radius.small))
+                    let said = Text(label)
+                        .text(.name)
+                        .foregroundStyle(
+                            choice.kind == .deny
+                                ? theme.danger : choice.writes ? theme.secondary : theme.ink
+                        )
+                    let whole = said.fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                    if recommended {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                                said.fixedSize()
+                                tag
+                            }
+                            VStack(alignment: .leading, spacing: 0) {
+                                whole
+                                tag.padding(.bottom, Space.x4)
+                            }
                         }
+                    } else {
+                        whole
                     }
                     if let detail = choice.detail {
                         Text(detail)
                             .text(.detail)
                             .foregroundStyle(theme.secondary)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .multilineTextAlignment(.leading)
                             .padding(.bottom, 3)
                     }
@@ -159,5 +171,18 @@ struct ChoiceRow: View {
         .onHover { hovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var tag: some View {
+        Text(lang.t("Recommended", "おすすめ"))
+            .font(TextStyle.detail.font())
+            .foregroundStyle(theme.secondary)
+            .padding(.horizontal, Space.x6)
+            .frame(height: Space.x18)
+            .background(
+                chosen ? theme.raised : theme.fill,
+                in: RoundedRectangle(cornerRadius: Radius.small)
+            )
+            .fixedSize()
     }
 }

@@ -5,32 +5,37 @@ import SwiftUI
 /// show, and what can be said to it. No answer is chosen from the start.
 struct RequestCardView: View {
     let card: DeskRequestCard
+    let move: DeskModel.CardMove?
     let answer: (DeskJoinAnswer) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(spacing: Space.x12) {
-            Badge(icon: card.icon)
-            Text(title)
-                .text(.title, .semibold)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            Digits(number: card.number)
-            Text(lang.t("Is this number on its screen?", "相手の画面にも同じ数字が出ていますか？"))
-                .text(.name)
-                .foregroundStyle(theme.secondary)
-            VStack(spacing: 0) {
-                ForEach(answers.indices, id: \.self) { index in
-                    ChoiceRow(number: index + 1, choice: answers[index].shown, chosen: false) {
-                        answer(answers[index].says)
-                    }
-                }
+        let answers = answers
+        AskedView(
+            name: "\(card.hub) \(card.id)", choices: answers.map(\.shown), chosen: nil,
+            keys: card.scrollKeys, move: move, pick: { answer(answers[$0].says) }
+        ) {
+            EmptyView()
+        } matter: {
+            // The other machine says what it is called, at any length.
+            VStack(spacing: Space.x12) {
+                Badge(icon: card.icon)
+                Text(title)
+                    .text(.title, .semibold)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Digits(number: card.number)
+                Text(lang.t("Is this number on its screen?", "相手の画面にも同じ数字が出ていますか？"))
+                    .text(.name)
+                    .foregroundStyle(theme.secondary)
             }
-            .padding(.horizontal, -Space.x8)
+            .frame(maxWidth: .infinity)
+        } foot: {
             if card.more > 0 {
                 DetailText(lang.t("\(card.more) more waiting", "ほか\(card.more)台が待っています"))
+                    .frame(maxWidth: .infinity)
             }
         }
         .foregroundStyle(theme.ink)
@@ -39,6 +44,7 @@ struct RequestCardView: View {
         .padding(.bottom, Space.x14)
         .frame(width: Size.requestCard)
         .panel(floats: true)
+        .padding(.vertical, Space.x12)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityLabel(title)
@@ -50,7 +56,10 @@ struct RequestCardView: View {
     }
 
     private var answers: [(says: DeskJoinAnswer, shown: DeskCardChoice)] {
-        let (it, here) = (card.name, card.machine)
+        // The title has all of the name; at length it would push Refuse away.
+        let it =
+            card.name.count > 40 ? "\(card.name.prefix(24))…\(card.name.suffix(12))" : card.name
+        let here = card.machine
         var answers: [(DeskJoinAnswer, DeskCardChoice)] = []
         if card.joins {
             answers.append(

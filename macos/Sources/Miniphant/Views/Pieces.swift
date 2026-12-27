@@ -235,7 +235,7 @@ struct PillButtonStyle: ButtonStyle {
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .padding(.horizontal, padding)
-                .frame(height: height)
+                .frame(minHeight: height)
                 .background(background, in: RoundedRectangle(cornerRadius: Radius.row))
                 .overlay {
                     if kind == .awaits {

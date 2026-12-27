@@ -6,6 +6,7 @@ import SwiftUI
 /// or told about their devices.
 struct AskCardView: View {
     let card: DeskAskCard
+    let move: DeskModel.CardMove?
     /// Leaves the question; without it one of the answers has to be given.
     var cancel: (() -> Void)?
     /// With the place of the answer, from 0.
@@ -13,10 +14,12 @@ struct AskCardView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
-    private static let lines = 10
-
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x10) {
+        AskedView(
+            name: [card.title, card.text ?? ""].joined(separator: "\n"),
+            choices: card.choices, chosen: card.chosen.map(Int.init), keys: card.scrollKeys,
+            move: move, pick: answer
+        ) {
             HStack(alignment: .top, spacing: Space.x8) {
                 AgentMark(icon: card.icon, size: Size.largeIcon)
                     .foregroundStyle(theme.secondary)
@@ -26,29 +29,14 @@ struct AskCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
+        } matter: {
             if let text = card.text {
-                let words = Text(text)
+                Text(text)
                     .text(.chat)
                     .foregroundStyle(theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // The names of many sessions scroll.
-                if text.count(where: \.isNewline) < Self.lines {
-                    words
-                } else {
-                    ScrollView { words }
-                        .frame(height: CGFloat(Self.lines) * TextStyle.chat.lineHeight)
-                }
             }
-            VStack(spacing: 0) {
-                ForEach(card.choices.indices, id: \.self) { index in
-                    ChoiceRow(
-                        number: index + 1, choice: card.choices[index],
-                        chosen: index == card.chosen.map(Int.init)
-                    ) { answer(index) }
-                }
-            }
-            .padding(.horizontal, -Space.x8)
+        } foot: {
             if let cancel {
                 Button(action: cancel) {
                     HStack(spacing: Space.x6) {
@@ -69,6 +57,7 @@ struct AskCardView: View {
         .padding(.bottom, Space.x14)
         .frame(width: Size.requestCard)
         .panel(floats: true)
+        .padding(.vertical, Space.x12)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityLabel(card.title)

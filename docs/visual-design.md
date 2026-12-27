@@ -535,11 +535,15 @@ circle of 18 on `raised`, 4 from its upper right corner; the text, with the
 placeholder in tertiary; then one quiet row in secondary 12: the agent with its
 mark (14), its model and its effort, each a flat button of 28 with
 `chevron-down` behind it that lists the others; how full its context is, `42 %`;
-what else the agent says of itself, `auto mode on`, cut first where there is
-little room; and at the right two icon buttons of 28, attach and send. From 80 %
-on the context is a flat button too: `gauge` in `attention` and, in `program`,
-`Context 85 % full · /compact`, or `85 %` alone where that has no room. While a
-message waits for an agent that starts, the row says so instead.
+what else the agent says of itself, `auto mode on`; and at the right two icon
+buttons of 28, attach and send. From 80 % on the context is a flat button too:
+`gauge` in `attention` and, in `program`, `Context 85 % full · /compact`. Where
+there is little room parts go whole, one after the other: what the agent says of
+itself, the words of the warning but for `85 %`, the effort, the agent's name but
+for its mark; then the `chevron-down`s, and the model is cut in its middle; before
+less than eight of its letters are left the mark goes and then the figure. Attach
+and send always stay. While a message waits for an agent that starts, the row says
+so instead.
 Send is on the accent when there is something to send, on the fill otherwise;
 while the agent works and the text is empty it is a stop square. The composer
 grows to two fifths of the window, then its text scrolls. In Insert mode it has
@@ -555,10 +559,18 @@ then the detail in secondary 12, cut at one line. The chosen row has
 
 **Question card.** In the composer's place, the same panel, 14 inside. A title line, 14
 semibold: for an approval `shield` in attention and what it is, `Run a command`; for a
-question `message-circle-question` in secondary and its title; at the right the agent,
-quiet. Then what it asks or says about it; the command on `code`, radius 8, in the
-terminal's font; the answers as rows, each led by its number as a key, the explanation
-on a second line (12 / 16, secondary), the chosen one on `pressed`. It has the
+question `message-circle-question` in secondary and its title, on as many lines as it
+needs; at the right the agent, quiet, where all of the title has room beside it. Then
+what it asks or says about it; the command on `code`, radius 8, in the terminal's font;
+the answers as rows, each led by its number as a key, the explanation on a second line
+(12 / 16, secondary), the chosen one on `pressed`. Nothing on it is cut: every text
+wraps, a word longer than its line between characters. The card is as tall as it needs,
+up to the whole window less its margins. Where that is not enough it has three quarters
+of the window, and what it is about scrolls between the title and the answers, which
+stay: it has six lines at least, for which the card grows, and three where the answers
+have to scroll as well. Below it, under a hairline, stands a row of 26 in secondary 12:
+`⌃d` and `34 more lines`, at its end `⌃u` and `The end`; under answers that scroll
+`More answers below`, at their end `More answers above`. It has the
 composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
 fill) when the agent says so. The refusal is in danger, an answer in your own words in
 secondary. The row at the bottom is quiet: `⇥` for the agent's own dialog. The answers
@@ -630,7 +642,8 @@ answer is chosen from the start, so that a stray Enter allows nothing.
 
 **Questions about your devices** come up by themselves, on the card that asks
 what becomes of a working tree: its icon and title, 14 semibold, on as many
-lines as it needs, what it means in secondary, and the answers with numbers.
+lines as it needs, what it means in secondary, and the answers with numbers; too long
+for the window, it scrolls as a question card does, and so does a request to come in.
 *Join your devices with those of MacBook Air?* names every device and machine
 of both sides, and has no answer chosen; *Give studio to your other devices
 too?* has the first one. *This device was removed by MacBook Air* and *studio

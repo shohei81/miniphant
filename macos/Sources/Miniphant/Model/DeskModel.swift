@@ -28,6 +28,16 @@ final class DeskModel {
     /// The message or step a window was sent to, until its conversation is there.
     @ObservationIgnored private var arrivals: [UInt32: UInt64] = [:]
 
+    /// Where the card that asks was asked to scroll last: that of a window, or
+    /// the one in the middle.
+    private(set) var cardMove: CardMove?
+
+    struct CardMove: Equatable {
+        let window: UInt32?
+        let by: DeskScroll
+        let count: Int
+    }
+
     struct ConversationMove: Equatable {
         enum Goal: Equatable {
             case by(DeskScroll)
@@ -745,6 +755,8 @@ final class DeskModel {
             freeze(window)
         case .scroll(let window, let by):
             move(window, .by(by))
+        case .scrollCard(let window, let by):
+            cardMove = CardMove(window: window, by: by, count: (cardMove?.count ?? 0) + 1)
         case .reveal(let window, let seq):
             arrivals[window] = seq
             move(window, .reveal(seq))

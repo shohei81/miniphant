@@ -102,6 +102,7 @@ struct ConnectView: View {
                         "\(connect.name)にも同じ数字が出ています")
             )
             .text(.name, .semibold)
+            .fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.center)
             Digits(number: number)
             if allowed {
@@ -236,11 +237,13 @@ struct ConnectView: View {
         icon: Glyph, title: String, text: String, line: String, yes: String
     ) -> some View {
         VStack(alignment: .leading, spacing: Space.x10) {
-            HStack(spacing: Space.x8) {
-                Icon(icon, size: Size.largeIcon).foregroundStyle(theme.secondary)
+            HStack(alignment: .top, spacing: Space.x8) {
+                Icon(icon, size: Size.largeIcon)
+                    .foregroundStyle(theme.secondary)
+                    .frame(height: TextStyle.name.lineHeight)
                 Text(title)
                     .text(.name, .semibold)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(text)
@@ -248,8 +251,8 @@ struct ConnectView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(line)
                 .mono()
-                .lineLimit(4)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.x12)
                 .padding(.vertical, Space.x8)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -122,6 +122,7 @@ private struct Shell: View {
         // What came up by itself stands over everything.
         let asked = request != nil || asks != nil
         let covered = model.settings != nil || sheet != nil || asked || setUp != nil
+        let cardMove = desk.cardMove.flatMap { $0.window == nil ? $0 : nil }
         let sidebar = desk.shown.sidebar
         let atLeft = sidebar.visible && !sidebar.right
         HStack(spacing: 0) {
@@ -173,7 +174,7 @@ private struct Shell: View {
             }
             if case .end(let ending) = sheet {
                 Scrim { desk.click(.away) }
-                AskCardView(card: ending) {
+                AskCardView(card: ending, move: cardMove) {
                     desk.click(.sheet(action: .close))
                 } answer: {
                     desk.click(.sheet(action: $0 == 0 ? .keep : .remove))
@@ -201,7 +202,7 @@ private struct Shell: View {
             if let request {
                 // It is answered, not put away.
                 Scrim {}
-                RequestCardView(card: request) { answer in
+                RequestCardView(card: request, move: cardMove) { answer in
                     // To the request the button was drawn for.
                     desk.click(.request(hub: request.hub, id: request.id, answer: answer))
                 }
@@ -209,7 +210,7 @@ private struct Shell: View {
                 .ignoresSafeArea()
             } else if let asks {
                 Scrim {}
-                AskCardView(card: asks) { desk.click(.answer(index: UInt32($0))) }
+                AskCardView(card: asks, move: cardMove) { desk.click(.answer(index: UInt32($0))) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
             }

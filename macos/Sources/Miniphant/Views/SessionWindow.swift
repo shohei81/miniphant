@@ -192,7 +192,8 @@ private struct WithComposer<Messages: View>: View {
         let id = window.id
         if let question = window.question {
             DeskQuestionView(
-                card: question, focused: hasKeyboard,
+                card: question, focused: hasKeyboard, room: cardRoom,
+                move: desk.cardMove.flatMap { $0.window == id ? $0 : nil },
                 onChoice: { desk.click(.choice(window: id, index: UInt32($0))) }
             ) {
                 if question.writing { composer }
@@ -200,6 +201,15 @@ private struct WithComposer<Messages: View>: View {
         } else {
             composer
         }
+    }
+
+    /// Three quarters of the window, or all of it beside what stands around.
+    private var cardRoom: AskedLayout.Room {
+        let lines = CGFloat([window.activity, window.subagents].count { $0 != nil })
+        let height = window.frame.height
+        return .init(
+            usual: height * 0.75,
+            most: height - Space.x12 - Space.x16 - lines * (Size.tab + Space.x12))
     }
 
     /// What leads out of the agent's own screen.

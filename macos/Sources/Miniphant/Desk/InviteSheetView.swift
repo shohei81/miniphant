@@ -192,13 +192,15 @@ struct InviteSheetView: View {
     private func connected(
         _ name: String, icon: String, machines: [DeskInvitedMachine], question: DeskInviteQuestion?
     ) -> some View {
-        VStack(spacing: Space.x16) {
-            Badge(icon: icon)
+        // The device says what it is called, at any length.
+        ScrollView {
             VStack(spacing: 0) {
+                Badge(icon: icon)
                 Text(lang.t("\(name) is connected", "\(name)を接続しました"))
                     .text(.title, .semibold)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
+                    .padding(.top, Space.x16)
                 Text(
                     sheet.control
                         ? lang.t(
@@ -210,26 +212,25 @@ struct InviteSheetView: View {
                 )
                 .text(.name)
                 .foregroundStyle(theme.secondary)
-            }
-        }
-        .padding(.top, 28)
-        ScrollView {
-            SettingsGroup {
-                ForEach(machines.indices, id: \.self) { index in
-                    machine(machines[index])
+                SettingsGroup {
+                    ForEach(machines.indices, id: \.self) { index in
+                        machine(machines[index])
+                    }
                 }
+                .padding(.top, Space.x24)
             }
+            .padding(.top, 28)
+            .frame(maxWidth: .infinity)
             .overlayScrollers()
         }
         .scrollBounceBehavior(.basedOnSize)
-        .padding(.top, Space.x24)
         if let question {
             VStack(spacing: Space.x2) {
                 Text(question.title)
                     .text(.name, .semibold)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
                 DetailText(question.text)
-                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
             }
@@ -245,36 +246,42 @@ struct InviteSheetView: View {
         _ other: String, _ otherAction: DeskSheetAction, _ main: String,
         _ mainAction: DeskSheetAction, keys: Bool = false
     ) -> some View {
-        HStack(spacing: Space.x8) {
-            Button {
-                act(otherAction)
-            } label: {
-                HStack(spacing: Space.x8) {
-                    Text(other)
-                    if keys { KeyLabel(keys: "esc") }
-                }
-                .frame(maxWidth: .infinity)
+        // Below each other where a machine's long name is in them.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.x8) {
+                button(other, otherAction, key: keys ? "esc" : nil)
+                button(main, mainAction, key: keys ? "⏎" : nil, primary: true)
             }
-            .buttonStyle(.pill)
-            Button {
-                act(mainAction)
-            } label: {
-                HStack(spacing: Space.x8) {
-                    Text(main)
-                    if keys { KeyText(keys: "⏎") }
-                }
-                .frame(maxWidth: .infinity)
+            VStack(spacing: Space.x8) {
+                button(main, mainAction, key: keys ? "⏎" : nil, primary: true)
+                button(other, otherAction, key: keys ? "esc" : nil)
             }
-            .buttonStyle(.pill(.primary))
         }
         .padding(.top, Space.x12)
+    }
+
+    private func button(
+        _ says: String, _ action: DeskSheetAction, key: String?, primary: Bool = false
+    ) -> some View {
+        Button {
+            act(action)
+        } label: {
+            HStack(spacing: Space.x8) {
+                Text(says).lineLimit(nil).multilineTextAlignment(.center)
+                if let key { if primary { KeyText(keys: key) } else { KeyLabel(keys: key) } }
+            }
+            .padding(.vertical, Space.x6)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.pill(primary ? .primary : .normal))
     }
 
     private func machine(_ machine: DeskInvitedMachine) -> some View {
         HStack(spacing: Space.x12) {
             Icon(machine.icon).foregroundStyle(theme.secondary)
             VStack(alignment: .leading, spacing: 0) {
-                Text(machine.name).font(TextStyle.name.font()).lineLimit(1)
+                Text(machine.name).font(TextStyle.name.font())
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 20)
                 if machine.here {
                     DetailText(lang.t("This Mac", "このMac"))
