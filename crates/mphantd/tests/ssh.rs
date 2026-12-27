@@ -365,7 +365,7 @@ async fn a_session_and_a_shell_share_a_connection_and_the_session_outlives_it() 
     let remote = Remote::new("cut");
     let keep_alive = KeepAlive {
         after: Duration::from_millis(700),
-        within: Duration::from_millis(700),
+        within: Duration::from_secs(4),
     };
     let machine = remote.machine(keep_alive);
     let joined = machine

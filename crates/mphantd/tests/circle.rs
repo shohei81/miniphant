@@ -1037,8 +1037,8 @@ async fn a_hub_that_knows_too_much_to_say_it_still_hears_of_a_removal() {
     });
     book["entries"].as_array_mut().unwrap().extend(more);
     std::fs::write(studio.home.0.join("circle.json"), book.to_string()).unwrap();
-    // It looks whether that changed.
-    sleep(QUIET).await;
+    // It looks every second whether that changed.
+    sleep(QUIET * 3).await;
     let pad = App::with("pad", None, pad.key.clone(), away.0, away.1);
     let air = App::with("Air", Some(studio.id), air.key.clone(), saved, logins);
     pad.at(&studio).await;

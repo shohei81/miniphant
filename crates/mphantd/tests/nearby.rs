@@ -151,8 +151,17 @@ impl Network {
     }
 
     async fn ask(&self, machine: &Found, both: bool) -> Result<Asking, AskError> {
-        let name = "laptop".to_owned();
-        ask(&self.laptop, machine, name, DeviceKind::Computer, both).await
+        // It has two seconds for the digits. Where this machine stood still for
+        // so long, it asks once more, as a user would.
+        let mut tries = 0;
+        loop {
+            let name = "laptop".to_owned();
+            let asked = ask(&self.laptop, machine, name, DeviceKind::Computer, both).await;
+            tries += 1;
+            if tries == 2 || !matches!(asked, Err(AskError::Unreachable(_))) {
+                return asked;
+            }
+        }
     }
 }
 

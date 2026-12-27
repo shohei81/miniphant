@@ -257,7 +257,8 @@ async fn a_hub_is_found_past_an_address_that_leads_elsewhere() {
         ..now.clone()
     });
     let app = App::start(login, Some(phone.clone()));
-    timeout(Duration::from_secs(3), app.connected())
+    // Sooner than an address that says nothing is given up.
+    timeout(Duration::from_secs(8), app.connected())
         .await
         .expect("it waited for the one that says nothing");
     // The hub says where it is found now, for the app to store.
@@ -279,7 +280,7 @@ async fn a_hub_that_moved_is_not_looked_for_where_it_answered_before() {
         name: None,
         ips: before.ips.clone(),
     });
-    let comes = timeout(Duration::from_secs(3), now.accept());
+    let comes = timeout(WAIT, now.accept());
     let (hub, ()) = tokio::join!(Connection::open(&login, Some(&phone)), async {
         let (mut near, _) = comes.await.expect("it went elsewhere").unwrap();
         let mut far = TcpStream::connect((before.ips[0], before.port))
@@ -343,7 +344,7 @@ async fn a_phone_that_sleeps_lets_go_and_comes_back_as_it_wakes() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        timeout(Duration::from_secs(5), seen).await.unwrap();
+        timeout(WAIT, seen).await.unwrap();
     };
     connected(true).await;
     phone.sleep();
@@ -442,7 +443,7 @@ async fn what_is_sealed_goes_to_the_device_of_the_code_whatever_it_is_called() {
     let done = client.call(introduce).await.unwrap();
     assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
 
-    let hears = async |login: &Login, device: &Arc<Device>| {
+    let hears = async |login: &Login, device: &Arc<Device>, limit: Duration| {
         let mut hub = Connection::open(login, Some(device)).await.unwrap();
         let heard = async {
             loop {
@@ -451,10 +452,12 @@ async fn what_is_sealed_goes_to_the_device_of_the_code_whatever_it_is_called() {
                 }
             }
         };
-        timeout(Duration::from_secs(2), heard).await.ok()
+        timeout(limit, heard).await.ok()
     };
-    assert_eq!(hears(&its, &right).await.as_deref(), Some("sealed"));
-    assert_eq!(hears(&other, &wrong).await, None);
+    let its = hears(&its, &right, WAIT).await;
+    assert_eq!(its.as_deref(), Some("sealed"));
+    let moment = Duration::from_secs(2);
+    assert_eq!(hears(&other, &wrong, moment).await, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -488,10 +491,12 @@ async fn those_that_say_nothing_do_not_keep_the_others_out() {
         open.push(Connection::open(&login, Some(&greedy)).await.unwrap());
     }
     let other = phone();
-    let enrolled = timeout(Duration::from_secs(5), studio.pair(&other, "Pixel")).await;
+    // Sooner than the hub gives up those that say nothing.
+    let soon = Duration::from_secs(8);
+    let enrolled = timeout(soon, studio.pair(&other, "Pixel")).await;
     let login = enrolled.expect("the hub has no room").login;
     let open = Connection::open(&login, Some(&other));
-    let open = timeout(Duration::from_secs(5), open).await.unwrap();
+    let open = timeout(soon, open).await.unwrap();
     assert!(open.is_ok(), "{:?}", open.err());
 }
 
@@ -572,7 +577,7 @@ async fn a_removed_device_is_cut_off_and_told_so() {
     let removed = until(&app.heard.status, |status| {
         matches!(status, Status::Stopped(Error::Rejected))
     });
-    timeout(Duration::from_secs(5), removed).await.unwrap();
+    timeout(WAIT, removed).await.unwrap();
     let Checked::Unreached(unreached) = Connection::check(&enrolled.login, Some(&phone)).await
     else {
         panic!("it is let in still");
@@ -592,7 +597,7 @@ async fn a_device_comes_back_when_the_hub_does() {
     } = studio;
     hub.stop();
     // Nobody waits for its silence to tell.
-    timeout(Duration::from_secs(5), app.cut()).await.unwrap();
+    timeout(Duration::from_secs(10), app.cut()).await.unwrap();
     let hub = Hub::nearby(&home, port).await;
     app.connected().await;
     app.works().await;

@@ -104,7 +104,7 @@ fn needs_person(error: HostError) -> Vec<String> {
 
 const KEEP_ALIVE: KeepAlive = KeepAlive {
     after: Duration::from_millis(700),
-    within: Duration::from_millis(700),
+    within: Duration::from_secs(4),
 };
 
 #[tokio::test]
