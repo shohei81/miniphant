@@ -21,7 +21,7 @@ private struct Asked {
             chosen: 0, writing: false, scrollKeys: DeskScrollKeys(down: "⌃d", up: "⌃u"))
         let view = DeskQuestionView(
             card: card, focused: true, room: .init(usual: height * 0.75, most: height), move: nil,
-            onChoice: { _ in }
+            onChoice: { _ in }, onWhole: {}
         ) { EmptyView() }
         host = NSHostingView(rootView: AnyView(view.frame(width: width)))
         window = NSWindow(

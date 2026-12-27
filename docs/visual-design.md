@@ -571,10 +571,11 @@ of the window, and what it is about scrolls between the title and the answers, w
 stay: it has six lines at least, for which the card grows, and three where the answers
 have to scroll as well. Below it, under a hairline, stands a row of 26 in secondary 12:
 `⌃d` and `34 more lines`, at its end `⌃u` and `The end`; under answers that scroll
-`More answers below`, at their end `More answers above`. What came without its end says
-so right under the title, where it never scrolls away: `triangle-alert` in `attention`
-and *Not all of it is shown: look at the agent's own screen*, 13 in ink, in a hairline
-of `attention`, radius 8, 8 × 12 inside. It has the
+`More answers below`, at their end `More answers above`. Where the hub has only a part
+of it, the first row that can be chosen stands right under the title, never scrolled
+away, and is the chosen one when the card comes: *Show all of it?* with the button
+*Show all* and its `⇥`, which opens the agent's own screen; the row at the bottom is
+left out then. It has the
 composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
 fill) when the agent says so. The refusal is in danger, an answer in your own words in
 secondary. The row at the bottom is quiet: `⇥` for the agent's own dialog. The answers

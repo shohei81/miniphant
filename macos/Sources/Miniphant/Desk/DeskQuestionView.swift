@@ -12,6 +12,8 @@ struct DeskQuestionView<Words: View>: View {
     let room: AskedLayout.Room
     let move: DeskModel.CardMove?
     let onChoice: (Int) -> Void
+    /// Opens the agent's own screen.
+    let onWhole: () -> Void
     /// The field for the user's own words, while one is written.
     @ViewBuilder let words: Words
     @Environment(\.appLanguage) private var lang
@@ -20,12 +22,13 @@ struct DeskQuestionView<Words: View>: View {
     var body: some View {
         AskedView(
             name: [card.title ?? "", card.text, card.code ?? ""].joined(separator: "\n"),
-            choices: card.choices, chosen: Int(card.chosen), keys: card.scrollKeys, move: move,
+            choices: card.choices, chosen: card.whole ? nil : Int(card.chosen),
+            keys: card.scrollKeys, move: move,
             room: .init(usual: room.usual - Space.x14 * 2, most: room.most - Space.x14 * 2),
             pick: onChoice
         ) {
             heading
-            if card.cut { cutNote }
+            if card.cut { offer }
         } matter: {
             if !card.text.isEmpty {
                 // The blank lines of the agent's own dialog only push the
@@ -48,18 +51,21 @@ struct DeskQuestionView<Words: View>: View {
             }
         } foot: {
             words
-            HStack(spacing: Space.x6) {
-                KeyLabel(keys: card.writing ? "esc" : "⇥")
-                Text(
-                    card.writing
-                        ? lang.t("Another answer", "ほかの回答")
-                        : lang.t("\(card.agent)'s own dialog", "\(card.agent)の画面で答える")
-                )
-                .fixedSize(horizontal: false, vertical: true)
+            // The offer above leads there already.
+            if card.writing || !card.cut {
+                HStack(spacing: Space.x6) {
+                    KeyLabel(keys: card.writing ? "esc" : "⇥")
+                    Text(
+                        card.writing
+                            ? lang.t("Another answer", "ほかの回答")
+                            : lang.t("\(card.agent)'s own dialog", "\(card.agent)の画面で答える")
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(TextStyle.detail.font())
+                .foregroundStyle(theme.secondary)
+                .frame(maxWidth: .infinity, minHeight: Space.x20, alignment: .trailing)
             }
-            .font(TextStyle.detail.font())
-            .foregroundStyle(theme.secondary)
-            .frame(maxWidth: .infinity, minHeight: Space.x20, alignment: .trailing)
         }
         .padding(.horizontal, Space.x14)
         .padding(.vertical, Space.x14)
@@ -86,30 +92,39 @@ struct DeskQuestionView<Words: View>: View {
         }
     }
 
-    /// It stands over what scrolls, so that nobody answers without it.
-    private var cutNote: some View {
-        HStack(alignment: .top, spacing: Space.x8) {
-            Icon(.triangleAlert)
-                .foregroundStyle(theme.attention)
-                .frame(height: TextStyle.body.lineHeight)
-            Text(
-                lang.t(
-                    "Not all of it is shown: look at the agent's own screen",
-                    "全体は表示されていません。エージェントの画面で確認してください")
-            )
-            .text(.body)
+    /// The agent's own screen has what the card has not. It stands over what
+    /// scrolls and is the first that can be chosen.
+    private var offer: some View {
+        let button = Button(action: onWhole) {
+            HStack(spacing: Space.x8) {
+                Text(lang.t("Show all", "全体を表示"))
+                KeyLabel(keys: "⇥", raised: !card.whole)
+            }
+        }
+        .buttonStyle(.pill(height: Size.tab, raised: card.whole))
+        .fixedSize()
+        let asks = Text(lang.t("Show all of it?", "全体を表示しますか？"))
+            .text(.name)
             .foregroundStyle(theme.ink)
-            .fixedSize(horizontal: false, vertical: true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.x8) {
+                asks.fixedSize()
+                Spacer(minLength: Space.x8)
+                button
+            }
+            VStack(alignment: .leading, spacing: Space.x4) {
+                asks.fixedSize(horizontal: false, vertical: true)
+                button
+            }
         }
-        .padding(.horizontal, Space.x12)
-        .padding(.vertical, Space.x8)
+        .padding(.horizontal, -Space.x2)
+        .padding(.vertical, Space.x4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay {
-            RoundedRectangle(cornerRadius: Radius.row)
-                .strokeBorder(theme.attention, lineWidth: Size.line)
-        }
-        .padding(.top, AskedLayout.gap)
-        .accessibilityElement(children: .combine)
+        .rowFace(chosen: card.whole)
+        .padding(.horizontal, -Space.x8)
+        .padding(.top, Space.x6)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(card.whole ? .isSelected : [])
     }
 
     private var titled: some View {
