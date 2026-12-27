@@ -106,6 +106,12 @@ pub(crate) fn given(running: Running) -> Uses {
     uses::given(running.agent.name, &args)
 }
 
+/// Whether the process `pid` still is an agent, and did not end or become
+/// another program.
+pub(crate) fn is_agent(pid: u32) -> bool {
+    system::args(pid).is_some_and(|args| agent(&args).is_some())
+}
+
 /// The agent in the process group that `leader` leads.
 pub(crate) fn running(leader: u32) -> Option<Running> {
     let mut level = vec![leader];
@@ -129,12 +135,7 @@ pub(crate) fn running(leader: u32) -> Option<Running> {
         if wrappers.is_empty() {
             return None;
         }
-        let group = group.get_or_insert_with(|| {
-            let members = system::group(leader).into_iter();
-            members
-                .filter_map(|pid| Some((pid, system::process(pid)?.parent)))
-                .collect()
-        });
+        let group = group.get_or_insert_with(|| system::group(leader));
         level = group
             .iter()
             .filter(|(pid, parent)| wrappers.contains(parent) && pid != parent)
@@ -705,11 +706,12 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, open_files, process};
+pub(crate) use system::{folder, foreground, open_files, process, started};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
 mod system {
+    use std::cell::RefCell;
     use std::ffi::{CStr, c_char, c_int, c_void};
     use std::mem::{MaybeUninit, size_of};
     use std::os::unix::ffi::OsStrExt;
@@ -741,8 +743,24 @@ mod system {
         }
     }
 
+    fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
+        info(pid, libc::PROC_PIDTBSDINFO)
+    }
+
+    fn start(info: &libc::proc_bsdinfo) -> SystemTime {
+        UNIX_EPOCH
+            + Duration::from_secs(info.pbi_start_tvsec)
+            + Duration::from_micros(info.pbi_start_tvusec)
+    }
+
+    /// [`Process::started`] alone: the name of its terminal takes the system
+    /// hundreds of times as long to find.
+    pub(crate) fn started(pid: u32) -> Option<SystemTime> {
+        about(pid).map(|info| start(&info))
+    }
+
     pub(crate) fn process(pid: u32) -> Option<Process> {
-        let info: libc::proc_bsdinfo = info(pid, libc::PROC_PIDTBSDINFO)?;
+        let info = about(pid)?;
         let mut name = [0 as c_char; 64];
         // SAFETY: the buffer is as large as said; the name ends in NUL.
         let tty = unsafe {
@@ -766,9 +784,7 @@ mod system {
         };
         Some(Process {
             parent: info.pbi_ppid,
-            started: UNIX_EPOCH
-                + Duration::from_secs(info.pbi_start_tvsec)
-                + Duration::from_micros(info.pbi_start_tvusec),
+            started: start(&info),
             tty: tty.filter(|tty| tty.starts_with("tty")),
         })
     }
@@ -836,12 +852,12 @@ mod system {
 
     /// Who leads the group in the foreground of its terminal.
     pub(crate) fn foreground(pid: u32) -> Option<u32> {
-        let info: libc::proc_bsdinfo = info(pid, libc::PROC_PIDTBSDINFO)?;
+        let info = about(pid)?;
         (info.e_tpgid != 0 && info.e_tpgid != u32::MAX).then_some(info.e_tpgid)
     }
 
-    /// The processes in the group that `leader` leads.
-    pub(super) fn group(leader: u32) -> Vec<u32> {
+    /// The processes in the group that `leader` leads, each with its parent.
+    pub(super) fn group(leader: u32) -> Vec<(u32, u32)> {
         let mut pids = [0 as libc::pid_t; 256];
         let size = size_of_val(&pids) as c_int;
         // SAFETY: the buffer is as large as said.
@@ -849,14 +865,24 @@ mod system {
             libc::proc_listpgrppids(leader as libc::pid_t, pids.as_mut_ptr().cast(), size)
         };
         let count = usize::try_from(count).unwrap_or(0).min(pids.len());
-        pids[..count].iter().map(|&pid| pid as u32).collect()
+        let pids = pids[..count].iter().map(|&pid| pid as u32);
+        pids.filter_map(|pid| Some((pid, about(pid)?.pbi_ppid)))
+            .collect()
     }
 
     /// Its arguments, the program's name first.
     pub(super) fn args(pid: u32) -> Option<Vec<String>> {
+        thread_local! {
+            /// As much as a command line and its environment may take. Into
+            /// less the system writes the end of them, and calls that a
+            /// success. Memory is taken only for what was ever written.
+            static BUFFER: RefCell<Box<[u8]>> = RefCell::new(vec![0; 1 << 20].into());
+        }
+        BUFFER.with_borrow_mut(|buffer| args_in(pid, buffer))
+    }
+
+    fn args_in(pid: u32, buffer: &mut [u8]) -> Option<Vec<String>> {
         let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as c_int];
-        // As much as a command line and its environment may take.
-        let mut buffer = vec![0u8; 1 << 20];
         let mut size = buffer.len();
         // SAFETY: the buffer is as large as said, and `size` then says how
         // much of it was filled.
@@ -891,7 +917,7 @@ mod system {
 mod system {
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::OnceLock;
+    use std::sync::{LazyLock, OnceLock};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -937,19 +963,33 @@ mod system {
         })
     }
 
-    pub(crate) fn process(pid: u32) -> Option<Process> {
-        let stat = stat(pid)?;
+    /// How long after the system the process of this `stat` started.
+    fn after(stat: &[String]) -> Option<Duration> {
         let ticks: u64 = stat.get(19)?.parse().ok()?;
         // SAFETY: only asks for a number.
         let rate = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        Some(Duration::from_millis(ticks * 1000 / rate))
+    }
+
+    fn start(after: Duration) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(booted()) + after
+    }
+
+    /// [`Process::started`] alone.
+    pub(crate) fn started(pid: u32) -> Option<SystemTime> {
+        after(&stat(pid)?).map(start)
+    }
+
+    pub(crate) fn process(pid: u32) -> Option<Process> {
+        let stat = stat(pid)?;
+        let after = after(&stat)?;
         let tty = fs::read_link(format!("/proc/{pid}/fd/0")).ok();
         let tty = tty
             .as_deref()
             .and_then(|path| path.to_str()?.strip_prefix("/dev/"));
-        let after = Duration::from_millis(ticks * 1000 / rate);
         Some(Process {
             parent: stat.get(1)?.parse().ok()?,
-            started: UNIX_EPOCH + Duration::from_secs(booted()) + after,
+            started: start(after),
             after,
             tty: tty
                 .filter(|tty| tty.starts_with("pts/") || tty.starts_with("tty"))
@@ -975,16 +1015,68 @@ mod system {
         stat(pid)?.get(5)?.parse().ok()
     }
 
-    /// The processes in the group that `leader` leads.
-    pub(super) fn group(leader: u32) -> Vec<u32> {
-        let group = leader.to_string();
-        fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-            .filter(|&pid| stat(pid).is_some_and(|stat| stat.get(2) == Some(&group)))
+    /// The processes in the group that `leader` leads, each with its parent,
+    /// as far down as an agent is looked for.
+    pub(super) fn group(leader: u32) -> Vec<(u32, u32)> {
+        // Not every kernel is built to tell the children of a process.
+        static TELLS: LazyLock<bool> =
+            LazyLock::new(|| fs::exists("/proc/thread-self/children").unwrap_or(false));
+        if *TELLS {
+            below(leader)
+        } else {
+            among_all(leader)
+        }
+    }
+
+    /// [`group`], from one process to its children.
+    pub(super) fn below(leader: u32) -> Vec<(u32, u32)> {
+        let mut found: Vec<_> = member(leader, leader).into_iter().collect();
+        let mut level = 0..found.len();
+        for _ in 1..super::DEPTH {
+            for at in level.clone() {
+                for pid in children(found[at].0) {
+                    if found.iter().all(|&(known, _)| known != pid) {
+                        found.extend(member(pid, leader));
+                    }
+                }
+            }
+            level = level.end..found.len();
+        }
+        found
+    }
+
+    /// [`group`], from every process there is.
+    pub(super) fn among_all(leader: u32) -> Vec<(u32, u32)> {
+        numbers("/proc")
+            .filter_map(|pid| member(pid, leader))
             .collect()
+    }
+
+    /// `pid` and its parent, if it is in the group that `leader` leads.
+    fn member(pid: u32, leader: u32) -> Option<(u32, u32)> {
+        let stat = stat(pid)?;
+        let group: u32 = stat.get(2)?.parse().ok()?;
+        (group == leader).then_some((pid, stat.get(1)?.parse().ok()?))
+    }
+
+    /// The processes that any thread of `pid` started.
+    pub(super) fn children(pid: u32) -> Vec<u32> {
+        let tasks = format!("/proc/{pid}/task");
+        let mut children = Vec::new();
+        for task in numbers(&tasks) {
+            let of = fs::read_to_string(format!("{tasks}/{task}/children")).unwrap_or_default();
+            children.extend(
+                of.split_whitespace()
+                    .filter_map(|pid| pid.parse::<u32>().ok()),
+            );
+        }
+        children
+    }
+
+    /// What in the folder `path` has a number for its name.
+    fn numbers(path: &str) -> impl Iterator<Item = u32> + use<> {
+        let entries = fs::read_dir(path).into_iter().flatten().flatten();
+        entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
     }
 
     /// Its arguments, the program's name first.
@@ -1104,9 +1196,88 @@ mod tests {
         assert_eq!(process.parent, child.id());
         assert!(process.started.elapsed().unwrap() < Duration::from_secs(30));
         assert!((1..30_000).contains(&process.age().as_millis()));
+        assert_eq!(started(found.pid), Some(process.started));
         // SAFETY: only sends a signal to the group made above.
         unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
         child.wait().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_line_is_read_whole_whatever_was_read_before() {
+        let long = "x".repeat(100_000);
+        // It waits for its input, and never gets to the files.
+        let lines = [vec!["/bin/cat", "-", &long], vec!["/bin/cat", "-", "", "y"]];
+        let mut children = lines.each_ref().map(|line| {
+            std::process::Command::new(line[0])
+                .args(&line[1..])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        // One that only just started may not have its command line yet.
+        let started = (0..250).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let mut all = children.iter().zip(&lines);
+            all.all(|(child, line)| system::args(child.id()).is_some_and(|args| args == *line))
+        });
+        assert!(started);
+        for at in [1, 0, 1, 0] {
+            let args = system::args(children[at].id()).unwrap();
+            assert!(args == lines[at], "{at}: {} arguments", args.len());
+        }
+        for child in &mut children {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(system::args(child.id()), None);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_is_found_by_its_children_as_among_all_processes() {
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("mphd-groups-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("nest");
+        // As deep as an agent is looked for, and beside it a process in a group
+        // of its own.
+        let nest = "if [ $1 = 1 ]; then setsid sleep 30 & fi
+[ $1 = DEPTH ] && exec sleep 30
+/bin/sh $0 $(($1 + 1))
+exit
+";
+        std::fs::write(&script, nest.replace("DEPTH", &DEPTH.to_string())).unwrap();
+        let mut leader = std::process::Command::new("/bin/sh")
+            .arg(&script)
+            .arg("1")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let sorted = |mut group: Vec<(u32, u32)>| {
+            group.sort_unstable();
+            group
+        };
+        let group = (0..250).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let group = sorted(system::among_all(leader.id()));
+            (group.len() == DEPTH && system::children(leader.id()).len() == 2).then_some(group)
+        });
+        let group = group.expect("all of them start");
+        assert_eq!(sorted(system::below(leader.id())), group);
+        assert_eq!(sorted(system::group(leader.id())), group);
+        assert!(group.contains(&(leader.id(), std::process::id())));
+        // It was started from a thread that is not the first.
+        assert!(system::children(std::process::id()).contains(&leader.id()));
+        let own = system::children(leader.id()).into_iter();
+        for pid in own.filter(|pid| group.iter().all(|(member, _)| member != pid)) {
+            // SAFETY: only sends a signal to a process started above.
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+        // SAFETY: only sends a signal to the group made above.
+        unsafe { libc::killpg(leader.id() as i32, libc::SIGKILL) };
+        leader.wait().unwrap();
+        assert_eq!(system::below(leader.id()), []);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

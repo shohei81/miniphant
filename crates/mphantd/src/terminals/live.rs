@@ -228,6 +228,11 @@ impl Agent {
         age + at.elapsed()
     }
 
+    /// Its process did not end, nor does another one have its number by now.
+    fn lives(&self) -> bool {
+        agents::started(self.pid) == Some(self.started)
+    }
+
     pub fn known(&self) -> &'static Known {
         self.known
     }
@@ -743,7 +748,16 @@ impl Live {
             self.read_writing(&look, now);
         }
         let place = self.agent.as_ref().map_or(self.front, |agent| agent.pid);
-        let cwd = agents::folder(place).map(|folder| folder.to_string_lossy().into_owned());
+        // Its folder is read whenever an agent was looked for above. Else that
+        // is made up for, also when nothing more is printed.
+        let skipped = self
+            .probed
+            .filter(|&at| at != now)
+            .map(|at| PROBE.saturating_sub(now.duration_since(at)));
+        let cwd = match skipped {
+            Some(_) => None,
+            None => agents::folder(place).map(|folder| folder.to_string_lossy().into_owned()),
+        };
         let moved = cwd.is_some() && cwd != self.cwd;
         if moved {
             self.cwd = cwd;
@@ -769,6 +783,7 @@ impl Live {
         let again = [
             self.status.wait(shell, now),
             guesses.unwrap_or(false).then_some(GUESS),
+            skipped,
             starts.then_some(PROBE),
             self.shown.starting.then_some(PROBE),
             (!quiet).then_some(SETTLED),
@@ -837,11 +852,19 @@ impl Live {
         if self.probed.is_some_and(|at| now.duration_since(at) < PROBE) {
             return false;
         }
-        self.probed = Some(now);
+        // Unless another process came to the foreground, the agent that was
+        // found there is all there is to look at.
+        let stays = self.probed.replace(now).is_some();
+        if stays
+            && let Some(agent) = &self.agent
+            && agent.lives()
+            && agents::is_agent(agent.pid)
+        {
+            return false;
+        }
         let running = agents::running(self.front);
         let same = |agent: &Agent| {
-            running.is_some_and(|running| running.pid == agent.pid)
-                && agents::process(agent.pid).is_some_and(|p| p.started == agent.started)
+            running.is_some_and(|running| running.pid == agent.pid) && agent.lives()
         };
         if self.agent.as_ref().map_or(running.is_none(), same) {
             return false;
@@ -851,9 +874,7 @@ impl Live {
         let before = self.agent.take();
         // One that is stopped may come back, one that is over does not.
         let parked = before.or_else(|| self.parked.take());
-        self.parked = parked.filter(|agent| {
-            agents::process(agent.pid).is_some_and(|process| process.started == agent.started)
-        });
+        self.parked = parked.filter(Agent::lives);
         let Some(running) = running else {
             self.ended = Some(Instant::now());
             return true;
@@ -1184,7 +1205,9 @@ impl Search {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
 
     use super::*;
 
@@ -1263,5 +1286,132 @@ mod tests {
         // SAFETY: only sends a signal to the group made above.
         unsafe { libc::killpg(shell.id() as i32, libc::SIGKILL) };
         shell.wait().unwrap();
+    }
+
+    /// `script` in a shell without a terminal, so that the one the tests may
+    /// run in has no say in who is in the foreground.
+    fn shell(script: &str, dir: &Path) -> (Child, Live) {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).current_dir(dir);
+        command.stdin(Stdio::piped());
+        // SAFETY: `setsid` is safe between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let shell = command.spawn().unwrap();
+        let held = Held {
+            id: 1,
+            pid: shell.id(),
+            size: Size { cols: 80, rows: 24 },
+            labels: BTreeMap::new(),
+            started_at: 0,
+            replay: Vec::new(),
+            fresh: 0,
+            offset: 0,
+        };
+        (shell, Live::new(held).0)
+    }
+
+    fn end(mut shell: Child) {
+        // SAFETY: only sends a signal to the group its `setsid` made.
+        unsafe { libc::killpg(shell.id() as i32, libc::SIGKILL) };
+        shell.wait().unwrap();
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mphd-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    fn until(mut done: impl FnMut() -> bool) {
+        let came = (0..250).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            done()
+        });
+        assert!(came, "it never came");
+    }
+
+    #[test]
+    fn an_agent_is_searched_for_again_only_once_it_is_gone() {
+        let dir = folder("live-agents");
+        std::fs::write(dir.join("claude"), "sleep 60\nexit\n").unwrap();
+        std::fs::write(dir.join("codex"), "read _\nexec sleep 60\n").unwrap();
+        let script = "/bin/sh ./claude; /bin/sh ./codex; exit";
+        let (mut shell, mut live) = shell(script, &dir);
+        let mut now = Instant::now();
+        let mut probe = |live: &mut Live| {
+            now += PROBE;
+            live.look(now);
+            live.agent.as_ref().map(|agent| (agent.name(), agent.pid))
+        };
+        until(|| probe(&mut live).is_some());
+        let (name, claude) = probe(&mut live).unwrap();
+        assert_eq!(name, "claude");
+
+        // A search from here would find none.
+        let front = std::mem::replace(&mut live.front, std::process::id());
+        assert_eq!(probe(&mut live), Some(("claude", claude)));
+        // One is made when another process comes to the foreground.
+        live.foreground(front);
+        assert_eq!(probe(&mut live), Some(("claude", claude)));
+        live.foreground(std::process::id());
+        assert_eq!(probe(&mut live), None);
+        live.foreground(front);
+        assert_eq!(probe(&mut live), Some(("claude", claude)));
+
+        // It ends, and the same shell starts another one.
+        // SAFETY: only sends a signal to a child of the shell.
+        unsafe { libc::kill(claude as i32, libc::SIGKILL) };
+        until(|| probe(&mut live).is_some_and(|(name, _)| name == "codex"));
+        let (_, codex) = probe(&mut live).unwrap();
+        assert_ne!(codex, claude);
+        assert!(live.parked.is_none());
+
+        // The same process becomes another program.
+        let started = agents::process(codex).unwrap().started;
+        shell.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        until(|| probe(&mut live).is_none());
+        assert_eq!(agents::process(codex).unwrap().started, started);
+        assert!(live.just_ended());
+        end(shell);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_folder_is_read_now_and_then_and_when_the_foreground_changes() {
+        let dir = folder("live-folders");
+        for name in ["one", "two"] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        let (mut first, mut live) = shell("read _; cd ../two; read _", &dir.join("one"));
+        // Nothing is on its way that would have it looked at anyhow.
+        live.fronted = live.fronted.checked_sub(STARTING).unwrap();
+        let is =
+            |live: &Live, name: &str| live.cwd.as_deref().map(Path::new) == Some(&dir.join(name));
+        let now = Instant::now();
+        assert!(live.look(now).stirs);
+        assert!(is(&live, "one"));
+
+        first.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        until(|| agents::folder(first.id()) == Some(dir.join("two")));
+        // Not yet, but it does not take more output to see it.
+        let look = live.look(now + SETTLED);
+        assert!(!look.stirs && is(&live, "one"));
+        assert_eq!(look.again, Some(PROBE - SETTLED));
+        let look = live.look(now + PROBE);
+        assert!(look.stirs && is(&live, "two"));
+        assert_eq!(look.again, None);
+
+        let (second, _) = shell("read _", &dir);
+        live.foreground(second.id());
+        assert!(live.look(now + PROBE + SETTLED).stirs);
+        assert_eq!(live.cwd.as_deref().map(Path::new), Some(&*dir));
+        end(first);
+        end(second);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
