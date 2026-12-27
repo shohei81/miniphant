@@ -2,10 +2,10 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
 
 use mphant_protocol::TerminalState;
 use mphant_protocol::stream::{MAX_DATA, WINDOW};
-use tokio::sync::Notify;
 
 use super::Shown;
 
@@ -23,7 +23,6 @@ const KEPT: usize = WINDOW as usize;
 #[derive(Default)]
 pub(super) struct Window {
     queue: Mutex<Queue>,
-    ready: Notify,
 }
 
 #[derive(Default)]
@@ -44,6 +43,8 @@ struct Queue {
     /// It was just opened and hears nothing before its first drawing.
     waits: bool,
     ended: Option<Option<String>>,
+    /// Wakes the connection that found nothing here.
+    asks: Option<Waker>,
 }
 
 /// What [`Window::take`] found.
@@ -51,8 +52,6 @@ pub(super) enum Taken {
     Shown(Shown),
     /// The terminal must be drawn anew ([`Window::draw`]).
     Draw,
-    /// Nothing for now ([`Window::wait`]).
-    Nothing,
 }
 
 impl Window {
@@ -73,8 +72,9 @@ impl Window {
     }
 
     pub fn state(&self, state: TerminalState) {
-        self.lock().state = Some(state);
-        self.ready.notify_one();
+        let mut queue = self.lock();
+        queue.state = Some(state);
+        queue.changed();
     }
 
     /// Output that follows what was queued so far.
@@ -88,8 +88,7 @@ impl Window {
             return;
         }
         queue.push(bytes);
-        drop(queue);
-        self.ready.notify_one();
+        queue.changed();
     }
 
     /// The whole terminal as it is now, in place of all that was queued.
@@ -101,8 +100,7 @@ impl Window {
         queue.data.push_back((drawing, 0));
         queue.behind = false;
         queue.waits = false;
-        drop(queue);
-        self.ready.notify_one();
+        queue.changed();
     }
 
     /// Whether its first drawing, or a new one, is still on its way.
@@ -112,42 +110,53 @@ impl Window {
     }
 
     pub fn end(&self, reason: Option<String>) {
-        self.lock().ended.get_or_insert(reason);
-        self.ready.notify_one();
+        let mut queue = self.lock();
+        queue.ended.get_or_insert(reason);
+        queue.changed();
     }
 
     pub fn credit(&self, bytes: u32) {
-        self.lock().credit += u64::from(bytes);
-        self.ready.notify_one();
-    }
-
-    pub fn take(&self) -> Taken {
         let mut queue = self.lock();
-        if queue.waits && queue.ended.is_none() {
-            return Taken::Nothing;
-        }
-        if let Some(state) = queue.state.take() {
-            return Taken::Shown(Shown::State(state));
-        }
-        if let Some(bytes) = queue.pop() {
-            return Taken::Shown(Shown::Data(bytes));
-        }
-        if let Some(reason) = &queue.ended {
-            return Taken::Shown(Shown::Ended(reason.clone()));
-        }
-        if queue.behind && queue.data.is_empty() && queue.credit >= ROOM {
-            return Taken::Draw;
-        }
-        Taken::Nothing
+        queue.credit += u64::from(bytes);
+        queue.changed();
     }
 
-    /// Until something changed since the last [`Self::take`].
-    pub async fn wait(&self) {
-        self.ready.notified().await;
+    /// The next thing for the device. The one connection that asks is woken
+    /// once there may be something.
+    pub fn take(&self, cx: &mut Context<'_>) -> Poll<Taken> {
+        let mut queue = self.lock();
+        let taken = queue.take();
+        if taken.is_none() {
+            queue.asks = Some(cx.waker().clone());
+        }
+        taken.map_or(Poll::Pending, Poll::Ready)
     }
 }
 
 impl Queue {
+    fn changed(&mut self) {
+        if let Some(asks) = self.asks.take() {
+            asks.wake();
+        }
+    }
+
+    fn take(&mut self) -> Option<Taken> {
+        if self.waits && self.ended.is_none() {
+            return None;
+        }
+        if let Some(state) = self.state.take() {
+            return Some(Taken::Shown(Shown::State(state)));
+        }
+        if let Some(bytes) = self.pop() {
+            return Some(Taken::Shown(Shown::Data(bytes)));
+        }
+        if let Some(reason) = &self.ended {
+            return Some(Taken::Shown(Shown::Ended(reason.clone())));
+        }
+        let draws = self.behind && self.data.is_empty() && self.credit >= ROOM;
+        draws.then_some(Taken::Draw)
+    }
+
     fn push(&mut self, bytes: &[u8]) {
         self.waiting += bytes.len();
         match self.data.back_mut() {
@@ -201,9 +210,16 @@ impl Queue {
 mod tests {
     use super::*;
 
+    fn take(window: &Window) -> Option<Taken> {
+        match window.take(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(taken) => Some(taken),
+            Poll::Pending => None,
+        }
+    }
+
     fn data(window: &Window) -> Option<Vec<u8>> {
-        match window.take() {
-            Taken::Shown(Shown::Data(bytes)) => Some(bytes),
+        match take(window) {
+            Some(Taken::Shown(Shown::Data(bytes))) => Some(bytes),
             _ => None,
         }
     }
@@ -225,10 +241,10 @@ mod tests {
         window.output(b"one ");
         window.output(b"two");
         window.state(TerminalState::default());
-        assert!(matches!(window.take(), Taken::Shown(Shown::State(_))));
+        assert!(matches!(take(&window), Some(Taken::Shown(Shown::State(_)))));
         let mut shown = all(&window);
         assert_eq!(shown.len(), WINDOW as usize);
-        assert!(matches!(window.take(), Taken::Nothing));
+        assert!(take(&window).is_none());
         // Up to the middle of what follows it, to which more comes.
         window.credit(300 * 1024 - WINDOW + 5);
         shown.extend(all(&window));
@@ -249,14 +265,17 @@ mod tests {
         window.credit(64 * 1024);
         assert_eq!(all(&window), vec![b'd'; 1000]);
         // It is not drawn anew until there is room for more than a bit.
-        assert!(matches!(window.take(), Taken::Nothing));
+        assert!(take(&window).is_none());
         window.output(b"lost");
         window.credit(ROOM as u32);
-        assert!(matches!(window.take(), Taken::Draw));
+        assert!(matches!(take(&window), Some(Taken::Draw)));
         window.draw(b"new".to_vec());
         window.output(b" and more");
         assert_eq!(all(&window), b"new and more");
         window.end(None);
-        assert!(matches!(window.take(), Taken::Shown(Shown::Ended(None))));
+        assert!(matches!(
+            take(&window),
+            Some(Taken::Shown(Shown::Ended(None)))
+        ));
     }
 }

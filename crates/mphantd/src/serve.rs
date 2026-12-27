@@ -3,17 +3,17 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
-use std::future::{pending, poll_fn};
+use std::future::poll_fn;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Poll, ready};
+use std::task::{self, Poll, ready};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use futures_util::future::select_all;
 use futures_util::{Sink, SinkExt, StreamExt};
 use mphant_protocol::login::{Address, ENROLL_PATH, Enroll, Enrolling, ticket};
 use mphant_protocol::stream::Frame;
@@ -225,49 +225,51 @@ impl Channels {
     /// The next thing a channel has for the device. Dropping the future
     /// loses nothing.
     async fn next(&mut self) -> Message {
-        let served = self.open.range(..=self.last).count();
-        let mut waiting: Vec<_> = self
-            .open
-            .iter_mut()
-            .map(|(&number, channel)| Box::pin(channel.next(number)))
-            .collect();
-        if waiting.is_empty() {
-            return pending().await;
+        poll_fn(|cx| self.poll_next(cx)).await
+    }
+
+    fn poll_next(&mut self, cx: &mut task::Context<'_>) -> Poll<Message> {
+        let last = self.last;
+        for turn in [(Excluded(last), Unbounded), (Unbounded, Included(last))] {
+            for (&number, channel) in self.open.range_mut(turn) {
+                let Poll::Ready((message, over)) = channel.poll_next(number, cx) else {
+                    continue;
+                };
+                self.last = number;
+                if over {
+                    self.open.remove(&number);
+                }
+                return Poll::Ready(message);
+            }
         }
-        waiting.rotate_left(served);
-        let ((number, message, over), ..) = select_all(waiting).await;
-        self.last = number;
-        if over {
-            self.open.remove(&number);
-        }
-        message
+        Poll::Pending
     }
 }
 
 impl Channel {
-    /// The next thing to send, with the channel's own `number`, and whether
-    /// it is the last.
-    async fn next(&mut self, number: u32) -> (u32, Message, bool) {
+    /// The next thing to send on the channel, whose `number` this is, and
+    /// whether it is the last.
+    fn poll_next(&mut self, number: u32, cx: &mut task::Context<'_>) -> Poll<(Message, bool)> {
         match self {
             Self::Terminal(view) => {
-                let shown = view.next().await;
+                let shown = ready!(view.poll_next(cx));
                 let over = matches!(shown, Shown::Ended(_));
-                (number, message(number, shown), over)
+                Poll::Ready((message(number, shown), over))
             }
             Self::Download(download) => {
                 // Room is given through the connection, which asks anew
                 // then.
                 let Some(bytes) = download.next() else {
-                    return pending().await;
+                    return Poll::Pending;
                 };
                 let frame = Frame::Data {
                     channel: number,
                     bytes,
                 };
                 let message = Message::binary(frame.write());
-                (number, message, download.done())
+                Poll::Ready((message, download.done()))
             }
-            Self::Upload(_) | Self::Reading => pending().await,
+            Self::Upload(_) | Self::Reading => Poll::Pending,
         }
     }
 }
@@ -1344,6 +1346,9 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+    use mphant_protocol::stream::MAX_DATA;
+
     use super::*;
 
     #[test]
@@ -1371,6 +1376,38 @@ mod tests {
         std::iter::from_fn(|| unheard.next(following))
             .map(|message| message.into_text().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn channels_take_turns_and_one_without_room_leaves_its_own() {
+        let held = Arc::new(Semaphore::new(4));
+        let mut channels = Channels::default();
+        for (number, pieces) in [(0, 3), (5, 1), (7, 9), (9, 2)] {
+            let room = held.clone().try_acquire_owned().unwrap();
+            let file = Download::new(vec![0; pieces * MAX_DATA], room);
+            channels.open.insert(number, Channel::Download(file));
+        }
+        channels.open.insert(6, Channel::Reading);
+        let served = |channels: &mut Channels| -> Vec<u32> {
+            std::iter::from_fn(|| {
+                let message = channels.next().now_or_never()?.into_data();
+                let Some(Frame::Data { channel, .. }) = Frame::read(&message) else {
+                    panic!("no data");
+                };
+                Some(channel)
+            })
+            .collect()
+        };
+        assert_eq!(
+            served(&mut channels),
+            [5, 7, 9, 0, 7, 9, 0, 7, 0, 7, 7, 7, 7, 7]
+        );
+        let Some(Channel::Download(file)) = channels.open.get_mut(&7) else {
+            panic!("it has more to send");
+        };
+        file.credit(MAX_DATA as u32);
+        assert_eq!(served(&mut channels), [7]);
+        assert_eq!(channels.open.keys().collect::<Vec<_>>(), [&6]);
     }
 
     #[test]

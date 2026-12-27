@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -1603,18 +1604,17 @@ pub enum Shown {
 }
 
 impl View {
-    /// The next thing to send. Dropping the future loses nothing.
-    pub async fn next(&mut self) -> Shown {
+    /// The next thing to send.
+    pub fn poll_next(&mut self, cx: &mut task::Context<'_>) -> Poll<Shown> {
         loop {
-            match self.window.take() {
-                Taken::Shown(shown) => return shown,
+            match ready!(self.window.take(cx)) {
+                Taken::Shown(shown) => return Poll::Ready(shown),
                 Taken::Draw => {
                     // Locked while the drawing is queued, so that the output
                     // behind it is what follows it.
                     let live = self.terminal.live();
                     self.window.draw(live.screen.redraw(SCROLLBACK));
                 }
-                Taken::Nothing => self.window.wait().await,
             }
         }
     }
@@ -1671,6 +1671,12 @@ impl Drop for View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl View {
+        pub async fn next(&mut self) -> Shown {
+            std::future::poll_fn(|cx| self.poll_next(cx)).await
+        }
+    }
 
     /// Sessions of a user whose shell is `sh`, on a host of their own.
     pub(super) async fn sessions(name: &str) -> (Terminals, PathBuf) {
