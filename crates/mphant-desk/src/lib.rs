@@ -1544,6 +1544,9 @@ pub struct Head {
     pub agent: Option<String>,
     /// The mark of the agent, or of a shell.
     pub icon: Option<String>,
+    /// With more than one machine the name of its own: to draw before the number,
+    /// and never left out for want of room.
+    pub machine: Option<String>,
     /// The session's name.
     pub name: String,
     /// The number of that session, which `:b` takes: quietly, before the name.
@@ -1763,6 +1766,8 @@ pub struct StatusLine {
     /// Of the session of the focused window, as in its [`Head`].
     pub agent: Option<String>,
     pub icon: Option<String>,
+    /// See [`Head::machine`].
+    pub machine: Option<String>,
     pub name: String,
     /// See [`Head::number`].
     pub number: Option<String>,

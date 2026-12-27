@@ -95,7 +95,7 @@ private struct Clicked {
 @Test func theStatusLineLeadsOnByPointer() async throws {
     var ran: [String] = []
     let status = DeskStatusLine(
-        mode: "", agent: nil, icon: nil, name: "site", number: "1", detail: "", branch: "main",
+        mode: "", agent: nil, icon: nil, machine: nil, name: "site", number: "1", detail: "", branch: "main",
         added: 2, removed: 1, pending: "", ruler: "", waiting: 0, waitingKey: "", moment: [],
         message: nil)
     let line = DeskStatusView(

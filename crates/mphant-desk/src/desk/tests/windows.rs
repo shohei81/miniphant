@@ -819,7 +819,8 @@ fn the_status_line_names_what_the_window_shows() {
     let mut app = App::on(mac("1"), Typing::Normal);
     let status = app.shown().status;
     assert_eq!(status.icon.as_deref(), Some("agent-omp"));
-    assert_eq!((&*status.name, &*status.detail), ("miniphant", "mac"));
+    assert_eq!((&*status.name, &*status.detail), ("miniphant", ""));
+    assert_eq!(status.machine.as_deref(), Some("mac"));
     assert_eq!((status.branch, status.added), (None, None));
     let mut one = machines();
     one.pop();
@@ -834,6 +835,7 @@ fn the_status_line_names_what_the_window_shows() {
     app.machines(one);
     let status = app.shown().status;
     assert_eq!((&*status.mode, &*status.detail), ("NORMAL", "Fix the race"));
+    assert_eq!(status.machine, None, "it is the only one");
     assert_eq!(status.branch.as_deref(), Some("main"));
     assert_eq!((status.added, status.removed), (Some(18), None));
     app.desk.set_japanese(true);

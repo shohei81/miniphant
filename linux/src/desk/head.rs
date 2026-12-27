@@ -32,6 +32,7 @@ pub struct WindowHead {
     place: gtk::Label,
     key: gtk::Box,
     icon: Icon,
+    machine: gtk::Label,
     number: gtk::Label,
     name: gtk::Label,
     detail: gtk::Label,
@@ -77,6 +78,8 @@ impl WindowHead {
         root.append(&way);
         let icon = Icon::new("agent-shell", 14);
         root.append(&icon);
+        let machine = super::machine();
+        root.append(&machine);
         let number = label(&["desk-number"], pango::EllipsizeMode::None);
         root.append(&number);
         let name = label(&["desk-head-name"], pango::EllipsizeMode::End);
@@ -111,6 +114,7 @@ impl WindowHead {
             place,
             key,
             icon,
+            machine,
             number,
             name,
             detail,
@@ -207,6 +211,7 @@ impl WindowHead {
         let shown = shows(&window.view).filter(|_| is_named);
         self.icon.set_or_hide(shown.or(head.icon.as_deref()));
         let is_named = shown.is_some();
+        super::name_machine(&self.machine, head.machine.as_deref());
         super::set_or_hide(&self.number, if is_named { "" } else { number });
         super::set_or_hide(&self.name, if is_named { "" } else { &head.name });
         set_class(&self.detail, "alone", is_named);

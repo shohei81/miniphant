@@ -144,6 +144,7 @@ struct DeskStatusView: View {
                     if let icon = status.icon {
                         AgentMark(icon: icon, size: Size.smallIcon)
                     }
+                    if let machine = status.machine { MachineName(machine) }
                     if let number = status.number {
                         Text(number).monospacedDigit().foregroundStyle(theme.tertiary)
                     }

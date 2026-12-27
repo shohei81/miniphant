@@ -800,6 +800,7 @@ fn bars() -> gtk::Widget {
         mode: mode.into(),
         icon: Some("agent-omp".into()),
         name: "miniphant".into(),
+        machine: Some("studio".into()),
         branch: Some("main".into()),
         added: Some(18),
         removed: Some(4),
@@ -878,8 +879,18 @@ fn bars() -> gtk::Widget {
             key: key.into(),
         })
     };
-    for (focused, view, back, detail) in [
-        (true, here.clone(), None, "Close idle links"),
+    for (focused, view, back, detail, machine, width) in [
+        (true, here.clone(), None, "Close idle links", None, 720),
+        (true, here.clone(), None, "", Some("studio"), 720),
+        (false, here.clone(), None, "", Some("studio"), 190),
+        (
+            false,
+            here,
+            None,
+            "",
+            Some("build-server-in-the-basement"),
+            280,
+        ),
         (
             true,
             View::File {
@@ -888,6 +899,8 @@ fn bars() -> gtk::Widget {
             },
             way("changes", "q"),
             "crates/mphantd/src/terminals.rs",
+            Some("studio"),
+            420,
         ),
         (
             false,
@@ -897,6 +910,8 @@ fn bars() -> gtk::Widget {
             },
             way("3 a session with a name longer than its head", "q"),
             "changes",
+            Some("studio"),
+            720,
         ),
     ] {
         let mut shown = window(view, 0, 0, None);
@@ -909,16 +924,19 @@ fn bars() -> gtk::Widget {
                 number: Some("3".into()),
                 name: "miniphant".into(),
                 detail: detail.into(),
+                machine: machine.map(Into::into),
                 branch: Some("main".into()),
                 back,
                 frame: mphant_desk::Rect {
-                    width: 720.0,
+                    width: width.into(),
                     ..mphant_desk::Rect::default()
                 },
                 ..Head::default()
             },
             focused,
         );
+        line.root.set_halign(gtk::Align::Start);
+        line.root.set_size_request(width, -1);
         root.append(&line.root);
         keep(&root, line);
     }

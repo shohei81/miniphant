@@ -841,6 +841,11 @@ button.desk-head-back:hover .desk-keys {
   color: var(--tertiary);
 }
 
+/* With more than one machine, whose it is. */
+.desk-machine {
+  color: var(--secondary);
+}
+
 .desk-head.focused .desk-head-name,
 .desk-head.focused>desk-icon {
   color: var(--ink);

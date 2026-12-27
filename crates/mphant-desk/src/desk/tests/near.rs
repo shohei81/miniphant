@@ -200,19 +200,35 @@ fn the_machine_is_named_first_and_wherever_one_ends_something() {
         session: lab("7"),
         split: true,
     });
+    // Beside its branch and what is on show, for an app to draw all of them.
+    let mut branched = app.desk.machines.clone();
+    branched[1].sessions[0].branch = Some("fix-clean".into());
+    app.machines(branched);
     let heads = |app: &App| -> Vec<String> {
         let windows = app.shown().windows.into_iter();
-        windows.map(|one| one.head.unwrap().detail).collect()
+        windows
+            .map(|one| {
+                let head = one.head.unwrap();
+                let says = [head.machine, head.branch, Some(head.detail)];
+                let says: Vec<_> = says.into_iter().flatten().collect();
+                says.join(" ").trim_end().into()
+            })
+            .collect()
     };
-    assert_eq!(heads(&app), ["mac", "lab"]);
-    assert_eq!(app.shown().status.detail, "lab");
+    let status = |app: &App| app.shown().status.machine;
+    assert_eq!(heads(&app), ["mac", "lab fix-clean"]);
+    assert_eq!(status(&app).as_deref(), Some("lab"));
     assert_eq!(app.shown().tabs[0].title, "train  lab");
     app.runs("diff.show");
-    assert_eq!(heads(&app)[1], "lab  changes");
+    assert_eq!(heads(&app)[1], "lab fix-clean changes");
     app.runs("jump.back");
     // Also of what is on its way there.
     app.runs("terminal.new");
-    assert_eq!(heads(&app)[2], "lab  starting…");
+    assert_eq!(heads(&app)[2], "lab starting…");
+    assert_eq!(status(&app).as_deref(), Some("lab"));
+    turns(&mut app, "m2", false);
+    assert_eq!(status(&app).as_deref(), Some("lab"));
+    turns(&mut app, "m2", true);
     app.runs("window.close");
 
     let ends = "codex  train on lab is still working. The same again ends it, or :bd!";
@@ -229,7 +245,7 @@ fn the_machine_is_named_first_and_wherever_one_ends_something() {
     app.machines(only);
     app.runs("window.vsplit");
     app.keys("<Esc>");
-    assert_eq!(app.shown().status.detail, "");
+    assert_eq!(status(&app), None);
 }
 
 #[test]

@@ -42,7 +42,7 @@ struct WindowsView: View {
     /// While an agent's own program stands over the windows.
     private static func setUp(_ lang: AppLanguage.ResolvedLanguage) -> DeskStatusLine {
         DeskStatusLine(
-            mode: "PROGRAM", agent: nil, icon: nil, name: "", number: nil, detail: "",
+            mode: "PROGRAM", agent: nil, icon: nil, machine: nil, name: "", number: nil, detail: "",
             branch: nil, added: nil, removed: nil, pending: "", ruler: "", waiting: 0,
             waitingKey: "",
             moment: [

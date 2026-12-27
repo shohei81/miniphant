@@ -386,19 +386,13 @@ impl Desk {
         start.or_else(|| Some(pane.content.session()?.machine.as_str()))
     }
 
-    /// With more than one machine its name stands first, so that it is there
-    /// however narrow the window is.
     fn head_on_machine(&self, pane: &Pane) -> Head {
-        let mut head = self.head(pane);
         let machine = self.machine_of(pane);
-        if let Some(machine) = machine.and_then(|machine| self.machine_said(machine)) {
-            head.detail = if head.detail.is_empty() {
-                machine.into()
-            } else {
-                format!("{machine}  {}", head.detail)
-            };
+        let machine = machine.and_then(|machine| self.machine_said(machine));
+        Head {
+            machine: machine.map(Into::into),
+            ..self.head(pane)
         }
-        head
     }
 
     fn head(&self, pane: &Pane) -> Head {
@@ -489,6 +483,7 @@ impl Desk {
         StatusLine {
             agent: head.agent,
             icon: head.icon,
+            machine: head.machine,
             name: head.name,
             number: head.number,
             detail: head.detail,

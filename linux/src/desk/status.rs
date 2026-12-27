@@ -26,6 +26,7 @@ pub struct StatusBar {
     middle: gtk::Stack,
     moment: Moment,
     icon: Icon,
+    machine: gtk::Label,
     number: gtk::Label,
     name: gtk::Label,
     /// Which file or view of the session's is on show.
@@ -116,6 +117,8 @@ impl StatusBar {
         let session = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let icon = Icon::new("agent-shell", 14);
         session.append(&icon);
+        let machine = super::machine();
+        session.append(&machine);
         let number = label(&["desk-number"], pango::EllipsizeMode::None);
         session.append(&number);
         let name = label(&["desk-status-name"], pango::EllipsizeMode::End);
@@ -214,6 +217,7 @@ impl StatusBar {
             middle,
             moment,
             icon,
+            machine,
             number,
             name,
             detail,
@@ -379,6 +383,7 @@ impl StatusBar {
     pub fn show(&self, status: &StatusLine, view: &View, mode: Mode, prompt: Option<&Prompt>) {
         self.show_mode(&status.mode, mode);
         self.icon.set_or_hide(status.icon.as_deref());
+        super::name_machine(&self.machine, status.machine.as_deref());
         set_or_hide(&self.number, status.number.as_deref().unwrap_or(""));
         self.name.set_text(&status.name);
         // The branch of the session itself, or what of it is on show.

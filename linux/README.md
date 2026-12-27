@@ -141,6 +141,7 @@ linux/test/container.sh test/pointer.sh   # a click on whatever takes one
 linux/test/container.sh test/heard.sh     # what a screen reader gets of it
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/devices.sh   # three computers whose apps know each other
+linux/test/container.sh test/machines.sh  # two machines, one of them away for a while
 linux/test/container.sh test/gallery.sh   # the desk's parts in every theme
 docker volume rm miniphant-linux-target; docker rmi miniphant-linux
 ```

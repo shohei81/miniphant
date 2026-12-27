@@ -31,6 +31,7 @@ struct DeskHeadView: View {
                 AgentMark(icon: icon, size: Size.smallIcon)
                     .foregroundStyle(focused ? theme.ink : theme.secondary)
             }
+            if let machine = head.machine { MachineName(machine) }
             if !isSaid, let number = head.number {
                 Text(number)
                     .font(TextStyle.detail.font())

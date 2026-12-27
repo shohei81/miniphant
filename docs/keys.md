@@ -130,7 +130,8 @@ after `<leader>w`.
 | `<C-w>T` | `window.to_tab` | Move it to a tab of its own |
 
 With two windows or more in a tab, each has a line on top that says which
-session it is, what it shows and the branch. Closing the last one leaves the app
+session it is, what it shows and the branch; with more than one machine it names that
+first, and so does the status line. Closing the last one leaves the app
 open and says so: `:qa` quits it.
 
 ### Tabs

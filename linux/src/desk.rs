@@ -186,6 +186,27 @@ pub fn set_or_hide(label: &gtk::Label, text: &str) {
     label.set_visible(!text.is_empty());
 }
 
+/// The name of a machine, before what is there. Only one longer than most is
+/// cut.
+fn machine() -> gtk::Label {
+    label(&["desk-machine"], gtk::pango::EllipsizeMode::None)
+}
+
+fn name_machine(label: &gtk::Label, name: Option<&str>) {
+    const LONG: i32 = 20;
+    let name = name.unwrap_or("");
+    let is_cut = name.chars().count() as i32 > LONG;
+    let most = if is_cut { LONG } else { -1 };
+    label.set_width_chars(most);
+    label.set_max_width_chars(most);
+    label.set_ellipsize(if is_cut {
+        gtk::pango::EllipsizeMode::End
+    } else {
+        gtk::pango::EllipsizeMode::None
+    });
+    set_or_hide(label, name);
+}
+
 /// Adds or takes away a style class.
 pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     if on {

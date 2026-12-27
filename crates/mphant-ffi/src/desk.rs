@@ -1400,12 +1400,14 @@ pub struct DeskHead {
     pub agent: Option<String>,
     /// The mark of the agent, or of a shell.
     pub icon: Option<String>,
+    /// With more than one machine the name of its own: to draw before the number,
+    /// and never left out for want of room.
+    pub machine: Option<String>,
     /// The session's name.
     pub name: String,
     /// The number of that session, which `:b` takes: quietly, before the name.
     pub number: Option<String>,
-    /// Quieter: its title, or which file or view of it this is; with more than
-    /// one machine the name of its own first.
+    /// Quieter: its title, or which file or view of it this is.
     pub detail: String,
     pub branch: Option<String>,
     /// The way back from what one went to, a button at the very left:
@@ -1612,6 +1614,8 @@ pub struct DeskStatusLine {
     /// Of the session of the focused window, as in its [`DeskHead`].
     pub agent: Option<String>,
     pub icon: Option<String>,
+    /// See [`DeskHead::machine`].
+    pub machine: Option<String>,
     pub name: String,
     /// See [`DeskHead::number`].
     pub number: Option<String>,

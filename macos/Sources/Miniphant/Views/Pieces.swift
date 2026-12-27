@@ -399,6 +399,24 @@ struct NameLine<Name: View, Detail: View>: View {
     private var alone: some View { name.frame(maxWidth: .infinity, alignment: .leading) }
 }
 
+/// With more than one machine, whose a session is: before its number. Only a
+/// name longer than most is cut.
+struct MachineName: View {
+    let name: String
+    @Environment(\.theme) private var theme
+
+    init(_ name: String) { self.name = name }
+
+    var body: some View {
+        let isLong = name.count > 20
+        Text(name)
+            .font(TextStyle.detail.font())
+            .foregroundStyle(theme.secondary)
+            .frame(width: isLong ? 130 : nil, alignment: .leading)
+            .fixedSize()
+    }
+}
+
 // MARK: - Wells
 
 /// The patch that machine text sits in: code, JSON, a terminal's last lines.
