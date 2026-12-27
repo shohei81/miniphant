@@ -2,7 +2,7 @@ package dev.miniphant.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -40,10 +41,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -340,22 +346,28 @@ private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
     val haptics = LocalHapticFeedback.current
     var offering by remember { mutableStateOf(false) }
     val copy = stringResource(R.string.copy)
+    val source by rememberUpdatedState(text)
     Box(modifier) {
         MarkdownText(
             text,
-            Modifier
-                .fillMaxWidth()
-                .combinedClickable(
-                    interactionSource = null,
-                    indication = null,
-                    onLongClickLabel = copy,
-                    onLongClick = {
+            // A gesture alone, as a screen reader takes what can be pressed for one thing.
+            Modifier.fillMaxWidth().pointerInput(Unit) {
+                detectTapGestures(
+                    onLongPress = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         offering = true
                     },
-                    onClick = {},
-                ),
+                )
+            },
             highlight = highlight,
+            first = Modifier.semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(copy) {
+                        context.copy(copy, source)
+                        true
+                    },
+                )
+            },
         )
         Menu(offering, onDismiss = { offering = false }) {
             MenuItem(
@@ -385,6 +397,7 @@ private fun Said(message: ChatMessage, modifier: Modifier = Modifier, highlight:
 
 @Composable
 private fun Bubble(text: AnnotatedString) {
+    val spoken = stringResource(R.string.you_said, text.text)
     Box(
         Modifier
             .fillMaxWidth(Theme.BUBBLE_SHARE)
@@ -393,7 +406,7 @@ private fun Bubble(text: AnnotatedString) {
             .background(Theme.colors.bubble)
             .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
     ) {
-        SelectionContainer { Text(text, style = Theme.type.body) }
+        SelectionContainer { Text(text, Modifier.semantics { contentDescription = spoken }, style = Theme.type.body) }
     }
 }
 

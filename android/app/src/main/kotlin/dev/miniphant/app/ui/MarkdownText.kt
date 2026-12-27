@@ -61,7 +61,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -139,9 +149,11 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     style: TextStyle = Theme.type.body,
     highlight: Highlight? = null,
+    /** What a screen reader has at the beginning. */
+    first: Modifier = Modifier,
 ) {
     val blocks = remember(text) { parsed(text) }
-    Blocks(blocks, style, modifier, highlight)
+    Blocks(blocks, style, modifier, highlight, first)
 }
 
 fun parsed(text: String): List<Block> = Markdown.parse(markdownPieces(text))
@@ -165,24 +177,30 @@ private fun matches(blocks: List<Block>, query: String): Int = blocks.sumOf { ma
 
 private fun matches(block: Block, query: String): Int = wordsOf(block).sumOf { occurrences(it, query).size }
 
-/** [highlight] counts its current match from the start of [blocks]. */
+/**
+ * [highlight] counts its current match from the start of [blocks]. A screen
+ * reader stops at each of them, as what has no room on the screen is not read
+ * with the rest; [first] is for the first of them.
+ */
 @Composable
-private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = Modifier, highlight: Highlight? = null) {
+private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = Modifier, highlight: Highlight? = null, first: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
         var skipped = 0
-        for (block in blocks) {
+        for ((at, block) in blocks.withIndex()) {
+            val stop = if (at == 0) first else Modifier
             val here = highlight?.after(skipped)
             if (highlight != null) skipped += matches(block, highlight.query)
             when (block) {
-                is Block.Paragraph -> Prose(block.text, style, highlight = here)
+                is Block.Paragraph -> Prose(block.text, style, stop.semantics(mergeDescendants = true) {}, here)
 
                 is Block.Heading -> Prose(
                     block.text,
                     if (block.level == 1) Theme.type.barTitle else style.copy(fontWeight = FontWeight.SemiBold),
-                    highlight = here,
+                    stop.semantics(mergeDescendants = true) { heading() },
+                    here,
                 )
 
-                is Block.Code -> CodeBlock(block, here)
+                is Block.Code -> CodeBlock(block, here, stop)
 
                 is Block.Table -> TableBlock(block, here)
 
@@ -197,15 +215,28 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = M
                     for ((index, item) in block.items.withIndex()) {
                         val itemHighlight = here?.after(inItems)
                         if (here != null) inItems += matches(item, here.query)
-                        Row {
+                        val own = if (index == 0) stop else Modifier
+                        val done = block.done[index]
+                        val line = (item.singleOrNull() as? Block.Paragraph)?.text
+                        Row(
+                            if (line == null) {
+                                Modifier
+                            } else {
+                                own.semantics(mergeDescendants = true) { if (done != null) toggleableState = ToggleableState(done) }
+                            },
+                        ) {
                             // The selector keeps the sign from being drawn as a coloured picture.
-                            val box = block.done[index]?.let { if (it) "☑\uFE0E" else "☐\uFE0E" }
+                            val box = done?.let { if (it) "☑\uFE0E" else "☐\uFE0E" }
                             Text(
                                 box ?: block.first?.let { "${it + index}." } ?: "•",
-                                Modifier.widthIn(min = Theme.space.x20).padding(end = Theme.space.x4),
+                                Modifier
+                                    .widthIn(min = Theme.space.x20)
+                                    .padding(end = Theme.space.x4)
+                                    // A box says whether it is ticked, and a dot nothing.
+                                    .then(if (box != null || block.first == null) Modifier.clearAndSetSemantics {} else Modifier),
                                 style = style,
                             )
-                            Blocks(item, style, highlight = itemHighlight)
+                            if (line != null) Prose(line, style, highlight = itemHighlight) else Blocks(item, style, highlight = itemHighlight, first = own)
                         }
                     }
                 }
@@ -223,6 +254,7 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = M
                             }
                             .padding(start = Theme.space.x12),
                         highlight = here,
+                        first = stop,
                     )
                 }
 
@@ -233,11 +265,12 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = M
 }
 
 @Composable
-private fun CodeBlock(block: Block.Code, highlight: Highlight?) {
+private fun CodeBlock(block: Block.Code, highlight: Highlight?, modifier: Modifier) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(Theme.radius.control)
     Column(
-        Modifier
+        modifier
+            .semantics(mergeDescendants = true) {}
             .fillMaxWidth()
             .clip(shape)
             .background(Theme.colors.code)
@@ -283,6 +316,7 @@ private fun TableBlock(block: Block.Table, highlight: Highlight?) {
             .fillMaxWidth()
             .clip(shape)
             .border(Theme.size.line, Theme.colors.line, shape)
+            .semantics { collectionInfo = CollectionInfo(block.rows.size + 1, columns) }
             .horizontalScroll(rememberScrollState()),
         // A narrow table still fills its card.
         propagateMinConstraints = true,
@@ -303,7 +337,12 @@ private fun TableBlock(block: Block.Table, highlight: Highlight?) {
                         Prose(
                             row.getOrNull(column).orEmpty(),
                             if (index == 0) Theme.type.second.copy(fontWeight = FontWeight.SemiBold) else Theme.type.second,
-                            Modifier.padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
+                            Modifier
+                                .semantics {
+                                    collectionItemInfo = CollectionItemInfo(index, 1, column, 1)
+                                    if (index == 0) heading()
+                                }
+                                .padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
                             found[index].getOrNull(column),
                         )
                     }
@@ -359,12 +398,19 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = 
         ) {
             Image(
                 drawing.image,
-                stringResource(R.string.math_source, formula.latex),
+                null,
                 Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(drawing.width.dp, drawing.height.dp),
             )
         }
     }
-    Text(highlighted(text, highlight), modifier, style = style, inlineContent = drawn)
+    // A screen reader has the formulas as they are written, and code without the marks that say where a line may end.
+    val spoken = remember(inlines) { Markdown.plain(inlines) }
+    Text(
+        highlighted(text, highlight),
+        if (spoken == text.text) modifier else modifier.semantics { contentDescription = spoken },
+        style = style,
+        inlineContent = drawn,
+    )
 }
 
 private fun formulasIn(inlines: List<Inline>): List<Inline.Formula> = inlines.flatMap {
