@@ -86,7 +86,7 @@ pub(super) struct Live {
     /// latest first.
     prompted: Vec<String>,
     /// Its first program: the shell, also one a harness was started from.
-    first: u32,
+    pub first: u32,
     /// Who leads the group in the foreground, and since when.
     front: u32,
     fronted: Instant,
@@ -1103,6 +1103,7 @@ impl Live {
                 .or_else(folder)
                 .unwrap_or_else(|| id.to_string()),
             pinned: self.pinned,
+            worktree: place.is_some_and(|place| place.ours),
             status: self.status.told(),
             title: self
                 .screen

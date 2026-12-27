@@ -55,6 +55,10 @@ pub struct Session {
     /// machine.
     #[uniffi(default = false)]
     pub pinned: bool,
+    /// The hub made the working tree it works in ([`NewSession::worktree`]);
+    /// [`Hub::close_session`] can take it away again.
+    #[uniffi(default = false)]
+    pub worktree: bool,
 }
 
 pub type WorkingChanges = mphant_protocol::Changes;
@@ -283,6 +287,24 @@ pub struct NewSession {
     /// goes on with that one, in the folder it has.
     #[uniffi(default = None)]
     pub resume: Option<String>,
+    /// It works in a working tree of its own of the repository `cwd` is in,
+    /// which the hub makes. What is not committed in `cwd` does not come along.
+    /// Refused outside a repository and together with `resume`, and by a hub
+    /// before protocol 21.
+    #[uniffi(default = None)]
+    pub worktree: Option<NewWorktree>,
+}
+
+pub type NewWorktree = mphant_protocol::NewWorktree;
+
+/// A working tree to make for a session.
+#[uniffi::remote(Record)]
+pub struct NewWorktree {
+    /// The branch it has: one that is there and checked out nowhere, else a new
+    /// one from the commit `cwd` has checked out. Without a name the hub gives
+    /// one.
+    #[uniffi(default = None)]
+    pub branch: Option<String>,
 }
 
 /// What a harness kept of a conversation on the machine.
@@ -310,6 +332,9 @@ pub struct KnownFolder {
     /// When a session was last started in it, in seconds since the Unix
     /// epoch; absent for one the hub knows from elsewhere.
     pub used_at: Option<u64>,
+    /// It is in a git repository: [`NewSession::worktree`] works there.
+    #[uniffi(default = false)]
+    pub repo: bool,
 }
 
 /// The folders in one of the machine.
@@ -585,9 +610,18 @@ impl Hub {
         reply(self.client.write_conversation(session).await)
     }
 
-    /// Ends the session: its terminal and every program in it.
-    pub async fn close_session(&self, session: String) -> Result<(), HubError> {
-        reply(self.client.close_session(session).await)
+    /// Ends the session: its terminal and every program in it, and with
+    /// `remove_worktree` the working tree the hub made for it
+    /// ([`Session::worktree`]). That is refused, and the session goes on, while
+    /// something there is not committed or another session works there. The
+    /// branch stays when it has commits of its own.
+    #[uniffi::method(default(remove_worktree = false))]
+    pub async fn close_session(
+        &self,
+        session: String,
+        remove_worktree: bool,
+    ) -> Result<(), HubError> {
+        reply(self.client.close_session(session, remove_worktree).await)
     }
 
     /// Gives the session a name, or takes it back without one.

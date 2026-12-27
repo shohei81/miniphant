@@ -24,6 +24,7 @@ mod serve;
 mod status;
 mod terminals;
 mod transfer;
+mod trees;
 mod typing;
 mod usage;
 mod worktree;

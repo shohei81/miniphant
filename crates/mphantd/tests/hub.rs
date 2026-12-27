@@ -9,3 +9,5 @@ mod pairing;
 mod prompts;
 #[path = "hub/sessions.rs"]
 mod sessions;
+#[path = "hub/worktrees.rs"]
+mod worktrees;

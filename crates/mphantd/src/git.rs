@@ -11,6 +11,7 @@ use futures_util::future::join_all;
 use mphant_protocol::Changes;
 use tokio::process::Command;
 
+use crate::trees;
 use crate::worktree::git_in;
 
 /// How long a folder's reading stands. A busy agent's session
@@ -24,6 +25,8 @@ pub struct Place {
     pub repo: String,
     /// Absent on a detached head.
     pub branch: Option<String>,
+    /// The hub made this working tree ([`trees`]).
+    pub ours: bool,
 }
 
 /// What the folders read as lately, so a burst of changes runs `git` once.
@@ -148,6 +151,7 @@ pub async fn place(cwd: &str) -> Option<Place> {
             "rev-parse",
             "--path-format=absolute",
             "--git-common-dir",
+            "--absolute-git-dir",
             "--abbrev-ref",
             "HEAD",
         ],
@@ -175,12 +179,10 @@ async fn ask_git(cwd: &str, args: &[&str]) -> Option<Output> {
         .ok()
 }
 
-/// `git rev-parse --git-common-dir --abbrev-ref HEAD`, one per line.
-fn parse(out: &str) -> Option<Place> {
-    let mut lines = out.lines();
-    let common = Path::new(lines.next()?);
-    // `<repo>/.git` for a checkout and its linked worktrees alike,
-    // `<repo>.git` for a bare repository.
+/// The folder of the repository whose `--git-common-dir` is `common`, and what
+/// the repository is called: `<repo>/.git` for a checkout and its linked
+/// worktrees alike, `<repo>.git` for a bare one.
+pub fn repository(common: &Path) -> Option<(&Path, String)> {
     let dir = if common.file_name()? == ".git" {
         common.parent()?
     } else {
@@ -188,11 +190,25 @@ fn parse(out: &str) -> Option<Place> {
     };
     let name = dir.file_name()?.to_string_lossy();
     let repo = name.strip_suffix(".git").unwrap_or(&name).to_owned();
+    Some((dir, repo))
+}
+
+/// `git rev-parse --git-common-dir --absolute-git-dir --abbrev-ref HEAD`, one
+/// per line.
+fn parse(out: &str) -> Option<Place> {
+    let mut lines = out.lines();
+    let common = Path::new(lines.next()?);
+    let (_, repo) = repository(common)?;
+    let git_dir = Path::new(lines.next()?);
     let branch = lines
         .next()
         .filter(|branch| !branch.is_empty() && *branch != "HEAD")
         .map(str::to_owned);
-    Some(Place { repo, branch })
+    Some(Place {
+        repo,
+        branch,
+        ours: trees::is_ours(git_dir, common),
+    })
 }
 
 #[cfg(test)]
@@ -251,12 +267,14 @@ mod tests {
         let main = Place {
             repo: "miniphant".into(),
             branch: Some("main".into()),
+            ours: false,
         };
         // A folder inside the checkout is in it too.
         assert_eq!(at(&repo.join("src")).await, Some(main.clone()));
         let feature = Place {
             repo: "miniphant".into(),
             branch: Some("feature".into()),
+            ours: false,
         };
         assert_eq!(at(&tree).await, Some(feature));
 
@@ -264,6 +282,7 @@ mod tests {
         let detached = Place {
             repo: "miniphant".into(),
             branch: None,
+            ours: false,
         };
         assert_eq!(at(&repo).await, Some(detached));
         assert_eq!(at(&root).await, None);
@@ -281,6 +300,7 @@ mod tests {
         let fresh = Place {
             repo: "fresh".into(),
             branch: Some("topic/first".into()),
+            ours: false,
         };
         for dir in [repo.clone(), repo.join("src")] {
             assert_eq!(place(dir.to_str().unwrap()).await, Some(fresh.clone()));
@@ -321,12 +341,13 @@ mod tests {
 
     #[test]
     fn a_bare_repository_drops_its_suffix() {
-        let place = parse("/srv/tools.git\nHEAD\n").unwrap();
+        let place = parse("/srv/tools.git\n/srv/tools.git\nHEAD\n").unwrap();
         assert_eq!(
             place,
             Place {
                 repo: "tools".into(),
-                branch: None
+                branch: None,
+                ours: false,
             }
         );
     }

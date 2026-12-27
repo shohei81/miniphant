@@ -28,7 +28,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   handed to another harness ([`Command::WriteConversation`]).
 /// - 20: a session can be pinned ([`Session::pinned`],
 ///   [`Command::PinSession`]).
-/// - 21: a prompt can have a key, by which it is typed once however often it
+/// - 21: a session can have a working tree of its own ([`NewSession::worktree`]).
+///   A prompt can have a key, by which it is typed once however often it
 ///   is sent ([`Command::Prompt`]).
 pub const PROTOCOL_VERSION: u32 = 21;
 
@@ -206,6 +207,10 @@ pub struct Session {
     /// The branch checked out there; absent on a detached head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The hub made the working tree it works in ([`NewSession::worktree`]);
+    /// [`Command::CloseSession`] can take it away again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree: bool,
     /// What the working tree of `cwd` has changed against `HEAD`, untracked
     /// files included. Absent outside a repository and before the hub
     /// counted them. It counts when a turn or a shell's command ends and
@@ -474,6 +479,23 @@ pub struct NewSession {
     /// it goes on with that one. `cwd` is then the one the conversation has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    /// It works in a working tree of its own of the repository `cwd` is in,
+    /// which the hub makes, so that it does not meet others at work there: in
+    /// the same folder of it, where there is one. What is not committed in
+    /// `cwd` does not come along. Refused outside a repository and together
+    /// with `resume`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<NewWorktree>,
+}
+
+/// A working tree to make for a session: [`NewSession::worktree`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewWorktree {
+    /// The branch it has: one that is there and checked out nowhere, also one
+    /// that only a remote has, else a new one from the commit `cwd` has checked
+    /// out. Without a name the hub gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// What a harness kept of a conversation on the hub's machine, whoever
@@ -506,6 +528,9 @@ pub struct KnownFolder {
     /// or ghq's list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_at: Option<u64>,
+    /// It is in a git repository: [`NewSession::worktree`] works there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repo: bool,
 }
 
 /// A command an agent offers under `/`, the user's own and those of skills
@@ -722,7 +747,15 @@ pub enum Command {
     Conversations { limit: u32 },
     /// Ends the session: its terminal and every program in it. Its
     /// conversation stays with the harness ([`Session::conversation`]).
-    CloseSession { session: String },
+    CloseSession {
+        session: String,
+        /// And the working tree the hub made for it. Refused, and the session
+        /// goes on, while something there is not committed or another session
+        /// works there; what git ignores does not count. The branch stays,
+        /// unless the hub made it and it has no commit of its own.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove_worktree: bool,
+    },
     /// Gives the session a name of the user's choosing, or takes it back
     /// ([`Session::name`]).
     RenameSession {

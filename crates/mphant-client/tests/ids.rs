@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::{Deaf, Hub, WAIT, done, request, send};
 use mphant_client::{Answered, Client, Connection, Error, StepDetail};
-use mphant_protocol::{AgentCommand, Command, ServerMessage};
+use mphant_protocol::{AgentCommand, Command, NewSession, NewWorktree, ServerMessage};
 use tokio::time::timeout;
 
 #[tokio::test]
@@ -80,6 +80,13 @@ async fn a_hub_is_not_sent_what_it_is_too_old_for() {
         old(client.set_model("3".into(), model, None).await.unwrap());
         let written = client.write_conversation("3".into()).await;
         old(written.unwrap().map(|_| ()));
+        // It would open one in the folder itself, and leave the tree there.
+        let apart = NewSession {
+            worktree: Some(NewWorktree::default()),
+            ..NewSession::default()
+        };
+        old(client.new_session(apart).await.unwrap().map(|_| ()));
+        old(client.close_session("3".into(), true).await.unwrap());
         // The connection is there as before.
         client.stop("3".into()).await.unwrap().unwrap();
     };

@@ -38,7 +38,8 @@ use crate::agents::{Choice, Offers, Uses};
 use crate::git::{Place, Places, Tallies};
 use crate::status::Doing;
 use crate::transcript::Past;
-use crate::{agents, files, status, transcript, worktree};
+use crate::trees::Tree;
+use crate::{agents, files, status, transcript, trees, worktree};
 use commands::Offered;
 use live::{Live, Look, Told};
 use window::{Taken, Window};
@@ -326,6 +327,20 @@ impl Terminals {
     /// Opens a terminal as [`mphant_protocol::Command::NewSession`] says.
     /// Returns its session, and why the text was not sent when it was not.
     pub async fn open(&self, new: NewSession) -> Result<(String, Option<String>)> {
+        if new.worktree.is_none() {
+            return self.open_now(new).await;
+        }
+        if new.resume.is_some() {
+            bail!(
+                "A conversation goes on in the folder it has, so it cannot get a working tree of its own."
+            );
+        }
+        // On its own, so that a device that goes away leaves no half of it.
+        let this = self.clone();
+        tokio::spawn(async move { this.open_now(new).await }).await?
+    }
+
+    async fn open_now(&self, new: NewSession) -> Result<(String, Option<String>)> {
         let agent = match &new.harness {
             Some(name) => {
                 Some(agents::named(name).with_context(|| format!("no harness named `{name}`"))?)
@@ -387,9 +402,23 @@ impl Terminals {
         if !new.viewport.is_none_or(|viewport| viewport.dark) {
             labels.insert(live::LIGHT.to_owned(), String::new());
         }
-        let session = self
-            .launch(&host, start, folder.clone(), new.viewport, labels)
-            .await?;
+        let made = match &new.worktree {
+            Some(new) => {
+                let branch = new.branch.as_deref();
+                Some(self.make_tree(&folder, agent, branch).await?)
+            }
+            None => None,
+        };
+        let (tree, place) =
+            made.map_or((None, folder.clone()), |(tree, place)| (Some(tree), place));
+        let launched = self.launch(&host, start, place, new.viewport, labels);
+        let session = match (launched.await, tree) {
+            (Err(error), Some(tree)) => {
+                tree.undo().await;
+                return Err(error);
+            }
+            (launched, _) => launched?,
+        };
         drop(resuming);
         let this = self.clone();
         let used = spawn_blocking(move || {
@@ -472,6 +501,26 @@ impl Terminals {
         Ok(kept.cwd)
     }
 
+    /// Makes the working tree a new session of `agent`'s in `folder` is to have,
+    /// and returns it with the folder the session starts in.
+    async fn make_tree(
+        &self,
+        folder: &Path,
+        agent: Option<&agents::Known>,
+        branch: Option<&str>,
+    ) -> Result<(Tree, PathBuf)> {
+        let env = self.0.offers.env().await;
+        let env = env.context("The user's shell does not start.")?;
+        // Else there would be a tree for nothing.
+        if let Some(agent) = agent
+            && files::program(env.path(), agent.program).is_none()
+        {
+            bail!("{} is not installed on this machine.", agent.title);
+        }
+        let who = agent.map_or("shell", |agent| agent.name);
+        trees::make(folder, branch, who, env).await
+    }
+
     /// Ends the session, with every program in it.
     pub async fn close(&self, session: &str) -> Result<()> {
         let host = self.host()?;
@@ -479,6 +528,41 @@ impl Terminals {
         host.close(terminal.id);
         self.remove(terminal.id, None);
         Ok(())
+    }
+
+    /// Ends the session and removes the working tree the hub made for it, or
+    /// says why that has to stay, and the session goes on.
+    pub async fn close_with_tree(&self, session: &str) -> Result<()> {
+        /// How long the host may take to end all programs.
+        const ENDS: Duration = Duration::from_secs(5);
+        const PAUSE: Duration = Duration::from_millis(50);
+        let terminal = self.terminal(session)?;
+        let env = self.0.offers.env().await;
+        let env = env.context("The user's shell does not start.")?;
+        let tree = Tree::removable(Path::new(&self.cwd(session)?), env).await?;
+        let others = self.all().into_iter().filter(|one| one.id != terminal.id);
+        for other in others {
+            let live = other.live();
+            let there = live.cwd.as_ref().map(Path::new);
+            if there.is_some_and(|cwd| cwd.starts_with(tree.top())) {
+                bail!("Session {} works in this working tree too.", other.id);
+            }
+        }
+        self.close(session).await?;
+        let first = terminal.live().first;
+        // On its own, so that a device that goes away leaves no half of it.
+        tokio::spawn(async move {
+            // What still ran there could write into it meanwhile.
+            let ended = async {
+                while mphant_term::runs(first) {
+                    sleep(PAUSE).await;
+                }
+            };
+            let _ = timeout(ENDS, ended).await;
+            tree.remove().await
+        })
+        .await?
+        .context("The session has ended, but its working tree stays")
     }
 
     pub fn rename(&self, session: &str, name: Option<String>) -> Result<()> {

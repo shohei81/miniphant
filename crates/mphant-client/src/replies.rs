@@ -141,11 +141,20 @@ pub type Reply<T> = Result<std::result::Result<T, String>>;
 
 /// The answer to a command that a hub of this `protocol` does not know yet,
 /// in its place: it would take the command for a broken connection and end it.
+/// So also for what it would only not see in one it knows.
 pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage> {
     let since = match command {
         Command::Conversations { .. }
         | Command::SetModel { .. }
         | Command::WriteConversation { .. } => 19,
+        // It would do the rest, and leave this out.
+        Command::NewSession(NewSession {
+            worktree: Some(_), ..
+        })
+        | Command::CloseSession {
+            remove_worktree: true,
+            ..
+        } => 21,
         Command::PinSession { .. } => 20,
         _ => return None,
     };
@@ -216,9 +225,15 @@ impl Client {
         uploaded(self.call(Command::WriteConversation { session }).await?)
     }
 
-    /// Ends the session: its terminal and every program in it.
-    pub async fn close_session(&self, session: String) -> Reply<()> {
-        done(self.call(Command::CloseSession { session }).await?)
+    /// Ends the session: its terminal and every program in it, and with
+    /// `remove_worktree` the working tree the hub made for it: see
+    /// [`Command::CloseSession`].
+    pub async fn close_session(&self, session: String, remove_worktree: bool) -> Reply<()> {
+        let command = Command::CloseSession {
+            session,
+            remove_worktree,
+        };
+        done(self.call(command).await?)
     }
 
     /// Gives the session a name, or takes it back.

@@ -26,9 +26,9 @@ const CHANNEL: u32 = 7;
 
 /// A device as an app is one: it keeps the list of sessions, draws the
 /// terminal it shows, and gives the hub room for more as it does.
-struct Device {
+pub struct Device {
     hub: Connection,
-    sessions: Vec<Session>,
+    pub sessions: Vec<Session>,
     /// What the emulator of each channel shows, and its state.
     screens: HashMap<u32, (Screen, TerminalState)>,
     detached: Vec<(u32, Option<String>)>,
@@ -40,7 +40,7 @@ struct Device {
 }
 
 impl Device {
-    async fn connect(home: &Home, hub: &Hub, name: &str, control: bool) -> Self {
+    pub async fn connect(home: &Home, hub: &Hub, name: &str, control: bool) -> Self {
         let login = at(&hub.addr, pair(&home.0, name, control));
         Self {
             hub: Connection::open(&login, None).await.unwrap(),
@@ -101,7 +101,7 @@ impl Device {
         None
     }
 
-    async fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
+    pub async fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
         let waited = timeout(WAIT, async {
             while !seen(self) {
                 self.step().await;
@@ -121,7 +121,7 @@ impl Device {
         }
     }
 
-    async fn ask(&mut self, command: Command) -> ServerMessage {
+    pub async fn ask(&mut self, command: Command) -> ServerMessage {
         let asked = format!("{command:?}");
         timeout(WAIT, async {
             self.hub.send(command).await.unwrap();
@@ -135,7 +135,7 @@ impl Device {
         .unwrap_or_else(|_| panic!("no answer to {asked}"))
     }
 
-    async fn done(&mut self, command: Command) {
+    pub async fn done(&mut self, command: Command) {
         let asked = format!("{command:?}");
         let answer = self.ask(command).await;
         assert!(
@@ -144,7 +144,7 @@ impl Device {
         );
     }
 
-    async fn refused(&mut self, command: Command) -> String {
+    pub async fn refused(&mut self, command: Command) -> String {
         let asked = format!("{command:?}");
         match self.ask(command).await {
             ServerMessage::Failed { message, .. } => message,
@@ -152,7 +152,7 @@ impl Device {
         }
     }
 
-    async fn open(&mut self, folder: &Path, harness: Option<&str>) -> String {
+    pub async fn open(&mut self, folder: &Path, harness: Option<&str>) -> String {
         let open = Command::NewSession(NewSession {
             cwd: folder.to_str().unwrap().into(),
             harness: harness.map(str::to_owned),
@@ -187,7 +187,7 @@ impl Device {
         panic!("Claude Code never said it");
     }
 
-    async fn attach(&mut self, session: &str, viewport: Option<Viewport>) {
+    pub async fn attach(&mut self, session: &str, viewport: Option<Viewport>) {
         self.done(Command::Attach {
             session: session.into(),
             channel: CHANNEL,
@@ -198,7 +198,7 @@ impl Device {
             .await;
     }
 
-    async fn write(&mut self, text: &str) {
+    pub async fn write(&mut self, text: &str) {
         let frame = Frame::Data {
             channel: CHANNEL,
             bytes: text.as_bytes(),
@@ -207,7 +207,7 @@ impl Device {
     }
 
     /// Waits for a row that is `text`, apart from blanks at its end.
-    async fn row(&mut self, text: &str) {
+    pub async fn row(&mut self, text: &str) {
         self.until(text, |d| d.has_row(text)).await;
     }
 
@@ -222,7 +222,7 @@ impl Device {
         (state.cols, state.rows)
     }
 
-    fn session(&self, id: &str) -> Option<&Session> {
+    pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
 }
@@ -242,7 +242,7 @@ fn keys(session: &str, keys: &[&str]) -> Command {
     }
 }
 
-fn prompt(session: &str, text: &str) -> Command {
+pub fn prompt(session: &str, text: &str) -> Command {
     Command::Prompt {
         session: session.into(),
         text: text.into(),
@@ -284,6 +284,7 @@ async fn a_shell_opens_is_typed_into_named_and_closed() {
     laptop
         .done(Command::CloseSession {
             session: session.clone(),
+            remove_worktree: false,
         })
         .await;
     assert!(laptop.session(&session).is_none());
@@ -886,7 +887,10 @@ async fn a_read_only_device_changes_nothing() {
             cwd: "~".into(),
             ..NewSession::default()
         }),
-        Command::CloseSession { session: id() },
+        Command::CloseSession {
+            session: id(),
+            remove_worktree: true,
+        },
         Command::RenameSession {
             session: id(),
             name: Some("mine".into()),

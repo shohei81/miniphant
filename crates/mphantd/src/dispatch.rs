@@ -170,7 +170,11 @@ impl Hub {
                 let (model, effort) = (model.as_deref(), effort.as_deref());
                 terminals.set_model(&session, model, effort).await?;
             }
-            Command::CloseSession { session } => terminals.close(&session).await?,
+            Command::CloseSession {
+                session,
+                remove_worktree: true,
+            } => terminals.close_with_tree(&session).await?,
+            Command::CloseSession { session, .. } => terminals.close(&session).await?,
             Command::RenameSession { session, name } => terminals.rename(&session, name)?,
             Command::PinSession { session, on } => terminals.pin(&session, on)?,
             Command::Seen { session } => self.seen(&session)?,

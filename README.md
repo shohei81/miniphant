@@ -281,6 +281,7 @@ mph agents                            # which agents there are, with their model
 mph new codex . --model gpt-6-luna --effort high         # for this session only
 mph history                           # what the agents kept of earlier conversations
 mph new --resume <id>                 # go on with one
+mph new claude . --worktree           # in a working tree of its own, on a new branch
 mph sessions --watch
 mph attach 3                          # its terminal, here; Ctrl-\ Ctrl-n leaves it
 mph inbox                             # what waits for an answer
@@ -291,6 +292,7 @@ mph commands 3                        # what it offers under /
 mph model 3                           # the model and effort it uses
 mph model 3 gpt-6-sol --effort high   # go on with others
 mph diff 3                            # what it changed, as a patch
+mph close 3 --remove-worktree         # end it, and remove that tree if all is committed
 mph notify "Build" "It is done"       # on every device
 ```
 

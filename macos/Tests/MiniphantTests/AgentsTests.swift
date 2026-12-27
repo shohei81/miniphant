@@ -27,7 +27,7 @@ private final class SlowHub: Hub, @unchecked Sendable {
         }
     }
 
-    override func closeSession(session: String) async throws {
+    override func closeSession(session: String, removeWorktree: Bool = false) async throws {
         ended.withLock { $0.append(session) }
     }
 

@@ -36,8 +36,7 @@ programs:
 
 | | |
 | --- | --- |
-| Here | Every agent the user has, side by side; starting, answering, stopping, ending and going on again; another model, effort or agent for work under way; what waits for the user, on every device; what an agent did and changed, and saying something to it line by line; its real terminal and a shell beside it |
-| Later | A working tree of its own for a session, so that two agents can work in one repository |
+| Here | Every agent the user has, side by side; starting, answering, stopping, ending and going on again; another model, effort or agent for work under way; what waits for the user, on every device; what an agent did and changed, and saying something to it line by line; its real terminal and a shell beside it; a [working tree of its own](terminals.md#starting-a-session) for a session, so that two agents can work in one repository |
 | Not here | A browser, an editor, staging, commits and pull requests: an agent or a shell does them, and there are better programs. Boards, issue trackers and schedules: they plan work, this is where it is done. A market of plugins: the agents have theirs. States a user has to keep up, such as archived or settled: a session that ended is among the earlier conversations by itself |
 
 ## The parts

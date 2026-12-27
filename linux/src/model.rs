@@ -564,6 +564,7 @@ mod tests {
             conversation: None,
             model: None,
             effort: None,
+            worktree: false,
             pinned: false,
         }
     }

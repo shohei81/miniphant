@@ -252,7 +252,10 @@ impl App {
             let of = machine.clone();
             self.call(
                 &machine,
-                Command::CloseSession { session },
+                Command::CloseSession {
+                    session,
+                    remove_worktree: false,
+                },
                 move |app, _| {
                     app.load_start_options_of(&of);
                 },

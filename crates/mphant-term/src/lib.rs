@@ -27,6 +27,8 @@ pub use screen::{Color, Cursor, CursorShape, Fed, Modes, Mouse, Run, Screen};
 
 #[cfg(feature = "host")]
 pub use link::{Held, Host, HostEvent, Incompatible, Open, Running, report, running, stop};
+#[cfg(feature = "host")]
+pub use pty::runs;
 
 /// How many cells a terminal has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

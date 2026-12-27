@@ -116,6 +116,45 @@ The hub refuses when that folder is gone, when the agent has no such
 conversation, and when a session has it open already. That a program outside
 Miniphant has it open the hub does not see.
 
+**A working tree of its own** (`NewSession::worktree`, `mph new --worktree`).
+Two agents in one folder change files under each other's hands. In a git
+repository the hub can make a working tree for a session instead, with git's
+own `worktree add`, your hooks and filters included:
+
+| | |
+| --- | --- |
+| Where | beside the main checkout: `~/src/web.worktrees/fix-it` for the branch `fix/it` of `~/src/web`, with a number behind it when that folder is taken. A session asked for in a folder below the top starts in the same folder of the new tree |
+| Branch | the one you name: yours, when it is checked out nowhere, or the one a remote has; else a new one from the commit your folder has checked out. Without a name the hub makes one up, such as `claude-7f3a` |
+| What comes along | what is committed. Your changes that are not, and what git ignores, stay where they are, and so does everything about your checkout |
+
+It is refused for a repository without a commit, in a submodule, and together
+with `--resume`. When the session cannot start, the tree and its branch go
+again.
+
+Such a session says so (`Session::worktree`), also after the hub was restarted
+and for another session you open there. The hub knows its trees by a file
+`miniphant` in git's own folder of each.
+
+Ending a session leaves the tree, unless you have it removed too
+(`CloseSession::remove_worktree`, `mph close --remove-worktree`). That is
+refused, with the reason, and the session goes on, while
+
+- something there is not committed, files that git does not know included,
+- it has commits that are on no branch,
+- another session works there,
+- it is locked, was moved, or has submodules checked out,
+- the hub did not make it.
+
+Files that git ignores, such as `node_modules`, do not count and go with it.
+The branch stays, unless the hub made it and it has no commit that is not on
+another branch of yours. Then the programs of the session end, and git removes
+the tree, without force.
+
+An agent may ask whether you trust the new folder. Claude Code and Codex take
+the answer you gave for the repository; pi asks once for each tree, when the
+repository brings settings for pi, and offers to trust the folder that has all
+of them.
+
 The folders the hub proposes are the ones you started sessions in, the latest
 first, then those `zoxide` and `ghq` know, when they are installed.
 

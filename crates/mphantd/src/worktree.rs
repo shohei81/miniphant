@@ -193,7 +193,7 @@ fn in_git(path: &Path) -> bool {
     path.components().any(|part| is_git(part.as_os_str()))
 }
 
-fn in_repository(folder: &Path) -> bool {
+pub fn in_repository(folder: &Path) -> bool {
     folder.ancestors().any(|above| above.join(".git").exists())
 }
 

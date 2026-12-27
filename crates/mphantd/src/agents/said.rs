@@ -92,6 +92,10 @@ impl Env {
             .filter(|value| !value.is_empty())
     }
 
+    pub fn vars(&self) -> &BTreeMap<OsString, OsString> {
+        &self.0
+    }
+
     pub fn get(&self, name: &str) -> Option<&str> {
         self.os(name)?.to_str()
     }

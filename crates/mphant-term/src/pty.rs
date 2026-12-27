@@ -290,6 +290,11 @@ pub(crate) fn signal_session(leader: u32, signals: &[libc::c_int]) -> bool {
     any
 }
 
+/// Whether any program of the terminal is left whose first one is `leader`.
+pub fn runs(leader: u32) -> bool {
+    signal_session(leader, &[])
+}
+
 #[cfg(target_os = "macos")]
 fn processes() -> Vec<libc::pid_t> {
     let mut processes: Vec<libc::pid_t> = Vec::new();

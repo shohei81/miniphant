@@ -667,7 +667,7 @@ pub(crate) fn set_up(agent: &Known, step: SetUpStep, shell: &str) -> Result<Star
 /// Has `command` run in a session of its own: an interactive shell would else
 /// take the terminal of a hub that was started from one, and a program could
 /// ask something there. It leads a process group, too.
-fn isolate(command: &mut Command) {
+pub(crate) fn isolate(command: &mut Command) {
     // SAFETY: `setsid` is safe between fork and exec.
     unsafe {
         command.pre_exec(|| {

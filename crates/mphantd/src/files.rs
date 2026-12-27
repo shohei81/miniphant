@@ -15,6 +15,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::store;
+use crate::worktree::in_repository;
 
 /// The most folders proposed for a new session.
 const MAX_KNOWN: usize = 500;
@@ -158,7 +159,11 @@ pub fn known(home: &Path, elsewhere: Vec<String>) -> Vec<KnownFolder> {
         .filter(|(path, _)| path.starts_with('/') && told.insert(path.clone()))
         .filter(|(path, _)| Path::new(path).is_dir())
         .take(MAX_KNOWN)
-        .map(|(path, used_at)| KnownFolder { path, used_at })
+        .map(|(path, used_at)| KnownFolder {
+            repo: in_repository(Path::new(&path)),
+            path,
+            used_at,
+        })
         .collect()
 }
 
@@ -233,7 +238,8 @@ mod tests {
             fs::create_dir_all(&dir).unwrap();
             dir.to_str().unwrap().to_owned()
         };
-        let (a, b, c, d) = (at("a"), at("b"), at("c"), at("d"));
+        let (a, b, c, d) = (at("a"), at("r/b"), at("c"), at("d"));
+        at("r/.git");
 
         // A machine with neither zoxide nor ghq, and no session yet.
         let bare = root.join("bare");
@@ -247,6 +253,7 @@ mod tests {
         let recent = |path: &str, at| KnownFolder {
             path: path.to_owned(),
             used_at: Some(at),
+            repo: path == b,
         };
         let expected = vec![recent(&a, 30), recent(&b, 20)];
         assert_eq!(known(&home, Vec::new()), expected);
@@ -259,6 +266,7 @@ mod tests {
         let listed = |path: &str| KnownFolder {
             path: path.to_owned(),
             used_at: None,
+            repo: false,
         };
         let expected = vec![recent(&a, 30), recent(&b, 20), listed(&c), listed(&d)];
         // A busy machine may take long to start them.

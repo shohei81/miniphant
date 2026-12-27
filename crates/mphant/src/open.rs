@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 use anyhow::{Context, Result, bail};
 use mphant_client::replies;
 use mphant_client::tty::{self, Ended};
-use mphant_protocol::{Command, NewSession};
+use mphant_protocol::{Command, NewSession, NewWorktree};
 
 use crate::explain::misuse;
 use crate::login::{self, connect};
@@ -23,6 +23,7 @@ struct New {
     effort: Option<String>,
     text: Option<String>,
     resume: Option<String>,
+    worktree: Option<NewWorktree>,
     no_vim: bool,
     attach: bool,
 }
@@ -50,10 +51,17 @@ fn parse(args: &[&str]) -> Result<New> {
                 };
                 *to = Some(value.to_owned());
             }
+            "--worktree" => new.worktree = Some(NewWorktree::default()),
+            "--worktree=" => return Err(misuse("--worktree= needs the name of a branch")),
             "--no-vim" => new.no_vim = true,
             "--attach" => new.attach = true,
             option if option.starts_with("--") => {
-                return Err(misuse(format!("unknown option `{option}`")));
+                let Some(branch) = option.strip_prefix("--worktree=") else {
+                    return Err(misuse(format!("unknown option `{option}`")));
+                };
+                new.worktree = Some(NewWorktree {
+                    branch: Some(branch.to_owned()),
+                });
             }
             word if new.folder.is_some() => return Err(misuse(format!("unexpected `{word}`"))),
             word if new.harness.is_some() || is_path(word) => new.folder = Some(word.to_owned()),
@@ -85,8 +93,8 @@ fn absolute(folder: &str) -> Result<String> {
 }
 
 /// `new [harness] [folder] [--model M] [--effort E] [--text T] [--resume ID]
-/// [--no-vim] [--attach]`, given the words after `new`. Prints the new
-/// session's number, for scripts, unless it is shown here.
+/// [--worktree[=BRANCH]] [--no-vim] [--attach]`, given the words after `new`.
+/// Prints the new session's number, for scripts, unless it is shown here.
 pub async fn new(args: &[&str]) -> Result<()> {
     let new = parse(args)?;
     if new.attach {
@@ -113,6 +121,7 @@ pub async fn new(args: &[&str]) -> Result<()> {
             effort: new.effort,
             text: new.text,
             resume: new.resume,
+            worktree: new.worktree,
             ..NewSession::default()
         });
         reply(replies::opened(hub.call(start).await?))?

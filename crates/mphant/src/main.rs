@@ -27,8 +27,8 @@ const USAGE: &str = "usage: mph <command>
                              scripts
   sessions [--watch | --json]
                              list sessions, and with --watch each change
-  new [harness] [folder] [--model M] [--effort E] [--text T] [--resume ID] [--no-vim]
-      [--attach]
+  new [harness] [folder] [--model M] [--effort E] [--text T] [--resume ID]
+      [--worktree[=BRANCH]] [--no-vim] [--attach]
                              start a session with an agent such as claude, codex or
                              omp, or a shell without one, in the current folder
                              unless you name another, and print its number. A
@@ -36,9 +36,12 @@ const USAGE: &str = "usage: mph <command>
                              --effort are for this session only, from what `agents`
                              lists. --text is submitted once it is ready, --resume
                              goes on with a conversation `history` lists, with its
-                             agent and in its folder, --no-vim leaves the Vim mode
-                             of the agent's text field as you configured it, and
-                             --attach shows the session here
+                             agent and in its folder, --worktree gives it a working
+                             tree of its own of the folder's git repository, on that
+                             branch or a new one, without what is not committed in
+                             the folder, --no-vim leaves the Vim mode of the agent's
+                             text field as you configured it, and --attach shows the
+                             session here
   agents [agent] [--json]    list the agents of the hub's machine, whether you are
                              signed in to them, and the models and efforts `new` can
                              start them with
@@ -48,7 +51,10 @@ const USAGE: &str = "usage: mph <command>
                              the session that has it open
   attach <session>           show the session's terminal in this one; Ctrl-\\ Ctrl-n
                              leaves it, and it goes on
-  close <session>            end a session and every program in it
+  close <session> [--remove-worktree]
+                             end a session and every program in it, and remove the
+                             working tree --worktree gave it, unless something there
+                             is not committed or another session works there
   rename <session> [name]    name a session; without a name, it is called after its
                              folder again
   pin <session>              keep a session before the others, on every device
@@ -99,8 +105,9 @@ notify     {notice: notice}, the notice sent
 notices    {notice: notice}, a line for each
 usage      {usage: [{agent, as_of, windows: [{minutes, models, used_percent,
            resets_at}]}]}
-where a session is {session, agent, name, title, status, cwd, repo, branch}, its
-agent null for a shell, a screen the session with {screen, error}, and a notice
+where a session is {session, agent, name, title, status, cwd, repo, branch,
+worktree}, its agent null for a shell and worktree whether it has a working tree
+of its own, a screen the session with {screen, error}, and a notice
 {id, session, title, body}";
 
 /// Lines of terminal shown per waiting session in `inbox`.
@@ -356,7 +363,20 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         // For the desktop apps, whose terminal surfaces run a command.
         ["attach", "--pipe", path] => tty::pipe(Path::new(path)).await?,
         ["attach", session] if !session.starts_with('-') => open::attach(session).await?,
-        ["close", id] => run(id, |session| Command::CloseSession { session }).await?,
+        ["close", "--remove-worktree", id] | ["close", id, "--remove-worktree"] => {
+            let command = |session| Command::CloseSession {
+                session,
+                remove_worktree: true,
+            };
+            run(id, command).await?;
+        }
+        ["close", id] if !id.starts_with('-') => {
+            let command = |session| Command::CloseSession {
+                session,
+                remove_worktree: false,
+            };
+            run(id, command).await?;
+        }
         ["rename", id, ref words @ ..] => {
             let name = (!words.is_empty()).then(|| words.join(" "));
             run(id, |session| Command::RenameSession { session, name }).await?;

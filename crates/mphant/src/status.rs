@@ -62,6 +62,7 @@ fn session(s: &Session) -> Value {
         "cwd": s.cwd,
         "repo": s.repo,
         "branch": s.branch,
+        "worktree": s.worktree,
     })
 }
 
@@ -143,6 +144,7 @@ mod tests {
                     "cwd": null,
                     "repo": null,
                     "branch": "main",
+                    "worktree": false,
                 }],
             })
         );

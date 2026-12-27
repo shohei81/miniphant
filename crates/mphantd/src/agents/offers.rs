@@ -359,14 +359,20 @@ impl Offers {
         self.0.told.borrow().harnesses[index(harness)].clone()
     }
 
-    async fn ask_one(&self, harness: &'static Known) {
+    /// The environment programs have in the user's terminals, as soon as it is
+    /// known.
+    pub async fn env(&self) -> Option<Arc<Env>> {
         let mut told = self.0.told.subscribe();
         if told.borrow().env.is_none() {
             self.ask();
         }
-        let env = match timeout(NEEDED, told.wait_for(|told| told.env.is_some())).await {
-            Ok(Ok(told)) => told.env.clone().expect("just seen"),
-            _ => return,
+        let known = timeout(NEEDED, told.wait_for(|told| told.env.is_some()));
+        known.await.ok()?.ok()?.env.clone()
+    }
+
+    async fn ask_one(&self, harness: &'static Known) {
+        let Some(env) = self.env().await else {
+            return;
         };
         if let Some(program) = files::program(env.path(), harness.program) {
             self.heard(index(harness), said(harness, program, &env).await);

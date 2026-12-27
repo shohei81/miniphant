@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mphant_protocol::{
     AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, NewSession,
-    Request, ServerMessage, Session, UsageWindow,
+    NewWorktree, Request, ServerMessage, Session, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ fn sessions() -> Vec<Session> {
         { "id": "1", "name": "api", "pinned": true, "status": "idle", "cwd": "/src/api" },
         { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
           "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main",
-          "model": "opus", "effort": "high" },
+          "worktree": true, "model": "opus", "effort": "high" },
         { "id": "4", "agent": "codex", "name": "docs", "status": "blocked" },
     ]))
     .unwrap()
@@ -240,12 +240,12 @@ async fn listings_print_every_session_and_the_waiting_ones() {
     let listed = home.json(&["sessions", "--json"]);
     let shell = json!({
         "session": "1", "agent": null, "name": "api", "pinned": true, "title": null,
-        "status": "idle", "cwd": "/src/api", "repo": null, "branch": null,
+        "status": "idle", "cwd": "/src/api", "repo": null, "branch": null, "worktree": false,
     });
     let web = json!({
         "session": "3", "agent": "claude", "name": "web", "pinned": false,
         "title": "fix tests", "status": "blocked", "cwd": "/src/web", "repo": "web",
-        "branch": "main",
+        "branch": "main", "worktree": true,
     });
     assert_eq!(listed["machine"], "testbox");
     assert_eq!(listed["sessions"][0], shell);
@@ -350,6 +350,17 @@ async fn a_new_session_starts_here_and_prints_its_number() {
     );
     home.ok(&["new", "~/web"]);
     assert_eq!(last(&got), new("~/web", None, false));
+    for (option, branch) in [("--worktree", None), ("--worktree=fix/it", Some("fix/it"))] {
+        home.ok(&["new", option, "~/web"]);
+        let branch = branch.map(str::to_owned);
+        let apart = NewSession {
+            cwd: "~/web".into(),
+            worktree: Some(NewWorktree { branch }),
+            ..NewSession::default()
+        };
+        assert_eq!(last(&got), Command::NewSession(apart));
+    }
+    assert_eq!(home.mph(&["new", "--worktree="]).status.code(), Some(2));
 
     // It is open, so its number is printed even when the text was not sent.
     let out = home.mph(&["new", "claude", "--text", "fix it"]);
@@ -374,7 +385,17 @@ async fn commands_name_the_session_they_are_for() {
     for (args, command) in [
         (
             &["close", "3"][..],
-            Command::CloseSession { session: session() },
+            Command::CloseSession {
+                session: session(),
+                remove_worktree: false,
+            },
+        ),
+        (
+            &["close", "3", "--remove-worktree"],
+            Command::CloseSession {
+                session: session(),
+                remove_worktree: true,
+            },
         ),
         (&["stop", "3"], Command::Stop { session: session() }),
         (

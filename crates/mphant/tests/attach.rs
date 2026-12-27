@@ -138,6 +138,7 @@ async fn serve(
             conversation: None,
             model: None,
             effort: None,
+            worktree: false,
         }],
     };
     let Step::Send(greeting) = welcome() else {

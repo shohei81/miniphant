@@ -136,7 +136,11 @@ impl App {
                 self.open_in(window, machine, command);
             }
             Effect::Close(SessionRef { machine, session }) => {
-                self.report(&machine, Command::CloseSession { session });
+                let command = Command::CloseSession {
+                    session,
+                    remove_worktree: false,
+                };
+                self.report(&machine, command);
             }
             Effect::Rename { session, name } => {
                 let command = Command::RenameSession {
