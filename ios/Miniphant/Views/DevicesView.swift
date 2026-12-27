@@ -23,7 +23,7 @@ struct NewsCards: View {
                 Text(verbatim: News.text(of: news)).type(.content).foregroundStyle(Theme.ink)
                 if case .removed = news[0] {
                     Text(
-                        "The machines it shared with them are gone from here. To have them again, scan a code on one of your devices."
+                        "To have the machines it shared with them here again, scan a code on one of your devices."
                     )
                     .type(.detail).foregroundStyle(Theme.secondary)
                 }

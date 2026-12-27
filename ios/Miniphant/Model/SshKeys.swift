@@ -87,7 +87,8 @@ final class KeyRing {
         return try add(name, made: false, key: key, passphrase: passphrase)
     }
 
-    private func add(_ name: String, made: Bool, key: String, passphrase: String?) throws -> SshKey {
+    private func add(_ name: String, made: Bool, key: String, passphrase: String?) throws -> SshKey
+    {
         let id = UUID()
         let kept = Kept(
             name: name, made: made, since: .now, line: try sshPublicKey(key: key), key: key,
@@ -124,24 +125,30 @@ extension SshError {
     /// Why signing in to `host` came to nothing, in a sentence.
     func sentence(host: String, withPassword: Bool) -> String {
         switch self {
-        case .Unreachable: String(localized: "\(host) does not answer.")
+        case .Unreachable:
+            String(
+                localized:
+                    "Check that \(host) is on and that this phone reaches its network, then try again. It did not answer."
+            )
         case .SignInRefused:
             withPassword
-                ? String(localized: "\(host) did not take the password.")
+                ? String(localized: "Check the user and the password: \(host) did not take them.")
                 : String(
                     localized:
-                        "\(host) did not take the key. Add the line above there first, or use the password once."
+                        "Add this phone’s line to ~/.ssh/authorized_keys on \(host), or use the password once. It did not take the key."
                 )
         case .ForwardingOff:
             String(
                 localized:
-                    "\(host) forwards no connections over SSH (AllowTcpForwarding), so its hub is out of reach."
+                    "Set AllowTcpForwarding to yes in sshd_config on \(host), then try again. Its hub is reached through SSH."
             )
         case .Failed(let reason): reason
-        case .NoHub: String(localized: "Miniphant is not on it yet")
-        case .HubTooOld: String(localized: "Miniphant there is too old")
-        case .HubStopped: String(localized: "Miniphant is not running there")
-        case .JoinAgain: String(localized: "The machine no longer knows this phone. Connect it again.")
+        case .NoHub: String(localized: "Install Miniphant on \(host)?")
+        case .HubTooOld: String(localized: "Update Miniphant on \(host)?")
+        case .HubStopped:
+            String(localized: "Start Miniphant there to go on. The machine itself answers.")
+        case .JoinAgain:
+            String(localized: "Connect it again: the machine no longer knows this phone.")
         case .HostKeyUnknown, .HostKeyChanged: String(localized: "Its SSH key changed")
         }
     }
@@ -166,13 +173,23 @@ extension SshKeyError {
 /// and its terminal. It ends with its connection.
 @MainActor
 final class SshShell: Hashable {
+    /// Where it is, and what it was opened to run.
+    struct Place: Hashable {
+        let access: SshAccess
+        let line: String?
+    }
+
     nonisolated let access: SshAccess
     let auth: SshAuth
+    /// What it was opened to run: it ends once that has worked, and is left to
+    /// be read otherwise.
+    let line: String?
     let live = LiveTerminal()
 
-    init(_ access: SshAccess, auth: SshAuth) {
+    init(_ access: SshAccess, auth: SshAuth, line: String? = nil) {
         self.access = access
         self.auth = auth
+        self.line = line
     }
 
     /// Opens it, again after it ended.
@@ -184,6 +201,9 @@ final class SshShell: Hashable {
             (error as? SshError)?.sentence(host: access.host, withPassword: access.key == nil)
                 ?? error.localizedDescription
         }
+        guard let line, live.problem == nil else { return }
+        live.type(line + " && exit")
+        live.press("enter")
     }
 
     nonisolated static func == (a: SshShell, b: SshShell) -> Bool { a === b }

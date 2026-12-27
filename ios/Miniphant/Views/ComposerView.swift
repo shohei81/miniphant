@@ -28,6 +28,8 @@ struct ComposerView: View {
     @ViewState private var showsFiles = false
     @ViewState private var showsPrompts = false
     @ViewState private var failure: String?
+    /// The camera was asked for, and iOS keeps it from the app.
+    @ViewState private var needsCamera = false
     @ViewState private var focused = false
 
     /// Without a connection a message waits for it.
@@ -60,6 +62,19 @@ struct ComposerView: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let failure { ErrorLine(text: failure).padding([.horizontal, .top], Space.x14) }
+            if needsCamera {
+                HStack(spacing: Space.x8) {
+                    Text("Allow the camera in Settings › Miniphant.").type(.control)
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 0)
+                    Button("Open settings") {
+                        needsCamera = false
+                        openSystemSettings()
+                    }
+                    .buttonStyle(.smallPill)
+                }
+                .padding([.horizontal, .top], Space.x14)
+            }
             if let context = session.context, context.isNearlyFull { nearlyFull(context) }
             if !draft.attachments.isEmpty {
                 AttachmentTiles(draft: draft, machine: machine)
@@ -205,12 +220,8 @@ struct ComposerView: View {
             if Capture.takesPhotos {
                 Button("Camera", symbol: .camera) {
                     Task {
-                        if await Capture.cameraAllowed() {
-                            showsCamera = true
-                        } else {
-                            failure = String(
-                                localized: "Camera access is off. Allow it in Settings › Miniphant.")
-                        }
+                        needsCamera = await !Capture.cameraAllowed()
+                        showsCamera = !needsCamera
                     }
                 }
                 .disabled(!connected)
@@ -255,7 +266,9 @@ struct ComposerView: View {
         for picture in pictures {
             let name = photoName
             await attach(named: name) { () throws(PickedFile.Failure) in
-                guard let data = picture.jpegData(compressionQuality: 0.95) else { throw .unreadable }
+                guard let data = picture.jpegData(compressionQuality: 0.95) else {
+                    throw .unreadable
+                }
                 return try PickedFile.photo(data, name: name)
             }
         }
@@ -275,7 +288,9 @@ struct ComposerView: View {
         named name: String, _ read: @escaping @Sendable () throws(PickedFile.Failure) -> PickedFile
     ) async {
         let result = await Task.detached { () -> Result<PickedFile, PickedFile.Failure> in
-            do throws(PickedFile.Failure) { return .success(try read()) } catch { return .failure(error) }
+            do throws(PickedFile.Failure) { return .success(try read()) } catch {
+                return .failure(error)
+            }
         }.value
         switch result {
         case .success(let file):
@@ -352,7 +367,8 @@ private struct PromptSheet: View {
                             dismiss()
                         } label: {
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(verbatim: prompt.name).type(.content).foregroundStyle(Theme.ink)
+                                Text(verbatim: prompt.name).type(.content).foregroundStyle(
+                                    Theme.ink)
                                 Text(verbatim: prompt.text).type(.caption)
                                     .foregroundStyle(Theme.secondary).lineLimit(2)
                             }

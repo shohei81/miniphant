@@ -39,7 +39,7 @@ struct RootView: View {
                     IconButton(.plus, "New session") {
                         model.path.append(.newSession(machine: nil, folder: nil))
                     }
-                    .disabled(model.ready.isEmpty)
+                    .disabled(model.coming.isEmpty)
                 case .machines:
                     IconButton(.plus, "Add a machine") { model.path.append(.addMachine(nil)) }
                 }
@@ -157,7 +157,7 @@ private struct ScreenView: View {
                     model: model, machine: machine, notReplaced: other.flatMap(model.machine(id:)))
             }
         case .sshTerminal(let shell):
-            SshTerminalPage(preferences: model.preferences, shell: shell)
+            SshTerminalPage(model: model, shell: shell)
         case .settings(let page):
             SettingsPageView(model: model, page: page)
         }

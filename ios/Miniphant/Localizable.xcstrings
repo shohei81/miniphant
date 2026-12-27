@@ -31,42 +31,42 @@
         }
       }
     },
-    "%@ did not take the key. Add the line above there first, or use the password once." : {
+    "Add this phone’s line to ~/.ssh/authorized_keys on %@, or use the password once. It did not take the key." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@が鍵を受け付けませんでした。先に上の行を加えるか、一度だけパスワードを使ってください。"
+            "value" : "このスマートフォンの行を%1$@の ~/.ssh/authorized_keys に加えるか、一度だけパスワードを使ってください。鍵が受け付けられませんでした。"
           }
         }
       }
     },
-    "%@ did not take the password." : {
+    "Check the user and the password: %@ did not take them." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@がパスワードを受け付けませんでした。"
+            "value" : "ユーザーとパスワードを確認してください。%1$@に受け付けられませんでした。"
           }
         }
       }
     },
-    "%@ does not answer." : {
+    "Check that %@ is on and that this phone reaches its network, then try again. It did not answer." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@から応答がありません。"
+            "value" : "%1$@の電源とネットワークを確認して、もう一度試してください。応答がありませんでした。"
           }
         }
       }
     },
-    "%@ forwards no connections over SSH (AllowTcpForwarding), so its hub is out of reach." : {
+    "Set AllowTcpForwarding to yes in sshd_config on %@, then try again. Its hub is reached through SSH." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@はSSHの転送を許可していない（AllowTcpForwarding）ため、ハブに届きません。"
+            "value" : "%1$@の sshd_config で AllowTcpForwarding を yes にしてから、もう一度試してください。ハブにはSSH経由で接続します。"
           }
         }
       }
@@ -111,32 +111,32 @@
         }
       }
     },
-    "%@ no longer lets this phone in: %@ removed it there. On %@, run mphd distrust, then add it again." : {
+    "On %@, run mphd distrust, then add it again. %@ removed this phone there." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@はこのスマートフォンを受け付けなくなりました（%2$@が外しました）。%3$@で mphd distrust を実行してから、もう一度追加してください。"
+            "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。%2$@がこのスマートフォンを外しました。"
           }
         }
       }
     },
-    "%@ no longer lets this phone in: it was removed there in Settings › Devices." : {
+    "Connect it again: this phone was removed on %@, in Settings › Devices." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@はこのスマートフォンを受け付けなくなりました。「設定 › デバイス」で削除されています。"
+            "value" : "接続し直してください。このスマートフォンは%1$@の「設定 › デバイス」で削除されました。"
           }
         }
       }
     },
-    "%@ no longer lets this phone in: it was removed there. On %@, run mphd distrust, then add it again." : {
+    "On %@, run mphd distrust, then add it again. This phone was removed there." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@はこのスマートフォンを受け付けなくなりました（%1$@で外されています）。%2$@で mphd distrust を実行してから、もう一度追加してください。"
+            "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。このスマートフォンは%1$@で外されました。"
           }
         }
       }
@@ -695,12 +695,12 @@
         }
       }
     },
-    "Add the machine your agents run on, with the code it shows or over SSH." : {
+    "The one your agents run on, with the code it shows or over SSH." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "エージェントが動くマシンを、表示されるコードかSSHで追加してください。"
+            "value" : "エージェントが動くマシンを、表示されるコードかSSHでつなぎます。"
           }
         }
       }
@@ -805,12 +805,12 @@
         }
       }
     },
-    "All machines are left out" : {
+    "Choose machines to show" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "すべてのマシンが対象外です"
+            "value" : "表示するマシンを選ぶ"
           }
         }
       }
@@ -1085,12 +1085,12 @@
         }
       }
     },
-    "Camera access is off. Allow it in Settings › Miniphant." : {
+    "Allow the camera in Settings › Miniphant." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カメラへのアクセスがオフです。「設定 › Miniphant」で許可してください。"
+            "value" : "「設定 › Miniphant」でカメラを許可してください。"
           }
         }
       }
@@ -1155,12 +1155,12 @@
         }
       }
     },
-    "Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again." : {
+    "It has to be on, and both on the same network or on Tailscale. The same code still works." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンの電源が入っていて、このスマートフォンと同じネットワークにあるか、両方でTailscaleがオンになっていることを確認して、もう一度試してください。"
+            "value" : "マシンの電源を入れ、両方を同じネットワークかTailscaleにつないでください。同じコードをそのまま使えます。"
           }
         }
       }
@@ -1545,12 +1545,12 @@
         }
       }
     },
-    "Could not reach %@. Check:" : {
+    "To reach %@, check:" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@に到達できませんでした。確認してください:"
+            "value" : "%1$@につなぐには、次を確認してください:"
           }
         }
       }
@@ -1645,12 +1645,12 @@
         }
       }
     },
-    "Each one works once, for 10 minutes. Choose New code on the computer and scan again." : {
+    "Choose New code on the computer. Each one works once, for 10 minutes." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コードは10分間、1回だけ使えます。パソコンで「新しいコード」を選び、もう一度読み取ってください。"
+            "value" : "パソコンで「新しいコード」を選んでください。コードは10分間、1回だけ使えます。"
           }
         }
       }
@@ -2055,12 +2055,12 @@
         }
       }
     },
-    "Install it there with this line, then try again. Your agents stay as they are." : {
+    "This line runs in a terminal, where you can watch it. Your agents stay as they are." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次の行でインストールしてから、もう一度試してください。エージェントはそのままです。"
+            "value" : "次の行をターミナルで実行します。進み具合はそこで見られます。エージェントはそのままです。"
           }
         }
       }
@@ -2105,12 +2105,12 @@
         }
       }
     },
-    "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network." : {
+    "That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。"
+            "value" : "このスマートフォンが同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにして、同じネットワークで一度つないでください。"
           }
         }
       }
@@ -2485,12 +2485,12 @@
         }
       }
     },
-    "Machines are found in a new way now. Update Miniphant there, then connect it again with a new code." : {
+    "Update Miniphant there, then connect it again with a new code. Machines are found in a new way now." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンの見つけ方が変わりました。そのマシンのMiniphantを更新し、新しいコードで接続し直してください。"
+            "value" : "そのマシンのMiniphantを更新し、新しいコードで接続し直してください。マシンの見つけ方が変わりました。"
           }
         }
       }
@@ -2555,82 +2555,72 @@
         }
       }
     },
-    "Miniphant is not on it yet" : {
+    "Install Miniphant on %@?" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Miniphantがまだ入っていません"
+            "value" : "%1$@にMiniphantをインストールしますか？"
           }
         }
       }
     },
-    "Miniphant is not running there" : {
+    "Miniphant is stopped" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Miniphantが動いていません"
+            "value" : "Miniphantは停止中"
           }
         }
       }
     },
-    "Miniphant may not use the camera" : {
+    "Allow the camera" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カメラを使えません"
+            "value" : "カメラを許可"
           }
         }
       }
     },
-    "Miniphant on %@ is too old" : {
+    "Allow the local network" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@のMiniphantが古すぎます"
+            "value" : "ローカルネットワークを許可"
           }
         }
       }
     },
-    "Miniphant on %@ is too old for this app. Update it there." : {
+    "Update Miniphant on the machine. Its sessions go on." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@のMiniphantはこのアプリには古すぎます。マシンで更新してください。"
+            "value" : "マシンのMiniphantを更新してください。セッションはそのまま続きます。"
           }
         }
       }
     },
-    "Miniphant on this machine is too old for this app. Update it there." : {
+    "Update Miniphant on this phone" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このマシンのMiniphantはこのアプリには古すぎます。マシンで更新してください。"
+            "value" : "このスマートフォンのMiniphantを更新"
           }
         }
       }
     },
-    "Miniphant on this phone is too old" : {
+    "Update Miniphant on %@?" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンのMiniphantが古すぎます"
-          }
-        }
-      }
-    },
-    "Miniphant there is too old" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Miniphantが古すぎます"
+            "value" : "%1$@のMiniphantを更新しますか？"
           }
         }
       }
@@ -2875,32 +2865,12 @@
         }
       }
     },
-    "No longer connected" : {
+    "Add your first machine" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続が解除されています"
-          }
-        }
-      }
-    },
-    "No machine takes commands from this phone right now" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンから操作できるマシンが今はありません"
-          }
-        }
-      }
-    },
-    "No machines yet" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシンはまだありません"
+            "value" : "最初のマシンを追加"
           }
         }
       }
@@ -3015,32 +2985,42 @@
         }
       }
     },
-    "Not reachable" : {
+    "Reconnecting…" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続できません"
+            "value" : "再接続中…"
           }
         }
       }
     },
-    "Not reachable now. Add it later with a code of its own." : {
+    "Reconnecting: %@" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在つながりません。あとでそのマシンのコードから追加してください。"
+            "value" : "再接続中: %1$@"
           }
         }
       }
     },
-    "Not reachable since %@" : {
+    "Add it with a code of its own once it is on." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@から接続できません"
+            "value" : "電源が入ったら、そのマシンのコードで追加できます。"
+          }
+        }
+      }
+    },
+    "Reconnecting · away since %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再接続中 · %1$@から切断"
           }
         }
       }
@@ -3715,22 +3695,12 @@
         }
       }
     },
-    "Read-only: this phone can watch and read, not type." : {
+    "Read-only: this phone can watch and read. To type, connect again with a code for May type." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "読み取り専用: このスマートフォンは閲覧と読み取りができ、入力はできません。"
-          }
-        }
-      }
-    },
-    "Read-only: this phone can watch, not type" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み取り専用: 見るだけで、入力はできません"
+            "value" : "読み取り専用: このスマートフォンは閲覧と読み取りができます。入力するには、「操作」のコードで接続し直してください。"
           }
         }
       }
@@ -4335,12 +4305,12 @@
         }
       }
     },
-    "Sign-in refused" : {
+    "Sign in again" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サインインを拒否されました"
+            "value" : "サインインし直してください"
           }
         }
       }
@@ -4745,62 +4715,62 @@
         }
       }
     },
-    "The machine answers, but Miniphant is not running there." : {
+    "Start Miniphant there to go on. The machine itself answers." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンは応答しますが、Miniphantが動いていません。"
+            "value" : "続けるにはMiniphantを起動してください。マシンからは応答があります。"
           }
         }
       }
     },
-    "The machine cannot be reached" : {
+    "Check the machine and the network" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンにつながりません"
+            "value" : "マシンとネットワークを確認"
           }
         }
       }
     },
-    "The machine did not let this phone in" : {
+    "Scan a new code?" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンがこのスマートフォンの接続を受け付けませんでした"
+            "value" : "新しいコードを読み取りますか？"
           }
         }
       }
     },
-    "The machine did not take the key or the password." : {
+    "Sign in to the machine again. It did not take the key or the password." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンが鍵またはパスワードを受け付けませんでした。"
+            "value" : "マシンにサインインし直してください。鍵またはパスワードが受け付けられませんでした。"
           }
         }
       }
     },
-    "The machine no longer knows this phone. Connect it again." : {
+    "Connect it again: the machine no longer knows this phone." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このマシンはこのスマートフォンを認識しなくなりました。接続し直してください。"
+            "value" : "接続し直してください。マシンにこのスマートフォンの登録がなくなっています。"
           }
         }
       }
     },
-    "The machines it shared with them are gone from here. To have them again, scan a code on one of your devices." : {
+    "To have the machines it shared with them here again, scan a code on one of your devices." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ほかのデバイスと一緒に使っていたマシンは、ここから消えました。また使うには、自分のデバイスのコードを読み取ってください。"
+            "value" : "ほかのデバイスと一緒に使っていたマシンをまた使うには、自分のデバイスのコードを読み取ってください。"
           }
         }
       }
@@ -4821,6 +4791,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "パソコンでコピーしたリンク"
+          }
+        }
+      }
+    },
+    "Paste the link that Copy link gives you. This is something else." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンの「リンクをコピー」で得たリンクを貼り付けてください。これは別の内容です。"
           }
         }
       }
@@ -4885,12 +4865,12 @@
         }
       }
     },
-    "This code is out of date" : {
+    "Scan a new code" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このコードは期限切れです"
+            "value" : "新しいコードを読み取る"
           }
         }
       }
@@ -4945,12 +4925,22 @@
         }
       }
     },
-    "This is not a code of Miniphant" : {
+    "Look for the code of Add a phone, or of mphd pair. This is another kind." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Miniphantのコードではありません"
+            "value" : "「スマートフォンを追加」か mphd pair のコードを読み取ってください。これは別のコードです。"
+          }
+        }
+      }
+    },
+    "Scan a code of Miniphant, or paste a link" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Miniphantのコードを読み取るか、リンクを貼り付ける"
           }
         }
       }
@@ -5005,42 +4995,42 @@
         }
       }
     },
-    "This phone has no login for the machine." : {
+    "Connect it again with a new code. Its login is not on this phone." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンにこのマシンのログイン情報がありません。"
+            "value" : "新しいコードで接続し直してください。ログイン情報がこのスマートフォンにありません。"
           }
         }
       }
     },
-    "This phone has not seen %@ before. Compare its fingerprint, then trust it. If it ever changes, Miniphant will not connect." : {
+    "Compare this fingerprint with the machine’s own, then trust it. It is the first time this phone meets %@. If the key ever changes, Miniphant stops there." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンが%1$@に接続するのは初めてです。フィンガープリントを見比べてから信頼してください。あとで変わった場合、Miniphantは接続しません。"
+            "value" : "フィンガープリントをマシン側と見比べてから信頼してください。このスマートフォンが%1$@に接続するのは初めてです。あとで変わった場合、Miniphantは接続を止めます。"
           }
         }
       }
     },
-    "This phone is connected read-only." : {
+    "Watching only. To type from here, connect again with a code for May type." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンは表示のみで接続しています。"
+            "value" : "表示のみです。ここから入力するには、「操作」のコードで接続し直してください。"
           }
         }
       }
     },
-    "This phone is not connected to the machine." : {
+    "Connect the machine again on its page." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンはマシンに接続していません。"
+            "value" : "マシンのページから接続し直してください。"
           }
         }
       }
@@ -5135,12 +5125,12 @@
         }
       }
     },
-    "Too old" : {
+    "Update Miniphant there" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "古いバージョン"
+            "value" : "Miniphantを更新してください"
           }
         }
       }
@@ -5235,32 +5225,42 @@
         }
       }
     },
-    "Update it there, then scan again." : {
+    "Run this line on it, then scan again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "そのマシンで更新してから、もう一度読み取ってください。"
+            "value" : "マシンで次の行を実行してから、もう一度読み取ってください。"
           }
         }
       }
     },
-    "Update it with this line, then try again. Your sessions go on." : {
+    "Update" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次の行で更新してから、もう一度試してください。セッションはそのまま続きます。"
+            "value" : "更新"
           }
         }
       }
     },
-    "Update it, then scan again." : {
+    "This line runs in a terminal, where you can watch it. Your sessions go on." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新してから、もう一度読み取ってください。"
+            "value" : "次の行をターミナルで実行します。進み具合はそこで見られます。セッションはそのまま続きます。"
+          }
+        }
+      }
+    },
+    "The code is from a newer version. Update, then scan again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいバージョンのコードです。更新してから、もう一度読み取ってください。"
           }
         }
       }

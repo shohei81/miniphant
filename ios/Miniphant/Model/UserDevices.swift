@@ -362,12 +362,12 @@ extension News {
         case .shutOut(_, let name, let by?, _):
             return String(
                 localized:
-                    "\(name) no longer lets this phone in: \(by) removed it there. On \(name), run mphd distrust, then add it again."
+                    "On \(name), run mphd distrust, then add it again. \(by) removed this phone there."
             )
         case .shutOut(_, let name, nil, _):
             return String(
                 localized:
-                    "\(name) no longer lets this phone in: it was removed there. On \(name), run mphd distrust, then add it again."
+                    "On \(name), run mphd distrust, then add it again. This phone was removed there."
             )
         // Asked, not told.
         case .unasked: return ""

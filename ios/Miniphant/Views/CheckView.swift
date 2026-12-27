@@ -21,6 +21,7 @@ struct CheckView: View {
             VStack(alignment: .leading, spacing: Space.x16) {
                 if let failure {
                     ErrorLine(text: failure)
+                    if model.ssh(of: machine) != nil { connectAgain }
                 } else if let found {
                     switch found {
                     case .reached(let route, let control):
@@ -71,10 +72,16 @@ struct CheckView: View {
 
     private var name: String { model.name(of: machine) }
 
+    private var connectAgain: some View {
+        Button("Connect again") { model.connectAgain(machine) }.buttonStyle(.pill(.primary))
+    }
+
     @ViewBuilder
     private func reached(route: MphantFFI.Route, control: Bool) -> some View {
-        Text("Reached \(name): the same machine this phone was connected to, by the certificate it showed.")
-            .type(.content).foregroundStyle(Theme.ink)
+        Text(
+            "Reached \(name): the same machine this phone was connected to, by the certificate it showed."
+        )
+        .type(.content).foregroundStyle(Theme.ink)
         labelled("How it is reached") {
             Well(text: way(route), wraps: true)
         }
@@ -84,7 +91,10 @@ struct CheckView: View {
                     ? String(
                         localized:
                             "Control: this phone can type into sessions, start and close them.")
-                    : String(localized: "Read-only: this phone can watch and read, not type."),
+                    : String(
+                        localized:
+                            "Read-only: this phone can watch and read. To type, connect again with a code for May type."
+                    ),
                 wraps: true)
         }
         Text("To end this phone's access, remove it on \(name) in Settings › Devices.")
@@ -93,7 +103,8 @@ struct CheckView: View {
 
     private func way(_ route: MphantFFI.Route) -> String {
         switch route {
-        case .ssh: [route.name, model.ssh(of: machine)?.host].compactMap { $0 }.joined(separator: " · ")
+        case .ssh:
+            [route.name, model.ssh(of: machine)?.host].compactMap { $0 }.joined(separator: " · ")
         case .local, .peer: route.name
         }
     }
@@ -103,8 +114,9 @@ struct CheckView: View {
         if let said = advice.first, said.isFinal {
             // The hub itself said why; there is nothing to look for.
             ErrorLine(text: text(for: said))
+            if said == .outdated { InstallLine() } else { connectAgain }
         } else {
-            ErrorLine(text: String(localized: "Could not reach \(name). Check:"))
+            ErrorLine(text: String(localized: "To reach \(name), check:"))
             ForEach(Array(advice.enumerated()), id: \.offset) { _, item in
                 Text(verbatim: "• " + text(for: item)).type(.control).foregroundStyle(Theme.ink)
             }
@@ -129,11 +141,9 @@ struct CheckView: View {
         case .revoked:
             String(
                 localized:
-                    "\(name) no longer lets this phone in: it was removed there in Settings › Devices.")
+                    "Connect it again: this phone was removed on \(name), in Settings › Devices.")
         case .outdated:
-            String(
-                localized:
-                    "Miniphant on \(name) is too old for this app. Update it there.")
+            String(localized: "Update Miniphant on the machine. Its sessions go on.")
         case .otherHub:
             String(
                 localized:
@@ -145,12 +155,14 @@ struct CheckView: View {
         case .sameNetwork:
             String(
                 localized:
-                    "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network."
+                    "That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network."
             )
         }
     }
 
-    private func labelled<Content: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content)
+    private func labelled<Content: View>(
+        _ label: LocalizedStringKey, @ViewBuilder content: () -> Content
+    )
         -> some View
     {
         VStack(alignment: .leading, spacing: Space.x6) {

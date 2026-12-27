@@ -47,8 +47,14 @@ struct NewSessionView: View {
                     choices(on: machine)
                     if options == nil, failure == nil { LoadingLine(text: "Asking the machine…") }
                 }
+            } else if !model.coming.isEmpty {
+                // It is here in a moment, and then the page goes on.
+                LoadingLine(text: "Connecting…")
+            } else if model.shown.isEmpty {
+                Button("Choose machines to show") { (model.page, model.path) = (.machines, []) }
+                    .buttonStyle(.pill)
             } else {
-                Text("No machine takes commands from this phone right now")
+                Text("Watching only. To type from here, connect again with a code for May type.")
                     .type(.control).foregroundStyle(Theme.secondary)
             }
             if let failure { ErrorLine(text: failure) }
@@ -285,7 +291,9 @@ struct NewSessionView: View {
                 Button {
                     browses = true
                 } label: {
-                    CardRow(symbol: .folderSearch, title: String(localized: "Browse folders")) { Leads() }
+                    CardRow(symbol: .folderSearch, title: String(localized: "Browse folders")) {
+                        Leads()
+                    }
                 }
             }
             .buttonStyle(.cardRow)
@@ -307,13 +315,16 @@ struct NewSessionView: View {
             // As much of a path as is typed narrows them down like any words;
             // `~` stands for the home folder they all start with.
             let words = typed.hasPrefix("~") ? options.home + typed.dropFirst() : typed
-            let known = Dictionary(options.folders.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+            let known = Dictionary(
+                options.folders.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
             return FolderSearch.matches(words, in: options.folders.map(\.path)).prefix(30)
                 .compactMap { known[$0] }
         }
         let first = Array((recent.isEmpty ? options.folders : recent).prefix(6))
         guard let folder, !first.contains(where: { $0.path == folder }) else { return first }
-        return [options.folders.first { $0.path == folder } ?? KnownFolder(path: folder, usedAt: nil)]
+        return [
+            options.folders.first { $0.path == folder } ?? KnownFolder(path: folder, usedAt: nil)
+        ]
             + first
     }
 
@@ -557,7 +568,8 @@ private struct FolderBrowser: View {
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(
-                title: listing.map { FolderSearch.name(of: $0.path) } ?? String(localized: "Choose a folder"),
+                title: listing.map { FolderSearch.name(of: $0.path) }
+                    ?? String(localized: "Choose a folder"),
                 close: { dismiss() }
             ) {
                 Icon(.folder).foregroundStyle(Theme.secondary)
@@ -606,7 +618,9 @@ private struct FolderBrowser: View {
                 Button {
                     path = FolderSearch.child(entry.name, of: listing.path)
                 } label: {
-                    CardRow(symbol: entry.repo ? .folderGit : .folder, title: entry.name) { Leads() }
+                    CardRow(symbol: entry.repo ? .folderGit : .folder, title: entry.name) {
+                        Leads()
+                    }
                 }
             }
         }

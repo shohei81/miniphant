@@ -6,8 +6,9 @@ import UIKit
 
 /// A machine that lets the phone in, but has no hub it can talk to: none at
 /// all, or one that is too old.
-private struct Hubless: Hashable {
-    let shell: SshShell
+private struct Hubless {
+    let access: SshAccess
+    let auth: SshAuth
     let isOld: Bool
 }
 
@@ -18,6 +19,8 @@ struct SshPage: View {
     let replaces: HubSession?
     /// The machine lets the phone in, but has no hub it can talk to.
     @ViewState private var hubless: Hubless?
+    /// The shell in which Miniphant is installed there.
+    @ViewState private var installer: SshShell?
 
     private enum SignIn { case key, password }
 
@@ -58,18 +61,31 @@ struct SshPage: View {
         Group {
             if let hubless {
                 NoHubPage(
-                    isOld: hubless.isOld, busy: work != nil, failure: failure, tryAgain: connect,
-                    openTerminal: { model.path.append(.sshTerminal(hubless.shell)) })
+                    host: hubless.access.host, isOld: hubless.isOld, busy: work != nil,
+                    failure: failure, install: { install(hubless) }, tryAgain: connect,
+                    openTerminal: {
+                        let shell = model.sshShell(on: hubless.access, auth: hubless.auth)
+                        model.path.append(.sshTerminal(shell))
+                    }
+                )
+                // The page is in front again, and what was installed is there.
+                .onAppear {
+                    guard installer?.live.ended == true else { return }
+                    installer = nil
+                    connect()
+                }
             } else {
                 form
             }
         }
         .page(back: .chevronLeft, goBack: hubless == nil ? nil : { hubless = nil }) {
-            if let access = hubless?.shell.access {
-                PageTitle(name: access.host, detail: String(localized: "Signed in as \(access.user)"))
+            if let access = hubless?.access {
+                PageTitle(
+                    name: access.host, detail: String(localized: "Signed in as \(access.user)"))
             } else {
                 PageTitle(
-                    name: String(localized: "Connect over SSH"), detail: replaces.map(model.name(of:)))
+                    name: String(localized: "Connect over SSH"),
+                    detail: replaces.map(model.name(of:)))
             }
         }
     }
@@ -93,7 +109,9 @@ struct SshPage: View {
                         TextField(text: $user) { Text(verbatim: "") }.textContentType(.username)
                     }
                     if replaces == nil {
-                        LabelledField(label: "Name · optional") { TextField(text: $name) { Text(verbatim: "") } }
+                        LabelledField(label: "Name · optional") {
+                            TextField(text: $name) { Text(verbatim: "") }
+                        }
                     }
                 }
                 .textInputAutocapitalization(.never)
@@ -160,7 +178,9 @@ struct SshPage: View {
         }
     }
 
-    private func hint(_ text: String) -> Text { Text(verbatim: text).foregroundStyle(Theme.tertiary) }
+    private func hint(_ text: String) -> Text {
+        Text(verbatim: text).foregroundStyle(Theme.tertiary)
+    }
 
     /// That iOS is in the way. It goes on by itself once it no longer is.
     private func keptBack(_ said: String) -> some View {
@@ -229,7 +249,8 @@ struct SshPage: View {
             .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
         HStack(spacing: Space.x12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Use it once to add this phone’s key").type(.content).foregroundStyle(Theme.ink)
+                Text("Use it once to add this phone’s key").type(.content).foregroundStyle(
+                    Theme.ink)
                 Text(
                     installsKey
                         ? "Afterwards the key signs in, and the password is forgotten."
@@ -238,7 +259,8 @@ struct SshPage: View {
                 .type(.caption).foregroundStyle(Theme.secondary)
             }
             Spacer(minLength: 0)
-            Switch(label: String(localized: "Use it once to add this phone’s key"), isOn: $installsKey)
+            Switch(
+                label: String(localized: "Use it once to add this phone’s key"), isOn: $installsKey)
         }
     }
 
@@ -275,6 +297,14 @@ struct SshPage: View {
 
     // MARK: - Connecting
 
+    /// Runs the line that installs Miniphant where the user can watch it.
+    private func install(_ hubless: Hubless) {
+        let shell = model.sshShell(
+            on: hubless.access, auth: hubless.auth, running: InstallLine.command)
+        installer = shell
+        model.path.append(.sshTerminal(shell))
+    }
+
     private func connect() {
         guard work == nil, isComplete, let number = UInt16(port) else { return }
         failure = nil
@@ -304,7 +334,10 @@ struct SshPage: View {
             var auth: SshAuth
             if withPassword {
                 auth = SshAuth.password(password: password)
-                if installsKey, let own = try chosenKey ?? model.keys.make(for: model.preferences.deviceName) as SshKey? {
+                if installsKey,
+                    let own = try chosenKey ?? model.keys.make(for: model.preferences.deviceName)
+                        as SshKey?
+                {
                     let once = auth
                     try await reach(access.host) {
                         try await sshInstallKey(
@@ -332,7 +365,7 @@ struct SshPage: View {
                 password = ""
                 model.connected(to: machine, asked: replaces)
             } catch let error as SshError where error == .NoHub || error == .HubTooOld {
-                hubless = Hubless(shell: SshShell(access, auth: auth), isOld: error == .HubTooOld)
+                hubless = Hubless(access: access, auth: auth, isOld: error == .HubTooOld)
             }
         } catch is CancellationError {
             // The user took it back.
@@ -342,7 +375,8 @@ struct SshPage: View {
             asks = Asked(hostKey: key, fingerprint: fingerprint, changed: true)
         } catch let error as SshError {
             if !Task.isCancelled {
-                failure = error.sentence(host: access.host, withPassword: withPassword && access.key == nil)
+                failure = error.sentence(
+                    host: access.host, withPassword: withPassword && access.key == nil)
             }
         } catch let error as SshKeyError {
             failure = error.sentence
@@ -395,7 +429,7 @@ struct HostKeySheet: View {
                         )
                     } else {
                         Text(
-                            "This phone has not seen \(host) before. Compare its fingerprint, then trust it. If it ever changes, Miniphant will not connect."
+                            "Compare this fingerprint with the machine’s own, then trust it. It is the first time this phone meets \(host). If the key ever changes, Miniphant stops there."
                         )
                     }
                 }
@@ -443,50 +477,57 @@ struct HostKeySheet: View {
     }
 }
 
-/// The phone is let in, but there is no hub it can talk to: how to get one,
-/// and a terminal all the same.
+/// The line that installs Miniphant or updates it, to be copied.
+struct InstallLine: View {
+    static let command = "curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.x12) {
+            Text(verbatim: unbroken(Self.command)).type(.mono)
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CopyIcon(text: Self.command, label: "Copy the command")
+        }
+        .padding(.horizontal, Space.x12)
+        .padding(.vertical, Space.x10)
+        .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
+    }
+}
+
+/// The phone is let in, but there is no hub it can talk to: that is installed
+/// in a terminal, and then it goes on by itself. A terminal is to be had all
+/// the same.
 private struct NoHubPage: View {
+    let host: String
     let isOld: Bool
     let busy: Bool
     let failure: String?
+    let install: () -> Void
     let tryAgain: () -> Void
     let openTerminal: () -> Void
-
-    private static let command = "curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh"
 
     var body: some View {
         ScrollView {
             EmptyPage(
                 symbol: .server,
-                title: isOld ? "Miniphant there is too old" : "Miniphant is not on it yet",
+                title: isOld ? "Update Miniphant on \(host)?" : "Install Miniphant on \(host)?",
                 detail: isOld
                     ? String(
-                        localized: "Update it with this line, then try again. Your sessions go on.")
+                        localized:
+                            "This line runs in a terminal, where you can watch it. Your sessions go on."
+                    )
                     : String(
                         localized:
-                            "Install it there with this line, then try again. Your agents stay as they are."
+                            "This line runs in a terminal, where you can watch it. Your agents stay as they are."
                     )
             ) {
                 VStack(spacing: Space.x16) {
-                    HStack(alignment: .top, spacing: Space.x12) {
-                        Text(verbatim: unbroken(Self.command)).type(.mono)
-                            .foregroundStyle(Theme.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        CopyIcon(text: Self.command, label: "Copy the command")
-                    }
-                    .padding(.horizontal, Space.x12)
-                    .padding(.vertical, Space.x10)
-                    .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
+                    InstallLine()
                     if let failure { ErrorLine(text: failure) }
                     VStack(spacing: Space.x8) {
-                        Button(action: tryAgain) {
-                            HStack(spacing: Space.x8) {
-                                if busy { Spinner() }
-                                Text("Try again")
-                            }
-                        }
-                        .buttonStyle(.pill(.primary))
-                        .disabled(busy)
+                        Button(isOld ? "Update" : "Install", action: install)
+                            .buttonStyle(.pill(.primary))
+                            .disabled(busy)
                         Button(action: openTerminal) {
                             HStack(spacing: Space.x8) {
                                 Icon(.squareTerminal)
@@ -494,6 +535,14 @@ private struct NoHubPage: View {
                             }
                         }
                         .buttonStyle(.pill)
+                        Button(action: tryAgain) {
+                            HStack(spacing: Space.x8) {
+                                if busy { Spinner() }
+                                Text("Try again")
+                            }
+                        }
+                        .buttonStyle(.pill)
+                        .disabled(busy)
                     }
                 }
             }

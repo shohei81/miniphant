@@ -14,6 +14,8 @@ final class LiveTerminal: TerminalTyping {
     private(set) var state: TerminalState?
     /// Why it cannot be shown, or that it ended.
     private(set) var problem: String?
+    /// It was shown, and ended.
+    private(set) var ended = false
     /// Ctrl and Alt, held for the next key.
     var ctrl = false
     var alt = false
@@ -57,6 +59,7 @@ final class LiveTerminal: TerminalTyping {
         screen = nil
         state = nil
         problem = nil
+        ended = false
         do {
             let size = phone ?? ScreenSize(cols: 48, rows: 24)
             let screen = try await make(size, ScreenEvents(live: self))
@@ -102,6 +105,7 @@ final class LiveTerminal: TerminalTyping {
 
     fileprivate func detached(_ reason: String?) {
         problem = reason ?? String(localized: "This session has ended.")
+        ended = true
     }
 
     // MARK: - Typing
@@ -138,7 +142,8 @@ final class LiveTerminal: TerminalTyping {
     var shown: String {
         guard let screen, let state else { return "" }
         let rows = UInt32(state.rows)
-        return plainText(screen.rows(first: screen.total() - min(screen.total(), rows), count: rows))
+        return plainText(
+            screen.rows(first: screen.total() - min(screen.total(), rows), count: rows))
     }
 }
 

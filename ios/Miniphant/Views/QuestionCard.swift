@@ -56,7 +56,8 @@ struct QuestionCard: View {
             heading(question)
             if writing == nil {
                 if let explanation = question.explanation {
-                    Text(verbatim: explanation).type(.detail).foregroundStyle(Theme.secondary).neverCut()
+                    Text(verbatim: explanation).type(.detail).foregroundStyle(Theme.secondary)
+                        .neverCut()
                 }
                 if let code = question.code { CodeExcerpt(code: code) }
             }
@@ -68,7 +69,9 @@ struct QuestionCard: View {
         VStack(alignment: .leading, spacing: spacing) {
             Group {
                 if !machine.control {
-                    Text("This phone is connected read-only.").type(.caption)
+                    Text(
+                        "Watching only. To type from here, connect again with a code for May type."
+                    ).type(.caption)
                         .foregroundStyle(Theme.secondary)
                 } else if writing != nil {
                     ownWords
@@ -298,8 +301,11 @@ struct AskedLayout: Layout {
     let room: CGFloat
     let spacing: CGFloat
 
-    private func heights(_ views: Subviews, _ width: CGFloat?) -> (asked: CGFloat, answers: CGFloat) {
-        let whole = views.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+    private func heights(_ views: Subviews, _ width: CGFloat?) -> (asked: CGFloat, answers: CGFloat)
+    {
+        let whole = views.map {
+            $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
         return Self.heights(asked: whole[0], answers: whole[1], room: room - spacing)
     }
 
@@ -314,7 +320,8 @@ struct AskedLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let (asked, answers) = heights(subviews, proposal.width)
-        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let width =
+            proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
         return CGSize(width: width, height: asked + spacing + answers)
     }
 

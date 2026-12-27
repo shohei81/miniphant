@@ -13,8 +13,10 @@ struct PhoneSession: HubSessionDelegate {
 
     func dialled(_ hub: Hub) { devices.attach(hub) }
 
-    var notPaired: String { String(localized: "This phone is not connected to the machine.") }
-    var noLogin: String { String(localized: "This phone has no login for the machine.") }
+    var notPaired: String { String(localized: "Connect the machine again on its page.") }
+    var noLogin: String {
+        String(localized: "Connect it again with a new code. Its login is not on this phone.")
+    }
 }
 
 /// Whether a machine did not answer at all, for which iOS may be the reason.
@@ -31,15 +33,14 @@ extension HubSession {
         switch state {
         case .connected: String(localized: "Connected")
         case .connecting: String(localized: "Connecting…")
-        case .retrying: String(localized: "Not reachable")
-        case .outdated: String(localized: "Too old")
-        case .rejected: String(localized: "No longer connected")
+        case .retrying: String(localized: "Reconnecting…")
+        case .outdated: String(localized: "Update Miniphant there")
         case .untrusted: String(localized: "Certificate changed")
-        case .loginOutdated, .loginMissing: String(localized: "Connect it again")
-        case .hubStopped: String(localized: "Miniphant is not running there")
+        case .rejected, .loginOutdated, .loginMissing: String(localized: "Connect it again")
+        case .hubStopped: String(localized: "Miniphant is stopped")
         case .hostKeyChanged: String(localized: "Its SSH key changed")
         // The last two are of computers, which use the system's ssh.
-        case .signInRefused, .needsPerson, .hostRefused: String(localized: "Sign-in refused")
+        case .signInRefused, .needsPerson, .hostRefused: String(localized: "Sign in again")
         }
     }
 
@@ -60,26 +61,28 @@ extension HubSession {
         switch state {
         case .connected, .connecting, .retrying: nil
         case .hubStopped:
-            String(localized: "The machine answers, but Miniphant is not running there.")
+            String(localized: "Start Miniphant there to go on. The machine itself answers.")
         case .outdated:
-            String(
-                localized: "Miniphant on this machine is too old for this app. Update it there.")
+            String(localized: "Update Miniphant on the machine. Its sessions go on.")
         case .rejected:
-            String(localized: "The machine no longer knows this phone. Connect it again.")
+            String(localized: "Connect it again: the machine no longer knows this phone.")
         case .untrusted: OtherMachine().errorDescription
         case .loginOutdated:
             String(
                 localized:
-                    "Machines are found in a new way now. Update Miniphant there, then connect it again with a new code."
+                    "Update Miniphant there, then connect it again with a new code. Machines are found in a new way now."
             )
-        case .loginMissing: String(localized: "This phone has no login for the machine.")
+        case .loginMissing:
+            String(localized: "Connect it again with a new code. Its login is not on this phone.")
         case .hostKeyChanged:
             String(
                 localized:
                     "It shows another key than before. It was set up anew, or something else answers in its place. Nothing was sent to it."
             )
         case .signInRefused, .needsPerson, .hostRefused:
-            String(localized: "The machine did not take the key or the password.")
+            String(
+                localized:
+                    "Sign in to the machine again. It did not take the key or the password.")
         }
     }
 

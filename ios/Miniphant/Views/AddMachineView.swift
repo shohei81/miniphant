@@ -143,7 +143,8 @@ struct AddMachineView: View {
         if case .foreign? = Problem(reading: text) {
             // Nothing has begun yet: said where it was tried.
             problem = nil
-            pasted = String(localized: "This is not a code of Miniphant")
+            pasted = String(
+                localized: "Paste the link that Copy link gives you. This is something else.")
         } else {
             connect(text)
         }
@@ -239,13 +240,13 @@ enum Problem: Equatable {
 
     var title: String {
         switch self {
-        case .used: String(localized: "This code is out of date")
-        case .unreachable: String(localized: "The machine cannot be reached")
-        case .foreign: String(localized: "This is not a code of Miniphant")
-        case .tooOld: String(localized: "Miniphant there is too old")
-        case .newer: String(localized: "Miniphant on this phone is too old")
-        case .camera: String(localized: "Miniphant may not use the camera")
-        case .other: String(localized: "The machine did not let this phone in")
+        case .used: String(localized: "Scan a new code")
+        case .unreachable: String(localized: "Check the machine and the network")
+        case .foreign: String(localized: "Scan a code of Miniphant, or paste a link")
+        case .tooOld: String(localized: "Update Miniphant there")
+        case .newer: String(localized: "Update Miniphant on this phone")
+        case .camera: String(localized: "Allow the camera")
+        case .other: String(localized: "Scan a new code?")
         }
     }
 
@@ -254,17 +255,18 @@ enum Problem: Equatable {
         case .used:
             String(
                 localized:
-                    "Each one works once, for 10 minutes. Choose New code on the computer and scan again."
+                    "Choose New code on the computer. Each one works once, for 10 minutes."
             )
         case .unreachable:
             String(
                 localized:
-                    "Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again."
+                    "It has to be on, and both on the same network or on Tailscale. The same code still works."
             )
         case .foreign:
             String(localized: "The code of Add a phone or computer, or of mphd pair")
-        case .tooOld: String(localized: "Update it there, then scan again.")
-        case .newer: String(localized: "Update it, then scan again.")
+        case .tooOld: String(localized: "Run this line on it, then scan again.")
+        case .newer:
+            String(localized: "The code is from a newer version. Update, then scan again.")
         case .camera: String(localized: "Allow it in the system's settings, or paste a link.")
         case .other(let reason): reason
         }
@@ -280,7 +282,7 @@ private struct KeptBackPage: View {
         MiddlePage(
             symbol: .wifiOff,
             title: access == .denied
-                ? String(localized: "The machine cannot be reached")
+                ? String(localized: "Allow the local network")
                 : String(localized: "Waiting for your answer"),
             detail: access.sentence(japanese: speaksJapanese) ?? ""
         ) {
@@ -316,6 +318,7 @@ private struct ProblemPage: View {
                     .buttonStyle(.pill(.primary))
                 Button("Paste a link", action: paste).buttonStyle(.pill)
             default:
+                if problem == .tooOld { InstallLine() }
                 Button(action: scan) {
                     HStack(spacing: Space.x8) {
                         Icon(.camera)
@@ -324,6 +327,9 @@ private struct ProblemPage: View {
                 }
                 .buttonStyle(.pill(.primary))
                 .disabled(!Capture.hasCamera)
+                if problem == .foreign {
+                    Button("Paste a link", action: paste).buttonStyle(.pill)
+                }
             }
         }
     }
@@ -424,7 +430,7 @@ struct ScanPage: View {
                 Spacer(minLength: 0)
                 Text(
                     foreign
-                        ? "This is not a code of Miniphant"
+                        ? "Look for the code of Add a phone, or of mphd pair. This is another kind."
                         : "The code of Add a phone or computer, or of mphd pair"
                 )
                 .type(.detail)
@@ -441,7 +447,10 @@ struct ScanPage: View {
         .onChange(of: foreign) { _, foreign in
             if foreign {
                 AccessibilityNotification.Announcement(
-                    String(localized: "This is not a code of Miniphant")
+                    String(
+                        localized:
+                            "Look for the code of Add a phone, or of mphd pair. This is another kind."
+                    )
                 ).post()
             }
         }

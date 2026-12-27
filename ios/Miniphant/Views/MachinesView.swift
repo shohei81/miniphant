@@ -18,11 +18,10 @@ struct MachinesView: View {
                 VStack(spacing: Space.x12) {
                     NewsCards(model: model).padding(.horizontal, Space.x16)
                     EmptyPage(
-                        symbol: .server, title: "No machines yet",
+                        symbol: .server, title: "Add your first machine",
                         detail: String(
                             localized:
-                                "Add the machine your agents run on, with the code it shows or over SSH."
-                        )
+                                "The one your agents run on, with the code it shows or over SSH.")
                     ) { EmptyView() }
                 }
                 .padding(.top, Space.x8)
@@ -168,11 +167,9 @@ struct MachinePage: View {
                 }
                 reached
                 Button(action: openShell) {
-                    CardRow(
-                        symbol: .squareTerminal, title: String(localized: "Open a shell"),
-                        detail: machine.control
-                            ? nil : String(localized: "Read-only: this phone can watch, not type")
-                    ) { Leads() }
+                    CardRow(symbol: .squareTerminal, title: String(localized: "Open a shell")) {
+                        Leads()
+                    }
                 }
                 .disabled(!controls && model.ssh(of: machine) == nil || busy)
             }
@@ -325,6 +322,16 @@ struct MachinePage: View {
                         Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
                     }
                 }
+            } else if shutOut == nil, case .retrying(let reason) = machine.state {
+                LoadingLine(text: "Reconnecting: \(reason)")
+            } else if machine.state == .connected, !machine.control {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    Text(
+                        "Watching only. To type from here, connect again with a code for May type."
+                    )
+                    .type(.control).foregroundStyle(Theme.secondary)
+                    Button("Connect again") { model.connectAgain(machine) }.buttonStyle(.pill)
+                }
             } else if let trouble = shutOut ?? machine.trouble {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     ErrorLine(text: trouble)
@@ -342,6 +349,8 @@ struct MachinePage: View {
                         }
                         .buttonStyle(.pill)
                         .disabled(busy)
+                    } else if machine.state == .outdated {
+                        InstallLine()
                     }
                 }
             }
@@ -366,7 +375,7 @@ struct MachinePage: View {
                 try await model.openShell(on: machine)
             } else if let access = model.ssh(of: machine) {
                 let auth = try await model.auth(for: access, of: machine.id)
-                model.path.append(.sshTerminal(SshShell(access, auth: auth)))
+                model.path.append(.sshTerminal(model.sshShell(on: access, auth: auth)))
             }
         }
     }

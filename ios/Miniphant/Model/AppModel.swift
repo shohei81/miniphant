@@ -224,6 +224,9 @@ final class AppModel {
     /// Those this phone can start something on now.
     var ready: [HubSession] { shown.filter { $0.control && $0.state == .connected } }
 
+    /// Those it can start something on now or in a moment, when they are there.
+    var coming: [HubSession] { shown.filter { $0.control && !$0.isStopped } }
+
     func isOff(_ machine: HubSession) -> Bool { records[machine.id]?.off == true }
 
     /// Its name, also while it is off or was not reached yet.
@@ -258,7 +261,7 @@ final class AppModel {
         guard case .retrying = machine.state, let seen = records[machine.id]?.seen else {
             return machine.stateText
         }
-        return String(localized: "Not reachable since \(Self.since(seen))")
+        return String(localized: "Reconnecting · away since \(Self.since(seen))")
     }
 
     /// `14:05`, `Tuesday`, `3 Dec`: as exact as it matters.
@@ -465,9 +468,9 @@ final class AppModel {
     private static func sentence(_ reason: EnrollError, of name: String) -> String {
         switch reason {
         case .Unreachable:
-            String(localized: "Not reachable now. Add it later with a code of its own.")
-        case .HubTooOld: String(localized: "Miniphant on \(name) is too old")
-        case .Used, .Link: String(localized: "This code is out of date")
+            String(localized: "Add it with a code of its own once it is on.")
+        case .HubTooOld: String(localized: "Update Miniphant there")
+        case .Used, .Link: String(localized: "Add it with a code of its own once it is on.")
         case .Failed(let reason): reason
         }
     }
@@ -523,6 +526,19 @@ final class AppModel {
             throw SshKeyError.NotAKey
         }
         return SshAuth.password(password: password)
+    }
+
+    /// The shells over SSH, by where they are and what they were opened to
+    /// run. No hub keeps them: they go on here while their pages are left.
+    @ObservationIgnored private var sshShells: [SshShell.Place: SshShell] = [:]
+
+    /// The shell that runs there, or else a new one.
+    func sshShell(on access: SshAccess, auth: SshAuth, running line: String? = nil) -> SshShell {
+        let place = SshShell.Place(access: access, line: line)
+        if let there = sshShells[place], !there.live.ended { return there }
+        let shell = SshShell(access, auth: auth, line: line)
+        sshShells[place] = shell
+        return shell
     }
 
     private func signIn(to machine: HubSession) {

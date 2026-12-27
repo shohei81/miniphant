@@ -15,7 +15,10 @@ struct SessionTerminalPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if machine.state != .connected { ConnectionLine(state: model.stateText(of: machine), connecting: machine.state == .connecting) }
+            if machine.state != .connected {
+                ConnectionLine(
+                    state: model.stateText(of: machine), connecting: machine.state == .connecting)
+            }
             if let failure = dialogs.failure {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
             }
@@ -45,7 +48,8 @@ struct SessionTerminalPage: View {
         .sessionDialogs(dialogs) { model.path = [] }
         .showsLive(
             open, colors: ground.terminal, connected: machine.state == .connected,
-            renewals: model.renewals[machine.id] ?? 0)
+            renewals: model.renewals[machine.id] ?? 0
+        )
         .onAppear { fit() }
         .onChange(of: model.preferences.terminalKeepsSize) { fit() }
     }
@@ -58,14 +62,16 @@ struct SessionTerminalPage: View {
 /// A shell on a machine over SSH, on the whole screen; it ends with its
 /// connection.
 struct SshTerminalPage: View {
-    let preferences: Preferences
+    let model: AppModel
     let shell: SshShell
+    private var preferences: Preferences { model.preferences }
     @Environment(\.ground) private var ground
     @ViewState private var opened = 0
 
     var body: some View {
         VStack(spacing: Space.x8) {
-            TerminalScreen(live: shell.live, preferences: preferences, controls: true, connected: true)
+            TerminalScreen(
+                live: shell.live, preferences: preferences, controls: true, connected: true)
             if shell.live.problem != nil {
                 Button("Open again") { opened += 1 }
                     .buttonStyle(.pill)
@@ -92,6 +98,10 @@ struct SshTerminalPage: View {
             // Its size is known once the page is laid out.
             try? await Task.sleep(for: .milliseconds(50))
             await shell.open(colors: ground.terminal)
+        }
+        // What it was opened for is done: back to who wanted that.
+        .onChange(of: shell.live.ended) { _, ended in
+            if ended, shell.line != nil { model.path.removeAll { $0 == .sshTerminal(shell) } }
         }
     }
 
@@ -160,7 +170,9 @@ struct TerminalScreen: View {
                 KeyRow(live: live, keys: preferences.keyRow)
                     .disabled(!connected)
             } else {
-                EmptyLine(text: "This phone is connected read-only.")
+                EmptyLine(
+                    text:
+                        "Watching only. To type from here, connect again with a code for May type.")
             }
         }
         .measuresTerminal(live, fontSize: preferences.terminalFontSize, room: $room)
@@ -288,7 +300,9 @@ private struct ShowsLive: ViewModifier {
 }
 
 extension View {
-    func measuresTerminal(_ live: LiveTerminal, fontSize: CGFloat, room: Binding<CGSize>) -> some View {
+    func measuresTerminal(_ live: LiveTerminal, fontSize: CGFloat, room: Binding<CGSize>)
+        -> some View
+    {
         modifier(MeasuresTerminal(live: live, fontSize: fontSize, room: room))
     }
 

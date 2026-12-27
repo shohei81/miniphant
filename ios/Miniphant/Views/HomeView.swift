@@ -30,10 +30,9 @@ struct HomeView: View {
             VStack(spacing: Space.x12) {
                 NewsCards(model: model).padding(.horizontal, Space.x16)
                 EmptyPage(
-                    symbol: .server, title: "No machines yet",
+                    symbol: .server, title: "Add your first machine",
                     detail: String(
-                        localized:
-                            "Add the machine your agents run on, with the code it shows or over SSH."
+                        localized: "The one your agents run on, with the code it shows or over SSH."
                     )
                 ) {
                     Button {
@@ -66,8 +65,8 @@ struct HomeView: View {
                 CameAlongCards(model: model).padding(.top, Space.x8)
                 if showsWaiting { needsYou }
                 if model.shown.isEmpty {
-                    Text("All machines are left out").type(.control)
-                        .foregroundStyle(Theme.secondary).padding(.vertical, Space.x16)
+                    Button("Choose machines to show") { model.page = .machines }
+                        .buttonStyle(.smallPill).padding(.vertical, Space.x16)
                 } else if narrowed, !(showsWaiting && !waiting.isEmpty),
                     machines.allSatisfy({ listed($0).isEmpty })
                 {
