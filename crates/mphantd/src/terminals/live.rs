@@ -976,7 +976,11 @@ impl Live {
             turn: agent.turn,
             sent: self.sent.filter(|sent| *sent >= agent.started),
             watched: agent.watched,
-            title: self.screen.title().unwrap_or_default().to_owned(),
+            title: self
+                .screen
+                .title()
+                .and_then(|title| clean(title, Some(agent.known)))
+                .unwrap_or_default(),
             cwd: agents::folder(agent.pid)?,
             current: agent.found.clone(),
         })

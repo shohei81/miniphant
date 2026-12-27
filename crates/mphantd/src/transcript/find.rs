@@ -243,7 +243,7 @@ pub(crate) struct Writer<'a> {
     /// Whether the hub saw it start: until its first turn it wrote nothing
     /// then.
     pub watched: bool,
-    /// Its terminal's title.
+    /// Its terminal's title, without what only names the agent and what it does.
     pub title: &'a str,
 }
 
@@ -259,18 +259,25 @@ fn since(time: SystemTime, earliest: SystemTime) -> bool {
     time + EARLIER >= earliest
 }
 
-/// Whether the terminal's title `shown` names the conversation `title`, of a
-/// long one perhaps only the beginning: `OC | Please look at every sin…`, or
-/// with three dots.
-fn names(shown: &str, title: &str) -> bool {
+/// Whether the title of `writer`'s terminal is the name `title` of a
+/// conversation, of a long one perhaps only the beginning: `Please look at
+/// every sin…`, or with three dots.
+fn names(writer: &Writer, title: &str) -> bool {
     /// How much of it is left at least.
     const LEFT: usize = 20;
-    let begins = |(cut, _)| {
-        let mut ends = title.char_indices().skip(LEFT).map(|(end, _)| end);
-        ends.any(|end| shown[..cut].ends_with(&title[..end]))
+    let shown = match writer.agent {
+        // `conversation | folder`
+        "codex" => writer.title.rsplit_once(" | ").map_or("", |(name, _)| name),
+        _ => writer.title,
     };
-    let mut cuts = shown.match_indices('…').chain(shown.match_indices("..."));
-    !title.is_empty() && (shown.contains(title) || cuts.any(begins))
+    // The title may have lost the signs it began with.
+    let bare = |name| str::trim_start_matches(name, |c: char| !c.is_alphanumeric());
+    let (shown, title) = (bare(shown), bare(title));
+    let cut = shown
+        .strip_suffix('…')
+        .or_else(|| shown.strip_suffix("..."));
+    let begins = |cut: &str| cut.chars().count() >= LEFT && title.starts_with(cut);
+    !shown.is_empty() && (shown == title || cut.is_some_and(begins))
 }
 
 /// Finds the conversation `writer` has now. `current` is the one found
@@ -305,13 +312,13 @@ pub(super) fn choose(
     mut found: Vec<Candidate>,
 ) -> Option<AgentSession> {
     // The one the terminal's title names is open, also before anything is said
-    // in it. Of two that fit, the longer name says more.
-    let named = found.iter().filter_map(|found| {
-        let title = found.title.as_deref()?;
-        let stays = Some(&found.session) == current.as_ref();
-        names(writer.title, title).then_some(((title.len(), stays, found.written), found))
-    });
-    if let Some((_, open)) = named.max_by_key(|(fits, _)| *fits) {
+    // in it.
+    let named = |found: &&Candidate| {
+        let title = found.title.as_deref();
+        title.is_some_and(|title| names(writer, title))
+    };
+    let named = found.iter().filter(named);
+    if let Some(open) = named.max_by_key(|found| found.written) {
         return Some(open.session.clone());
     }
     // What it writes to now was written since then. A turn that is over at
@@ -416,12 +423,11 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
             let own: Vec<AgentSession> = own.filter(readable).collect();
             // The latest stands last, but it goes back to one that it has open
             // without a word here.
-            let named = own.iter().filter(|_| own.len() > 1).filter_map(|one| {
-                let title = grok_title(&roots.grok, &one.value)?;
-                names(writer.title, &title).then_some((title.len(), one))
-            });
-            let named = named.max_by_key(|(fits, _)| *fits).map(|(_, one)| one);
-            named.or(own.last()).cloned()
+            let named = |one: &&AgentSession| {
+                let title = grok_title(&roots.grok, &one.value);
+                own.len() > 1 && title.is_some_and(|title| names(writer, &title))
+            };
+            own.iter().rfind(named).or(own.last()).cloned()
         }
         "codex" => codex_noted(&roots.codex, writer.pid),
         "agy" => agy::noted(&roots.agy, writer.pid),
@@ -545,7 +551,7 @@ fn candidates(roots: &Roots, writer: &Writer) -> Vec<Candidate> {
             // One that shares a server with others holds no lock itself.
             let threads = past::codex_in(roots, &writer.cwd.to_string_lossy());
             let threads = threads.unwrap_or_default().into_iter();
-            let named = threads.filter(|thread| names(writer.title, &thread.title));
+            let named = threads.filter(|thread| names(writer, &thread.title));
             let named = named.map(|thread| {
                 let used = UNIX_EPOCH + Duration::from_secs(thread.used_at);
                 Candidate {
@@ -620,8 +626,7 @@ fn opencode_since(roots: &Roots, writer: &Writer) -> Result<Vec<Candidate>> {
          AND (time_updated >= ?2 OR ?3 <> '' AND substr(title, 1, length(?3)) = ?3)",
     )?;
     let earliest = millis(writer.started) - EARLIER.as_millis() as i64;
-    let shown = writer.title.strip_prefix("OC | ").unwrap_or_default();
-    let shown = shown.trim_end_matches('…');
+    let shown = writer.title.trim_end_matches('…');
     let cwd = writer.cwd.to_string_lossy();
     let rows = query.query_map(params![cwd, earliest, shown], |row| {
         let time = |at: i64| UNIX_EPOCH + Duration::from_millis(at.max(0) as u64);

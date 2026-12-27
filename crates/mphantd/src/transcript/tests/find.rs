@@ -210,7 +210,7 @@ fn a_conversation_is_told_by_what_is_written_while_its_agent_works() {
         found
     };
     let titled = Writer {
-        title: "OC | Fix the build",
+        title: "Fix the build",
         turn: Some(at(100)),
         ..writer("opencode")
     };
@@ -287,6 +287,7 @@ fn codex_with_a_shared_server_shows_the_session_its_terminal_is_named_after() {
             "bbbb-2",
             "please have a careful look at every single file of this who…",
         ),
+        ("cccc-3", "hi"),
     ] {
         let rollout = codex.join(format!("{id}.jsonl"));
         write(rollout.clone(), "");
@@ -297,8 +298,9 @@ fn codex_with_a_shared_server_shows_the_session_its_terminal_is_named_after() {
     let nobody = HashSet::new();
     let current = reference("codex", "id", "aaaa-1");
     for (title, id) in [
-        ("work", "aaaa-1"),
-        ("⠸ Fix the build | work", "aaaa-1"),
+        ("machine", "aaaa-1"),
+        ("this thing | hi", "aaaa-1"),
+        ("Fix the build | work", "aaaa-1"),
         (
             "please have a careful look at every single fi... | work",
             "bbbb-2",
@@ -323,6 +325,7 @@ fn grok_build_shows_the_session_its_terminal_is_named_after() {
     for (id, title) in [
         ("aaaa-1", "Fix the build"),
         ("bbbb-2", "Please look at every file of this project"),
+        ("dddd-4", "hi"),
         ("cccc-3", "Say hello"),
     ] {
         list.push(serde_json::json!({ "session_id": id, "pid": 1, "opened_at": opened }));
@@ -334,9 +337,10 @@ fn grok_build_shows_the_session_its_terminal_is_named_after() {
     let nobody = HashSet::new();
     for (title, id) in [
         // The one it went to last, whose name is not known yet.
-        ("grok", "cccc-3"),
-        ("Fix the build - grok", "aaaa-1"),
-        ("⠼ - Responding - Please look at every f… - grok", "bbbb-2"),
+        ("", "cccc-3"),
+        ("this thing", "cccc-3"),
+        ("Fix the build", "aaaa-1"),
+        ("Please look at every f…", "bbbb-2"),
     ] {
         let own = Writer {
             title,
@@ -357,10 +361,12 @@ fn opencode_shows_the_session_its_terminal_is_named_after() {
         "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
            title TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
          INSERT INTO session VALUES
+           ('ses_0', NULL, '/work/proj', 'Fix the build', 0, 0),
            ('ses_1', NULL, '/work/proj', 'Fix the build', 1, 1),
            ('ses_2', NULL, '/work/proj', 'Please look at every single file of this project', 2, 2),
            ('ses_3', NULL, '/work/proj', 'Say hello', 3, 3),
-           ('ses_4', NULL, '/elsewhere', 'Something else', 4, 4);",
+           ('ses_4', NULL, '/elsewhere', 'Something else', 4, 4),
+           ('ses_5', NULL, '/work/proj', 'this', 5, 5);",
     )
     .unwrap();
     let nobody = HashSet::new();
@@ -373,18 +379,18 @@ fn opencode_shows_the_session_its_terminal_is_named_after() {
         };
         find(&roots, &own, Some(&current), taken).unwrap().value
     };
-    assert_eq!(find("OC | Say hello", &nobody), "ses_3");
-    assert_eq!(find("OC | Fix the build", &nobody), "ses_1");
+    assert_eq!(find("Say hello", &nobody), "ses_3");
+    assert_eq!(find("Fix the build", &nobody), "ses_1");
     assert_eq!(
-        find("OC | Please look at every single file of t…", &nobody),
+        find("Please look at every single file of t…", &nobody),
         "ses_2"
     );
-    for title in ["OpenCode", "", "OC | Something else"] {
+    for title in ["", "Something else", "this thing"] {
         assert_eq!(find(title, &nobody), "ses_3", "{title}");
     }
     // Another terminal has it.
     let taken = HashSet::from(["ses_1".to_owned()]);
-    assert_eq!(find("OC | Fix the build", &taken), "ses_3");
+    assert_eq!(find("Fix the build", &taken), "ses_0");
     fs::remove_dir_all(home).unwrap();
 }
 
