@@ -140,6 +140,17 @@ impl Sshd {
         self.connections.lock().unwrap().len()
     }
 
+    /// How many of them have not ended.
+    pub fn open(&self) -> usize {
+        let mut open = 0;
+        for connection in self.connections.lock().unwrap().iter_mut() {
+            if connection.try_wait().unwrap().is_none() {
+                open += 1;
+            }
+        }
+        open
+    }
+
     /// Ends the connections there are, as when the network breaks.
     pub fn cut(&self) {
         self.signal("KILL");

@@ -302,8 +302,10 @@ async fn a_shell_that_is_let_go_of_ends_and_the_connection_with_the_last() {
     // The other goes on.
     second.write(b"echo he''re\r".to_vec());
     screen.shows("here").await;
+    assert_eq!(test.sshd.open(), 1);
     drop(second);
-    until(|| test.sshd.log().contains("Disconnected") || test.sshd.log().contains("closed")).await;
+    // Not by the log: how it words the end depends on what was on its way.
+    until(|| test.sshd.open() == 0).await;
     // And another connection is made when it is needed again.
     let (_third, screen) = shell(&machine).await;
     screen.shows("hello").await;
