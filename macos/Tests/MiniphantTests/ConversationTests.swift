@@ -301,6 +301,26 @@ extension String {
     #expect(talk.read == ["one a.png", "one a.png", "another a.png"])
 }
 
+/// Someone may be selecting it, and an answer grows many times a second.
+@MainActor
+@Test func aParagraphIsLeftAloneWhileTheNextIsWritten() async throws {
+    func find(in view: NSView) -> NSTextView? {
+        view as? NSTextView ?? view.subviews.lazy.compactMap(find).first
+    }
+    let talk = try await Talk(0)
+    let text = "So $a_1$ holds, see [it](b.c).\n\n"
+    talk.say(text + "Then")
+    try await talk.until { find(in: talk.view) != nil }
+    let paragraph = try #require(find(in: talk.view))
+    paragraph.setSelectedRange(NSRange(location: 0, length: 4))
+    for word in ["Then we", "Then we take $b_2$", "Then we take $b_2$ too.\n\n- One"] {
+        talk.say(text + word, more: true)
+        try await talk.rest()
+    }
+    #expect(find(in: talk.view) === paragraph)
+    #expect(paragraph.selectedRange() == NSRange(location: 0, length: 4))
+}
+
 /// `count`: more than a window shows, and less.
 @MainActor
 @Test(arguments: [300, 8])

@@ -56,16 +56,14 @@ enum Markdown {
         var blocks: [Block] = []
         /// What the marks in the text stand for, by their numbers (`parts`).
         var formulas: [Formula] = []
+
+        /// The code in it, also in its lists and quotes, in order: code blocks,
+        /// drawings and formulas on lines of their own.
+        var code: [String] { Markdown.code(in: blocks) }
     }
 
     static func document(_ source: String) -> Document {
         document(pieces: markdownPieces(markdown: source))
-    }
-
-    /// The code in a message, also in its lists and quotes, in order: code
-    /// blocks, drawings and formulas on lines of their own.
-    static func code(in source: String) -> [String] {
-        code(in: document(source).blocks)
     }
 
     private static func code(in blocks: [Block]) -> [String] {
@@ -103,13 +101,26 @@ enum Markdown {
 
     static func hasFormula(_ text: String) -> Bool { text.contains(markStart) }
 
+    /// Those that stand in a text, under their numbers: a formula the message
+    /// got since is none of an earlier paragraph's.
+    static func formulas(in text: String, of all: [Formula]) -> ArraySlice<Formula> {
+        guard !all.isEmpty, hasFormula(text) else { return [] }
+        let numbers = text.split(separator: markStart)
+            .compactMap { part in part.firstIndex(of: markEnd).flatMap { Int(part[..<$0]) } }
+            .filter(all.indices.contains)
+        guard let first = numbers.min(), let last = numbers.max() else { return [] }
+        return all[first...last]
+    }
+
     /// A text cut where formulas stand in it.
     enum Part<Text> {
         case text(Text)
         case formula(Formula)
     }
 
-    static func parts(_ text: AttributedString, formulas: [Formula]) -> [Part<AttributedString>] {
+    static func parts(
+        _ text: AttributedString, formulas: ArraySlice<Formula>
+    ) -> [Part<AttributedString>] {
         var parts: [Part<AttributedString>] = []
         var rest = text[text.startIndex...]
         while let start = rest.characters.firstIndex(of: markStart),
@@ -671,35 +682,11 @@ enum Markdown {
 /// environment's `openURL`; pictures of the session come from its
 /// `markdownImages`.
 struct MarkdownView: View {
-    let source: String
+    let document: Markdown.Document
 
     var body: some View {
-        let document = Documents.of(source)
         BlocksView(blocks: document.blocks, formulas: document.formulas)
             .textSelection(.enabled)
-    }
-}
-
-/// Messages parsed lately: scrolling through a conversation makes their views
-/// again and again.
-@MainActor
-private enum Documents {
-    private final class Entry {
-        let document: Markdown.Document
-        init(_ document: Markdown.Document) { self.document = document }
-    }
-
-    private static let cache: NSCache<NSString, Entry> = {
-        let cache = NSCache<NSString, Entry>()
-        cache.countLimit = 200
-        return cache
-    }()
-
-    static func of(_ source: String) -> Markdown.Document {
-        if let known = cache.object(forKey: source as NSString) { return known.document }
-        let document = Markdown.document(source)
-        cache.setObject(Entry(document), forKey: source as NSString)
-        return document
     }
 }
 
@@ -806,28 +793,35 @@ private struct ItemView: View {
 // MARK: - Inline text
 
 /// A paragraph, a heading, a cell: text with inline markup, and with formulas
-/// on its baseline.
+/// on its baseline. SwiftUI leaves it alone while others are written, as it can
+/// compare all it holds; an object made with each would always be another.
 private struct InlineText: View {
-    let text: String
-    let formulas: [Markdown.Formula]
-    var size = TextStyle.chat.size
-    var heavy = false
-    var quiet = false
+    private let text: String
+    private let formulas: ArraySlice<Markdown.Formula>
+    private let size: CGFloat
+    private let heavy: Bool
+    private let quiet: Bool
     @Environment(\.theme) private var theme
-    @ViewState private var baseline = Baseline()
+
+    /// `formulas`: those of the whole message.
+    init(
+        text: String, formulas: [Markdown.Formula], size: CGFloat = TextStyle.chat.size,
+        heavy: Bool = false, quiet: Bool = false
+    ) {
+        self.text = text
+        self.formulas = Markdown.formulas(in: text, of: formulas)
+        self.size = size
+        self.heavy = heavy
+        self.quiet = quiet
+    }
 
     var body: some View {
         let color = quiet ? theme.secondary : theme.ink
-        let styled = Markdown.inline(text)
         if Markdown.hasFormula(text) {
-            FormulaText(
-                parts: Markdown.parts(styled, formulas: formulas),
-                key: .init(text: text, formulas: formulas, size: size, heavy: heavy, quiet: quiet),
-                baseline: baseline
-            )
-            .alignmentGuide(.firstTextBaseline) { [baseline] _ in baseline.first }
+            FormulaLine(
+                key: .init(text: text, formulas: formulas, size: size, heavy: heavy, quiet: quiet))
         } else {
-            Text(marked(styled))
+            Text(marked(Markdown.inline(text)))
                 .font(.system(size: size, weight: heavy ? .semibold : .regular))
                 .foregroundStyle(color)
                 .lineSpacing(TextStyle.chat.leading)
@@ -859,12 +853,25 @@ private final class Baseline: @unchecked Sendable {
     var first: CGFloat = 0
 }
 
+private struct FormulaLine: View {
+    let key: FormulaText.Key
+    @ViewState private var baseline = Baseline()
+
+    var body: some View {
+        FormulaText(
+            parts: Markdown.parts(Markdown.inline(key.text), formulas: key.formulas), key: key,
+            baseline: baseline
+        )
+        .alignmentGuide(.firstTextBaseline) { [baseline] _ in baseline.first }
+    }
+}
+
 /// Text with formulas in it. SwiftUI's own text can hold a picture but not
 /// tell a click on it, so this is the platform's text view, set like the rest.
 private struct FormulaText: NSViewRepresentable {
     struct Key: Equatable {
         let text: String
-        let formulas: [Markdown.Formula]
+        let formulas: ArraySlice<Markdown.Formula>
         let size: CGFloat
         let heavy: Bool
         let quiet: Bool

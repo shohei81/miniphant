@@ -143,7 +143,7 @@ private func bullet(_ text: String, _ more: Markdown.Block...) -> Markdown.Item 
     }
     #expect(Markdown.hasFormula(rows[0][0]))
     #expect(latex.trimmingCharacters(in: .whitespacesAndNewlines) == "x")
-    let parts = Markdown.parts(Markdown.inline(text), formulas: document.formulas)
+    let parts = Markdown.parts(Markdown.inline(text), formulas: document.formulas[...])
     try #require(parts.count == 2)
     guard case .text(let before) = parts[0], case .formula(let formula) = parts[1] else {
         Issue.record("\(parts)")
@@ -151,12 +151,15 @@ private func bullet(_ text: String, _ more: Markdown.Block...) -> Markdown.Item 
     }
     #expect(String(before.characters) == "so ")
     #expect(formula.source == "$a_b$")
+    // Its number stays, whatever else the message has.
+    #expect(Markdown.formulas(in: text, of: document.formulas).indices == 1..<2)
+    #expect(Markdown.formulas(in: "\u{E0F0}-1\u{E0F1} " + text, of: document.formulas).count == 1)
 }
 
 @Test func codeOfAMessageIsFoundEverywhere() {
     let source =
         "```sh\nls\n```\n1. x\n   ```\n   nested\n   ```\n> ```\n> quoted\n> ```\n\n`inline`"
-    #expect(Markdown.code(in: source) == ["ls", "nested", "quoted"])
+    #expect(Markdown.document(source).code == ["ls", "nested", "quoted"])
 }
 
 @Test func boldWorksBesideJapanese() {

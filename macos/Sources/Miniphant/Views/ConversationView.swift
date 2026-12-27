@@ -388,6 +388,8 @@ private struct KeepsImages: ViewModifier {
 struct Entry: Identifiable, Equatable {
     /// None for steps.
     let message: ChatMessage?
+    /// What the agent said in it.
+    let document: Markdown.Document
     /// What the desk knows of it.
     let block: DeskBlock
     /// Steps right below other steps: they stand close to them.
@@ -398,10 +400,11 @@ struct Entry: Identifiable, Equatable {
 
     private init(_ message: ChatMessage) {
         self.message = message
+        document = message.role == .agent ? Markdown.document(message.text) : .init()
         block = DeskBlock(
             seq: message.seq, user: message.role == .user, text: message.text, steps: [],
             folds: false, tookMs: nil,
-            code: message.role == .agent ? Markdown.code(in: message.text) : [],
+            code: document.code,
             files: message.files.map {
                 DeskAttachment(name: $0.name, path: $0.path, picture: $0.picture, size: $0.size)
             })
@@ -409,6 +412,7 @@ struct Entry: Identifiable, Equatable {
 
     private init(steps: ArraySlice<ChatMessage>, tookMs: UInt64?, running: Bool) {
         message = nil
+        document = .init()
         block = DeskBlock(
             seq: steps.first!.seq, user: false, text: "",
             steps: steps.map { DeskStep($0, running: running) },
@@ -556,7 +560,7 @@ private struct EntryView: View, Equatable {
             if message.text.isEmpty, !message.done {
                 Spinner()
             } else {
-                MarkdownView(source: message.text)
+                MarkdownView(document: entry.document)
                     .transformEnvironment(\.markdownImages) { $0 = $0?.of(message) }
             }
         case .problem:
