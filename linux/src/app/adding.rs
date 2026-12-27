@@ -555,7 +555,8 @@ impl App {
                 }
                 Ok(_) => {}
                 Err(why) => {
-                    app.desk.borrow_mut().failed(window, &why);
+                    let response = app.desk.borrow_mut().failed(window, &why);
+                    app.respond(response);
                     app.not_added(ask, &why);
                 }
             }

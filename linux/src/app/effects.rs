@@ -430,7 +430,10 @@ impl App {
                     app.desk.borrow_mut().opened(window, session);
                 }
                 Ok(_) => {}
-                Err(why) => app.desk.borrow_mut().failed(window, &why),
+                Err(why) => {
+                    let response = app.desk.borrow_mut().failed(window, &why);
+                    app.respond(response);
+                }
             }
             app.changed();
         });
@@ -667,7 +670,7 @@ impl App {
                 let Some(app) = weak.upgrade() else { return };
                 match read {
                     Ok((bytes, _)) => app.upload(message, name, bytes.to_vec()),
-                    Err(e) => app.say(&format!("{name}: {}", e.message()), true),
+                    Err(e) => app.say(&format!("{name}: {}", hub::other(e.message())), true),
                 }
             });
         }
@@ -761,11 +764,11 @@ impl App {
             Ok(texts::file(&of, size, &body))
         };
         self.download(session, path, read, move |app, text| {
-            {
-                let mut desk = app.desk.borrow_mut();
-                match text {
-                    Ok(text) => desk.set_text(window, text),
-                    Err(why) => desk.failed(window, &why),
+            match text {
+                Ok(text) => app.desk.borrow_mut().set_text(window, text),
+                Err(why) => {
+                    let response = app.desk.borrow_mut().failed(window, &why);
+                    app.respond(response);
                 }
             }
             app.changed();
@@ -845,11 +848,11 @@ impl App {
                 Ok(_) => return,
                 Err(why) => Err(why),
             };
-            {
-                let mut desk = app.desk.borrow_mut();
-                match text {
-                    Ok(text) => desk.set_text(window, text),
-                    Err(why) => desk.failed(window, &why),
+            match text {
+                Ok(text) => app.desk.borrow_mut().set_text(window, text),
+                Err(why) => {
+                    let response = app.desk.borrow_mut().failed(window, &why);
+                    app.respond(response);
                 }
             }
             app.changed();
@@ -1124,10 +1127,11 @@ impl App {
             if let (Err(e), Some(app)) = (opened, weak.upgrade())
                 && !e.matches(gtk::DialogError::Dismissed)
             {
+                hub::other(e.message());
                 let path = path.display();
                 let why = tr(
-                    format!("Open {path} in an editor of yours: {}", e.message()),
-                    format!("{path}をお使いのエディタで開いてください: {}", e.message()),
+                    format!("Open {path} in an editor of yours"),
+                    format!("{path} をお使いのエディタで開いてください"),
                 );
                 app.say(&why, true);
             }

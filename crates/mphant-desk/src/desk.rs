@@ -1218,7 +1218,13 @@ impl Desk {
 
     /// The same when it did not start, and when what
     /// [`crate::Effect::Load`] asked for could not be loaded.
-    pub fn failed(&mut self, window: WindowId, problem: &str) {
+    pub fn failed(&mut self, window: WindowId, problem: &str) -> Response {
+        let mut out = Vec::new();
+        self.fail(window, problem, &mut out);
+        self.respond(true, out)
+    }
+
+    fn fail(&mut self, window: WindowId, problem: &str, out: &mut Vec<Effect>) {
         if let Some(at) = self.starts.iter().position(|start| start.window == window) {
             let Start {
                 draft,
@@ -1234,7 +1240,7 @@ impl Desk {
             .get_mut(&window)
             .and_then(|pane| pane.tried.take())
         {
-            return self.give_back(window, tried, problem);
+            return self.give_back(window, tried, problem, out);
         }
         if let Some(pane) = self.panes.get_mut(&window) {
             pane.awaits = false;

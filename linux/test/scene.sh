@@ -244,12 +244,12 @@ shot ending 1
 shows "it is asked what becomes of the tree" "End and remove it"
 key 2
 sleep 1.5
-shows "the hub says what keeps the tree" "Not everything is committed"
+shows "the hub says what keeps the tree" "Commit the changes in its working tree"
 shot ending-refused
 rm "$tree/draft"
 key space b d
 sleep 0.5
-key j Return
+key 2
 sleep 2
 [ -d "$tree" ] && told 1 "the tree is gone" "$(ls "$tree")" || told 0 "the tree is gone"
 # A phone reads the code of the sheet, whose link the sheet copies.
@@ -289,7 +289,7 @@ lacks "one way is one way" /tmp/devices.log studio
 # A link from outside, as a browser opens it: it waits for the user, and only
 # an invitation gets that far.
 "$bin/miniphant" "$(cat /tmp/studio/login)"
-shows "somebody's login is no link to follow" "another device's login"
+shows "somebody's login is no link to follow" "Make a new link there"
 MPHANT_HOME=/tmp/build-01/.mphant "$bin/mphd" pair >/tmp/build-01/pair.log 2>&1 &
 until grep -q 'mphant://pair/' /tmp/build-01/pair.log; do sleep 0.2; done
 "$bin/miniphant" "$(grep -o 'mphant://pair/[A-Za-z0-9_-]*' /tmp/build-01/pair.log | head -1)"
@@ -369,7 +369,7 @@ shot device-ipad 1
 until_row Remove
 key Return
 shot device-remove 0.8
-key Return
+key Tab Return
 hides "a device that was removed is gone" iPad
 shot settings-devices-after 1
 key Escape Escape Escape

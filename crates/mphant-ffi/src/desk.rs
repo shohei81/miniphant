@@ -2649,8 +2649,8 @@ impl Desk {
 
     /// The same when it did not start, and when what
     /// [`DeskEffect::Load`] asked for could not be loaded.
-    pub fn failed(&self, window: u32, problem: String) {
-        self.desk().failed(window, &problem);
+    pub fn failed(&self, window: u32, problem: String) -> DeskResponse {
+        self.desk().failed(window, &problem)
     }
 
     /// Something for the agent of `session` was refused, `problem` says why: a

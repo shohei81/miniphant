@@ -828,7 +828,13 @@ impl Desk {
     }
 
     /// What was tried is not there.
-    pub(super) fn give_back(&mut self, window: WindowId, tried: Tried, problem: &str) {
+    pub(super) fn give_back(
+        &mut self,
+        window: WindowId,
+        tried: Tried,
+        problem: &str,
+        out: &mut Vec<Effect>,
+    ) {
         let from = self.came_from(window);
         let is_here = self.layout.focus() == window;
         let session = self.session_near();
@@ -854,10 +860,10 @@ impl Desk {
             let name = name.rsplit('/').next().unwrap_or(name);
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
             let query = if stem.is_empty() { name } else { stem };
-            // It searches with the next tick, as for what is typed.
             let mut picker = Picker::new(Kind::Files(session));
-            self.query(&mut picker, query.into(), &mut Vec::new());
+            self.query(&mut picker, query.into(), out);
             self.over = Some(Over::Picker(Box::new(picker)));
+            self.find(out);
             let text = self.tr(
                 "These are named like “{}”",
                 "「{}」に近い名前のファイルです",

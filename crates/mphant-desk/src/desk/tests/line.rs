@@ -585,7 +585,11 @@ fn a_file_that_is_not_there_leads_to_those_named_like_it() {
     let said = "`src/lib.rx` is not there: No such file or directory (os error 2)";
     let missing = Trouble::Refused(Some(Why::Missing));
     let problem = trouble::explain(missing, said, true);
-    app.desk.failed(window, &problem);
+    let found = app.desk.failed(window, &problem).effects;
+    assert!(
+        matches!(&found[..], [Effect::Find { query, .. }] if query == "lib"),
+        "{found:?}"
+    );
     assert_eq!(app.views(), before);
     assert_eq!(app.message(), "「lib.rx」に近い名前のファイルです");
     let picker = app.picker();

@@ -329,7 +329,7 @@ final class Connector {
                 desk.opened(window: window, session: session.desk)
                 tell(nil)
             } catch {
-                desk.failed(window: window, problem: error.told)
+                tell(desk.failed(window: window, problem: error.told))
                 failed(ask, error.told)
             }
         }

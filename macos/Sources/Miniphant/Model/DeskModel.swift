@@ -924,7 +924,7 @@ final class DeskModel {
     ) {
         app.welcoming = false
         guard let machine = app.machine(id: id) else {
-            desk.failed(window: window, problem: notReached)
+            carryOut(desk.failed(window: window, problem: notReached))
             return
         }
         starts[window] = machine
@@ -937,7 +937,7 @@ final class DeskModel {
                 desk.opened(window: window, session: ref.desk)
                 machinesChanged()
             } catch {
-                desk.failed(window: window, problem: error.told)
+                carryOut(desk.failed(window: window, problem: error.told))
             }
             refresh()
         }
@@ -1153,14 +1153,14 @@ final class DeskModel {
                         text = DeskTexts.plain(lines.dropLast().map(String.init), line: 0)
                     } else {
                         let problem = app.trouble(of: machine, in: lang) ?? notReached
-                        desk.failed(window: window, problem: problem)
+                        carryOut(desk.failed(window: window, problem: problem))
                         return refresh()
                     }
                 case .empty, .session, .execution, .help, .overview, .subagents, .subagent:
                     return
                 }
             } catch {
-                desk.failed(window: window, problem: error.told)
+                carryOut(desk.failed(window: window, problem: error.told))
                 refresh()
                 return
             }
