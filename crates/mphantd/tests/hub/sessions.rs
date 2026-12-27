@@ -276,7 +276,9 @@ async fn a_shell_opens_is_typed_into_named_and_closed() {
 
     // What runs in it is told until it is over.
     let runs = |d: &Device| d.session(&session).and_then(|s| s.program.clone());
-    assert_eq!(runs(&laptop), None);
+    laptop
+        .until("the first prompt", |d| runs(d).is_none())
+        .await;
     laptop.write("cat\r").await;
     laptop
         .until("cat", |d| runs(d).as_deref() == Some("cat"))
