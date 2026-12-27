@@ -119,6 +119,8 @@ targets:
       - target: Miniphant
       - package: MiniphantShared
         product: NotificationRules
+      - package: MiniphantShared
+        product: UsageRules
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).tests

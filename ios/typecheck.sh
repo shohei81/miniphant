@@ -165,7 +165,7 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 PLIST
 swiftc -F "$frameworks" -plugin-path "$plugins" \
     -Xlinker -rpath -Xlinker "$frameworks" -Xlinker -rpath -Xlinker "$libraries" \
-    -lMiniphant -lHubSession -lMphantFFI -lNotificationRules \
+    -lMiniphant -lHubSession -lMphantFFI -lNotificationRules -lUsageRules \
     -o "$app/Contents/MacOS/Tests" "$here"/MiniphantTests/*.swift "$out/Entry.swift"
 codesign --force --sign - "$app" 2>/dev/null
 

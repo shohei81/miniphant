@@ -595,16 +595,6 @@
         }
       }
     },
-    "%lld%% used" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld%%使用済み"
-          }
-        }
-      }
-    },
     "A binary file" : {
       "localizations" : {
         "ja" : {
@@ -5261,6 +5251,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新してから、もう一度読み取ってください。"
+          }
+        }
+      }
+    },
+    "Usage" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用量"
           }
         }
       }

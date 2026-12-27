@@ -1,7 +1,6 @@
 import Foundation
 import HubSession
 import MphantFFI
-import UsageRules
 
 /// The phone's part of every hub session: logins live in the
 /// Keychain, and refusals speak of this phone.
@@ -101,38 +100,3 @@ extension MphantFFI.Route {
 /// Whether the app shows its Japanese strings: the shared rules bring their
 /// own words in both languages.
 let speaksJapanese = Bundle.main.preferredLocalizations.first?.hasPrefix("ja") == true
-
-/// One of an agent's usage windows, as a bar shows it.
-struct UsageBar: Identifiable {
-    let engine: String
-    /// `5 h`, `Week`, or the models it alone counts with its length.
-    let window: String
-    let used: Int
-    /// When it starts over, for one nearly used up.
-    let until: String?
-
-    var id: String { "\(engine) \(window)" }
-
-    static func of(_ usage: [EngineUsage]) -> [UsageBar] {
-        usage.flatMap { engine in
-            engine.windows.map { window in
-                let meter = UsageMeter(
-                    minutes: window.minutes, models: window.models,
-                    usedPercent: window.usedPercent, resetsAt: window.resetsAt)
-                let used = min(Int(window.usedPercent), 100)
-                return UsageBar(
-                    engine: engine.engine,
-                    // `5 h`, as the app writes its other times.
-                    window: usageWindowName(meter, words: speaksJapanese ? .japanese : .english)
-                        .replacing(/^(\d+)([hm])$/) { "\($0.1) \($0.2)" },
-                    used: used, until: used < 80 ? nil : window.resetsAt.map(clock))
-            }
-        }
-    }
-
-    private static func clock(_ at: UInt64) -> String {
-        let time = Date(timeIntervalSince1970: TimeInterval(at))
-        let today = Calendar.current.isDateInToday(time)
-        return time.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
-    }
-}

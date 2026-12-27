@@ -36,8 +36,9 @@ It has the pages, the order and the words of the Android app. One icon family
   machines kept, also of sessions that have ended, found by title, folder and
   agent and, from three letters on, by what was said in them. A tap goes on
   with one, or to the session that has it open.
-- **Machines**: each with its state, its agents' usage and a switch that
-  leaves it out. Its page checks the connection, says how the machine is
+- **Machines**: each with its state and a switch that leaves it out. Under them
+  *Usage*: what is left of each account's limits, once however many machines and
+  agents use it, and what was paid by key. Its page checks the connection, says how the machine is
   reached (on the same network, over Tailscale, over SSH), opens a shell, begins a
   session in a folder used last, renames and removes. *Diagnostics* there is one
   text of what the phone and the machine know of what may be wrong, to copy into
@@ -147,7 +148,7 @@ from the hub by themselves. Only this has to be asked for:
 | What | On show in | Asked |
 | --- | --- | --- |
 | What a waiting session asks | its card in *Needs you*, open or folded, and its conversation | every 2 seconds, once for all who show it |
-| How much of the agents' usage windows is used | Machines | every minute |
+| What is left of the agents' limits, and what was paid by key | Machines | every minute |
 | What the subagents of a session do | their list, their conversations and the step that started them | every 2 seconds while one is at work, else once and when their number changes |
 | What may be wrong with a machine | its *Diagnostics* | 5 seconds after each answer |
 | What a session can be started with | New session | every second until the machine has heard from all its agents |

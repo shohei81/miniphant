@@ -79,7 +79,6 @@ public final class HubSession: Identifiable {
     /// what is paid by key, from `refreshUsage()`, for `usageOverview`. Kept
     /// while it is away.
     public private(set) var usageAnswer: MachineUsage?
-    public var usage: [EngineUsage] { usageAnswer?.answer.engines ?? [] }
     /// The devices paired with the machine; `nil` until they are known, and
     /// always where this one has no control.
     public private(set) var devices: [DeviceInfo]?

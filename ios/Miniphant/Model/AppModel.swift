@@ -622,9 +622,15 @@ final class AppModel {
             }
     }
 
-    /// Asks every machine how much of its agents' usage windows is used.
-    func refreshUsage() async {
-        for machine in shown { await machine.refreshUsage() }
+    /// Asks every machine what is left of its agents' limits and what was paid,
+    /// or only those that did not say it `lately`: for an answer a hub looks
+    /// through the agents' files.
+    func refreshUsage(lately: TimeInterval = 0) async {
+        for machine in shown {
+            let said = TimeInterval(machine.usageAnswer?.receivedAt ?? 0)
+            guard Date.now.timeIntervalSince1970 - said >= lately else { continue }
+            await machine.refreshUsage()
+        }
     }
 
     private func saveRecords() {

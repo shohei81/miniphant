@@ -671,11 +671,34 @@ the age, or *open*. From three letters on *In what was said* follows: the line w
 words, on two lines at most, the words on the pressed fill, and the title under it.
 
 **Machines.** A card each: name, a switch that leaves it out, the dot and
-words of its connection and how many sessions, the usage of its agents as bars
-of 4. Its page has the connection check, the diagnostics (`info`), how it is reached, a
+words of its connection and how many sessions.
+Its page has the connection check, the diagnostics (`info`), how it is reached, a
 shell, the folders used last, its name, and its removal. *Diagnostics* is a text of its
 own page, 13 in the terminal's font, with `copy` in the header. *Add a machine* is the
-one filled button.
+one filled button. A machine the user's other devices could have as well has a row that
+gives it to them, with their names, and one that all have can be removed from all.
+
+**Usage** stands under the machines, a card for each account at a provider, whoever
+spends it: the mark, name and plan, and under them the account where there are two of
+one provider. Then each window with its name and what is left, a bar of that, 4 tall,
+and when it starts over; money the provider reports, with a bar only where there is a
+limit; and last, 13, who read it where and how long ago, and who else spends it. A bar is
+`secondary`, `attention` from 20 % down and `danger` from 5. What is paid by key has a
+card without bars. Numbers older than two hours are at 55 % and say how old.
+
+**Your devices**, in Settings: a card with the others, each with its icon, its name and
+when it was last seen, and one with this phone and *Leave*. A device's page says who
+added it and when, and which machine it is, and has *Remove from everywhere*. That asks
+in a dialog; what came in through it stands there in a card, a switch each, on for those
+that stay, and a computer's machine in one of its own. Without others the page says how
+to get there, with one button that adds a machine.
+
+**What happened without the user** is a card on top of Sessions and of Machines, until
+its `x`: a machine another device added, this phone removed by one, or shut out at one
+machine and what to do there. Two things are asked in a dialog over any screen: whether
+the other devices get a machine just added, with *Give* filled, and whether to join the
+devices of another. Where an answer lets somebody in whose name the user has not
+confirmed before, neither button is filled.
 
 **Add a machine.** A card with `qr-code` in a tile of 72, what to do on the
 computer, and *Scan*, filled: the camera opens after that tap, not before.

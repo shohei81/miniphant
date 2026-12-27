@@ -2,8 +2,8 @@ import HubSession
 import MphantFFI
 import SwiftUI
 
-/// A card for each machine: how it is connected, what runs there, how much of
-/// its agents' usage windows is used, and a switch that leaves it out.
+/// A card for each machine: how it is connected, what runs there, and a switch
+/// that leaves it out; and under them what is left of the agents' limits.
 struct MachinesView: View {
     let model: AppModel
 
@@ -34,6 +34,7 @@ struct MachinesView: View {
                         ForEach(model.machines) { machine in
                             MachineCard(model: model, machine: machine)
                         }
+                        UsageSection(model: model)
                     }
                     .padding(.horizontal, Space.x16)
                     .padding(.top, Space.x8)
@@ -55,7 +56,7 @@ struct MachinesView: View {
         }
         .task(id: InSight(active: model.active, connected: model.connectedMachines)) {
             while model.active, !Task.isCancelled {
-                await model.refreshUsage()
+                await model.refreshUsage(lately: 45)
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -107,9 +108,6 @@ private struct MachineCard: View {
             }
             .padding(.leading, 20 + Space.x12)
             .padding(.top, Space.x4)
-            if !off, !machine.usage.isEmpty {
-                UsageBars(bars: UsageBar.of(machine.usage)).padding(.top, Space.x14)
-            }
         }
         .padding(.horizontal, Space.x16)
         .padding(.top, Space.x14)
@@ -126,45 +124,6 @@ private struct MachineCard: View {
         let state = model.stateText(of: machine)
         guard !off, machine.state == .connected else { return state }
         return state + " · " + String(localized: "\(machine.sessions.count) sessions")
-    }
-}
-
-/// How much of each window is used, a thin bar for each.
-private struct UsageBars: View {
-    let bars: [UsageBar]
-
-    var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: Space.x12, verticalSpacing: Space.x8) {
-            ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
-                GridRow {
-                    let first = index == 0 || bars[index - 1].engine != bar.engine
-                    if first {
-                        AgentMark(agent: bar.engine, size: 16).frame(width: 20)
-                    } else {
-                        Color.clear.frame(width: 20, height: 1)
-                    }
-                    Text(verbatim: bar.window).fixedSize()
-                    GeometryReader { proxy in
-                        Capsule().fill(Theme.fillPressed)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(Theme.secondary)
-                                    .frame(width: proxy.size.width * CGFloat(bar.used) / 100)
-                            }
-                    }
-                    .frame(height: 4)
-                    Text(verbatim: bar.until ?? "\(bar.used) %")
-                        .monospacedDigit().lineLimit(1).fixedSize()
-                        .gridColumnAlignment(.trailing)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(
-                    Text(verbatim: "\(agentTitle(bar.engine)), \(bar.window)")
-                )
-                .accessibilityValue("\(bar.used)% used")
-            }
-        }
-        .type(.caption)
-        .foregroundStyle(Theme.secondary)
     }
 }
 
