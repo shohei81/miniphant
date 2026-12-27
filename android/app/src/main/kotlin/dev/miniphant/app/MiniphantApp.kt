@@ -51,7 +51,7 @@ class MiniphantApp : Application() {
         lock = Lock(this, habits)
         sshKeys = SshKeys(this)
         phone = ThisPhone(this, habits.mark)
-        hubs = HubRepository(MachineStore(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
+        hubs = HubRepository(MachineStore(this), SealedDevices(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
         shells = Shells(hubs, habits)
         sent = SentFiles(cacheDir, hubs::download)
         drafts = Drafts(this, hubs, sent, scope)
@@ -67,6 +67,7 @@ class MiniphantApp : Application() {
         }
         scope.launch { questions.asked.collect(notifier::questionsChanged) }
         scope.launch { hubs.asks.collect(notifier::asksChanged) }
+        scope.launch { hubs.yours.state.collect { notifier.joiningChanged(it.joining) } }
         scope.launch {
             hubs.events.collect { event ->
                 when (event) {

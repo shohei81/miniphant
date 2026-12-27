@@ -21,12 +21,15 @@ import uniffi.mphant_ffi.AskAnswer
 import uniffi.mphant_ffi.CameAlong
 import uniffi.mphant_ffi.Changes
 import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.Circle
 import uniffi.mphant_ffi.ConnectionCheck
 import uniffi.mphant_ffi.Conversation
 import uniffi.mphant_ffi.DeviceAdded
+import uniffi.mphant_ffi.DeviceInfo
 import uniffi.mphant_ffi.Diagnosis
 import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.EnrollException
+import uniffi.mphant_ffi.Enrolled
 import uniffi.mphant_ffi.FileText
 import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.Folders
@@ -43,6 +46,7 @@ import uniffi.mphant_ffi.LiveScreenListener
 import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Notice
+import uniffi.mphant_ffi.OwnDevice
 import uniffi.mphant_ffi.PromptListener
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Route
@@ -91,6 +95,8 @@ data class MachineState(
     val on: Boolean = true,
     /** When its connection was lost, in milliseconds since the Unix epoch; null while it is there. */
     val awaySince: Long? = null,
+    /** What tells it from every other machine on each of the user's devices; null for one to [pairAgain]. */
+    val hub: String? = null,
 ) {
     val name: String get() = localName ?: hubName ?: ssh?.substringAfter('@').orEmpty()
     val connected: Boolean get() = on && status is Status.Connected
@@ -141,6 +147,7 @@ private const val EARLIER_FOUND_LIMIT = 50u
 /** Keeps one live [Hub] per paired machine and publishes what they report. */
 class HubRepository(
     private val store: MachineStore,
+    devices: DevicesStore,
     private val phone: ThisPhone,
     private val sshKeys: SshKeys,
     private val scope: CoroutineScope,
@@ -191,22 +198,32 @@ class HubRepository(
     /** What each machine paired since the app started brought along. */
     val cameAlong: StateFlow<Map<String, List<Came>>> = along.asStateFlow()
 
+    /** The user's other devices, and the machines that come and go with them. */
+    val yours: UserDevices
+
     init {
         synchronized(lock) {
-            for (saved in store.load()) {
+            val kept = store.load()
+            for (saved in kept) {
+                val hub = machineIn(saved.login)
                 state.value += MachineState(
                     id = saved.id,
                     localName = saved.localName,
                     hubName = saved.hubName,
                     status = Status.Connecting,
                     snapshot = null,
-                    pairAgain = machineIn(saved.login) == null,
+                    pairAgain = hub == null,
                     ssh = saved.ssh?.address,
                     on = saved.on,
                     awaySince = saved.awaySince,
+                    hub = hub,
                 )
-                connect(saved.id, saved.login, saved.ssh, saved.on)
             }
+            // Before the first connection: a machine is told whose device this is.
+            yours = UserDevices(devices, KnownMachines(), scope) { saved, sink ->
+                Circle(phone.device, OwnDevice(phone.name, phone.kind), saved, state.value.mapNotNull { it.hub }, sink)
+            }
+            for (saved in kept) connect(saved.id, saved.login, saved.ssh, saved.on)
         }
     }
 
@@ -223,11 +240,12 @@ class HubRepository(
         // Not in the caller's scope: a code works once, so what it gave has to be kept even if nobody waits for it any more.
         scope.async {
             val enrolled = phone.device.enroll(link, phone.name, phone.kind)
-            add(enrolled.login, enrolled.machine, localName = null, ssh = null)
+            add(enrolled.login, enrolled.machine, localName = null, ssh = null).also { yours.added(enrolled.machineId) }
         }.await()
 
     /** Connects with a machine that was joined over SSH, signed in to with [ssh]. Returns its id. Joining proved which machine it is. */
-    fun add(joined: SshJoined, localName: String?, ssh: SshSignIn): String = add(joined.login, joined.machine, localName, ssh)
+    fun add(joined: SshJoined, localName: String?, ssh: SshSignIn): String =
+        add(joined.login, joined.machine, localName, ssh).also { machineIn(joined.login)?.let(yours::added) }
 
     /** The machine this phone has a login for already, however old, known by its hub's certificate and nothing else. Guarded by [lock]. */
     private fun entryOf(login: String): MachineState? =
@@ -248,6 +266,7 @@ class HubRepository(
                 status = Status.Connecting,
                 snapshot = null,
                 ssh = ssh?.address,
+                hub = machineIn(login),
             )
             connections.remove(machine.id)?.close(machine.id)
             forget(machine.id)
@@ -359,12 +378,34 @@ class HubRepository(
         return control
     }
 
+    /** Takes the machine off this phone alone. */
     fun remove(id: String) {
+        val hub = state.value.find { it.id == id }?.hub
+        drop(id)
+        hub?.let(yours::forget)
+    }
+
+    private fun drop(id: String) {
         synchronized(lock) {
             connections.remove(id)?.close(id)
             forget(id)
             state.value = state.value.filterNot { it.id == id }
             persist()
+        }
+    }
+
+    /** The machines as [yours] deals with them. */
+    private inner class KnownMachines : UserDevices.Machines {
+        override val hubs: Set<String> get() = synchronized(lock) { state.value.mapNotNullTo(HashSet()) { it.hub } }
+
+        override fun nameOf(hub: String): String? = synchronized(lock) { state.value.find { it.hub == hub }?.name }
+
+        override fun keep(machine: Enrolled) {
+            add(machine.login, machine.machine, localName = null, ssh = null)
+        }
+
+        override fun drop(hubs: List<String>) = synchronized(lock) {
+            for (machine in state.value) if (machine.hub in hubs) drop(machine.id)
         }
     }
 
@@ -597,6 +638,10 @@ class HubRepository(
     /** What this phone and the machine know of what may be wrong; null while nothing here connects to it. */
     suspend fun diagnose(machineId: String): Diagnosis? = synchronized(lock) { connections[machineId]?.hub }?.diagnose()
 
+    /** The devices paired with the machine, and when each was last there. */
+    @Throws(HubException::class)
+    suspend fun devices(machineId: String): List<DeviceInfo> = hub(machineId).devices()
+
     /** How much of each engine's usage windows is used on the machine. */
     @Throws(HubException::class)
     suspend fun usage(machineId: String): List<EngineUsage> = hub(machineId).usage()
@@ -621,7 +666,7 @@ class HubRepository(
         connections[id] = connection
         if (observer == null) return
         if (ssh == null) {
-            connection.hub = Hub.connect(login, phone.device, observer)
+            connection.hub = Hub.connect(login, phone.device, observer).also(yours::attach)
             return
         }
         // Unlocking a key takes a moment by design.
@@ -632,7 +677,7 @@ class HubRepository(
                 if (auth == null) {
                     update(id) { it.copy(status = Status.SignInRefused) }
                 } else {
-                    connection.hub = Hub.newSsh(login, sshKeys.target(ssh), auth, phone.device, observer)
+                    connection.hub = Hub.newSsh(login, sshKeys.target(ssh), auth, phone.device, observer).also(yours::attach)
                 }
             }
         }
@@ -754,6 +799,7 @@ class HubRepository(
                     )
                 }
                 if (away != before.awaySince) persist()
+                if (status is Status.Connected) before.hub?.let(yours::letIn)
                 val machine = state.value.first { it.id == id }
                 if (status !is Status.Connecting) log.add(machine.name, describe(machine), failed = status !is Status.Connected)
                 if (over) forget(id)
