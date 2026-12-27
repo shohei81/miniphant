@@ -82,6 +82,18 @@ impl Desk {
         self.message = None;
     }
 
+    /// Reaches for a machine that is not ready, or says what it needs.
+    pub(super) fn reach(&mut self, machine: &str) {
+        let is_away = self
+            .machine(machine)
+            .is_some_and(|machine| !machine.connected && machine.needs.is_none());
+        if is_away {
+            self.add_wanted(machine, Does::Nothing);
+        } else {
+            self.want(machine);
+        }
+    }
+
     fn add_wanted(&mut self, machine: &str, does: Does) {
         let is_same = |one: &Wanted| one.machine == machine && one.does == does;
         if !self.wanted.iter().any(is_same) {

@@ -2,7 +2,8 @@
 //! window, or waits for it: never to another one because that is there.
 
 use super::{Content, Desk};
-use crate::{Effect, SessionRef, View};
+use crate::picker::{Choice, Go, Row};
+use crate::{Effect, PickerRow, SessionRef, View, icon};
 
 /// Where the user is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,11 @@ impl Desk {
             .is_some_and(|machine| machine.connected && machine.control)
     }
 
+    /// Some machine can be used now, other than this one.
+    pub(super) fn has_other(&self, machine: &str) -> bool {
+        self.start_machines().any(|other| other.id != machine)
+    }
+
     /// Where something new starts: near the user, once that machine is there.
     /// Who was nowhere yet has it on this computer, or on the only machine
     /// there is.
@@ -80,5 +86,40 @@ impl Desk {
             self.want_a_machine(out);
         }
         None
+    }
+
+    /// In place of the folders of a machine that is away: that they come, and
+    /// the other machines by name, each to choose.
+    pub(super) fn away_rows(&self, machine: &str) -> Vec<Row> {
+        let Some(machine) = self.machine(machine) else {
+            return Vec::new();
+        };
+        let text = if machine.connected {
+            self.tr("On {} this device only watches", "{}は表示のみです")
+        } else {
+            self.tr(
+                "The folders on {} come here once it is connected",
+                "{}に接続すると、フォルダがここに表示されます",
+            )
+        };
+        let text = text.replace("{}", &machine.name);
+        let mut rows = vec![Row {
+            shown: PickerRow {
+                text: text.clone(),
+                quiet: true,
+                ..PickerRow::default()
+            },
+            go: Go::No(text),
+        }];
+        let on = self.tr("Start on {} instead", "代わりに{}で始める");
+        rows.extend(self.start_machines().map(|other| Row {
+            shown: PickerRow {
+                text: on.replace("{}", &other.name),
+                icon: Some(icon::machine(other.here).into()),
+                ..PickerRow::default()
+            },
+            go: Go::Choose(Choice::Machine(other.id.clone())),
+        }));
+        rows
     }
 }

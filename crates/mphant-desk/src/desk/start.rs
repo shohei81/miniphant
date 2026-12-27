@@ -291,7 +291,7 @@ impl Desk {
         let parts = planned.map(|planned| self.parts(&planned, &start.machine));
         let mut strip: Vec<_> = parts.into_iter().flatten().map(item).collect();
         if start.running.is_none()
-            && self.start_machines().nth(1).is_some()
+            && self.machines.len() > 1
             && let Some(machine) = self.machine(&start.machine)
         {
             let mark = icon::machine(machine.here).into();
@@ -626,6 +626,9 @@ impl Desk {
                 });
             }
             Choice::Machine(machine) if machine != start.machine => {
+                if !self.is_ready(&machine) {
+                    self.reach(&machine);
+                }
                 let choosing = start.choosing.take();
                 let picked = std::mem::take(&mut start.picked);
                 let worktree = start.worktree.take();
@@ -638,7 +641,12 @@ impl Desk {
             }
             Choice::Machine(_) => {}
         }
-        self.leave_choices(&mut picker, out);
+        // Another machine is chosen among the folders, too.
+        if !self.leave_choices(&mut picker, out) {
+            picker.query.clear();
+            picker.chosen = 0;
+            self.list(&mut picker, Some(out));
+        }
         self.over = Some(Over::Picker(picker));
     }
 
@@ -936,9 +944,16 @@ impl Desk {
         let mut rows: Vec<Row> = Vec::new();
         match (choosing.part, planned) {
             (StripPart::Machine, _) => {
-                rows.extend(self.start_machines().map(|machine| Row {
+                let machines = self.machines.iter().filter(|machine| machine.control);
+                rows.extend(machines.map(|machine| Row {
                     shown: PickerRow {
                         text: machine.name.clone(),
+                        detail: if machine.connected {
+                            String::new()
+                        } else {
+                            self.tr("not connected", "未接続").into()
+                        },
+                        quiet: !machine.connected,
                         icon: Some(icon::machine(machine.here).into()),
                         current: machine.id == start.machine,
                         ..PickerRow::default()

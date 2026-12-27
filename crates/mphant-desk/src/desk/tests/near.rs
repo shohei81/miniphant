@@ -139,3 +139,56 @@ fn who_was_nowhere_yet_starts_on_this_computer_or_chooses() {
     assert_eq!(started(&app), Vec::<String>::new());
     assert_eq!(app.message(), "Choose a session first: ␣fb");
 }
+
+#[test]
+fn a_new_session_stays_with_the_machine_of_its_window() {
+    let button = |app: &App| {
+        let strip = app.picker().strip;
+        let machine = strip
+            .into_iter()
+            .find(|item| item.part == StripPart::Machine);
+        machine.map(|item| item.text)
+    };
+    let rows = |app: &App| -> Vec<String> {
+        let rows = app.picker().rows.into_iter();
+        rows.map(|row| row.text).collect()
+    };
+    let offered = [
+        "The folders on lab come here once it is connected",
+        "Start on mac instead",
+    ];
+    let mut app = away();
+    app.keys("<Space>an");
+    assert_eq!(rows(&app), offered);
+    assert_eq!(button(&app).as_deref(), Some("lab"));
+    assert_eq!(
+        app.effects,
+        [Effect::Reconnect {
+            machine: "m2".into()
+        }]
+    );
+    app.keys("<CR>");
+    assert_eq!(started(&app), Vec::<String>::new());
+    // Its folders come as soon as it does.
+    turns(&mut app, "m2", true);
+    assert_eq!(rows(&app)[0], "train");
+    app.keys("<CR>");
+    assert_eq!(started(&app), [PLACE]);
+
+    // The other one only when it is chosen.
+    let mut app = away();
+    app.keys("<Space>an<C-n><CR>");
+    assert_eq!(started(&app), Vec::<String>::new());
+    assert_eq!(button(&app).as_deref(), Some("mac"));
+    app.keys("<CR>");
+    assert_eq!(started(&app)[0][..2], *"m1");
+
+    // It goes away while one chooses.
+    let mut app = App::on(lab("7"), Typing::Normal);
+    app.desk.set_start_options("m2", options());
+    app.keys("<Space>an");
+    turns(&mut app, "m2", false);
+    assert_eq!(rows(&app), offered);
+    app.keys("<CR>");
+    assert_eq!(started(&app), Vec::<String>::new());
+}

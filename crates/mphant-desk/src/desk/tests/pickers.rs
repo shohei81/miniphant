@@ -79,18 +79,29 @@ fn a_word_finds_a_known_folder() {
 }
 
 #[test]
-fn a_machine_that_is_away_is_not_offered() {
+fn a_machine_that_is_away_is_listed_as_that() {
     let mut app = new_agent();
     let mut away = machines();
     away[1].connected = false;
     app.machines(away.clone());
-    assert!(
-        app.picker()
-            .strip
-            .iter()
-            .all(|item| item.part != StripPart::Machine)
+    app.clicks(Click::Strip {
+        part: StripPart::Machine,
+    });
+    let rows = app.picker().rows.into_iter();
+    let rows: Vec<_> = rows.map(|row| (row.text, row.detail, row.quiet)).collect();
+    let row = |name: &str, detail: &str, quiet| (name.to_string(), detail.to_string(), quiet);
+    assert_eq!(
+        rows,
+        [row("mac", "", false), row("lab", "not connected", true)]
     );
-    app.keys("<Esc>");
+    // It can be chosen, and is reached for.
+    app.keys("<C-n><CR>");
+    let reconnects = Effect::Reconnect {
+        machine: "m2".into(),
+    };
+    assert_eq!(app.effects, [reconnects]);
+    assert_eq!(app.picker().rows[1].text, "Start on mac instead");
+    app.keys("<Esc><Esc>");
     away[0].connected = false;
     app.machines(away);
     let reconnects = Effect::Reconnect {

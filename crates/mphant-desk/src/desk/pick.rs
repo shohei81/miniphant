@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 
 use super::connect::PAUSE;
+use super::near::Near;
 use super::run::Where;
 use super::start::{PARTS, part_of};
 use super::{Asks, Content, Desk, Land, Over, Prompt, label, with_comment};
@@ -370,8 +371,18 @@ impl Desk {
     }
 
     pub(super) fn pick_start(&mut self, out: &mut Vec<Effect>) {
-        let Some(near) = self.start_near(out) else {
-            return;
+        // Another machine is there to choose, and never chosen by itself.
+        let near = self.near();
+        let is_away = |near: &Near| !self.is_ready(&near.machine) && self.has_other(&near.machine);
+        let near = match near.filter(is_away) {
+            Some(near) => {
+                self.reach(&near.machine);
+                near
+            }
+            None => match self.start_near(out) {
+                Some(near) => near,
+                None => return,
+            },
         };
         let mut start = self.start_on(near.machine, near.session.as_ref());
         let refused = self.refused.take();
@@ -522,6 +533,11 @@ impl Desk {
                 let is_branch = choosing.is_some_and(|one| one.part == StripPart::Branch);
                 // More than the default one may still come.
                 picker.busy = !is_branch && options.is_none_or(|options| options.more);
+            }
+            Kind::Start(start) if !self.is_ready(&start.machine) => {
+                picker.rows = self.away_rows(&start.machine);
+                picker.ghost.clear();
+                picker.busy = false;
             }
             Kind::Start(start) => {
                 let unknown = StartOptions {
@@ -859,6 +875,10 @@ impl Desk {
         };
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
+            (Go::No(text), _) => {
+                self.over = Some(Over::Picker(picker));
+                self.say(&text, false);
+            }
             (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),
             (Go::Command(command), _) => self.execute(command, None, out),
             (Go::Session(session), _) => self.go_to_session(session, place, out),
