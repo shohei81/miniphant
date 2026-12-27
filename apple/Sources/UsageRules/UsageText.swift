@@ -117,8 +117,8 @@ public struct UsageText: Equatable, Sendable {
     /// The money is only a part.
     public func unpriced(_ tokens: UInt64) -> String {
         t(
-            "\(self.tokens(tokens)) have no price and are not in it",
-            "価格のわからない\(self.tokens(tokens))は含みません")
+            "\(self.tokens(tokens)) without a known price come on top",
+            "ほかに価格不明の\(self.tokens(tokens))")
     }
 
     /// `1.2M tokens`.

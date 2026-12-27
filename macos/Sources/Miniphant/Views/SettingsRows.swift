@@ -238,8 +238,8 @@ struct SettingsRows {
         return hub.commandLineOnPath
             ? lang.t("In \(directory)", "\(directory)にあります")
             : lang.t(
-                "In \(directory), which your shell does not search yet",
-                "\(directory)にあります。シェルの検索パスに追加してください")
+                "Add \(directory) to the PATH of your shell to type them",
+                "シェルのPATHに\(directory)を追加すると、入力して使えます")
     }
 
     private var appearance: [RowSection] {
@@ -293,10 +293,10 @@ struct SettingsRows {
                 note: model.notifies
                     ? lang.t(
                         "These switches are for this Mac; your other devices keep their own.",
-                        "この設定はこのMacのみに適用されます。他のデバイスの設定は変わりません。")
+                        "このMacの通知の設定です。ほかのデバイスはそれぞれの設定を使います。")
                     : lang.t(
-                        "Notifications are off for this Mac: Settings › Permissions.",
-                        "このMacの通知はオフです。「設定」›「権限」で変更できます。"))
+                        "Turn notifications on for this Mac in Permissions.",
+                        "「権限」でこのMacの通知をオンにできます。"))
         ] + file.page(.notifications)
     }
 
@@ -320,8 +320,8 @@ struct SettingsRows {
             RowSection(
                 id: "permissions", title: lang.t("This Mac", "このMac"),
                 intro: lang.t(
-                    "macOS asks you only when you turn one of these on.",
-                    "macOSの確認は、オンにしたときだけ表示されます。"),
+                    "macOS asks you once you turn one of these on.",
+                    "オンにすると、macOSの確認が表示されます。"),
                 rows: rows, problem: hub.failure)
         ]
     }
@@ -401,7 +401,7 @@ struct SettingsRows {
 
     private var reached: String? {
         guard let reach = model.localHub.reach else { return nil }
-        if reach.isOffline { return lang.t("On no network now", "ネットワークに接続していません") }
+        if reach.isOffline { return lang.t("Connect to a network", "ネットワークに接続してください") }
         return reach.tailscale == nil
             ? lang.t("On the same network", "同じネットワークから")
             : lang.t("From anywhere, over Tailscale", "どこからでも（Tailscale経由）")
@@ -417,8 +417,11 @@ struct SettingsRows {
             if machine.state == .connected {
                 return model.host(of: machine) == nil ? machine.route?.name(in: lang) ?? "" : "SSH"
             }
-            return machine.state == .connecting
-                ? lang.t("Connecting…", "接続中…") : lang.t("Not reachable", "つながりません")
+            return switch machine.state {
+            case .connecting: lang.t("Connecting…", "接続中…")
+            case .retrying: lang.t("Reconnecting…", "再接続中…")
+            default: ""
+            }
         }
         return device.presence(now: now, japanese: lang == .ja)
     }
@@ -547,7 +550,8 @@ struct SettingsRows {
     private func diagnostics(of machine: HubSession) -> PageRow {
         PageRow(
             id: "doctor", icon: "info", title: lang.t("Diagnostics", "診断"),
-            detail: lang.t("What may be wrong, as a text to copy", "問題を調べるための情報。コピーできます"),
+            detail: lang.t(
+                "How things are with it, as a text to copy", "状態をまとめたテキスト。コピーできます"),
             control: .button(lang.t("Open", "開く")) { desk.diagnose(machine) })
     }
 
@@ -596,7 +600,8 @@ struct SettingsRows {
             network.append(
                 PageRow(
                     id: "offline", icon: "wifi-off",
-                    title: lang.t("On no network now", "ネットワークに接続していません"), off: true))
+                    title: lang.t("Connect this Mac to a network", "このMacをネットワークに接続してください"),
+                    off: true))
         }
         let tailscale =
             reach.tailscale.map { ip in
@@ -641,14 +646,16 @@ struct SettingsRows {
         let updates = model.updates
         let news: String =
             switch updates.state {
-            case .unknown: lang.t("Not checked yet", "未確認")
+            case .unknown:
+                lang.t("Asks GitHub for the newest version", "GitHubで最新バージョンを確認します")
             case .checking: lang.t("Asking GitHub", "GitHubに問い合わせ中")
             case .current: lang.t("This is the newest version", "最新バージョンです")
             case .available(let version, _):
                 lang.t(
                     "Version \(version) is out, on its page at GitHub",
                     "GitHubでバージョン\(version)が公開されました")
-            case .failed: lang.t("GitHub could not be asked", "GitHubに接続できませんでした")
+            case .failed:
+                lang.t("Check once more: GitHub was silent", "もう一度確認してください（GitHubから応答なし）")
             }
         var isNew = false
         if case .available = updates.state { isNew = true }
@@ -723,16 +730,16 @@ struct ThisMacRow {
                 hub.available
                 ? lang.t("They go on when Miniphant is closed", "Miniphantを閉じても動き続けます")
                 : lang.t(
-                    "This copy of Miniphant does not carry a hub.",
-                    "このMiniphantにはハブが含まれていません。")
+                    "Download Miniphant again to turn this on: this copy came without its hub.",
+                    "Miniphantをもう一度ダウンロードするとオンにできます。このアプリにはハブが入っていません。")
         case .foreign:
             runs = model.localConnection != nil
             row.detail = lang.t("Runs already, started outside Miniphant", "Miniphantの外で起動済みです")
         case .starting where !hub.busy:
             runs = true
             row.detail = lang.t(
-                "Started, and not answering. Its log is \(hub.logName)",
-                "起動しましたが応答がありません。ログは \(hub.logName) にあります")
+                "Look into \(hub.logName): it was started and is silent",
+                "\(hub.logName) を確認してください。起動しましたが応答がありません")
             row.failed = true
         case .starting, .running:
             runs = model.localConnection != nil
@@ -829,7 +836,7 @@ struct PermissionRows {
             PageRow(
                 id: "notifications", icon: "bell", title: lang.t("Notifications", "通知"),
                 detail: denied
-                    ? lang.t("macOS does not let Miniphant notify you", "macOSで通知が許可されていません")
+                    ? lang.t("Allow them for Miniphant in macOS", "macOSでMiniphantの通知を許可してください")
                     : lang.t("When an agent waits for you or is done", "回答待ちと完了をお知らせします"),
                 control: denied
                     ? .button(lang.t("Open System Settings", "システム設定を開く")) {

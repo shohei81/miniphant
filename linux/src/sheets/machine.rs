@@ -48,8 +48,8 @@ pub fn check(app: &Rc<App>, machine: &str) {
             }
             let Some(checking) = app.check_connection(&id) else {
                 body.append(&widgets::error_line(tr(
-                    "There is no login for this machine to check.",
-                    "このマシンに接続するためのログインがありません。",
+                    "Connect to it again first: its login is gone.",
+                    "先にもう一度接続してください。ログインが失われています。",
                 )));
                 return;
             };
@@ -130,8 +130,8 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
             } else {
                 let mut lines: Vec<gtk::Widget> = vec![
                     widgets::error_line(&tr(
-                        format!("Could not reach {name}. Check:"),
-                        format!("{name}につながりませんでした。次を確認してください:"),
+                        format!("To reach {name}, check:"),
+                        format!("{name}につなぐには、次を確認してください:"),
                     ))
                     .upcast(),
                 ];
@@ -153,12 +153,12 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
 fn hint_text(hint: Hint, name: &str) -> String {
     let (english, japanese) = match hint {
         Hint::Revoked => (
-            format!("{name} does not let this computer in any more: it was removed there in Settings › Devices."),
-            format!("{name}はこのパソコンの接続を受け付けません。そのマシンの設定 › デバイスで削除されています。"),
+            format!("Let this computer in on {name} once more: it was removed there in Settings › Devices."),
+            format!("{name}で、このパソコンをもう一度許可してください。そのマシンの設定 › デバイスで削除されています。"),
         ),
         Hint::Outdated => (
-            format!("Miniphant on {name} is too old for this app. Update it there."),
-            format!("{name}のMiniphantが古すぎます。そのマシンで更新してください。"),
+            format!("Update Miniphant on {name}: this app is newer."),
+            format!("{name}のMiniphantを更新してください。このアプリより古いバージョンです。"),
         ),
         Hint::OtherHub => (
             "Who answers in its place. It is not the hub this computer was added to, and nothing was sent to it.".to_owned(),
@@ -173,8 +173,8 @@ fn hint_text(hint: Hint, name: &str) -> String {
             "別のネットワークからは、両方でTailscaleをオンにしてください。".to_owned(),
         ),
         Hint::SameNetwork => (
-            "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.".to_owned(),
-            "今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。".to_owned(),
+            "That both are on the same network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.".to_owned(),
+            "両方が同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。".to_owned(),
         ),
     };
     tr(english, japanese)

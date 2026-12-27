@@ -50,8 +50,8 @@ pub fn mphd() -> Option<PathBuf> {
 fn run(args: &[&str]) -> Result<(String, Result<(), String>), String> {
     let mphd = mphd().ok_or_else(|| {
         tr(
-            "mphd is not installed on this computer.",
-            "このパソコンにmphdがインストールされていません。",
+            "Turn on “Run agents on this computer”: that installs mphd.",
+            "「このパソコンでエージェントを動かす」をオンにすると、mphdがインストールされます。",
         )
     })?;
     let output = host::command(&mphd)
@@ -81,8 +81,8 @@ fn answer<T: for<'de> Deserialize<'de>>(printed: &str) -> Option<T> {
 
 fn unknown() -> String {
     tr(
-        "The mphd on this computer gave another answer. Update it.",
-        "このパソコンのmphdの答えを読めません。mphdを更新してください。",
+        "Update mphd on this computer: its answer is of another version.",
+        "このパソコンのmphdを更新してください。別のバージョンの応答です。",
     )
     .to_owned()
 }
@@ -119,8 +119,8 @@ pub fn set_up(name: &str) -> Result<(Login, String), String> {
             let last = said.lines().rfind(|line| !line.trim().is_empty());
             let why = last.unwrap_or_default().trim_start_matches("install.sh: ");
             return Err(tr(
-                format!("Miniphant's hub could not be installed: {why}"),
-                format!("Miniphantのハブをインストールできませんでした: {why}"),
+                format!("Turn it on again to install the hub once more: {why}"),
+                format!("もう一度オンにすると、ハブのインストールをやり直します: {why}"),
             ));
         }
     } else if at_login() == Some(false) {

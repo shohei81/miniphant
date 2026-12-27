@@ -106,8 +106,8 @@ enum EarlierKeychain {
         var errorDescription: String? {
             guard !isMissing else {
                 return L10n.now.t(
-                    "The Keychain has no login for this machine. Connect to it again.",
-                    "キーチェーンにこのマシンのログイン情報がありません。もう一度接続してください。")
+                    "Connect to this machine again: its login is gone from the Keychain.",
+                    "このマシンにもう一度接続してください。ログイン情報がキーチェーンから失われています。")
             }
             let reason =
                 SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"

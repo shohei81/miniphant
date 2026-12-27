@@ -109,7 +109,7 @@ private func rows(_ quotas: [Quota], _ spent: [Spent] = []) -> [UsageRow] {
         shown.first?.says == """
             \(line)
             Counted by the agents from list prices; the bill may differ
-            1.2M tokens have no price and are not in it
+            1.2M tokens without a known price come on top
             Oh My Pi on Air
             """)
     #expect(shown.last?.says.contains("prices") == false)

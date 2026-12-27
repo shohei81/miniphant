@@ -27,12 +27,12 @@ public enum LocalNetworkAccess: Equatable, Sendable {
         case .free: nil
         case .asked:
             japanese
-                ? "\(system)が、Miniphantにローカルネットワークの利用を許可するか尋ねています。「許可」を選んでください。"
-                : "\(system) asks whether Miniphant may use the local network. Choose Allow."
+                ? "「許可」を選んでください。\(system)が、Miniphantにローカルネットワークの利用を許可するか尋ねています。"
+                : "Choose Allow: \(system) asks whether Miniphant may use the local network."
         case .denied:
             japanese
-                ? "\(system)が、Miniphantにローカルネットワークの利用を許可していません。\(japanesePage)で許可してください。"
-                : "\(system) keeps Miniphant from the local network. Allow it in \(page)."
+                ? "\(japanesePage)でMiniphantを許可すると、このまま続きます。"
+                : "Allow Miniphant in \(page), and this goes on by itself."
         }
     }
 }
@@ -93,7 +93,7 @@ public struct LocalNetworkPermission: Sendable {
             defer { early.cancel() }
             do {
                 return try await work()
-            } catch where unreached(error) {
+            } catch  where unreached(error) {
                 early.cancel()
                 await pass()
                 try Task.checkCancellation()

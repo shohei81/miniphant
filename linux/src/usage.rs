@@ -211,8 +211,8 @@ fn paid(spent: &Spent, machines: &[Machine]) -> Row {
         if spent.month.unpriced > 0 {
             let tokens = tokens(spent.month.unpriced);
             says.push(tr(
-                format!("{tokens} have no price and are not in it"),
-                format!("価格のわからない{tokens}は含みません"),
+                format!("{tokens} without a known price come on top"),
+                format!("ほかに価格不明の{tokens}"),
             ));
         }
     }
@@ -646,7 +646,7 @@ mod tests {
             row.says,
             format!(
                 "{text}\nCounted by the agents from list prices; the bill may differ\n\
-                 1.2M tokens have no price and are not in it\nOh My Pi on A"
+                 1.2M tokens without a known price come on top\nOh My Pi on A"
             )
         );
         let unpriced = spent(sum(None, 0, 0), sum(None, 34_600, 34_600));

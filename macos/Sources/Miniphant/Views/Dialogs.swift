@@ -101,8 +101,8 @@ struct CheckSheet: View {
             } else {
                 Text(
                     lang.t(
-                        "Could not reach “\(machine.name)”. Check:",
-                        "「\(machine.name)」に接続できませんでした。次を確認してください:")
+                        "To reach “\(machine.name)”, check:",
+                        "「\(machine.name)」に接続するには、次を確認してください:")
                 )
                 .text(.body)
                 ForEach(Array(advice.enumerated()), id: \.offset) { _, item in
@@ -125,12 +125,12 @@ struct CheckSheet: View {
             )
         case .revoked:
             lang.t(
-                "“\(name)” no longer admits this Mac: it was removed there in Settings › Devices.",
-                "「\(name)」の「設定」›「デバイス」からこのMacが削除されています。")
+                "Let this Mac in on “\(name)” once more: it was removed there in Settings › Devices.",
+                "「\(name)」で、このMacをもう一度許可してください。接続先の「設定」›「デバイス」で削除されています。")
         case .outdated:
             lang.t(
-                "Miniphant on “\(name)” is too old for this app. Update it there.",
-                "「\(name)」のMiniphantが古いため接続できません。接続先で更新してください。")
+                "Update Miniphant on “\(name)”: this app is newer.",
+                "「\(name)」のMiniphantを更新してください。このアプリより古いバージョンです。")
         case .otherHub:
             lang.t(
                 "What answers there. It is not the machine you added, and nothing was sent to it.",
@@ -246,8 +246,7 @@ struct FailureSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetFrame(title: lang.t("The hub did not do that", "ハブが操作を実行できませんでした"), width: Size.dialog)
-        {
+        SheetFrame(title: lang.t("What the hub says", "ハブからの応答"), width: Size.dialog) {
             ErrorLine(message: failure.message)
         } actions: {
             Button(lang.t("OK", "OK")) { dismiss() }

@@ -68,8 +68,8 @@ final class SessionTerminal {
         guard let pipe else { return }
         guard let runtime = GhosttyRuntime.shared, let programs = HubInstall.bundled else {
             problem = L10n.now.t(
-                "The terminal could not start in this copy of Miniphant",
-                "このMiniphantではターミナルを起動できませんでした")
+                "Download Miniphant again to have terminals: this copy came without a part",
+                "Miniphantをもう一度ダウンロードすると、ターミナルを使えます。このアプリは一部が欠けています")
             return
         }
         let attach =

@@ -27,8 +27,8 @@ struct WelcomeView: View {
                             .accessibilityAddTraits(.isHeader)
                         DetailText(
                             lang.t(
-                                "Nothing here is required. All of it is in Settings, too.",
-                                "どれも任意です。あとから「設定」で変更できます。"))
+                                "Set up what you like now, the rest at any time in Settings.",
+                                "必要なものだけ設定してください。残りはいつでも「設定」で変更できます。"))
                     }
                 }
                 .padding(.top, Space.x24)

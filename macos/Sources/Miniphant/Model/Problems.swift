@@ -18,11 +18,11 @@ func connectProblem(_ error: any Error, name: String?) -> String {
     let it = name ?? lang.t("The machine", "マシン")
     let there = name.map { lang.t("on \($0)", "\($0)の") } ?? lang.t("there", "接続先の")
     let unreachable = lang.t(
-        "\(it) cannot be reached. Check that it is on and online, then try again.",
-        "\(it)につながりません。電源とネットワークを確認して、もう一度試してください。")
+        "Check that \(it) is on and online, then try again: it is silent.",
+        "\(it)の電源とネットワークを確認して、もう一度試してください。応答がありません。")
     let tooOld = lang.t(
-        "Miniphant \(there) is too old. Update it there, then try again.",
-        "\(there)Miniphantが古すぎます。更新してから、もう一度試してください。")
+        "Update Miniphant \(there), then try again: this app is newer.",
+        "\(there)Miniphantを更新してから、もう一度試してください。このアプリより古いバージョンです。")
     switch error {
     case let error as LinkError:
         return linkProblem(error)
@@ -31,8 +31,8 @@ func connectProblem(_ error: any Error, name: String?) -> String {
         case .Link(let link): linkProblem(link)
         case .Used:
             lang.t(
-                "This link is out of date. Each one works once, for 10 minutes.",
-                "このリンクは期限切れです。リンクは10分間、1回だけ使えます。")
+                "Make a new link there: each works once, for 10 minutes.",
+                "相手のマシンで新しいリンクを作ってください。リンクは10分間、1回だけ使えます。")
         case .Unreachable: unreachable
         case .HubTooOld: tooOld
         case .Failed(let reason): reason
@@ -41,7 +41,9 @@ func connectProblem(_ error: any Error, name: String?) -> String {
         return switch error {
         case .Refused: lang.t("\(it) refused", "\(it)が接続を拒否しました")
         case .TimedOut, .Unreachable:
-            lang.t("\(it) did not answer", "\(it)から返事がありません")
+            lang.t(
+                "Allow it on the screen of \(it), then try again.",
+                "\(it)の画面で許可してから、もう一度試してください。")
         case .Busy:
             lang.t(
                 "Another machine is asking \(it) now. Try again in a minute.",
@@ -54,31 +56,35 @@ func connectProblem(_ error: any Error, name: String?) -> String {
         }
     case let error as HostError:
         return switch error {
-        case .NotAHost: lang.t("That is not the name of a host.", "ホスト名ではありません。")
+        case .NotAHost:
+            lang.t(
+                "Type a host as ssh takes it, e.g. studio.local.",
+                "sshで使えるホスト名を入力してください（例: studio.local）。")
         case .NeedsPerson:
             lang.t(
-                "\(it) was not signed in to in the terminal. Try again.",
-                "ターミナルで\(it)へのサインインが完了していません。もう一度試してください。")
+                "Try again to sign in to \(it) in the terminal.",
+                "もう一度試して、ターミナルで\(it)へのサインインを完了してください。")
         case .HostKeyChanged:
             lang.t(
                 "\(it) shows another SSH host key than before. Run ssh \(it) in a terminal: it says what to do.",
                 "\(it)のSSHホスト鍵が以前と異なります。ターミナルで ssh \(it) を実行し、表示される説明に従ってください。")
         case .NoHub:
             lang.t(
-                "Miniphant was not installed on \(it).", "\(it)にMiniphantをインストールできませんでした。")
+                "Try again to install Miniphant on \(it).",
+                "もう一度試して、\(it)にMiniphantをインストールしてください。")
         case .HubTooOld: tooOld
         case .HubStopped:
             lang.t(
-                "Miniphant does not run on \(it) and could not be started.",
-                "\(it)でMiniphantが動いておらず、起動もできませんでした。")
+                "Start mphd on \(it), then try again.",
+                "\(it)で mphd を起動してから、もう一度試してください。")
         case .ForwardingOff:
             lang.t(
-                "\(it) forwards no connections over SSH (AllowTcpForwarding), so Miniphant there is out of reach.",
-                "\(it)のSSHサーバーが転送を許可していないため（AllowTcpForwarding）、Miniphantに接続できません。")
+                "Set “AllowTcpForwarding yes” in the sshd_config of \(it), then try again.",
+                "\(it)の sshd_config で「AllowTcpForwarding yes」を設定してから、もう一度試してください。")
         case .JoinAgain:
             lang.t(
-                "\(it) no longer knows this Mac. Add it again.",
-                "\(it)にこのMacが登録されていません。もう一度追加してください。")
+                "Add \(it) again: this Mac was removed there.",
+                "\(it)をもう一度追加してください。このMacは相手側で削除されています。")
         case .Failed(let reason), .Unreachable(let reason): "\(it): \(reason)"
         }
     default:
@@ -90,15 +96,17 @@ private func linkProblem(_ link: LinkError) -> String {
     let lang = L10n.now
     return switch link {
     case .Unknown, .Login:
-        lang.t("This is not a link of Miniphant", "Miniphantのリンクではありません")
+        lang.t(
+            "Copy the link of “Add a phone or computer” there, or the one “mphd pair” prints.",
+            "相手のマシンで「スマートフォンやパソコンを追加」か「mphd pair」のリンクをコピーしてください。")
     case .Old:
         lang.t(
-            "This link is of an older Miniphant. Update it on that machine, then make a new link there.",
-            "古いMiniphantのリンクです。そのマシンのMiniphantを更新して、新しいリンクを作成してください。")
+            "Update Miniphant on that machine, then make a new link there: this one is of an older version.",
+            "そのマシンのMiniphantを更新して、新しいリンクを作成してください。古いバージョンのリンクです。")
     case .Newer:
         lang.t(
-            "This link is of a newer Miniphant. Update the app on this Mac first.",
-            "新しいMiniphantのリンクです。先にこのMacのアプリを更新してください。")
+            "Update the app on this Mac first: this link is of a newer Miniphant.",
+            "先にこのMacのアプリを更新してください。新しいMiniphantのリンクです。")
     case .Invitation:
         lang.t("This link has to be added as a machine.", "このリンクはマシンの追加に使います。")
     }

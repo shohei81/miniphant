@@ -17,11 +17,13 @@ struct MacSession: HubSessionDelegate {
     func dialled(_ hub: Hub) { circle?.attach(hub: hub) }
 
     var notPaired: String {
-        L10n.now.t("This Mac is not connected to the machine.", "このMacはマシンに接続されていません。")
+        L10n.now.t(
+            "Connect to the machine again: Settings › Devices.",
+            "マシンにもう一度接続してください: 「設定」›「デバイス」")
     }
     var noLogin: String {
         L10n.now.t(
-            "This Mac has no login for the machine. Add it again.",
-            "このマシンのログイン情報がありません。もう一度追加してください。")
+            "Add the machine again: its login is gone from this Mac.",
+            "マシンをもう一度追加してください。このMacのログイン情報が失われています。")
     }
 }

@@ -373,8 +373,8 @@ final class Connector {
             let host = app.host(of: machine) ?? machine.name
             return desk.say(
                 text: L10n.now.t(
-                    "This needs a terminal, and Miniphant is not running on this computer. Run ssh \(host) in a terminal once, then try again.",
-                    "ターミナルが必要ですが、このパソコンでMiniphantが動いていません。ターミナルで一度 ssh \(host) を実行してから、もう一度試してください。"
+                    "Run ssh \(host) in a terminal once, then try again. With agents running on this computer, Miniphant opens that terminal itself.",
+                    "ターミナルで一度 ssh \(host) を実行してから、もう一度試してください。このパソコンでエージェントを動かしていれば、そのターミナルはMiniphantが開きます。"
                 ), error: true)
         }
         Task {

@@ -67,15 +67,15 @@ table: the one of the screen counts.
 | Its password or a new host key has to be answered in a terminal. Miniphant goes on by itself afterwards. | パスワードやホスト鍵の確認は、ターミナルで行います。終わると自動で接続を続けます。 |
 | Open a terminal | ターミナルを開く |
 | Not now | あとで |
-| There is no Miniphant on {name} | {name}にMiniphantがありません |
-| Install it there? This line runs in a terminal, where you can watch it. | インストールしますか？次のコマンドをターミナルで実行します。 |
+| Install Miniphant on {name}? | {name}にMiniphantをインストールしますか？ |
+| This line runs in a terminal, where you can watch it. | 次のコマンドをターミナルで実行します。 |
 | Install | インストール |
 | {name} is added | {name}を追加しました |
 | {name} is added. It may also type in the sessions of this computer. | {name}を追加しました。{name}からもこのパソコンのセッションを操作できます。 |
 | {name} refused | {name}が接続を拒否しました |
-| {name} did not answer | {name}から返事がありません |
+| Allow it on the screen of {name}, then try again. | {name}の画面で許可してから、もう一度試してください。 |
 | Try again | もう一度試す |
-| This needs a terminal, and Miniphant is not running on this computer. Run ssh {name} in a terminal once, then try again. | ターミナルが必要ですが、このパソコンでMiniphantが動いていません。ターミナルで一度 ssh {name} を実行してから、もう一度試してください。 |
+| Run ssh {name} in a terminal once, then try again. With agents running on this computer, Miniphant opens that terminal itself. | ターミナルで一度 ssh {name} を実行してから、もう一度試してください。このパソコンでエージェントを動かしていれば、そのターミナルはMiniphantが開きます。 |
 
 ## Card: another machine asks
 
@@ -112,7 +112,7 @@ table: the one of the screen counts.
 | Not installed | 未インストール |
 | Install | インストール |
 | Reading the models… | モデルを読み込み中… |
-| Nothing found | 見つかりません |
+| No matches | 一致なし |
 | Folder | フォルダ |
 | Browse folders | フォルダを選ぶ |
 | Start in {name} | {name}で開始 |
@@ -122,7 +122,7 @@ table: the one of the screen counts.
 | English | 日本語 |
 |---|---|
 | Welcome to Miniphant | Miniphantへようこそ |
-| Nothing here is required. All of it is in Settings, too. | どれも任意です。あとから「設定」で変更できます。 |
+| Set up what you like now, the rest at any time in Settings. | 必要なものだけ設定してください。残りはいつでも「設定」で変更できます。 |
 | This Mac | このMac |
 | This computer | このパソコン |
 | Run agents on this Mac | このMacでエージェントを動かす |
@@ -215,7 +215,7 @@ table: the one of the screen counts.
 | An agent finished its work. | エージェントが作業を終えました。 |
 | Notices | お知らせ |
 | Something an agent or a device wants you to see now. | エージェントやほかのデバイスが今すぐ伝えたいことです。 |
-| These switches are for this Mac; your other devices keep their own. | この設定はこのMacのみに適用されます。他のデバイスの設定は変わりません。 |
+| These switches are for this Mac; your other devices keep their own. | このMacの通知の設定です。ほかのデバイスはそれぞれの設定を使います。 |
 | None | なし |
 | Choose… | 選択… |
 | Play | 再生 |
@@ -236,7 +236,7 @@ table: the one of the screen counts.
 | Its sessions show here · May only watch this Mac | セッションをここに表示 · このMacを表示のみ可能 |
 | On the same network | 同じネットワーク |
 | Over Tailscale | Tailscale経由 |
-| Not reachable | つながりません |
+| Reconnecting… | 再接続中… |
 | Yesterday | 昨日 |
 | 3 weeks ago | 3週間前 |
 | Bring its login over | 接続情報を引き継ぐ |
@@ -255,7 +255,7 @@ table: the one of the screen counts.
 | Its sessions no longer show here, and it can no longer use {machines}. What runs on it goes on. | セッションはここに表示されなくなり、{machines}も使えなくなります。実行中のセッションは続きます。 |
 | It can no longer use {machines}. | {machines}を使えなくなります。 |
 | Its sessions no longer show here. What runs on it goes on. | セッションはここに表示されなくなります。実行中のセッションは続きます。 |
-| Removed here. {name} could not be reached; it still lists this Mac. | ここからは削除しました。{name}につながらないため、相手側にはこのMacの登録が残っています。 |
+| Removed here. Remove this Mac on {name}, too: Settings › Devices. | ここから削除しました。{name}の「設定」›「デバイス」でも、このMacを削除してください。 |
 | Your devices come to this Mac directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer. | デバイスは、同じネットワークかTailscaleで、このMacに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。 |
 | On this network | このネットワーク |
 | Port {n} | ポート {n} |

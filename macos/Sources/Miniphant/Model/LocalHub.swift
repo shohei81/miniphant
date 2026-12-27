@@ -349,8 +349,8 @@ final class LocalHub {
     private func run(_ arguments: [String]) async throws -> Tool.Output {
         guard let bundled = HubInstall.bundled else {
             throw Problem(
-                "This copy of Miniphant does not carry a hub.",
-                "このMiniphantにはハブが含まれていません。")
+                "Download Miniphant again: this copy came without its hub.",
+                "Miniphantをもう一度ダウンロードしてください。このアプリにはハブが入っていません。")
         }
         return try await Tool.run(
             bundled.appending(path: "mphd"), arguments, environment: extraEnvironment)
@@ -379,15 +379,16 @@ final class LocalHub {
             if let existing = try? files.destinationOfSymbolicLink(atPath: link.path) {
                 guard existing == link.target else {
                     throw Problem(
-                        "\(Self.abbreviated(link.path)) already leads to another program, and was left alone.",
-                        "\(Self.abbreviated(link.path)) は別のプログラムへのリンクのため、変更しませんでした。")
+                        "Move \(Self.abbreviated(link.path)) away first, then install again: it leads to another program.",
+                        "先に \(Self.abbreviated(link.path)) を移動してから、もう一度インストールしてください。別のプログラムへのリンクです。"
+                    )
                 }
                 return false
             }
             guard !files.fileExists(atPath: link.path) else {
                 throw Problem(
-                    "\(Self.abbreviated(link.path)) already exists, and was left alone.",
-                    "\(Self.abbreviated(link.path)) はすでに存在するため、変更しませんでした。")
+                    "Move \(Self.abbreviated(link.path)) away first, then install again: another program is there.",
+                    "先に \(Self.abbreviated(link.path)) を移動してから、もう一度インストールしてください。別のプログラムがあります。")
             }
             return true
         }
@@ -429,8 +430,8 @@ final class LocalHub {
     private func installPrograms() throws -> Bool {
         guard let bundled = HubInstall.bundled else {
             throw Problem(
-                "This copy of Miniphant does not carry a hub.",
-                "このMiniphantにはハブが含まれていません。")
+                "Download Miniphant again: this copy came without its hub.",
+                "Miniphantをもう一度ダウンロードしてください。このアプリにはハブが入っていません。")
         }
         try files.createDirectory(at: HubInstall.bin, withIntermediateDirectories: true)
         var changed = false
@@ -553,8 +554,8 @@ final class LocalHub {
         let output = try await launchctl("bootstrap", HubInstall.domain, agent.path)
         guard output.succeeded else {
             throw Problem(
-                "macOS did not start the hub (\(output.complaint)). If Miniphant is switched off under System Settings › General › Login Items, switch it on there.",
-                "macOSがハブを起動できませんでした（\(output.complaint)）。「システム設定」›「一般」›「ログイン項目」でMiniphantがオフになっている場合はオンにしてください。"
+                "Switch Miniphant on under System Settings › General › Login Items, then try again: macOS did not start the hub (\(output.complaint)).",
+                "「システム設定」›「一般」›「ログイン項目」でMiniphantをオンにして、もう一度試してください。macOSがハブを起動しませんでした（\(output.complaint)）。"
             )
         }
     }
@@ -567,7 +568,8 @@ final class LocalHub {
             if await !isLoaded() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw Problem("The hub did not stop.", "ハブが停止しませんでした。")
+        throw Problem(
+            "Try again in a moment: the hub is still ending.", "少し待ってから、もう一度試してください。ハブが終了中です。")
     }
 
     private func waitUntilAnswering() async throws {
@@ -577,8 +579,8 @@ final class LocalHub {
             try await Task.sleep(for: .milliseconds(200))
         }
         throw Problem(
-            "The hub was started and does not answer at \(address). Its log is \(logName).",
-            "ハブを起動しましたが\(address)で応答がありません。ログは\(logName)にあります。")
+            "Look into \(logName): the hub was started and is silent at \(address).",
+            "\(logName)を確認してください。ハブを起動しましたが\(address)で応答がありません。")
     }
 
     /// A second hub on the same address would fail to start, again and
@@ -587,8 +589,8 @@ final class LocalHub {
         let address = Self.reachable(listen)
         guard await !isLoaded(), await LocalNetwork.answers(address) else { return }
         throw Problem(
-            "Something already answers at \(address): a hub started outside Miniphant, or another program. Stop it first.",
-            "\(address)ではすでに別のハブかプログラムが応答しています。先にそれを停止してください。")
+            "Stop what answers at \(address) first: a hub started outside Miniphant, or another program.",
+            "先に、\(address)で応答している別のハブかプログラムを停止してください。")
     }
 
     /// Keeps one earlier log, so the file cannot grow without end.

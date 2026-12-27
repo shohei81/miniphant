@@ -54,8 +54,8 @@ impl Welcome {
         words.append(&title);
         words.append(&widgets::label(
             tr(
-                "Nothing here is required. All of it is in Settings, too.",
-                "どれも任意です。あとから「設定」で変更できます。",
+                "Set up what you like now, the rest at any time in Settings.",
+                "必要なものだけ設定してください。残りはいつでも「設定」で変更できます。",
             ),
             &["detail"],
         ));

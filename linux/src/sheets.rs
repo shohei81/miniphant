@@ -18,11 +18,7 @@ pub use machine::check;
 /// A hub's refusal or failure, in its own words, for an action that has no
 /// form to show it in.
 pub fn failure(app: &Rc<App>, message: &str) {
-    let sheet = Sheet::new(
-        tr("The hub did not do that", "ハブが実行できませんでした"),
-        "",
-        380,
-    );
+    let sheet = Sheet::new(tr("What the hub says", "ハブからの応答"), "", 380);
     sheet.content.append(&widgets::error_line(message));
     let ok = widgets::pill("OK", Pill::Primary);
     let dialog = sheet.dialog.clone();

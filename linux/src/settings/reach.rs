@@ -18,7 +18,7 @@ pub fn detail(reach: Option<&Result<Reach, String>>) -> String {
         )
         .to_owned(),
         Some(Ok(reach)) if reach.ips.is_empty() => {
-            tr("On no network now", "ネットワークに接続していません").to_owned()
+            tr("Connect to a network", "ネットワークに接続してください").to_owned()
         }
         Some(Ok(_)) => tr("On the same network", "同じネットワークから").to_owned(),
         Some(Err(why)) => why.clone(),
