@@ -18,9 +18,15 @@ async fn a_late_reply_is_dropped_and_one_never_asked_for_fails() {
     let login = hub.login.clone();
     let device = tokio::spawn(async move {
         let mut connection = Connection::open(&login, None).await.unwrap();
-        let first = connection.call(Command::Usage).await.unwrap();
-        let second = connection.call(Command::Usage).await.unwrap();
-        let third = connection.call(Command::Usage).await;
+        let first = connection
+            .call(Command::Usage { zone: None })
+            .await
+            .unwrap();
+        let second = connection
+            .call(Command::Usage { zone: None })
+            .await
+            .unwrap();
+        let third = connection.call(Command::Usage { zone: None }).await;
         (first, second, third)
     });
     let mut ws = hub.accept().await;
@@ -52,7 +58,7 @@ async fn a_reply_to_request_zero_fails() {
     let login = hub.login.clone();
     let device = tokio::spawn(async move {
         let mut connection = Connection::open(&login, None).await.unwrap();
-        connection.call(Command::Usage).await
+        connection.call(Command::Usage { zone: None }).await
     });
     let mut ws = hub.accept().await;
     request(&mut ws).await;
@@ -105,9 +111,9 @@ async fn a_hub_is_not_sent_what_it_is_too_old_for() {
     let kept = connection.call(Command::Conversations { limit: 9 }).await;
     let kept = mphant_client::replies::conversations(kept.unwrap());
     old(kept.unwrap().map(|_| ()));
-    let (used, ()) = tokio::join!(connection.call(Command::Usage), async {
+    let (used, ()) = tokio::join!(connection.call(Command::Usage { zone: None }), async {
         let first = request(&mut ws).await;
-        assert_eq!(first.command, Command::Usage);
+        assert_eq!(first.command, Command::Usage { zone: None });
         send(&mut ws, &done(first.id)).await;
     });
     used.unwrap();

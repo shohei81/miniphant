@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::{connect, reply};
 
 pub async fn run(as_json: bool) -> Result<()> {
-    let answer = connect().await?.call(Command::Usage).await?;
-    let engines = reply(replies::usage(answer))?;
+    let answer = connect().await?.call(Command::Usage { zone: None }).await?;
+    let engines = reply(replies::usage(answer))?.engines;
     if as_json {
         println!("{}", usage_json(&engines));
     } else if engines.is_empty() {

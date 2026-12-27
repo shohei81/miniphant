@@ -174,7 +174,7 @@ async fn a_terminal_is_shown_again_after_a_lost_connection() {
     tell(&mut ws, third, 100, 30).await;
     assert_eq!(next(&mut heard).await, Heard::State(100, 30));
     drop(ws);
-    while client.call(Command::Usage).await.is_ok() {}
+    while client.call(Command::Usage { zone: None }).await.is_ok() {}
     terminal.write(b"rm -r build\r".to_vec());
     client.reconnect();
     let mut ws = hub.accept().await;
@@ -213,10 +213,13 @@ async fn a_session_that_ends_or_is_refused_says_why_once() {
     drop(ws);
     client.reconnect();
     let mut ws = hub.accept().await;
-    let usage = client.usage();
+    let usage = client.usage(None);
     tokio::pin!(usage);
     assert!(futures_util::poll!(&mut usage).is_pending());
-    assert_eq!(request(&mut ws).await.command, Command::Usage);
+    assert_eq!(
+        request(&mut ws).await.command,
+        Command::Usage { zone: None }
+    );
 }
 
 #[tokio::test]
@@ -333,7 +336,7 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
         send(&mut ws, &fail(asked.id)).await;
     });
     assert_eq!(uploaded.unwrap(), Err("the disk is full".into()));
-    let usage = client.usage();
+    let usage = client.usage(None);
     tokio::pin!(usage);
     assert!(futures_util::poll!(&mut usage).is_pending());
     let mut rest = 0;
@@ -341,7 +344,7 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
         match sent(&mut ws).await {
             Sent::Data(_, bytes) => rest += bytes.len(),
             Sent::Request(asked) => {
-                assert_eq!(asked.command, Command::Usage);
+                assert_eq!(asked.command, Command::Usage { zone: None });
                 break;
             }
             Sent::Credit(..) => panic!("credit for an upload"),
@@ -394,9 +397,9 @@ async fn an_upload_nobody_waits_for_stops() {
     send(&mut ws, &done(detached.id)).await;
 
     // Nothing more of it comes before what is asked next.
-    let (used, ()) = tokio::join!(client.call(Command::Usage), async {
+    let (used, ()) = tokio::join!(client.call(Command::Usage { zone: None }), async {
         let asked = request(&mut ws).await;
-        assert_eq!(asked.command, Command::Usage);
+        assert_eq!(asked.command, Command::Usage { zone: None });
         send(&mut ws, &done(asked.id)).await;
     });
     used.unwrap();

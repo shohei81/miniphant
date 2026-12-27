@@ -821,6 +821,101 @@ pub struct EngineUsage {
     pub windows: Vec<UsageWindow>,
 }
 
+/// What a program on the hub's machine last wrote down of the limits of one
+/// account. A quota belongs to a provider and an account: other programs and
+/// other machines may have read the same one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageReading {
+    /// The harness that wrote it down, as in [`Session::agent`].
+    pub harness: String,
+    /// Whose limits they are, e.g. `anthropic`, `openai`.
+    pub provider: String,
+    /// Absent when nothing says whose the numbers are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<UsageAccount>,
+    /// Unix seconds when the provider gave these numbers.
+    pub as_of: u64,
+    /// Those that count all models first, the shortest first.
+    pub windows: Vec<UsageWindow>,
+    /// Money the provider itself reports beside them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<UsageExtra>,
+}
+
+/// Whose a [`UsageReading`] is, as far as it is known.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageAccount {
+    /// Hashes of what the provider calls the user and the organization, or
+    /// workspace, and of the e-mail address: the same on every machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The e-mail address, the organization's name and the plan, e.g. `Max 5x`,
+    /// to show: only for a device with control access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+}
+
+/// Money a provider reports beside an account's limits. Amounts are in
+/// millionths of `unit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageExtra {
+    pub kind: ExtraKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    /// Absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<u64>,
+    /// A currency as in ISO 4217, e.g. `USD`, or `credits`.
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtraKind {
+    /// Paid on top of the plan.
+    Extra,
+    /// Bought beforehand.
+    Credits,
+    /// A kind added after this client.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a harness on the hub's machine used of a provider by key, without a
+/// limit, as it wrote it down itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageSpent {
+    pub harness: String,
+    /// As in [`UsageReading::provider`].
+    pub provider: String,
+    /// Since the day and the month began where the device is.
+    pub today: UsageSum,
+    pub month: UsageSum,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageSum {
+    /// In millionths of a US dollar, from the harness's list prices: the bill
+    /// may differ. Absent when nothing has a price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u64>,
+    pub tokens: u64,
+    /// Those of them without a price.
+    #[serde(default)]
+    pub unpriced: u64,
+}
+
 /// Sent by a client. The hub answers every request with exactly one
 /// [`ServerMessage::Done`], [`ServerMessage::Text`] or
 /// [`ServerMessage::Failed`] carrying the same `id`.
@@ -1092,7 +1187,12 @@ pub enum Command {
     /// engines recorded on the hub's machine. Answered with
     /// [`ServerMessage::Usage`]; nothing is asked of the engines to learn
     /// it, so the numbers are as old as their last turn.
-    Usage,
+    Usage {
+        /// The device's time zone, e.g. `Asia/Tokyo`, by which *today* and this
+        /// month began; the hub's own without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<String>,
+    },
     /// Shows a notice on every connected device, this one included, about
     /// `session` when it names one. Answered with [`ServerMessage::Done`]
     /// naming the notice, which tells it from another device's notice with
@@ -1306,10 +1406,19 @@ pub enum ServerMessage {
         session: String,
         subagents: Vec<Subagent>,
     },
-    /// Answers [`Command::Usage`]: the engines that recorded any.
+    /// Answers [`Command::Usage`].
     Usage {
         id: u64,
+        /// What Claude Code and Codex recorded, for devices that do not know
+        /// `readings`.
         engines: Vec<EngineUsage>,
+        /// All that was recorded, and whose it is; a hub before protocol 22
+        /// has only `engines`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        readings: Vec<UsageReading>,
+        /// What is paid by use this month.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spent: Vec<UsageSpent>,
     },
     /// Answers [`Command::Files`]: folders first, then files, each by name.
     /// `truncated` when the folder held more than [`MAX_FOLDER_ENTRIES`].

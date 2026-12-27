@@ -33,6 +33,7 @@ mod screen;
 mod session;
 #[cfg(feature = "mobile")]
 mod ssh;
+mod usage;
 
 pub use chat::{
     ChatBlock, StepLine, agent_icon, chat_blocks, duration_text, file_icon, step_icon, step_lines,
@@ -76,6 +77,7 @@ pub use ssh::{
     SshAuth, SshError, SshKeyError, SshTarget, generate_ssh_key, ssh_authorize_command, ssh_check,
     ssh_install_key, ssh_join, ssh_public_key, ssh_terminal,
 };
+pub use usage::usage_overview;
 
 use std::sync::LazyLock;
 

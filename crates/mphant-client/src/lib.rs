@@ -25,6 +25,7 @@ pub mod surface;
 mod terminals;
 #[cfg(all(unix, feature = "tty"))]
 pub mod tty;
+pub mod usage;
 
 pub use client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Status, WantsIn};
 #[cfg(any(feature = "ssh", feature = "openssh"))]

@@ -576,7 +576,7 @@ async fn an_app_takes_a_file_back_while_it_is_sent() {
     let sent = timeout(Duration::from_millis(500), upload).await;
     signal(libc::SIGCONT);
     assert!(sent.is_err(), "{sent:?}");
-    let asked = timeout(WAIT, client.call(Command::Usage)).await;
+    let asked = timeout(WAIT, client.call(Command::Usage { zone: None })).await;
     asked.unwrap().unwrap();
     let kept = std::fs::read_dir(home.0.join("uploads")).expect("it had begun");
     assert_eq!(kept.count(), 0);

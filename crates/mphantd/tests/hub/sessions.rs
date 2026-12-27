@@ -951,7 +951,7 @@ async fn a_file_taken_back_halfway_leaves_nothing() {
     let kept = || std::fs::read_dir(home.0.join("uploads")).unwrap().count();
     laptop.hub.send(upload.clone()).await.unwrap();
     laptop.hub.send_frame(data).await.unwrap();
-    laptop.ask(Command::Usage).await;
+    laptop.ask(Command::Usage { zone: None }).await;
     assert_eq!(kept(), 1, "it is on its way");
     laptop.done(Command::Detach { channel: 3 }).await;
     assert_eq!(kept(), 0);
@@ -1326,7 +1326,8 @@ async fn usage_is_read_from_what_the_engines_recorded() {
     // Reading usage is no control.
     let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
 
-    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage).await else {
+    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage { zone: None }).await
+    else {
         panic!("no usage");
     };
     let read: Vec<(&str, Vec<u32>)> = engines
@@ -1341,10 +1342,25 @@ async fn usage_is_read_from_what_the_engines_recorded() {
     assert_eq!(
         read,
         [
-            ("claude", vec![300, 10_080, 10_080]),
+            ("claude", vec![300, 10_080, 10_080, 10_080]),
             ("codex", vec![300, 10_080])
         ]
     );
+
+    // Whose they are is told, by name only where the device has control.
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut names = Vec::new();
+    for device in [&mut laptop, &mut tablet] {
+        let ServerMessage::Usage { readings, .. } = device.ask(Command::Usage { zone: None }).await
+        else {
+            panic!("no usage");
+        };
+        let account = readings[0].account.clone().unwrap();
+        assert!(account.user.is_some() && account.org.is_some());
+        names.push((account.name, account.plan));
+    }
+    let ann = (Some("ann@example.com".into()), Some("Max 5x".into()));
+    assert_eq!(names, [ann, (None, None)]);
 
     // Tool output is not a new quota reading. Even if a single entry fills
     // the end of the rollout, the next poll should still show both engines.
@@ -1356,7 +1372,9 @@ async fn usage_is_read_from_what_the_engines_recorded() {
         "type": "function_call_output", "output": "x".repeat(2 << 20)
     }});
     writeln!(file, "{output}").unwrap();
-    let ServerMessage::Usage { engines: next, .. } = tablet.ask(Command::Usage).await else {
+    let ServerMessage::Usage { engines: next, .. } =
+        tablet.ask(Command::Usage { zone: None }).await
+    else {
         panic!("no usage");
     };
     assert_eq!(next, engines);
@@ -1367,7 +1385,8 @@ async fn usage_is_read_from_what_the_engines_recorded() {
     }});
     writeln!(file, "{reading}").unwrap();
     writeln!(file, "{}", " ".repeat((1 << 20) - 64)).unwrap();
-    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage).await else {
+    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage { zone: None }).await
+    else {
         panic!("no usage");
     };
     assert_eq!(engines[1].windows[0].used_percent, 42);

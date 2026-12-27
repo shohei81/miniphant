@@ -9,9 +9,11 @@ use mphant_protocol::{Command, Request, ServerMessage};
 
 fn answer(Request { id, command }: Request) -> Vec<Step> {
     let reply = match command {
-        Command::Usage => ServerMessage::Usage {
+        Command::Usage { .. } => ServerMessage::Usage {
             id,
             engines: vec![],
+            readings: vec![],
+            spent: vec![],
         },
         Command::Notify { title, .. } if title == "read" => ServerMessage::Text {
             id,

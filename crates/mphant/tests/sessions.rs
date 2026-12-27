@@ -199,7 +199,7 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             }],
             turns: vec![],
         },
-        Command::Usage => ServerMessage::Usage {
+        Command::Usage { .. } => ServerMessage::Usage {
             id,
             engines: vec![EngineUsage {
                 engine: "claude".into(),
@@ -211,6 +211,8 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
                     resets_at: Some(1_700_003_600),
                 }],
             }],
+            readings: vec![],
+            spent: vec![],
         },
         Command::Notify {
             title,

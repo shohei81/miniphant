@@ -931,14 +931,18 @@ impl App {
             .collect();
         for machine in machines {
             let of = machine.clone();
-            self.call(&machine, Command::Usage, move |app, answer| {
-                if let Ok(ServerMessage::Usage { engines, .. }) = answer
-                    && let Some(machine) = app.state.borrow_mut().machine_mut(&of)
-                {
-                    machine.usage = engines;
-                }
-                app.changed();
-            });
+            self.call(
+                &machine,
+                Command::Usage { zone: None },
+                move |app, answer| {
+                    if let Ok(ServerMessage::Usage { engines, .. }) = answer
+                        && let Some(machine) = app.state.borrow_mut().machine_mut(&of)
+                    {
+                        machine.usage = engines;
+                    }
+                    app.changed();
+                },
+            );
         }
     }
 

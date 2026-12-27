@@ -864,9 +864,10 @@ impl Hub {
     }
 
     /// How much of each engine's usage windows is used, as the engines last
-    /// recorded it on the machine; only engines that recorded any.
+    /// recorded it on the machine; only engines that recorded any. With whose
+    /// they are, and for all machines together: [`Hub::usage_answer`].
     pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
-        reply(self.client.usage().await)
+        Ok(reply(self.client.usage(None).await)?.engines)
     }
 }
 

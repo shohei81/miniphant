@@ -48,7 +48,7 @@ pub(crate) use find::{Found, Writer, find, id_of};
 use live::Live;
 pub(crate) use markdown::markdown;
 use messages::Transcript;
-pub(crate) use past::Past;
+pub(crate) use past::{Past, open};
 use reader::{Follow, Read};
 pub(crate) use step::Detail;
 pub(crate) use subagents::Subagents;
@@ -90,7 +90,8 @@ pub struct Roots {
     pub claude: PathBuf,
     /// Codex's `sessions` directory.
     pub codex: PathBuf,
-    /// omp's `agent/sessions` directory.
+    /// omp's `agent/sessions` directory. Beside it is the database with the last
+    /// usage it read ([`crate::usage`]).
     pub omp: PathBuf,
     /// pi's `agent/sessions` directory, or the one its settings name.
     pub pi: PathBuf,
@@ -102,7 +103,8 @@ pub struct Roots {
     /// Antigravity's own folder, with a database for each conversation.
     pub agy: PathBuf,
     /// Claude Code's state file, `.claude.json`, where it keeps the last
-    /// usage it read. Only that is read out of it ([`crate::usage`]).
+    /// usage it read, and whose it is. Only that is read out of it
+    /// ([`crate::usage`]).
     pub claude_state: PathBuf,
 }
 

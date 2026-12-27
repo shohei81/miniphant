@@ -8,11 +8,12 @@
 
 use mphant_protocol::diagnostics::Diagnostics;
 use mphant_protocol::{
-    AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, EngineUsage, FileBody,
-    FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession,
-    Question, ServerMessage, SetUpStep, Subagent, TextMatch, Viewport,
+    AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, FileBody, FileDiff,
+    FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession, Question,
+    ServerMessage, SetUpStep, Subagent, TextMatch, Viewport,
 };
 
+use crate::usage::UsageAnswer;
 use crate::{Client, Error, Result};
 
 /// What sessions can be started with, from [`Client::start_options`].
@@ -396,10 +397,12 @@ impl Client {
         changes(self.call(Command::Diff { session, turn }).await?)
     }
 
-    /// How much of each engine's usage windows is used, as the engines
-    /// last recorded it; only engines that recorded any.
-    pub async fn usage(&self) -> Reply<Vec<EngineUsage>> {
-        usage(self.call(Command::Usage).await?)
+    /// How much of the limits on the hub's machine is used, as the harnesses
+    /// last recorded it, and what is paid by use there, today and this month as
+    /// they began in `zone`, e.g. `Asia/Tokyo`. [`crate::usage::overview`]
+    /// makes one of it and what other machines answer.
+    pub async fn usage(&self, zone: Option<String>) -> Reply<UsageAnswer> {
+        usage(self.call(Command::Usage { zone }).await?)
     }
 
     /// Shows a notice on every device connected to the hub, this one
@@ -720,9 +723,18 @@ pub fn changes(answer: ServerMessage) -> Reply<Changes> {
 }
 
 /// The answer to [`Command::Usage`].
-pub fn usage(answer: ServerMessage) -> Reply<Vec<EngineUsage>> {
+pub fn usage(answer: ServerMessage) -> Reply<UsageAnswer> {
     read(answer, "the usage", |answer| match answer {
-        ServerMessage::Usage { engines, .. } => Ok(engines),
+        ServerMessage::Usage {
+            engines,
+            readings,
+            spent,
+            ..
+        } => Ok(UsageAnswer {
+            engines,
+            readings,
+            spent,
+        }),
         other => Err(Box::new(other)),
     })
 }

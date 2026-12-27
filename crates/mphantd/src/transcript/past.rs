@@ -517,7 +517,7 @@ fn grok(note: &Note) -> Option<Kept> {
 // ── The databases ──────────────────────────────────────────────────────
 
 /// Opens a harness's database to read it, whether or not the harness runs.
-pub(super) fn open(path: &Path) -> Result<Connection> {
+pub(crate) fn open(path: &Path) -> Result<Connection> {
     let mut log = path.as_os_str().to_owned();
     log.push("-wal");
     if Path::new(&log).exists() {

@@ -3,6 +3,16 @@
   "installMethod": "native",
   "autoUpdates": true,
   "hasCompletedOnboarding": true,
+  "oauthAccount": {
+    "accountUuid": "00000000-0000-0000-0000-000000000000",
+    "emailAddress": "ann@example.com",
+    "organizationUuid": "00000000-0000-0000-0000-00000000000a",
+    "organizationName": "Acme",
+    "organizationType": "claude_max",
+    "seatTier": null,
+    "organizationRateLimitTier": "default_claude_max_20x",
+    "userRateLimitTier": "default_claude_max_5x"
+  },
   "cachedUsageUtilization": {
     "fetchedAtMs": 1796971467787,
     "accountUuid": "00000000-0000-0000-0000-000000000000",
@@ -13,7 +23,7 @@
       "seven_day_opus": {"utilization": 40, "utilization_precise": 39.6, "resets_at": "2026-12-16T15:00:00.660887+00:00", "limit_dollars": null, "used_dollars": null, "remaining_dollars": null, "locked_reason": null},
       "seven_day_sonnet": null,
       "seven_day_cowork": null,
-      "limits": [{"kind": "session", "group": "session", "percent": 76, "severity": "warning", "resets_at": "2026-12-11T10:10:00.660864+00:00"}],
+      "limits": [{"kind": "session", "group": "session", "percent": 76, "severity": "warning", "resets_at": "2026-12-11T10:10:00.660864+00:00", "scope": null}, {"kind": "weekly_all", "group": "weekly", "percent": 72, "severity": "normal", "resets_at": "2026-12-16T15:00:00.660887+00:00", "scope": null}, {"kind": "weekly_scoped", "group": "weekly", "percent": 9, "severity": "normal", "resets_at": "2026-12-16T15:00:00.660887+00:00", "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}}, {"kind": "weekly_scoped", "group": "weekly", "percent": 3, "severity": "normal", "resets_at": null, "scope": {"model": null, "surface": "cowork"}}],
       "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null, "utilization": null, "currency": null, "decimal_places": null, "disabled_reason": null, "user_disabled": true}
     }
   },

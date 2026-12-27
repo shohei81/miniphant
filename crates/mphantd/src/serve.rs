@@ -847,7 +847,7 @@ impl Connection {
             | Command::Diff { .. }
             | Command::StepDetail { .. }
             | Command::Subagents { .. }
-            | Command::Usage => {
+            | Command::Usage { .. } => {
                 let (hub, reader) = (self.hub.clone(), self.reader.clone());
                 self.spawn(async move { Finished::Reply(hub.reply(reader, id, command).await) });
             }

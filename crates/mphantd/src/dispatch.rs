@@ -37,7 +37,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         // An absolute path is refused where the file is read.
         | Command::Download { .. }
         | Command::Diff { .. }
-        | Command::Usage
+        | Command::Usage { .. }
         | Command::OwnHub { .. }
         | Command::SeenNotice { .. } => true,
         Command::StartOptions
@@ -262,11 +262,19 @@ impl Hub {
                 let (files, turns) = terminals.diff(&session, turn).await?;
                 return Ok(ServerMessage::Diff { id, files, turns });
             }
-            Command::Usage => {
+            Command::Usage { .. } => {
                 let roots = self.config.transcripts.clone();
                 let now = jiff::Timestamp::now().as_second().try_into().unwrap_or(0);
-                let engines = spawn_blocking(move || usage::read(&roots, now)).await?;
-                return Ok(ServerMessage::Usage { id, engines });
+                let mut readings = spawn_blocking(move || usage::read(&roots, now)).await?;
+                if !reader.control() {
+                    usage::leave_out_names(&mut readings);
+                }
+                return Ok(ServerMessage::Usage {
+                    id,
+                    engines: usage::engines(&readings),
+                    readings,
+                    spent: Vec::new(),
+                });
             }
             Command::Diagnostics => {
                 let report = Box::new(self.diagnostics().await?);

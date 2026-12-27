@@ -79,6 +79,11 @@ const SYSTEM: [&str; 3] = ["/etc", "/root", "/var/root"];
 const CLOUD: [&str; 2] = ["Library/Mobile Documents", "Library/CloudStorage"];
 
 impl Reader {
+    /// Whether it reads for a device with control access.
+    pub fn control(&self) -> bool {
+        self.control
+    }
+
     pub fn new(hub: &Path, user: &Path, control: bool) -> Self {
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
         let user = real(user);
