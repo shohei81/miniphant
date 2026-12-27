@@ -138,6 +138,9 @@ const val CHAT_LIMIT = 1000
 /** How long the messages of a conversation that was started over have to arrive before it is shown. */
 private const val ANEW_MILLIS = 150L
 
+/** How long an agent may take to open the conversation it was started with before that counts as empty. */
+private const val RESUMED_MILLIS = 10_000L
+
 /** How many files or lines a search in a session's folder lists. */
 private const val FOUND_LIMIT = 200u
 
@@ -175,6 +178,9 @@ class HubRepository(
 
     /** Who hears each followed session's conversation; a replaced one is not listened to. Guarded by [lock]. */
     private val followers = HashMap<SessionKey, SessionFollower>()
+
+    /** Sessions started with an earlier conversation, which the machine finds only once their agent has it open. Guarded by [lock]. */
+    private val resuming = HashSet<SessionKey>()
 
     /** Following and leaving a session take turns, so a late leave cannot undo a follow. */
     private val turns = Mutex()
@@ -462,7 +468,14 @@ class HubRepository(
 
     /** Opens a session, of the user's shell when [new] has no harness, and returns its id. */
     @Throws(HubException::class)
-    suspend fun newSession(machineId: String, new: NewSession): String = hub(machineId).newSession(new).session
+    suspend fun newSession(machineId: String, new: NewSession): String {
+        // One that ended is there again before the machine has answered.
+        val again = new.was?.let { SessionKey(machineId, it) }
+        if (again != null) synchronized(lock) { resuming += again }
+        val opened = hub(machineId).newSession(new).session
+        if (new.resume != null) synchronized(lock) { resuming += SessionKey(machineId, opened) }
+        return opened
+    }
 
     /** Opens a session in which [harness] is installed or the user signed in to it, and returns its id. It ends when that is done. */
     @Throws(HubException::class)
@@ -636,7 +649,11 @@ class HubRepository(
                 var messages = if (follower.clearedEarly) emptyList() else history
                 for (message in follower.early.orEmpty()) messages = messages.with(message)
                 follower.early = null
-                conversations.value += session to messages.takeLast(CHAT_LIMIT)
+                if (resuming.remove(session) && messages.isEmpty()) {
+                    follower.expects()
+                } else {
+                    conversations.value += session to messages.takeLast(CHAT_LIMIT)
+                }
             }
         }
     }
@@ -733,7 +750,23 @@ class HubRepository(
         var clearedEarly = false
 
         /** What arrived since the conversation was started over and is not shown yet; null while nothing was. Guarded by [lock]. */
-        var anew: List<ChatMessage>? = null
+        private var anew: List<ChatMessage>? = null
+
+        /** The conversation is on its way: until it is there, what is known of it stays. */
+        fun expects() {
+            anew = emptyList()
+            showAnew(RESUMED_MILLIS)
+        }
+
+        /** The messages that hold now follow one by one: they take the place of the old ones together. */
+        private fun showAnew(within: Long) = scope.launch {
+            delay(within)
+            synchronized(lock) {
+                val fresh = anew ?: return@launch
+                anew = null
+                if (followers[session] === this@SessionFollower) conversations.value += session to fresh
+            }
+        }
 
         override fun message(message: ChatMessage) {
             synchronized(lock) {
@@ -744,6 +777,7 @@ class HubRepository(
                     waiting += message
                 } else if (fresh != null) {
                     anew = fresh.with(message)
+                    if (fresh.isEmpty()) showAnew(ANEW_MILLIS)
                 } else {
                     conversations.value += session to conversations.value[session].orEmpty().with(message)
                 }
@@ -761,16 +795,7 @@ class HubRepository(
                 }
                 val alone = anew == null
                 anew = emptyList()
-                if (!alone) return
-            }
-            // The messages that hold now follow one by one: they take the place of the old ones together.
-            scope.launch {
-                delay(ANEW_MILLIS)
-                synchronized(lock) {
-                    val fresh = anew ?: return@launch
-                    anew = null
-                    if (followers[session] === this@SessionFollower) conversations.value += session to fresh
-                }
+                if (alone) showAnew(ANEW_MILLIS)
             }
         }
     }

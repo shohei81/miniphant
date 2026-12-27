@@ -123,6 +123,9 @@ fun rememberSession(hubs: HubRepository, machine: MachineState?, key: SessionKey
 /** How long an agent may take until its conversation can be read; one that never can be is its terminal instead. */
 private const val UNREADABLE_MILLIS = 8_000L
 
+/** How long a session stays a conversation without its agent: one that goes on is there before its agent runs. */
+private const val AGENTLESS_MILLIS = 2_000L
+
 /** One session: its conversation, or for a shell, and an agent the hub cannot read, its terminal. */
 @Composable
 fun SessionScreen(
@@ -147,8 +150,13 @@ fun SessionScreen(
         }
     }
     val goOn = rememberGoOn(hubs, habits, drafts, session, commands, ways)
+    var talked by remember { mutableStateOf(false) }
+    LaunchedEffect(session.agent) {
+        if (session.agent == null && talked) delay(AGENTLESS_MILLIS)
+        talked = session.agent != null
+    }
     // Until the list is there nobody knows which of the two it is.
-    val shell = session.known != null && session.agent == null
+    val shell = session.known != null && session.agent == null && !talked
     if (shell || unreadable) {
         TerminalScreen(
             hubs, habits, drafts, session.machine, key, session.current, session.name, session.agent, commands, ways.back, goOn,
