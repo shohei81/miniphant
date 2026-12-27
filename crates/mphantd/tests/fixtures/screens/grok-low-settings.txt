@@ -1,0 +1,19 @@
+# Grok Build 2.0.25: the settings, on a low screen
+reads Plain, input 0-11 dialog
+holds [null,null]
+cursor 11 59 default hidden
+alternate true
+title grok
+---
+ main ~/┌─ Settings ───────────────────────── [✗] ─┐hboard]
+        │  / to search                             │
+        │──────────────────────────────────────────│
+        │  Appearance ──────────────────────────── │
+        │ ▸ Tool call density          Compact  ›  │
+        │                                          │
+        │    Tip · Ask Grok to change a setting    │
+        │                                          │
+ ╭──────│       ↑/↓/j/k nav  |  g/G top/btm        │──────╮
+ │ ❯    │ Space toggle  |  Enter edit  |  → expand │      │
+ ╰──────│  / search  |  d reset  |  F2/Esc close   │view ─╯
+        └──────────────────────────────────────────┘

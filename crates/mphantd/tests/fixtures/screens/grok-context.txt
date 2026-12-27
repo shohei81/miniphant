@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: how full the context is
+reads Plain, input 2-27 dialog
+holds [null,null]
+cursor 23 79 default hidden
+alternate true
+title grok
+---
+
+  main ~/w1                                                                 0 / 200k │ [Dashboard]
+                 ┌───────────────────────────────────────────────────────── [✗] ─┐
+                 │  Context usage  Usage limit  Session info                     │
+                 │───────────────────────────────────────────────────────────────│
+                 │  Context                                                      │
+                 │                                                               │
+                 │  0 / 200k tokens (0.00%)                                      │
+                 │  scripted                                                     │
+                 │                                                               │
+                 │  ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇                      │
+                 │  ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇                      │
+                 │  ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇                      │
+                 │  ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇                      │
+                 │  ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇                      │
+                 │                                                               │
+                 │  ◆ System prompt        0 tokens   (0.0%)                     │
+                 │  ◆ Messages             0 tokens   (0.0%)                     │
+                 │  ◇ Free              200k tokens   (100%)                     │
+                 │                                                               │
+                 │  Already counted above                                        │
+                 │  ◈ Tool definitions     0 tokens   (0.0%) ·  0 tools          │
+                 │  ◈ Skills               0 tokens   (0.0%) · 18 skills         │
+                 │                                                               │
+  ╭──────────────│                                                               │───────────────╮
+  │ ❯            │        Tab switch  |  ↑/↓ scroll  |  c copy session ID        │               │
+  ╰──────────────│                           Esc close                           │· auto-review ─╯
+                 └───────────────────────────────────────────────────────────────┘
+
+

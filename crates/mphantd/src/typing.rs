@@ -673,6 +673,16 @@ fn opencode(look: &Look) -> Field {
     }
 }
 
+/// The rows of a box over the middle of Grok Build's screen, `┌─ Settings ──
+/// [✗] ─┐`, as its lists and settings are.
+fn grok_box(look: &Look, end: usize) -> Option<Field> {
+    let top = (0..end).find(|&row| look.row(row).contains(" [✗] ─┐"))?;
+    let at = |row: usize, corner| look.row(row).chars().position(|c| c == corner);
+    let left = at(top, '┌');
+    let bottom = (top + 1..end).find(|&row| left.is_some() && at(row, '└') == left);
+    Some(Field::dialog(top, bottom.unwrap_or(end)))
+}
+
 /// Grok Build: the text in a box, the mode in its lower edge, a row of hints
 /// at the end. Menus are between two rules right above the box. A question
 /// is beside a bar.
@@ -680,6 +690,9 @@ fn grok(look: &Look) -> Field {
     let Some(end) = look.end() else {
         return Field::unknown();
     };
+    if let Some(over) = grok_box(look, end) {
+        return over;
+    }
     let cursor = look.cursor;
     let writes = look.row(cursor.row).trim_start().starts_with('┃');
     if !cursor.visible || writes {

@@ -1,0 +1,19 @@
+# Grok Build 2.0.25: the list of sessions, on a low screen
+reads Plain, input 0-11 dialog
+holds [null,null]
+cursor 8 53 default hidden faint
+alternate true
+title grok
+---
+ main ┌─ Resume session ─────────────────────── [✗] ─┐oard]
+      │  / to search     6 sessions f filter: Grok   │
+      │──────────────────────────────────────────────│
+      │  u-w1 ─────────────────────────────────────  │
+      │   › hello alpha                     1m ago   │
+      │   › About beta                     14m ago   │
+      │   › About gamma                    14m ago   │
+      │   › hello delta                    16m ago   │
+ ╭────│   › please have a careful look …   39m ago   │────╮
+ │ ❯  │      ↑/↓ nav  |  e expand  |  / search       │    │
+ ╰────│            f filter  |  d delete             │ew ─╯
+      └──────────────────────────────────────────────┘
