@@ -3,7 +3,6 @@ import HubSession
 import LayoutRules
 import MphantFFI
 import SwiftUI
-import UsageRules
 
 /// The sessions by machine, as the desk lists them; below them what agents
 /// wanted the user to see and what is left of the engines' usage windows.
@@ -538,98 +537,6 @@ private struct NoticeList: View {
             }
         }
         .padding(.horizontal, Space.x4)
-    }
-}
-
-/// What is left of the engines' usage windows: a thin bar for each.
-private struct UsageFooter: View {
-    @Environment(\.appLanguage) private var lang
-    let model: AppModel
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let connected = model.machines.filter { $0.state == .connected }
-        let asked = model.windowShown ? connected : []
-        VStack(alignment: .leading, spacing: Space.x10) {
-            ForEach(connected) { machine in
-                ForEach(machine.usage, id: \.engine) { engine in
-                    HStack(alignment: .top, spacing: Space.x8) {
-                        AgentMark(
-                            icon: agentIcon(harness: engine.engine), size: Size.smallIcon
-                        )
-                        .padding(.top, 1)
-                        .frame(width: Size.iconSlot)
-                        ForEach(Array(engine.meters.enumerated()), id: \.offset) { _, meter in
-                            usage(of: meter)
-                        }
-                    }
-                    .help(facts(engine, on: machine))
-                }
-            }
-        }
-        .foregroundStyle(theme.tertiary)
-        .padding(.horizontal, Space.x10)
-        .task(id: asked.map(\.id)) { await model.usage.watch(asked) }
-    }
-
-    private func usage(of meter: UsageMeter) -> some View {
-        let left = Self.left(of: meter)
-        let color = left <= 5 ? theme.danger : left <= 20 ? theme.attention : theme.secondary
-        return VStack(alignment: .leading, spacing: Space.x4) {
-            Text("\(name(of: meter)) · \(left) %")
-                .text(.detail)
-                .monospacedDigit()
-                .lineLimit(1)
-            GeometryReader { room in
-                Capsule().fill(theme.pressed).overlay(alignment: .leading) {
-                    Capsule().fill(color).frame(width: room.size.width * CGFloat(left) / 100)
-                }
-            }
-            .frame(height: 3)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            lang.t("\(name(of: meter)): \(left) % left", "\(name(of: meter)): 残り\(left)%"))
-    }
-
-    private static func left(of meter: UsageMeter) -> Int { max(0, 100 - Int(meter.usedPercent)) }
-
-    private func name(of meter: UsageMeter) -> String {
-        usageWindowName(meter, words: lang == .ja ? .japanese : .english)
-    }
-
-    /// In words, with when each window starts over.
-    private func facts(_ engine: EngineUsage, on machine: HubSession) -> String {
-        let head = usageEngineName(engine.engine)
-        let lines = engine.meters.map { meter in
-            let left = Self.left(of: meter)
-            let line = lang.t(
-                "\(name(of: meter)): \(left) % left", "\(name(of: meter)): 残り\(left)%")
-            guard let reset = meter.resetsAt else { return line }
-            let at = time(Date(timeIntervalSince1970: TimeInterval(reset)))
-            return line + lang.t(", starts over \(at)", "（\(at)にリセット）")
-        }
-        return ([model.machines.count > 1 ? "\(head) · \(machine.name)" : head] + lines)
-            .joined(separator: "\n")
-    }
-
-    private func time(_ date: Date) -> String {
-        let locale = Locale(identifier: lang == .ja ? "ja_JP" : "en_US")
-        let style: Date.FormatStyle =
-            Calendar.current.isDateInToday(date)
-            ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()
-        return date.formatted(style.locale(locale))
-    }
-}
-
-extension EngineUsage {
-    var meters: [UsageMeter] {
-        windows.map {
-            UsageMeter(
-                minutes: $0.minutes, models: $0.models, usedPercent: $0.usedPercent,
-                resetsAt: $0.resetsAt)
-        }
     }
 }
 

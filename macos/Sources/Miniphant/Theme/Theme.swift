@@ -300,6 +300,8 @@ enum Space {
 enum Strength {
     /// Disabled, or on a machine that cannot be reached. Never another colour.
     static let dimmed: Double = 0.5
+    /// Numbers that may be others by now.
+    static let old: Double = 0.55
     /// A primary or danger button while it is held down.
     static let pressed: Double = 0.8
     /// The black over the window behind a sheet, in light and in dark.

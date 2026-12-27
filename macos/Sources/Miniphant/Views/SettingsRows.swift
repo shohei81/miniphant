@@ -201,10 +201,10 @@ struct SettingsRows {
                                 }
                             })),
                     PageRow(
-                        id: "usage", icon: "gauge", title: lang.t("Usage limits", "利用上限"),
+                        id: "usage", icon: "gauge", title: lang.t("Usage", "使用量"),
                         detail: lang.t(
-                            "What Claude and Codex have left, below the sessions",
-                            "ClaudeとCodexの残量をセッションの下に表示"),
+                            "What is left of your limits and what is paid by key, below the sessions",
+                            "上限までの残りと、APIキーでの支払いをセッションの下に表示"),
                         control: .toggle(model.showsUsage) { model.showsUsage = $0 }),
                 ]),
             RowSection(

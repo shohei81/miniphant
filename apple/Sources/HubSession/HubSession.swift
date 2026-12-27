@@ -75,9 +75,11 @@ public final class HubSession: Identifiable {
     public private(set) var knowsSessions = false
     /// By number. What was last heard while the connection is down.
     public private(set) var sessions: [Session] = []
-    /// How much of each engine's usage windows is used on the machine,
-    /// from `refreshUsage()`.
-    public private(set) var usage: [EngineUsage] = []
+    /// What the machine last told of the limits of its agents' accounts and of
+    /// what is paid by key, from `refreshUsage()`, for `usageOverview`. Kept
+    /// while it is away.
+    public private(set) var usageAnswer: MachineUsage?
+    public var usage: [EngineUsage] { usageAnswer?.answer.engines ?? [] }
     /// The devices paired with the machine; `nil` until they are known, and
     /// always where this one has no control.
     public private(set) var devices: [DeviceInfo]?
@@ -230,7 +232,7 @@ public final class HubSession: Identifiable {
         state = .connecting
         forget()
         if !sameMachine {
-            usage = []
+            usageAnswer = nil
             devices = nil
         }
         onReset?()
@@ -573,14 +575,16 @@ public final class HubSession: Identifiable {
     /// on show.
     public func diagnose() async -> Diagnosis? { await hub?.diagnose() }
 
-    /// Asks the hub again how much of each engine's usage windows is used.
-    /// Keeps what it said last when it cannot answer now.
+    /// Asks the hub again what is left of the limits and what was paid. Keeps
+    /// what it said last when it cannot answer now.
     public func refreshUsage() async {
         guard state == .connected, let hub else { return }
-        guard let usage = try? await hub.usage(), !Task.isCancelled, self.hub === hub,
-            self.usage != usage
+        guard let answer = try? await hub.usageAnswer(zone: TimeZone.current.identifier),
+            !Task.isCancelled, self.hub === hub
         else { return }
-        self.usage = usage
+        usageAnswer = MachineUsage(
+            machine: id.uuidString, answer: answer,
+            receivedAt: UInt64(Date().timeIntervalSince1970))
     }
 
     /// Says a notice was seen here: its notification was opened, or shown
@@ -719,7 +723,7 @@ public final class HubSession: Identifiable {
         self.state = state
         hub = nil
         forget()
-        usage = []
+        usageAnswer = nil
         devices = nil
         onReset?()
     }

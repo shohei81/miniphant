@@ -48,8 +48,8 @@ final class AppModel {
         var id: String { "\(machine)/\(notice.id)" }
     }
 
-    /// Whether the sidebar shows how much of each engine's usage windows
-    /// is left.
+    /// Whether the sidebar shows what is left of the accounts' limits and what
+    /// is paid by key.
     var showsUsage: Bool {
         didSet { defaults.set(showsUsage, forKey: DefaultsKey.showsUsage) }
     }
@@ -1281,7 +1281,7 @@ final class AppModel {
         static let wantsNotifications = "notifications"
         /// The kinds of notification switched off on this device.
         static let notificationsOff = "notificationsOff"
-        /// Whether the sidebar shows the engines' usage windows.
+        /// Whether the sidebar shows the usage.
         static let showsUsage = "showsUsage"
     }
 

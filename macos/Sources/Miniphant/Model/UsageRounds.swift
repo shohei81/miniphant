@@ -1,8 +1,8 @@
 import Foundation
 import HubSession
 
-/// Asks machines how much of their agents' usage windows is used: each at
-/// once, and again when what it said is `interval` old, however often the
+/// Asks machines what is left of their agents' limits and what was paid: each
+/// at once, and again when what it said is `interval` old, however often the
 /// asking stops and goes on. For an answer a hub searches the agents' files.
 @MainActor
 final class UsageRounds {
