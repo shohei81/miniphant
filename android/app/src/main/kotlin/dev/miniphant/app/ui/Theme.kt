@@ -298,10 +298,8 @@ object Sizes {
     val handle = 36.dp
     val handleHeight = 4.dp
 
-    /** The bars that show how much is used, the name of a window beside them, and the number. */
+    /** The bars that show how much is left. */
     val bar = 4.dp
-    val window = 44.dp
-    val percent = 40.dp
 
     /** The app's own mark on a page of its own. */
     val brand = 72.dp
@@ -345,6 +343,9 @@ object Theme {
 
     /** What is switched off, or stale, keeps its colour and loses half its presence. */
     const val DIMMED = 0.5f
+
+    /** The same for numbers that may be others by now. */
+    const val OLD = 0.55f
 
     /** How dark what is behind a sheet becomes. */
     const val SCRIM = 0.32f

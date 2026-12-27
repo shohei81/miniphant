@@ -55,10 +55,12 @@ import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.HubException
 
-/** The machines, a card for each, and the button that adds one. */
+/** The machines, a card for each, what their agents have left of their limits, and the button that adds a machine. */
 @Composable
 fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineState>, ways: HomeWays, padding: PaddingValues) {
     val usage = rememberUsage(hubs, machines)
+    val resources = LocalResources.current
+    val japanese = isJapanese()
     val arrived = rememberArrived(hubs)
     val update by updates.state.collectAsStateWithLifecycle()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
@@ -72,8 +74,9 @@ fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineSt
             if (yours.untold.isNotEmpty()) item(key = "news") { NewsCards(hubs, yours.untold) }
             items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) -> ArrivedCard(hubs, from, came) }
             items(machines, key = { it.id }) { machine ->
-                MachineCard(machine, usage[machine.id].orEmpty(), { hubs.setOn(machine.id, it) }) { ways.machine(machine.id) }
+                MachineCard(machine, { hubs.setOn(machine.id, it) }) { ways.machine(machine.id) }
             }
+            usageCards(usage, resources, japanese) { id -> machines.find { it.id == id }?.name }
         }
         PillButton(
             stringResource(R.string.add_machine),
@@ -111,9 +114,9 @@ fun ArrivedCard(hubs: HubRepository, from: String, came: List<Came>, modifier: M
     )
 }
 
-/** A machine: how it is reached, its sessions, what its agents have used, and the switch that leaves it out. Its page is behind it. */
+/** A machine: how it is reached, its sessions, and the switch that leaves it out. Its page is behind it. */
 @Composable
-private fun MachineCard(machine: MachineState, usage: List<EngineUsage>, onSwitch: (Boolean) -> Unit, onOpen: () -> Unit) {
+private fun MachineCard(machine: MachineState, onSwitch: (Boolean) -> Unit, onOpen: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val shows = stringResource(R.string.machine_shown, machine.name)
     CardOf(Modifier.clip(PanelShape).clickable(role = Role.Button, onClick = onOpen)) {
@@ -150,68 +153,5 @@ private fun MachineCard(machine: MachineState, usage: List<EngineUsage>, onSwitc
                 color = Theme.colors.secondary,
             )
         }
-        if (usage.isNotEmpty()) UsageBars(usage)
     }
-}
-
-/** How much of each agent's usage windows is used, a thin bar for each. */
-@Composable
-private fun UsageBars(engines: List<EngineUsage>) {
-    val resources = LocalResources.current
-    Column(
-        Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x16),
-        verticalArrangement = Arrangement.spacedBy(Theme.space.x8),
-    ) {
-        for (engine in engines) {
-            for ((at, window) in engine.windows.withIndex()) {
-                val used = window.usedPercent.toInt().coerceAtMost(100)
-                val name = window.name(resources)
-                val spoken = listOf(agentName(engine.engine), name, stringResource(R.string.usage_used, used)).joinToString(", ")
-                Row(
-                    Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
-                    horizontalArrangement = Arrangement.spacedBy(Theme.space.x12),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.width(Theme.size.rowIcon), contentAlignment = Alignment.Center) { if (at == 0) AgentMark(engine.engine) }
-                    Text(name, Modifier.textWidth(Theme.size.window), style = Theme.type.label, color = Theme.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.weight(1f).height(Theme.size.bar).clip(Round).background(Theme.colors.fillPressed)) {
-                        Box(Modifier.fillMaxWidth(used / 100f).fillMaxHeight().clip(Round).background(Theme.colors.secondary))
-                    }
-                    Text(
-                        stringResource(R.string.percent, used),
-                        Modifier.textWidth(Theme.size.percent),
-                        style = Theme.type.label,
-                        color = Theme.colors.secondary,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
-
-private const val USAGE_EVERY_MS = 60_000L
-
-/** What each connected machine said of its agents' usage windows, asked again each minute while the app is in front. */
-@Composable
-private fun rememberUsage(hubs: HubRepository, machines: List<MachineState>): Map<String, List<EngineUsage>> {
-    val usage = remember { mutableStateMapOf<String, List<EngineUsage>>() }
-    val connected = machines.filter { it.connected }.map { it.id }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(connected) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                for (id in connected) {
-                    try {
-                        usage[id] = hubs.usage(id)
-                    } catch (_: HubException) {
-                        // Kept as it was; asked again in a minute.
-                    }
-                }
-                delay(USAGE_EVERY_MS)
-            }
-        }
-    }
-    return usage.filterKeys { it in connected }
 }

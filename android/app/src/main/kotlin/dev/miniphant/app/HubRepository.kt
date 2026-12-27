@@ -1,5 +1,6 @@
 package dev.miniphant.app
 
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -27,7 +28,6 @@ import uniffi.mphant_ffi.Conversation
 import uniffi.mphant_ffi.DeviceAdded
 import uniffi.mphant_ffi.DeviceInfo
 import uniffi.mphant_ffi.Diagnosis
-import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.EnrollException
 import uniffi.mphant_ffi.Enrolled
 import uniffi.mphant_ffi.FileText
@@ -44,6 +44,7 @@ import uniffi.mphant_ffi.LinkException
 import uniffi.mphant_ffi.LiveScreen
 import uniffi.mphant_ffi.LiveScreenListener
 import uniffi.mphant_ffi.Machine
+import uniffi.mphant_ffi.MachineUsage
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.OwnDevice
@@ -167,6 +168,8 @@ class HubRepository(
     private val asking = MutableStateFlow(emptyList<Asks>())
     private val along = MutableStateFlow(emptyMap<String, List<Came>>())
 
+    private val told = MutableStateFlow(emptyList<MachineUsage>())
+
     /** How many views show each session's conversation. Guarded by [lock]. */
     private val watched = HashMap<SessionKey, Int>()
 
@@ -197,6 +200,9 @@ class HubRepository(
 
     /** What each machine paired since the app started brought along. */
     val cameAlong: StateFlow<Map<String, List<Came>>> = along.asStateFlow()
+
+    /** What each machine last said of its agents' limits and spending, also one that is away. */
+    val usage: StateFlow<List<MachineUsage>> = told.asStateFlow()
 
     /** The user's other devices, and the machines that come and go with them. */
     val yours: UserDevices
@@ -642,9 +648,20 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun devices(machineId: String): List<DeviceInfo> = hub(machineId).devices()
 
-    /** How much of each engine's usage windows is used on the machine. */
-    @Throws(HubException::class)
-    suspend fun usage(machineId: String): List<EngineUsage> = hub(machineId).usage()
+    /** Asks the machine what is left of its agents' limits and what they paid, into [usage]. What it said last stands when it cannot answer. */
+    suspend fun askUsage(machineId: String) {
+        val hub = synchronized(lock) { connections[machineId]?.hub } ?: return
+        val answer = try {
+            hub.usageAnswer(ZoneId.systemDefault().id)
+        } catch (_: HubException) {
+            return
+        }
+        synchronized(lock) {
+            if (connections[machineId]?.hub !== hub) return
+            val said = MachineUsage(machineId, answer, (System.currentTimeMillis() / 1000).toULong())
+            told.update { all -> all.filterNot { it.machine == machineId } + said }
+        }
+    }
 
     /** Tells the machine its notice numbered [notice] was seen here, so every device withdraws it. */
     suspend fun seenNotice(machineId: String, notice: ULong) {
@@ -692,6 +709,7 @@ class HubRepository(
     /** What was heard from the machine and holds no longer. */
     private fun forget(machineId: String) {
         asking.update { asks -> asks.filterNot { it.machineId == machineId } }
+        told.update { all -> all.filterNot { it.machine == machineId } }
         conversations.value = conversations.value.filterKeys { it.machineId != machineId }
         followers.keys.removeAll { it.machineId == machineId }
     }
