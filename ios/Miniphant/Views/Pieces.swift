@@ -713,7 +713,10 @@ struct FieldBox: View {
     let placeholder: LocalizedStringResource
     @Binding var text: String
     var searches = false
+    /// It came up to be written into.
+    var takesKeyboard = false
     var submit: () -> Void = {}
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: Space.x10) {
@@ -725,6 +728,8 @@ struct FieldBox: View {
                 .autocorrectionDisabled()
                 .submitLabel(searches ? .search : .done)
                 .onSubmit(submit)
+                .focused($focused)
+                .onAppear { if takesKeyboard { focused = true } }
             if searches, !text.isEmpty {
                 Button {
                     text = ""

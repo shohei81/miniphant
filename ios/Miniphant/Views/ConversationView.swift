@@ -274,7 +274,9 @@ struct ConversationView: View {
 
     private func searchBar(_ matches: [UInt64], _ current: UInt64?) -> some View {
         HStack(spacing: Space.x4) {
-            FieldBox(placeholder: "Search this conversation", text: $search.query, searches: true)
+            FieldBox(
+                placeholder: "Search this conversation", text: $search.query, searches: true,
+                takesKeyboard: true)
             if !search.query.isEmpty {
                 Group {
                     if let current, let at = matches.firstIndex(of: current) {

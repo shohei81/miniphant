@@ -401,7 +401,8 @@ private struct FileSearch: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.x4) {
-                FieldBox(placeholder: "Search files", text: $query, searches: true)
+                FieldBox(
+                    placeholder: "Search files", text: $query, searches: true, takesKeyboard: true)
                 IconButton(.x, "Close search", size: 20, action: close)
             }
             .padding(.leading, Space.x16)
