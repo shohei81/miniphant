@@ -50,9 +50,11 @@ final class ComposerScroll: NSScrollView {
     }
 
     override func setFrameSize(_ size: NSSize) {
+        let isSame = size == frame.size
         super.setFrameSize(size)
         text.setFrameSize(NSSize(width: size.width, height: max(size.height, text.frame.height)))
-        text.reveal()
+        // Being put where it was moves nothing the user has scrolled.
+        if !isSame { text.reveal() }
     }
 }
 

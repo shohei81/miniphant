@@ -152,20 +152,8 @@ private struct Shell: View {
             }
         }
         .overlay {
-            if let picker = desk.shown.picker {
-                DeskPickerView(
-                    picker: picker, onType: desk.typed,
-                    onPick: { desk.click(.pick(index: UInt32($0))) },
-                    onAway: { desk.click(.away) },
-                    onConnect: { desk.click(.connect(answer: $0)) },
-                    onStrip: { desk.click(.strip(part: $0)) }, looks: model.findsNearby,
-                    access: model.nearbyAccess,
-                    onLook: {
-                        desk.click(.away)
-                        model.settings = .permissions
-                    }
-                )
-                .ignoresSafeArea()
+            if let picker = desk.shown.picker, picker.window == nil {
+                WindowPicker(model: model, picker: picker).ignoresSafeArea()
             }
         }
         // What lies under the settings keeps its state, and is out of reach
@@ -235,6 +223,10 @@ private struct Shell: View {
     /// Between the sidebar and the windows.
     private var edge: some View {
         Line(vertical: true)
+            // As the line under the head of a window that has the keyboard.
+            .overlay {
+                if model.desk.shown.sidebar.focused { theme.accent.frame(width: 1) }
+            }
             .ignoresSafeArea()
             .overlay { grip }
     }

@@ -6,6 +6,8 @@ import SwiftUI
 /// numbers. An answer of the user's own words has its field below.
 struct DeskQuestionView<Words: View>: View {
     let card: DeskQuestionCard
+    /// It has the keyboard.
+    let focused: Bool
     let onChoice: (Int) -> Void
     /// The field for the user's own words, while one is written.
     @ViewBuilder let words: Words
@@ -47,7 +49,7 @@ struct DeskQuestionView<Words: View>: View {
             words
             HStack(spacing: Space.x6) {
                 Spacer()
-                KeyLabel(keys: card.writing ? "⎋" : "⇥")
+                KeyLabel(keys: card.writing ? "esc" : "⇥")
                 Text(
                     card.writing
                         ? lang.t("Another answer", "ほかの回答")
@@ -62,6 +64,7 @@ struct DeskQuestionView<Words: View>: View {
         .padding(.horizontal, Space.x14)
         .padding(.vertical, Space.x14)
         .panel()
+        .holdsKeyboard(focused, radius: Radius.panel)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

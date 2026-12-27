@@ -7,7 +7,7 @@ import Testing
 /// reaches the desk, and nothing of the desk's disturbs it.
 @MainActor
 @Test func fieldLeavesInputMethodsAlone() async throws {
-    let view = DeskFieldView(size: 14)
+    let view = DeskFieldView(font: .systemFont(ofSize: 14))
     view.setFrameSize(NSSize(width: 300, height: 22))
     var typed: [String] = []
     view.onType = { typed.append($0) }

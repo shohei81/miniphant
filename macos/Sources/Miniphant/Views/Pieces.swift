@@ -369,6 +369,36 @@ struct MenuButton: View {
     }
 }
 
+/// A name and quietly what more there is to say, in one line. Where there is
+/// room for a letter or two of that alone, the name has it all.
+struct NameLine<Name: View, Detail: View>: View {
+    let spacing: CGFloat
+    /// There is something to say.
+    let tells: Bool
+    @ViewBuilder let name: Name
+    @ViewBuilder let detail: Detail
+
+    private static var least: CGFloat { 36 }
+
+    var body: some View {
+        if tells {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: spacing) {
+                    name.fixedSize()
+                    detail.frame(
+                        minWidth: Self.least, idealWidth: Self.least, maxWidth: .infinity,
+                        alignment: .leading)
+                }
+                alone
+            }
+        } else {
+            alone
+        }
+    }
+
+    private var alone: some View { name.frame(maxWidth: .infinity, alignment: .leading) }
+}
+
 // MARK: - Wells
 
 /// The patch that machine text sits in: code, JSON, a terminal's last lines.

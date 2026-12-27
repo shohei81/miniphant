@@ -12,6 +12,8 @@ struct DeskPopupView<Terminal: View>: View {
     let popup: DeskPopup
     /// The mark of the agent.
     let icon: String?
+    /// The keys that lead out of it, in symbols.
+    let leave: String?
     /// The width of the conversation around it.
     let column: CGFloat
     let rowHeight: CGFloat
@@ -35,7 +37,7 @@ struct DeskPopupView<Terminal: View>: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
-                    KeyLabel(keys: "⌃w k")
+                    if let leave { KeyLabel(keys: leave) }
                 }
                 .foregroundStyle(theme.secondary)
                 .frame(height: Size.row)

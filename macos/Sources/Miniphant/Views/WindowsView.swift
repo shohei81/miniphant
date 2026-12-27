@@ -25,16 +25,29 @@ struct WindowsView: View {
                 windows
             }
             DeskStatusView(
-                status: shown.status, mode: setsUp ? .program : shown.mode,
-                words: setsUp ? "PROGRAM" : shown.status.mode, prompt: shown.prompt,
-                detailIcon: shown.windows.first(where: \.focused)?.view.icon,
-                onType: desk.typed, onWaiting: { desk.run("waiting.next") })
+                status: setsUp ? Self.setUp(model.language.resolved) : shown.status,
+                mode: setsUp ? .program : shown.mode, prompt: shown.prompt,
+                detailIcon: shown.sidebar.focused
+                    ? nil : shown.windows.first(where: \.focused)?.view.icon,
+                onType: desk.typed, onRun: desk.run)
         }
         .overlay(alignment: .bottom) {
             if !shown.hints.isEmpty {
                 DeskHintsView(hints: shown.hints).padding(.bottom, DeskStatusView.height)
             }
         }
+    }
+
+    /// While an agent's own program stands over the windows.
+    private static func setUp(_ lang: AppLanguage.ResolvedLanguage) -> DeskStatusLine {
+        DeskStatusLine(
+            mode: "PROGRAM", agent: nil, icon: nil, name: "", number: nil, detail: "",
+            branch: nil, added: nil, removed: nil, pending: "", ruler: "", waiting: 0,
+            waitingKey: "",
+            moment: [
+                DeskMomentKey(
+                    shown: "⌃w c", text: lang.t("close", "閉じる"), command: "", back: true)
+            ], message: nil)
     }
 
     @ViewBuilder private var windows: some View {
@@ -57,7 +70,9 @@ struct WindowsView: View {
                             .offset(x: window.frame.x, y: window.frame.y)
                         if let head = window.head {
                             DeskHeadView(
-                                head: head, focused: window.focused,
+                                head: head, icon: window.view.icon, focused: window.focused,
+                                marked: shown.windows.count > 1 && shown.hasKeyboard(window),
+                                onBack: { desk.click(.back(window: window.id)) },
                                 onFocus: {
                                     desk.click(.window(window: window.id, part: window.part))
                                 },
@@ -77,6 +92,11 @@ struct WindowsView: View {
                     }
                     ForEach(shown.dividers, id: \.id) { divider in
                         DividerView(desk: desk, divider: divider)
+                    }
+                    if let picker = shown.picker,
+                        let window = shown.windows.first(where: { $0.id == picker.window })
+                    {
+                        WindowPicker(model: model, picker: picker, place: window.place)
                     }
                 }
                 .frame(
@@ -271,7 +291,7 @@ private struct WindowView: View {
             // The picker is what one looks at while it is open.
             keys: desk.shown.picker != nil
                 ? [] : commands.map { (keys: $0.shown[0], title: $0.title) },
-            starting: window.starting, problem: window.problem
+            starting: window.starting, problem: window.problem, problemKeys: window.problemKeys
         ) { index in
             desk.click(.window(window: window.id, part: .reading))
             desk.run(commands[index].name)

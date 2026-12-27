@@ -332,31 +332,32 @@ Vim's own notation stays in the documents and the configuration file.
 └─────────┴───────────────────────────────┘
 ```
 
-**Sidebar.** 280 wide by default, on the ground, a hairline at its right. The
-first rows are New session (`plus`) and Earlier conversations (`history`), rows
-like the others with their keys. Then
-a header per machine, 36 tall (12, tertiary, `laptop` or `server`), and its
-sessions, the pinned ones first. A row is 32 tall: the agent's mark, 16 in a
-slot of 20; 8; the name; quietly (12, tertiary) the session's title, led by its
-number when two rows would read the same; when it is pinned, `pin`, 14 and
-tertiary, at the end of the title's room; while subagents work for it, `bot`,
-14, and how many, tertiary; and one trailing slot, at least 28 wide, with the
-mark or the age or, under the pointer, `x`, which ends the session. A second
-line (12 / 16, secondary) makes it 48, only for what matters now: what a waiting
-session asks, what a working one does. The session of the focused window has the
-fill and its mark `ink`; while the sidebar has the keyboard its cursor row has
-`pressed`. At the bottom what is left of the limits, on all machines together: a
-row for each account at a provider, whoever spends it, with the mark of Claude
-Code or Codex, else of the agent that read it, and the windows side by side, each
-with its name and what is left (`5h · 72 %`, 12, tertiary) over a bar of that, 3
-tall, `secondary` on `pressed`, `attention` from 20 % down and `danger` from 5. The
-account stands above them only when there are two of one provider. Money the
-provider reports beside them has a line below, *Extra usage $12.40 of $50*, with a
-bar only where there is a limit; what is paid by key has a row without any,
-*Anthropic API · $3.20 today · $41 this month*, or the tokens where nothing has a
-price. A row whose numbers are older than two hours is at 55 % and says how old, at
-the right. Under the pointer stands all of it: the plan, when each window starts
-over, who read it and who else spends it. Then Settings, a row too.
+**Sidebar.** 280 wide by default, on the ground, a hairline at its right. The first rows
+are New session (`plus`) and Earlier conversations (`history`), rows like the others
+with their keys. Then a header per machine, 36 tall (12, tertiary, `laptop` or
+`server`), and its sessions, the pinned ones first. A row is 32 tall: the agent's mark,
+16 in a slot of 20; 8; the name; quietly (12, tertiary) the session's title, led by its
+number when two rows would read the same; when it is pinned, `pin`, 14 and tertiary, at
+the end of the title's room; while subagents work for it, `bot`, 14, and how many,
+tertiary; and one trailing slot, at least 28 wide, with the mark or the age or, under
+the pointer, `x`, which ends the session. A second line (12 / 16, secondary) makes it
+48, only for what matters now: what a waiting session asks, what a working one does. A
+session that a window of this tab shows has a bar at its row's left edge, 2 × 16 in
+`tertiary`; that of the focused window has the fill and its mark `ink`, too. While the
+sidebar has the keyboard its cursor row has `pressed`, and in place of the hairline to
+the windows stands a line of 1 in `accent`. Rows that are selected are on `accent soft`.
+A title of which there would be less than 36 to see is left out, here and in a window's
+head. At the bottom what is left of the limits, on all machines together: a row for each
+account at a provider, whoever spends it, with the mark of Claude Code or Codex, else of
+the agent that read it, and the windows side by side, each with its name and what is
+left (`5h · 72 %`, 12, tertiary) over a bar of that, 3 tall, `secondary` on `pressed`,
+`attention` from 20 % down and `danger` from 5. The account stands above them only when
+there are two of one provider. Money the provider reports beside them has a line below,
+*Extra usage $12.40 of $50*, with a bar only where there is a limit; what is paid by key
+has a row without any, *Anthropic API · $3.20 today · $41 this month*, or the tokens
+where nothing has a price. A row whose numbers are older than two hours is at 55 % and
+says how old, at the right. Under the pointer stands all of it: the plan, when each
+window starts over, who read it and who else spends it. Then Settings, a row too.
 
 `sidebar = "right"` mirrors it: the hairline at its left, the button that hides
 it at its inner end, the rows as they are. While no sidebar stands at the left,
@@ -367,60 +368,75 @@ right corner with a ring of 2 in the ground.
 
 **Tabs.** A bar 36 tall, only with two tabs or more. Each 120 to 220 wide, 28
 tall, radius 8; the current one on the fill, medium. The mark (14) of its
-focused session stands before the name; a text has that of its session. The
+focused session stands before the name; a text has that of its session. Where two
+are called the same, the session's number stands between them in `tertiary`. The
 slot at the right holds the attention dot or, under the pointer, the close
 button. Where not all fit, the ends of the bar say how many more there are on
 each side: `chevron-left` and a number, a number and `chevron-right`, 12 in
 secondary, 44 wide, with the attention dot when one of them waits. The bar moves
 no further than it has to for the current tab to be in it.
 
-**Windows.** Divided by hairlines, 8 pt wide to grab. When a tab has two or
-more, each has a head of 28 with a hairline under it: 12, the mark (14), the
-name in medium, and quietly (tertiary) what it shows: the branch, `changes`,
-`zsh`, a path. The one that has the keyboard has mark and name in `ink`, what
-it shows in `secondary`, and in place of the hairline a line of 1 in `accent`;
-the others are `secondary` and `tertiary` on a hairline. Under the pointer its
-right end has split right, split below and close, 24 each with icons of 14. A
-single window has a head only for what one went to; else the status line names what
-it shows. Such a head begins with a button, `‹` and the place `q` leads to, in
-`secondary`, that is never cut. The cursor
-says the same: solid in the focused one, an outline in the others.
+**Windows.** Divided by hairlines, 8 pt wide to grab. When a tab has two or more, each
+has a head of 28 with a hairline under it: 12, the mark (14), the session's number in
+`tertiary`, the name in medium, and quietly (tertiary) what it shows: the branch,
+`changes`, `zsh`, a path. The one that has the keyboard has mark and name in `ink`, what
+it shows in `secondary`, and in place of the hairline a line of 1 in `accent`; the
+others are `secondary` and `tertiary` on a hairline. Under the pointer its right end has
+split right, split below and close, 24 each with icons of 14. A single window has a head
+only for what one went to; else the status line names what it shows. Such a head begins
+with a button, `chevron-left` and the place `q` leads to, in `secondary`, that is never
+cut, and `q` in its cap where the head has 360 or more; then an upright hairline, 12
+tall. Where the button names the session already, only what is shown of it follows, with
+its icon: `‹ 1 miniphant` | `changes`. A single one keeps its hairline: there is nothing
+to tell it from.
 
-**Status line.** One line, 26 tall, under the windows, a hairline above it, in
-segments 14 apart. First the mode, semibold on its own ground over the full
-height, at least 92 wide so that a change moves nothing: Normal, Prompt, Pick
-and Command `accent`, Insert `added`, Visual `magenta`, Program `program`. Then the
-mark and the name; `git-branch` and the branch, or the icon and path of the
-text; `+18 −8` of the working tree in `added` and `danger`. At the right the
-keys of the moment, those typed so far, the attention dot with how many sessions
-wait and the keys that lead to the next, the place in the text. A message takes the place of the segments, an error with
-`circle-alert` in danger. A search or a new name is typed in this line.
+What has the keyboard has a line of 1 in `accent`, and nothing else has one: under the
+head of the window, and in it around the composer, the question or the message under the
+cursor; or at the edge of the sidebar. While a picker is open or a prompt is typed, that
+has it, and there is no such line. The cursor says the same: solid where the keyboard
+is, an outline in the others.
 
-**Keys of the moment.** Four or five in the status line, 12 apart: the key in its
-cap, then one word for what it does, both `tertiary`. The way back is first. Where
-there is no room they go from the end, and the way back never does. They are those
-of what has the keyboard, so they also say what that is: `i write` over the messages,
-`⏎ send` in the composer. A click does what the key does. A setting shows them only
-where there is a way back, or not at all.
+**Status line.** One line, 26 tall, under the windows, a hairline above it, in segments
+14 apart. First the mode, semibold on its own ground over the full height, at least 92
+wide so that a change moves nothing: Normal, Prompt, Pick and Command `accent`, Insert
+`added`, Visual `magenta`, Program `program`. Then the mark and the name; `git-branch`
+and the branch, or the icon and path of the text; `+18 −8` of the working tree in
+`added` and `danger`. At the right the keys typed so far, those of the moment, the
+attention dot with how many sessions wait and the keys that lead to the next, the place
+in the text. A message takes the place of the segments, an error with `circle-alert` in
+danger. A search or a new name is typed in this line.
+
+**Keys of the moment.** Four or five in the status line, 14 apart: the key in its cap,
+6, then one word for what it does, both `tertiary`. The way back is first; the one out
+of a program stands right beside its mode instead. Where there is no room they go from
+the end, and the way back never does. What the window is about may take three fifths of
+the room before they go, a message all it needs. They are those of what has the
+keyboard, so they also say what that is: `i write` over the messages, `⏎ send` in the
+composer. A click does what the key does. A setting shows them only where there is a way
+back, or not at all.
 
 **Hints.** After 200 ms on a key that others can follow, a raised panel over the status line, as wide
 as the windows: columns 40 apart, read downwards, 24 a row; the key in `accent`,
 an icon, then what it does in ink, or a group's name and `…` in `magenta`.
 
-**Picker.** A panel, 640 wide, its top at 14 % of the height so that it does
-not move while the list grows. Its title (12 semibold, secondary); the query,
-40 tall, led by `search`; what is typed, and the
-likeliest completion behind it in tertiary; a hairline; at most 12 rows of 32:
-an icon or a session's mark, the text, its matched letters semibold and the
-others secondary, a quiet detail at the right. The chosen row has the pressed
-fill. No dimming behind it; an empty window shows nothing meanwhile. Rows of
+**Picker.** A panel, 640 wide, its top at 14 % of the height so that it does not move
+while the list grows. Its title (12 semibold, secondary); the query, 40 tall, led by
+`search`; what is typed, and the likeliest completion behind it in tertiary; a hairline;
+at most 12 rows of 32: an icon or a session's mark, the text, its matched letters
+semibold and the others secondary, a quiet detail at the right. The chosen row has the
+pressed fill. No dimming behind it; an empty window shows nothing meanwhile. Rows of
 several kinds stand under names (12, tertiary): *Open* sessions and *Earlier*
-conversations, machines nearby and those of the SSH configuration.
+conversations, machines nearby and those of the SSH configuration. The numbers of
+sessions are a column of their own before the names, right aligned in `tertiary`; the
+keys that do what a row does stand in their cap at the right. Of a window that was just
+split it is in that window, 12 from its sides, its top at 14 % of the window's height.
+Narrower than 480 it leaves out the folders of sessions, and narrower than 288 the keys.
 
-**Command line.** The picker once more, opened by `:`, which stands in `secondary`
-before what is typed and cannot be deleted. The first row is what the line would do;
-under it stand the commands that match, each with its keys in their cap at the
-right, or its name in the line where it has none.
+**Command line.** The picker once more, opened by `:`, which stands in `secondary` in
+the place of `search`, right before what is typed, and cannot be deleted. Both are in
+the terminal's font, 13. The first row is what the line would do; under it stand the
+commands that match, each with its keys in their cap at the right, or its name in the
+line where it has none.
 
 **New session.** The picker again, and it asks for a folder. The list keeps the
 room of 8 rows, 268, whatever it holds, so that what stands under it does not
@@ -488,10 +504,10 @@ instead.
 - An opened step shows its input and the end of its output below it, on
   `code`, radius 8, indented to its words, 12 / 20; the last line says how
   much is not shown and the key that shows it.
-- The message one moved to with a key stands on `fill`, radius 12, 8 above and
-  below it and 12 beyond the column at both sides; after a click nothing is
-  marked. A copied message shows the same for a moment. A step under the cursor
-  has `pressed`.
+- While the messages have the keyboard, the one under the cursor stands on `fill`,
+  radius 12, 8 above and below it and 12 beyond the column at both sides, in the frame
+  of what has the keyboard. A copied message shows the same for a moment. A step under
+  the cursor has `pressed` and that frame.
 - **Activity**: while the agent works, the spinner and what it says it does,
   one
   line in secondary 13, under all that was written so far.
@@ -524,32 +540,32 @@ Send is on the accent when there is something to send, on the fill otherwise;
 while the agent works and the text is empty it is a stop square. The composer
 grows to two fifths of the window, then its text scrolls. In Insert mode it has
 the system's caret; in Normal mode a block cursor in ink, an outline when the
-window has not the keyboard; a selection in accent soft. Its hairline does not
-change with the mode: the status line says it.
+window has not the keyboard; a selection in accent soft. While it has the
+keyboard its hairline is a line of 1 in `accent`, in every mode alike: the status
+line says which.
 
 **Offers.** A panel with a shadow, 6 above the composer and as wide, at most 8
 rows: the name in ink with its matched letters semibold, in a column of 132,
 then the detail in secondary 12, cut at one line. The chosen row has
 `pressed`.
 
-**Question card.** In the composer's place, the same panel, 14 inside. A title
-line, 14 semibold: for an approval `shield` in attention and what it is, `Run
-a command`; for a question `message-circle-question` in secondary and its
-title; at the right the agent, quiet. Then what it asks or says about it; the
-command on `code`, radius 8, in the terminal's font; the answers as rows, each
-led by its number as a key, the explanation on a second line (12 / 16,
-secondary), the chosen one on `pressed`. `Recommended` is a tag (18 tall, 12,
-on the fill) when the agent says so. The refusal is in danger, an answer in
-your own words in secondary. The row at the bottom is quiet: `⇥` for the
-agent's own dialog. The answers keep the agent's words and order.
+**Question card.** In the composer's place, the same panel, 14 inside. A title line, 14
+semibold: for an approval `shield` in attention and what it is, `Run a command`; for a
+question `message-circle-question` in secondary and its title; at the right the agent,
+quiet. Then what it asks or says about it; the command on `code`, radius 8, in the
+terminal's font; the answers as rows, each led by its number as a key, the explanation
+on a second line (12 / 16, secondary), the chosen one on `pressed`. It has the
+composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
+fill) when the agent says so. The refusal is in danger, an answer in your own words in
+secondary. The row at the bottom is quiet: `⇥` for the agent's own dialog. The answers
+keep the agent's words and order.
 
-**Popup.** What the agent opens itself, as its real terminal, cut to the rows
-that belong to it: a panel on `background` with a shadow, as wide as the
-column, 12 inside, under a quiet title row (32: the mark and the agent, 12
-semibold in secondary; at the right the keys that close or move away from it).
-What opens in place stands at the bottom of the column, over the composer;
-what takes the whole screen stands in the middle of the window. Nothing behind
-it is dimmed.
+**Popup.** What the agent opens itself, as its real terminal, cut to the rows that
+belong to it: a panel on `background` with a shadow, as wide as the column, 12 inside,
+under a quiet title row (32: the mark and the agent, 12 semibold in secondary; at the
+right the keys that lead out of it). What opens in place stands at the bottom of the
+column, over the composer; what takes the whole screen stands in the middle of the
+window. Nothing behind it is dimmed.
 
 **Empty window.** Our mark, 72 in `pressed`, and under it the keys that start
 something, centred, in two columns: the keys right aligned, and what they do.

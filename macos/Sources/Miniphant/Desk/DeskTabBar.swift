@@ -99,7 +99,10 @@ struct DeskTabBar: View {
             .help(words)
             .contextMenu {
                 ForEach(range, id: \.self) { index in
-                    Button(tabs[index].title) { select(index) }
+                    Button(
+                        [tabs[index].number, tabs[index].title].compactMap { $0 }
+                            .joined(separator: " ")
+                    ) { select(index) }
                 }
             }
             .accessibilityLabel(words)
@@ -120,6 +123,13 @@ struct DeskTabBar: View {
             Button(action: select) {
                 HStack(spacing: Space.x6) {
                     if let icon = tab.icon { AgentMark(icon: icon, size: Size.smallIcon) }
+                    if let number = tab.number {
+                        Text(number)
+                            .font(TextStyle.body.font())
+                            .monospacedDigit()
+                            .foregroundStyle(theme.tertiary)
+                            .fixedSize()
+                    }
                     Text(tab.title)
                         .font(TextStyle.body.font(tab.current ? .medium : .regular))
                         .lineLimit(1)
@@ -156,7 +166,7 @@ struct DeskTabBar: View {
             }
             .onHover { hovered = $0 }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(tab.title)
+            .accessibilityLabel([tab.number, tab.title].compactMap { $0 }.joined(separator: " "))
             .accessibilityValue(tab.waiting ? lang.t("waits for you", "待っています") : "")
             .accessibilityAddTraits(tab.current ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(.default, select)

@@ -269,7 +269,8 @@ struct SettingsRows {
                 }),
             PageRow(
                 id: "keys.own", icon: "file-text", title: lang.t("Your own keys", "キーの変更"),
-                detail: lang.t("In the configuration file", "設定ファイルで変更します"),
+                detail: lang.t(
+                    "By mode, in the configuration file", "モードごとに、設定ファイルで変更します"),
                 control: .button(lang.t("Open", "開く")) { desk.openConfig() }),
         ]
         if sections.isEmpty { return [RowSection(id: "keys", rows: more)] }

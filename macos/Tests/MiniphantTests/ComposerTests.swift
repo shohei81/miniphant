@@ -291,11 +291,15 @@ private final class Foot {
         field = try #require(find(in: host))
     }
 
-    /// As long as SwiftUI and the field take to answer each other.
+    /// As long as SwiftUI and the field take to answer each other: until nothing
+    /// has moved four times in a row, which takes longer beside other tests.
     func settle() async throws {
-        for _ in 0..<4 {
+        var (still, last) = (0, NSRect.zero)
+        for _ in 0..<100 where still < 4 {
             try await Task.sleep(for: .milliseconds(10))
             window.contentView?.layoutSubtreeIfNeeded()
+            still = field.visibleRect == last ? still + 1 : 0
+            last = field.visibleRect
         }
     }
 

@@ -1,3 +1,4 @@
+import MphantFFI
 import SwiftUI
 
 /// A window with nothing in it yet: the keys that start something. While a
@@ -8,6 +9,8 @@ struct DeskEmptyView: View {
     let keys: [(keys: String, title: String)]
     let starting: Bool
     let problem: String?
+    /// The keys `problem` names.
+    let problemKeys: [DeskSpan]
     /// A click on one of `keys`, by its place.
     let onRun: (Int) -> Void
     @Environment(\.appLanguage) private var lang
@@ -24,9 +27,20 @@ struct DeskEmptyView: View {
                 LoadingLine(text: lang.t("Starting the session", "セッションを起動しています"))
             } else {
                 if let problem {
-                    ErrorLine(message: problem)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: Size.sheet)
+                    Group {
+                        if problemKeys.isEmpty {
+                            ErrorLine(message: problem)
+                        } else {
+                            // It has ended, as the user wanted.
+                            ViewThatFits(in: .horizontal) {
+                                KeyedText(text: problem, keys: problemKeys)
+                                Text(problem).text(.body)
+                            }
+                            .foregroundStyle(theme.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Size.sheet)
                 }
                 Grid(alignment: .leading, horizontalSpacing: Space.x14, verticalSpacing: Space.x6) {
                     ForEach(keys.indices, id: \.self) { index in

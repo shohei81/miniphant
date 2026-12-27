@@ -40,7 +40,9 @@ struct ConversationView: View {
                 ConversationColumn(
                     entries: shown, sent: window.outgoing,
                     turns: execution ? Turn.starting(in: entries) : [:],
-                    cursor: ConversationCursor(window), move: model.desk.moves[window.id],
+                    cursor: ConversationCursor(
+                        window, hasKeyboard: model.desk.shown.hasKeyboard(window)),
+                    move: model.desk.moves[window.id],
                     execution: execution, alone: alone, actions: actions
                 )
                 .of(ref)
@@ -135,6 +137,8 @@ struct ConversationCursor: Equatable {
     var window: UInt32 = 0
     /// Whether the cursor is drawn: the user went to it, or copied there.
     var shows = false
+    /// The messages have the keyboard.
+    var hasKeyboard = false
     var block: UInt64?
     var step: UInt64?
     var unfolded: [UInt64] = []
@@ -143,10 +147,11 @@ struct ConversationCursor: Equatable {
 }
 
 extension ConversationCursor {
-    init(_ window: DeskWindow) {
+    init(_ window: DeskWindow, hasKeyboard: Bool) {
         self.init(
             window: window.id,
             shows: window.marked && window.focused && window.part == .reading,
+            hasKeyboard: hasKeyboard,
             block: window.block, step: window.step, unfolded: window.unfolded,
             opened: window.opened, whole: window.whole)
     }
@@ -307,6 +312,7 @@ struct ConversationColumn: View, Equatable {
             entry: entry, steps: steps,
             isHere: cursor.shows && cursor.block == entry.id && cursor.step == nil,
             step: cursor.shows ? cursor.step.flatMap { isOne($0) ? $0 : nil } : nil,
+            framed: cursor.shows && cursor.hasKeyboard && cursor.block == entry.id,
             opened: cursor.opened.filter(isOne), whole: cursor.whole.filter(isOne),
             execution: execution, window: cursor.window, actions: actions,
             onPlace: { scroll.put(step: $0, at: $1) }
@@ -505,6 +511,8 @@ private struct EntryView: View, Equatable {
     let isHere: Bool
     /// The step the cursor is drawn on.
     let step: UInt64?
+    /// What the cursor is on has the frame of what has the keyboard.
+    let framed: Bool
     /// Its steps that are open, and those that show all lines.
     let opened: [UInt64]
     let whole: [UInt64]
@@ -519,7 +527,8 @@ private struct EntryView: View, Equatable {
     /// The actions do the same as before.
     nonisolated static func == (one: Self, other: Self) -> Bool {
         one.entry == other.entry && one.steps == other.steps && one.isHere == other.isHere
-            && one.step == other.step && one.opened == other.opened && one.whole == other.whole
+            && one.step == other.step && one.framed == other.framed && one.opened == other.opened
+            && one.whole == other.whole
             && one.execution == other.execution && one.window == other.window
     }
 
@@ -531,6 +540,7 @@ private struct EntryView: View, Equatable {
                     // Around the text and beyond the column, so nothing moves.
                     RoundedRectangle(cornerRadius: Radius.field)
                         .fill(theme.fill)
+                        .holdsKeyboard(framed, radius: Radius.field)
                         .padding(.horizontal, -Space.x12)
                         .padding(.vertical, -Space.x8)
                 }
@@ -568,7 +578,7 @@ private struct EntryView: View, Equatable {
 
     private var list: some View {
         DeskStepsView(
-            steps: steps, unbroken: execution, here: step, opened: opened,
+            steps: steps, unbroken: execution, here: step, framed: framed, opened: opened,
             onClick: { seq, open in
                 actions.click(.step(window: window, seq: seq, open: open))
             }, onFollow: { actions.click(.follow(window: window, seq: $0)) }, onPlace: onPlace

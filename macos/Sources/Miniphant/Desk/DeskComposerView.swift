@@ -93,11 +93,7 @@ struct DeskComposerView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: actions.ground)
         .panel()
-        .overlay {
-            if targeted {
-                RoundedRectangle(cornerRadius: Radius.panel).strokeBorder(theme.accent)
-            }
-        }
+        .holdsKeyboard(focused || targeted, radius: Radius.panel)
         .onDrop(of: [.fileURL, .image], isTargeted: $targeted) { providers in
             Task {
                 let drops = await Self.load(providers)

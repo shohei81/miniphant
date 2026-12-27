@@ -16,7 +16,7 @@ struct SidebarView: View {
         VStack(spacing: Space.x10) {
             VStack(spacing: 0) {
                 CommandRow(
-                    model: model, icon: .plus, title: lang.t("New session", "新規セッション"),
+                    model: model, icon: .plus, title: lang.t("New session", "新しいセッション"),
                     command: "agent.new", usable: usable)
                 CommandRow(
                     model: model, icon: .history,
@@ -263,7 +263,7 @@ struct MachineActions: View {
 /// A session: the mark of its agent, its name, quietly what it is called, a
 /// pin when it is pinned, and one trailing mark or the age of what it last
 /// did. A second line only for what matters now: what it asks, or what it
-/// does.
+/// does. A bar at its edge says that a window here shows it.
 private struct SessionRow: View {
     let model: AppModel
     let session: Session
@@ -288,18 +288,15 @@ private struct SessionRow: View {
                 .frame(width: Size.iconSlot, height: TextStyle.name.lineHeight)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.x8) {
-                    HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
-                        Text(session.name)
-                            .text(.name)
-                            .lineLimit(1)
-                            .layoutPriority(1)
+                    NameLine(spacing: Space.x8, tells: !detail.isEmpty) {
+                        Text(row.name).text(.name).lineLimit(1)
+                    } detail: {
                         Text(detail)
                             .text(.detail)
                             .foregroundStyle(theme.tertiary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     if row.pinned {
                         Icon(.pin, size: Size.smallIcon)
                             .foregroundStyle(theme.tertiary)
@@ -328,6 +325,17 @@ private struct SessionRow: View {
         .padding(.top, 5)
         .padding(.bottom, row.note == nil ? 5 : 6)
         .rowFace(selected: selected, chosen: here)
+        .background(
+            row.selected && !here ? theme.accentSoft : .clear,
+            in: RoundedRectangle(cornerRadius: Radius.row)
+        )
+        .overlay(alignment: .leading) {
+            if row.onShow {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(theme.tertiary)
+                    .frame(width: 2, height: Size.icon)
+            }
+        }
         .opacity(dimmed ? Strength.dimmed : 1)
         .onTapGesture { open(NSEvent.modifierFlags.contains(.command)) }
         .onHover { hovered = $0 }
@@ -337,17 +345,20 @@ private struct SessionRow: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [session.id, session.name, session.agent ?? lang.t("shell", "シェル"), detail]
+            [session.id, row.name, session.agent ?? lang.t("shell", "シェル"), detail]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
         )
         .accessibilityValue(
             [
                 row.pinned ? lang.t("pinned", "ピン留め") : "",
+                row.onShow ? lang.t("on show", "表示中") : "",
                 Mark(session.status).label(in: lang), crew, row.note ?? "",
             ].filter { !$0.isEmpty }
                 .joined(separator: ", ")
         )
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(
+            selected || row.selected ? [.isButton, .isSelected] : .isButton
+        )
         .accessibilityAction { open(false) }
         .accessibilityAction(named: endWords) { end?() }
     }
@@ -357,7 +368,7 @@ private struct SessionRow: View {
     /// What tells sessions of the same name apart: their number, and what the
     /// terminal is called, which is what the agent works on.
     private var detail: String {
-        let title = session.title.flatMap { $0 == session.name ? nil : $0 }
+        let title = session.title.flatMap { $0 == row.name ? nil : $0 }
         return [row.mark, title].compactMap { $0 }.joined(separator: " ")
     }
 

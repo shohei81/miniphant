@@ -3,35 +3,48 @@ import SwiftUI
 
 /// The one line under the windows, in segments: the mode on a ground of its
 /// own colour, the session of the focused window with its branch and what
-/// changed there, or the last message; at the right the keys typed so far, how
-/// many sessions wait, and the place in the text. A prompt is typed in it.
+/// changed there, or the last message; at the right the keys typed so far, those
+/// that count now, how many sessions wait, and the place in the text. A prompt is
+/// typed in it.
 struct DeskStatusView: View {
     let status: DeskStatusLine
     let mode: DeskMode
-    /// The name of the mode.
-    let words: String
     let prompt: DeskPrompt?
     /// Of what the focused window shows beside a session's own screen.
     let detailIcon: String?
     let onType: (String) -> Void
-    /// A click on the sessions that wait.
-    let onWaiting: () -> Void
+    /// A click on a key, or on the sessions that wait, by the command.
+    let onRun: (String) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
-    static let height: CGFloat = 26
+    nonisolated static let height: CGFloat = 26
 
     var body: some View {
         VStack(spacing: 0) {
             Line()
-            HStack(spacing: Space.x14) {
-                modeSegment
-                middle
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if !status.pending.isEmpty {
-                    KeyText(keys: status.pending)
-                        .foregroundStyle(theme.ink)
+            let (out, keys) = moment
+            HStack(spacing: Self.gap) {
+                HStack(spacing: Space.x10) {
+                    modeSegment
+                    if let out { MomentView(key: out, onRun: onRun) }
                 }
+                MomentRoom(
+                    kept: keys.prefix { $0.back }.count,
+                    share: prompt == nil && status.message == nil ? 0.6 : 1
+                ) {
+                    HStack(spacing: Self.gap) {
+                        middle
+                        if !status.pending.isEmpty {
+                            Spacer(minLength: 0)
+                            KeyText(keys: status.pending)
+                                .foregroundStyle(theme.ink)
+                        }
+                    }
+                    ForEach(keys.indices, id: \.self) { MomentView(key: keys[$0], onRun: onRun) }
+                }
+                .clipped()
+                .accessibilityElement(children: .contain)
                 if status.waiting > 0 { waiting }
                 if !status.ruler.isEmpty {
                     Text(status.ruler)
@@ -49,6 +62,16 @@ struct DeskStatusView: View {
         .accessibilityLabel(lang.t("Status line", "ステータス行"))
     }
 
+    nonisolated fileprivate static let gap = Space.x14
+
+    /// In a program the way out stands right beside the mode.
+    private var moment: (out: DeskMomentKey?, keys: [DeskMomentKey]) {
+        guard mode == .program, let first = status.moment.first, first.back else {
+            return (nil, status.moment)
+        }
+        return (first, Array(status.moment.dropFirst()))
+    }
+
     private var modeSegment: some View {
         let look =
             switch mode {
@@ -57,7 +80,7 @@ struct DeskStatusView: View {
             case .visual, .visualLine: theme.modeVisual
             case .program: theme.modeProgram
             }
-        return Text(words)
+        return Text(status.mode)
             .font(TextStyle.label.font(.semibold))
             .tracking(0.24)
             .foregroundStyle(look.ink)
@@ -67,7 +90,7 @@ struct DeskStatusView: View {
             .frame(minWidth: 92)
             .frame(maxHeight: .infinity)
             .background(look.ground)
-            .accessibilityLabel(lang.t("Mode", "モード") + ", " + words)
+            .accessibilityLabel(lang.t("Mode", "モード") + ", " + status.mode)
     }
 
     @ViewBuilder private var middle: some View {
@@ -86,10 +109,7 @@ struct DeskStatusView: View {
         } else if let message = status.message {
             HStack(spacing: Space.x6) {
                 if message.error { Icon(.circleAlert, size: Size.smallIcon) }
-                Text(message.text)
-                    .font(TextStyle.detail.font())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                KeyedText(text: message.text, keys: message.keys)
             }
             .foregroundStyle(message.error ? theme.danger : theme.ink)
             .help(message.text)
@@ -98,6 +118,9 @@ struct DeskStatusView: View {
                 HStack(spacing: Space.x6) {
                     if let icon = status.icon {
                         AgentMark(icon: icon, size: Size.smallIcon)
+                    }
+                    if let number = status.number {
+                        Text(number).monospacedDigit().foregroundStyle(theme.tertiary)
                     }
                     Text(status.name)
                         .foregroundStyle(theme.ink)
@@ -132,18 +155,70 @@ struct DeskStatusView: View {
             : lang.t(
                 "\(status.waiting) sessions wait for you",
                 "\(status.waiting)個のセッションが待っています")
-        return Button(action: onWaiting) {
+        return Button {
+            onRun("waiting.next")
+        } label: {
             HStack(spacing: Space.x6) {
                 AttentionDot()
                 Text("\(status.waiting)")
                     .font(TextStyle.detail.font())
                     .monospacedDigit()
                     .foregroundStyle(theme.ink)
+                if !status.waitingKey.isEmpty { KeyLabel(keys: status.waitingKey) }
             }
+            .fixedSize()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(words)
         .accessibilityLabel(words)
+    }
+}
+
+/// What the status line is about, and right of it the keys that count now, as
+/// many as there is room for: they go from the end, but not the first `kept`.
+struct MomentRoom: Layout {
+    let kept: Int
+    /// How much of the width what it is about may ask for before they go.
+    let share: CGFloat
+
+    /// How many keys of these widths there is room for.
+    static func count(
+        of widths: [CGFloat], kept: Int, beside wanted: CGFloat, in width: CGFloat
+    ) -> Int {
+        var taken = wanted
+        for (index, one) in widths.enumerated() {
+            taken += DeskStatusView.gap + one
+            if index >= kept, taken > width { return index }
+        }
+        return widths.count
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(
+            width: proposal.width ?? 600, height: proposal.height ?? DeskStatusView.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        guard let middle = subviews.first else { return }
+        let gap = DeskStatusView.gap
+        let widths = subviews.dropFirst().map { $0.sizeThatFits(.unspecified).width }
+        let wanted = min(middle.sizeThatFits(.unspecified).width, bounds.width * share)
+        let count = Self.count(of: widths, kept: kept, beside: wanted, in: bounds.width)
+        let taken = widths.prefix(count).reduce(0) { $0 + gap + $1 }
+        middle.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+            proposal: .init(width: max(0, bounds.width - taken), height: bounds.height))
+        var x = bounds.maxX - taken + gap
+        for (index, view) in subviews.dropFirst().enumerated() {
+            // Out of sight and out of reach.
+            let place = index < count ? x : bounds.maxX + 10_000
+            view.place(
+                at: CGPoint(x: place, y: bounds.midY), anchor: .leading,
+                proposal: .init(width: widths[index], height: bounds.height))
+            x += widths[index] + gap
+        }
     }
 }

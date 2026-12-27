@@ -14,6 +14,8 @@ struct DeskField: NSViewRepresentable {
     var ghost = ""
     var placeholder = ""
     var style = TextStyle.chat
+    /// The terminals' font instead, for a line of commands.
+    var mono: MonoFont?
     let label: String
     /// Not told while an input method composes: half a word finds nothing.
     let onType: (String) -> Void
@@ -27,7 +29,7 @@ struct DeskField: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> DeskFieldView {
-        let view = DeskFieldView(size: style.size)
+        let view = DeskFieldView(font: mono?.font() ?? .systemFont(ofSize: style.size))
         view.field.stringValue = text
         return view
     }
@@ -59,9 +61,9 @@ final class DeskFieldView: NSView, NSTextFieldDelegate {
     var quiet = NSColor.placeholderTextColor
     var caret = NSColor.textColor
 
-    init(size: CGFloat) {
+    init(font: NSFont) {
         super.init(frame: .zero)
-        field.font = .systemFont(ofSize: size)
+        field.font = font
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none

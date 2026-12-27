@@ -65,6 +65,87 @@ struct KeyLabel: View {
     }
 }
 
+/// A sentence on one line with the keys it names in caps. Where there is little
+/// room its beginning is cut, never a key.
+struct KeyedText: View {
+    let text: String
+    let keys: [DeskSpan]
+
+    var body: some View {
+        let parts = Self.parts(of: text, keys: keys)
+        HStack(spacing: Space.x6) {
+            ForEach(parts.indices, id: \.self) { index in
+                switch parts[index] {
+                case .words(let words):
+                    Text(words)
+                        .font(TextStyle.detail.font())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(index == 0 ? 0 : 1)
+                case .keys(let keys): KeyLabel(keys: keys, sought: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+
+    enum Part: Equatable {
+        case words(String)
+        case keys(String)
+    }
+
+    /// The caps stand apart from the words by themselves.
+    nonisolated static func parts(of text: String, keys: [DeskSpan]) -> [Part] {
+        let all = Array(text)
+        var parts: [Part] = []
+        var at = 0
+        func add(_ range: Range<Int>, _ part: (String) -> Part) {
+            let words = String(all[range]).trimmingCharacters(in: .whitespaces)
+            if !words.isEmpty { parts.append(part(words)) }
+        }
+        for key in keys {
+            let from = min(max(at, Int(key.start)), all.count)
+            let to = min(max(from, Int(key.end)), all.count)
+            add(at..<from, Part.words)
+            add(from..<to, Part.keys)
+            at = to
+        }
+        add(at..<all.count, Part.words)
+        return parts
+    }
+}
+
+/// A key that counts now, and what it does. A click does the same.
+struct MomentView: View {
+    let key: DeskMomentKey
+    let onRun: (String) -> Void
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        let lit = hovered && !key.command.isEmpty
+        Button {
+            onRun(key.command)
+        } label: {
+            HStack(spacing: Space.x6) {
+                KeyLabel(keys: key.shown, sought: lit)
+                Text(key.text)
+                    .font(TextStyle.detail.font())
+                    .foregroundStyle(lit ? theme.ink : theme.tertiary)
+                    .lineLimit(1)
+            }
+            .fixedSize()
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .allowsHitTesting(!key.command.isEmpty)
+        .onHover { hovered = $0 }
+    }
+}
+
 /// Keys in symbols, in the system's font. Space is drawn: the sign fonts have
 /// for it is hardly seen.
 struct KeyText: View {

@@ -9,6 +9,8 @@ struct DeskStepsView<Detail: View>: View {
     let unbroken: Bool
     /// The one the cursor is on.
     let here: UInt64?
+    /// It has the frame of what has the keyboard.
+    let framed: Bool
     /// Those that are open.
     let opened: [UInt64]
     /// A click on a step; `open` when it shows or hides what is in it.
@@ -24,7 +26,7 @@ struct DeskStepsView<Detail: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(steps, id: \.seq) { step in
                 let open = opened.contains(step.seq)
-                StepRow(step: step, here: step.seq == here, open: open) {
+                StepRow(step: step, here: step.seq == here, framed: framed, open: open) {
                     onClick(step.seq, $0)
                 }
                 .overlay(alignment: .trailing) {
@@ -68,6 +70,7 @@ struct StepID: Hashable {
 private struct StepRow: View {
     let step: DeskStep
     let here: Bool
+    let framed: Bool
     let open: Bool
     let onClick: (_ open: Bool) -> Void
     @Environment(\.appLanguage) private var lang
@@ -116,6 +119,7 @@ private struct StepRow: View {
                 here ? theme.pressed : hovered ? theme.fill : .clear,
                 in: RoundedRectangle(cornerRadius: Radius.row)
             )
+            .holdsKeyboard(here && framed, radius: Radius.row)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

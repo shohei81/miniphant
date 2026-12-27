@@ -2,11 +2,39 @@ import ConnectionRules
 import MphantFFI
 import SwiftUI
 
+/// The picker with what its buttons do, over everything or in the window it is
+/// for.
+struct WindowPicker: View {
+    let model: AppModel
+    let picker: DeskPicker
+    /// The window that was just split off; none for all of the app's.
+    var place: CGRect?
+
+    var body: some View {
+        let desk = model.desk
+        DeskPickerView(
+            picker: picker, place: place, said: desk.shown.status.message, onType: desk.typed,
+            onPick: { desk.click(.pick(index: UInt32($0))) },
+            onAway: { desk.click(.away) },
+            onConnect: { desk.click(.connect(answer: $0)) },
+            onStrip: { desk.click(.strip(part: $0)) }, looks: model.findsNearby,
+            access: model.nearbyAccess,
+            onLook: {
+                desk.click(.away)
+                model.settings = .permissions
+            }
+        )
+    }
+}
+
 /// The picker over the windows: a field for the query, and what it finds.
 /// The desk moves the choice; a click takes a row, one beside the panel
 /// closes it.
 struct DeskPickerView: View {
     let picker: DeskPicker
+    let place: CGRect?
+    /// The last message, which may stand below the list, too.
+    let said: DeskMessage?
     let onType: (String) -> Void
     let onPick: (Int) -> Void
     let onAway: () -> Void
@@ -33,21 +61,28 @@ struct DeskPickerView: View {
 
     var body: some View {
         GeometryReader { area in
-            ZStack(alignment: .top) {
+            let place = place ?? CGRect(origin: .zero, size: area.size)
+            let side = self.place == nil ? Space.x24 : Space.x12
+            let width = min(Self.width, max(0, place.width - side * 2))
+            ZStack(alignment: .topLeading) {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onAway)
                     .accessibilityHidden(true)
-                panel(height: area.size.height)
-                    .frame(width: min(Self.width, max(0, area.size.width - Space.x24 * 2)))
+                panel(CGSize(width: width, height: place.height))
+                    .frame(width: width)
                     // Its top stays while the list under it grows and shrinks.
-                    .padding(.top, max(Space.x24, area.size.height * 0.14))
+                    .offset(
+                        x: place.minX + ((place.width - width) / 2).rounded(),
+                        y: place.minY + max(side, (place.height * 0.14).rounded()))
             }
-            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
-    private func panel(height: CGFloat) -> some View {
+    /// It is the line after `:`, typed in the terminals' font.
+    private var isLine: Bool { !picker.prefix.isEmpty }
+
+    private func panel(_ room: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(picker.title)
                 .text(.label, .semibold)
@@ -59,7 +94,7 @@ struct DeskPickerView: View {
             if let connect = picker.connect, connect.state != .connecting {
                 ConnectView(connect: connect, answer: onConnect)
             } else {
-                choices(height: height)
+                choices(room)
             }
         }
         .panel(floats: true)
@@ -68,14 +103,15 @@ struct DeskPickerView: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private func choices(height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func choices(_ room: CGSize) -> some View {
+        let height = room.height
+        return VStack(alignment: .leading, spacing: 0) {
             query
                 .padding(.horizontal, Space.x16)
                 .frame(height: Size.query)
             if !picker.rows.isEmpty || picker.looking != nil {
                 Line()
-                list(height: height)
+                list(room)
             } else if !picker.busy, !picker.query.isEmpty,
                 // A footnote says that something may have been missed.
                 picker.footnote.isEmpty || !picker.strip.isEmpty
@@ -103,12 +139,23 @@ struct DeskPickerView: View {
                     .padding(.bottom, Space.x6)
             }
             if !picker.footnote.isEmpty {
-                DetailText(picker.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
+                footnote
                     .padding(.horizontal, Space.x16)
                     .padding(.top, picker.tree.isEmpty ? Space.x4 : 0)
                     .padding(.bottom, Space.x12)
             }
+        }
+    }
+
+    @ViewBuilder private var footnote: some View {
+        let text = DetailText(picker.footnote).fixedSize(horizontal: false, vertical: true)
+        if let said, said.text == picker.footnote, !said.keys.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                KeyedText(text: said.text, keys: said.keys).foregroundStyle(theme.secondary)
+                text
+            }
+        } else {
+            text
         }
     }
 
@@ -152,9 +199,19 @@ struct DeskPickerView: View {
 
     private var query: some View {
         HStack(spacing: Space.x8) {
-            Icon(.search).foregroundStyle(theme.tertiary)
+            if isLine {
+                // Right before the text, which keeps its rail.
+                Text(picker.prefix)
+                    .font(Font(theme.mono.sized(TextStyle.body.size).font()))
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: Size.icon, alignment: .trailing)
+                    .offset(x: Space.x8)
+            } else {
+                Icon(.search).foregroundStyle(theme.tertiary)
+            }
             DeskField(
                 text: picker.query, ghost: picker.ghost, placeholder: picker.placeholder,
+                mono: isLine ? theme.mono.sized(TextStyle.body.size) : nil,
                 label: picker.title, onType: onType)
             Spinner()
                 .opacity(picker.busy ? 1 : 0)
@@ -162,8 +219,11 @@ struct DeskPickerView: View {
         }
     }
 
-    private func list(height: CGFloat) -> some View {
+    private func list(_ room: CGSize) -> some View {
+        let height = room.height
         let marked = picker.rows.contains { $0.status != nil }
+        let numbers = picker.rows.compactMap(\.number?.count).max() ?? 0
+        let iconed = picker.rows.contains { $0.icon != nil }
         let ticked = picker.rows.contains { $0.current || $0.action != nil }
         let connecting = picker.connect?.state == .connecting
         let whole = contentHeight
@@ -181,6 +241,7 @@ struct DeskPickerView: View {
                         }
                         PickerRowView(
                             row: row, chosen: chosen, marked: marked, ticked: ticked,
+                            iconed: iconed, numbers: numbers, width: room.width,
                             connecting: chosen && connecting
                         ) {
                             onPick(index)
@@ -339,6 +400,12 @@ private struct PickerRowView: View, Equatable {
     /// Some row is the one in force, or needs something first: every row keeps
     /// the place of its tick.
     let ticked: Bool
+    /// Some row has an icon: the names of all stand on one rail.
+    let iconed: Bool
+    /// The digits of the longest number of a session: they stand in a column.
+    let numbers: Int
+    /// Of the panel. In a narrow one the names come first.
+    let width: CGFloat
     /// This machine is being added.
     let connecting: Bool
     let pick: () -> Void
@@ -346,8 +413,11 @@ private struct PickerRowView: View, Equatable {
     @Environment(\.theme) private var theme
     @ViewState private var hovered = false
 
+    private static let roomy: CGFloat = 480
+
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.row == b.row && a.chosen == b.chosen && a.marked == b.marked && a.ticked == b.ticked
+            && a.iconed == b.iconed && a.numbers == b.numbers && a.width == b.width
             && a.connecting == b.connecting
     }
 
@@ -360,6 +430,15 @@ private struct PickerRowView: View, Equatable {
                     AgentMark(icon: icon)
                         .foregroundStyle(
                             chosen ? theme.ink : row.quiet ? theme.tertiary : theme.secondary)
+                } else if iconed {
+                    Color.clear.frame(width: Size.icon, height: Size.icon)
+                }
+                if numbers > 0 {
+                    Text(row.number ?? "")
+                        .font(TextStyle.name.font())
+                        .monospacedDigit()
+                        .foregroundStyle(chosen ? theme.secondary : theme.tertiary)
+                        .frame(width: CGFloat(numbers) * 9, alignment: .trailing)
                 }
                 HStack(spacing: Space.x8) {
                     Text(
@@ -370,7 +449,7 @@ private struct PickerRowView: View, Equatable {
                     .font(TextStyle.name.font())
                     .monospacedDigit()
                     .lineLimit(1)
-                    .truncationMode(row.prose ? .tail : .middle)
+                    .truncationMode(row.prose || numbers > 0 ? .tail : .middle)
                     // Why it cannot be used yet stands beside its name.
                     if row.action != nil {
                         Text(row.detail)
@@ -381,8 +460,9 @@ private struct PickerRowView: View, Equatable {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 let aside = row.action ?? row.detail
-                if !aside.isEmpty {
-                    AtMost(width: 260) {
+                // A session's folder is mostly its name once more.
+                if !aside.isEmpty, row.number == nil || width >= Self.roomy {
+                    AtMost(width: min(260, width * 0.4)) {
                         Text(aside)
                             .font(TextStyle.detail.font())
                             .foregroundStyle(chosen ? theme.secondary : theme.tertiary)
@@ -390,6 +470,9 @@ private struct PickerRowView: View, Equatable {
                             .truncationMode(.middle)
                     }
                     .layoutPriority(1)
+                }
+                if !row.keys.isEmpty, width >= Self.roomy * 0.6 {
+                    KeyLabel(keys: row.keys, raised: chosen)
                 }
                 if marked { MarkView(mark: Mark(row.status)) }
                 if ticked {
@@ -412,7 +495,10 @@ private struct PickerRowView: View, Equatable {
         .buttonStyle(.plain)
         .padding(.horizontal, Space.x6)
         .onHover { hovered = $0 }
-        .accessibilityLabel(row.detail.isEmpty ? row.text : "\(row.text), \(row.detail)")
+        .accessibilityLabel(
+            [row.number ?? "", row.text, row.detail, KeyText.words(row.keys, lang)]
+                .filter { !$0.isEmpty }.joined(separator: ", ")
+        )
         .accessibilityValue(Mark(row.status).label(in: lang))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }

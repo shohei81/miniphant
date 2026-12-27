@@ -13,6 +13,8 @@ struct AskCardView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
+    private static let lines = 10
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x10) {
             HStack(alignment: .top, spacing: Space.x8) {
@@ -25,10 +27,18 @@ struct AskCardView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if let text = card.text {
-                Text(text)
+                let words = Text(text)
                     .text(.chat)
                     .foregroundStyle(theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // The names of many sessions scroll.
+                if text.count(where: \.isNewline) < Self.lines {
+                    words
+                } else {
+                    ScrollView { words }
+                        .frame(height: CGFloat(Self.lines) * TextStyle.chat.lineHeight)
+                }
             }
             VStack(spacing: 0) {
                 ForEach(card.choices.indices, id: \.self) { index in

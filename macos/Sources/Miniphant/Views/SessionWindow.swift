@@ -175,7 +175,9 @@ private struct WithComposer<Messages: View>: View {
         .overlay {
             if let popup = window.popup, let terminal {
                 DeskPopupView(
-                    popup: popup, icon: icon, column: column, rowHeight: terminal.grid.cell.height,
+                    popup: popup, icon: icon,
+                    leave: leave,
+                    column: column, rowHeight: terminal.grid.cell.height,
                     onAway: { model.desk.click(.away) }
                 ) {
                     TerminalView(
@@ -190,7 +192,7 @@ private struct WithComposer<Messages: View>: View {
         let id = window.id
         if let question = window.question {
             DeskQuestionView(
-                card: question,
+                card: question, focused: hasKeyboard,
                 onChoice: { desk.click(.choice(window: id, index: UInt32($0))) }
             ) {
                 if question.writing { composer }
@@ -198,6 +200,18 @@ private struct WithComposer<Messages: View>: View {
         } else {
             composer
         }
+    }
+
+    /// What leads out of the agent's own screen.
+    private var leave: String? {
+        let shown = model.desk.shown
+        let moment = shown.hasKeyboard(window) ? shown.status.moment.first(where: \.back) : nil
+        return moment?.shown ?? model.desk.keys(of: "terminal.leave")
+    }
+
+    /// The composer, or the question in its place, has the keyboard.
+    private var hasKeyboard: Bool {
+        model.desk.shown.hasKeyboard(window) && window.part == .composer
     }
 
     /// The mark of the window's agent.
@@ -214,7 +228,7 @@ private struct WithComposer<Messages: View>: View {
         if let composer = window.composer {
             DeskComposerView(
                 composer: composer, session: window.view.session, icon: icon,
-                focused: window.focused && window.part == .composer,
+                focused: hasKeyboard,
                 limit: window.frame.height * 0.4,
                 actions: ComposerActions(
                     written: { desk.written(id, $0, cursor: $1) },

@@ -60,6 +60,27 @@ import Testing
             == DeskKey(code: .char(shifted), ctrl: true, alt: false, shift: false, cmd: false))
 }
 
+@Test func keysInASentenceStandApart() {
+    typealias Part = KeyedText.Part
+    func parts(_ text: String, _ keys: (UInt32, UInt32)...) -> [Part] {
+        KeyedText.parts(of: text, keys: keys.map { DeskSpan(start: $0.0, end: $0.1) })
+    }
+    #expect(
+        parts("dotfiles has ended. ␣bu opens it again", (20, 23))
+            == [.words("dotfiles has ended."), .keys("␣bu"), .words("opens it again")])
+    #expect(parts("␣aで戻ります", (0, 2)) == [.keys("␣a"), .words("で戻ります")])
+    #expect(parts("Copied") == [.words("Copied")])
+}
+
+@Test func theWayBackIsNeverLeftOutOfTheStatusLine() {
+    // 14 apart, beside what takes 100.
+    let count = { MomentRoom.count(of: [50, 50, 50], kept: 1, beside: 100, in: $0) }
+    #expect(count(400) == 3)
+    #expect(count(291) == 2)
+    #expect(count(60) == 1)
+    #expect(MomentRoom.count(of: [50], kept: 0, beside: 100, in: 120) == 0)
+}
+
 private func folder(_ path: String, _ entries: [FileEntry]) -> Folder {
     Folder(path: path, entries: entries, truncated: false)
 }

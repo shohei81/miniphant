@@ -224,6 +224,11 @@ extension View {
         modifier(RowFace(selected: selected, chosen: chosen))
     }
 
+    /// The one frame that says which part of a window has the keyboard.
+    func holdsKeyboard(_ holds: Bool, radius: CGFloat) -> some View {
+        modifier(KeyboardFrame(holds: holds, radius: radius))
+    }
+
     /// Text in the terminals' font.
     func mono(_ weight: NSFont.Weight = .regular, size: CGFloat? = nil) -> some View {
         modifier(MonoText(weight: weight, size: size))
@@ -246,6 +251,22 @@ private struct Panel: ViewModifier {
                         radius: floats ? 20 : 0, y: floats ? 8 : 0)
             }
             .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
+    }
+}
+
+private struct KeyboardFrame: ViewModifier {
+    let holds: Bool
+    let radius: CGFloat
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if holds {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(theme.accent)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
