@@ -91,6 +91,14 @@ impl Nearby {
         }))
     }
 
+    /// The addresses of the machine `peer` ([`DeskNearby::peer`]); none once
+    /// it is not visible any more.
+    pub fn addresses(&self, peer: String) -> Vec<String> {
+        let machine = self.machine(&peer);
+        let addrs = machine.into_iter().flat_map(|machine| machine.addrs);
+        addrs.map(|addr| addr.ip().to_string()).collect()
+    }
+
     /// Asks the machine `peer` ([`DeskNearby::peer`]) to let this computer
     /// in, under the name `name`. `own` is the hub on this computer, when the
     /// app controls one: then the other machine's user can let both in to

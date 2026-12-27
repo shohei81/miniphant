@@ -504,6 +504,34 @@ fn the_list_stays_while_a_machine_is_reached() {
 }
 
 #[test]
+fn the_system_may_keep_the_app_from_the_network() {
+    let mut app = adding();
+    app.keys("<C-n><CR>");
+    connecting(&mut app, 1, ConnectState::NetworkAsked);
+    reads(&mut app);
+    assert_eq!(app.keys("<CR>"), [], "the system has the question");
+    connecting(&mut app, 1, ConnectState::NetworkDenied);
+    assert_eq!(app.keys("<CR>"), [], "it has only just come up");
+    reads(&mut app);
+    assert_eq!(app.keys("<CR>"), [Effect::NetworkSettings]);
+    assert_eq!(state(&app), Some(ConnectState::NetworkDenied));
+    // The user allows it there.
+    connecting(&mut app, 1, ConnectState::Connecting);
+    app.desk.machine_added(1, "build-01", false);
+    assert_eq!(app.shown().picker, None);
+    // What waits for the system is given up like any other.
+    for (ask, state) in [
+        (2, ConnectState::NetworkAsked),
+        (3, ConnectState::NetworkDenied),
+    ] {
+        app.keys("<Space>ma<CR>");
+        connecting(&mut app, ask, state);
+        assert_eq!(app.keys("<Esc>"), [Effect::CancelAdd { ask }]);
+        app.keys("<Esc>");
+    }
+}
+
+#[test]
 fn not_now_installs_nothing() {
     for keys in ["2", "<Down><CR>", "j<CR>", "<Esc>"] {
         let mut app = adding();

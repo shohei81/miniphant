@@ -2,6 +2,14 @@ import Foundation
 import HubSession
 import MphantFFI
 
+/// Whether a machine did not answer at all, for which macOS may be the reason.
+func isUnreached(_ error: any Error) -> Bool {
+    switch error {
+    case HostError.Unreachable, EnrollError.Unreachable, AskError.Unreachable: true
+    default: false
+    }
+}
+
 /// Why a machine was not added, in a sentence for the user. `name` is the
 /// machine's, when it is known before it answered.
 @MainActor

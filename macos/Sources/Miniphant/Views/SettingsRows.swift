@@ -514,6 +514,11 @@ struct SettingsRows {
     /// What can be done here about a machine out of reach.
     private func remedy(of machine: HubSession) -> RowControl? {
         switch machine.state {
+        case .connecting where model.kept[machine.id] == .denied,
+            .retrying where model.kept[machine.id] == .denied:
+            .button(lang.t("Open System Settings", "システム設定を開く")) {
+                LocalNetwork.openSettings()
+            }
         case .loginMissing where model.mayBringOver(machine):
             .button(lang.t("Bring its login over", "接続情報を引き継ぐ")) { model.bringOver(machine) }
         case .rejected, .loginMissing, .loginOutdated:

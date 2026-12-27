@@ -610,7 +610,10 @@ impl Desk {
         };
         let goes_on = matches!(
             adding.state,
-            ConnectState::Connecting | ConnectState::Digits { .. }
+            ConnectState::Connecting
+                | ConnectState::Digits { .. }
+                | ConnectState::NetworkAsked
+                | ConnectState::NetworkDenied
         );
         if goes_on {
             out.push(Effect::CancelAdd { ask: adding.ask });
@@ -697,6 +700,7 @@ impl Desk {
                     out.push(Effect::AcceptAsk { ask, both });
                 }
             }
+            (ConnectState::NetworkDenied, _) => out.push(Effect::NetworkSettings),
             (ConnectState::Failed { .. }, candidate) => {
                 let candidate = candidate.clone();
                 self.add_machine(candidate, out);

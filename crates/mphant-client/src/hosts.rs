@@ -38,6 +38,10 @@ use crate::{Connection, Error};
 /// The time joining has: signing in, perhaps through other machines, a login
 /// shell's start-up files, and a hub that is started.
 const COMMAND: Duration = Duration::from_secs(90);
+/// How long `ssh` may take to read the configuration, and the most machines it
+/// goes through on the way to another.
+const READING: Duration = Duration::from_secs(5);
+const MAX_JUMPS: usize = 8;
 /// How long `ssh` may take to say why it gave up, once its stream has ended.
 const LAST_WORDS: Duration = Duration::from_secs(2);
 /// The most read of what a command prints.
@@ -124,6 +128,13 @@ pub async fn ssh_add(
     step: &(dyn Fn(Step) + Send + Sync),
 ) -> Result<Joined, HostError> {
     Host::new(host)?.join(device, step).await
+}
+
+/// The address or name this computer itself connects to on the way to `host`:
+/// the machine's own, or that of the first one `ssh` goes through. None when a
+/// command of the user's leads there.
+pub async fn first_hop(host: &str) -> Option<String> {
+    Host::new(host).ok()?.first_hop().await
 }
 
 /// `argv` as one line for a shell.
@@ -233,6 +244,33 @@ impl Host {
             Err(Error::Unreachable(why)) => Err(HostError::Unreachable(why)),
             Err(error) => Err(HostError::Failed(error.to_string())),
         }
+    }
+
+    /// See [`first_hop`].
+    pub async fn first_hop(&self) -> Option<String> {
+        let mut name = self.name.clone();
+        for _ in 0..MAX_JUMPS {
+            let mut ssh = Command::new("ssh");
+            ssh.args(self.options())
+                .args(["-G", "--", &name])
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
+            let said = timeout(READING, ssh.output()).await.ok()?.ok()?.stdout;
+            let said = String::from_utf8_lossy(&said);
+            let value = |key: &str| {
+                let mut lines = said.lines().filter_map(|line| line.split_once(' '));
+                let value = lines.find(|(found, _)| *found == key)?.1;
+                (value != "none").then(|| value.to_owned())
+            };
+            if value("proxycommand").is_some() {
+                return None;
+            }
+            let Some(jumps) = value("proxyjump") else {
+                return value("hostname");
+            };
+            name = jump_host(jumps.split(',').next()?)?;
+        }
+        None
     }
 
     /// A stream to `addr` as the machine itself reaches it.
@@ -362,6 +400,22 @@ fn no_ssh(error: io::Error) -> HostError {
     HostError::Failed(format!("cannot run ssh: {error}"))
 }
 
+/// The host of one machine of `ProxyJump`: `[user@]host[:port]`, or the same as
+/// an `ssh://` address.
+fn jump_host(jump: &str) -> Option<String> {
+    let jump = jump.strip_prefix("ssh://").unwrap_or(jump);
+    let place = jump.rsplit_once('@').map_or(jump, |(_, place)| place);
+    let host = match place.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?.0,
+        // Without brackets, more than one colon is an IPv6 address.
+        None => match place.split_once(':') {
+            Some((host, port)) if !port.contains(':') => host,
+            _ => place,
+        },
+    };
+    is_host(host).then(|| host.to_owned())
+}
+
 /// Whether `name` can be handed to `ssh`. No more than host and user names are
 /// made of: the configuration may put it into a command of its own
 /// (`ProxyCommand`), and nothing that begins with `-` is taken for a name.
@@ -471,6 +525,33 @@ impl AsyncWrite for Tunnel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_first_machine_on_the_way_is_found_as_ssh_finds_it() {
+        let dir = std::env::temp_dir().join(format!("mphant-hops-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config");
+        let text = "Host studio\n HostName studio-mini.local\n\
+                    Host inner\n HostName 10.1.2.3\n ProxyJump me@door:2222,other\n\
+                    Host door\n HostName 192.168.1.9\n\
+                    Host six\n ProxyJump me@[fe80::9]:2222\n\
+                    Host own\n ProxyCommand nc %h %p\n\
+                    Host ring\n ProxyJump gnir\nHost gnir\n ProxyJump ring\n";
+        fs::write(&config, text).unwrap();
+        for (host, hop) in [
+            ("studio", Some("studio-mini.local")),
+            ("me@studio", Some("studio-mini.local")),
+            ("inner", Some("192.168.1.9")),
+            ("six", Some("fe80::9")),
+            ("192.168.1.20", Some("192.168.1.20")),
+            ("own", None),
+            ("ring", None),
+        ] {
+            let host = Host::with(host, Some(&config), &dir).unwrap();
+            assert_eq!(host.first_hop().await.as_deref(), hop, "{}", host.name);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_names_of_hosts_reach_ssh() {

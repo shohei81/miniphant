@@ -133,14 +133,31 @@ pub fn login_is_local(login: String) -> bool {
 /// is on its own network only.
 #[uniffi::export]
 pub fn link_on_tailscale(link: String) -> bool {
-    let address = |login: Login| match login.reach {
+    address(&link).is_some_and(|address| address.on_tailscale())
+}
+
+/// The addresses an invitation or a login names, or the machine's name on its
+/// network when it names none. Empty for a login that leads to a hub on this
+/// computer or goes through SSH.
+#[uniffi::export]
+pub fn link_addresses(link: String) -> Vec<String> {
+    let Some(Address { name, ips, .. }) = address(&link) else {
+        return Vec::new();
+    };
+    if ips.is_empty() {
+        return name.into_iter().collect();
+    }
+    ips.iter().map(ToString::to_string).collect()
+}
+
+fn address(link: &str) -> Option<Address> {
+    if let Ok(invitation) = link.parse::<Invitation>() {
+        return Some(invitation.address);
+    }
+    match link.parse::<Login>().ok()?.reach {
         Reach::Peer(address) => Some(address),
         Reach::Local(_) => None,
-    };
-    let invitation = link.parse::<Invitation>().map(|link| link.address).ok();
-    invitation
-        .or_else(|| address(link.parse().ok()?))
-        .is_some_and(|address: Address| address.on_tailscale())
+    }
 }
 
 /// Makes the key of this device, once in its life. A secret.
@@ -397,6 +414,24 @@ mod tests {
         for elsewhere in [far.to_string(), near.to_string(), String::new()] {
             assert!(!link_on_tailscale(elsewhere));
         }
+    }
+
+    #[test]
+    fn a_name_stands_for_a_machine_only_without_an_address() {
+        let login = |reach| Login {
+            reach,
+            fingerprint: [7; 32],
+            secret: [3; 32],
+        };
+        let mut address = at(&["192.168.1.20", "fd7a:115c:a1e0::7"]);
+        address.name = Some("studio.local".into());
+        let far = login(Reach::Peer(address.clone())).to_string();
+        assert_eq!(link_addresses(far), ["192.168.1.20", "fd7a:115c:a1e0::7"]);
+        address.ips.clear();
+        let named = login(Reach::Peer(address)).to_string();
+        assert_eq!(link_addresses(named), ["studio.local"]);
+        let near = login(Reach::Local("127.0.0.1:4747".parse().unwrap()));
+        assert_eq!(link_addresses(near.to_string()), [""; 0]);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import AppKit
+import ConnectionRules
 import MphantFFI
 import Testing
 
@@ -139,6 +140,8 @@ private final class StartingHub: Hub, @unchecked Sendable {
     }
     override func seen(session: String) async throws {}
     override func route() -> Route? { nil }
+    override func reconnect() { reconnects.withLock { $0 += 1 } }
+    let reconnects = Guarded(0)
     override func devices() async throws -> [DeviceInfo] { [] }
 }
 
@@ -154,13 +157,13 @@ private struct App {
     var desk: DeskModel { model.desk }
     var machine: HubSession { model.machines[0] }
 
-    init() async throws {
+    init(localNetwork: LocalNetworkPermission = .system) async throws {
         // The user's own logins and settings are not for a test.
         setenv("CFFIXED_USER_HOME", home.path, 1)
         setenv("XDG_CONFIG_HOME", home.appending(path: ".config").path, 1)
         for key in ["desk", "machines"] { UserDefaults.standard.removeObject(forKey: key) }
         _ = NSApplication.shared
-        model = AppModel()
+        model = AppModel(localNetwork: localNetwork)
         let code = String(repeating: "00", count: 32)
         let login = "mphant://127.0.0.1:1/mph1.\(code).\(code)"
         let machine = try model.connect(login: login)
@@ -186,6 +189,10 @@ private struct App {
 
     func loseConnection() {
         observer.statusChanged(status: .retrying(reason: "gone"))
+    }
+
+    func connect() {
+        observer.statusChanged(status: .connected)
     }
 
     func close() {
@@ -395,4 +402,77 @@ private func changes(_ read: () -> Void, by change: () async throws -> Void) asy
         try await wait { desk.detail(of: 3, in: ref)?.output == "read 2" }
     }
     #expect(ended && desk.detail(of: 3, in: ref)?.output == "read 2")
+}
+
+/// What macOS says about the local network, by hand.
+@MainActor
+private final class Permission {
+    private var says: [AsyncStream<LocalNetworkAccess>.Continuation] = []
+
+    var access: LocalNetworkPermission {
+        LocalNetworkPermission { _ in AsyncStream { self.says.append($0) } }
+    }
+
+    var asked: Int { says.count }
+
+    func say(_ access: LocalNetworkAccess) {
+        for one in says {
+            one.yield(access)
+            if access == .free { one.finish() }
+        }
+    }
+}
+
+@MainActor
+@Test func addingAMachineWaitsForMacOSToLetTheAppThrough() async throws {
+    let macOS = Permission()
+    let app = try await App(localNetwork: macOS.access)
+    defer { app.close() }
+    let desk = app.desk
+    var state: DeskConnectState? { desk.shown.picker?.connect?.state }
+    desk.run("machine.add")
+    // Of a machine at 127.0.0.1, on a port nobody has.
+    desk.typed("mphant://pair/AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAwMDAwMDAwMDAwMDAwMDAwABAAEEfwAAAQ")
+    desk.click(.pick(index: 0))
+    #expect(state == .connecting)
+    try await wait { macOS.asked == 1 }
+    macOS.say(.asked)
+    try await wait { state == .networkAsked }
+    #expect(state == .networkAsked)
+    macOS.say(.denied)
+    try await wait { state == .networkDenied }
+    #expect(state == .networkDenied)
+    macOS.say(.free)
+    try await wait { state == .connecting }
+    #expect(state == .connecting)
+    desk.click(.connect(answer: .stop))
+    #expect(desk.shown.picker != nil && state == nil)
+}
+
+@MainActor
+@Test func aMachineOutOfReachSaysWhetherMacOSIsWhy() async throws {
+    let macOS = Permission()
+    let app = try await App(localNetwork: macOS.access)
+    defer { app.close() }
+    var trouble: String? { app.model.trouble(of: app.machine, in: .en) }
+    app.loseConnection()
+    try await wait { macOS.asked == 1 }
+    #expect(app.model.isSilent(app.machine))
+    macOS.say(.denied)
+    let denied = LocalNetworkAccess.denied.sentence(japanese: false)
+    try await wait { trouble == denied }
+    #expect(trouble == denied)
+    #expect(!app.model.isSilent(app.machine))
+    macOS.say(.free)
+    try await wait { app.model.isSilent(app.machine) }
+    #expect(trouble != denied)
+    #expect(app.hub.reconnects.withLock { $0 } == 1)
+    // It is asked about anew with every try, and forgotten once it is there.
+    app.loseConnection()
+    try await wait { macOS.asked == 2 }
+    macOS.say(.asked)
+    try await wait { trouble != nil && !app.model.isSilent(app.machine) }
+    app.connect()
+    try await wait { trouble == nil }
+    #expect(trouble == nil)
 }

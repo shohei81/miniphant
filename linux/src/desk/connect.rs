@@ -43,6 +43,8 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
     match &connect.state {
         // The picker shows it in the row of the machine.
         ConnectState::Connecting => {}
+        // Linux lets every app onto the network.
+        ConnectState::NetworkAsked | ConnectState::NetworkDenied => {}
         ConnectState::Digits {
             number,
             allowed,

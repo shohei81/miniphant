@@ -14,6 +14,8 @@ struct CheckSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var round = 0
     @ViewState private var found: ConnectionCheck?
+    /// Whether macOS lets the app through to the machine.
+    @ViewState private var access = LocalNetworkAccess.free
     @ViewState private var failure: String?
 
     var body: some View {
@@ -48,9 +50,14 @@ struct CheckSheet: View {
             found = nil
             failure = nil
             do {
-                found = try await machine.check()
+                let check = try await machine.check()
+                if case .unreached = check { access = await model.access(to: machine) }
+                found = check
             } catch {
-                failure = connectProblem(error, name: model.host(of: machine) ?? machine.name)
+                let kept = isUnreached(error) ? await model.access(to: machine) : .free
+                failure =
+                    kept.sentence(japanese: lang == .ja)
+                    ?? connectProblem(error, name: model.host(of: machine) ?? machine.name)
             }
         }
     }
@@ -87,7 +94,7 @@ struct CheckSheet: View {
             }
         case .unreached(let hints, let detail):
             let advice = CheckAdvice.advice(
-                hints: hints.map(CheckAdvice.init), localNetworkAllowed: nil)
+                hints: hints.map(CheckAdvice.init), localNetworkAllowed: access == .free)
             if let said = advice.first, said.isFinal {
                 ErrorLine(message: text(of: said))
             } else {

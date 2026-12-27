@@ -43,7 +43,7 @@ pub use check::{CheckHint, ConnectionCheck, Route, check_connection};
 pub use desk::Desk;
 pub use device::{
     CameAlong, Device, DeviceKeyError, EnrollError, Enrolled, LinkError, free_machine_name,
-    generate_device_key, invitation_machine_id, link_on_tailscale, login_is_local,
+    generate_device_key, invitation_machine_id, link_addresses, link_on_tailscale, login_is_local,
     login_machine_id, same_hub, stored_machine_id,
 };
 pub use devices::{DeviceAdded, DeviceInvited};
@@ -53,7 +53,7 @@ pub use files::{
     FileText, Folder, LineKind,
 };
 #[cfg(feature = "desktop")]
-pub use hosts::{HostError, host_check, shell_line, ssh_add, ssh_hosts};
+pub use hosts::{HostError, host_check, shell_line, ssh_add, ssh_first_hop, ssh_hosts};
 pub use hub::{Hub, HubError, HubObserver, Machine, Notice, Status, protocol_version};
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub use join::{SshJoinListener, SshJoined, SshStep};

@@ -1,4 +1,5 @@
 import AppKit
+import ConnectionRules
 import HubSession
 import MphantFFI
 
@@ -18,6 +19,8 @@ final class Connector {
     /// Looks for machines nearby, while the picker is open.
     private var nearby: Nearby?
     private var found: [DeskNearby] = []
+    /// Hears whether macOS lets the app look at all.
+    private var mayLook: Task<Void, Never>?
     /// What adds a machine now, by the number the desk gave it.
     private var adding: [UInt32: Task<Void, Never>] = [:]
     private var asking: [UInt32: Asking] = [:]
@@ -87,10 +90,17 @@ final class Connector {
     // MARK: - Finding machines
 
     func findMachines() {
-        if app.findsNearby {
-            // One that cannot look finds nothing.
-            nearby =
-                nearby ?? (try? Nearby.look(listener: Found { [weak self] in self?.found($0) }))
+        if app.findsNearby, nearby == nil {
+            look()
+            mayLook?.cancel()
+            mayLook = Task { [weak self, app] in
+                for await access in app.localNetwork.access([LocalNetworkPermission.network]) {
+                    guard let self, !Task.isCancelled else { return }
+                    // What was asked meanwhile went nowhere.
+                    if access == .free, app.nearbyAccess != .free { look() }
+                    app.nearbyAccess = access
+                }
+            }
         }
         showFound()
         Task {
@@ -100,8 +110,16 @@ final class Connector {
         }
     }
 
+    private func look() {
+        // One that cannot look finds nothing.
+        nearby = try? Nearby.look(listener: Found { [weak self] in self?.found($0) })
+    }
+
     /// The picker is closed: nobody is asked for any more.
     func stopLooking() {
+        mayLook?.cancel()
+        mayLook = nil
+        app.nearbyAccess = .free
         nearby = nil
         found = []
     }
@@ -142,6 +160,25 @@ final class Connector {
         }
     }
 
+    /// Does `work`, which reaches a machine for the request `ask`. While macOS
+    /// keeps the app from there, the desk says so, and it goes on by itself.
+    private func reach<Reached>(
+        _ ask: UInt32, at places: @escaping @MainActor () async -> [String],
+        _ work: @MainActor () async throws -> Reached
+    ) async throws -> Reached {
+        try await app.localNetwork.reach(places, unreached: isUnreached) { [self] access in
+            let state: DeskConnectState =
+                switch access {
+                case .free: .connecting
+                case .asked: .networkAsked
+                case .denied: .networkDenied
+                }
+            tell(desk.connecting(ask: ask, state: state))
+        } work: {
+            try await work()
+        }
+    }
+
     private func failed(_ ask: UInt32, _ problem: String) {
         asking[ask] = nil
         tell(desk.connecting(ask: ask, state: .failed(problem: problem)))
@@ -151,8 +188,11 @@ final class Connector {
         guard let nearby else { return }
         let name = found.first { $0.peer == peer }?.name
         add(ask, named: name) { [self] in
-            let asking = try await nearby.ask(
-                peer, device: app.device, name: HubInstall.thisMac, own: app.localConnection)
+            let places = nearby.addresses(peer: peer)
+            let asking = try await reach(ask, at: { places }) {
+                try await nearby.ask(
+                    peer, device: app.device, name: HubInstall.thisMac, own: app.localConnection)
+            }
             // Given up meanwhile.
             guard !Task.isCancelled else {
                 asking.withdraw()
@@ -201,8 +241,10 @@ final class Connector {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             // Says what it is before anything is asked for the way there.
             _ = try invitationMachineId(link: link)
-            let enrolled = try await app.device.enroll(
-                link: link, name: HubInstall.thisMac, kind: .computer)
+            let enrolled = try await reach(ask, at: { linkAddresses(link: link) }) {
+                try await app.device.enroll(
+                    link: link, name: HubInstall.thisMac, kind: .computer)
+            }
             let machine = try app.connect(login: enrolled.login, called: enrolled.machine)
             return (machine.name, false)
         }
@@ -211,7 +253,10 @@ final class Connector {
     func addHost(_ ask: UInt32, _ host: String) {
         add(ask, named: host) { [self] in
             do {
-                return (try await join(host), false)
+                let name = try await reach(ask, at: { [app] in await app.places(ofHost: host) }) {
+                    try await join(host)
+                }
+                return (name, false)
             } catch HostError.NeedsPerson(let command) {
                 stop(ask, at: host, run: command, .needsTerminal(line: "ssh \(host)"))
             } catch HostError.NoHub(let install) {
@@ -260,7 +305,20 @@ final class Connector {
     /// The terminal is done with: what is still missing now is a failure, as
     /// nobody looks at the picker any more.
     private func goOn(_ ask: UInt32, with host: String) {
-        add(ask, named: host) { [self] in (try await join(host), false) }
+        add(ask, named: host) { [self] in (try await joinUnseen(host), false) }
+    }
+
+    /// Joins a host while no picker is open that would say what is in the way.
+    private func joinUnseen(_ host: String) async throws -> String {
+        try await app.localNetwork.reach(
+            { [app] in await app.places(ofHost: host) }, unreached: isUnreached
+        ) { [self] access in
+            guard let text = access.sentence(japanese: L10n.now == .ja) else { return }
+            desk.say(text: text, error: access == .denied)
+            tell(nil)
+        } work: {
+            try await join(host)
+        }
     }
 
     /// Joining a host once more starts its hub.
@@ -268,7 +326,7 @@ final class Connector {
         guard let host = app.host(of: machine) else { return }
         Task {
             do {
-                _ = try await join(host)
+                _ = try await joinUnseen(host)
             } catch {
                 desk.say(text: connectProblem(error, name: host), error: true)
                 tell(nil)

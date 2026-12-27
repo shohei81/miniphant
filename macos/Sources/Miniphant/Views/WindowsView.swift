@@ -356,6 +356,11 @@ struct MachineRemedy: View {
     var body: some View {
         Group {
             switch machine.state {
+            case .connecting where model.kept[machine.id] == .denied,
+                .retrying where model.kept[machine.id] == .denied:
+                Button(lang.t("Open System Settings", "システム設定を開く")) {
+                    LocalNetwork.openSettings()
+                }
             case .loginMissing where model.mayBringOver(machine):
                 Button(lang.t("Bring its login over", "接続情報を引き継ぐ")) {
                     model.bringOver(machine)

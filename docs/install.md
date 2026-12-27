@@ -269,8 +269,12 @@ reason.
   4748 as a rule: `sudo ufw allow 4748/tcp`.
 - **The local network is not allowed to the app.** macOS, iOS and newer versions
   of Android ask whether Miniphant may use it. Without that the app finds no
-  machines nearby and reaches none on its network; Tailscale still works. On a
-  Mac: System Settings › Privacy & Security › Local Network.
+  machines nearby and reaches none on its network; Tailscale still works. macOS
+  and iOS ask when the app first needs the network, and let nothing through
+  before the answer: choose **Allow**, and Miniphant goes on by itself. After
+  *Don't Allow* it says so in place of the machine's state, and goes on once you
+  allow it. On a Mac: System Settings › Privacy & Security › Local Network. On an
+  iPhone: Settings › Privacy & Security › Local Network.
 - **"Another machine is asking there, or several did lately"**: after five
   requests within ten minutes that were not allowed, a machine hears no more of
   them for a while. Wait up to ten minutes, or use a code, which still works.

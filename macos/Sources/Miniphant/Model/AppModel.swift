@@ -1,4 +1,5 @@
 import AppKit
+import ConnectionRules
 import DeviceRules
 import HubSession
 import MphantFFI
@@ -204,6 +205,12 @@ final class AppModel {
     /// When each machine that does not answer last did.
     private(set) var answeredAt: [UUID: Date] = [:]
     @ObservationIgnored private var answering: Set<UUID> = []
+    /// What macOS says about the local network.
+    @ObservationIgnored let localNetwork: LocalNetworkPermission
+    /// The machines macOS keeps the app from.
+    @ObservationIgnored let kept: KeptBack
+    /// Whether macOS lets the app look for machines nearby.
+    var nearbyAccess = LocalNetworkAccess.free
     /// What the machines call themselves, as it was last written down.
     @ObservationIgnored private var keptNames: [UUID: String] = [:]
 
@@ -217,7 +224,9 @@ final class AppModel {
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
     @ObservationIgnored private var started = false
 
-    init() {
+    init(localNetwork: LocalNetworkPermission = .system) {
+        self.localNetwork = localNetwork
+        kept = KeptBack(localNetwork)
         language = AppLanguage.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
         findsNearby = defaults.bool(forKey: DefaultsKey.findsNearby)
@@ -544,6 +553,7 @@ final class AppModel {
         plan { $0.machineGone(machine.id) }
         machines.removeAll { $0.id == machine.id }
         answering.remove(machine.id)
+        kept.forget(machine.id)
         saveRecords()
         notices.removeAll { $0.machine == machine.id }
         agents.forget(machine.id)
@@ -557,6 +567,7 @@ final class AppModel {
             guard let self else { return }
             if let machine {
                 self.noteAnswer(of: machine)
+                self.noteWay(to: machine)
                 self.agents.sessionsChanged(on: machine)
             }
             self.tellOwnMachine()
@@ -610,9 +621,39 @@ final class AppModel {
         }
     }
 
-    /// The machine does not answer, whether it is being tried right now or not.
+    /// The machine does not answer, whether it is being tried right now or not,
+    /// and nothing on this Mac is why.
     func isSilent(_ machine: HubSession) -> Bool {
-        if case .retrying = machine.state { true } else { false }
+        if case .retrying = machine.state { kept[machine.id] == nil } else { false }
+    }
+
+    /// Asks macOS whether it is why a machine is not reached.
+    private func noteWay(to machine: HubSession) {
+        switch machine.state {
+        case .retrying:
+            kept.missed(machine.id) { [weak self, id = machine.id] in
+                await self?.places(of: id) ?? []
+            } again: { [weak machine] in
+                machine?.reconnect()
+            }
+        case .connecting: break
+        default: kept.forget(machine.id)
+        }
+    }
+
+    /// Where this Mac connects to on the way to a machine.
+    private func places(of id: UUID) async -> [String] {
+        if let host = hosts[id] { return await places(ofHost: host) }
+        return SecretStore.own.access(to: id).map { linkAddresses(link: $0.login) } ?? []
+    }
+
+    func places(ofHost host: String) async -> [String] {
+        await sshFirstHop(host: host).map { [$0] } ?? []
+    }
+
+    /// Whether macOS lets the app through to a machine that was not reached.
+    func access(to machine: HubSession) async -> LocalNetworkAccess {
+        await localNetwork.now(places(of: machine.id))
     }
 
     // MARK: - Devices

@@ -149,6 +149,7 @@ private struct Shell: View {
                     onAway: { desk.click(.away) },
                     onConnect: { desk.click(.connect(answer: $0)) },
                     onStrip: { desk.click(.strip(part: $0)) }, looks: model.findsNearby,
+                    access: model.nearbyAccess,
                     onLook: {
                         desk.click(.away)
                         model.settings = .permissions

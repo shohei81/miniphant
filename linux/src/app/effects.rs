@@ -284,6 +284,8 @@ impl App {
             Effect::Paste { ask, link } => self.paste_link(ask, link),
             Effect::AcceptAsk { ask, both } => self.accept_ask(ask, both),
             Effect::CancelAdd { ask } => self.cancel_add(ask),
+            // Linux lets every app onto the network.
+            Effect::NetworkSettings => {}
             // Which command it is was said when the need for it was.
             Effect::RunInTerminal {
                 ask,

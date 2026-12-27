@@ -428,6 +428,7 @@ extension AppModel {
     /// is connected or about to be. What the system said is behind Check.
     func trouble(of machine: HubSession, in lang: AppLanguage.ResolvedLanguage) -> String? {
         let name = machine.name
+        if let kept = kept[machine.id] { return kept.sentence(japanese: lang == .ja) }
         if isSilent(machine) {
             return noAnswerText(
                 since: answeredAt[machine.id], now: now, japanese: lang == .ja)
@@ -475,7 +476,7 @@ private struct MachineNotice: View {
         if model.isSilent(machine) {
             // Its name says it already.
             EmptyView()
-        } else if machine.state == .connecting {
+        } else if machine.state == .connecting, model.kept[machine.id] == nil {
             LoadingLine(text: lang.t("Connecting", "接続中"))
                 .padding(.horizontal, Space.x10)
                 .padding(.vertical, Space.x6)

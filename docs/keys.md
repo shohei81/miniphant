@@ -448,8 +448,9 @@ too: `Enter` gives them, `Esc` or `n` does not.
 `Enter` chooses one, and then says yes to what is asked: that both screens show
 the same digits, that a terminal may open, that Miniphant should be installed
 there. If the other machine wants to come in here too, `Enter` connects one way
-only and `b` both ways. `Esc` gives up. A host that is not in the list can be
-typed, such as `ann@build-01`.
+only and `b` both ways. While macOS keeps Miniphant from the local network,
+`Enter` opens the settings that allow it. `Esc` gives up. A host that is not in
+the list can be typed, such as `ann@build-01`.
 
 **When another machine asks to be let in**, a card says so over everything. Look
 whether its screen shows the same digits: `y` allows it, `b` allows both ways

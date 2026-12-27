@@ -360,8 +360,14 @@ same code on macOS and Linux, and no daemon to depend on. It shares mDNS's
 port with the system's own responder, under a host name of its own; tried
 beside `mDNSResponder` (on loopback) and `avahi-daemon`, each sees what the
 other announces. macOS asks once whether Miniphant may use the local network,
-for the app and its hub together. After a refusal the network looks empty, and
-the app reaches no machine on it; one on Tailscale it still does.
+for the app and its hub together. Until the answer and after a refusal the
+network looks empty, and the app reaches no machine on it; one on Tailscale it
+still does. The first connection therefore always fails, also that of an `ssh`
+the app started. So once a machine was not reached, the app asks the system about
+its address, without sending anything there: `NWConnection` says whether the
+permission is what is missing, and `NWBrowser` whether the user was asked already
+(`apple/Sources/ConnectionRules/LocalNetworkAccess.swift`). What was tried is
+tried again as soon as the system lets it.
 
 ### Over SSH
 

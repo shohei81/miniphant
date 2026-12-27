@@ -707,6 +707,8 @@ final class DeskModel {
             connector.accept(ask, both: both)
         case .cancelAdd(let ask):
             connector.cancel(ask)
+        case .networkSettings:
+            LocalNetwork.openSettings()
         case .runInTerminal(let ask, let window, let machine, let host, _):
             connector.addInTerminal(ask, window: window, machine: machine, host: host)
         case .answerAsk(let machine, let id, let answer):

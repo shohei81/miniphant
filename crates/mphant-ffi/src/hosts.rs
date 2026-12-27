@@ -8,6 +8,7 @@
 //! keeps the login and the host's name, and connects with
 //! [`Hub::connect_host`] from then on.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 
@@ -128,6 +129,16 @@ pub fn ssh_hosts() -> Vec<DeskSshHost> {
             name: host.name,
         })
         .collect()
+}
+
+/// The address or name this computer itself connects to on the way to `host`,
+/// as `ssh` reads its configuration: the machine's own, or that of the first
+/// one it goes through. None when a command of the user's leads there.
+#[uniffi::export]
+pub async fn ssh_first_hop(host: String) -> Option<String> {
+    let found = background(async move { Ok::<_, Infallible>(hosts::first_hop(&host).await) });
+    let Ok(found) = found.await;
+    found
 }
 
 /// `command` as one line for a shell.

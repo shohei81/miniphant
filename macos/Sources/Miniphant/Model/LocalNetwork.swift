@@ -1,7 +1,16 @@
-import Foundation
+import AppKit
 
 /// What this Mac's own network says.
 enum LocalNetwork {
+    /// Opens the page where the user allows apps the local network.
+    @MainActor static func openSettings() {
+        NSWorkspace.shared.open(
+            URL(
+                string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
+        )
+    }
+
     /// Whether a TCP connection to `host:port` is accepted within a second.
     /// On this Mac's own addresses the answer is immediate either way.
     static func answers(_ address: String) async -> Bool {

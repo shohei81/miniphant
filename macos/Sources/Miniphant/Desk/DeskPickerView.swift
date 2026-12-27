@@ -1,3 +1,4 @@
+import ConnectionRules
 import MphantFFI
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct DeskPickerView: View {
     let onStrip: (DeskStripPart) -> Void
     /// Machines nearby are looked for at all; if not, what leads to the switch.
     let looks: Bool
+    /// Whether macOS lets the app look for them.
+    let access: LocalNetworkAccess
     let onLook: () -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
@@ -168,7 +171,7 @@ struct DeskPickerView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let looking = picker.looking {
-                        LookingRow(row: looking, looks: looks, onLook: onLook)
+                        LookingRow(row: looking, looks: looks, access: access, onLook: onLook)
                     }
                     ForEach(picker.rows.indices, id: \.self) { index in
                         let row = picker.rows[index]
@@ -256,20 +259,16 @@ private struct GroupName: View {
     }
 }
 
-/// Machines nearby are looked for. macOS does not say when it keeps the app
-/// from it, so after a while without any this says where that is allowed.
+/// Machines nearby are looked for, unless macOS keeps the app from it.
 private struct LookingRow: View {
     static let height = GroupName.firstHeight + 2 * Size.row
 
     let row: DeskPickerRow
     let looks: Bool
+    let access: LocalNetworkAccess
     let onLook: () -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
-    @ViewState private var long = false
-
-    private static let settings = URL(
-        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -299,14 +298,12 @@ private struct LookingRow: View {
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
-                } else if long {
-                    Button {
-                        NSWorkspace.shared.open(Self.settings)
-                    } label: {
+                } else if access == .denied {
+                    Button(action: LocalNetwork.openSettings) {
                         Text(
                             lang.t(
-                                "None found? Miniphant needs Local Network in System Settings › Privacy & Security.",
-                                "見つからないときは、「システム設定」›「プライバシーとセキュリティ」›「ローカルネットワーク」でMiniphantを許可してください。"
+                                "Miniphant needs Local Network in System Settings › Privacy & Security.",
+                                "「システム設定」›「プライバシーとセキュリティ」›「ローカルネットワーク」でMiniphantを許可してください。"
                             )
                         )
                         .text(.detail)
@@ -315,6 +312,13 @@ private struct LookingRow: View {
                         .minimumScaleFactor(0.8)
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
+                } else if let asked = access.sentence(japanese: lang == .ja) {
+                    Text(asked)
+                        .text(.detail)
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 } else {
                     Color.clear
                 }
@@ -324,10 +328,6 @@ private struct LookingRow: View {
             .frame(height: Size.row, alignment: .top)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task {
-            try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled { long = true }
-        }
     }
 }
 

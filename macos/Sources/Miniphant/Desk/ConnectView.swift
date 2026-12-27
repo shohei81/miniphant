@@ -1,3 +1,4 @@
+import ConnectionRules
 import MphantFFI
 import SwiftUI
 
@@ -33,9 +34,57 @@ struct ConnectView: View {
                     "Install it there? This line runs in a terminal, where you can watch it.",
                     "インストールしますか？次のコマンドをターミナルで実行します。"),
                 line: line, yes: lang.t("Install", "インストール"))
+        case .networkAsked:
+            asked
+        case .networkDenied:
+            failed(
+                LocalNetworkAccess.denied.sentence(japanese: lang == .ja) ?? "",
+                remedy: lang.t("Open System Settings", "システム設定を開く"))
         case .failed(let problem):
-            failed(problem)
+            failed(problem, remedy: lang.t("Try again", "もう一度試す"))
         }
+    }
+
+    /// macOS has a question on the screen, and nothing goes on before it is
+    /// answered.
+    private var asked: some View {
+        VStack(alignment: .leading, spacing: Space.x14) {
+            HStack(alignment: .top, spacing: Space.x8) {
+                Icon(.radio, size: Size.largeIcon)
+                    .foregroundStyle(theme.secondary)
+                    .frame(height: TextStyle.chat.lineHeight)
+                Text(LocalNetworkAccess.asked.sentence(japanese: lang == .ja) ?? "")
+                    .text(.chat)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            waiting(lang.t("Waiting for your answer", "回答を待っています"))
+        }
+        .foregroundStyle(theme.ink)
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x8)
+        .padding(.bottom, Space.x14)
+    }
+
+    /// What is waited for, and the way out.
+    private func waiting(_ text: String) -> some View {
+        HStack(spacing: Space.x8) {
+            Spinner()
+            Text(text)
+            Spacer(minLength: 0)
+            Button {
+                answer(.stop)
+            } label: {
+                HStack(spacing: Space.x6) {
+                    KeyLabel(keys: "esc")
+                    Text(lang.t("Stop", "中止"))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .font(TextStyle.detail.font())
+        .foregroundStyle(theme.secondary)
+        .frame(height: Space.x20)
     }
 
     private func digits(_ number: String, allowed: Bool, both: Bool, confirmed: Bool) -> some View {
@@ -78,25 +127,8 @@ struct ConnectView: View {
                 )
                 .text(.name)
                 .foregroundStyle(theme.secondary)
-                HStack(spacing: Space.x8) {
-                    Spinner()
-                    Text(lang.t("Waiting for its answer", "相手の返事を待っています"))
-                    Spacer(minLength: 0)
-                    Button {
-                        answer(.stop)
-                    } label: {
-                        HStack(spacing: Space.x6) {
-                            KeyLabel(keys: "esc")
-                            Text(lang.t("Stop", "中止"))
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .font(TextStyle.detail.font())
-                .foregroundStyle(theme.secondary)
-                .frame(height: Space.x20)
-                .padding(.top, Space.x8)
+                waiting(lang.t("Waiting for its answer", "相手の返事を待っています"))
+                    .padding(.top, Space.x8)
             }
         }
         .frame(maxWidth: .infinity)
@@ -188,7 +220,7 @@ struct ConnectView: View {
         .padding(.bottom, Space.x14)
     }
 
-    private func failed(_ problem: String) -> some View {
+    private func failed(_ problem: String, remedy: String) -> some View {
         VStack(alignment: .leading, spacing: Space.x14) {
             HStack(alignment: .top, spacing: Space.x8) {
                 Icon(.circleAlert, size: Size.largeIcon)
@@ -199,7 +231,7 @@ struct ConnectView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            buttons(no: lang.t("Not now", "あとで"), yes: lang.t("Try again", "もう一度試す"), busy: false)
+            buttons(no: lang.t("Not now", "あとで"), yes: remedy, busy: false)
         }
         .foregroundStyle(theme.ink)
         .padding(.horizontal, Space.x16)

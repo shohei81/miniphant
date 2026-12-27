@@ -1079,6 +1079,9 @@ pub enum DeskEffect {
     AcceptAsk { ask: u32, both: bool },
     /// Gives up adding a machine.
     CancelAdd { ask: u32 },
+    /// Opens the page of the system's settings that allows the app the local
+    /// network.
+    NetworkSettings,
     /// Starts a terminal on `machine`, this computer, that does what
     /// `SshAdd` could not without the user, or with `install` puts Miniphant
     /// on the host first. Then [`Desk::opened`] or [`Desk::failed`] with the
@@ -1529,6 +1532,13 @@ pub enum DeskConnectState {
         /// The command that does it.
         line: String,
     },
+    /// The system asks the user whether the app may use the local network, and
+    /// lets nothing through before that. It goes on by itself once the user
+    /// allows it. Of the systems with this desk only macOS does so.
+    NetworkAsked,
+    /// The user did not allow it, now or long ago. `<CR>` opens the page where
+    /// it can be, and then it goes on by itself.
+    NetworkDenied,
     /// Why not, in a sentence. `<CR>` tries again.
     Failed {
         problem: String,
