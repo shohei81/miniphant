@@ -852,9 +852,9 @@ the notification alike.
   refusal in danger.
 - On Android nothing of it is cut: every text wraps, and what has no room in 60 % of
   the window scrolls, with *More below* and `chevron-down` in accent at its foot, while
-  the answers stay on show. What the hub could not read whole says so in danger above
-  the command, with *Agent's screen*. The notification has answers only where all of
-  the command and of their labels shows; else it says to open the app.
+  the answers stay on show. Where the hub has only a part, *Show all of it?* stands above
+  the command, and its button *Show all* opens the agent's screen. The notification has
+  answers where all of the command and of their labels shows, and *Show all* where not.
 - The iPhone does the same in 85 % of the room over the keyboard, three quarters of
   the list on the first page. What the hub could not read whole says so first of all,
   with `shield-alert` in danger. Answers that are long themselves scroll, too, in at

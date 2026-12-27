@@ -643,7 +643,7 @@ private fun ConversationScreen(
                                     if (asked == null) {
                                         Loading(stringResource(R.string.reading_question), rail = Theme.size.none)
                                     } else {
-                                        AskScrolling { Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.agentScreen() }, enabled = session.usable) }
+                                        Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.agentScreen() }, enabled = session.usable)
                                     }
                                 }
                             }

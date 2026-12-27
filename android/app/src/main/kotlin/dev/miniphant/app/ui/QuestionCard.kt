@@ -1,6 +1,8 @@
 package dev.miniphant.app.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -46,7 +49,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import dev.miniphant.app.Answer
 import dev.miniphant.app.Asked
@@ -59,13 +64,11 @@ import dev.miniphant.app.isPatch
 import dev.miniphant.app.labelled
 import dev.miniphant.app.ordered
 import dev.miniphant.app.said
+import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
 import uniffi.mphant_ffi.ChoiceKind
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.QuestionKind
-
-/** How many lines of a command or change a card shows until it is asked for all. */
-private const val CODE_LINES = 6
 
 /**
  * What a waiting agent asks, with its answers in the agent's own words: the
@@ -95,23 +98,39 @@ fun Ask(
         commands.send { questions.answer(key, seen, choice, text) }
     }
     val able = enabled && !commands.busy
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) Theme.space.x10 else Theme.space.x12)) {
-        if (question == null || question.choices.isEmpty()) {
-            val text = question?.text?.trim().orEmpty()
-            Heading(R.drawable.ic_message_circle_question, text.ifEmpty { stringResource(R.string.waiting_for_answer) }, attention = false)
-            Changed(asked)
+    val gap = if (compact) Theme.space.x10 else Theme.space.x12
+    if (question == null || question.choices.isEmpty()) {
+        val text = question?.text?.trim().orEmpty()
+        Held(
+            asked,
+            gap,
+            modifier,
+            about = {
+                Heading(R.drawable.ic_message_circle_question, text.ifEmpty { stringResource(R.string.waiting_for_answer) }, attention = false)
+                Changed(asked)
+            },
+        ) {
             PillButton(stringResource(R.string.answer_in_screen), onScreen, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, icon = R.drawable.ic_square_terminal)
-            return@Column
         }
-        val approval = question.kind == QuestionKind.APPROVAL
-        if (approval) {
-            Heading(R.drawable.ic_shield, question.heading(LocalResources.current), attention = true)
-        } else {
-            Heading(R.drawable.ic_message_circle_question, question.heading(LocalResources.current), attention = false)
-        }
-        question.said.takeIf { it.isNotEmpty() }?.let { Text(it, style = Theme.type.step, color = Theme.colors.secondary) }
-        question.code?.trim('\n')?.takeIf { it.isNotBlank() }?.let { About(it) }
-        Changed(asked)
+        return
+    }
+    val approval = question.kind == QuestionKind.APPROVAL
+    Held(
+        question.seen,
+        gap,
+        modifier,
+        about = {
+            Heading(
+                if (approval) R.drawable.ic_shield else R.drawable.ic_message_circle_question,
+                question.heading(LocalResources.current),
+                attention = approval,
+            )
+            if (question.cut) ShowAll(onScreen)
+            question.said.takeIf { it.isNotEmpty() }?.let { Text(it, style = Theme.type.step, color = Theme.colors.secondary) }
+            question.code?.trim('\n')?.takeIf { it.isNotBlank() }?.let { if (isPatch(it)) Patch(it) else Well(it, wraps = true) }
+            Changed(asked)
+        },
+    ) {
         // The choice whose own words are being written, by its place.
         var writing by rememberSaveable(question.seen) { mutableStateOf<Int?>(null) }
         val written = writing?.let(question.choices::getOrNull)
@@ -127,14 +146,82 @@ fun Ask(
     }
 }
 
-/** How much of the window a question may take over the conversation before it scrolls. */
+/** How much of the window a question may take. */
 private const val ASK_SHARE = 0.6f
 
-/** Lets a long question scroll in the place it has over the conversation. */
+/** How much of that the answers may take from what they are about. */
+private const val ANSWERS_SHARE = 0.45f
+
+/**
+ * What is asked [about] over its [answers], neither ever cut: where both have
+ * no room, each scrolls in its own part and says that there is more, so that
+ * the answers stay on show. A window too low for two parts scrolls them as one.
+ * Something else [asked] begins at its top.
+ */
 @Composable
-fun AskScrolling(content: @Composable () -> Unit) {
+private fun Held(asked: Any?, gap: Dp, modifier: Modifier, about: @Composable () -> Unit, answers: @Composable () -> Unit) {
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * ASK_SHARE).toDp() }
-    Box(Modifier.heightIn(max = most).verticalScroll(rememberScrollState())) { content() }
+    if (most < Theme.size.askParts) {
+        Scrolls(asked, gap, modifier.heightIn(max = most)) {
+            about()
+            answers()
+        }
+        return
+    }
+    Layout(
+        {
+            Scrolls(asked, gap, content = about)
+            Scrolls(asked, gap, content = answers)
+        },
+        modifier,
+    ) { (above, below), constraints ->
+        val between = gap.roundToPx()
+        val room = (minOf(constraints.maxHeight, most.roundToPx()) - between).coerceAtLeast(0)
+        val spare = room - above.maxIntrinsicHeight(constraints.maxWidth)
+        val low = below.measure(Constraints(constraints.maxWidth, constraints.maxWidth, 0, maxOf(spare, (room * ANSWERS_SHARE).toInt())))
+        val high = above.measure(Constraints(constraints.maxWidth, constraints.maxWidth, 0, (room - low.height).coerceAtLeast(0)))
+        layout(constraints.maxWidth, high.height + between + low.height) {
+            high.place(0, 0)
+            low.place(0, high.height + between)
+        }
+    }
+}
+
+/** Scrolls what has no room, with a button at its foot as long as there is more below. */
+@Composable
+private fun Scrolls(asked: Any?, gap: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val state = remember(asked) { ScrollState(0) }
+    val scope = rememberCoroutineScope()
+    val more = stringResource(R.string.more_below)
+    Box(modifier) {
+        Column(Modifier.fillMaxWidth().verticalScroll(state), verticalArrangement = Arrangement.spacedBy(gap)) { content() }
+        if (state.canScrollForward) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .clip(Round)
+                    .background(Theme.colors.raised)
+                    .border(Theme.size.line, Theme.colors.line, Round)
+                    .clickable(role = Role.Button) { scope.launch { state.animateScrollBy(state.viewportSize * PAGE) } }
+                    .padding(horizontal = Theme.space.x12, vertical = Theme.space.x6),
+                horizontalArrangement = Arrangement.spacedBy(Theme.space.x6),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.accent)
+                Text(more, style = Theme.type.label, color = Theme.colors.accent)
+            }
+        }
+    }
+}
+
+/** How far a tap goes on, of what is on show: some of it stays to read on from. */
+private const val PAGE = 0.7f
+
+/** Offers the rest of what is asked, which stands on the agent's own screen. */
+@Composable
+private fun ShowAll(onScreen: () -> Unit) {
+    Text(stringResource(R.string.show_all_of_it), style = Theme.type.step.copy(fontWeight = FontWeight.SemiBold))
+    PillButton(stringResource(R.string.show_all), onScreen, Modifier.fillMaxWidth(), small = true, icon = R.drawable.ic_square_terminal)
 }
 
 @Composable
@@ -160,22 +247,6 @@ private fun Changed(asked: Asked) {
         style = Theme.type.label,
         color = Theme.colors.secondary,
     )
-}
-
-/** The command or change it is about, a few lines of it until it is tapped. */
-@Composable
-private fun About(code: String) {
-    var whole by rememberSaveable(code) { mutableStateOf(false) }
-    val lines = remember(code) { code.lines() }
-    val more = lines.size > CODE_LINES
-    val label = stringResource(if (whole) R.string.show_less else R.string.show_all)
-    Column(if (more) Modifier.clickable(onClickLabel = label) { whole = !whole } else Modifier) {
-        val shown = if (whole) code else lines.take(CODE_LINES).joinToString("\n")
-        if (isPatch(code)) Patch(shown) else Well(shown, wraps = true, selectable = whole)
-        if (more) {
-            Text(label, Modifier.padding(horizontal = Theme.space.x4, vertical = Theme.space.x6), style = Theme.type.label, color = Theme.colors.accent)
-        }
-    }
 }
 
 /** A choice of an approval, in the agent's words and as wide as the card. */

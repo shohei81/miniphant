@@ -298,6 +298,9 @@ object Sizes {
     val handle = 36.dp
     val handleHeight = 4.dp
 
+    /** From this height on a question has a part for its answers, apart from what they are about. */
+    val askParts = 320.dp
+
     /** The bars that show how much is left. */
     val bar = 4.dp
 

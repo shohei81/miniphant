@@ -428,21 +428,30 @@ class Notifier(
         } else {
             listOfNotNull(problem, said?.body).joinToString("\n").ifEmpty { place }
         }
+        val opens = activity(sessionIntent(context, key), key.hashCode())
+        val room = NotificationRoom.of(context.resources)
+        val waits = context.getString(R.string.notification_blocked_title, session.runs(context.resources))
+        val title = said?.heading(context.resources) ?: waits
+        // Folded, a notification has one line: the text is run together for it.
+        val line = text.replace(Regex("\\s+"), " ")
+        val whole = said == null || !said.cut && room.holds(title, text)
+        val offer = context.getString(R.string.show_all_of_it)
         val builder = builder(NotificationKind.Waiting)
-            .setContentTitle(said?.heading(context.resources) ?: context.getString(R.string.notification_blocked_title, session.runs(context.resources)))
-            // Folded, a notification has one line: the text is run together for it.
-            .setContentText(text.replace(Regex("\\s+"), " "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle(if (whole) title else waits)
+            .setContentText(if (said == null || whole && room.folds(line)) line else offer)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(if (whole) text else listOfNotNull(problem, offer).joinToString("\n")))
             .setSubText(place.takeIf { text != place })
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setContentIntent(activity(sessionIntent(context, key), key.hashCode()))
+            .setContentIntent(opens)
             // Posted again once the question is read; that is not news.
             .setOnlyAlertOnce(problem == null)
             .setAutoCancel(true)
         // A read-only phone can see what is asked but not answer it; with the
         // app locked, answers are given behind its lock.
-        if (said != null && machine.snapshot?.control == true && !habits.locks.value) {
-            for (choice in answersShown(said)) builder.addAction(answer(key, said, choice))
+        // Where not all of what is asked has room, that is offered in their place.
+        if (!whole) builder.addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.show_all), opens).build())
+        if (said != null && whole && machine.snapshot?.control == true && !habits.locks.value) {
+            for (choice in room.answers(said)) builder.addAction(answer(key, said, choice))
         }
         show(key.tag, WAITING_ID, builder.build())
     }

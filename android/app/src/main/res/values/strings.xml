@@ -379,8 +379,6 @@
     <string name="approve_command">Run this command?</string>
     <string name="approve_change">Change this file?</string>
     <string name="approve_other">Allow this?</string>
-    <string name="show_all">Show all</string>
-    <string name="show_less">Show less</string>
     <string name="recommended">Recommended</string>
     <string name="other_answer">Other…</string>
     <string name="own_answer_hint">Your answer</string>
@@ -690,4 +688,7 @@
     <string name="removed_hint">To have the machines it shared with them here again, scan a code on one of your devices.</string>
     <string name="shut_out_by">On %1$s, run mphd distrust, then add it again. %2$s removed this phone there.</string>
     <string name="shut_out">On %1$s, run mphd distrust, then add it again. This phone was removed there.</string>
+    <string name="more_below">More below</string>
+    <string name="show_all_of_it">Show all of it?</string>
+    <string name="show_all">Show all</string>
 </resources>

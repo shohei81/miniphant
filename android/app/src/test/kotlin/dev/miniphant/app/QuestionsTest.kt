@@ -30,7 +30,7 @@ class QuestionsTest {
     private val clock = Clock()
     private val key = SessionKey("m", "3")
     private val yes = Choice("Yes", null, ChoiceKind.ALLOW, listOf("1"), false)
-    private val question = Question(QuestionKind.APPROVAL, "", "", "npm install", listOf(yes), "first")
+    private val question = Question(QuestionKind.APPROVAL, "", "", "npm install", choices = listOf(yes), seen = "first")
 
     /** How often the machine was asked, whether it can answer, and what its session asks now. */
     private var reads = 0

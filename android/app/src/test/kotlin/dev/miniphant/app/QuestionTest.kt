@@ -13,7 +13,7 @@ import uniffi.mphant_ffi.QuestionKind
 class QuestionTest {
     private fun choice(label: String, kind: ChoiceKind, detail: String? = null) = Choice(label, detail, kind, emptyList(), false)
 
-    private fun question(kind: QuestionKind, vararg choices: Choice) = Question(kind, "", "", null, choices.toList(), "s")
+    private fun question(kind: QuestionKind, vararg choices: Choice) = Question(kind, "", "", null, choices = choices.toList(), seen = "s")
 
     private val yes = choice("Yes", ChoiceKind.ALLOW)
     private val always = choice("Yes, always", ChoiceKind.ALLOW_MORE)
@@ -45,7 +45,7 @@ class QuestionTest {
 
     @Test
     fun the_heading_stands_for_the_agents_own_question() {
-        fun said(text: String, code: String?) = Question(QuestionKind.APPROVAL, "", text, code, listOf(yes, no), "s").said
+        fun said(text: String, code: String?) = Question(QuestionKind.APPROVAL, "", text, code, choices = listOf(yes, no), seen = "s").said
         assertEquals("Install the packages", said("Install the packages\n\nDo you want to proceed?", "npm install"))
         assertEquals("", said("Do you want to proceed?", "npm install"))
         assertEquals("Trust this folder?", said("Trust this folder?", null))
