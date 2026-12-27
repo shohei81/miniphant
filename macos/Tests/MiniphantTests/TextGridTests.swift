@@ -61,6 +61,34 @@ private func grid(_ text: String) -> LineGrid { LineGrid(text, face: .regular) }
         })
 }
 
+/// A character the text's font has is drawn with it, as large as all others,
+/// also beside Japanese; what it has not comes from one font, at one size.
+@MainActor
+@Test(arguments: [nil, "Menlo", "Courier"])
+func lettersBesideJapaneseKeepTheirFont(family: String?) {
+    let text = "作業ツリーとHEADの差分 · 2ファイル、「a」を—3回。"
+    for weight in [NSFont.Weight.regular, .semibold] {
+        let face = TextFace(MonoFont(family: family), weight)
+        let line = LineGrid(text, face: face)
+        var own: [CGFloat] = []
+        var others: Set<String> = []
+        for run in line.glyphs(in: 0..<line.width) {
+            #expect(run.positions.allSatisfy { $0.y == 0 })
+            if CFEqual(run.font, face.font) {
+                own += run.positions.map { $0.x / face.cell }
+            } else {
+                others.insert("\(CTFontCopyPostScriptName(run.font)) \(CTFontGetSize(run.font))")
+            }
+        }
+        let cells = text.enumerated().filter { "HEAD · 2a—3".contains($1) }.map {
+            CGFloat(line.cells(of: $0.offset).lowerBound)
+        }
+        #expect(own.count == cells.count)
+        #expect(zip(own.sorted(), cells).allSatisfy { abs($0 - $1) < 0.01 })
+        #expect(others.count == 1, "\(others)")
+    }
+}
+
 @MainActor
 private func geometry(lines: Int, gutter: Int = 0) -> TextGeometry {
     TextGeometry(

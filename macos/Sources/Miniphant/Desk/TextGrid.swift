@@ -44,6 +44,8 @@ struct TerminalFace: Equatable {
 @MainActor
 struct TextFace {
     let font: CTFont
+    /// The font of its weight for the characters `font` has not.
+    private let other: CTFont
     let cell: CGFloat
     /// From the top of a line to the feet of its letters.
     let baseline: CGFloat
@@ -51,6 +53,7 @@ struct TextFace {
     init(_ mono: MonoFont, _ weight: NSFont.Weight = .regular) {
         let font = mono.font(weight)
         self.font = font
+        other = Self.other(for: font)
         cell = font.advancement(forCGGlyph: CTFontGetGlyphWithName(font, "zero" as CFString)).width
         baseline =
             ((mono.lineHeight + font.ascender + font.descender) / 2).rounded()
@@ -60,6 +63,7 @@ struct TextFace {
     /// counted from below, as the terminal sets them.
     init(_ terminal: TerminalFace) {
         font = terminal.font
+        other = Self.other(for: font)
         cell = terminal.cell.width
         let height = terminal.cell.height
         let below = (height - CTFontGetAscent(font) + CTFontGetDescent(font)) / 2
@@ -67,6 +71,24 @@ struct TextFace {
     }
 
     static let regular = TextFace(MonoFont())
+
+    /// Beside the system's font Core Text takes a Japanese one that is made for
+    /// labels, whose signs are half as wide; beside this one a text's.
+    private static func other(for font: CTFont) -> CTFont {
+        let traits = CTFontCopyTraits(font) as NSDictionary
+        let weight = traits[kCTFontWeightTrait] as? CGFloat ?? 0
+        let heavy = weight >= NSFont.Weight.semibold.rawValue
+        return CTFontCreateWithName(
+            (heavy ? "Menlo-Bold" : "Menlo-Regular") as CFString, CTFontGetSize(font), nil)
+    }
+
+    /// The one that draws a character: the text's own wherever it can.
+    func font(for character: Character) -> CTFont {
+        if character.isASCII { return font }
+        let units = Array(character.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: units.count)
+        return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count) ? font : other
+    }
 }
 
 /// The characters of one line on the grid. Letters are shaped in stretches
@@ -188,23 +210,30 @@ final class LineGrid {
     /// they stand. A character narrower than its cells is centred in them, a
     /// wide one also set a little larger, as kanji look thin and lost beside
     /// the letters otherwise. One wider than its cells, such as `※` from a
-    /// Japanese font, is set smaller.
+    /// Japanese font, is set smaller. How wide one is its font says: in the line
+    /// the last letter before a Japanese one has a space with it.
     private func shape(_ part: Substring, from first: Int) -> [GlyphRun] {
         var units: [Int] = []
-        var plain = ""
+        let plain = NSMutableAttributedString()
+        var piece = ""
+        var worn = face.font
+        func wear(_ font: CTFont) {
+            plain.append(
+                NSAttributedString(string: piece, attributes: [.font: worn, .ligature: 0]))
+            piece = ""
+            worn = font
+        }
         for (offset, character) in part.enumerated() {
             let drawn =
                 character.unicodeScalars.first!.properties.generalCategory == .control
                 ? " " : character
-            plain.append(drawn)
+            let font = face.font(for: drawn)
+            if font !== worn { wear(font) }
+            piece.append(drawn)
             units.append(contentsOf: repeatElement(offset, count: drawn.utf16.count))
         }
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(
-                string: plain,
-                attributes: [
-                    .font: face.font, .ligature: 0,
-                ]))
+        wear(face.font)
+        let line = CTLineCreateWithAttributedString(plain)
         struct Glyph {
             let glyph: CGGlyph
             let font: CTFont
@@ -223,10 +252,10 @@ final class LineGrid {
             var indices = [CFIndex](repeating: 0, count: count)
             CTRunGetGlyphs(run, all, &ids)
             CTRunGetPositions(run, all, &points)
-            CTRunGetAdvances(run, all, &advances)
             CTRunGetStringIndices(run, all, &indices)
             let attributes = CTRunGetAttributes(run) as NSDictionary
             let font = attributes[kCTFontAttributeName] as! CTFont
+            CTFontGetAdvancesForGlyphs(font, .horizontal, ids, &advances, count)
             for index in 0..<count {
                 let character = units[indices[index]]
                 left[character] = min(left[character], points[index].x)

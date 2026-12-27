@@ -453,7 +453,9 @@ tertiary, why beside its name, *Sign in* or *Install* at the right, and `⏎` in
 the slot when it is chosen.
 
 **Texts** (files, changes, folders, help, a shell's output). On a grid of
-cells, wide characters taking two; a gutter in tertiary, right aligned, 12
+cells, wide characters taking two. Every character the text's font has is drawn with
+it, at its size; only the others come from one more font, Japanese ones a tenth larger,
+all on one baseline. A gutter in tertiary, right aligned, 12
 beside the text. The cursor is an ink block, an outline when the window has
 not the keyboard; its line in a folder has the fill; the selection accent
 soft, matches the pressed fill with radius 3. A folder's lines have the
