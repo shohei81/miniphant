@@ -370,19 +370,18 @@ class TerminalView(context: Context) : View(context) {
             var at = x
             eachCell(text, ::isWide) { start, end, cells ->
                 val c = text[start]
+                val arms = armsOf(c)
+                val part = blockOf(c)
                 when {
                     c == ' ' -> {}
-                    c in '\u2500'..'\u257f' && armsOf(c) != null -> drawArms(canvas, armsOf(c)!!, at, y)
-                    c in '\u2580'..'\u259f' && blockOf(c) != null -> {
-                        val part = blockOf(c)!!
-                        canvas.drawRect(
-                            at + part[0] * cellWidth,
-                            y + part[1] * cellHeight,
-                            at + part[2] * cellWidth,
-                            y + part[3] * cellHeight,
-                            paint,
-                        )
-                    }
+                    arms != null -> drawArms(canvas, arms, at, y)
+                    part != null -> canvas.drawRect(
+                        at + part[0] * cellWidth,
+                        y + part[1] * cellHeight,
+                        at + part[2] * cellWidth,
+                        y + part[3] * cellHeight,
+                        paint,
+                    )
                     isSymbol(text.codePointAt(start)) -> {
                         // An icon may take the blank after it as well.
                         val follows = if (end < text.length) text[end] else next?.text?.firstOrNull() ?: ' '
@@ -392,10 +391,13 @@ class TerminalView(context: Context) : View(context) {
                     else -> {
                         // A glyph of another font may be wider than its cells; it is narrowed rather than cut.
                         val room = cells * cellWidth
-                        val shape = shapeOf(text, start, end)
-                        val wide = paint.measureText(shape)
+                        val sign = if (end - start == 1) signOf(c) else null
+                        val shape = sign ?: text
+                        val from = if (sign == null) start else 0
+                        val to = if (sign == null) end else sign.length
+                        val wide = paint.measureText(shape, from, to)
                         if (wide > room * 1.02f) paint.textScaleX = room / wide
-                        canvas.drawText(shape, 0, shape.length, at, y + ascent, paint)
+                        canvas.drawText(shape, from, to, at, y + ascent, paint)
                         paint.textScaleX = 1f
                     }
                 }
@@ -408,40 +410,29 @@ class TerminalView(context: Context) : View(context) {
         if (run.strike) canvas.drawRect(x, y + cellHeight / 2, end, y + cellHeight / 2 + stroke, paint)
     }
 
-    /** The character as a terminal shows it: signs that Android would draw as coloured pictures stay signs. */
-    private fun shapeOf(text: String, start: Int, end: Int): String {
-        if (end - start != 1) return text.substring(start, end)
-        return when (val c = text[start]) {
-            // Android has these as pictures only.
-            '\u23F5' -> "\u25BA"
-            '\u23F8' -> "\u2016"
-            '\u23F9' -> "\u25A0"
-            '\u23FA' -> "\u25CF"
-            in '\u2000'..'\u2FFF' -> "$c\uFE0E"
-            else -> c.toString()
-        }
-    }
-
     private fun drawArms(canvas: Canvas, arms: Arms, x: Float, y: Float) {
         val light = maxOf(1f, (cellWidth / 8).roundToInt().toFloat())
         val cx = (x + cellWidth / 2).roundToInt().toFloat()
         val cy = (y + cellHeight / 2).roundToInt().toFloat()
-        fun arm(weight: Int, draw: (offset: Float, half: Float) -> Unit) {
-            when (weight) {
-                1 -> draw(0f, light / 2)
-                2 -> draw(0f, light)
-                3 -> {
-                    draw(-light * 1.5f, light / 2)
-                    draw(light * 1.5f, light / 2)
-                }
+        // Each arm reaches a little past the centre, so that corners close.
+        val double = arms.left == 3 || arms.up == 3 || arms.right == 3 || arms.down == 3
+        val reach = if (double) light * 2 else light / 2
+        eachStroke(arms.left, light) { o, h -> canvas.drawRect(x, cy + o - h, cx + reach, cy + o + h, paint) }
+        eachStroke(arms.right, light) { o, h -> canvas.drawRect(cx - reach, cy + o - h, x + cellWidth, cy + o + h, paint) }
+        eachStroke(arms.up, light) { o, h -> canvas.drawRect(cx + o - h, y, cx + o + h, cy + reach, paint) }
+        eachStroke(arms.down, light) { o, h -> canvas.drawRect(cx + o - h, cy - reach, cx + o + h, y + cellHeight, paint) }
+    }
+
+    /** The strokes an arm of [weight] is drawn with: how far each is off its middle, and half its width. */
+    private inline fun eachStroke(weight: Int, light: Float, draw: (offset: Float, half: Float) -> Unit) {
+        when (weight) {
+            1 -> draw(0f, light / 2)
+            2 -> draw(0f, light)
+            3 -> {
+                draw(-light * 1.5f, light / 2)
+                draw(light * 1.5f, light / 2)
             }
         }
-        // Each arm reaches a little past the centre, so that corners close.
-        val reach = if (maxOf(arms.left, arms.up, arms.right, arms.down) == 3) light * 2 else light / 2
-        arm(arms.left) { o, h -> canvas.drawRect(x, cy + o - h, cx + reach, cy + o + h, paint) }
-        arm(arms.right) { o, h -> canvas.drawRect(cx - reach, cy + o - h, x + cellWidth, cy + o + h, paint) }
-        arm(arms.up) { o, h -> canvas.drawRect(cx + o - h, y, cx + o + h, cy + reach, paint) }
-        arm(arms.down) { o, h -> canvas.drawRect(cx + o - h, cy - reach, cx + o + h, y + cellHeight, paint) }
     }
 
     private fun drawCursor(canvas: Canvas, shown: IntRange, top: Float) {

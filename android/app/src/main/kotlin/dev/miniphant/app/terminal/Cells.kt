@@ -72,6 +72,24 @@ fun correction(sent: String, text: String): Pair<Int, String> {
 fun shortened(sent: String): String =
     if (sent.isEmpty()) sent else sent.substring(0, sent.offsetByCodePoints(sent.length, -1))
 
+// What follows is asked for each cell of each frame, so its answers are kept.
+
+/** How the sign [c] is written for Android not to draw it as a coloured picture; null for what stands as it is. */
+fun signOf(c: Char): String? {
+    val at = c - '\u2000'
+    if (at !in signs.indices) return null
+    return signs[at] ?: when (c) {
+        // Android has these as pictures only.
+        '\u23F5' -> "\u25BA"
+        '\u23F8' -> "\u2016"
+        '\u23F9' -> "\u25A0"
+        '\u23FA' -> "\u25CF"
+        else -> "$c\uFE0E"
+    }.also { signs[at] = it }
+}
+
+private val signs = arrayOfNulls<String>(0x1000)
+
 /** The arms of a box-drawing character, each 0 (none), 1 (light), 2 (heavy) or 3 (double). */
 data class Arms(val left: Int, val up: Int, val right: Int, val down: Int)
 
@@ -80,9 +98,9 @@ data class Arms(val left: Int, val up: Int, val right: Int, val down: Int)
  * characters left to the font. Drawn by the app, they meet from cell to cell
  * whatever the font's own glyphs measure.
  */
-fun armsOf(c: Char): Arms? = arms[c]
+fun armsOf(c: Char): Arms? = arms.getOrNull(c - '\u2500')
 
-private val arms: Map<Char, Arms> = buildMap {
+private val arms = arrayOfNulls<Arms>(0x80).apply {
     // For each: the character, then its left, up, right and down arm.
     val table = "─1010 ━2020 │0101 ┃0202 ┌0011 ┏0022 ┐1001 ┓2002 └0110 ┗0220 ┘1100 ┛2200 ├0111 ┣0222 ┤1101 ┫2202 " +
         "┬1011 ┳2022 ┴1110 ┻2220 ┼1111 ╋2222 ═3030 ║0303 ╔0033 ╗3003 ╚0330 ╝3300 ╠0333 ╣3303 ╦3033 ╩3330 ╬3333 " +
@@ -90,12 +108,16 @@ private val arms: Map<Char, Arms> = buildMap {
         "┠0212 ┨1202 ┯2021 ┷2120 ┝0121 ┥2101 ┿2121 ╂1212 ┰1012 ┸1210 ╌1010 ╎0101 ┄1010 ┆0101 ┈1010 ┊0101 ╞0131 ╡3101 ╪3131 ╫1313"
     for (entry in table.split(' ')) {
         val (left, up, right, down) = entry.drop(1).map { it.digitToInt() }
-        put(entry[0], Arms(left, up, right, down))
+        set(entry[0] - '\u2500', Arms(left, up, right, down))
     }
 }
 
 /** The part of its cell a block element fills, as fractions from the top left; null for any other character. */
-fun blockOf(c: Char): FloatArray? = when (c) {
+fun blockOf(c: Char): FloatArray? = blocks.getOrNull(c - '\u2580')
+
+private val blocks = Array(0x20) { filledBy('\u2580' + it) }
+
+private fun filledBy(c: Char): FloatArray? = when (c) {
     '█' -> floatArrayOf(0f, 0f, 1f, 1f)
     '▀' -> floatArrayOf(0f, 0f, 1f, 0.5f)
     '▔' -> floatArrayOf(0f, 0f, 1f, 0.125f)
