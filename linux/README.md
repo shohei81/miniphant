@@ -137,6 +137,7 @@ linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
 linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
 linux/test/container.sh test/flow.sh      # what one types by habit, and the ways back
+linux/test/container.sh test/pointer.sh   # a click on whatever takes one
 linux/test/container.sh test/heard.sh     # what a screen reader gets of it
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/devices.sh   # three computers whose apps know each other

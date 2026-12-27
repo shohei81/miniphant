@@ -69,6 +69,19 @@ shot() { # name, seconds to wait before
 }
 key() { xdotool key --delay 60 "$@"; }
 say() { xdotool type --delay 40 "$1"; }
+# press <name> [role]: the pointer goes there and clicks, as a hand does.
+# `drive.py click` acts without one, which leaves out what a press does.
+press() {
+    # shellcheck disable=SC2046 # two numbers
+    if at=$(python3 test/drive.py spot "$@"); then
+        xdotool mousemove $at
+        sleep 0.2
+        xdotool click 1
+        sleep 0.6
+    else
+        told 1 "a click on “$1”" "it is not there"
+    fi
+}
 # until_row <name>: goes to the row of that name, from the top.
 until_row() {
     key g

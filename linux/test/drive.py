@@ -3,7 +3,8 @@
 screen reader would: `drive.py click <name> [role]` presses the first
 control with that accessible name, `drive.py has <text>` succeeds once
 something on show has the text in its name, `drive.py named <name>` once
-that is the whole of it, `drive.py focus` prints the name of what has the
+that is the whole of it, `drive.py spot <name> [role]` where the pointer is on
+it, `drive.py focus` prints the name of what has the
 keyboard, `drive.py place` what the status line says and how many windows have
 a head, `drive.py written` what stands in the fields, and `drive.py tree` what
 the app exposes. `drive.py listen <file>` writes down what the app has a screen
@@ -12,11 +13,15 @@ what is on show as one is read it, or what has a role: the role, the name, the
 description, the states that count and the text, between tabs,
 `drive.py caret` the line of the text with the keyboard its caret is on, and
 `drive.py field` the field with the keyboard and what is chosen in its list."""
+import os
 import sys
 import time
 
 import pyatspi
 from gi.repository import GLib
+
+# What GTK counts as one point is so many of the screen's.
+SCALE = int(os.environ.get("GDK_SCALE", 1))
 
 
 def app():
@@ -72,6 +77,28 @@ def has(text, whole=False):
     return False
 
 
+def spot(name, role=None):
+    """The middle of the first thing on show that has that name, or else has it
+    in its name; in the screen's points."""
+    for _ in range(25):
+        named = [node for node in on_show() if name in node.name and role in (None, node.getRoleName())]
+        for node in [node for node in named if node.name == name] + named:
+            area = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            if area.width > 0 and area.height > 0:
+                window = node
+                while window.parent.getRoleName() != "application":
+                    window = window.parent
+                # GTK counts from inside of the shadow it draws at the edges, on
+                # both sides of it, and leaves out what the boxes around a widget
+                # have as padding, which is up to 14: with half of that a click
+                # meets the smallest button.
+                edge = window.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                middle = (area.x + area.width // 2 - 2 * edge.x, area.y + area.height // 2 - 2 * edge.y)
+                return (middle[0] + 7) * SCALE, (middle[1] + 7) * SCALE
+        time.sleep(0.2)
+    sys.exit(f"nothing named {name!r} on show")
+
+
 def text_of(node):
     try:
         text = node.queryText()
@@ -109,7 +136,7 @@ def main():
         nodes = list(on_show())
         said = [node.name for node in nodes]
         modes = ("NORMAL", "INSERT", "VISUAL", "VISUAL LINE", "PROGRAM", "PICK", "COMMAND", "SEARCH")
-        at = max(i for i, name in enumerate(said) if name in modes)
+        at = max((i for i, name in enumerate(said) if name in modes), default=len(said))
         heads = sum(node.getRoleName() == "tool bar" for node in nodes)
         print(" ".join(name for name in said[at:] if name), f"in {heads}")
     elif command == "listen":
@@ -135,6 +162,8 @@ def main():
         for node, _ in walk(app()):
             if node.getState().contains(pyatspi.STATE_FOCUSED):
                 print(node.name)
+    elif command == "spot":
+        print(*spot(*args))
     elif command == "click":
         node = find(*args)
         action = node.queryAction()

@@ -233,8 +233,9 @@ impl Rows {
                 if let Some(list) = weak.upgrade()
                     && let Some(pick) = &*list.on_pick.borrow()
                 {
-                    let at = list.first.get() + index;
-                    if let Some(at) = at.checked_sub(list.shown.borrow().quiet) {
+                    // What is picked may draw the list anew.
+                    let quiet = list.shown.borrow().quiet;
+                    if let Some(at) = (list.first.get() + index).checked_sub(quiet) {
                         pick(at as u32);
                     }
                 }
