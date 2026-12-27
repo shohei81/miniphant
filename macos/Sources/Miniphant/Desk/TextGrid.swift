@@ -152,6 +152,17 @@ final class LineGrid {
         return low
     }
 
+    /// The cells its rows begin at when each has room for so many: a character
+    /// that takes two stands in one row.
+    func starts(every columns: Int) -> [Int] {
+        var starts = [0]
+        while let last = starts.last, width - last > columns {
+            let next = cell(of: column(at: last + columns))
+            starts.append(next > last ? next : last + columns)
+        }
+        return starts
+    }
+
     private func cell(of column: Int) -> Int {
         starts.map { Int($0[column]) } ?? column
     }
@@ -269,6 +280,9 @@ struct TextGeometry: Equatable {
     var icons: CGFloat = 0
     /// How many cells of the text are out of sight at the left.
     var shift = 0
+    /// How many rows each line on show takes, from the first on, where long ones
+    /// go on below; empty where each takes one.
+    var tall: [Int] = []
 
     /// Between the gutter and the text.
     static let gap = Space.x12
@@ -283,7 +297,14 @@ struct TextGeometry: Equatable {
 
     /// How many whole lines fit; never none. A terminal's insets are rounded
     /// to pixels, which must not cost its last row or column.
-    var rows: Int { max(1, Int((size.height - inset.y * 2 + 0.5) / lineHeight)) }
+    var rows: Int {
+        guard !tall.isEmpty else { return screen }
+        let end = size.height - inset.y + 0.5
+        return max(1, (top..<visible.upperBound).prefix { y(of: $0 + 1) <= end }.count)
+    }
+
+    /// How many rows fit.
+    private var screen: Int { max(1, Int((size.height - inset.y * 2 + 0.5) / lineHeight)) }
 
     /// How many whole cells of a line fit.
     var columns: Int { max(1, Int((size.width - left - inset.x + 0.5) / cell)) }
@@ -291,15 +312,33 @@ struct TextGeometry: Equatable {
     /// The lines on show, cut ones included.
     var visible: Range<Int> {
         let first = min(count, max(0, Int(position)))
+        if !tall.isEmpty { return first..<min(count, first + tall.count) }
         let last = Int((position + (size.height - inset.y) / lineHeight).rounded(.up))
         return first..<max(first, min(count, last))
     }
 
     /// The first line that is wholly on show.
-    var top: Int { Int((position - 0.001).rounded(.up)) }
+    var top: Int {
+        let top = Int((position - 0.001).rounded(.up))
+        // Of a line that fills all of the view there is no next one.
+        return tall.count == 1 ? min(top, visible.lowerBound) : top
+    }
 
     func y(of line: Int) -> CGFloat {
-        inset.y + (Double(line) - position) * lineHeight
+        guard !tall.isEmpty else { return inset.y + (Double(line) - position) * lineHeight }
+        let first = visible.lowerBound
+        let above = tall.prefix(max(0, line - first)).reduce(0, +)
+        let gone = (position - Double(first)) * Double(tall[0])
+        let beyond = min(0, line - first) + max(0, line - first - tall.count)
+        return inset.y + (Double(above + beyond) - gone) * lineHeight
+    }
+
+    /// Leaves out the lines that are below the edge.
+    mutating func trim() {
+        let first = visible.lowerBound
+        if let out = tall.indices.dropFirst().first(where: { y(of: first + $0) >= size.height }) {
+            tall.removeSubrange(out...)
+        }
     }
 
     func x(of cell: Int) -> CGFloat {
@@ -309,7 +348,12 @@ struct TextGeometry: Equatable {
     /// The line at a height; beyond the edges the lines go on, so that a drag
     /// past them reaches further.
     func line(at y: CGFloat) -> Int {
-        max(0, min(count - 1, Int((position + (y - inset.y) / lineHeight).rounded(.down))))
+        if !tall.isEmpty, y >= inset.y {
+            let shown = visible
+            let line = shown.first { y < self.y(of: $0 + 1) }
+            return max(0, line ?? min(count - 1, shown.upperBound))
+        }
+        return max(0, min(count - 1, Int((position + (y - inset.y) / lineHeight).rounded(.down))))
     }
 
     /// The cell at a place; the first one on show for the gutter.
@@ -322,6 +366,39 @@ struct TextGeometry: Equatable {
     mutating func scroll(by lines: Double) {
         let last = Double(max(0, count - rows))
         position = max(0, min(max(last, position), position + lines))
+    }
+
+    /// The same by rows, where lines take as many as `height` says.
+    mutating func scroll(by rows: Double, height: (Int) -> Int) {
+        guard count > 0 else { return }
+        var line = min(count - 1, max(0, Int(position)))
+        var into = (position - Double(line)) * Double(height(line)) + rows
+        while into < 0, line > 0 {
+            line -= 1
+            into += Double(height(line))
+        }
+        while line < count - 1, case let tall = Double(height(line)), into >= tall {
+            line += 1
+            into -= tall
+        }
+        let to = Double(line) + min(max(0, into) / Double(height(line)), 0.999)
+        // The last line stops at the bottom.
+        guard rows > 0, line + screen >= count else {
+            position = to
+            return
+        }
+        var last = count
+        var room = screen
+        while last > 0, room > 0 {
+            let tall = height(last - 1)
+            last -= 1
+            guard tall <= room else {
+                position = max(position, min(to, Double(last) + Double(tall - room) / Double(tall)))
+                return
+            }
+            room -= tall
+        }
+        position = max(position, min(to, Double(last)))
     }
 
     /// Moves the text sideways only as far as `cells` need to be seen, in a

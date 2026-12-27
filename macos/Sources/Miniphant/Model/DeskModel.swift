@@ -1357,6 +1357,13 @@ final class KeyboardHolder: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+extension DeskShown {
+    /// Whether a window has the keyboard, and no list, prompt or sidebar beside it.
+    func hasKeyboard(_ window: DeskWindow) -> Bool {
+        window.focused && !sidebar.focused && picker == nil && prompt == nil
+    }
+}
+
 extension DeskView {
     /// The session it is of.
     var session: DeskSessionRef? {

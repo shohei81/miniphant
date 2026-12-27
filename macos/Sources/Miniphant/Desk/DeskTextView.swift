@@ -11,9 +11,13 @@ import SwiftUI
 /// The icon of a line stands before its text, and at the right edge what is
 /// known of it: lines added and removed, a file's size. The heading of a
 /// file's changes begins at the left edge, over the line numbers.
+///
+/// A line that is wider than the window goes on out of sight, or below, broken
+/// between characters, where the text `wraps`.
 struct DeskTextView: NSViewRepresentable {
     /// How many lines the text has.
     let count: Int
+    let wraps: Bool
     /// The first line on show, as the desk wants it.
     let top: Int
     let cursor: DeskPosition?
@@ -43,7 +47,8 @@ struct DeskTextView: NSViewRepresentable {
         view.setAccessibilityLabel(label)
         view.show(
             .init(
-                count: count, top: top, cursor: cursor, focused: focused, revision: revision),
+                count: count, wraps: wraps, top: top, cursor: cursor, focused: focused,
+                revision: revision),
             theme: theme, face: face)
     }
 
@@ -58,6 +63,7 @@ struct DeskTextView: NSViewRepresentable {
 final class TextCanvas: NSView {
     struct Content: Equatable {
         var count = 0
+        var wraps = false
         var top = 0
         var cursor: DeskPosition?
         var focused = false
@@ -114,6 +120,13 @@ final class TextCanvas: NSView {
         let line: DeskLine
         let text: LineGrid
         let gutter: LineGrid
+        /// The cells its rows begin at, when it goes on below.
+        var starts = [0]
+
+        /// The row that a cell is in.
+        func row(of cell: Int) -> Int {
+            max(0, (starts.firstIndex { $0 > cell } ?? starts.count) - 1)
+        }
     }
 
     var lines: (Range<Int>) -> [DeskLine] = { _ in [] }
@@ -193,13 +206,20 @@ final class TextCanvas: NSView {
             geometry.position = min(geometry.position, Double(max(0, next.count - 1)))
             followed = nil
         }
+        if next.wraps != earlier.wraps {
+            geometry.position = geometry.position.rounded(.down)
+            geometry.shift = 0
+            geometry.tall = []
+            followed = nil
+        }
         // The desk's word counts, unless it only repeats what it was told: the
         // trackpad may stand between two lines.
         if next.top != earlier.top || earlier.revision < 0, next.top != told?.top {
             geometry.position = Double(next.top)
             told = (next.top, told?.rows ?? 0)
         }
-        load(read)
+        // Lines that got shorter leave room for more.
+        load(next.wraps ? nil : read)
         follow()
         if let cursor = next.cursor, cursor != earlier.cursor {
             announce(cursor, from: earlier.cursor)
@@ -223,8 +243,8 @@ final class TextCanvas: NSView {
 
     /// Moves the text sideways to a cursor that has moved.
     private func follow() {
-        guard let cursor = content.cursor, cursor != followed, geometry.size.width > 0,
-            let row = row(Int(cursor.line))
+        guard !content.wraps, let cursor = content.cursor, cursor != followed,
+            geometry.size.width > 0, let row = row(Int(cursor.line))
         else { return }
         followed = cursor
         var own = geometry(of: row)
@@ -234,6 +254,8 @@ final class TextCanvas: NSView {
 
     /// Asks for the lines on show, unless they were `read` just now.
     private func load(_ read: [DeskLine]? = nil) {
+        // Each line takes a row at least.
+        geometry.tall = []
         let visible = geometry.visible
         var widest = geometry.gutter
         if geometry.gutter == 0, content.count > visible.upperBound {
@@ -258,7 +280,28 @@ final class TextCanvas: NSView {
         geometry.gutter = widest
         geometry.icons =
             rows.contains { $0.line.icon != nil && $0.line.kind != .heading } ? Self.iconRoom : 0
+        if content.wraps {
+            for index in rows.indices { rows[index].starts = starts(of: rows[index]) }
+            geometry.tall = rows.map(\.starts.count)
+            geometry.trim()
+            rows.removeLast(rows.count - geometry.tall.count)
+        }
         needsDisplay = true
+    }
+
+    private func starts(of row: Row) -> [Int] {
+        row.text.starts(every: geometry(of: row).columns)
+    }
+
+    /// How many rows a line takes, on show or not.
+    private func height(of line: Int) -> Int {
+        if let known = row(line) { return known.starts.count }
+        guard let read = lines(line..<line + 1).first else { return 1 }
+        return starts(
+            of: Row(
+                line: read, text: grid(read.text, heavy: read.kind == .heading),
+                gutter: grid(read.gutter, heavy: false))
+        ).count
     }
 
     private static let iconRoom = Size.icon + Space.x8
@@ -358,7 +401,7 @@ final class TextCanvas: NSView {
     }
 
     private func draw(_ row: Row, line: Int, in context: CGContext) {
-        let height = geometry.lineHeight
+        let height = geometry.lineHeight * CGFloat(row.starts.count)
         let y = geometry.y(of: line)
         let whole = CGRect(x: 0, y: y, width: bounds.width, height: height)
         switch row.line.kind {
@@ -380,11 +423,29 @@ final class TextCanvas: NSView {
         drawGutter(row, y: y, in: context)
         drawTrailing(row, y: y, in: context)
 
-        let geometry = geometry(of: row)
+        var geometry = geometry(of: row)
         if let icon = row.line.icon { drawIcon(icon, x: geometry.left - Self.iconRoom, y: y) }
+        guard content.wraps else { return draw(row, line: line, y: y, geometry, in: context) }
+        for (index, start) in row.starts.enumerated() {
+            geometry.shift = start
+            draw(
+                row, line: line, y: y + CGFloat(index) * geometry.lineHeight, geometry,
+                upTo: index + 1 < row.starts.count ? row.starts[index + 1] : nil, in: context)
+        }
+    }
+
+    /// The text of a line from the cell on that is at the left edge: as far as
+    /// there is room, or up to the next of its rows.
+    private func draw(
+        _ row: Row, line: Int, y: CGFloat, _ geometry: TextGeometry, upTo end: Int? = nil,
+        in context: CGContext
+    ) {
+        let height = geometry.lineHeight
         let shift = geometry.shift
         let area = CGRect(
-            x: geometry.left, y: y, width: max(0, geometry.size.width - geometry.left),
+            x: geometry.left, y: y,
+            width: end.map { CGFloat($0 - shift) * geometry.cell }
+                ?? max(0, geometry.size.width - geometry.left),
             height: height)
         context.saveGState()
         defer { context.restoreGState() }
@@ -411,8 +472,8 @@ final class TextCanvas: NSView {
         let shown = shift..<shift + geometry.columns + 2
         // Where the line goes on, dots stand in place of its edge cells.
         let cut = (
-            left: shift > 0 && row.text.width > 0,
-            right: row.text.width > shift + geometry.columns
+            left: !content.wraps && shift > 0 && row.text.width > 0,
+            right: !content.wraps && row.text.width > shift + geometry.columns
         )
         let last = shift + geometry.columns - 1
         context.saveGState()
@@ -562,8 +623,12 @@ final class TextCanvas: NSView {
             return
         }
         let earlier = geometry
-        geometry.scroll(
-            by: -event.scrollingDeltaY / (precise ? geometry.lineHeight : 1.0 / 3))
+        let rows = -event.scrollingDeltaY / (precise ? geometry.lineHeight : 1.0 / 3)
+        if content.wraps {
+            geometry.scroll(by: rows, height: height(of:))
+        } else {
+            geometry.scroll(by: rows)
+        }
         guard geometry != earlier else { return }
         load()
         showThumb()
@@ -574,6 +639,7 @@ final class TextCanvas: NSView {
     private var slid = 0.0
 
     private func slide(by cells: Double) {
+        if content.wraps { return }
         slid += cells
         let whole = Int(slid)
         guard whole != 0 else { return }
@@ -658,8 +724,12 @@ final class TextCanvas: NSView {
         let text =
             row?.text ?? lines(line..<line + 1).first.map { grid($0.text, heavy: false) }
         guard let text else { return nil }
-        let own = row.map(geometry(of:)) ?? geometry
-        let column = text.column(at: own.cell(at: point.x))
+        var own = row.map(geometry(of:)) ?? geometry
+        if content.wraps, let starts = row?.starts {
+            let below = Int((point.y - geometry.y(of: line)) / geometry.lineHeight)
+            own.shift = starts[min(max(0, below), starts.count - 1)]
+        }
+        let column = text.column(at: min(own.cell(at: point.x), own.shift + own.columns - 1))
         return (line, min(column, max(0, text.count - 1)))
     }
 
@@ -830,15 +900,21 @@ extension TextCanvas {
         let from = place(ofUnit: range.location)
         let to = place(ofUnit: NSMaxRange(range))
         let first = geometry.visible.lowerBound
-        var frame = frame(
+        /// Of the cells of a line, in the row they begin in.
+        func box(of cells: Range<Int>, at index: Int) -> CGRect {
+            var own = geometry(of: rows[index])
+            let below = rows[index].row(of: cells.lowerBound)
+            if content.wraps { own.shift = rows[index].starts[below] }
+            return self.frame(
+                of: cells,
+                y: geometry.y(of: first + index) + CGFloat(below) * geometry.lineHeight, in: own)
+        }
+        var frame = box(
             of: rows[from.row].text.cells(
-                from: from.column, to: from.row == to.row ? to.column : .max),
-            y: geometry.y(of: first + from.row), in: geometry(of: rows[from.row]))
+                from: from.column, to: from.row == to.row ? to.column : .max), at: from.row)
         if to.row > from.row {
-            let end = self.frame(
-                of: rows[to.row].text.cells(from: 0, to: to.column),
-                y: geometry.y(of: first + to.row), in: geometry(of: rows[to.row]))
-            frame = frame.union(end)
+            frame = frame.union(
+                box(of: rows[to.row].text.cells(from: 0, to: to.column), at: to.row))
         }
         return window.convertToScreen(convert(frame, to: nil))
     }

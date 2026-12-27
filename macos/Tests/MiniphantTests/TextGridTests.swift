@@ -313,3 +313,51 @@ private func line(
     #expect(canvas.accessibilityString(for: canvas.accessibilityRange(forLine: 0)) == "eins")
     #expect(isDrawn(5, focused: false))
 }
+
+@MainActor
+@Test func aLongLineGoesOnBelowBetweenCharacters() {
+    #expect(grid("").starts(every: 4) == [0])
+    #expect(grid("abcd").starts(every: 4) == [0])
+    #expect(grid("abcdef").starts(every: 4) == [0, 4])
+    // One that takes two cells is not torn apart.
+    #expect(grid("漢字漢字").starts(every: 3) == [0, 2, 4, 6])
+    #expect(grid("漢字").starts(every: 1).count > 1)
+}
+
+@MainActor
+@Test func linesOfSeveralRowsStandBelowEachOther() {
+    // Ten rows of 21 fit.
+    var view = geometry(lines: 100)
+    let height = view.lineHeight
+    view.tall = [1, 4, 1, 3, 3, 1, 1]
+    view.trim()
+    #expect(view.visible == 0..<5)
+    #expect(view.y(of: 2) - view.y(of: 1) == 4 * height)
+    #expect(view.line(at: view.y(of: 1) + 3.5 * height) == 1)
+    #expect(view.line(at: view.y(of: 2) + 1) == 2)
+    // The fifth line is cut at the edge.
+    #expect(view.rows == 4)
+
+    // Half of a line is out of sight: the next one is the first whole one.
+    view.position = 1.5
+    view.tall = [4, 1, 3]
+    #expect(view.top == 2)
+    #expect(view.y(of: 2) == view.inset.y + 2 * height)
+}
+
+@MainActor
+@Test func rowsAreScrolledNotLines() {
+    var view = geometry(lines: 50)
+    let height = { (line: Int) in line == 1 ? 4 : line == 49 ? 3 : 1 }
+    view.scroll(by: 2, height: height)
+    #expect(view.position == 1.25)
+    view.scroll(by: 4, height: height)
+    #expect(view.position == 3)
+    view.scroll(by: -3, height: height)
+    #expect(view.position == 1.5)
+    view.scroll(by: -9, height: height)
+    #expect(view.position == 0)
+    // The last line, of three rows, stops at the bottom with seven above it.
+    view.scroll(by: 1000, height: height)
+    #expect(view.position == 42)
+}

@@ -243,8 +243,9 @@ private struct WindowView: View {
     private func text(_ label: String, face: TerminalFace? = nil) -> some View {
         let desk = model.desk
         return DeskTextView(
-            count: Int(window.lines), top: Int(window.top), cursor: window.cursor,
-            focused: window.focused, revision: desk.revision,
+            count: Int(window.lines), wraps: window.wrap && face == nil, top: Int(window.top),
+            cursor: window.cursor,
+            focused: desk.shown.hasKeyboard(window), revision: desk.revision,
             lines: { desk.lines(window.id, $0) },
             onClick: { line, column, extend in
                 desk.click(
