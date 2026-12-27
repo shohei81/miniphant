@@ -24,6 +24,7 @@ import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ConnectionCheck
 import uniffi.mphant_ffi.Conversation
 import uniffi.mphant_ffi.DeviceAdded
+import uniffi.mphant_ffi.Diagnosis
 import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.EnrollException
 import uniffi.mphant_ffi.FileText
@@ -592,6 +593,9 @@ class HubRepository(
             }
         }
     }
+
+    /** What this phone and the machine know of what may be wrong; null while nothing here connects to it. */
+    suspend fun diagnose(machineId: String): Diagnosis? = synchronized(lock) { connections[machineId]?.hub }?.diagnose()
 
     /** How much of each engine's usage windows is used on the machine. */
     @Throws(HubException::class)

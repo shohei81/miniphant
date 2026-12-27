@@ -38,6 +38,7 @@ class MachineWays(
     val newSession: (folder: String) -> Unit,
     /** To add the machine anew in place of this one; over SSH when it is reached that way. */
     val connectAgain: () -> Unit,
+    val diagnostics: () -> Unit,
     val back: () -> Unit,
 )
 
@@ -78,6 +79,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                         onClick = { checking = true },
                     )
                 }
+                row { SettingsRow(stringResource(R.string.diagnostics), icon = R.drawable.ic_info, onClick = ways.diagnostics) }
                 if (reached != null) row { ReachedRow(machine, reached, hubs.sshOf(machine.id), ways.connectAgain) }
                 row {
                     SettingsRow(

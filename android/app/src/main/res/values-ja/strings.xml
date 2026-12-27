@@ -70,6 +70,7 @@
     <string name="remove_title">%1$sを削除しますか？</string>
     <string name="remove_machine_body">マシン側でもこのスマートフォンの接続を終わらせるには、マシンの「設定 › デバイス」で削除するか、「mphd revoke」を実行してください。</string>
     <string name="check_connection">接続を確認</string>
+    <string name="diagnostics">診断</string>
     <string name="check_title">%1$sへの接続</string>
     <string name="check_running">現在のネットワークから%1$sに接続しています…</string>
     <string name="check_reached">%1$sにつながりました。証明書により、このスマートフォンが接続していたマシンと同じであることを確認しました。</string>

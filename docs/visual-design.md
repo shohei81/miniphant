@@ -660,8 +660,10 @@ words, on two lines at most, the words on the pressed fill, and the title under 
 
 **Machines.** A card each: name, a switch that leaves it out, the dot and
 words of its connection and how many sessions, the usage of its agents as bars
-of 4. Its page has the connection check, how it is reached, a shell, the folders
-used last, its name, and its removal. *Add a machine* is the one filled button.
+of 4. Its page has the connection check, the diagnostics (`info`), how it is reached, a
+shell, the folders used last, its name, and its removal. *Diagnostics* is a text of its
+own page, 13 in the terminal's font, with `copy` in the header. *Add a machine* is the
+one filled button.
 
 **Add a machine.** A card with `qr-code` in a tile of 72, what to do on the
 computer, and *Scan*, filled: the camera opens after that tap, not before.

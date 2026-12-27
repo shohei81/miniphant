@@ -49,6 +49,9 @@ private sealed interface Screen {
 
     data class Machine(val id: String) : Screen
 
+    /** What may be wrong with the machine [id]. */
+    data class Diagnostics(val id: String) : Screen
+
     /** With the code a machine shows, or its link; [again] is the machine the user means to connect anew, if any. */
     data class AddMachine(val again: String? = null) : Screen
 
@@ -71,6 +74,7 @@ private sealed interface Screen {
             Settings -> "settings"
             is Setting -> "setting|${page.key}"
             is Machine -> "machine|$id"
+            is Diagnostics -> "diagnostics|$id"
             is AddMachine -> "add-machine|${again.orEmpty()}"
             is OverSsh -> "over-ssh|${machine.orEmpty()}"
             is Connected -> "connected|$machine|${other.orEmpty()}"
@@ -91,6 +95,7 @@ private sealed interface Screen {
                 "settings" -> Settings
                 "setting" -> SettingsPage.entries.find { it.key == parts[1] }?.let(::Setting) ?: Settings
                 "machine" -> Machine(parts[1])
+                "diagnostics" -> Diagnostics(parts[1])
                 "add-machine" -> AddMachine(parts.getOrNull(1)?.ifEmpty { null })
                 "over-ssh" -> OverSsh(parts[1].ifEmpty { null })
                 "connected" -> Connected(parts[1], parts.getOrNull(2)?.ifEmpty { null })
@@ -279,9 +284,12 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     opened = ::show,
                     newSession = { open(Screen.NewSession(screen.id, it)) },
                     connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
+                    diagnostics = { open(Screen.Diagnostics(screen.id)) },
                     back = { leave() },
                 ),
             )
+
+            is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
 
             is Screen.AddMachine -> AddMachineScreen(
                 hubs,
