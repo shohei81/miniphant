@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.widget.RemoteViews
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -449,14 +450,23 @@ class Notifier(
         // A read-only phone can see what is asked but not answer it; with the
         // app locked, answers are given behind its lock.
         val answers = said?.takeIf { whole && machine.snapshot?.control == true && !habits.locks.value }?.let { question ->
+            // As it comes in over other apps Android has the answers below the folded line, which is not all of the text then.
+            if (!room.folds(line) && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@let emptyList()
             room.answers(question).map { (choice, label) -> answer(key, question, choice, label) }
         }
         answers?.forEach { builder.addAction(it) }
+        if (!answers.isNullOrEmpty() && !room.folds(line)) builder.setCustomHeadsUpContentView(comingIn(title, text))
         // Where what is asked or its answers have no room, all of it is offered in their place.
         if (!whole || answers?.isEmpty() == true) {
             builder.addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.show_all), opens).build())
         }
         show(key.tag, WAITING_ID, builder.build())
+    }
+
+    /** A question as it comes in over other apps, without its answers. */
+    private fun comingIn(title: String, text: String) = RemoteViews(context.packageName, R.layout.notification_question).apply {
+        setTextViewText(R.id.title, title)
+        setTextViewText(R.id.text, text)
     }
 
     /** The button that gives [choice] and says [label]; one that takes own words opens a field for them. */
