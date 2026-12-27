@@ -126,11 +126,8 @@ fn what_is_no_command_is_said_and_nothing_runs() {
     assert!(app.message().ends_with("“xyzzy” is none"));
     for (line, said) in [
         ("q now", "Write “quit” alone"),
-        ("b 99", ":ls lists the sessions; 99 is none of them"),
-        (
-            "b nobody",
-            ":ls lists the sessions; “nobody” is none of them",
-        ),
+        ("b 99", ":ls lists the sessions with their numbers"),
+        ("b nobody", ":ls lists the sessions with their names"),
         ("bn!", "Write “bnext” without !"),
         ("se colour", "Did you mean colors?"),
         ("!", "! needs a command"),
