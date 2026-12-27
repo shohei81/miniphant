@@ -123,6 +123,8 @@ final class AppModel {
     var removing: KnownDevice?
     /// A machine that a device is no longer to use, once that is confirmed.
     var revoking: Revocation?
+    /// What is to end on all of the user's devices, once that is confirmed.
+    var ending: Ending?
     /// What has its rename sheet showing.
     var renaming: Renaming?
 
@@ -130,6 +132,12 @@ final class AppModel {
         let device: KnownDevice
         let use: KnownDevice.Use
         var id: String { device.id }
+    }
+
+    struct Ending: Identifiable {
+        let act: DeskCircleAct
+        let asks: DeskCircleConfirm
+        let id = UUID()
     }
 
     enum Renaming: Identifiable {
@@ -186,8 +194,16 @@ final class AppModel {
         case notAsked, allowed, denied
     }
 
+    @ObservationIgnored private let secrets: SecretStore
     /// This Mac's own end of the way to other machines, one for the app.
     @ObservationIgnored let device: Device
+    /// The user's devices, which know each other. `nil` only when what is kept
+    /// of them, or this Mac's key, cannot be read.
+    @ObservationIgnored private(set) var circle: Circle?
+    /// Those apart from this Mac, also the ones that are away.
+    private(set) var ownDevices: [CircleDevice] = []
+    /// The machines all of them have, by their ids.
+    private(set) var sharedMachines: Set<String> = []
     /// The same with the key earlier versions kept in the Keychain, for the
     /// logins that were brought over from there.
     @ObservationIgnored private var earlierDevice: (key: Data, device: Device)?
@@ -197,8 +213,9 @@ final class AppModel {
     private(set) var bringingOver: Set<UUID> = []
     /// The Keychain has none for these.
     private(set) var notInKeychain: Set<UUID> = []
-    /// Why the key machines know this Mac by could not be read. No machine is
-    /// added meanwhile: its login would be worth nothing the next time.
+    /// Why the key machines know this Mac by, or what it knows of the user's
+    /// devices, could not be read. No machine is added meanwhile: its login
+    /// would be worth nothing the next time.
     @ObservationIgnored private var keyFailure: (any Error)?
     /// The hosts of the machines that are reached through `ssh`.
     @ObservationIgnored private var hosts: [UUID: String] = [:]
@@ -224,8 +241,15 @@ final class AppModel {
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
     @ObservationIgnored private var started = false
 
-    init(localNetwork: LocalNetworkPermission = .system) {
+    /// Makes the one `Circle`, as its own initializer does.
+    typealias MakeCircle = (Device, OwnDevice, String?, [String], any CircleSink) -> Circle
+
+    init(
+        localNetwork: LocalNetworkPermission = .system, secrets: SecretStore = .own,
+        circle make: MakeCircle = Circle.init(device:own:saved:machineIds:sink:)
+    ) {
         self.localNetwork = localNetwork
+        self.secrets = secrets
         kept = KeptBack(localNetwork)
         language = AppLanguage.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
@@ -233,16 +257,19 @@ final class AppModel {
         wantsNotifications =
             defaults.object(forKey: DefaultsKey.wantsNotifications) as? Bool ?? true
         do {
-            device = try Device(key: SecretStore.own.deviceKey(orMake: generateDeviceKey))
+            device = try Device(key: secrets.deviceKey(orMake: generateDeviceKey))
         } catch {
             keyFailure = error
             device = try! Device(key: generateDeviceKey())
         }
-        for record in loadRecords() {
+        let records = loadRecords()
+        localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
+        readCircle(having: records.map(\.id), make)
+        for record in records {
             hosts[record.id] = record.host
             answeredAt[record.id] = record.answeredAt
             if record.rests == true {
-                let login = SecretStore.own.access(to: record.id)?.login
+                let login = secrets.access(to: record.id)?.login
                 resting.append(
                     RestingMachine(
                         id: record.id, customName: record.name, hubName: record.hubName,
@@ -252,7 +279,6 @@ final class AppModel {
             }
         }
         welcoming = machines.isEmpty && resting.isEmpty
-        localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
         machines.forEach(observe)
         localConnection?.setVisible(findsNearby)
         tellOwnMachine()
@@ -335,17 +361,17 @@ final class AppModel {
     }
 
     private func session(_ id: UUID, named name: String?, hub: String? = nil) -> HubSession {
-        let access = SecretStore.own.access(to: id)
+        let access = secrets.access(to: id)
         let login = access?.login
         let device = access.flatMap(owner) ?? device
         return if let host = hosts[id] {
             HubSession(
                 id: id, customName: name, hubName: hub, login: login, host: host, device: device,
-                delegate: MacSession())
+                delegate: MacSession(secrets: secrets, circle: circle))
         } else {
             HubSession(
                 id: id, customName: name, hubName: hub, login: login, device: device,
-                delegate: MacSession())
+                delegate: MacSession(secrets: secrets, circle: circle))
         }
     }
 
@@ -383,7 +409,7 @@ final class AppModel {
         // The hub beside the app is reached best as it is.
         if let known, known.isLocal, !loginIsLocal(login: login) { return known }
         let id = known?.id ?? UUID()
-        try SecretStore.own.save(.init(login: login), for: id)
+        try secrets.save(.init(login: login), for: id)
         hosts[id] = host
         if let known {
             if let host {
@@ -425,7 +451,7 @@ final class AppModel {
                     // `ssh` leads there whatever key this Mac has.
                     if self.hosts[id] == nil {
                         let brought = self.machines.lazy
-                            .compactMap { SecretStore.own.access(to: $0.id)?.key }.first
+                            .compactMap { self.secrets.access(to: $0.id)?.key }.first
                         access.key =
                             if let brought { brought } else {
                                 try await EarlierKeychain.deviceKey()
@@ -435,7 +461,7 @@ final class AppModel {
                     guard machine.state == .loginMissing, self.machine(id: id) != nil else {
                         return
                     }
-                    try SecretStore.own.save(access, for: id)
+                    try self.secrets.save(access, for: id)
                     if let host = self.hosts[id] {
                         try machine.connect(login: login, host: host)
                     } else if let owner = self.owner(of: access) {
@@ -503,6 +529,7 @@ final class AppModel {
         ownMachine = own
         device.setMachine(id: own)
         earlierDevice?.device.setMachine(id: own)
+        circle?.setOwn(own: ownDevice)
     }
 
     func rename(_ machine: HubSession, to name: String) {
@@ -512,13 +539,26 @@ final class AppModel {
         desk.machinesChanged()
     }
 
-    /// Forgets a machine here. What it knows of this Mac stays there.
-    func forget(_ machine: HubSession) {
-        SecretStore.own.remove(machine.id)
-        hosts[machine.id] = nil
-        answeredAt[machine.id] = nil
-        takeOut(machine)
-        if localMachine == machine.id { localMachine = nil }
+    /// Forgets a machine here, as the user said. What it knows of this Mac
+    /// stays there, and the user's other devices keep it.
+    func forget(_ id: UUID) {
+        let known = machine(id: id)?.machineId ?? resting.first { $0.id == id }?.machineId
+        if let known { circle?.forgetMachine(machineId: known) }
+        drop(id)
+    }
+
+    /// Lets go of a machine and its login.
+    private func drop(_ id: UUID) {
+        secrets.remove(id)
+        hosts[id] = nil
+        answeredAt[id] = nil
+        if let machine = machine(id: id) {
+            takeOut(machine)
+        } else {
+            resting.removeAll { $0.id == id }
+            saveRecords()
+        }
+        if localMachine == id { localMachine = nil }
     }
 
     /// Whether the sessions of a machine show here.
@@ -644,7 +684,7 @@ final class AppModel {
     /// Where this Mac connects to on the way to a machine.
     private func places(of id: UUID) async -> [String] {
         if let host = hosts[id] { return await places(ofHost: host) }
-        return SecretStore.own.access(to: id).map { linkAddresses(link: $0.login) } ?? []
+        return secrets.access(to: id).map { linkAddresses(link: $0.login) } ?? []
     }
 
     func places(ofHost host: String) async -> [String] {
@@ -676,7 +716,8 @@ final class AppModel {
                 machine.devices.map {
                     (listed, $0.filter { !$0.this }.map(ListedDevice.init))
                 }
-            })
+            },
+            members: ownDevices.map(MemberDevice.init), shared: sharedMachines)
     }
 
     /// The entry of a machine there.
@@ -704,9 +745,15 @@ final class AppModel {
     }
 
     /// Ends all there is between a device and this app: what it may use, and
-    /// that its sessions show here, on its side as well.
+    /// that its sessions show here, on its side as well. A machine the user's
+    /// other devices have, and a device that is one of them, is only taken off
+    /// this Mac.
     func remove(_ device: KnownDevice) {
         if settingsDetail == .device(device.id) { showSettings(detail: nil) }
+        if device.staysWithOthers {
+            if let own = device.machine { forget(own.id) }
+            return
+        }
         Task {
             for use in device.uses {
                 guard let machine = machine(id: use.machine.id) else { continue }
@@ -716,14 +763,8 @@ final class AppModel {
             var told = false
             if let machine = machine(id: own.id) {
                 told = await leave(machine)
-                forget(machine)
-            } else {
-                SecretStore.own.remove(own.id)
-                hosts[own.id] = nil
-                answeredAt[own.id] = nil
-                resting.removeAll { $0.id == own.id }
-                saveRecords()
             }
+            forget(own.id)
             guard !told else { return }
             desk.say(
                 language.resolved.t(
@@ -768,6 +809,125 @@ final class AppModel {
         }
     }
 
+    // MARK: - The user's devices
+
+    /// Reads what the user's devices know of each other, before anything
+    /// connects. `known` are the machines there is a login for.
+    private func readCircle(having known: [UUID], _ make: MakeCircle) {
+        guard keyFailure == nil else { return }
+        let logins = known.compactMap { id in
+            secrets.access(to: id).map { (id: id, login: $0.login) }
+        }
+        ownMachine = logins.first { $0.id == localMachine || loginIsLocal(login: $0.login) }
+            .flatMap { storedMachineId(login: $0.login) }
+        device.setMachine(id: ownMachine)
+        do {
+            let saved = try secrets.circle()
+            let events = CircleEvents(secrets) { [weak self] in self?.hear($0) }
+            circle = make(
+                device, ownDevice, saved, logins.compactMap { storedMachineId(login: $0.login) },
+                events)
+            readOwnDevices()
+        } catch {
+            keyFailure = error
+        }
+    }
+
+    /// This Mac as the others are to see it.
+    private var ownDevice: OwnDevice {
+        OwnDevice(name: HubInstall.thisMac, kind: .computer, machine: ownMachine)
+    }
+
+    private func readOwnDevices() {
+        ownDevices = circle?.devices().filter { !$0.this } ?? []
+        sharedMachines = Set(circle?.machines().map(\.machineId) ?? [])
+    }
+
+    private func hear(_ event: CircleEvents.Event) {
+        switch event {
+        case .changed:
+            readOwnDevices()
+            tellCircle()
+            leavePageOfGone()
+        case .came(let enrolled, let by):
+            let isNew = machine(of: enrolled.login) == nil
+            do {
+                let machine = try connect(login: enrolled.login, called: enrolled.machine)
+                if isNew { desk.came(machine.name, by: by) }
+            } catch {
+                desk.say(error.userMessage, error: true)
+            }
+        case .gone(let ids):
+            let gone =
+                machines.map { ($0.id, $0.name, $0.machineId) }
+                + resting.map { ($0.id, $0.name, $0.machineId) }
+            let dropped = gone.filter { $0.2.map(ids.contains) ?? false }
+            for (id, _, _) in dropped { drop(id) }
+            leavePageOfGone()
+            desk.gone(dropped.map(\.1))
+        case .removed(let by): desk.removed(by: by)
+        case .shutOut(let machineId, let by): desk.shutOut(machineId, by: by)
+        case .asksToJoin(let join): desk.asksToJoin(join)
+        case .unsaved(let error): desk.say(error.userMessage, error: true)
+        }
+    }
+
+    private func leavePageOfGone() {
+        guard case .device(let id)? = settingsDetail else { return }
+        if !devices.contains(where: { $0.id == id }) { showSettings(detail: nil) }
+    }
+
+    /// Tells the desk what the user's devices are now, and what this Mac can
+    /// give them.
+    func tellCircle() {
+        guard let circle else { return }
+        desk.setCircle(circle, having: machines.compactMap(\.machineId))
+    }
+
+    /// Does something to a device or a machine for all of the user's devices;
+    /// what ends something is asked first.
+    func act(_ act: DeskCircleAct) {
+        guard let circle else { return }
+        if let asks = desk.confirm(act, in: circle) {
+            ending = Ending(act: act, asks: asks)
+        } else {
+            carryOut(act)
+        }
+    }
+
+    /// `keep`: the devices that stay though the one that goes let them in.
+    /// `itsMachine`: the machine it runs on goes as well.
+    func carryOut(_ act: DeskCircleAct, keep: [String] = [], itsMachine: Bool = false) {
+        guard let circle else { return }
+        switch act {
+        case .share(let machineId): return share(machineId)
+        case .removeMachine(let machineId): circle.removeMachine(machineId: machineId)
+        case .removeDevice(let id):
+            circle.removeDevice(deviceId: id, keep: keep, itsMachine: itsMachine)
+        case .leave: Task { await circle.leave() }
+        }
+        if case .device? = settingsDetail { showSettings(detail: nil) }
+    }
+
+    /// Gives a machine to the user's other devices.
+    func share(_ machineId: String) {
+        guard let circle else { return }
+        orSay { try await circle.share(machineId: machineId) }
+    }
+
+    /// Has the hub on this Mac trust the user's devices anew.
+    func startOver() {
+        guard let circle, let machine = localConnection else { return }
+        orSay { try await machine.startOver(with: circle) }
+    }
+
+    /// Why it did not work is said in the status line.
+    private func orSay(_ work: @escaping () async throws -> Void) {
+        Task {
+            do { try await work() } catch { desk.say(error.userMessage, error: true) }
+        }
+    }
+
     // MARK: - This Mac
 
     /// The connection to the hub on this Mac.
@@ -795,7 +955,7 @@ final class AppModel {
         changeHub {
             if endingSessions { try await self.localHub.endSessions() }
             try await self.localHub.uninstall()
-            if let machine = self.localMachine.flatMap(self.machine(id:)) { self.forget(machine) }
+            if let machine = self.localMachine { self.forget(machine) }
         }
     }
 
@@ -1131,11 +1291,12 @@ final class AppModel {
     }
 
     private func saveRecords() {
-        let records = machines.map {
-            MachineRecord(
-                id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
-                answeredAt: $0.state == .connected ? Date() : answeredAt[$0.id])
-        }
+        let records =
+            machines.map {
+                MachineRecord(
+                    id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
+                    answeredAt: $0.state == .connected ? Date() : answeredAt[$0.id])
+            }
             + resting.map {
                 MachineRecord(
                     id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
@@ -1153,6 +1314,15 @@ extension ListedDevice {
             control: device.control,
             lastSeen: device.lastSeen.map { Date(timeIntervalSince1970: TimeInterval($0)) },
             connected: device.connected)
+    }
+}
+
+extension MemberDevice {
+    init(_ device: CircleDevice) {
+        self.init(
+            id: device.id, name: device.name, kind: .init(device.kind), key: device.infoId,
+            machine: device.machine, letInBy: device.letInBy,
+            since: device.since.map { Date(timeIntervalSince1970: TimeInterval($0)) })
     }
 }
 

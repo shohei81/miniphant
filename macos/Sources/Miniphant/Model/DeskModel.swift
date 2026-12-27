@@ -15,6 +15,9 @@ final class DeskModel {
     private(set) var revision = 0
     /// Counts the steps that were read. One that is open changes by nothing else.
     private var stepsRead = 0
+    /// Counts what was heard of the user's devices: what the desk offers for
+    /// them changes by it.
+    private var circleHeard = 0
     private(set) var commands: [DeskCommand]
     private(set) var options: DeskOptions
     /// The settings the configuration file has, as the desk tells them.
@@ -139,6 +142,7 @@ final class DeskModel {
             return kept ? nil : event
         }
         machinesChanged()
+        app.tellCircle()
         refresh()
     }
 
@@ -284,7 +288,7 @@ final class DeskModel {
                     conversation: session.conversation, model: session.model,
                     effort: session.effort, pinned: session.pinned,
                     worktree: session.worktree, context: session.context)
-            })
+            }, machineId: machine.machineId)
     }
 
     /// The conversation of a session as its window shows it. Of a long one only
@@ -420,6 +424,48 @@ final class DeskModel {
         connector.added(device, to: machine)
     }
 
+    // MARK: - The user's devices
+
+    func setCircle(_ circle: Circle, having machineIds: [String]) {
+        circleHeard += 1
+        carryOut(desk.setCircle(circle: circle, machineIds: machineIds))
+    }
+
+    func came(_ machine: String, by device: String?) {
+        desk.came(name: machine, by: device)
+        announce()
+    }
+
+    func gone(_ machines: [String]) {
+        desk.gone(names: machines)
+        announce()
+    }
+
+    /// Shows the message, which came by itself, and has VoiceOver say it.
+    private func announce() {
+        refresh()
+        if let text = shown.status.message?.text {
+            AccessibilityNotification.Announcement(text).post()
+        }
+    }
+
+    func removed(by device: String?) { carryOut(desk.removed(by: device)) }
+    func shutOut(_ machineId: String, by device: String?) {
+        carryOut(desk.shutOut(machineId: machineId, by: device))
+    }
+    func asksToJoin(_ join: Joining) { carryOut(desk.asksToJoin(join: join)) }
+
+    /// What the settings offer for a machine and one of the user's devices, or
+    /// with neither for this Mac.
+    func circleRows(machine: String? = nil, device: String? = nil) -> [DeskCircleRow] {
+        _ = circleHeard
+        return desk.circleRows(machineId: machine, device: device)
+    }
+
+    func confirm(_ act: DeskCircleAct, in circle: Circle) -> DeskCircleConfirm? {
+        desk.circleConfirm(act: act, circle: circle)
+    }
+
     /// Has a machine reached over `ssh` start its hub.
     func start(_ machine: HubSession) { connector.start(machine) }
 
@@ -438,8 +484,14 @@ final class DeskModel {
         // The keys of a word that is being composed are the input method's.
         if DeskField.isComposing(in: window) { return false }
         guard let key = LatinKeys.shared.key(event) else { return false }
-        // Another machine that asks stands over everything else.
-        if shown.request == nil, let kept = keptOver(key, in: window) {
+        // What came up by itself stands over everything else, and has the keys
+        // once the user has paused.
+        if shown.request != nil || shown.asks != nil, let answered = desk.cardKey(key: key) {
+            carryOut(answered)
+            keptDown.insert(event.keyCode)
+            return true
+        }
+        if let kept = keptOver(key, in: window) {
             if kept { keptDown.insert(event.keyCode) }
             return kept
         }
@@ -703,8 +755,20 @@ final class DeskModel {
             connector.addHost(ask, host)
         case .paste(let ask, let link):
             connector.paste(ask, link: link)
-        case .acceptAsk(let ask, let both):
-            connector.accept(ask, both: both)
+        case .letJoin(let machine, let ticket):
+            connector.letJoin(ticket, of: machine)
+        case .join(let number):
+            app.circle?.join(number: number)
+        case .declineJoin(let number):
+            app.circle?.decline(number: number)
+        case .share(let machineId):
+            app.share(machineId)
+        case .keepHere(let machineId):
+            app.circle?.keepHere(machineId: machineId)
+        case .startOver:
+            app.startOver()
+        case .acceptAsk(let ask, let how):
+            connector.accept(ask, how)
         case .cancelAdd(let ask):
             connector.cancel(ask)
         case .networkSettings:

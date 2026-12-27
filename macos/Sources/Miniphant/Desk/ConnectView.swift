@@ -14,8 +14,8 @@ struct ConnectView: View {
         switch connect.state {
         case .connecting:
             EmptyView()
-        case .digits(let number, let allowed, let both, let confirmed):
-            digits(number, allowed: allowed, both: both, confirmed: confirmed)
+        case .digits(let number, let allowed, let both, let own, let confirmed):
+            digits(number, allowed: allowed, both: both, own: own, confirmed: confirmed)
         case .needsTerminal(let line):
             answers(
                 icon: .squareTerminal,
@@ -87,7 +87,9 @@ struct ConnectView: View {
         .frame(height: Space.x20)
     }
 
-    private func digits(_ number: String, allowed: Bool, both: Bool, confirmed: Bool) -> some View {
+    private func digits(
+        _ number: String, allowed: Bool, both: Bool, own: Bool, confirmed: Bool
+    ) -> some View {
         VStack(spacing: Space.x12) {
             Badge(icon: connect.icon)
             Text(
@@ -103,22 +105,26 @@ struct ConnectView: View {
             .multilineTextAlignment(.center)
             Digits(number: number)
             if allowed {
-                if both {
-                    Text(
+                if own {
+                    wish(
                         lang.t(
-                            "\(connect.name) also wants to type in the sessions of this computer.",
-                            "\(connect.name)は、このパソコンのセッションの操作も求めています。")
+                            "\(connect.name) says that this computer is its user's own.",
+                            "\(connect.name)では、このパソコンも自分の端末とされています。"))
+                    ownButtons(busy: confirmed)
+                        .padding(.top, Space.x8)
+                } else {
+                    if both {
+                        wish(
+                            lang.t(
+                                "\(connect.name) also wants to type in the sessions of this computer.",
+                                "\(connect.name)は、このパソコンのセッションの操作も求めています。"))
+                    }
+                    buttons(
+                        no: lang.t("Stop", "中止"), yes: lang.t("Connect", "接続"), both: both,
+                        busy: confirmed
                     )
-                    .text(.name)
-                    .foregroundStyle(theme.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Space.x8)
                 }
-                buttons(
-                    no: lang.t("Stop", "中止"), yes: lang.t("Connect", "接続"), both: both,
-                    busy: confirmed
-                )
-                .padding(.top, Space.x8)
             } else {
                 Text(
                     lang.t(
@@ -135,6 +141,55 @@ struct ConnectView: View {
         .padding(.horizontal, Space.x16)
         .padding(.top, Space.x16)
         .padding(.bottom, Space.x14)
+    }
+
+    /// What the other side has said it wants.
+    private func wish(_ text: String) -> some View {
+        Text(text)
+            .text(.name)
+            .foregroundStyle(theme.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Whether the other machine is the user's own. What the buttons say needs
+    /// a line each.
+    private func ownButtons(busy: Bool) -> some View {
+        VStack(spacing: Space.x8) {
+            Button {
+                answer(.go)
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Text(lang.t("It is mine: same digits", "自分の端末です（同じ数字）"))
+                    if busy { Spinner() } else { KeyText(keys: "⏎") }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.pill(.primary))
+            .disabled(busy)
+            Button {
+                answer(.goOneWay)
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Text(
+                        lang.t("Only open its sessions: same digits", "セッションを開くだけ（同じ数字）"))
+                    KeyLabel(keys: "o")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.pill)
+            .disabled(busy)
+            Button {
+                answer(.stop)
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Text(lang.t("Stop", "中止"))
+                    KeyLabel(keys: "esc")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.pill)
+        }
     }
 
     /// `both`: letting the other machine in here, too, can be chosen.

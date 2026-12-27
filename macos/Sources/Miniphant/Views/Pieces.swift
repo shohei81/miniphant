@@ -438,6 +438,30 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
+/// A row of such a card: an icon, what it is about, and a control.
+struct GroupRow<Control: View>: View {
+    let icon: String
+    let label: String
+    var detail: String?
+    @ViewBuilder let control: Control
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: Space.x12) {
+            Icon(icon).foregroundStyle(theme.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label).font(TextStyle.name.font()).frame(minHeight: 20)
+                if let detail { DetailText(detail).lineLimit(1).truncationMode(.tail) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control
+        }
+        .padding(.horizontal, Space.x16)
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// On or off. Ink when on.
 struct Switch: View {
     @Environment(\.appLanguage) private var lang
@@ -459,7 +483,8 @@ struct Switch: View {
                 .frame(width: Size.switchHeight, height: Size.switchHeight)
                 .frame(width: Size.switchWidth, alignment: isOn ? .trailing : .leading)
                 .background(
-                    isOn ? theme.accent : raised ? theme.tertiary : theme.pressed, in: Capsule())
+                    isOn ? theme.accent : raised ? theme.tertiary : theme.pressed, in: Capsule()
+                )
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -725,7 +750,11 @@ final class Scroller {
     /// Brings a part of the document on show, no further than it takes.
     func show(from top: CGFloat, to bottom: CGFloat) {
         let low = offset + 2 * half
-        if top < offset { scroll(by: top - offset) } else if bottom > low { scroll(by: bottom - low) }
+        if top < offset {
+            scroll(by: top - offset)
+        } else if bottom > low {
+            scroll(by: bottom - low)
+        }
     }
 
     /// Whether that moved anything: not where there is nothing left to scroll.
@@ -794,6 +823,16 @@ struct QRCode: View {
         }
         .frame(width: side * count, height: side * count)
         .accessibilityLabel(L10n.now.t("QR code", "QRコード"))
+    }
+}
+
+extension View {
+    /// VoiceOver says `text` when this comes up, and again when it is another:
+    /// it came by itself, and the keyboard stays where it is.
+    func announced(_ text: String) -> some View {
+        onChange(of: text, initial: true) {
+            AccessibilityNotification.Announcement(text).post()
+        }
     }
 }
 

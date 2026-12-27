@@ -65,10 +65,37 @@ final class Connector {
     }
 
     func added(_ device: DeviceAdded, to machine: HubSession) {
-        tell(
-            desk.deviceAdded(
-                machine: machine.id.uuidString, name: device.name, kind: device.kind,
-                ticket: device.ticket))
+        let newcomer = app.circle.flatMap { circle in
+            device.ticket.flatMap { machine.newcomer(with: $0, in: circle) }
+        }
+        Task {
+            var known = false
+            if newcomer == nil, device.ticket != nil {
+                // The hub's list tells which device it is, by more than its name.
+                await machine.refreshDevices()
+                let listed = machine.devices?.first { $0.name == device.name }?.id
+                known = listed != nil && app.ownDevices.contains { $0.infoId == listed }
+            }
+            tell(
+                desk.deviceAdded(
+                    machine: machine.id.uuidString, name: device.name, kind: device.kind,
+                    ticket: device.ticket, newcomer: newcomer, known: known))
+        }
+    }
+
+    /// The device that came with the code `ticket` is the user's.
+    func letJoin(_ ticket: UInt64, of machine: String) {
+        guard let circle = app.circle, let session = app.machine(id: machine) else { return }
+        Task {
+            var problem: String?
+            do {
+                try await session.joins(circle, with: ticket)
+            } catch {
+                problem = error.userMessage
+            }
+            desk.joined(machine: machine, ticket: ticket, problem: problem)
+            tell(nil)
+        }
     }
 
     func introduce(_ ticket: UInt64, of machine: String, control: Bool, to others: [String]) {
@@ -140,18 +167,19 @@ final class Connector {
 
     // MARK: - Adding a machine
 
-    /// Runs `work`, which ends with the machine's name and whether it was let
-    /// in here too, and tells the desk how it went.
+    /// Runs `work`, which ends with the machine and whether it was let in here
+    /// too, and tells the desk how it went.
     private func add(
         _ ask: UInt32, named name: String?,
-        _ work: @escaping @MainActor () async throws -> (name: String, both: Bool)?
+        _ work: @escaping @MainActor () async throws -> (machine: HubSession, both: Bool)?
     ) {
         adding[ask] = Task {
             defer { adding[ask] = nil }
             do {
                 try app.checkKey()
-                guard let added = try await work(), !Task.isCancelled else { return }
-                desk.machineAdded(ask: ask, name: added.name, both: added.both)
+                guard let (machine, both) = try await work(), !Task.isCancelled else { return }
+                desk.machineAdded(
+                    ask: ask, machineId: machine.machineId ?? "", name: machine.name, both: both)
                 tell(nil)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -199,34 +227,39 @@ final class Connector {
                 return nil
             }
             self.asking[ask] = asking
-            @MainActor func digits(allowed: Bool, both: Bool = false) {
+            @MainActor func digits(allowed: Bool, both: Bool = false, own: Bool = false) {
                 tell(
                     desk.connecting(
                         ask: ask,
                         state: .digits(
-                            number: asking.number(), allowed: allowed, both: both, confirmed: false)
+                            number: asking.number(), allowed: allowed, both: both, own: own,
+                            confirmed: false)
                     ))
             }
             digits(allowed: false)
             let both = try await asking.answered()
-            digits(allowed: true, both: both)
+            digits(allowed: true, both: both, own: await asking.isOwn())
             return nil
         }
     }
 
-    /// Both users said that they see the same number. With `both` the machine
-    /// is let in here, too.
-    func accept(_ ask: UInt32, both: Bool) {
+    /// Both users said that they see the same number, and this one `how` the
+    /// two machines are to be connected.
+    func accept(_ ask: UInt32, _ how: DeskAccept) {
         guard let asking = asking[ask] else { return }
         add(ask, named: nil) { [self] in
             // `cancel` finds it until it is done: nothing may be given once
             // the user said stop.
             defer { self.asking[ask] = nil }
-            let letIn = try await asking.accept(both: both)
+            guard how != .own else {
+                let enrolled = try await asking.acceptOwn()
+                return (try app.connect(login: enrolled.login, called: enrolled.machine), false)
+            }
+            let letIn = try await asking.accept(both: how == .bothWays)
             let machine = try app.connect(
                 login: letIn.enrolled.login, called: letIn.enrolled.machine)
             if let problem = letIn.problem { desk.say(text: problem, error: true) }
-            return (machine.name, letIn.both)
+            return (machine, letIn.both)
         }
     }
 
@@ -245,18 +278,19 @@ final class Connector {
                 try await app.device.enroll(
                     link: link, name: HubInstall.thisMac, kind: .computer)
             }
-            let machine = try app.connect(login: enrolled.login, called: enrolled.machine)
-            return (machine.name, false)
+            return (try app.connect(login: enrolled.login, called: enrolled.machine), false)
         }
     }
 
     func addHost(_ ask: UInt32, _ host: String) {
         add(ask, named: host) { [self] in
             do {
-                let name = try await reach(ask, at: { [app] in await app.places(ofHost: host) }) {
+                let machine = try await reach(
+                    ask, at: { [app] in await app.places(ofHost: host) }
+                ) {
                     try await join(host)
                 }
-                return (name, false)
+                return (machine, false)
             } catch HostError.NeedsPerson(let command) {
                 stop(ask, at: host, run: command, .needsTerminal(line: "ssh \(host)"))
             } catch HostError.NoHub(let install) {
@@ -266,13 +300,12 @@ final class Connector {
         }
     }
 
-    private func join(_ host: String) async throws -> String {
+    private func join(_ host: String) async throws -> HubSession {
         let joined = try await sshAdd(
             host: host, device: HubInstall.thisMac, listener: Unheard())
         // It was connected to already, so the certificate in the login is
         // proven, and may take the place of an entry.
-        let machine = try app.connect(login: joined.login, host: host, called: joined.machine)
-        return machine.name
+        return try app.connect(login: joined.login, host: host, called: joined.machine)
     }
 
     /// The user has to say yes to `command`, of which `state` shows what
@@ -309,7 +342,7 @@ final class Connector {
     }
 
     /// Joins a host while no picker is open that would say what is in the way.
-    private func joinUnseen(_ host: String) async throws -> String {
+    private func joinUnseen(_ host: String) async throws -> HubSession {
         try await app.localNetwork.reach(
             { [app] in await app.places(ofHost: host) }, unreached: isUnreached
         ) { [self] access in
@@ -396,11 +429,19 @@ final class Connector {
         return changed
     }
 
-    func answer(_ id: UInt64, on machine: String, _ answer: AskAnswer) {
+    func answer(_ id: UInt64, on machine: String, _ answer: DeskJoinAnswer) {
         guard let machine = app.machine(id: machine) else { return }
         Task {
             do {
-                try await machine.answer(ask: id, answer)
+                switch answer {
+                case .refuse: try await machine.answer(ask: id, .refuse)
+                case .allow: try await machine.answer(ask: id, .allow)
+                case .allowBoth: try await machine.answer(ask: id, .allowBoth)
+                case .own:
+                    try app.checkKey()
+                    guard let circle = app.circle else { return }
+                    try await machine.letIn(ask: id, to: circle)
+                }
             } catch {
                 desk.say(text: error.userMessage, error: true)
                 tell(nil)

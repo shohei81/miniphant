@@ -163,7 +163,10 @@ private struct App {
         setenv("XDG_CONFIG_HOME", home.appending(path: ".config").path, 1)
         for key in ["desk", "machines"] { UserDefaults.standard.removeObject(forKey: key) }
         _ = NSApplication.shared
-        model = AppModel(localNetwork: localNetwork)
+        model = AppModel(
+            localNetwork: localNetwork,
+            secrets: SecretStore(folder: home.appending(path: "access")),
+            circle: MadeUpCircle.init)
         let code = String(repeating: "00", count: 32)
         let login = "mphant://127.0.0.1:1/mph1.\(code).\(code)"
         let machine = try model.connect(login: login)
@@ -432,7 +435,9 @@ private final class Permission {
     var state: DeskConnectState? { desk.shown.picker?.connect?.state }
     desk.run("machine.add")
     // Of a machine at 127.0.0.1, on a port nobody has.
-    desk.typed("mphant://pair/AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAwMDAwMDAwMDAwMDAwMDAwABAAEEfwAAAQ")
+    desk.typed(
+        "mphant://pair/AgcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAwMDAwMDAwMDAwMDAwMDAwABAAEEfwAAAQ"
+    )
     desk.click(.pick(index: 0))
     #expect(state == .connecting)
     try await wait { macOS.asked == 1 }

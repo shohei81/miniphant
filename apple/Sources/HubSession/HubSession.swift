@@ -219,6 +219,7 @@ public final class HubSession: Identifiable {
             self.handle(event)
         }
         let hub = try dial(observer)
+        delegate.dialled(hub)
         returnPrompts()
         self.hub = hub
         self.machineId = machineId

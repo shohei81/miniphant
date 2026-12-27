@@ -30,8 +30,8 @@ struct InviteSheetView: View {
                 .padding(.trailing, -Space.x8)
             }
             .frame(height: 56)
-            if case .connected(let name, _, let icon, let machines, let asks) = sheet.state {
-                connected(name, icon: icon, machines: machines, asks: asks)
+            if case .connected(let name, _, let icon, let machines, let question) = sheet.state {
+                connected(name, icon: icon, machines: machines, question: question)
             } else {
                 invitation
             }
@@ -55,7 +55,10 @@ struct InviteSheetView: View {
             .padding(.horizontal, Space.x24)
             .padding(.top, Space.x14)
         SettingsGroup {
-            row(.keyboard, lang.t("In the sessions", "セッションでできること")) {
+            GroupRow(
+                icon: Glyph.keyboard.rawValue,
+                label: lang.t("In the sessions", "セッションでできること")
+            ) {
                 Segments(
                     label: lang.t("In the sessions", "セッションでできること"),
                     selection: sheet.control,
@@ -183,29 +186,11 @@ struct InviteSheetView: View {
                 "同じネットワークから。どこからでも使うには、両方でTailscaleをオンに")
     }
 
-    private func row<Control: View>(
-        _ icon: Glyph, _ label: String, detail: String? = nil,
-        @ViewBuilder control: () -> Control
-    ) -> some View {
-        HStack(spacing: Space.x12) {
-            Icon(icon).foregroundStyle(theme.secondary)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label).font(TextStyle.name.font()).frame(minHeight: 20)
-                if let detail { DetailText(detail).lineLimit(1).truncationMode(.tail) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control()
-        }
-        .padding(.horizontal, Space.x16)
-        .frame(minHeight: 48)
-        .accessibilityElement(children: .contain)
-    }
-
     // MARK: - Once it was used
 
     @ViewBuilder
     private func connected(
-        _ name: String, icon: String, machines: [DeskInvitedMachine], asks: Bool
+        _ name: String, icon: String, machines: [DeskInvitedMachine], question: DeskInviteQuestion?
     ) -> some View {
         VStack(spacing: Space.x16) {
             Badge(icon: icon)
@@ -238,19 +223,19 @@ struct InviteSheetView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .padding(.top, Space.x24)
-        if asks {
+        if let question {
             VStack(spacing: Space.x2) {
-                Text(lang.t("Give it your other machines too?", "ほかのマシンも使えるようにしますか？"))
+                Text(question.title)
                     .text(.name, .semibold)
                     .multilineTextAlignment(.center)
-                DetailText(sheet.others.joined(separator: ", "))
-                    .lineLimit(2)
+                DetailText(question.text)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
             }
             .padding(.top, Space.x12)
-            answers(
-                lang.t("Not now", "今はしない"), .notNow, lang.t("Give them", "追加する"), .give,
-                keys: true)
+            .announced("\(question.title) \(question.text)")
+            answers(question.no, .notNow, question.yes, .give, keys: true)
         } else {
             answers(lang.t("Add another", "続けて追加"), .newCode, lang.t("Done", "完了"), .close)
         }

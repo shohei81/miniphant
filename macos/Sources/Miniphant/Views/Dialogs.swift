@@ -1,4 +1,5 @@
 import ConnectionRules
+import DeviceRules
 import HubSession
 import MphantFFI
 import SwiftUI
@@ -162,6 +163,78 @@ extension CheckAdvice {
             case .tailscaleOn: .tailscaleOn
             case .sameNetwork: .sameNetwork
             }
+    }
+}
+
+/// Asks before something ends on all of the user's devices. With a device that
+/// goes, those it let in have a switch each, to keep them, and the machine it
+/// runs on has one to go as well.
+struct EndingSheet: View {
+    let model: AppModel
+    let ending: AppModel.Ending
+
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.dismiss) private var dismiss
+    /// The devices that go with it.
+    @ViewState private var going: Set<String> = []
+    @ViewState private var itsMachine = true
+
+    var body: some View {
+        let asks = ending.asks
+        SheetFrame(
+            title: asks.title, message: asks.text,
+            width: asks.letIn.isEmpty ? Size.dialog : Size.sheet
+        ) {
+            if !asks.letIn.isEmpty {
+                VStack(alignment: .leading, spacing: Space.x8) {
+                    Text(asks.letInTitle)
+                        .text(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SettingsGroup {
+                        ForEach(asks.letIn, id: \.id) { device in
+                            GroupRow(
+                                icon: device.icon, label: device.name,
+                                detail: device.since.map(added)
+                            ) {
+                                Switch(label: device.name, isOn: keeps(device.id))
+                            }
+                        }
+                    }
+                }
+            }
+            if let title = asks.itsMachine {
+                SettingsGroup {
+                    GroupRow(icon: Glyph.server.rawValue, label: title) {
+                        Switch(label: title, isOn: $itsMachine)
+                    }
+                }
+            }
+        } actions: {
+            Button(lang.t("Cancel", "キャンセル")) { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button(asks.button) {
+                dismiss()
+                model.carryOut(
+                    ending.act, keep: asks.letIn.map(\.id).filter { !going.contains($0) },
+                    itsMachine: asks.itsMachine != nil && itsMachine)
+            }
+            .buttonStyle(.pill(.danger))
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func keeps(_ id: String) -> Binding<Bool> {
+        Binding {
+            !going.contains(id)
+        } set: { stays in
+            if stays { going.remove(id) } else { going.insert(id) }
+        }
+    }
+
+    private func added(_ since: UInt64) -> String {
+        agoText(
+            Date(timeIntervalSince1970: TimeInterval(since)), now: Date(), japanese: lang == .ja)
     }
 }
 

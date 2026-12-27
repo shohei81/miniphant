@@ -43,14 +43,21 @@ private struct RootView: View {
         }
         .sheet(item: $model.renaming) { RenameSheet(model: model, what: $0) }
         .sheet(item: $model.removing) { device in
+            let stays = device.staysWithOthers
             ConfirmSheet(
-                title: lang.t("Remove “\(device.name)”?", "「\(device.name)」を削除しますか？"),
+                title: stays
+                    ? lang.t(
+                        "Remove “\(device.name)” from this Mac?",
+                        "「\(device.name)」をこのMacから外しますか？")
+                    : lang.t("Remove “\(device.name)”?", "「\(device.name)」を削除しますか？"),
                 message: device.removal(shows: model.shows(device), japanese: lang == .ja),
-                confirm: lang.t("Remove", "削除"), destructive: true
+                confirm: stays ? lang.t("Remove", "外す") : lang.t("Remove", "削除"),
+                destructive: true
             ) {
                 model.remove(device)
             }
         }
+        .sheet(item: $model.ending) { EndingSheet(model: model, ending: $0) }
         .sheet(isPresented: $model.uninstallingHub) {
             UninstallSheet(model: model)
         }
@@ -110,8 +117,11 @@ private struct Shell: View {
         let desk = model.desk
         let sheet = desk.shown.sheet
         let request = desk.shown.request
+        let asks = desk.shown.asks
         let setUp = model.agents.setUp
-        let covered = model.settings != nil || sheet != nil || request != nil || setUp != nil
+        // What came up by itself stands over everything.
+        let asked = request != nil || asks != nil
+        let covered = model.settings != nil || sheet != nil || asked || setUp != nil
         let sidebar = desk.shown.sidebar
         let atLeft = sidebar.visible && !sidebar.right
         HStack(spacing: 0) {
@@ -175,23 +185,27 @@ private struct Shell: View {
             }
             if case .end(let ending) = sheet {
                 Scrim { desk.click(.away) }
-                EndSheetView(sheet: ending) { desk.click(.sheet(action: $0)) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea()
+                AskCardView(card: ending) {
+                    desk.click(.sheet(action: .close))
+                } answer: {
+                    desk.click(.sheet(action: $0 == 0 ? .keep : .remove))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
             }
         }
         .overlay {
             if model.settings != nil {
                 SettingsView(model: model)
-                    .disabled(request != nil || setUp != nil)
-                    .accessibilityHidden(request != nil || setUp != nil)
+                    .disabled(asked || setUp != nil)
+                    .accessibilityHidden(asked || setUp != nil)
                     .ignoresSafeArea()
             }
         }
         .overlay {
             if let setUp {
                 SetUpView(model: model, setUp: setUp)
-                    .disabled(request != nil)
+                    .disabled(asked)
                     .ignoresSafeArea()
             }
         }
@@ -205,6 +219,11 @@ private struct Shell: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
+            } else if let asks {
+                Scrim {}
+                AskCardView(card: asks) { desk.click(.answer(index: UInt32($0))) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
             }
         }
         .frame(minWidth: Size.minWindow.width, minHeight: Size.minWindow.height)

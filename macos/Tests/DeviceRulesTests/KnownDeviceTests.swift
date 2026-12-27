@@ -85,8 +85,44 @@ private let studio = DeviceMachine(id: UUID(), name: "studio", identity: "bb")
             == "Its sessions no longer show here, and it can no longer use mac-mini. What runs on it goes on."
     )
     #expect(computer?.removal(shows: false) == "It can no longer use mac-mini.")
-    #expect(known.first { $0.machine == nil }?.removal(shows: false, japanese: true)
-        == "mac-miniを使えなくなります。")
+    #expect(
+        known.first { $0.machine == nil }?.removal(shows: false, japanese: true)
+            == "mac-miniを使えなくなります。")
+}
+
+@Test func eachOfTheUsersDevicesHasARowWhateverItSaysOfItself() {
+    func member(_ name: String, _ key: String, on machine: String? = nil) -> MemberDevice {
+        MemberDevice(id: name, name: name, kind: .phone, key: key, machine: machine)
+    }
+    let known = KnownDevice.all(
+        machines: [mini, studio], reached: [],
+        lists: [
+            (
+                mini,
+                [
+                    listed("Pixel", .phone, key: "p", seen: day),
+                    listed("Ann's studio", .computer, key: "s", machine: "bb", seen: 60),
+                    listed("iPad", .tablet, key: "i", seen: 2 * day),
+                ]
+            )
+        ],
+        members: [
+            // One that names a machine that another is, before that one, and one
+            // that names this very Mac.
+            member("Thief", "t", on: "bb"), member("Other", "o", on: "aa"),
+            member("Studio's app", "s", on: "bb"), member("Pixel", "p"),
+        ], shared: ["bb"])
+    #expect(known.map(\.name) == ["studio", "Pixel", "iPad", "Other", "Thief"])
+    #expect(known.map { $0.member?.id } == ["Studio's app", "Pixel", nil, "Other", "Thief"])
+    #expect(known.map(\.staysWithOthers) == [true, true, false, true, true])
+    #expect(known[0].isShared && known[0].machine == studio)
+    #expect(
+        known[0].rights(shows: true)
+            == "Its sessions show here · Opens the sessions of all your machines")
+    #expect(known[4].presence(now: now) == "Not seen yet")
+    #expect(
+        known[0].removal(shows: true)
+            == "Its sessions no longer show here. Your other devices keep it.")
 }
 
 @Test func whenADeviceWasThereIsSaidRelativeToNow() {

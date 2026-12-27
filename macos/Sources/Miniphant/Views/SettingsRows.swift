@@ -348,7 +348,12 @@ struct SettingsRows {
                     detail: reached,
                     control: .leads(nil) { model.showSettings(detail: .reach) }))
         }
-        if let machine = model.localConnection { here.append(diagnostics(of: machine)) }
+        if let machine = model.localConnection {
+            here.append(diagnostics(of: machine))
+            // It is taken from all of them by leaving.
+            here += circleRows(desk.circleRows(machine: machine.machineId).filter { !$0.danger })
+        }
+        here += circleRows(desk.circleRows())
         let now = Date()
         var known = model.devices.map { device in
             PageRow(
@@ -417,16 +422,30 @@ struct SettingsRows {
         return device.presence(now: now, japanese: lang == .ja)
     }
 
+    /// What can be done for all of the user's devices.
+    private func circleRows(_ rows: [DeskCircleRow]) -> [PageRow] {
+        rows.map { row in
+            PageRow(
+                id: "circle.\(row.icon)", icon: row.icon, title: row.title, detail: row.detail,
+                control: .button(row.button, danger: row.danger) { model.act(row.act) })
+        }
+    }
+
     private func device(_ device: KnownDevice) -> [RowSection] {
         let machine = device.machine.flatMap { model.machine(id: $0.id) }
         let shows = model.shows(device)
-        var first = [
-            PageRow(
-                id: "name", icon: "pencil", title: lang.t("Name", "名前"),
-                control: .button(lang.t("Rename", "名前を変更")) {
-                    model.renaming = .device(device)
-                })
-        ]
+        let circle = desk.circleRows(
+            machine: device.machine?.identity, device: device.member?.id)
+        var first: [PageRow] = []
+        // No machine that this app has knows it by a name.
+        if device.machine != nil || !device.uses.isEmpty {
+            first.append(
+                PageRow(
+                    id: "name", icon: "pencil", title: lang.t("Name", "名前"),
+                    control: .button(lang.t("Rename", "名前を変更")) {
+                        model.renaming = .device(device)
+                    }))
+        }
         if let machine {
             if let trouble = model.trouble(of: machine, in: lang) {
                 first.insert(
@@ -447,6 +466,14 @@ struct SettingsRows {
                 PageRow(
                     id: "way", icon: "clock", title: lang.t("Last connected", "最後の接続"),
                     control: .value(device.presence(now: Date(), japanese: lang == .ja))))
+        }
+        if let member = device.member, let by = member.letInBy {
+            first.append(
+                PageRow(
+                    id: "letIn", icon: "link", title: lang.t("Added by \(by)", "\(by)が追加"),
+                    control: .value(
+                        member.since.map { agoText($0, now: Date(), japanese: lang == .ja) } ?? ""))
+            )
         }
         var sections = [RowSection(id: "device", rows: first)]
         if device.kind == .computer {
@@ -479,27 +506,39 @@ struct SettingsRows {
                     id: "uses", title: lang.t("It may use", "使えるマシン"),
                     rows: device.uses.map { use in
                         PageRow(
-                            id: "use.\(use.machine.id)", icon: use.machine.isHere ? "laptop" : "server",
+                            id: "use.\(use.machine.id)",
+                            icon: use.machine.isHere ? "laptop" : "server",
                             title: use.machine.name,
                             detail: use.control
                                 ? lang.t("May type in the sessions", "セッションを操作可能")
                                 : lang.t("May only watch", "表示のみ"),
-                            control: .button(lang.t("Take away", "許可を取り消す")) {
-                                model.revoking = .init(device: device, use: use)
-                            })
+                            // One of the user's own has them all, or goes from
+                            // everywhere.
+                            control: device.member != nil
+                                ? .none
+                                : .button(lang.t("Take away", "許可を取り消す")) {
+                                    model.revoking = .init(device: device, use: use)
+                                })
                     }))
         }
-        sections.append(
-            RowSection(
-                id: "end",
-                rows: [
-                    PageRow(
-                        id: "remove", icon: "trash-2", title: lang.t("Remove", "削除"),
-                        detail: device.removal(shows: shows, japanese: lang == .ja),
-                        control: .button(lang.t("Remove", "削除"), danger: true) {
-                            model.removing = device
-                        })
-                ]))
+        let gives = circleRows(circle.filter { !$0.danger })
+        if !gives.isEmpty { sections.append(RowSection(id: "gives", rows: gives)) }
+        var ends = circleRows(circle.filter(\.danger))
+        if device.member == nil || device.machine != nil {
+            let stays = device.staysWithOthers
+            ends.insert(
+                PageRow(
+                    id: "remove", icon: stays ? "x" : "trash-2",
+                    title: stays
+                        ? lang.t("Remove from this Mac", "このMacから外す") : lang.t("Remove", "削除"),
+                    detail: device.removal(shows: shows, japanese: lang == .ja),
+                    control: .button(
+                        stays ? lang.t("Remove", "外す") : lang.t("Remove", "削除"), danger: true
+                    ) {
+                        model.removing = device
+                    }), at: 0)
+        }
+        sections.append(RowSection(id: "end", rows: ends))
         return sections
     }
 
@@ -706,7 +745,7 @@ struct ThisMacRow {
                 model.uninstallingHub = true
             } else if let machine = model.localConnection {
                 // The user's own hub goes on without this app.
-                model.forget(machine)
+                model.forget(machine.id)
             }
         }
         return row

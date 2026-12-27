@@ -5,7 +5,7 @@ import SwiftUI
 /// show, and what can be said to it. No answer is chosen from the start.
 struct RequestCardView: View {
     let card: DeskRequestCard
-    let answer: (AskAnswer) -> Void
+    let answer: (DeskJoinAnswer) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
@@ -42,25 +42,39 @@ struct RequestCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityLabel(title)
+        .announced(title)
     }
 
     private var title: String {
         lang.t("\(card.name) wants to connect", "\(card.name)が接続を求めています")
     }
 
-    private var answers: [(says: AskAnswer, shown: DeskCardChoice)] {
+    private var answers: [(says: DeskJoinAnswer, shown: DeskCardChoice)] {
         let (it, here) = (card.name, card.machine)
-        var answers: [(AskAnswer, DeskCardChoice)] = [
+        var answers: [(DeskJoinAnswer, DeskCardChoice)] = []
+        if card.joins {
+            answers.append(
+                (
+                    .own,
+                    DeskCardChoice(
+                        label: lang.t("It is mine", "自分の端末です"),
+                        detail: lang.t(
+                            "Then each of your devices opens the sessions of both.",
+                            "お互いのマシンを、すべての自分の端末から開けるようになります。"),
+                        kind: .allowMore, writes: false)
+                ))
+        }
+        answers.append(
             (
                 .allow,
                 DeskCardChoice(
-                    label: lang.t("Allow", "許可"),
+                    label: card.joins
+                        ? lang.t("Only let it in", "接続だけ許可") : lang.t("Allow", "許可"),
                     detail: lang.t(
                         "\(it) may type in the sessions of \(here)",
                         "\(it)から\(here)のセッションを操作できます"),
                     kind: .allow, writes: false)
-            )
-        ]
+            ))
         if card.both {
             answers.append(
                 (

@@ -3,8 +3,9 @@ import Foundation
 import Security
 
 /// What gives access to a machine: the logins there, equivalent to a shell on
-/// it, and the key machines know this Mac by. Files only the user can read, in
-/// the app's own folder, as SSH and the hub keep theirs.
+/// it, the key machines know this Mac by, and the one it speaks with among the
+/// user's devices. Files only the user can read, in the app's own folder, as
+/// SSH and the hub keep theirs.
 struct SecretStore: Sendable {
     /// How the app comes to one machine.
     struct Access: Codable, Equatable {
@@ -29,6 +30,18 @@ struct SecretStore: Sendable {
         try write(key, to: file)
         return key
     }
+
+    /// What the user's devices know of each other, as `Circle` gave it last.
+    /// Throws when it cannot be read: starting anew would throw it away.
+    func circle() throws -> String? {
+        try read(circleFile).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    func saveCircle(_ state: String) throws {
+        try write(Data(state.utf8), to: circleFile)
+    }
+
+    private var circleFile: URL { folder.appending(path: "circle") }
 
     func access(to machine: UUID) -> Access? {
         (try? read(file(of: machine))).flatMap { try? JSONDecoder().decode(Access.self, from: $0) }
