@@ -385,7 +385,7 @@ impl Desk {
             Content::Empty | Content::Text(View::Empty | View::Session { .. }) => {
                 return named(self.tr("Empty", "空"));
             }
-            Content::Text(View::Help) => return named(self.tr("Keys", "キーの一覧")),
+            Content::Text(View::Help) => return named(pane.listing.title(self.japanese)),
             Content::Text(View::Diagnosis { machine }) => {
                 let name = self.machine(machine).map(|machine| machine.name.clone());
                 return Head {

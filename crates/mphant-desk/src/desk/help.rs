@@ -31,6 +31,22 @@ pub(super) enum Listing {
     History,
 }
 
+impl Listing {
+    /// What its window is called.
+    pub fn title(&self, japanese: bool) -> &'static str {
+        let (english, title) = match self {
+            Self::All | Self::Here(_) => ("Keys", "キーの一覧"),
+            Self::Maps(_) => ("Maps", "マップ"),
+            Self::Commands => ("Your own commands", "自分のコマンド"),
+            Self::Registers => ("Registers", "レジスタ"),
+            Self::Marks => ("Marks", "印"),
+            Self::Jumps(_) => ("Jumps", "表示した場所"),
+            Self::History => ("Lines of before", "以前に実行したコマンド"),
+        };
+        if japanese { title } else { english }
+    }
+}
+
 /// Commands that stand in one line of the page of a place, and what they do
 /// together.
 #[rustfmt::skip]

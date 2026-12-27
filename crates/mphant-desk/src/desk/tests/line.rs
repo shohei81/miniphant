@@ -168,6 +168,26 @@ fn sessions_go_by_number_and_name() {
 }
 
 #[test]
+fn every_list_has_its_own_title() {
+    for (line, title) in [
+        ("reg", "Registers"),
+        ("marks", "Marks"),
+        ("ju", "Jumps"),
+        ("his", "Lines of before"),
+        ("com", "Your own commands"),
+        ("map", "Maps"),
+        ("h", "Keys"),
+    ] {
+        let mut app = App::reading(&["one"]);
+        app.keys(":");
+        app.types(line);
+        app.keys("<CR>");
+        assert_eq!(app.shown().status.name, title, "{line}");
+        assert_eq!(app.window().head.unwrap().name, title, "{line}");
+    }
+}
+
+#[test]
 fn a_split_shows_what_the_line_names() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
