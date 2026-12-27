@@ -8,8 +8,8 @@ use crate::{Divider, Rect, WindowId};
 /// The line between two windows, in points.
 const LINE: f64 = 1.0;
 /// No window gets smaller, in characters of a terminal, as long as there is
-/// room: the hub has to find the text field of the agent in it.
-const LEAST_COLUMNS: f64 = 24.0;
+/// room.
+const LEAST_COLUMNS: f64 = 12.0;
 const LEAST_ROWS: f64 = 4.0;
 /// The line on top of a window that is not alone in its tab.
 pub(crate) const HEAD: f64 = 28.0;
@@ -1189,15 +1189,15 @@ mod tests {
     fn windows_stay_the_same_size_until_the_user_chooses_one() {
         let mut layout = layout();
         layout.split(Side::Right, None).unwrap();
-        assert_eq!(widths(&layout), [500.0, 500.0]);
-        layout.grow(true, 5.0);
-        assert_eq!(widths(&layout), [450.0, 550.0]);
+        layout.split(Side::Right, None).unwrap();
+        assert_eq!(widths(&layout), [333.0, 333.0, 333.0]);
+        layout.grow(true, 10.0);
+        assert_eq!(widths(&layout), [333.0, 233.0, 433.0]);
         layout.split(Side::Left, None).unwrap();
         let after = widths(&layout);
-        assert!((after[0] - 450.0).abs() <= 1.0 && (after[1] - after[2]).abs() <= 1.0);
+        assert!((after[0] - 333.0).abs() <= 1.0 && (after[1] - 233.0).abs() <= 1.0);
+        assert_eq!(after.len(), 4);
         layout.even_out();
-        assert_eq!(widths(&layout), [333.0, 333.0, 333.0]);
-        layout.split(Side::Left, None).unwrap();
         assert_eq!(widths(&layout), [250.0, 249.0, 250.0, 249.0]);
     }
 
@@ -1223,9 +1223,9 @@ mod tests {
         layout.split(Side::Right, None).unwrap();
         layout.set_focus(1);
         layout.grow(true, 1000.0);
-        assert_eq!(widths(&layout), [760.0, 240.0]);
+        assert_eq!(widths(&layout), [880.0, 120.0]);
         layout.grow(true, -3.0);
-        assert_eq!(widths(&layout), [730.0, 270.0]);
+        assert_eq!(widths(&layout), [850.0, 150.0]);
         // Height is not shared here.
         layout.grow(false, 3.0);
         assert_eq!(layout.shown().0[0].1.height, 601.0);
@@ -1237,26 +1237,26 @@ mod tests {
         layout.split(Side::Right, None).unwrap();
         layout.split(Side::Right, None).unwrap();
         let first = layout.shown().1[0].id;
-        layout.divide(first, 0.4);
-        assert_eq!(widths(&layout), [266.0, 400.0, 333.0]);
+        layout.divide(first, 0.25);
+        assert_eq!(widths(&layout), [166.0, 500.0, 333.0]);
         layout.divide(first, 0.0);
-        assert_eq!(widths(&layout), [240.0, 426.0, 333.0]);
+        assert_eq!(widths(&layout), [120.0, 546.0, 333.0]);
         assert_eq!(layout.shown().1[0].id, first);
         layout.divide(first, f64::NAN);
-        assert_eq!(widths(&layout), [240.0, 426.0, 333.0]);
+        assert_eq!(widths(&layout), [120.0, 546.0, 333.0]);
     }
 
     #[test]
     fn small_windows_keep_their_least_size_when_the_app_shrinks() {
         let mut layout = layout();
         layout.split(Side::Right, None).unwrap();
-        layout.grow(true, -20.0);
-        assert_eq!(widths(&layout), [700.0, 300.0]);
+        layout.grow(true, -30.0);
+        assert_eq!(widths(&layout), [800.0, 200.0]);
         layout.set_space(Space {
-            width: 601.0,
+            width: 401.0,
             ..*layout.space()
         });
-        assert_eq!(widths(&layout), [360.0, 240.0]);
+        assert_eq!(widths(&layout), [280.0, 120.0]);
         layout.set_space(Space {
             width: 101.0,
             ..*layout.space()
