@@ -2280,24 +2280,11 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn half_a_drawing_is_not_read_unless_it_never_ends() {
+    async fn a_drawing_that_never_ends_is_read_after_a_while() {
         let (terminals, home) = sessions("half").await;
         let id = open(&terminals, &home, viewport(80, 24)).await;
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
-        // The alternate screen, within a drawing that ends after a moment.
-        let line = "printf '\\033[?2026h\\033[?1049h'; sleep 0.08; \
-            printf '\\033[?1049l\\033[?2026l'; echo whole-$((1+1))\n";
-        view.write(line.as_bytes()).unwrap();
-        let mut programs = 0;
-        let mut text = String::new();
-        while !text.contains("whole-2") {
-            match timeout(Duration::from_secs(5), view.next()).await.unwrap() {
-                Shown::State(state) => programs += u32::from(state.typing == Typing::Program),
-                Shown::Data(bytes) => text += &String::from_utf8_lossy(&bytes),
-                Shown::Ended(reason) => panic!("ended: {reason:?}"),
-            }
-        }
-        assert_eq!(programs, 0);
+        // The alternate screen, and nothing printed after it.
         view.write(b"printf '\\033[?2026h\\033[?1049h'\n").unwrap();
         let program = async {
             loop {

@@ -1516,6 +1516,31 @@ mod tests {
     }
 
     #[test]
+    fn half_a_drawing_is_not_read_unless_it_never_ends() {
+        let dir = folder("live-drawing");
+        let (shell, mut live) = shell("read _", &dir);
+        // The alternate screen, within a drawing.
+        let half = b"\x1b[?2026h\x1b[?1049h";
+        let rest = b"\x1b[?1049l\x1b[?2026l";
+        let mut program = |bytes: &[u8], now: Instant| {
+            live.feed(bytes, 0);
+            live.look(now);
+            live.state().typing == Typing::Program
+        };
+        let now = Instant::now();
+        assert!(!program(half, now));
+        assert!(!program(b"", now + DRAWS - SETTLED));
+        assert!(!program(rest, now + DRAWS));
+
+        // Whoever began this one was ended before it was done.
+        let now = now + DRAWS * 2;
+        assert!(!program(half, now));
+        assert!(program(b"", now + DRAWS));
+        end(shell);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_folder_is_read_now_and_then_and_when_the_foreground_changes() {
         let dir = folder("live-folders");
         for name in ["one", "two"] {
