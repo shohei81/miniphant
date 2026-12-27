@@ -1388,7 +1388,9 @@ mod imp {
                 (space as f32 / width).min(1.0)
             };
             let height = (height * fit).ceil() as i32;
-            (height, height, -1, -1)
+            // Of no known width it may be drawn as small as one likes.
+            let least = if space < 0 { 0 } else { height };
+            (least, height, -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {

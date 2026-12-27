@@ -1095,6 +1095,7 @@ fn asked(question: mphant_protocol::Question) -> Question {
         title: question.title,
         text: question.text,
         code: question.code,
+        cut: question.cut,
         choices: question
             .choices
             .into_iter()

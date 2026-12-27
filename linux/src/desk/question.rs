@@ -17,6 +17,8 @@ pub struct QuestionCard {
     pub root: Asked,
     icon: Icon,
     title: gtk::Label,
+    /// That not all of it is here.
+    cut: gtk::Box,
     text: gtk::Label,
     code: gtk::Label,
     choices: gtk::Box,
@@ -48,6 +50,22 @@ impl QuestionCard {
         let named = Beside::new(&title, &who, Else::Gone);
         named.set_hexpand(true);
         top.append(&named);
+        let cut = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        cut.add_css_class("desk-question-cut");
+        let sign = Icon::new("triangle-alert", icon::SMALL);
+        sign.set_valign(gtk::Align::Start);
+        cut.append(&sign);
+        let says = wrapped(&[]);
+        says.set_selectable(false);
+        says.set_text(tr(
+            "Not all of it is shown: look at the agent’s own screen",
+            "全体は表示されていません。エージェントの画面で確認してください",
+        ));
+        cut.append(&says);
+        // It never scrolls away.
+        let heading = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        heading.append(&top);
+        heading.append(&cut);
         let about = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let text = wrapped(&["desk-question-words"]);
         about.append(&text);
@@ -66,11 +84,12 @@ impl QuestionCard {
         root.add_css_class("desk-panel");
         root.add_css_class("desk-question");
         root.set_accessible_role(gtk::AccessibleRole::Group);
-        root.set_ends(Some(top.upcast_ref()), Some(quiet.upcast_ref()));
+        root.set_ends(Some(heading.upcast_ref()), Some(quiet.upcast_ref()));
         Rc::new(Self {
             root,
             icon,
             title,
+            cut,
             text,
             code,
             choices,
@@ -110,6 +129,7 @@ impl QuestionCard {
         self.title.set_text(title);
         self.root
             .update_property(&[gtk::accessible::Property::Label(title)]);
+        self.cut.set_visible(card.cut);
         let (text, code) = (card.text.trim(), card.code.as_deref().unwrap_or(""));
         set_or_hide(&self.text, text);
         set_or_hide(&self.code, code.trim_end());

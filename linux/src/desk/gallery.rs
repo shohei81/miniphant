@@ -592,6 +592,7 @@ fn question(agent: &str, icon: &str, kind: QuestionKind) -> QuestionCard {
         title: None,
         text: String::new(),
         code: None,
+        cut: false,
         choices: Vec::new(),
         chosen: 0,
         writing: false,
@@ -1379,6 +1380,25 @@ fn gallery() {
                 conversation(asks.clone(), &[])
             });
         }
+    }
+    for width in [560, 230] {
+        gallery.shoot(&format!("asks-cut-{width}"), width, 480, || {
+            conversation(
+                |window| {
+                    window.question = Some(QuestionCard {
+                        title: Some("Bash command".into()),
+                        code: Some("… && cargo build --release".into()),
+                        cut: true,
+                        choices: vec![
+                            choice("Yes", "", ChoiceKind::Allow),
+                            choice("No", "", ChoiceKind::Deny),
+                        ],
+                        ..question("Claude Code", "agent-claude", QuestionKind::Approval)
+                    });
+                },
+                &[],
+            )
+        });
     }
     gallery.shoot("asks-words-230", 230, 640, || conversation(own_words, &[]));
     gallery.shoot("ending-230", 300, 440, ending_card);

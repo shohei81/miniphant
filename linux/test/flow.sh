@@ -349,7 +349,7 @@ reset() {
     [ -z "$base" ] || ! key q || [ "$(state)" != "$base" ] || return 0
     line "tabo"
     line "on"
-    line "b dotfiles"
+    line "b 3"
     line "vs 1"
     key ctrl+w l
     sleep 0.2
