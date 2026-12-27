@@ -339,7 +339,8 @@ impl Observer for Bridge {
 }
 
 /// A live connection to one machine's hub. A command fails at once while
-/// there is no connection, rather than reach the hub minutes late.
+/// there is no connection, rather than reach the hub minutes late; only what
+/// goes through [`Hub::send_prompt`] waits.
 #[derive(uniffi::Object)]
 pub struct Hub {
     pub(crate) client: Arc<Client>,

@@ -13,6 +13,7 @@ mod join;
 pub mod nearby;
 mod outbox;
 pub mod peer;
+mod prompts;
 pub mod replies;
 #[cfg(feature = "ssh")]
 pub mod ssh;
@@ -27,6 +28,7 @@ pub use client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Stat
 #[cfg(any(feature = "ssh", feature = "openssh"))]
 pub use join::{Joined, Step};
 pub use peer::{Device, DeviceKey, Enrolled, LinkFrom};
+pub use prompts::{PromptSink, Unsent, WaitingPrompt};
 pub use replies::{
     Answered, Changes, FileText, Folder, Folders, FoundConversations, FoundFiles, FoundText,
     Invited, Opened, StartOptions, StepDetail,

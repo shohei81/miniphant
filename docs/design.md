@@ -268,6 +268,23 @@ that sleeps could not answer. It has the system ask a machine that was quiet for
 ten minutes, once a minute, and close the connection after five questions without
 an answer. The hub's log says when and why a device left.
 
+**Prompts wait.** Any other command fails while there is no connection. A prompt
+stays in the client core (`crates/mphant-client/src/prompts.rs`) for up to an
+hour and goes out once the hub is there; until then it can be taken back. Those to
+one session go out in order, each once the hub has answered the one before it. When
+the connection breaks before that answer, the device cannot know whether the agent
+has the prompt, so the core sends it again on the next connection. Each has a random
+key, by which the hub types it once and says again what came of it. It types one
+with a key to its end, also when the connection is gone, remembers the key for two
+hours, and notes it on the terminal as the prompt goes out, for the hub that comes
+after a restart. A hub from before protocol 21 knows no keys: from there a prompt
+whose answer was lost comes back to the user, who can look whether the agent has it.
+One that is refused comes back with the reason, for example while the agent asks
+something, and one that waited for an hour does too. With it comes back what was
+written behind it for that session, as that was meant for an agent that has read the
+first. What waits is gone with the app, which is told of each change and keeps it as
+a draft.
+
 **The firewall of macOS**, when it is on, asks once whether `mphd` may accept
 incoming connections. After *Deny* no other machine gets in, on any network;
 only SSH leads to the hub then. `mphd reach` and `mphd doctor` warn of it while a

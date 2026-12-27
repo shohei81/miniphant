@@ -268,7 +268,8 @@ impl Client {
         done(self.call(Command::Seen { session }).await?)
     }
 
-    /// Submits a prompt to the agent, or a command line to a shell.
+    /// Submits a prompt to the agent, or a command line to a shell, on the
+    /// connection there is. [`Client::send_prompt`] waits for one.
     pub async fn prompt(&self, session: String, text: String) -> Reply<()> {
         let command = Command::Prompt {
             session,

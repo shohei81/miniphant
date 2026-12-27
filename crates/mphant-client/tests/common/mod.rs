@@ -96,6 +96,12 @@ impl Hub {
         }
     }
 
+    /// The client's next connection, which it ends over the certificate.
+    pub async fn not_trusted(&self) {
+        let tcp = self.ignore().await;
+        assert!(self.tls.accept(tcp).await.is_err(), "it was trusted");
+    }
+
     /// The client's next connection, left without an answer.
     pub async fn ignore(&self) -> TcpStream {
         let (tcp, _) = timeout(WAIT, self.listener.accept())

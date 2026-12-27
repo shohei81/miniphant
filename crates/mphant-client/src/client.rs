@@ -7,14 +7,15 @@ use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use aws_lc_rs::rand;
 use futures_util::FutureExt;
 use mphant_protocol::login::{Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
-    AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, ServerMessage,
-    Session, Viewport,
+    AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, PROMPT_KEY_LASTS,
+    ServerMessage, Session, Viewport,
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -24,6 +25,7 @@ use tokio::time::{Instant, sleep};
 use crate::hosts;
 use crate::outbox::Outbox;
 use crate::peer::{Device, Pulse};
+use crate::prompts::{self, New, PromptSink, Prompts};
 use crate::replies::Reply;
 #[cfg(feature = "ssh")]
 use crate::ssh;
@@ -194,6 +196,7 @@ pub(crate) enum Ask {
     },
     /// Whether the hub is to be visible because of this device.
     Visible(bool),
+    Prompt(prompts::What),
     /// Of the terminal with this key.
     Terminal(u64, What),
 }
@@ -280,6 +283,7 @@ impl Client {
             login,
             following: HashMap::new(),
             terminals: Terminals::default(),
+            prompts: Prompts::default(),
             visible: false,
             asked: false,
             next_channel: 1,
@@ -323,12 +327,60 @@ impl Client {
 
     /// Sends a command and waits for its reply. Fails at once between two
     /// attempts to connect, and with an attempt that fails, instead of
-    /// queueing: a prompt delivered minutes late is worse than one that
-    /// visibly failed. The commands that name a channel
-    /// have methods of their own: [`attach`](Self::attach),
+    /// queueing: what was meant for a session as it was then may do harm
+    /// minutes later. Only prompts wait, where the user sees them and can take
+    /// them back: [`send_prompt`](Self::send_prompt). The commands that name a
+    /// channel have methods of their own: [`attach`](Self::attach),
     /// [`upload`](Self::upload) and [`download`](Self::download).
     pub async fn call(&self, command: Command) -> Result<ServerMessage> {
         self.ask(|answer| Ask::Command(command, answer)).await
+    }
+
+    /// Submits a prompt as [`Command::Prompt`] does, now or once the hub is
+    /// there again, and returns the key that names it. Those to one session go
+    /// out in order, each once the one before it was submitted. `sink` hears of
+    /// all prompts to the session from now on.
+    ///
+    /// It is submitted once: when the connection breaks before the hub's
+    /// answer, the client asks again on the next one. What is refused, or did
+    /// not get out within [`PROMPT_KEY_LASTS`], comes back through the sink.
+    /// What waits when the client is dropped is gone, and the sink hears no
+    /// more.
+    pub fn send_prompt(&self, session: String, text: String, sink: Arc<dyn PromptSink>) -> u64 {
+        self.send_prompt_until(session, text, SystemTime::now() + PROMPT_KEY_LASTS, sink)
+    }
+
+    /// The same, to be sent by itself only `until` then, which is no later
+    /// than that.
+    pub fn send_prompt_until(
+        &self,
+        session: String,
+        text: String,
+        until: SystemTime,
+        sink: Arc<dyn PromptSink>,
+    ) -> u64 {
+        let mut key = [0; 8];
+        rand::fill(&mut key).expect("the system has random numbers");
+        let key = u64::from_ne_bytes(key);
+        // Fails only when the client is gone.
+        let _ = self.asks.send(Ask::Prompt(prompts::What::Send(New {
+            session,
+            key,
+            text,
+            until,
+            sink,
+        })));
+        key
+    }
+
+    /// Takes the prompt with this key back, and returns whether it did: false
+    /// once it went out ([`crate::WaitingPrompt::sent`]).
+    pub async fn cancel_prompt(&self, key: u64) -> bool {
+        let (answer, answered) = oneshot::channel();
+        let _ = self
+            .asks
+            .send(Ask::Prompt(prompts::What::Cancel(key, answer)));
+        answered.await.unwrap_or(false)
     }
 
     /// Shows a session's terminal in `sink`, now or once connected, and
@@ -398,8 +450,9 @@ impl Drop for Client {
     }
 }
 
-/// Answers what is asked while there is no connection. Terminals are shown
-/// once there is one, and a session that is left is not followed on it.
+/// Answers what is asked while there is no connection. Terminals are shown and
+/// prompts sent once there is one, and a session that is left is not followed
+/// on it.
 fn refuse(ask: Ask, lasting: &mut Lasting) {
     let error = || Error::Closed("not connected".into());
     match ask {
@@ -417,6 +470,7 @@ fn refuse(ask: Ask, lasting: &mut Lasting) {
             let _ = answer.send(Err(error()));
         }
         Ask::Visible(on) => lasting.visible = on,
+        Ask::Prompt(what) => lasting.prompts.ask(what),
         Ask::Terminal(key, what) => lasting.terminals.ask::<Sink>(key, what, None),
     }
 }
@@ -483,6 +537,7 @@ struct Lasting {
     /// follows them per connection, so each new one follows them again.
     following: HashMap<String, u32>,
     terminals: Terminals,
+    prompts: Prompts,
     /// Whether each connection is to make the hub visible.
     visible: bool,
     /// Whether the app heard of a machine that asks and not of its end.
@@ -521,6 +576,7 @@ async fn run(
             let open = lasting.way.open(&lasting.login);
             tokio::pin!(open);
             loop {
+                lasting.prompts.tell();
                 // A device that sleeps opens nothing.
                 if asleep(&pulse) {
                     break Some(Err(sleeps()));
@@ -534,11 +590,13 @@ async fn run(
                             break None;
                         }
                     }
+                    () = lasting.prompts.late() => {}
                     ask = queue.recv() => match ask {
                         // Keys do not wait: they would arrive late.
                         Some(Ask::Terminal(key, what)) => {
                             lasting.terminals.ask::<Sink>(key, what, None);
                         }
+                        Some(Ask::Prompt(what)) => lasting.prompts.ask(what),
                         Some(ask) => early.push_back(ask),
                         None => return,
                     },
@@ -574,6 +632,7 @@ async fn run(
                 retry = unsteady;
                 unsteady = (unsteady * 2).min(slowest);
                 lasting.terminals.disconnected();
+                lasting.prompts.disconnected();
                 if std::mem::take(&mut lasting.asked) {
                     observer.asked(None);
                 }
@@ -587,6 +646,7 @@ async fn run(
             retry = slowest;
         }
         let on_request = error.needs_person();
+        let over = fatal.then(|| error.to_string());
         if fatal {
             observer.status_changed(Status::Stopped(error));
         } else {
@@ -598,6 +658,10 @@ async fn run(
         let wait = sleep(retry);
         tokio::pin!(wait);
         hurried = loop {
+            if let Some(reason) = &over {
+                lasting.prompts.give_up(reason);
+            }
+            lasting.prompts.tell();
             let awake = !asleep(&pulse);
             tokio::select! {
                 () = &mut wait, if !fatal && !on_request && awake => break false,
@@ -607,6 +671,7 @@ async fn run(
                         break true;
                     }
                 }
+                () = lasting.prompts.late() => {}
                 ask = queue.recv() => match ask {
                     Some(ask) => refuse(ask, &mut lasting),
                     None => return,
@@ -757,6 +822,7 @@ async fn pump(
         login,
         following,
         terminals,
+        prompts,
         visible,
         asked: machine_asks,
         next_channel,
@@ -810,6 +876,7 @@ async fn pump(
         control,
         next_channel,
     });
+    prompts.connected(protocol);
     // The app's last request to follow each session, by id, until answered.
     let mut asked: HashMap<u64, String> = HashMap::new();
     let mut waiting: HashMap<u64, Answer> = HashMap::new();
@@ -821,6 +888,12 @@ async fn pump(
     tokio::pin!(check);
     let mut pinged: Option<Instant> = None;
     loop {
+        // What was asked for before a prompt, such as another model, counts
+        // for it.
+        if early.is_empty() {
+            prompts.send(|command| out.request(command));
+        }
+        prompts.tell();
         let sent = out.next_id();
         tokio::select! {
             error = out.drive() => return error,
@@ -993,7 +1066,7 @@ async fn pump(
                             let _ = answer.send(Ok(reply));
                             continue;
                         }
-                        if downloads.answered(&reply, &mut out) {
+                        if downloads.answered(&reply, &mut out) || prompts.answered(&reply) {
                             continue;
                         }
                         if let Some(answer) = waiting.remove(&id) {
@@ -1018,6 +1091,7 @@ async fn pump(
                         making_visible = Some(out.request(Command::Visible { on }));
                     }
                 }
+                Some(Ask::Prompt(what)) => prompts.ask(what),
                 Some(Ask::Upload { name, data, answer }) => {
                     let channel = number(next_channel);
                     let size = data.len() as u64;

@@ -681,6 +681,8 @@ impl Hub {
     /// Submits a prompt to the session's agent, in place of what stands in
     /// its own text field, or a command line to a shell. A text that begins
     /// with `/` or `!` is a command. Refused while the agent asks something.
+    /// Fails while there is no connection; [`send_prompt`](Self::send_prompt)
+    /// waits for one.
     pub async fn prompt(&self, session: String, text: String) -> Result<(), HubError> {
         reply(self.client.prompt(session, text).await)
     }
