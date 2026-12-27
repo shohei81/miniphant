@@ -363,6 +363,9 @@ pub struct Sidebar {
     list: gtk::Box,
     scroller: gtk::ScrolledWindow,
     lines: RefCell<Vec<Line>>,
+    /// The sessions whose rows are drawn as the one on show and as the one
+    /// with the cursor.
+    marked: RefCell<[Option<SessionRef>; 2]>,
     /// How much of the agents' limits is used, on one machine.
     usage: gtk::Grid,
     used: RefCell<Vec<EngineUsage>>,
@@ -463,6 +466,7 @@ impl Sidebar {
             list,
             scroller,
             lines: RefCell::default(),
+            marked: RefCell::default(),
             usage,
             used: RefCell::default(),
             commands: [new, past, phone, settings],
@@ -512,18 +516,9 @@ impl Sidebar {
         if !is_drawn {
             self.draw(app, items);
         }
-        for row in self
-            .lines
-            .borrow()
-            .iter()
-            .filter_map(|line| line.row.as_ref())
-        {
-            let on = Some(&row.session) == current;
-            let cursor = shown.focused && Some(&row.session) == shown.cursor.as_ref();
-            set_class(&row.button, "selected", on);
-            set_class(&row.button, "cursor", cursor);
-            row.button
-                .update_state(&[gtk::accessible::State::Selected(Some(on))]);
+        let marked = [current, shown.cursor.as_ref().filter(|_| shown.focused)];
+        if !is_drawn || self.marked.borrow().each_ref().map(Option::as_ref) != marked {
+            self.mark(marked);
         }
         self.show_usage(app, current);
         self.commands[2].button.set_visible(shown.add_phone);
@@ -535,6 +530,19 @@ impl Sidebar {
         if self.revealed.borrow().as_ref() != wanted {
             self.revealed.replace(wanted.cloned());
             self.reveal();
+        }
+    }
+
+    /// Draws which session is on show, and which one the cursor is on.
+    fn mark(&self, [current, cursor]: [Option<&SessionRef>; 2]) {
+        self.marked.replace([current.cloned(), cursor.cloned()]);
+        let lines = self.lines.borrow();
+        for row in lines.iter().filter_map(|line| line.row.as_ref()) {
+            let on = Some(&row.session) == current;
+            set_class(&row.button, "selected", on);
+            set_class(&row.button, "cursor", Some(&row.session) == cursor);
+            row.button
+                .update_state(&[gtk::accessible::State::Selected(Some(on))]);
         }
     }
 

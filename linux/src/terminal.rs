@@ -186,7 +186,7 @@ impl Terminal {
     fn hear(self: &Rc<Self>, heard: Heard) {
         match heard {
             Heard::Output(bytes) => {
-                self.screen.borrow_mut().feed(&bytes);
+                self.screen.borrow_mut().show(&bytes);
                 self.vte.feed(&bytes);
                 (self.changed)(self, Change::Output);
             }

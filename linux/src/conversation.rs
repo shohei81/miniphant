@@ -472,6 +472,8 @@ pub struct Conversation {
     pub root: gtk::ScrolledWindow,
     /// Shows the steps alone, all of them.
     only_steps: bool,
+    /// All that is scrolled.
+    page: Column,
     column: gtk::Box,
     note: gtk::Box,
     drawn: RefCell<Vec<Drawn>>,
@@ -486,6 +488,8 @@ pub struct Conversation {
     said: Cell<Option<i64>>,
     /// The scrolling under way is the app's own.
     placing: Cell<bool>,
+    /// What [`Act::Middle`] named last, until something else is drawn.
+    told: Cell<Option<u64>>,
     /// How long the conversation is and how much of it is on show, once that
     /// was laid out.
     extent: Cell<(f64, f64)>,
@@ -570,11 +574,13 @@ impl Conversation {
         content.append(&column);
         let root = gtk::ScrolledWindow::new();
         root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        root.set_child(Some(&Column::new(&content)));
+        let page = Column::new(&content);
+        root.set_child(Some(&page));
         root.add_css_class("conversation");
         let view = Rc::new(Self {
             root,
             only_steps,
+            page,
             column,
             note,
             drawn: RefCell::default(),
@@ -584,6 +590,7 @@ impl Conversation {
             following: Cell::new(true),
             said: Cell::new(None),
             placing: Cell::new(false),
+            told: Cell::new(None),
             extent: Cell::new((0.0, 0.0)),
             acts: Rc::new(acts),
             cursor: Cell::new((None, None)),
@@ -598,7 +605,9 @@ impl Conversation {
             }
             view.following
                 .set(rows.value() >= rows.upper() - rows.page_size() - 4.0);
-            if let Some(seq) = view.middle() {
+            if let Some(seq) = view.middle()
+                && view.told.replace(Some(seq)) != Some(seq)
+            {
                 (view.acts)(Act::Middle(seq));
             }
         });
@@ -646,6 +655,7 @@ impl Conversation {
             return;
         }
         self.marks.replace(Marks::new(window, reading, detail));
+        self.told.set(None);
         self.cursor.set((window.block, window.step));
         let reveals = self.mark(window, detail);
         let says_more = is_new && {
@@ -850,36 +860,14 @@ impl Conversation {
         if rows.value() == before
             && let Some(seq) = self.beside_cursor(by > 0.0)
         {
+            self.told.set(Some(seq));
             (self.acts)(Act::Middle(seq));
         }
     }
 
     /// From the top to the bottom.
     fn spots(&self) -> Vec<Spot> {
-        let mut spots = Vec::new();
-        for drawn in self.drawn.borrow().iter() {
-            let block = |widget: gtk::Widget| Spot {
-                seq: drawn.seq,
-                is_step: false,
-                widget,
-            };
-            let Body::Steps(folding) = &drawn.body else {
-                spots.push(block(drawn.block.clone().upcast()));
-                continue;
-            };
-            if folding.line.is_visible() {
-                spots.push(block(folding.line.clone().upcast()));
-            }
-            if folding.timeline.root.is_visible() {
-                let rows = folding.timeline.rows().into_iter();
-                spots.extend(rows.map(|(seq, widget)| Spot {
-                    seq,
-                    is_step: true,
-                    widget,
-                }));
-            }
-        }
-        spots
+        self.drawn.borrow().iter().flat_map(Drawn::spots).collect()
     }
 
     /// Where the desk's cursor is; the last spot without one.
@@ -944,24 +932,31 @@ impl Conversation {
 
     /// Where something begins and ends, from the top of the conversation.
     fn place_of(&self, widget: &gtk::Widget) -> Option<(f64, f64)> {
-        let bounds = widget.compute_bounds(&self.root)?;
-        let top = f64::from(bounds.y()) + self.root.vadjustment().value();
+        // Not from what is on show: that moves only with the next layout.
+        let bounds = widget.compute_bounds(&self.page)?;
+        let top = f64::from(bounds.y());
         Some((top, top + f64::from(bounds.height())))
     }
 
-    /// What is in the middle of what is on show.
+    /// What is in the middle of what is on show: the last spot that begins
+    /// above it. It is looked for with each step of the wheel, so not all are
+    /// gone through.
     fn middle(&self) -> Option<u64> {
         let rows = self.root.vadjustment();
         let middle = rows.value() + rows.page_size() / 2.0;
-        let mut nearest = None;
-        for spot in self.spots() {
-            let (top, _) = self.place_of(&spot.widget)?;
-            if top > middle && nearest.is_some() {
-                break;
-            }
-            nearest = Some(spot.seq);
-        }
-        nearest
+        // What came just now has no width, nor a place.
+        let begins_above = |widget: &gtk::Widget| {
+            let place = self.place_of(widget).filter(|_| widget.width() > 0);
+            place.is_some_and(|(top, _)| top <= middle)
+        };
+        let drawn = self.drawn.borrow();
+        let end = drawn.partition_point(|drawn| begins_above(drawn.block.upcast_ref()));
+        let above = drawn[..end].iter().rev();
+        let nearest = above
+            .flat_map(|drawn| drawn.spots().into_iter().rev())
+            .find(|spot| begins_above(&spot.widget));
+        let nearest = nearest.or_else(|| drawn.iter().flat_map(Drawn::spots).next());
+        nearest.map(|spot| spot.seq)
     }
 
     /// A reply with its Copy button, drawn only while the pointer is over
@@ -987,6 +982,31 @@ impl Conversation {
 }
 
 impl Drawn {
+    /// Where the cursor can be in it, from the top to the bottom.
+    fn spots(&self) -> Vec<Spot> {
+        let block = |widget: gtk::Widget| Spot {
+            seq: self.seq,
+            is_step: false,
+            widget,
+        };
+        let Body::Steps(folding) = &self.body else {
+            return vec![block(self.block.clone().upcast())];
+        };
+        let mut spots = Vec::new();
+        if folding.line.is_visible() {
+            spots.push(block(folding.line.clone().upcast()));
+        }
+        if folding.timeline.root.is_visible() {
+            let rows = folding.timeline.rows().into_iter();
+            spots.extend(rows.map(|(seq, widget)| Spot {
+                seq,
+                is_step: true,
+                widget,
+            }));
+        }
+        spots
+    }
+
     /// Takes the entry as it is now, where that needs no other widgets.
     fn grow(&mut self, entry: &Entry) -> bool {
         if self.runs == entry.runs() && self.messages == entry.messages() {
@@ -1024,6 +1044,10 @@ struct Folding {
     steps: RefCell<Vec<Step>>,
     /// [`Steps::folds`].
     folds: Cell<bool>,
+    /// [`Steps::took_ms`], as `summary` has it.
+    took_ms: Cell<Option<u64>>,
+    /// What [`fold`](Self::fold) was told last.
+    folded: Cell<Option<(bool, bool)>>,
 }
 
 impl Folding {
@@ -1068,6 +1092,8 @@ impl Folding {
             timeline,
             steps: RefCell::default(),
             folds: Cell::new(false),
+            took_ms: Cell::new(None),
+            folded: Cell::new(None),
         }
     }
 
@@ -1075,13 +1101,15 @@ impl Folding {
         let taken = steps.taken();
         self.timeline.show(&taken);
         self.steps.replace(taken);
+        self.folds.set(false);
         self.say(steps);
     }
 
-    /// Puts the line that stands for the steps into words.
+    /// Puts the line that stands for the steps into words, unless it has them.
     fn say(&self, steps: &Steps) {
-        self.folds.set(steps.folds);
-        if !steps.folds {
+        let folded = self.folds.replace(steps.folds);
+        let took_ms = self.took_ms.replace(steps.took_ms);
+        if !steps.folds || (folded && took_ms == steps.took_ms) {
             return;
         }
         let taken = self.steps.borrow();
@@ -1101,6 +1129,10 @@ impl Folding {
     }
 
     fn fold(&self, folds: bool, open: bool) {
+        let now = Some((folds, open));
+        if self.folded.replace(now) == now {
+            return;
+        }
         self.line.set_visible(folds);
         self.timeline.root.set_visible(open);
         if folds {
@@ -1138,6 +1170,8 @@ fn bubble(text: &str) -> gtk::Box {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn message(seq: u64, role: Role, text: &str) -> ChatMessage {
@@ -1262,6 +1296,54 @@ mod tests {
             assert_eq!(texts, ["New"], "late: {comes_late}");
             assert!(log.loaded);
         }
+    }
+
+    #[gtk::test]
+    fn scrolling_tells_once_what_is_in_the_middle_now() {
+        let nothing: LoadImage = Rc::new(|_, _| ());
+        let images = Images {
+            whole: nothing.clone(),
+            small: nothing,
+        };
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let tells = told.clone();
+        let view = Conversation::new(images, false, move |act| {
+            if let Act::Middle(seq) = act {
+                tells.borrow_mut().push(seq);
+            }
+        });
+        let mut desk = mphant_desk::Desk::new(None).shown().windows.remove(0);
+        let log = log((1..=60).map(|n| message(n, Role::User, "Go on")).collect());
+        view.show(&log, false, &desk, false, &|_| None);
+        let window = gtk::Window::new();
+        window.set_default_size(800, 400);
+        window.set_child(Some(&view.root));
+        window.present();
+        let rows = view.root.vadjustment();
+        let end = Instant::now() + Duration::from_secs(5);
+        while view.extent.get().0 <= rows.page_size() && Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+        }
+        // Where the 30th message begins in the middle.
+        let begins = {
+            let drawn = view.drawn.borrow();
+            view.place_of(drawn[29].block.upcast_ref()).unwrap().0
+        };
+        let middle = begins - rows.page_size() / 2.0;
+        for to in [middle, middle + 1.0, middle - 1.0, middle - 2.0, middle] {
+            rows.set_value(to);
+        }
+        assert_eq!(told.take(), [30, 29, 30]);
+        // A key took the cursor elsewhere since.
+        desk.block = Some(5);
+        view.show(&log, false, &desk, false, &|_| None);
+        rows.set_value(middle + 1.0);
+        assert_eq!(told.take(), [30]);
+        rows.set_value(0.0);
+        rows.set_value(rows.upper());
+        let ends = told.take();
+        assert!(ends[0] < 10 && ends[1] > 50, "{ends:?}");
+        window.destroy();
     }
 
     #[test]

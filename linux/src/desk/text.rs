@@ -343,6 +343,9 @@ mod imp {
         }
 
         pub fn show(&self, window: &Window) {
+            if self.is_shown(window) {
+                return;
+            }
             let mut state = self.state.borrow_mut();
             let same_text = state.window.as_ref().is_some_and(|old| {
                 old.id == window.id && old.view == window.view && old.frozen == window.frozen
@@ -365,6 +368,19 @@ mod imp {
             drop(state);
             self.tell_rows();
             self.obj().queue_draw();
+        }
+
+        /// Whether the window and its lines are drawn as the desk has them.
+        fn is_shown(&self, window: &Window) -> bool {
+            let state = self.state.borrow();
+            let Some(lines) = self.lines.get() else {
+                return false;
+            };
+            if state.stale || state.window.as_ref() != Some(window) {
+                return false;
+            }
+            let now = lines(window.id, window.top, state.rows.len() as u32);
+            now.iter().eq(state.rows.iter().map(|row| &row.line))
         }
 
         /// How many whole lines fit.
@@ -1016,7 +1032,53 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
     use super::*;
+
+    #[gtk::test]
+    fn a_text_is_drawn_again_when_something_in_it_is_another() {
+        let mut desk = mphant_desk::Desk::new(None);
+        desk.run("help.keys");
+        let mut shown = desk.shown().windows;
+        let shown = shown.iter_mut().find(|w| w.lines > 0).unwrap();
+        let lines = Rc::new(RefCell::new(desk.lines(shown.id, 0, 3)));
+        let now = lines.clone();
+        let view = TextView::new(move |_, _, _| now.borrow().clone());
+        view.set_metrics(
+            &pango::FontDescription::from_string("monospace 9"),
+            8.0,
+            20.0,
+        );
+        view.show(shown);
+        let window = gtk::Window::new();
+        window.set_default_size(400, 60);
+        window.set_child(Some(&view));
+        window.present();
+        let draws = Rc::new(Cell::new(0));
+        let settle = |least| {
+            let end = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < end && (least == 0 || draws.get() < least) {
+                glib::MainContext::default().iteration(false);
+            }
+            draws.take()
+        };
+        settle(0);
+        let picture = gtk::WidgetPaintable::new(Some(&view));
+        let drawn = draws.clone();
+        picture.connect_invalidate_contents(move |_| drawn.set(drawn.get() + 1));
+        view.show(shown);
+        assert_eq!(settle(0), 0);
+        lines.borrow_mut()[1].selected = Some((0, 1));
+        view.show(shown);
+        assert!(settle(1) > 0);
+        shown.focused = !shown.focused;
+        view.show(shown);
+        assert!(settle(1) > 0);
+        window.destroy();
+    }
 
     const GEOMETRY: Geometry = Geometry {
         cell_width: 8.0,
