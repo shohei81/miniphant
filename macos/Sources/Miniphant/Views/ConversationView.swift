@@ -63,18 +63,16 @@ struct ConversationView: View {
             model.desk.settleSent(of: ref, in: chat.messages, working: running)
         }
         .environment(\.openURL, OpenURLAction(handler: open))
-        .environment(
-            \.markdownImages,
-            MarkdownImages { [machine, session = ref.session] path in
-                try? await machine.download(session: session, path: path)
-            })
     }
 
     private var actions: ConversationActions {
         ConversationActions(
             click: { model.desk.click($0) },
             scrolled: { model.desk.scrolled(window.id, to: $0) },
-            detail: { model.desk.detail(of: $0, in: ref) })
+            detail: { model.desk.detail(of: $0, in: ref) },
+            picture: { [machine, session = ref.session] path in
+                try? await machine.download(session: session, path: path)
+            })
     }
 
     /// A link of the agent's: a page goes to the browser, and a file of the
@@ -129,6 +127,8 @@ struct ConversationActions {
     /// The block or step in the middle now.
     let scrolled: (UInt64) -> Void
     let detail: (UInt64) -> StepDetail?
+    /// A file of the session, by its path.
+    let picture: (String) async -> Data?
 }
 
 /// What of a window its conversation is drawn by. Not all of it: the text of
@@ -178,7 +178,9 @@ struct ConversationColumn: View, Equatable {
 
     /// Drawn anew only when something of it changed, and for each session from
     /// its end on: where another one was scrolled to says nothing about it.
-    func of(_ session: SessionRef) -> some View { equatable().id(session) }
+    func of(_ session: SessionRef) -> some View {
+        equatable().modifier(KeepsImages(load: actions.picture)).id(session)
+    }
 
     var body: some View {
         let rows = rows
@@ -370,6 +372,17 @@ struct ConversationColumn: View, Equatable {
     }
 }
 
+/// Keeps the pictures the messages in a view name for as long as it is there.
+private struct KeepsImages: ViewModifier {
+    @ViewState private var images: MarkdownImages
+
+    init(load: @escaping (String) async -> Data?) {
+        _images = ViewState(initialValue: MarkdownImages(load: load))
+    }
+
+    func body(content: Content) -> some View { content.environment(\.markdownImages, images) }
+}
+
 /// One thing in the column: a message, or the steps an agent took in a row
 /// (`chatBlocks`, the rule every app shows a conversation by).
 struct Entry: Identifiable, Equatable {
@@ -544,6 +557,7 @@ private struct EntryView: View, Equatable {
                 Spinner()
             } else {
                 MarkdownView(source: message.text)
+                    .transformEnvironment(\.markdownImages) { $0 = $0?.of(message) }
             }
         case .problem:
             // The harness's own words; what to do about it happens in its

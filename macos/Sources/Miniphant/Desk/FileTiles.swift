@@ -1,10 +1,11 @@
 import AppKit
+import HubSession
 import MphantFFI
 import PDFKit
 import SwiftUI
 
 /// A file that goes with a message, as its tile shows it.
-struct TileFile: Equatable {
+struct TileFile: Hashable {
     let name: String
     /// On the machine of the session.
     let path: String
@@ -40,60 +41,73 @@ struct TileFile: Equatable {
 /// The files of one session's machine, as far as they are pictures: small ones
 /// are kept, so that scrolling reads none twice.
 @MainActor
-final class Pictures {
-    private let load: (String) async -> Data?
+struct Pictures: Equatable {
+    let machine: HubSession
+    let session: String
+
     private static let kept: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 200
         return cache
     }()
-    private let machine: String
 
-    init(machine: String, load: @escaping (String) async -> Data?) {
-        self.machine = machine
-        self.load = load
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.machine === other.machine && one.session == other.session
     }
 
-    private static func key(_ machine: String, _ path: String) -> NSString {
-        "\(machine):\(path)" as NSString
+    /// With its size: another picture may be written to the same path.
+    private static func key(_ machine: String, _ path: String, _ size: UInt64?) -> NSString {
+        "\(machine):\(size ?? 0):\(path)" as NSString
     }
 
-    func known(_ path: String) -> NSImage? {
-        Self.kept.object(forKey: Self.key(machine, path))
+    private func key(_ file: TileFile) -> NSString {
+        Self.key(machine.id.uuidString, file.path, file.size)
     }
 
-    func small(_ path: String) async -> NSImage? {
-        if let known = known(path) { return known }
-        guard let data = await load(path) else { return nil }
-        return await Self.keep(data, machine: machine, path: path)
+    func known(_ file: TileFile) -> NSImage? { Self.kept.object(forKey: key(file)) }
+
+    func small(_ file: TileFile) async -> NSImage? {
+        if let known = known(file) { return known }
+        guard let data = await whole(file.path) else { return nil }
+        return await Self.keep(data, as: key(file))
     }
 
-    func whole(_ path: String) async -> Data? { await load(path) }
+    func whole(_ path: String) async -> Data? {
+        try? await machine.download(session: session, path: path)
+    }
 
     /// One that was just brought there needs not to come back for its tile.
-    @discardableResult
-    static func keep(_ data: Data, machine: String, path: String) async -> NSImage? {
-        guard let image = await Task.detached(operation: { small(data) }).value else { return nil }
-        let picture = NSImage(cgImage: image, size: .zero)
-        kept.setObject(picture, forKey: key(machine, path))
-        return picture
+    static func keep(_ data: Data, machine: String, path: String) async {
+        _ = await keep(data, as: key(machine, path, UInt64(data.count)))
     }
 
-    /// Read at the size it is shown at: a photo is large.
-    private nonisolated static func small(_ data: Data) -> CGImage? {
+    private static func keep(_ data: Data, as key: NSString) async -> NSImage? {
+        // Twice the tile, and room for one that is wide or tall.
+        let small = await Task.detached { CGImage.read(data, most: 384) }.value
+        guard let small else { return nil }
+        let picture = NSImage(cgImage: small, size: .zero)
+        kept.setObject(picture, forKey: key)
+        return picture
+    }
+}
+
+extension CGImage {
+    /// The picture in a file, its longer side at most `most` pixels. All of it
+    /// is read here: AppKit does that as it first draws one, on the main thread.
+    static func read(_ data: Data, most: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            // Twice the tile, and room for one that is wide or tall.
-            kCGImageSourceThumbnailMaxPixelSize: 384,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: most,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
 private struct PicturesKey: EnvironmentKey {
-    nonisolated(unsafe) static let defaultValue: Pictures? = nil
+    static let defaultValue: Pictures? = nil
 }
 
 extension EnvironmentValues {
@@ -119,7 +133,10 @@ struct FileTiles: View {
             ForEach(files.indices, id: \.self) { index in
                 FileTile(
                     file: files[index], onOpen: { onOpen(files[index]) },
-                    onRemove: onRemove.map { remove in { remove(index) } })
+                    onRemove: onRemove.map { remove in { remove(index) } }
+                )
+                // Once one is taken out, the next has its place but not its picture.
+                .id(files[index])
             }
         }
     }
@@ -139,7 +156,7 @@ private struct FileTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.row)
         Button(action: onOpen) {
-            if let picture = picture ?? pictures?.known(file.path), file.picture {
+            if let picture = picture ?? pictures?.known(file), file.picture {
                 Image(nsImage: picture)
                     .resizable()
                     .scaledToFill()
@@ -184,9 +201,9 @@ private struct FileTile: View {
         }
         .help(file.name)
         .accessibilityLabel(file.name)
-        .task(id: file.path) {
+        .task {
             // One that is gone, or cannot be read, stays a tile with its name.
-            if file.picture, picture == nil { picture = await pictures?.small(file.path) }
+            if file.picture { picture = await pictures?.small(file) }
         }
     }
 
@@ -252,6 +269,11 @@ struct PictureWindow: View {
         fileIcon(path: path) == "file-image" || path.lowercased().hasSuffix(".pdf")
     }
 
+    private struct Place: Equatable {
+        let path: String
+        let pictures: Pictures
+    }
+
     private enum Shown {
         case picture(NSImage)
         case document(PDFDocument)
@@ -277,18 +299,27 @@ struct PictureWindow: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: path) {
+        .task(id: Place(path: path, pictures: pictures)) {
             shown = nil
             let data = await pictures.whole(path)
             guard !Task.isCancelled else { return }
             if let document = data.flatMap({ PDFDocument(data: $0) }) {
                 shown = .document(document)
-            } else if let image = data.flatMap({ NSImage(data: $0) }), image.isValid {
-                shown = .picture(image)
+            } else if let data, let image = await Self.image(data) {
+                if !Task.isCancelled { shown = .picture(image) }
             } else {
                 shown = .nothing
             }
         }
+    }
+
+    private static func image(_ data: Data) async -> NSImage? {
+        // A drawing has no pixels of its own.
+        guard let image = NSImage(data: data), image.isValid else { return nil }
+        guard let pixels = image.representations.first as? NSBitmapImageRep else { return image }
+        let most = max(pixels.pixelsWide, pixels.pixelsHigh)
+        let read = await Task.detached { CGImage.read(data, most: most) }.value
+        return read.map { NSImage(cgImage: $0, size: image.size) }
     }
 
     private struct DocumentView: NSViewRepresentable {

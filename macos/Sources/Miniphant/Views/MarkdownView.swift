@@ -1134,10 +1134,13 @@ private struct CopiesSource: ViewModifier {
 
 // MARK: - Drawings
 
-/// A formula or an SVG as a picture for this screen.
+/// A formula or an SVG as a picture for this screen, or a picture as it is.
 private final class Drawing: @unchecked Sendable {
     let image: NSImage
     let baseline: CGFloat
+
+    /// What it takes in memory.
+    var bytes: Int { image.representations.reduce(0) { $0 + $1.pixelsWide * $1.pixelsHigh * 4 } }
 
     init?(_ picture: MphantFFI.Picture) {
         guard let rep = NSBitmapImageRep(data: picture.png) else { return nil }
@@ -1146,6 +1149,23 @@ private final class Drawing: @unchecked Sendable {
         image = NSImage(size: size)
         image.addRepresentation(rep)
         baseline = CGFloat(picture.baseline)
+    }
+
+    /// The picture in a file, with no more pixels than it needs in `room`.
+    init?(_ data: Data, within room: CGSize) {
+        guard let rep = NSBitmapImageRep(data: data) else { return nil }
+        let (width, height) = (CGFloat(rep.pixelsWide), CGFloat(rep.pixelsHigh))
+        let share = min(1, room.width * 2 / width, room.height * 2 / height)
+        guard let pixels = CGImage.read(data, most: Int((max(width, height) * share).rounded(.up)))
+        else { return nil }
+        image = NSImage(cgImage: pixels, size: rep.size)
+        baseline = 0
+    }
+
+    /// Reads all of it now: AppKit does that as it first draws one, on the main
+    /// thread.
+    func read() {
+        for case let rep as NSBitmapImageRep in image.representations { _ = rep.bitmapData }
     }
 }
 
@@ -1161,12 +1181,9 @@ private enum Drawings {
         return cache
     }()
 
-    private static func keep(_ picture: MphantFFI.Picture?, as key: String) -> Drawing? {
-        guard let picture, let drawing = Drawing(picture) else { return nil }
-        cache.setObject(
-            drawing, forKey: key as NSString,
-            cost: drawing.image.representations.reduce(0) { $0 + $1.pixelsWide * $1.pixelsHigh * 4 }
-        )
+    private static func keep(_ drawing: Drawing?, as key: String) -> Drawing? {
+        guard let drawing else { return nil }
+        cache.setObject(drawing, forKey: key as NSString, cost: drawing.bytes)
         return drawing
     }
 
@@ -1179,7 +1196,8 @@ private enum Drawings {
         return keep(
             renderMath(
                 latex: formula.latex, display: formula.display, size: Float(size), color: color,
-                scale: Float(scale)), as: key)
+                scale: Float(scale)
+            ).flatMap(Drawing.init), as: key)
     }
 
     private static func key(svg source: String, theme: Theme, scale: CGFloat) -> String {
@@ -1192,10 +1210,14 @@ private enum Drawings {
 
     static func svg(_ source: String, theme: Theme, scale: CGFloat) async -> Drawing? {
         let palette = theme.palette
-        let picture = await Task.detached(priority: .userInitiated) {
-            renderSvg(source: source, maxWidth: width, scale: Float(scale), palette: palette)
+        let drawing = await Task.detached(priority: .userInitiated) {
+            let drawing = renderSvg(
+                source: source, maxWidth: width, scale: Float(scale), palette: palette
+            ).flatMap(Drawing.init)
+            drawing?.read()
+            return drawing
         }.value
-        return keep(picture, as: key(svg: source, theme: theme, scale: scale))
+        return keep(drawing, as: key(svg: source, theme: theme, scale: scale))
     }
 }
 
@@ -1511,18 +1533,21 @@ struct TableLayout: Layout {
 
 // MARK: - Images
 
-/// The pictures messages of one session name, kept while it is shown.
+/// Where a message finds the pictures it names.
 @MainActor
-final class MarkdownImages {
-    fileprivate enum Found {
-        case image(NSImage)
+struct MarkdownImages {
+    /// How large one is ever shown: looked at closely, over the conversation.
+    fileprivate nonisolated static let room = CGSize(width: 1000, height: 760)
+    /// The most one from the network may weigh, as much as a machine gives.
+    nonisolated static let largest = 32 << 20
+
+    fileprivate enum Found: Sendable {
+        case image(Drawing)
         case svg(String)
 
-        init?(_ data: Data) {
-            if let image = NSBitmapImageRep(data: data) {
-                let picture = NSImage(size: image.size)
-                picture.addRepresentation(image)
-                self = .image(picture)
+        nonisolated init?(_ data: Data) {
+            if let image = Drawing(data, within: MarkdownImages.room) {
+                self = .image(image)
             } else if let text = String(data: data, encoding: .utf8),
                 text.range(of: "<svg", options: .caseInsensitive) != nil
             {
@@ -1531,51 +1556,102 @@ final class MarkdownImages {
                 return nil
             }
         }
+
+        var bytes: Int {
+            switch self {
+            case .image(let drawing): drawing.bytes
+            case .svg(let text): text.utf8.count
+            }
+        }
     }
 
-    private let load: (String) async -> Data?
-    private var found: [String: Found] = [:]
+    /// Those of a conversation, kept while it is shown.
+    private final class Kept {
+        final class Entry {
+            let found: Found
+            init(_ found: Found) { self.found = found }
+        }
+
+        let load: (String) async -> Data?
+        lazy var cache: NSCache<NSString, Entry> = {
+            let cache = NSCache<NSString, Entry>()
+            cache.totalCostLimit = 128 << 20
+            return cache
+        }()
+
+        init(load: @escaping (String) async -> Data?) { self.load = load }
+    }
+
+    private let kept: Kept
+    /// The message: by the time another names the same file, that may hold
+    /// another picture.
+    private var message = ""
 
     /// `load` reads a file on the session's machine: an absolute path, or one
     /// from its working folder.
     init(load: @escaping (String) async -> Data?) {
-        self.load = load
+        kept = Kept(load: load)
     }
 
-    fileprivate func known(_ source: String) -> Found? { found[source] }
-
-    fileprivate func file(_ source: String) async -> Found? {
-        let path = source.hasPrefix("file://") ? URL(string: source)?.path : nil
-        guard let data = await load(path ?? source.removingPercentEncoding ?? source) else {
-            return nil
-        }
-        return keep(Found(data), as: source)
+    func of(_ message: ChatMessage) -> Self {
+        var images = self
+        images.message = "\(message.seq) \(message.at)"
+        return images
     }
 
-    fileprivate func remote(_ url: URL, source: String) async -> Found? {
+    private func key(_ source: String) -> NSString { "\(message) \(source)" as NSString }
+
+    fileprivate func known(_ source: String) -> Found? {
+        kept.cache.object(forKey: key(source))?.found
+    }
+
+    /// The picture of the message itself, of the session or at `remote`.
+    fileprivate func find(_ source: String, remote: URL?) async -> Found? {
+        let data: Data? =
+            if source.lowercased().hasPrefix("data:") {
+                Self.inline(source)
+            } else if let remote {
+                await Self.fetch(remote)
+            } else {
+                await kept.load(
+                    (source.hasPrefix("file://") ? URL(string: source)?.path : nil)
+                        ?? source.removingPercentEncoding ?? source)
+            }
+        guard let data, let found = await Task.detached(operation: { Found(data) }).value
+        else { return nil }
+        kept.cache.setObject(Kept.Entry(found), forKey: key(source), cost: found.bytes)
+        return found
+    }
+
+    /// The bytes at `url`, unless there are more than `most`.
+    nonisolated static func fetch(_ url: URL, most: Int = largest) async -> Data? {
         // Nothing the user has elsewhere goes along with the request.
         let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        guard let (data, response) = try? await session.data(from: url),
-            (response as? HTTPURLResponse)?.statusCode == 200
+        // Whatever ends this early ends the download, too.
+        defer { session.invalidateAndCancel() }
+        guard let (bytes, response) = try? await session.bytes(from: url),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            response.expectedContentLength <= Int64(most)
         else { return nil }
-        return keep(Found(data), as: source)
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                guard data.count < most else { return nil }
+                data.append(byte)
+            }
+        } catch {
+            return nil
+        }
+        return data
     }
 
     /// `data:image/png;base64,…`, or with the text percent-encoded.
-    fileprivate static func inline(_ source: String) -> Found? {
+    private static func inline(_ source: String) -> Data? {
         guard let comma = source.firstIndex(of: ",") else { return nil }
         let payload = String(source[source.index(after: comma)...])
-        let data =
-            source[..<comma].lowercased().hasSuffix(";base64")
+        return source[..<comma].lowercased().hasSuffix(";base64")
             ? Data(base64Encoded: payload, options: .ignoreUnknownCharacters)
             : payload.removingPercentEncoding.map { Data($0.utf8) }
-        return data.flatMap(Found.init)
-    }
-
-    private func keep(_ found: Found?, as source: String) -> Found? {
-        self.found[source] = found
-        return found
     }
 }
 
@@ -1629,12 +1705,12 @@ private struct ImageBlockView: View {
 
     @ViewBuilder private var content: some View {
         switch state {
-        case .shown(.image(let image)):
+        case .shown(.image(let drawing)):
             let shape = RoundedRectangle(cornerRadius: Radius.row)
             Button {
                 zoomed = true
             } label: {
-                PictureView(image: image, limit: 360)
+                PictureView(image: drawing.image, limit: 360)
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
             }
@@ -1642,8 +1718,8 @@ private struct ImageBlockView: View {
             .help(alt)
             .accessibilityLabel(alt.isEmpty ? lang.t("Image", "画像") : alt)
             .popover(isPresented: $zoomed) {
-                PictureView(image: image, limit: 760)
-                    .frame(minWidth: 240, maxWidth: 1000)
+                PictureView(image: drawing.image, limit: MarkdownImages.room.height)
+                    .frame(minWidth: 240, maxWidth: MarkdownImages.room.width)
                     .padding(Space.x12)
             }
         case .shown(.svg(let svg)):
@@ -1693,17 +1769,12 @@ private struct ImageBlockView: View {
             state = .shown(known)
             return
         }
-        let found: MarkdownImages.Found?
-        if source.lowercased().hasPrefix("data:") {
-            found = MarkdownImages.inline(source)
-        } else if let remote {
-            state = asked ? .loading : .waiting
-            guard asked else { return }
-            found = await images?.remote(remote, source: source)
-        } else {
-            state = .loading
-            found = await images?.file(source)
+        guard remote == nil || asked else {
+            state = .waiting
+            return
         }
+        state = .loading
+        let found = await images?.find(source, remote: remote)
         guard !Task.isCancelled else { return }
         state = found.map(Loading.shown) ?? .failed
     }

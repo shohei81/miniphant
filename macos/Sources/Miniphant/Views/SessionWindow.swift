@@ -74,10 +74,7 @@ struct ConversationWindow: View {
 extension AppModel {
     /// The pictures of a session, read on its machine.
     func pictures(of session: SessionRef) -> Pictures? {
-        guard let machine = machine(id: session.machine) else { return nil }
-        return Pictures(machine: machine.id.uuidString) { [weak machine] path in
-            try? await machine?.download(session: session.session, path: path)
-        }
+        machine(id: session.machine).map { Pictures(machine: $0, session: session.session) }
     }
 
     /// Why what is on show of a session may be old, or cannot be shown.

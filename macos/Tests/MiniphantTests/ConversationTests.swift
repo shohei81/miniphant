@@ -19,13 +19,15 @@ private final class Talk {
     private struct Shown: View {
         let said: Said
         let scrolled: (UInt64) -> Void
+        let picture: (String) async -> Data?
 
         var body: some View {
             VStack(spacing: 0) {
                 ConversationColumn(
                     entries: said.entries, cursor: said.cursor, move: said.move,
                     actions: ConversationActions(
-                        click: { _ in }, scrolled: scrolled, detail: { _ in nil })
+                        click: { _ in }, scrolled: scrolled, detail: { _ in nil },
+                        picture: picture)
                 )
                 .of(said.session)
                 Color.clear.frame(height: said.composer)
@@ -37,6 +39,9 @@ private final class Talk {
     let said = Said()
     /// What the desk was told is in the middle.
     private(set) var middle: UInt64?
+    /// The files its messages had read, and what each of them is.
+    private(set) var read: [String] = []
+    private let file: Data
     private var messages: [ChatMessage] = []
     private let window: NSWindow
     var view: NSScrollView {
@@ -46,15 +51,25 @@ private final class Talk {
         return window.contentView.flatMap(find) ?? NSScrollView()
     }
 
-    init(_ count: Int) async throws {
+    init(_ count: Int, file: Data = Data()) async throws {
+        self.file = file
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: .borderless,
             backing: .buffered, defer: true)
         add(count)
         let host = NSHostingView(
-            rootView: Shown(said: said) { [weak self] in self?.middle = $0 })
+            rootView: Shown(said: said) { [weak self] in
+                self?.middle = $0
+            } picture: { [weak self] in
+                self?.give($0)
+            })
         window.contentView = host
         try await rest()
+    }
+
+    private func give(_ path: String) -> Data? {
+        read.append("\(said.session.session) \(path)")
+        return file
     }
 
     /// Another session, that said this much.
@@ -81,6 +96,17 @@ private final class Talk {
                             removed: nil, tookMs: 12)
                         : nil, files: []))
         }
+        group()
+    }
+
+    /// The agent says this, or as much of it by now.
+    func say(_ text: String, more: Bool = false) {
+        let seq = UInt64(more ? messages.count - 1 : messages.count)
+        let message = ChatMessage(
+            seq: seq, at: Int64(seq), role: .agent, text: text, done: true, failed: false,
+            step: nil, files: [])
+        if more { messages.removeLast() }
+        messages.append(message)
         group()
     }
 
@@ -127,6 +153,11 @@ private final class Talk {
             try await Task.sleep(for: .milliseconds(10))
             window.contentView?.layoutSubtreeIfNeeded()
         }
+    }
+
+    /// Until it is so, or a few seconds have passed.
+    func until(_ isSo: () -> Bool) async throws {
+        for _ in 0..<100 where !isSo() { try await rest() }
     }
 
     func resize(_ width: CGFloat, _ height: CGFloat) {
@@ -239,6 +270,35 @@ extension String {
     talk.add(5)
     try await talk.rest()
     #expect(abs(talk.below) < 1)
+}
+
+@MainActor
+@Test func aPictureIsReadOnceForAMessageWhileItsConversationIsShown() async throws {
+    let talk = try await Talk(0, file: picture(width: 1200, height: 800))
+    talk.say("![Before](a.png)")
+    // At its own proportions, but no taller than this.
+    try await talk.until { talk.read.count == 1 && talk.height > 360 }
+    talk.add(300, text: 1)
+    try await talk.rest()
+    for word in 1...5 {
+        talk.say(String(repeating: "word ", count: word), more: word > 1)
+        talk.said.move = .init(goal: .by(word % 2 == 0 ? .bottom : .top), count: word)
+        try await talk.rest()
+    }
+    #expect(talk.offset <= 0)
+    #expect(talk.read == ["one a.png"])
+
+    // By now the agent may have written another picture there.
+    talk.say("![After](a.png)")
+    talk.said.move = .init(goal: .by(.bottom), count: 6)
+    try await talk.until { talk.read.count > 1 }
+    #expect(talk.read == ["one a.png", "one a.png"])
+
+    // The other session's folder has a file of the same name.
+    talk.open(0)
+    talk.say("![Before](a.png)")
+    try await talk.until { talk.read.count > 2 }
+    #expect(talk.read == ["one a.png", "one a.png", "another a.png"])
 }
 
 /// `count`: more than a window shows, and less.
