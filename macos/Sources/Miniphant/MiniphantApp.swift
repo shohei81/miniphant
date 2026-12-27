@@ -222,9 +222,7 @@ private struct Shell: View {
         Color.clear
             .frame(width: Size.dividerGrip)
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .background(ResizeCursor(upright: true))
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { drag in
@@ -276,7 +274,9 @@ private struct ShowSidebarButton: View {
                     .accessibilityHidden(true)
             }
         }
-        .help([words, model.desk.keys(of: "sidebar.toggle")].compactMap { $0 }.joined(separator: "  "))
+        .help(
+            [words, model.desk.keys(of: "sidebar.toggle")].compactMap { $0 }.joined(separator: "  ")
+        )
         .accessibilityLabel(words)
     }
 }

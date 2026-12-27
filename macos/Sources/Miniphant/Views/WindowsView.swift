@@ -10,8 +10,8 @@ struct WindowsView: View {
 
     var body: some View {
         desk
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(KeyboardHolderView(holder: model.desk.keyboard))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(KeyboardHolderView(holder: model.desk.keyboard))
     }
 
     @ViewBuilder private var desk: some View {
@@ -117,16 +117,10 @@ private struct DividerView: View {
                 .frame(width: upright ? Size.line : nil, height: upright ? nil : Size.line)
         }
         .frame(width: width, height: height)
+        .background(ResizeCursor(upright: upright))
         .offset(
             x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2
         )
-        .onHover { inside in
-            if inside {
-                (upright ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
-            } else {
-                NSCursor.pop()
-            }
-        }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
                 .onChanged { drag in
@@ -139,6 +133,28 @@ private struct DividerView: View {
         )
         .onTapGesture(count: 2) { desk.click(.equalize) }
         .accessibilityHidden(true)
+    }
+}
+
+/// The pointer's look over a line that can be dragged. It stands behind what
+/// takes the drag, as AppKit shows no cursor of a view that clicks pass.
+struct ResizeCursor: NSViewRepresentable {
+    let upright: Bool
+
+    func makeNSView(context: Context) -> ResizeCursorView { ResizeCursorView() }
+
+    func updateNSView(_ view: ResizeCursorView, context: Context) {
+        view.cursor = upright ? .resizeLeftRight : .resizeUpDown
+    }
+}
+
+final class ResizeCursorView: NSView {
+    fileprivate var cursor = NSCursor.resizeLeftRight {
+        didSet { if cursor != oldValue { window?.invalidateCursorRects(for: self) } }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: cursor)
     }
 }
 
