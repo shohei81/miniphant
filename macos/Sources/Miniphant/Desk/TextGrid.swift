@@ -44,7 +44,10 @@ struct TerminalFace: Equatable {
 @MainActor
 struct TextFace {
     let font: CTFont
-    /// The font of its weight for the characters `font` has not.
+    /// The fonts of its weight for the characters `font` has not: for those two
+    /// cells wide one that has kana and kanji alike, or the system would take
+    /// them from two on some Macs; for the rest what the system finds.
+    private let wide: CTFont
     private let other: CTFont
     let cell: CGFloat
     /// From the top of a line to the feet of its letters.
@@ -53,7 +56,7 @@ struct TextFace {
     init(_ mono: MonoFont, _ weight: NSFont.Weight = .regular) {
         let font = mono.font(weight)
         self.font = font
-        other = Self.other(for: font)
+        (wide, other) = Self.others(for: font)
         cell = font.advancement(forCGGlyph: CTFontGetGlyphWithName(font, "zero" as CFString)).width
         baseline =
             ((mono.lineHeight + font.ascender + font.descender) / 2).rounded()
@@ -63,7 +66,7 @@ struct TextFace {
     /// counted from below, as the terminal sets them.
     init(_ terminal: TerminalFace) {
         font = terminal.font
-        other = Self.other(for: font)
+        (wide, other) = Self.others(for: font)
         cell = terminal.cell.width
         let height = terminal.cell.height
         let below = (height - CTFontGetAscent(font) + CTFontGetDescent(font)) / 2
@@ -74,20 +77,33 @@ struct TextFace {
 
     /// Beside the system's font Core Text takes a Japanese one that is made for
     /// labels, whose signs are half as wide; beside this one a text's.
-    private static func other(for font: CTFont) -> CTFont {
+    private static func others(for font: CTFont) -> (wide: CTFont, other: CTFont) {
         let traits = CTFontCopyTraits(font) as NSDictionary
         let weight = traits[kCTFontWeightTrait] as? CGFloat ?? 0
         let heavy = weight >= NSFont.Weight.semibold.rawValue
-        return CTFontCreateWithName(
+        let other = CTFontCreateWithName(
             (heavy ? "Menlo-Bold" : "Menlo-Regular") as CFString, CTFontGetSize(font), nil)
+        // One with kana has kanji; Chinese ones have kana, too.
+        let sample = language.hasPrefix("ja") ? "あ" : "漢"
+        let wide = CTFontCreateForStringWithLanguage(
+            other, sample as CFString, CFRange(location: 0, length: 1), language as CFString)
+        return (wide, other)
     }
+
+    /// Whose forms of the characters that Chinese and Japanese share.
+    private static let language =
+        Locale.preferredLanguages.first { $0.hasPrefix("ja") || $0.hasPrefix("zh") } ?? "ja"
 
     /// The one that draws a character: the text's own wherever it can.
     func font(for character: Character) -> CTFont {
         if character.isASCII { return font }
         let units = Array(character.utf16)
         var glyphs = [CGGlyph](repeating: 0, count: units.count)
-        return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count) ? font : other
+        func has(_ font: CTFont) -> Bool {
+            CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count)
+        }
+        if has(font) { return font }
+        return CellWidth.cells(of: character, from: 0) == 2 && has(wide) ? wide : other
     }
 }
 
