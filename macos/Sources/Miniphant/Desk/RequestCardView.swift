@@ -57,10 +57,10 @@ struct RequestCardView: View {
                 (
                     .own,
                     DeskCardChoice(
-                        label: lang.t("It is mine", "自分の端末です"),
+                        label: lang.t("It is mine", "自分のデバイスです"),
                         detail: lang.t(
                             "Then each of your devices opens the sessions of both.",
-                            "お互いのマシンを、すべての自分の端末から開けるようになります。"),
+                            "お互いのマシンを、すべての自分のデバイスから開けるようになります。"),
                         kind: .allowMore, writes: false)
                 ))
         }

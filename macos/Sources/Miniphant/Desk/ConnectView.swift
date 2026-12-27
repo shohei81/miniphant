@@ -109,7 +109,7 @@ struct ConnectView: View {
                     wish(
                         lang.t(
                             "\(connect.name) says that this computer is its user's own.",
-                            "\(connect.name)では、このパソコンも自分の端末とされています。"))
+                            "\(connect.name)では、このパソコンも自分のデバイスとされています。"))
                     ownButtons(busy: confirmed)
                         .padding(.top, Space.x8)
                 } else {
@@ -160,7 +160,7 @@ struct ConnectView: View {
                 answer(.go)
             } label: {
                 HStack(spacing: Space.x8) {
-                    Text(lang.t("It is mine: same digits", "自分の端末です（同じ数字）"))
+                    Text(lang.t("It is mine: same digits", "自分のデバイスです（同じ数字）"))
                     if busy { Spinner() } else { KeyText(keys: "⏎") }
                 }
                 .frame(maxWidth: .infinity)

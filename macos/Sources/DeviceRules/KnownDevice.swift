@@ -218,7 +218,7 @@ public struct KnownDevice: Identifiable, Equatable, Sendable {
     public func removal(shows: Bool, japanese: Bool = false) -> String {
         if staysWithOthers {
             return japanese
-                ? "セッションはここに表示されなくなります。ほかの端末では引き続き使えます。"
+                ? "セッションはここに表示されなくなります。ほかのデバイスでは引き続き使えます。"
                 : "Its sessions no longer show here. Your other devices keep it."
         }
         let names = uses.map(\.machine.name)
