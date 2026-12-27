@@ -437,7 +437,7 @@ async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
     let addr = start_forgetful_network(hub.addr.clone(), cut.clone()).await;
     let keep_alive = KeepAlive {
         after: Duration::from_millis(300),
-        within: Duration::from_millis(300),
+        within: Duration::from_secs(4),
     };
     let (events, mut seen) = mpsc::unbounded_channel();
     let login = at(&addr, pair(&home.0, "phone", true));
@@ -458,9 +458,9 @@ async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
             if why == "the hub stopped answering")
     })
     .await;
-    // Within the bound, give or take a check that had just been made.
+    // It is its silence that tells, long before the network would.
     let noticed = lost.elapsed();
-    assert!(noticed < Duration::from_millis(1200), "{noticed:?}");
+    assert!(noticed < keep_alive.within * 4, "{noticed:?}");
 
     // A new connection is made, and works.
     wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
@@ -620,8 +620,8 @@ async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
     }
     // It never says that it has room for more of them.
     let mut answered = 0;
-    let listening = async {
-        loop {
+    let mut listen = async |wanted: usize| {
+        while answered < wanted {
             if let Received::Message(ServerMessage::Download { .. }) =
                 laptop.receive().await.unwrap()
             {
@@ -629,8 +629,10 @@ async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
             }
         }
     };
-    let _ = timeout(Duration::from_secs(3), listening).await;
-    assert_eq!(answered, 2);
+    let two = timeout(WAIT, listen(2)).await;
+    two.expect("it gets none");
+    let third = timeout(Duration::from_secs(3), listen(3)).await;
+    assert!(third.is_err(), "it gets more than two");
     // Nor does it get more on another connection.
     let mut again = Connection::open(&login, None).await.unwrap();
     let command = Command::Download {

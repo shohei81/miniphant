@@ -81,7 +81,8 @@ if [ -e curious ]; then
   printf 'tour %s\n' "$key" >>tour
 fi
 
-trap 'below; echo interrupted; field' INT
+stopped=
+trap 'stopped=1; below; echo interrupted; field' INT
 printf '\033[?1049h\033[H\033[2JClaude Code stand-in\n\n'
 field
 while IFS= read -r line; do
@@ -170,7 +171,9 @@ while IFS= read -r line; do
   work)
     note user "$line"
     printf '✻ Working… (esc to interrupt)\n'
-    sleep 2 || continue
+    stopped=
+    until [ -e "$HOME/seen-at-work" ] || [ "$stopped" ]; do sleep 0.05; done
+    [ "$stopped" ] && continue
     echo two >>file.txt
     printf '\033[H\033[2J'
     note assistant "worked"

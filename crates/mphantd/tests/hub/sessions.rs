@@ -916,13 +916,19 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
     // One that ends before it takes anything leaves a shell, which must not
     // run the message.
     std::fs::remove_file(folder.join("curious")).unwrap();
-    std::fs::write(home.user().join("bin/claude"), "#!/bin/sh\nsleep 1\n").unwrap();
+    let ends = "#!/bin/sh\nuntil [ -e \"$HOME/ends\" ]; do sleep 0.05; done\n";
+    std::fs::write(home.user().join("bin/claude"), ends).unwrap();
     let opens = laptop.open(&folder, Some("claude"));
     let sends = async {
         phone
             .until("the last session", |d| d.sessions.len() == 5)
             .await;
-        phone.refused(prompt("5", "echo ran")).await
+        // The hub has it by then, and waits for the agent.
+        let ends = async {
+            sleep(Duration::from_secs(4)).await;
+            std::fs::write(home.user().join("ends"), "").unwrap();
+        };
+        tokio::join!(phone.refused(prompt("5", "echo ran")), ends).0
     };
     let (_, refused) = tokio::join!(opens, sends);
     assert_eq!(refused, "Its terminal says why it did not start.");
@@ -930,10 +936,12 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
     // Nor must it when the agent showed its field and ended then.
     let ends = "#!/bin/bash\nrule=$(printf '─%.0s' {1..40})\n\
         printf '\\033[H\\033[2J%s\\n❯ \\n%s\\n  ? for shortcuts\\033[2;3H' \"$rule\" \"$rule\"\n\
-        sleep 1\nprintf '\\033[H\\033[2Jit broke\\n'\n";
+        until [ -e \"$HOME/breaks\" ]; do sleep 0.05; done\n\
+        printf '\\033[H\\033[2Jit broke\\n'\n";
     std::fs::write(home.user().join("bin/claude"), ends).unwrap();
     let session = laptop.open(&folder, Some("claude")).await;
     laptop.attach(&session, Some(viewport(80, 24))).await;
+    std::fs::write(home.user().join("breaks"), "").unwrap();
     laptop.row("it broke").await;
     laptop
         .until("the shell", |d| {
@@ -1360,6 +1368,18 @@ async fn a_session_shows_its_files_and_what_a_turn_changed() {
                 .is_some_and(|s| s.status == SessionStatus::Working)
         })
         .await;
+    // What the folder was like as the turn began is read by then.
+    let read = async |device: &mut Device| {
+        let turn = Command::Diff {
+            session: session.clone(),
+            turn: Some(1),
+        };
+        matches!(device.ask(turn).await, ServerMessage::Diff { .. })
+    };
+    while !read(&mut tablet).await {
+        sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::write(home.user().join("seen-at-work"), "").unwrap();
     laptop
         .until("the end of the turn", |d| {
             d.session(&session)
@@ -1654,7 +1674,8 @@ async fn a_conversation_asked_for_again_is_followed_though_the_first_time_failed
         limit: 10,
     };
     phone.hub.send(chat.clone()).await.unwrap();
-    tokio::time::sleep(moment).await;
+    // The hub finds no such session before there is one.
+    tokio::time::sleep(Duration::from_secs(4)).await;
     let claude = laptop.open(&home.project(), Some("claude")).await;
     assert_eq!(claude, next.to_string());
     phone.hub.send(chat).await.unwrap();
