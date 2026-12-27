@@ -63,6 +63,7 @@ struct ConversationView: View {
         ConversationActions(
             click: { model.desk.click($0) },
             scrolled: { model.desk.scrolled(window.id, to: $0) },
+            arrival: { model.desk.arrival(in: window.id) },
             detail: { model.desk.detail(of: $0, in: ref) },
             picture: { [machine, session = ref.main] path in
                 try? await machine.download(session: session, path: path)
@@ -120,6 +121,9 @@ struct ConversationActions {
     let click: (DeskClick) -> Void
     /// The block or step in the middle now.
     let scrolled: (UInt64) -> Void
+    /// The one a conversation begins at that has just come into its window,
+    /// when that is not its end; tells once.
+    var arrival: () -> UInt64? = { nil }
     let detail: (UInt64) -> StepDetail?
     /// A file of the session, by its path.
     let picture: (String) async -> Data?
@@ -164,6 +168,8 @@ struct ConversationColumn: View, Equatable {
     @ViewState private var scroll = ConversationScroll()
     /// What is drawn since the user left the end.
     @ViewState private var part: DrawnPart?
+    /// Where it is to begin, until that is loaded.
+    @ViewState private var awaited: UInt64?
 
     /// The actions do the same as before.
     nonisolated static func == (one: Self, other: Self) -> Bool {
@@ -251,6 +257,11 @@ struct ConversationColumn: View, Equatable {
         .onChange(of: move) { _, move in
             if let move { go(move.goal) }
         }
+        .onAppear {
+            awaited = actions.arrival()
+            arrive()
+        }
+        .onChange(of: entries.last?.id) { arrive() }
     }
 
     // MARK: - What is drawn
@@ -318,6 +329,19 @@ struct ConversationColumn: View, Equatable {
 
     // MARK: - Moving through it
 
+    /// Goes to where it is to begin, once that has been loaded.
+    private func arrive() {
+        guard let seq = awaited, let last = entries.last, seq <= last.lastStep ?? last.id else {
+            return
+        }
+        // After the first layout, which stands at the end.
+        DispatchQueue.main.async {
+            guard awaited != nil else { return }
+            awaited = nil
+            go(.reveal(seq))
+        }
+    }
+
     private func toEnd() {
         part = nil
         scroll.toEnd()
@@ -326,6 +350,8 @@ struct ConversationColumn: View, Equatable {
     private func go(_ goal: DeskModel.ConversationMove.Goal) {
         switch goal {
         case .reveal(let seq):
+            // It is there: nothing is left to arrive at.
+            _ = actions.arrival()
             if entries.last?.id == seq || entries.last?.lastStep == seq { return toEnd() }
             let rows = rows
             let drawn = drawn(of: rows)
@@ -362,7 +388,8 @@ struct ConversationColumn: View, Equatable {
                 || scroll.below < near && drawn.to != nil
             part = isNear ? .around(scroll.centre ?? drawn.from, in: rows) : drawn
         }
-        guard let seq = scroll.middle, seq != cursor.step ?? cursor.block else { return }
+        guard awaited == nil, let seq = scroll.middle, seq != cursor.step ?? cursor.block
+        else { return }
         actions.scrolled(seq)
     }
 

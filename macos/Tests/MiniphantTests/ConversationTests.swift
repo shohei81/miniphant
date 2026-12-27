@@ -19,6 +19,7 @@ private final class Talk {
     private struct Shown: View {
         let said: Said
         let scrolled: (UInt64) -> Void
+        let arrival: () -> UInt64?
         let picture: (String) async -> Data?
 
         var body: some View {
@@ -26,8 +27,8 @@ private final class Talk {
                 ConversationColumn(
                     entries: said.entries, cursor: said.cursor, move: said.move,
                     actions: ConversationActions(
-                        click: { _ in }, scrolled: scrolled, detail: { _ in nil },
-                        picture: picture)
+                        click: { _ in }, scrolled: scrolled, arrival: arrival,
+                        detail: { _ in nil }, picture: picture)
                 )
                 .of(said.session)
                 Color.clear.frame(height: said.composer)
@@ -39,6 +40,8 @@ private final class Talk {
     let said = Said()
     /// What the desk was told is in the middle.
     private(set) var middle: UInt64?
+    /// Where the next conversation is to begin.
+    var arrival: UInt64?
     /// The files its messages had read, and what each of them is.
     private(set) var read: [String] = []
     private let file: Data
@@ -60,6 +63,9 @@ private final class Talk {
         let host = NSHostingView(
             rootView: Shown(said: said) { [weak self] in
                 self?.middle = $0
+            } arrival: { [weak self] in
+                defer { self?.arrival = nil }
+                return self?.arrival
             } picture: { [weak self] in
                 self?.give($0)
             })
@@ -199,6 +205,19 @@ extension String {
         try await talk.rest()
         #expect(talk.offset == offset && talk.height == height)
     }
+}
+
+@MainActor
+@Test func aConversationOneComesBackToBeginsWhereOneWas() async throws {
+    let talk = try await Talk(10)
+    talk.arrival = 100
+    talk.open(0)
+    try await talk.rest()
+    // What it said comes a moment later.
+    talk.add(400)
+    try await talk.until { talk.below > 1000 }
+    #expect(talk.below > 1000 && talk.offset > 1000)
+    #expect(talk.arrival == nil)
 }
 
 @MainActor

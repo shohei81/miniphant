@@ -25,6 +25,9 @@ final class DeskModel {
     /// The latest place each conversation was asked to go to.
     private(set) var moves: [UInt32: ConversationMove] = [:]
 
+    /// The message or step a window was sent to, until its conversation is there.
+    @ObservationIgnored private var arrivals: [UInt32: UInt64] = [:]
+
     struct ConversationMove: Equatable {
         enum Goal: Equatable {
             case by(DeskScroll)
@@ -743,6 +746,7 @@ final class DeskModel {
         case .scroll(let window, let by):
             move(window, .by(by))
         case .reveal(let window, let seq):
+            arrivals[window] = seq
             move(window, .reveal(seq))
         case .listFolders(let machine, let path):
             listFolders(of: machine, in: path)
@@ -850,6 +854,9 @@ final class DeskModel {
     private func move(_ window: UInt32, _ goal: ConversationMove.Goal) {
         moves[window] = ConversationMove(goal: goal, count: (moves[window]?.count ?? 0) + 1)
     }
+
+    /// Where a conversation that has just come into a window is to begin; once.
+    func arrival(in window: UInt32) -> UInt64? { arrivals.removeValue(forKey: window) }
 
     private func start(
         window: UInt32, machine id: String, cwd: String, harness: String?, model: String?,
@@ -1196,7 +1203,10 @@ final class DeskModel {
         keepTerminals()
         followConversations()
         let held = Set(now.tabs.flatMap(\.held).map(\.window))
-        for window in moves.keys where !held.contains(window) { moves[window] = nil }
+        for window in moves.keys where !held.contains(window) {
+            moves[window] = nil
+            arrivals[window] = nil
+        }
         app.frontChanged()
         placeKeyboard()
         save()
