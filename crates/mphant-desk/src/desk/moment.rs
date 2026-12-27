@@ -310,6 +310,9 @@ impl Desk {
             };
             keys.push(MomentKey::fixed(&shown, self.tr("answer", "回答")));
         }
+        let is_whole = self
+            .card(self.pane())
+            .is_some_and(|question| question.whole);
         keys.extend(self.keys_for(
             Scope::Card,
             &[
@@ -319,7 +322,11 @@ impl Desk {
                     "next",
                     "次の回答",
                 ),
-                ("card.answer", "<CR>", "give it", "決定"),
+                if is_whole {
+                    ("card.answer", "<CR>", "show all", "全体を表示")
+                } else {
+                    ("card.answer", "<CR>", "give it", "決定")
+                },
                 ("card.dialog", "", "its dialog", "エージェントの画面"),
                 ("window.up", "<C-k>", "messages", "会話"),
             ],

@@ -450,6 +450,9 @@ struct Terminal {
     awaited: bool,
     question: Option<Question>,
     chosen: u32,
+    /// Where not all of it is here: the offer to show it is chosen, and no
+    /// answer.
+    whole: bool,
     /// The user writes his own words for the chosen answer.
     writing: bool,
     /// Those words, also while he looks at the other answers.

@@ -1455,10 +1455,13 @@ pub struct DeskQuestionCard {
     pub title: Option<String>,
     pub text: String,
     pub code: Option<String>,
-    /// Not all of what it would do is here: the card says to look at the
-    /// agent's own screen.
+    /// Not all of what it would do is here: over the answers stands the offer to
+    /// show all of it, which does what `card.dialog` does.
     #[uniffi(default = false)]
     pub cut: bool,
+    /// That offer is what is chosen, and none of the answers.
+    #[uniffi(default = false)]
+    pub whole: bool,
     pub choices: Vec<DeskCardChoice>,
     pub chosen: u32,
     /// The user writes his own words for the chosen answer:

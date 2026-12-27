@@ -939,6 +939,37 @@ fn a_question_is_answered_from_its_card() {
 }
 
 #[test]
+fn the_first_key_shows_all_of_a_question_that_is_not_all_there() {
+    let cut = || {
+        let mut app = asking();
+        let question = Question {
+            cut: true,
+            ..question("q1")
+        };
+        app.desk.set_question(&mac("1"), Some(question));
+        app
+    };
+    let chosen = |app: &App| {
+        let card = app.window().question.expect("the card is there");
+        (!card.whole).then_some(card.chosen)
+    };
+    let mut app = cut();
+    assert_eq!(chosen(&app), None);
+    assert_eq!(app.keys("<CR>"), [], "nothing is approved");
+    assert_eq!(app.window().question, None);
+    assert!(app.window().popup.is_some(), "the agent's own screen");
+
+    // It stands before the first answer and behind the last.
+    let mut app = cut();
+    for (key, at) in [("j", Some(0)), ("j", Some(1)), ("j", None), ("k", Some(1))] {
+        app.keys(key);
+        assert_eq!(chosen(&app), at, "{key}");
+    }
+    assert!(matches!(app.keys("<CR>"), [Effect::Answer { .. }]));
+    assert!(matches!(cut().keys("1"), [Effect::Answer { .. }]));
+}
+
+#[test]
 fn a_long_question_is_read_to_its_end_before_it_is_answered() {
     let scroll = |by| Effect::ScrollCard {
         window: Some(1),

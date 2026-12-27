@@ -593,6 +593,7 @@ fn question(agent: &str, icon: &str, kind: QuestionKind) -> QuestionCard {
         text: String::new(),
         code: None,
         cut: false,
+        whole: false,
         choices: Vec::new(),
         chosen: 0,
         writing: false,
@@ -1389,6 +1390,7 @@ fn gallery() {
                         title: Some("Bash command".into()),
                         code: Some("… && cargo build --release".into()),
                         cut: true,
+                        whole: true,
                         choices: vec![
                             choice("Yes", "", ChoiceKind::Allow),
                             choice("No", "", ChoiceKind::Deny),

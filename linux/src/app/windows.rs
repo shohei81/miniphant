@@ -840,6 +840,12 @@ impl App {
             }
         });
         let weak = Rc::downgrade(self);
+        talk.on_whole(move || {
+            if let Some(app) = weak.upgrade() {
+                app.run("card.dialog");
+            }
+        });
+        let weak = Rc::downgrade(self);
         talk.on_files(move |files| {
             if let Some(app) = weak.upgrade() {
                 app.give_files(window, files);

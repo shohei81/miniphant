@@ -453,7 +453,9 @@ below.
 
 The question stands in the composer's place, with the agent's own answers and
 what it says of each. When the agent asks whether it may do something, the
-card shows the command or the change, and the refusal is red.
+card shows the command or the change, and the refusal is red. Where the whole
+of it stands on the agent's own screen alone, the card begins with the offer to
+show it, which is chosen first.
 
 | Keys | Command | |
 | --- | --- | --- |

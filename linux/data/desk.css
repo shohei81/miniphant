@@ -673,16 +673,15 @@ button.desk-icon-button.send:disabled {
   font-weight: 600;
 }
 
-.desk-question-cut {
-  padding: 8px 12px;
+/* Over the words like an answer, and not numbered. */
+.desk-question-whole {
+  margin: 0 -8px;
+  padding: 5px 8px;
   border-radius: 8px;
-  box-shadow: inset 0 0 0 1px var(--attention);
-  font-size: 13px;
-  color: var(--ink);
 }
 
-.desk-question-cut desk-icon {
-  color: var(--attention);
+.desk-question-whole.chosen {
+  background: var(--fill-pressed);
 }
 
 .desk-question-words {

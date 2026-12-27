@@ -204,6 +204,11 @@ impl Talk {
         self.composer.paste();
     }
 
+    /// All of what the agent asks about is to be shown.
+    pub fn on_whole(&self, action: impl Fn() + 'static) {
+        self.question.on_whole(action);
+    }
+
     /// Scrolls what the agent asks about.
     pub fn scroll_card(&self, by: Scroll) {
         self.question.root.scroll(by);

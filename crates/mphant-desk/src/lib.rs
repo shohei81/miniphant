@@ -1611,9 +1611,11 @@ pub struct QuestionCard {
     pub title: Option<String>,
     pub text: String,
     pub code: Option<String>,
-    /// Not all of what it would do is here: the card says to look at the
-    /// agent's own screen.
+    /// Not all of what it would do is here: over the answers stands the offer to
+    /// show all of it, which does what `card.dialog` does.
     pub cut: bool,
+    /// That offer is what is chosen, and none of the answers.
+    pub whole: bool,
     pub choices: Vec<CardChoice>,
     pub chosen: u32,
     /// The user writes his own words for the chosen answer:

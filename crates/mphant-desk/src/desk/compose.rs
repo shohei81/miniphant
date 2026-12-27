@@ -316,6 +316,8 @@ impl Desk {
             if !is_same_list {
                 terminal.chosen = 0;
             }
+            // Nothing is approved with the first key that is not all there.
+            terminal.whole = question.as_ref().is_some_and(|question| question.cut);
             terminal.writing = false;
             terminal.own = None;
         }
@@ -1434,20 +1436,32 @@ impl Desk {
         command: &str,
         out: &mut Vec<Effect>,
     ) -> bool {
-        let count = self
-            .question_shown(self.pane())
-            .map_or(0, |question| question.choices.len() as u32);
+        let question = self.question_shown(self.pane());
+        let count = question.map_or(0, |question| question.choices.len() as u32);
+        let is_cut = question.is_some_and(|question| question.cut);
         let Some(terminal) = self.terminals.get_mut(session) else {
             return false;
         };
         if terminal.answered.is_some() {
             return true;
         }
+        let is_whole = is_cut && terminal.whole;
         match command {
-            "card.next" => terminal.chosen = (terminal.chosen + 1) % count.max(1),
-            "card.previous" => {
-                terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1)
+            "card.next" | "card.previous" => {
+                // The offer to show all of it stands before the first answer.
+                let offers = u32::from(is_cut);
+                let all = (count + offers).max(1);
+                let at = if is_whole {
+                    0
+                } else {
+                    terminal.chosen + offers
+                };
+                let by = if command == "card.next" { 1 } else { all - 1 };
+                let to = (at + by) % all;
+                terminal.whole = to < offers;
+                terminal.chosen = to.saturating_sub(offers);
             }
+            "card.answer" if is_whole => self.pane_mut().by_hand = true,
             "card.answer" => {
                 let chosen = terminal.chosen;
                 self.answer(chosen, out);
@@ -1533,6 +1547,7 @@ impl Desk {
         let Some(choice) = choice else { return };
         if choice.writes {
             terminal.chosen = index;
+            terminal.whole = false;
             terminal.writing = true;
             let own = terminal.own.get_or_insert_default();
             own.editor.insert_near();
@@ -1739,7 +1754,8 @@ impl Desk {
 
     pub(super) fn card(&self, pane: &Pane) -> Option<QuestionCard> {
         let question = self.question_shown(pane)?;
-        let chosen = self.chat_terminal(pane)?.chosen;
+        let terminal = self.chat_terminal(pane)?;
+        let chosen = terminal.chosen;
         let info = self.info(pane.content.session()?);
         let agent = info.and_then(|info| info.agent.as_deref());
         Some(QuestionCard {
@@ -1751,6 +1767,7 @@ impl Desk {
             text: question.text.clone(),
             code: question.code.clone(),
             cut: question.cut,
+            whole: question.cut && terminal.whole,
             choices: question
                 .choices
                 .iter()
