@@ -603,6 +603,18 @@ impl Desk {
         }
     }
 
+    /// The user goes to a session that asks something. Who does not write now
+    /// does not once that is answered: the next key is a command, as before.
+    pub(super) fn keep_mode_for(&mut self, session: &SessionRef) {
+        let asks = self
+            .info(session)
+            .is_some_and(|info| info.status == Status::Blocked);
+        if asks && self.config.options.vim && self.mode() != Mode::Insert {
+            let draft = self.drafts.entry(session.clone()).or_default();
+            draft.editor.end_insert();
+        }
+    }
+
     pub(super) fn click_composer(&mut self, at: u32, extend: bool) {
         self.pane_mut().reading = false;
         let vim = self.config.options.vim;

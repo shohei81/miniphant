@@ -1017,6 +1017,7 @@ impl Desk {
         place: Where,
         out: &mut Vec<Effect>,
     ) {
+        self.keep_mode_for(&session);
         self.sidebar.focused = false;
         let content = Content::Session(session);
         let focus = self.layout.focus();

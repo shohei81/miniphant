@@ -59,6 +59,68 @@ fn control_c_in_normal_stops_the_agent_and_leaves_the_draft() {
 }
 
 #[test]
+fn after_an_answer_one_is_in_the_mode_one_came_in() {
+    let answers = |app: &mut App, session: &str| {
+        pauses(app);
+        let effects = app.keys("1").to_vec();
+        assert!(
+            matches!(effects[..], [Effect::Answer { .. }]),
+            "{effects:?}"
+        );
+        app.desk.set_question(&mac(session), None);
+        app.terminal(&mac(session), info(input(26, 28, false)));
+        app.status_of(&mac(session), Status::Working);
+    };
+    // From Normal, to one that waits: the next command is no text.
+    let mut app = App::talk();
+    app.desk.chats.insert(mac("3"), true);
+    app.keys("<Space>aa");
+    app.terminal(&mac("3"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("3"), Some(question("a")));
+    assert_eq!(app.views(), ["3 chat*"]);
+    answers(&mut app, "3");
+    assert_eq!(app.mode(), Mode::Normal);
+    app.hits("<Space>bb");
+    assert_eq!(app.views(), ["1 chat*"]);
+    // One that was there before one came.
+    let mut app = App::talk();
+    app.desk.chats.insert(mac("3"), true);
+    app.terminal(&mac("3"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("3"), Some(question("a")));
+    app.keys("<Space>aa");
+    answers(&mut app, "3");
+    assert_eq!(app.mode(), Mode::Normal);
+    // One wrote there before one went elsewhere.
+    let mut app = App::talk();
+    app.desk.chats.insert(mac("3"), true);
+    app.desk.open(mac("3"));
+    app.terminal(&mac("3"), info(input(26, 28, false)));
+    app.keys("i");
+    assert_eq!(app.mode(), Mode::Insert);
+    app.runs("session.alternate");
+    assert_eq!(
+        (app.views(), app.mode()),
+        (vec!["1 chat*".into()], Mode::Normal)
+    );
+    app.terminal(&mac("3"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("3"), Some(question("a")));
+    app.keys("<Space>aa");
+    answers(&mut app, "3");
+    assert_eq!(app.mode(), Mode::Normal);
+    // While one writes, one goes on writing.
+    let mut app = App::writing();
+    app.writes("half a");
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    answers(&mut app, "1");
+    assert_eq!((app.mode(), app.field().as_str()), (Mode::Insert, "half a"));
+    // And from Normal in the same session.
+    let mut app = asked();
+    answers(&mut app, "1");
+    assert_eq!(app.mode(), Mode::Normal);
+}
+
+#[test]
 fn what_control_c_took_from_the_field_comes_back() {
     let mut app = App::writing();
     app.writes("a long message");
