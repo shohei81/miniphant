@@ -368,8 +368,10 @@ fn claude(look: &Look, vim: bool) -> Field {
                 || row.contains("enter to submit")
         };
         let last = end.saturating_sub(2).max(upper + 1);
-        // A low screen has no room for them, but a list has a rule of its own.
-        let lists = look.row(upper).starts_with('▔');
+        // A low screen has no room for them, but a list has a rule of its own,
+        // and what is asked of auto mode is known by how it begins.
+        let first = look.row(upper + 1).trim_start();
+        let lists = look.row(upper).starts_with('▔') || first.starts_with(UNCHECKED);
         return match (lists || below(last).any(leaves)) && lower.is_none() {
             true => Field::dialog(upper, end),
             false => Field::unknown(),
@@ -443,6 +445,10 @@ fn claude(look: &Look, vim: bool) -> Field {
         ..Field::new(typing, if over { first } else { upper }, end, under || over)
     }
 }
+
+/// How Claude Code begins to ask whether to stay in auto mode where nothing
+/// checks what it does.
+pub(crate) const UNCHECKED: &str = "Auto mode can't check actions in this";
 
 /// `✻ Perusing… (2s · ↓ 11 tokens)`
 pub(crate) fn claude_works(row: &str) -> bool {

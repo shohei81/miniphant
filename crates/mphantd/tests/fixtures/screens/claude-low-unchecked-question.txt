@@ -1,0 +1,19 @@
+# Claude Code 2.1.358, 60 columns and 12 rows: asks whether to stay in auto mode, its answers cut off
+reads Plain, input 3-11 dialog
+holds [null,null]
+cursor 11 0 default hidden
+alternate true
+title ✳ Claude Code
+---
+  Doing it
+  ⎿  $ curl -s https://example.com
+
+────────────────────────────────────────────────────────────
+  Auto mode can't check actions in this session
+
+  Auto mode's safety check runs on the server. Your
+  requests go through 127.0.0.1:18478, and the check isn't
+  getting through.
+
+  You can stay in auto mode and approve each action that
+  needs the check yourself.

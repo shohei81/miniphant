@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use mphant_protocol::{AgentField, SessionStatus};
 
 use crate::question;
-use crate::typing::{Field, Look, agy_asks, claude_works};
+use crate::typing::{Field, Look, UNCHECKED, agy_asks, claude_works};
 
 /// What a screen shows that its program does at this moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +96,7 @@ fn claude(look: &Look, field: &Field) -> (bool, bool) {
         "enter to confirm",
         // What it asks of its own accord when it starts.
         "Not answered yet",
+        UNCHECKED,
     ];
     let asks = any(dialog(look, field), ASKS);
     let title = look

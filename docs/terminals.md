@@ -383,7 +383,10 @@ does not tell for certain, `code` is what the screen has, and `cut` says that th
 is not all: a device then sends its user to the agent's own screen.
 Each choice has its label, what the agent says it means (`detail`), the keys
 that pick it, and what picking it does: allow once, allow more, refuse, or
-simply answer. A choice that `writes` takes words of your own.
+simply answer. A choice that `writes` takes words of your own. Where there is no
+list but a row of keys that says what each does, as in Claude Code 2.1.358 when it
+asks whether to stay in an auto mode that cannot check anything, those are the
+choices.
 
 A dialog with several questions is answered one after another: each reads as a
 question of its own, and so does the sending at the end. In a list of which

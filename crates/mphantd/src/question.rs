@@ -245,6 +245,11 @@ fn claude<'a>(look: &Look, rows: &'a [String]) -> Asked {
         (Some(begin), Some(end)) => (Some(begin), end),
         (Some(end), None) => (None, end),
         (None, _) => {
+            if choices.is_empty()
+                && let Some(question) = keyed(above)
+            {
+                return question.into();
+            }
             let mut question = asks(tidy(above), choices);
             approve(&mut question);
             question.cut = !begins && question.kind == QuestionKind::Approval;
@@ -280,6 +285,24 @@ fn claude<'a>(look: &Look, rows: &'a [String]) -> Asked {
         None => shown.without_beginning(),
     };
     Asked::about(question, shown)
+}
+
+/// What has no list of answers, but keys that say below it what they do, enter
+/// first: `enter to stay in auto mode · shift+tab to leave · esc to cancel`.
+fn keyed(lines: &[&str]) -> Option<Question> {
+    let blank = |line: &&str| line.trim().is_empty();
+    let last = lines.iter().rposition(|line| !blank(line))?;
+    let first = lines[..last].iter().rposition(blank)? + 1;
+    let keys: Vec<&str> = lines[first..=last].iter().map(|line| line.trim()).collect();
+    let choice = |part: &str| {
+        let (key, does) = part.split_once(" to ")?;
+        let mut choice = step(does, &[key]);
+        choice.label.get_mut(..1)?.make_ascii_uppercase();
+        (!key.contains(' ')).then_some(choice)
+    };
+    let choices: Option<Vec<Choice>> = keys.join(" ").split(" · ").map(choice).collect();
+    let choices = choices.filter(|all| all.len() > 1 && all[0].keys == ["enter"])?;
+    Some(asks(tidy(&lines[..first]), choices))
 }
 
 /// `Would you like to run the following command?`, words about it, and
@@ -1832,6 +1855,28 @@ mod tests {
                 "Allow Yes, I trust this folder: down enter",
             ],
         );
+    }
+
+    #[test]
+    fn claude_code_asks_whether_to_stay_in_an_auto_mode_that_checks_nothing() {
+        let stay = "Pick Stay in auto mode: enter";
+        let leave = "Pick Leave for accept edits mode and stop: shift+tab";
+        for (name, answers) in [
+            (
+                "claude-unchecked-question",
+                &[stay, leave, "Pick Cancel: esc"][..],
+            ),
+            // The last row has no room, and then no row with an answer has.
+            ("claude-narrow-unchecked-question", &[stay, leave]),
+            ("claude-low-unchecked-question", &[]),
+        ] {
+            let told = told(&recorded(name));
+            assert_eq!(told[0], "Question", "{name}");
+            let title = "text Auto mode can't check actions in this";
+            assert!(told[1].starts_with(title), "{name}: {told:?}");
+            assert!(!told[1].contains("shift+tab"), "{name}: {told:?}");
+            assert_eq!(told[2..], *answers, "{name}");
+        }
     }
 
     #[test]
