@@ -929,7 +929,11 @@ impl Desk {
                 Target::Session { session } => Some(session.clone()),
                 _ => None,
             },
-            content => content.session().or_else(|| self.under(pane)).cloned(),
+            // Keys and the like: the session one came from, as the head says.
+            content => {
+                let session = content.session().or_else(|| self.under(pane)).cloned();
+                session.or_else(|| self.way_back(self.layout.focus())?.session().cloned())
+            }
         }
     }
 }
