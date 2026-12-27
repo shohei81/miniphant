@@ -43,7 +43,11 @@ pub(crate) fn doing(agent: &str, look: &Look, field: &Field, working: bool) -> D
         Doing::Asks
     } else if works {
         Doing::Working
-    } else if working && (field.has_dialog() || !tells(agent)) && offers(agent, look, field) {
+    } else if working
+        && (field.has_dialog() || !tells(agent))
+        && !resumes(dialog(look, field))
+        && offers(agent, look, field)
+    {
         Doing::Asks
     } else {
         Doing::Nothing
@@ -52,6 +56,16 @@ pub(crate) fn doing(agent: &str, look: &Look, field: &Field, working: bool) -> D
 
 fn offers(agent: &str, look: &Look, field: &Field) -> bool {
     question::read(agent, look, field).is_some_and(|question| !question.choices.is_empty())
+}
+
+/// Whether a dialog is the list of conversations to go on with, which only the
+/// user opens, perhaps as the agent starts: `╭─ Resume Session (all) ─╮`.
+fn resumes(dialog: &[String]) -> bool {
+    let titled = |row: &String| {
+        let row = row.trim_start_matches(|c: char| !c.is_alphabetic());
+        row.starts_with("Resume ")
+    };
+    dialog.iter().take(3).any(titled)
 }
 
 fn dialog<'a>(look: &'a Look, field: &Field) -> &'a [String] {
@@ -328,6 +342,18 @@ mod tests {
                 _ => Doing::Nothing,
             };
             assert_eq!(doing(agent, &look, &field, false), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_conversations_to_resume_are_no_question_of_the_agents() {
+        for (name, look) in screens::all() {
+            if name.ends_with("-resume") {
+                let agent = screens::agent(&name);
+                let field = crate::typing::read(agent, &look, false);
+                assert!(field.has_dialog(), "{name}");
+                assert_ne!(doing(agent, &look, &field, true), Doing::Asks, "{name}");
+            }
         }
     }
 
