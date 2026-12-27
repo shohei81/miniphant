@@ -1289,10 +1289,7 @@ fn finish(choice: &mut Choice) {
 /// Numbered choices near the end: in order.
 /// Lines under a choice indented further belong to it, as a description.
 fn numbered(lines: &[&str], widest: usize) -> Option<List> {
-    let last = lines
-        .iter()
-        .rposition(|l| line_choices(l).is_some())
-        .filter(|&at| lines.len() - 1 - at <= MAX_FOOTER_LINES)?;
+    let last = last_choice(lines, |line| line_choices(line).is_some())?;
     let mut top = last;
     let choices = |row: usize| {
         let found = line_choices(lines[row])?;
@@ -1352,6 +1349,22 @@ fn widest(rows: &[String]) -> usize {
     rows.iter().map(|row| row.width()).max().unwrap_or(0)
 }
 
+/// The first of `lines`, as far as they are indented by more than `column`: what
+/// goes on of the choice above them.
+fn deeper<'a>(lines: &'a [&'a str], column: usize) -> impl Iterator<Item = &'a str> {
+    let deep = move |line: &&str| !line.trim().is_empty() && indent(line) > column;
+    lines.iter().copied().take_while(deep)
+}
+
+/// The last of `lines` that `is` a choice, if no more than hints stand below what
+/// goes on of it.
+fn last_choice(lines: &[&str], is: impl Fn(&str) -> bool) -> Option<usize> {
+    let last = lines.iter().rposition(|line| is(line))?;
+    let below = &lines[last + 1..];
+    let hints = below.len() - deeper(below, indent(lines[last]) + 2).count();
+    (hints <= MAX_FOOTER_LINES).then_some(last)
+}
+
 /// Adds to the `choice` in `row` what the lines below it say of it, those
 /// that are indented by more than `column`: the rest of its label where that
 /// did not fit, else what it means.
@@ -1359,9 +1372,8 @@ fn explain(choice: &mut Choice, lines: &[&str], row: usize, column: usize, wides
     // What agents leave blank at the right, at most.
     const MARGIN: usize = 8;
     let wide = |c: Option<char>| c.is_some_and(|c| c.width() == Some(2));
-    let deep = |line: &&&str| !line.trim().is_empty() && indent(line) > column;
     let full = lines[row].width();
-    for (at, line) in lines[row + 1..].iter().take_while(deep).enumerate() {
+    for (at, line) in deeper(&lines[row + 1..], column).enumerate() {
         let more = line.trim();
         let word = more.split(' ').next().unwrap_or_default().width();
         if at == 0 && full + 1 + word + MARGIN <= widest {
@@ -1389,10 +1401,7 @@ fn radios(lines: &[&str], widest: usize) -> Option<List> {
         let label = round.or_else(|| ticked(rest).map(|_| rest))?;
         Some((key.to_owned(), label.trim().to_owned()))
     };
-    let last = lines
-        .iter()
-        .rposition(|line| button(line).is_some())
-        .filter(|&at| lines.len() - 1 - at <= MAX_FOOTER_LINES)?;
+    let last = last_choice(lines, |line| button(line).is_some())?;
     let mut top = last;
     for at in (0..last).rev() {
         if button(lines[at]).is_some() {
@@ -2276,6 +2285,29 @@ mod tests {
             .iter()
             .map(|c| (c.keys[0].as_str(), c.label.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn the_last_answer_may_take_several_rows_of_a_narrow_screen() {
+        let screen = " && cargo build\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n Do you want to\n proceed?\n \
+            ❯ 1. Yes\n   2. Yes, and do not\n      ask again for:\n      rm -rf target/\n   \
+            3. No, and tell\n      Claude what to\n      do differently\n\n \
+            ↑ 101 more lines\n esc to cancel";
+        let mut look = screens::one("claude-narrow-long-permission");
+        look.rows = screen.lines().map(str::to_owned).collect();
+        look.cursor.row = 5;
+        let field = typing::read("claude", &look, false);
+        let question = read("claude", &look, &field).unwrap().question;
+        assert_eq!(question.kind, QuestionKind::Approval);
+        assert_eq!(question.code.as_deref(), Some("&& cargo build"));
+        assert_eq!(
+            keys(&question),
+            [
+                ("1", "Yes"),
+                ("2", "Yes, and do not ask again for: rm -rf target/"),
+                ("3", "No, and tell Claude what to do differently")
+            ]
+        );
     }
 
     #[test]
