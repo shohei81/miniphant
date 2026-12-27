@@ -852,7 +852,8 @@ button.settings-row.act desk-icon:not(.leads) {
   color: var(--accent);
 }
 
-button.settings-row:hover:not(:focus)>.settings-inner {
+button.settings-row:hover:not(:focus)>.settings-inner,
+.settings-row.acts:hover:not(:focus)>.settings-inner {
   background: var(--fill);
 }
 

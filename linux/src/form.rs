@@ -117,6 +117,21 @@ impl Control {
     fn is_row(&self) -> bool {
         matches!(self, Self::Leads(_) | Self::Keys(_) | Self::Add)
     }
+
+    /// It does one thing, and so does a click anywhere on its row. Beside
+    /// segments or a slider a click means nothing: it must not turn to the next
+    /// of them.
+    fn is_one(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch(_)
+                | Self::Menu(_)
+                | Self::Key { .. }
+                | Self::Button(_)
+                | Self::Danger(_)
+                | Self::Sound(_)
+        )
+    }
 }
 
 /// What the user did with a row.
@@ -457,6 +472,16 @@ impl View {
                     root.grab_focus();
                 }
             });
+            if row.control.is_one() {
+                root.add_css_class("acts");
+                let act = act(Act::Go);
+                let weak = root.downgrade();
+                click.connect_released(move |_, _, x, y| {
+                    if weak.upgrade().is_some_and(|root| !on_control(&root, x, y)) {
+                        act();
+                    }
+                });
+            }
             root.add_controller(click);
             root.upcast()
         };
@@ -594,6 +619,14 @@ impl View {
         self.shown.replace(row.control.clone());
         self.filling.set(false);
     }
+}
+
+/// Whether a place in a row is on a button or a switch, which acts itself.
+fn on_control(row: &gtk::Box, x: f64, y: f64) -> bool {
+    let hit = row.pick(x, y, gtk::PickFlags::DEFAULT);
+    std::iter::successors(hit, gtk::Widget::parent)
+        .take_while(|widget| widget != row)
+        .any(|widget| widget.is::<gtk::Button>() || widget.is::<gtk::Switch>())
 }
 
 fn on_off(on: bool) -> &'static str {

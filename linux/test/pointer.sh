@@ -24,11 +24,14 @@ at() {
     xdotool click --repeat "${3:-1}" --delay 80 1
     sleep 1
 }
+state() { # of a switch: its name
+    python3 test/drive.py read "check box" | grep "^check box.$1" | grep -q checked && echo on || echo off
+}
 
 run_app
 sleep 2
-press "Run agents on this computer" "check box"
-shows "the agents have answered" "Claude Max"
+press "Run agents on this computer"
+shows "a click on a setting's row turns its switch" "Claude Max"
 press Start button
 
 # Every kind of list.
@@ -121,5 +124,21 @@ press "has ended"
 sleep 4
 shows "and a click on what is said undoes it" "2 dotfiles"
 
+press Settings button
+sleep 0.7
+press Notifications button
+sleep 0.5
+before=$(state "Sessions waiting")
+press "Sessions waiting for you" grouping
+sleep 0.5
+[ "$(state "Sessions waiting")" != "$before" ] && told 0 "a row turns its switch in the settings" ||
+    told 1 "a row turns its switch in the settings" "it is $before still"
+now=$(state "Sessions waiting")
+press "Sessions waiting" "check box"
+sleep 0.5
+[ "$(state "Sessions waiting")" != "$now" ] && told 0 "and the switch does so once" ||
+    told 1 "and the switch does so once" "it is $now still"
+shot settings
+press "Close settings"
 lives "the day is over"
 finish
