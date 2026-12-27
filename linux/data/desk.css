@@ -217,7 +217,7 @@ button.desk-strip-item .desk-tick desk-icon {
 }
 
 .desk-footnote {
-  padding: 0 16px 12px 16px;
+  padding: 4px 16px 12px 16px;
   font-size: 12px;
   color: var(--secondary);
 }

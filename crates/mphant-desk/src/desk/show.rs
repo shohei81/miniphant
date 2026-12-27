@@ -480,6 +480,7 @@ impl Desk {
             self.info(session)
                 .map_or_else(String::new, |info| info.name.clone())
         };
+        let finds_said = self.searchers().next().is_some();
         let (title, placeholder) = match &picker.kind {
             Kind::Start(start) => match &start.choosing {
                 Some(choosing) => (
@@ -498,11 +499,25 @@ impl Desk {
             },
             Kind::Sessions => (
                 self.tr("Sessions", "セッション").into(),
-                self.tr("Name, agent or title", "名前・エージェント・タイトル"),
+                if finds_said {
+                    self.tr(
+                        "Name, agent, title or what was said",
+                        "名前・エージェント・タイトル・会話の内容",
+                    )
+                } else {
+                    self.tr("Name, agent or title", "名前・エージェント・タイトル")
+                },
             ),
             Kind::Past => (
                 self.tr("Earlier conversations", "以前の会話").into(),
-                self.tr("Title, folder or agent", "タイトル・フォルダ・エージェント"),
+                if finds_said {
+                    self.tr(
+                        "Title, folder, agent or what was said",
+                        "タイトル・フォルダ・エージェント・会話の内容",
+                    )
+                } else {
+                    self.tr("Title, folder or agent", "タイトル・フォルダ・エージェント")
+                },
             ),
             Kind::Files(session) => (
                 self.tr("Find a file in {}", "{}のファイルを探す")

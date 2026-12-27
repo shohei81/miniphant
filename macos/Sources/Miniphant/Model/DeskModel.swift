@@ -246,7 +246,9 @@ final class DeskModel {
         }
         // The desk forgets a session with its end, so its conversation goes
         // in anew when it is there again.
-        handed = handed.filter { app.machine(id: $0.key.machine)?.session(id: $0.key.session) != nil }
+        handed = handed.filter {
+            app.machine(id: $0.key.machine)?.session(id: $0.key.session) != nil
+        }
         let reached = Set(app.machines.filter { $0.state == .connected }.map(\.id))
         for id in reached.subtracting(connected) {
             app.machine(id: id).map(app.agents.load)
@@ -609,6 +611,8 @@ final class DeskModel {
             }
         case .listConversations(let machine):
             listConversations(of: machine)
+        case .findConversations(let ask, let machine, let query):
+            findConversations(query, on: machine, ask: ask)
         case .setUpAgent(let window, let machine, let harness, let step):
             setUp(harness, step, window: window, on: machine)
         case .close(let session):
@@ -992,6 +996,15 @@ final class DeskModel {
             // A hub from before there was such a list has none to offer.
             let kept = (try? await hub.conversations()) ?? []
             desk.setConversations(machine: machine, conversations: kept)
+            refresh()
+        }
+    }
+
+    private func findConversations(_ query: String, on machine: String, ask: UInt32) {
+        guard let hub = app.machine(id: machine) else { return }
+        Task {
+            let found = try? await hub.findConversations(query)
+            desk.setFoundConversations(ask: ask, machine: machine, found: found)
             refresh()
         }
     }

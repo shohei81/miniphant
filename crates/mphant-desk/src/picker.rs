@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Conversation, ListedFolder, NewWorktree, PickerRow, SessionRef, StartOptions, StripPart, fuzzy,
-    icon,
+    Conversation, FoundConversation, ListedFolder, NewWorktree, PickerRow, SessionRef,
+    StartOptions, StripPart, fuzzy, icon,
 };
 
 #[derive(Debug)]
@@ -82,9 +82,22 @@ pub(crate) struct Picker {
     pub rows: Vec<Row>,
     pub chosen: usize,
     pub busy: bool,
+    pub said: Said,
     /// The user did not open it: until they pause, keys and clicks are meant
     /// for what was there before. Since when no key came.
     pub came_at: Option<Instant>,
+}
+
+/// The conversations in which the query was said.
+#[derive(Debug, Default)]
+pub(crate) struct Said {
+    /// The machines that have not answered yet.
+    pub asked: Vec<String>,
+    /// Each with its machine, in the order the answers came: what is on show
+    /// stays where it is.
+    pub found: Vec<(String, FoundConversation)>,
+    /// There are more, or there may be.
+    pub truncated: bool,
 }
 
 impl Picker {
@@ -96,6 +109,7 @@ impl Picker {
             rows: Vec::new(),
             chosen: 0,
             busy: false,
+            said: Said::default(),
             came_at: None,
         }
     }

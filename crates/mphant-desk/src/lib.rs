@@ -305,6 +305,25 @@ pub struct Conversation {
     pub session: Option<String>,
 }
 
+/// What a machine found for [`Effect::FindConversations`], the one used last
+/// first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundConversations {
+    pub found: Vec<FoundConversation>,
+    /// There are more, or there may be: the time was up.
+    pub truncated: bool,
+}
+
+/// A conversation in which it was said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundConversation {
+    pub conversation: Conversation,
+    /// The line in which it was said.
+    pub text: String,
+    /// The user said it, not the agent.
+    pub by_user: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Changes {
     pub files: u32,
@@ -934,6 +953,14 @@ pub enum Effect {
     /// Lists what the harnesses of a machine kept of earlier conversations,
     /// then [`Desk::set_conversations`].
     ListConversations { machine: String },
+    /// Searches for what was said in the earlier conversations of a machine,
+    /// then [`Desk::set_found_conversations`] with the same `ask`. One that
+    /// comes back after a later one is ignored.
+    FindConversations {
+        ask: u32,
+        machine: String,
+        query: String,
+    },
     /// Opens a session that installs a harness or signs the user in to it,
     /// then [`Desk::opened`] or [`Desk::failed`] with the same `window`.
     SetUpAgent {
@@ -1663,6 +1690,9 @@ pub struct PickerRow {
     pub detail: String,
     /// The characters of `text` that matched.
     pub matched: Vec<u32>,
+    /// It is a line somebody wrote: what does not fit is left out at its end,
+    /// not in the middle.
+    pub prose: bool,
     /// A session's, drawn as the sidebar draws it.
     pub status: Option<Status>,
     pub icon: Option<String>,

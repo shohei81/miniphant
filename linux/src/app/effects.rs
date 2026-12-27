@@ -22,6 +22,8 @@ use crate::{config, hub, texts};
 const FOUND: u32 = 200;
 /// How many earlier conversations of a machine are listed.
 const CONVERSATIONS: u32 = 300;
+/// How many of them a search for what was said in them asks for.
+const SAID: u32 = 50;
 
 fn not_connected() -> &'static str {
     tr(
@@ -126,6 +128,11 @@ impl App {
             }
             Effect::TakeAlong { draft, session } => self.take_along(draft, session),
             Effect::ListConversations { machine } => self.list_conversations(machine),
+            Effect::FindConversations {
+                ask,
+                machine,
+                query,
+            } => self.find_conversations(ask, machine, query),
             Effect::SetUpAgent {
                 window,
                 machine,
@@ -376,6 +383,33 @@ impl App {
         });
     }
 
+    fn find_conversations(self: &Rc<Self>, ask: u32, machine: String, query: String) {
+        let command = Command::FindConversations { query, limit: SAID };
+        let of = machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            let found = match answer {
+                Ok(ServerMessage::FoundConversations {
+                    found, truncated, ..
+                }) => {
+                    let found = found.into_iter().map(|one| mphant_desk::FoundConversation {
+                        conversation: conversation(one.conversation),
+                        text: one.text,
+                        by_user: one.role == mphant_protocol::Role::User,
+                    });
+                    Some(mphant_desk::FoundConversations {
+                        found: found.collect(),
+                        truncated,
+                    })
+                }
+                _ => None,
+            };
+            let mut desk = app.desk.borrow_mut();
+            desk.set_found_conversations(ask, &of, found);
+            drop(desk);
+            app.changed();
+        });
+    }
+
     fn list_conversations(self: &Rc<Self>, machine: String) {
         let command = Command::Conversations {
             limit: CONVERSATIONS,
@@ -387,17 +421,7 @@ impl App {
                 Ok(ServerMessage::Conversations { conversations, .. }) => conversations,
                 _ => Vec::new(),
             };
-            let conversations = conversations
-                .into_iter()
-                .map(|kept| Conversation {
-                    agent: kept.agent,
-                    id: kept.id,
-                    title: kept.title,
-                    cwd: kept.cwd,
-                    used_at: kept.used_at,
-                    session: kept.session,
-                })
-                .collect();
+            let conversations = conversations.into_iter().map(conversation).collect();
             app.desk.borrow_mut().set_conversations(&of, conversations);
             app.changed();
         });
@@ -875,6 +899,17 @@ impl App {
     /// Tells the hub that a notice was seen here.
     pub(super) fn seen_notice(self: &Rc<Self>, machine: &str, notice: u64) {
         self.call(machine, Command::SeenNotice { notice }, |_, _| {});
+    }
+}
+
+fn conversation(kept: mphant_protocol::Conversation) -> Conversation {
+    Conversation {
+        agent: kept.agent,
+        id: kept.id,
+        title: kept.title,
+        cwd: kept.cwd,
+        used_at: kept.used_at,
+        session: kept.session,
     }
 }
 

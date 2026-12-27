@@ -307,7 +307,11 @@ impl Picker {
         let looking = looking.as_ref();
         self.rows
             .show_with(looking, &picker.rows, picker.chosen, connects, room);
-        let nothing = picker.rows.is_empty() && !picker.busy && !picker.query.is_empty();
+        // A footnote says that something may have been missed.
+        let nothing = picker.rows.is_empty()
+            && !picker.busy
+            && !picker.query.is_empty()
+            && (picker.footnote.is_empty() || !picker.strip.is_empty());
         self.none.set_visible(nothing);
         let has_rows = looking.is_some() || !picker.rows.is_empty();
         let holds = !picker.strip.is_empty();

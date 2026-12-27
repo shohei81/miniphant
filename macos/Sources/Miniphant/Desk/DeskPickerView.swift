@@ -73,7 +73,10 @@ struct DeskPickerView: View {
             if !picker.rows.isEmpty || picker.looking != nil {
                 Line()
                 list(height: height)
-            } else if !picker.busy, !picker.query.isEmpty {
+            } else if !picker.busy, !picker.query.isEmpty,
+                // A footnote says that something may have been missed.
+                picker.footnote.isEmpty || !picker.strip.isEmpty
+            {
                 Line()
                 Text(lang.t("Nothing found", "見つかりません"))
                     .text(.body)
@@ -100,6 +103,7 @@ struct DeskPickerView: View {
                 DetailText(picker.footnote)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Space.x16)
+                    .padding(.top, picker.tree.isEmpty ? Space.x4 : 0)
                     .padding(.bottom, Space.x12)
             }
         }
@@ -366,7 +370,7 @@ private struct PickerRowView: View, Equatable {
                     .font(TextStyle.name.font())
                     .monospacedDigit()
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(row.prose ? .tail : .middle)
                     // Why it cannot be used yet stands beside its name.
                     if row.action != nil {
                         Text(row.detail)

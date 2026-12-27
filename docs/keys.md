@@ -182,6 +182,11 @@ Nothing is lost when you end an agent: it keeps its conversation.
   outside of Miniphant, the one used last first. Type what it was about, the folder or the
   agent. One that a session has open leads there. `<leader>fb` has them below
   the sessions.
+- Both also find what was said. From three letters on, a moment after the last key,
+  every machine searches in what you and the agents said, and what it finds stands
+  below the others under *In what was said*, each with the line and who said it. The
+  words are taken as you type them, spaces too, in any case unless you type a
+  capital. *There may be more* means that a machine did not get through all of it.
 
 ### The overview
 

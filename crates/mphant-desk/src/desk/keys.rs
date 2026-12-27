@@ -606,8 +606,11 @@ impl Desk {
             let hint = Duration::from_millis(self.config.options.hint_ms.into());
             timers.push((sequence.since + hint, Timer::Hint));
         }
-        if let Some(since) = self.find_since {
-            timers.push((since + FIND_PAUSE, Timer::Find));
+        // What a question stands over is looked for once that is answered.
+        if let Some(since) = self.find_since
+            && !matches!(self.over, Some(Over::End(_)))
+        {
+            timers.push((since + self.find_pause(), Timer::Find));
         }
         for (session, terminal) in &self.terminals {
             if let Some(since) = terminal.assumed {

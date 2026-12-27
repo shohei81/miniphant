@@ -280,6 +280,10 @@ impl Row {
 
     fn show(&self, row: &PickerRow, kind: Kind, marks: bool, chosen: bool) {
         self.icon.set_or_hide(row.icon.as_deref());
+        self.text.set_ellipsize(match kind {
+            Kind::Found if !row.prose => pango::EllipsizeMode::Middle,
+            _ => pango::EllipsizeMode::End,
+        });
         self.text.set_text(&row.text);
         self.text
             .set_attributes(Some(&matched(&row.text, &row.matched, theme::now().ink)));

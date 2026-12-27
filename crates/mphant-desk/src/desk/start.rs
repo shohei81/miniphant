@@ -364,6 +364,10 @@ impl Desk {
                 )
                 .into();
         }
+        if picker.said.truncated && picker.said.asked.is_empty() {
+            let text = self.tr("There may be more.", "ほかにもあるかもしれません。");
+            return text.into();
+        }
         String::new()
     }
 

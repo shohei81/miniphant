@@ -8,7 +8,7 @@ use super::run::Where;
 use super::start::part_of;
 use super::{Asks, Content, Desk, Land, Over, Prompt, label};
 use crate::key::{Code, Key, symbols};
-use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, short, shorter};
+use crate::picker::{Go, Kind, Picker, Row, Said, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
     Effect, Found, ListedFolder, PickerRow, Position, Response, SessionRef, StartOptions, Status,
@@ -462,15 +462,34 @@ impl Desk {
                 };
                 self.complete_quietly(picker);
             }
-            Kind::Sessions => {
-                let earlier = self.conversation_rows(&picker.query, true);
-                picker.rows = self.session_rows(&picker.query, !earlier.is_empty());
-                picker.rows.extend(earlier);
-                picker.busy = self.lacks_conversations();
-            }
-            Kind::Past => {
-                picker.rows = self.conversation_rows(&picker.query, false);
-                picker.busy = self.lacks_conversations();
+            Kind::Sessions | Kind::Past => {
+                if out.is_some() {
+                    picker.said = Said::default();
+                    // What is still searched for comes too late.
+                    self.asks += 1;
+                    let finds = self.may_find_said(&picker.query);
+                    self.find_since = finds.then(Instant::now);
+                }
+                let has_sessions = matches!(picker.kind, Kind::Sessions);
+                let mut rows = if has_sessions {
+                    self.session_rows(&picker.query)
+                } else {
+                    Vec::new()
+                };
+                let open = rows.len();
+                rows.extend(self.conversation_rows(&picker.query, has_sessions));
+                let said = self.said_rows(&picker.said, &picker.query, &rows);
+                rows.extend(said);
+                if rows.len() > open {
+                    let group = self.tr("Open", "開いているセッション");
+                    for row in &mut rows[..open] {
+                        row.shown.group = group.into();
+                    }
+                }
+                picker.rows = rows;
+                picker.busy = self.lacks_conversations()
+                    || self.find_since.is_some()
+                    || !picker.said.asked.is_empty();
             }
             Kind::Commands => picker.rows = self.command_rows(&picker.query),
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
@@ -521,10 +540,9 @@ impl Desk {
     // ── What is in the lists ───────────────────────────────────────────
 
     /// Those that wait, then the ones the user was in last.
-    fn session_rows(&self, query: &str, has_more: bool) -> Vec<Row> {
+    fn session_rows(&self, query: &str) -> Vec<Row> {
         let current = self.pane().content.session();
         let alike = self.alike();
-        let group = self.tr("Open", "開いているセッション");
         let mut rows = Vec::new();
         for machine in &self.machines {
             for info in &machine.sessions {
@@ -555,7 +573,6 @@ impl Desk {
                 );
                 let row = Row {
                     shown: PickerRow {
-                        group: if has_more { group } else { "" }.into(),
                         text,
                         detail,
                         matched: found.at,
@@ -614,6 +631,7 @@ impl Desk {
         let (session, text) = match &picker.kind {
             Kind::Files(session) => (session.clone(), false),
             Kind::Text(session) => (session.clone(), true),
+            Kind::Sessions | Kind::Past => return self.find_said(out),
             _ => return,
         };
         self.asks += 1;

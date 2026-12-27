@@ -147,6 +147,15 @@ impl Desk {
         }
     }
 
+    /// The list that is open, also while a question stands over it.
+    pub(super) fn open_list(&mut self) -> Option<&mut Picker> {
+        match &mut self.over {
+            Some(Over::Picker(picker)) => Some(picker),
+            Some(Over::End(ending)) => ending.list.as_deref_mut(),
+            _ => None,
+        }
+    }
+
     /// Nothing is left to ask about a session that has ended by itself.
     pub(super) fn settle_ending(&mut self) {
         if let Some(Over::End(ending)) = &self.over

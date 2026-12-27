@@ -154,6 +154,13 @@ key ctrl+w l
 key space f b
 shot find-session
 key Escape
+# What was said finds its conversation, also when its title does not have it.
+key space f r
+sleep 0.5
+say "stale"
+shot said 2
+shows "what an agent said finds the conversation" "In what was said"
+key Escape
 
 # The conversation again, beside what follows.
 key ctrl+w h

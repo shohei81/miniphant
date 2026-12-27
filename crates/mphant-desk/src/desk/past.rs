@@ -2,16 +2,20 @@
 //! conversations the harnesses kept.
 
 use std::cmp::Reverse;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::compose::{Draft, SavedDraft};
+use super::keys::FIND_PAUSE;
 use super::run::{New, Where};
 use super::{Desk, Over, label};
-use crate::picker::{Go, Kind, Picker, Row, Run, age, now, short};
+use crate::picker::{Go, Kind, Picker, Row, Run, Said, age, now, short};
+use crate::reader::Search;
 use crate::{
-    Conversation, Effect, Harness, HarnessState, Machine, PickerRow, SessionInfo, SessionRef,
-    WindowId, fuzzy, icon,
+    Conversation, Effect, FoundConversations, Harness, HarnessState, Machine, PickerRow,
+    SessionInfo, SessionRef, WindowId, fuzzy, icon,
 };
 
 /// How many sessions that ended are remembered.
@@ -19,6 +23,14 @@ const ENDED: usize = 25;
 /// How many conversations a list has at most: whoever wants another one types
 /// what it is about.
 const LISTED: usize = 200;
+/// The hubs that search in what was said, by their protocol.
+const SEARCHES: u32 = 21;
+/// How many letters are worth that, and the pause in typing after which it is
+/// done: a hub may read for two seconds.
+const LETTERS: usize = 3;
+const SAID_PAUSE: Duration = Duration::from_millis(300);
+/// How much of a line stands before what was found in it.
+const BEFORE: usize = 12;
 
 /// A session that ended, with what it takes to open it again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +312,123 @@ impl Desk {
             .collect()
     }
 
+    // ── What was said in them ──────────────────────────────────────────
+
+    /// The machines that can search for what was said.
+    pub(super) fn searchers(&self) -> impl Iterator<Item = &Machine> {
+        self.start_machines()
+            .filter(|machine| machine.protocol >= SEARCHES)
+    }
+
+    pub(super) fn may_find_said(&self, query: &str) -> bool {
+        query.trim().chars().count() >= LETTERS && self.searchers().next().is_some()
+    }
+
+    /// The pause in typing after which is searched for what the list open now
+    /// needs.
+    pub(super) fn find_pause(&self) -> Duration {
+        match &self.over {
+            Some(Over::Picker(picker)) if matches!(picker.kind, Kind::Sessions | Kind::Past) => {
+                SAID_PAUSE
+            }
+            _ => FIND_PAUSE,
+        }
+    }
+
+    /// Asks each machine for what was said in its conversations.
+    pub(super) fn find_said(&mut self, out: &mut Vec<Effect>) {
+        self.asks += 1;
+        let ask = self.asks;
+        let machines: Vec<String> = self.searchers().map(|one| one.id.clone()).collect();
+        let Some(picker) = self.open_list() else {
+            return;
+        };
+        out.extend(machines.iter().map(|machine| Effect::FindConversations {
+            ask,
+            machine: machine.clone(),
+            query: picker.query.clone(),
+        }));
+        picker.said.asked = machines;
+        self.refresh_picker();
+    }
+
+    /// Answers [`Effect::FindConversations`], with none when it failed.
+    pub fn set_found_conversations(
+        &mut self,
+        ask: u32,
+        machine: &str,
+        found: Option<FoundConversations>,
+    ) {
+        if ask != self.asks {
+            return;
+        }
+        let Some(picker) = self.open_list() else {
+            return;
+        };
+        let said = &mut picker.said;
+        said.asked.retain(|asked| asked != machine);
+        match found {
+            Some(answer) => {
+                said.truncated |= answer.truncated;
+                let found = answer.found.into_iter();
+                said.found.extend(found.map(|one| (machine.into(), one)));
+            }
+            None => said.truncated = true,
+        }
+        self.refresh_picker();
+    }
+
+    /// What was found and is not among the rows `listed` already.
+    pub(super) fn said_rows(&self, said: &Said, query: &str, listed: &[Row]) -> Vec<Row> {
+        let now = now();
+        let search = Search::new(query.into(), false, false);
+        let has_more_machines = self.start_machines().nth(1).is_some();
+        let group = self.tr("In what was said", "会話の中");
+        let rows = said.found.iter().filter_map(|(id, found)| {
+            let machine = self.start_machines().find(|machine| machine.id == *id)?;
+            let one = &found.conversation;
+            let info = open_in(machine, &one.agent, &one.id);
+            let is_listed = |row: &Row| match &row.go {
+                Go::Conversation(machine, kept) => {
+                    machine == id && kept.agent == one.agent && kept.id == one.id
+                }
+                Go::Session(session) => {
+                    session.machine == *id && info.is_some_and(|info| info.id == session.session)
+                }
+                _ => false,
+            };
+            if listed.iter().any(is_listed) {
+                return None;
+            }
+            let who = if found.by_user {
+                self.tr("You", "あなた").into()
+            } else {
+                self.harness_title(id, &one.agent)
+            };
+            let used = age(now, one.used_at, self.japanese);
+            let mut detail = format!("{who} · {} · {used}", one.title);
+            if has_more_machines {
+                detail = format!("{detail}  {}", machine.name);
+            }
+            let text = around(found.text.trim(), &search);
+            let matched = search.in_line(&text).flat_map(|(from, to)| from..to);
+            Some(Row {
+                shown: PickerRow {
+                    group: group.into(),
+                    matched: matched.collect(),
+                    prose: true,
+                    text,
+                    detail,
+                    status: info.map(|info| info.status),
+                    icon: Some(icon::agent(Some(&one.agent))),
+                    ..PickerRow::default()
+                },
+                go: Go::Conversation(id.clone(), one.clone()),
+            })
+        });
+        rows.collect()
+    }
+
     /// Goes on with a conversation: in the session that has it open, else in a
     /// new one. A harness that cannot be used is set up instead.
     pub(super) fn resume(
@@ -363,6 +492,22 @@ impl Desk {
             self.end(session.clone(), out);
         }
     }
+}
+
+/// A line from the word on that stands shortly before the first match, so that
+/// this is seen where the line is cut.
+fn around(line: &str, search: &Search) -> String {
+    let first = search.in_line(line).next();
+    let first = first.map_or(0, |(from, _)| from as usize);
+    if first <= BEFORE {
+        return line.into();
+    }
+    let before = line.grapheme_indices(true).take(first);
+    let mut before = before.skip(first - BEFORE).peekable();
+    let start = before.peek().map_or(0, |(at, _)| *at);
+    let space = before.find(|(_, c)| c.trim().is_empty());
+    let start = space.map_or(start, |(at, c)| at + c.len());
+    format!("…{}", &line[start..])
 }
 
 /// The session that has a conversation of an agent open.

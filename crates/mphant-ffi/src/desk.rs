@@ -7,7 +7,7 @@ use mphant_client::{StartOptions, StepDetail, Unsent, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
-    DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind,
+    DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role,
     SessionStatus, SetUpStep, StepKind, TerminalState, Typing,
 };
 
@@ -868,6 +868,15 @@ pub enum DeskEffect {
     /// ([`crate::Hub::conversations`]), then [`Desk::set_conversations`], with
     /// none when it cannot tell.
     ListConversations { machine: String },
+    /// Searches for what was said in the earlier conversations of a machine
+    /// ([`crate::Hub::find_conversations`]), then
+    /// [`Desk::set_found_conversations`] with the same `ask`. One that comes
+    /// back after a later one is ignored.
+    FindConversations {
+        ask: u32,
+        machine: String,
+        query: String,
+    },
     /// Opens a session that installs a harness or signs the user in to it
     /// ([`crate::Hub::set_up_agent`]), then [`Desk::opened`] or
     /// [`Desk::failed`] with the same `window`.
@@ -1546,6 +1555,9 @@ pub struct DeskPickerRow {
     pub detail: String,
     /// The characters of `text` that matched.
     pub matched: Vec<u32>,
+    /// It is a line somebody wrote: what does not fit is left out at its end,
+    /// not in the middle.
+    pub prose: bool,
     /// A session's, drawn as the sidebar draws it.
     pub status: Option<DeskStatus>,
     pub icon: Option<String>,
@@ -2041,6 +2053,28 @@ impl Desk {
     /// Answers [`DeskEffect::ListConversations`].
     pub fn set_conversations(&self, machine: String, conversations: Vec<DeskConversation>) {
         self.desk().set_conversations(&machine, conversations);
+    }
+
+    /// Answers [`DeskEffect::FindConversations`], with none when it failed.
+    pub fn set_found_conversations(
+        &self,
+        ask: u32,
+        machine: String,
+        found: Option<mphant_client::FoundConversations>,
+    ) {
+        let found = found.map(|answer| mphant_desk::FoundConversations {
+            found: answer
+                .found
+                .into_iter()
+                .map(|one| mphant_desk::FoundConversation {
+                    conversation: DeskConversation::desk(one.conversation),
+                    text: one.text,
+                    by_user: one.role == Role::User,
+                })
+                .collect(),
+            truncated: answer.truncated,
+        });
+        self.desk().set_found_conversations(ask, &machine, found);
     }
 
     /// How many tabs the bar has room for, each wide enough to be read, with
