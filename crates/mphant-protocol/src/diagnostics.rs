@@ -206,6 +206,8 @@ pub enum ConversationFrom {
     Note,
     /// The title of the terminal names it.
     Title,
+    /// The terminal shows how it ends.
+    Screen,
     /// The agent was started with it.
     Started,
     /// It is the one written to in the agent's folder while the agent worked,

@@ -39,10 +39,16 @@ this order the hub takes
    process has open;
 2. the id the agent was started with (`claude --session-id`, `omp
    --session-id`, `pi --session-id`, or the one it goes on with);
-3. the conversation in that working folder that the terminal is named after:
+3. the conversation that a pi started by hand shows when it says `Resumed
+   session`: the one whose last lines stand above that, of those pi kept
+   (`crates/mphantd/src/transcript/resumed.rs`). When two end the same as far as
+   the screen goes, neither is taken;
+4. the conversation in that working folder that the terminal is named after:
    opencode and Codex put its name into their title. Grok Build does, too, which
-   tells apart those it has open;
-4. the newest transcript in the agent's own directory for that working
+   tells apart those it has open, but only with the next prompt: which of them
+   `/resume` went back to stands in `~/.grok/logs/unified.jsonl` before
+   (`session.resume.ended`, with the `sid`), about a second later;
+5. the newest transcript in the agent's own directory for that working
    folder, written since the program started and not taken by another session.
 
 The last rule is not for Antigravity. One that you started by hand with
@@ -51,9 +57,9 @@ shows its terminal only. Codex started by hand shares one, and holds none either
 there its title tells.
 
 So an agent you started by hand in a shell has a conversation too. The user's own
-configuration is not touched. What `/resume` chose shows at once, but in two
-cases only with the next prompt: in a pi started by hand, which says nothing of
-it, and in Grok Build when it goes back to one that it has open.
+configuration is not touched. What `/resume` chose shows at once. It does so only
+with the next prompt in a pi started by hand where two conversations end the same,
+and in Grok Build when it goes back to one through its dashboard, not `/resume`.
 
 ## The formats
 
@@ -656,7 +662,8 @@ Linux it is a link, which opens in the browser.
 Transcripts stay on the hub's machine; devices get only the derived
 messages, never paths of transcripts or raw entries. Of conversations no
 session has open, a device with control gets the title, the folder, the time
-and the id. Else the hub reads only the transcript of a session it keeps, only
+and the id. Of those pi kept it compares the last 64 KiB with the screen when a pi
+goes on with one. Else the hub reads only the transcript of a session it keeps, only
 inside the harness's own
 directory (resolved, so `..` and symlinks out are refused), ids only of
 letters, digits, `-` and `_`, files and the database read-only. Of the subagents of

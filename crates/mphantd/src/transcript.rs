@@ -27,6 +27,7 @@ mod past;
 mod patch;
 mod pending;
 mod reader;
+mod resumed;
 mod search;
 mod step;
 mod subagents;

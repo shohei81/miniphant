@@ -183,6 +183,8 @@ pub(super) struct Agent {
     /// How `found` was.
     found_from: ConversationFrom,
     found: Option<AgentSession>,
+    /// What it showed of the conversation it was last told to go on with.
+    resumed: Vec<String>,
     /// The subagents of the one it has.
     pub crew: Option<Crew>,
     /// The conversation that is known to have something of the user's in it.
@@ -238,6 +240,7 @@ impl Agent {
             hooked: None,
             found_from: ConversationFrom::Earlier,
             found: None,
+            resumed: Vec::new(),
             crew: None,
             kept: None,
             turn: None,
@@ -1080,17 +1083,32 @@ impl Live {
                 .title()
                 .and_then(|title| clean(title, Some(agent.known)))
                 .unwrap_or_default(),
+            resumed: self.resumed(agent).unwrap_or_default(),
             cwd: agents::folder(agent.pid)?,
             current: agent.found.clone(),
         })
     }
 
+    /// What `agent` shows of a conversation that it was told to go on with,
+    /// unless that was looked for before.
+    fn resumed(&self, agent: &Agent) -> Option<Vec<String>> {
+        let look = self.sees();
+        let field = self.read(&look);
+        let shown = typing::resumed(agent.known.name, &look, &field)?;
+        let new = shown != agent.resumed && !self.screen.updating();
+        new.then(|| shown.to_vec())
+    }
+
     /// What came of [`Search::find`].
     pub fn found(&mut self, search: &Search, found: Option<Found>) {
-        if let Some(agent) = &mut self.agent
-            && agent.pid == search.pid
-            && let Some(found) = found
-        {
+        let agent = self.agent.as_mut();
+        let Some(agent) = agent.filter(|agent| agent.pid == search.pid) else {
+            return;
+        };
+        if !search.resumed.is_empty() {
+            agent.resumed.clone_from(&search.resumed);
+        }
+        if let Some(found) = found {
             agent.found = Some(found.session);
             agent.found_from = found.from.unwrap_or(agent.found_from);
         }
@@ -1288,6 +1306,7 @@ pub(super) struct Search {
     sent: Option<SystemTime>,
     watched: bool,
     title: String,
+    resumed: Vec<String>,
     cwd: PathBuf,
     current: Option<AgentSession>,
 }
@@ -1306,6 +1325,7 @@ impl Search {
             sent: self.sent,
             watched: self.watched,
             title: &self.title,
+            resumed: &self.resumed,
         };
         transcript::find(roots, &writer, self.current.as_ref(), taken)
     }

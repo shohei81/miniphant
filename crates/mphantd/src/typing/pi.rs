@@ -48,6 +48,16 @@ fn asks_line(look: &Look, lower: usize) -> bool {
             || look.row(at + 1).starts_with(['›', '→']))
 }
 
+/// The end of the conversation that pi was just told to go on with: what stands
+/// above ` Resumed session`, which is the last it said above its text `field`.
+pub(super) fn resumed<'a>(look: &'a Look, field: &Field) -> Option<&'a [String]> {
+    let area = field.area.filter(|area| !area.dialog)?;
+    let above = &look.rows[..area.top.into()];
+    let last = above.iter().rposition(|row| !row.is_empty())?;
+    let went_on = above[last].starts_with(" Resumed session");
+    went_on.then_some(&above[..last])
+}
+
 /// What the upper rule says that pi does: `── ⠦ Working ─── ↑ 3 more ───`.
 fn does(row: &str) -> Option<&str> {
     let inner = row.trim_matches('─').split('─').next()?.trim();

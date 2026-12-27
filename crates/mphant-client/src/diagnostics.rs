@@ -562,6 +562,7 @@ impl Text {
             ConversationFrom::Title => {
                 ("named by the terminal's title", "ターミナルのタイトルから")
             }
+            ConversationFrom::Screen => ("told by what its terminal shows", "ターミナルの表示から"),
             ConversationFrom::Started => ("the one it was started with", "起動時に指定"),
             ConversationFrom::Newest => (
                 "guessed, as the one last written to in this folder",

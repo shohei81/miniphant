@@ -327,6 +327,15 @@ pub(crate) fn read(agent: &str, look: &Look, vim: bool) -> Field {
     }
 }
 
+/// What the harness `agent` shows of a conversation that it was just told to go
+/// on with, where it says to nobody which one that is.
+pub(crate) fn resumed<'a>(agent: &str, look: &'a Look, field: &Field) -> Option<&'a [String]> {
+    match agent {
+        "pi" => pi::resumed(look, field),
+        _ => None,
+    }
+}
+
 /// A row that is a horizontal rule, perhaps with a word in it.
 fn rule(row: &str) -> bool {
     let line = |c: char| matches!(c, '─' | '▔');

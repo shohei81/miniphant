@@ -1,0 +1,19 @@
+# pi 1.11.0, low: another conversation was gone on with
+reads Plain, input 7-11
+holds [null,{"about":["scripted","0.0%"]}]
+cursor 8 0 default hidden
+alternate true
+title π - work
+---
+
+ 1. one
+ 2. two
+ 3. three
+
+ Resumed session
+
+────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────
+/private/tmp/mph-recorded-pi/work (main)
+↑10 ↓5 0.0%/200k (auto)                             scripted

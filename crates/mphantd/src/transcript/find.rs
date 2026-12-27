@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read as _};
+use std::io::{BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,9 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, agy, open_read_only, past};
+use super::{
+    AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, agy, open_read_only, past, resumed,
+};
 use crate::agents;
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
@@ -46,7 +48,7 @@ pub(super) fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// The directory entries of `dir`, newest name first.
-fn newest_first(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn newest_first(dir: &Path) -> Vec<PathBuf> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -261,6 +263,9 @@ pub(crate) struct Writer<'a> {
     pub watched: bool,
     /// Its terminal's title, without what only names the agent and what it does.
     pub title: &'a str,
+    /// What it shows of the conversation that it was just told to go on with,
+    /// where nothing else says which one that is.
+    pub resumed: &'a [String],
 }
 
 pub(super) fn reference(agent: &str, kind: &str, value: &str) -> AgentSession {
@@ -306,8 +311,9 @@ pub(crate) struct Found {
 
 /// Finds the conversation `writer` has now. `current` is the one found
 /// before, `taken` are those of other terminals. What the harness itself
-/// noted of its terminal or process counts first, then the id it was told
-/// to use, then what was written in its folder while it worked.
+/// noted of its terminal or process counts first, then the one it shows that
+/// it goes on with, then the id it was told to use, then what was written in
+/// its folder while it worked.
 pub(crate) fn find(
     roots: &Roots,
     writer: &Writer,
@@ -317,6 +323,11 @@ pub(crate) fn find(
     let found = |session, from| Some(Found { session, from });
     if let Some(noted) = noted(roots, writer) {
         return found(noted, Some(ConversationFrom::Note));
+    }
+    if !writer.resumed.is_empty()
+        && let Some(shown) = resumed::find(&roots.pi, writer.resumed, taken)
+    {
+        return found(shown, Some(ConversationFrom::Screen));
     }
     let before = current;
     let current = current.cloned().or_else(|| {
@@ -443,30 +454,68 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
                 pid: u32,
                 opened_at: String,
             }
-            let list = roots.grok.parent()?.parent()?.join("active_sessions.json");
-            let list: Vec<Active> = serde_json::from_slice(&fs::read(list).ok()?).ok()?;
-            let is_own = |active: &Active| {
-                let opened = active.opened_at.parse::<Timestamp>().ok();
-                active.pid == writer.pid
-                    && opened
-                        .and_then(|at| at.try_into().ok())
-                        .is_some_and(|at| since(at, writer.started))
-            };
-            let own = list.into_iter().filter(is_own);
-            let own = own.map(|active| reference("grok", "id", &active.session_id));
-            let own: Vec<AgentSession> = own.filter(readable).collect();
+            let home = roots.grok.parent()?.parent()?;
+            let list = fs::read(home.join("active_sessions.json")).ok()?;
+            let list: Vec<Active> = serde_json::from_slice(&list).ok()?;
+            let own = list.into_iter().filter(|active| active.pid == writer.pid);
+            let own = own.filter_map(|active| {
+                let opened: Timestamp = active.opened_at.parse().ok()?;
+                let session = reference("grok", "id", &active.session_id);
+                let is_own = since(opened.try_into().ok()?, writer.started) && readable(&session);
+                is_own.then_some((opened, session))
+            });
+            let own: Vec<(Timestamp, AgentSession)> = own.collect();
+            let (latest, last) = own.last()?;
+            if own.len() == 1 {
+                return Some(last.clone());
+            }
             // The latest stands last, but it goes back to one that it has open
-            // without a word here.
+            // without a word here, and names that in its title only with the next
+            // prompt.
+            let back = grok_back(&home.join("logs/unified.jsonl"), writer.pid);
+            let back = back.filter(|(at, _)| at >= latest);
+            let own = own.iter().map(|(_, one)| one);
+            let mut there = own.clone();
+            let back = back.and_then(|(_, id)| there.find(|one| one.value == id));
             let named = |one: &&AgentSession| {
                 let title = grok_title(&roots.grok, &one.value);
-                own.len() > 1 && title.is_some_and(|title| names(writer, &title))
+                title.is_some_and(|title| names(writer, &title))
             };
-            own.iter().rfind(named).or(own.last()).cloned()
+            let shown = back.or_else(|| own.rev().find(named));
+            Some(shown.unwrap_or(last).clone())
         }
         "codex" => codex_noted(&roots.codex, writer.pid),
         "agy" => agy::noted(&roots.agy, writer.pid),
         _ => None,
     }
+}
+
+/// The session that `/resume` last took the Grok Build with the process `pid` to,
+/// and when, as its `log` has it. None once something was said since.
+fn grok_back(log: &Path, pid: u32) -> Option<(Timestamp, String)> {
+    /// How much of the log's end is read.
+    const END: u64 = 256 << 10;
+    const WENT: &str = "session.resume.ended";
+    const SAID: &str = "prompt.acp_send.start";
+    #[derive(Deserialize)]
+    struct Line {
+        ts: String,
+        pid: u32,
+        msg: String,
+        sid: Option<String>,
+    }
+    let mut file = File::open(log).ok()?;
+    let from = file.metadata().ok()?.len().saturating_sub(END);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut end = Vec::new();
+    file.take(END).read_to_end(&mut end).ok()?;
+    let mut lines = end
+        .rsplit(|&b| b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Line>(line).ok())
+        .filter(|line| line.pid == pid);
+    let last = lines.find(|line| [WENT, SAID].contains(&line.msg.as_str()))?;
+    let went = last.sid.filter(|_| last.msg == WENT)?;
+    Some((last.ts.parse().ok()?, went))
 }
 
 /// What Grok Build calls its session `id`.

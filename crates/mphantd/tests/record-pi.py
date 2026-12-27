@@ -150,6 +150,17 @@ STATES = {
         "the list of conversations",
         sends("hello") + "until three\nstill 500\n" + sends("/resume") + "until regex\nstill 300\n",
     ),
+    "resumed": (
+        "another conversation was gone on with",
+        sends("fix the build")
+        + "until three\nstill 500\n"
+        + sends("/new")
+        + "until New session\nstill 500\n"
+        + sends("hello")
+        + "until three\nstill 500\n"
+        + sends("/resume")
+        + "until regex\nstill 300\nkey down\nstill 200\nkey enter\nuntil Resumed session\nstill 500\n",
+    ),
     "fork": (
         "the list of messages to go on from",
         sends("hello") + "until three\nstill 500\n" + sends("/fork") + "until Message 1\nstill 300\n",
@@ -165,7 +176,7 @@ LOOKS = {
     "full": (FULL, "100 30", [state for state in STATES if state != "efforts"]),
     "regular": ({"tuiMode": "regular"}, "100 30", FEW + ["done", "models"]),
     "narrow": (FULL, "44 24", FEW + ["models"]),
-    "low": (FULL, "60 12", ["resume", "settings", "question"]),
+    "low": (FULL, "60 12", ["resume", "resumed", "settings", "question"]),
     # Models of several providers, one of which thinks.
     "thinker": (
         {**FULL, "defaultModel": "thinker", "defaultThinkingLevel": "low"},

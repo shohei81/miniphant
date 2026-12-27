@@ -7,6 +7,7 @@ use rusqlite::{Connection, params};
 
 use super::*;
 use crate::transcript::find::{Candidate, choose, claude_folder, readable, reference};
+use crate::typing::{self, screens};
 
 #[test]
 fn transcripts_are_found_only_inside_the_harness_directory() {
@@ -138,6 +139,7 @@ fn writer(agent: &str) -> Writer<'_> {
         sent: None,
         watched: true,
         title: "",
+        resumed: &[],
     }
 }
 
@@ -351,6 +353,123 @@ fn grok_build_shows_the_session_its_terminal_is_named_after() {
         assert_eq!(found.session.value, id);
         assert_eq!(found.from, Some(ConversationFrom::Note));
     }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn grok_build_shows_the_open_session_that_it_went_back_to() {
+    let home = scratch("grok-back");
+    let roots = Roots::of(&home);
+    let stamp = |seconds| Timestamp::try_from(at(seconds)).unwrap().to_string();
+    let mut list = Vec::new();
+    for (id, title, opened) in [("aaaa-1", "Fix the build", 1), ("bbbb-2", "Say hello", 5)] {
+        list.push(serde_json::json!({ "session_id": id, "pid": 1, "opened_at": stamp(opened) }));
+        let about = serde_json::json!({ "title": title }).to_string();
+        write(roots.grok.join(id).join("meta.json"), &about);
+    }
+    let active = home.join(".grok/active_sessions.json");
+    write(active, &serde_json::json!(list).to_string());
+    // Its title has the last one that something was said in.
+    let own = Writer {
+        title: "Say hello",
+        ..writer("grok")
+    };
+    let line = |msg: &str, seconds, pid, id: &str| {
+        let ctx = serde_json::json!({ "outcome": "focused_existing" });
+        let line = serde_json::json!({
+            "ts": stamp(seconds), "src": "grok-pager", "pid": pid, "sid": id, "msg": msg, "ctx": ctx,
+        });
+        format!("{line}\n")
+    };
+    let (went, said) = ("session.resume.ended", "prompt.acp_send.start");
+    let nobody = HashSet::new();
+    let mut log = String::new();
+    for (more, id) in [
+        (line(said, 6, 1, "bbbb-2"), "bbbb-2"),
+        (line(went, 7, 1, "aaaa-1"), "aaaa-1"),
+        // Another Grok Build's, and one that is being written.
+        (line(went, 8, 2, "bbbb-2") + r#"{"ts":"20"#, "aaaa-1"),
+        ("\n".to_owned() + &line(went, 9, 1, "bbbb-2"), "bbbb-2"),
+        (line(went, 10, 1, "aaaa-1"), "aaaa-1"),
+        (line(said, 11, 1, "bbbb-2"), "bbbb-2"),
+    ] {
+        log += &more;
+        write(home.join(".grok/logs/unified.jsonl"), &log);
+        let found = find(&roots, &own, None, &nobody).unwrap();
+        assert_eq!(found.session.value, id, "{log}");
+    }
+    // It went there before the latest was opened.
+    write(
+        home.join(".grok/logs/unified.jsonl"),
+        &line(went, 4, 1, "aaaa-1"),
+    );
+    let found = find(&roots, &own, None, &nobody).unwrap();
+    assert_eq!(found.session.value, "bbbb-2");
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// A transcript of pi's in which the user and the agent said this in turn.
+fn pi_says(roots: &Roots, folder: &str, id: &str, said: &[&str]) {
+    let mut lines = vec![serde_json::json!({ "type": "session", "id": id, "cwd": "/work" })];
+    for (n, text) in said.iter().enumerate() {
+        let role = if n % 2 == 0 { "user" } else { "assistant" };
+        let content = serde_json::json!([{ "type": "text", "text": text }]);
+        lines.push(serde_json::json!({
+            "type": "message", "id": n.to_string(),
+            "parentId": n.checked_sub(1).map(|before| before.to_string()),
+            "message": { "role": role, "content": content },
+        }));
+    }
+    let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let file = format!("{folder}/2026-12-27T10-00-00-000Z_{id}.jsonl");
+    write(roots.pi.join(file), &lines.join("\n"));
+}
+
+#[test]
+fn pi_shows_the_conversation_that_it_was_told_to_go_on_with() {
+    const ANSWER: &str = "Hi there. This is **bold**.\n\n1. one\n2. two\n3. three";
+    let home = scratch("pi-resumed");
+    let roots = Roots::of(&home);
+    let went_to = |rows: &[String], taken: &HashSet<String>| {
+        let own = Writer {
+            resumed: rows,
+            ..writer("pi")
+        };
+        let current = reference("pi", "id", "before");
+        find(&roots, &own, Some(&current), taken).unwrap()
+    };
+    pi_says(&roots, "--work-proj--", "hello", &["hello", ANSWER]);
+    let twice = ["fix the build", ANSWER, "hello", ANSWER];
+    pi_says(&roots, "--work-proj--", "twice", &twice);
+    // It may have been begun elsewhere.
+    pi_says(&roots, "--other--", "build", &["fix the build", ANSWER]);
+    let nobody = HashSet::new();
+    let screen = |name: &str| {
+        let look = screens::one(name);
+        let field = typing::read("pi", &look, false);
+        typing::resumed("pi", &look, &field).unwrap().to_vec()
+    };
+    let found = went_to(&screen("pi-full-resumed"), &nobody);
+    assert_eq!(found.session.value, "build");
+    assert_eq!(found.from, Some(ConversationFrom::Screen));
+    // A low one has only the end of the answer, which is the same in all.
+    let found = went_to(&screen("pi-low-resumed"), &nobody);
+    assert_eq!(found.session.value, "before");
+
+    let rows = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+    // The answer is longer than the screen, and its first row is wrapped.
+    let long = "Everything in the parser is as it should be, as far as I can see.\n\nDone.";
+    pi_says(&roots, "--work-proj--", "long", &["look at it", long]);
+    pi_says(&roots, "--work-proj--", "other", &["hi", "Done."]);
+    let shown = rows(" is as it should be, as far\n as I can see.\n\n Done.\n");
+    assert_eq!(went_to(&shown, &nobody).session.value, "long");
+    // Of two that look the same none is taken, but for one of another terminal.
+    pi_says(&roots, "--work-proj--", "again", &["hi", "Done."]);
+    let shown = rows(" hi\n\n Done.\n");
+    assert_eq!(went_to(&shown, &nobody).session.value, "before");
+    let taken = HashSet::from(["again".to_owned()]);
+    assert_eq!(went_to(&shown, &taken).session.value, "other");
+    assert_eq!(went_to(&rows(" ok\n"), &nobody).session.value, "before");
     fs::remove_dir_all(home).unwrap();
 }
 
