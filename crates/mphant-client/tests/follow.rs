@@ -301,3 +301,33 @@ async fn a_reconnect_has_a_followed_sessions_history_read_once() {
     fenced.unwrap();
     assert_eq!(heard(&mut seen), []);
 }
+
+#[tokio::test]
+async fn a_session_left_while_the_connection_is_down_is_not_followed_again() {
+    let hub = Hub::start().await;
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(hub.login.clone(), None, Arc::new(Recorder(events)));
+    let mut ws = hub.accept().await;
+    reconnected(&mut seen).await;
+    let (answer, ()) = tokio::join!(client.call(follow()), async {
+        let asked = request(&mut ws).await;
+        send(&mut ws, &history(asked.id, &[])).await;
+    });
+    answer.unwrap();
+
+    drop(ws);
+    let down = timeout(WAIT, seen.recv()).await.unwrap();
+    assert_eq!(down, Some(Seen::Down));
+    let leave = Command::LeaveSessionChat {
+        session: SESSION.into(),
+    };
+    client.call(leave).await.unwrap_err();
+    client.reconnect();
+    let mut ws = hub.accept().await;
+    let (fenced, ()) = tokio::join!(client.call(fence()), async {
+        let next = request(&mut ws).await;
+        assert_eq!(next.command, fence(), "the session is followed again");
+        send(&mut ws, &done(next.id)).await;
+    });
+    fenced.unwrap();
+}

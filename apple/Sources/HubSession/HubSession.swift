@@ -108,6 +108,9 @@ public final class HubSession: Identifiable {
 
     /// Conversations of the sessions a view follows, by session id.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
+    /// What the hub was last asked about each of them. Following and leaving
+    /// one take turns, so that a late leave cannot undo a follow.
+    @ObservationIgnored private var turns: [String: Task<Void, Never>] = [:]
     /// Sessions a notice came about that was not seen here since.
     @ObservationIgnored private var noticed: Set<String> = []
     @ObservationIgnored private var hub: Hub?
@@ -118,6 +121,9 @@ public final class HubSession: Identifiable {
     @ObservationIgnored private var checkOnce: (@Sendable () async throws -> ConnectionCheck)?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
+    /// Counts the times the hub was reached: each conversation is asked for
+    /// once on every connection.
+    @ObservationIgnored private var connection = 0
     @ObservationIgnored private let delegate: any HubSessionDelegate
 
     /// `login` is `nil` when the app has none for this machine; `device` is
@@ -386,10 +392,12 @@ public final class HubSession: Identifiable {
 
     /// Has the hub send a session's conversation, now and after every
     /// reconnect until `leave(session:)`: the end of it, then each change.
-    /// Called again, it reads the conversation anew, e.g. after that failed.
-    public func follow(session: String) async {
+    /// Called again, it asks only if that failed.
+    public func follow(session: String) {
         let chat = sessionChat(for: session)
-        chat.followed = true
+        let connection = connection
+        guard chat.askedOn != connection || chat.failure != nil else { return }
+        chat.askedOn = connection
         guard state == .connected, let hub else { return }
         let generation = generation
         let listener = SessionChatEvents { [weak self, weak chat] event in
@@ -402,24 +410,34 @@ public final class HubSession: Identifiable {
             }
         }
         chat.beginLoading()
-        do {
-            let history = try await hub.followSession(
-                session: session, limit: 1000, listener: listener)
-            // Left, or replaced by a new connection, while the hub answered.
-            guard chats[session] === chat else { return }
-            chat.finishLoading(history)
-        } catch {
-            guard chats[session] === chat else { return }
-            chat.failLoading(error.userMessage)
+        takeTurn(session) { [self] in
+            // Not once it was left, or asked for on a new connection.
+            let isAwaited = { self.chats[session] === chat && chat.askedOn == connection }
+            guard isAwaited() else { return }
+            do {
+                let history = try await hub.followSession(
+                    session: session, limit: 1000, listener: listener)
+                if isAwaited() { chat.finishLoading(history) }
+            } catch {
+                if isAwaited() { chat.failLoading(error.userMessage) }
+            }
         }
     }
 
     /// Stops following a session's conversation and forgets it: the hub
-    /// numbers its messages anew each time it is followed.
+    /// numbers its messages anew each time it is followed. Also while the
+    /// connection is down, or the client core would follow it on the next.
     public func leave(session: String) {
-        guard chats.removeValue(forKey: session) != nil, state == .connected, let hub
-        else { return }
-        Task { try? await hub.leaveSession(session: session) }
+        guard chats.removeValue(forKey: session) != nil, let hub else { return }
+        takeTurn(session) { try? await hub.leaveSession(session: session) }
+    }
+
+    private func takeTurn(_ session: String, _ ask: @escaping @MainActor () async -> Void) {
+        let before = turns[session]
+        turns[session] = Task {
+            await before?.value
+            await ask()
+        }
     }
 
     /// The whole of a step in the session's conversation: what went into it,
@@ -568,12 +586,11 @@ public final class HubSession: Identifiable {
             state = .connecting
         case .status(.connected):
             state = .connected
+            connection += 1
             Task { await refreshDevices() }
             // What was said while the connection was down is only in the
             // history; the hub follows a session for a connection's length.
-            for (session, chat) in chats where chat.followed {
-                Task { await follow(session: session) }
-            }
+            for (session, chat) in chats where chat.askedOn != nil { follow(session: session) }
         case .status(.retrying(let reason)):
             state = .retrying(reason: reason)
         case .status(.outdated):
@@ -638,6 +655,7 @@ public final class HubSession: Identifiable {
         sessions = []
         knowsSessions = false
         chats = [:]
+        turns = [:]
         noticed = []
     }
 

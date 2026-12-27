@@ -47,7 +47,7 @@ struct SessionPage: View {
         .environment(\.sessionFiles, SessionFiles(machine: machine, session: session.id))
         .environment(\.agentWaits, session.status == .blocked)
         .onAppear { if open == nil { open = model.open(ref, on: machine) } }
-        .task(id: connected) { if session.chat { await machine.follow(session: session.id) } }
+        .task(id: connected) { if session.chat { machine.follow(session: session.id) } }
         .task(id: InSight(session: session, active: model.active, connected: connected)) {
             if model.active { machine.seen(session: session.id) }
         }

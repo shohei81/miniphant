@@ -8,15 +8,20 @@ import Observation
 @Observable
 public final class ChatLog {
     public private(set) var messages: [ChatMessage] = []
-    /// False until a history arrived, so an empty chat is not shown too early.
+    /// False until the conversation arrived, so an empty chat is not shown too
+    /// early.
     public private(set) var loaded = false
     /// Why the last history request failed, in the hub's words.
     public private(set) var failure: String?
-    /// True once the chat was opened: its history is fetched again on every
-    /// reconnect.
-    @ObservationIgnored var followed = false
+    /// The connection its history was last asked for on, as `HubSession`
+    /// counts them; `nil` until the chat is opened. It is fetched again on
+    /// every reconnect.
+    @ObservationIgnored var askedOn: Int?
     /// Live messages that arrived while a history request was under way.
     @ObservationIgnored private var arrivedWhileLoading: [ChatMessage]?
+    /// The messages were to be forgotten since that request, so its history
+    /// is out of date.
+    @ObservationIgnored private var clearedWhileLoading = false
     /// What the hub sends again after it had the messages forgotten, until
     /// it is all here.
     @ObservationIgnored private var again: ChatLog?
@@ -41,7 +46,7 @@ public final class ChatLog {
     /// arrive again one by one, so the old ones are shown until they are in:
     /// no list stands empty in between.
     public func clear() {
-        if arrivedWhileLoading != nil { arrivedWhileLoading = [] }
+        clearedWhileLoading = arrivedWhileLoading != nil
         again = ChatLog()
         settle()
     }
@@ -54,14 +59,20 @@ public final class ChatLog {
             guard !Task.isCancelled, let self, let again = self.again else { return }
             self.again = nil
             self.messages = again.messages
+            self.loaded = true
         }
     }
 
     public func beginLoading() {
         arrivedWhileLoading = []
+        clearedWhileLoading = false
+        failure = nil
     }
 
     public func finishLoading(_ history: [ChatMessage]) {
+        defer { arrivedWhileLoading = nil }
+        // What came again stands, or is about to.
+        guard !clearedWhileLoading else { return }
         again = nil
         messages = history
         // A live message may be older than the history that crossed it on
@@ -75,9 +86,7 @@ public final class ChatLog {
             }
             put(message)
         }
-        arrivedWhileLoading = nil
         loaded = true
-        failure = nil
     }
 
     public func failLoading(_ reason: String) {

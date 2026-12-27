@@ -395,12 +395,19 @@ impl Drop for Client {
     }
 }
 
-/// Answers what is asked while there is no connection. Terminals are only
-/// told apart from the rest: they are shown once there is one.
+/// Answers what is asked while there is no connection. Terminals are shown
+/// once there is one, and a session that is left is not followed on it.
 fn refuse(ask: Ask, lasting: &mut Lasting) {
     let error = || Error::Closed("not connected".into());
     match ask {
-        Ask::Command(_, answer) | Ask::Upload { answer, .. } => {
+        Ask::Command(command, answer) => {
+            // Or the next connection would follow it again.
+            if let Command::LeaveSessionChat { session } = &command {
+                lasting.following.remove(session);
+            }
+            let _ = answer.send(Err(error()));
+        }
+        Ask::Upload { answer, .. } => {
             let _ = answer.send(Err(error()));
         }
         Ask::Download { answer, .. } => {

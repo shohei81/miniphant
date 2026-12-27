@@ -1109,24 +1109,18 @@ final class DeskModel {
     private func followConversations() {
         let wanted = Set(
             shown.windows.compactMap { window -> SessionRef? in
-                guard let session = window.view.conversation,
-                    let ref = SessionRef(session), let machine = app.machine(id: ref.machine),
-                    machine.state == .connected, machine.session(id: ref.session)?.chat == true
+                guard let session = window.view.conversation, let ref = SessionRef(session),
+                    app.machine(id: ref.machine)?.session(id: ref.session)?.chat == true
                 else { return nil }
                 return ref
             })
         guard wanted != followed else { return }
         for ref in followed.subtracting(wanted) {
             handed[ref] = nil
-            // Kept while the connection is away: it is followed again then.
-            guard let machine = app.machine(id: ref.machine), machine.state == .connected else {
-                continue
-            }
-            machine.leave(session: ref.session)
+            app.machine(id: ref.machine)?.leave(session: ref.session)
         }
         for ref in wanted.subtracting(followed) {
-            guard let machine = app.machine(id: ref.machine) else { continue }
-            Task { await machine.follow(session: ref.session) }
+            app.machine(id: ref.machine)?.follow(session: ref.session)
         }
         followed = wanted
     }
