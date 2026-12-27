@@ -300,8 +300,9 @@ final class DeskModel {
                     id: session.id, agent: session.agent, name: session.name,
                     title: session.title, cwd: session.cwd, branch: session.branch,
                     status: session.status, chat: session.chat, changes: session.changes,
-                    activeAt: session.activeAt, conversation: session.conversation,
-                    model: session.model, effort: session.effort, pinned: session.pinned)
+                    activeAt: session.activeAt, subagents: session.subagents,
+                    conversation: session.conversation, model: session.model,
+                    effort: session.effort, pinned: session.pinned)
             })
     }
 

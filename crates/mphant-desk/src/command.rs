@@ -61,7 +61,7 @@
 //! - `session.*` and `terminal.kill` are about the session under the
 //!   cursor while the sidebar or the overview has the keyboard.
 //! - `session.overview` opens in the focused window, or goes to where it is
-//!   open already. It has the sidebar's keys; `1` to `4` list one group
+//!   open already. It has the sidebar's keys; `1` to `5` list one group
 //!   alone, the same again or `<Esc>` all of them.
 //! - `session.close` and `terminal.kill` ask while the session works; the
 //!   same command again within five seconds ends it. What ended comes back with

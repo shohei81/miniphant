@@ -425,6 +425,9 @@ pub struct DeskSession {
     /// When its status changed last, in seconds since the Unix epoch.
     #[uniffi(default = None)]
     pub active_at: Option<u64>,
+    /// How many agents work for it that its agent started.
+    #[uniffi(default = 0)]
+    pub subagents: u32,
     /// What is said in it can be gone on with once it has ended.
     #[uniffi(default = None)]
     pub conversation: Option<String>,

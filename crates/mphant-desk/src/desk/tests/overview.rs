@@ -52,7 +52,7 @@ fn sessions_stand_in_groups_by_what_they_do() {
     assert_eq!(app.views(), ["overview*"]);
     assert_eq!(
         groups(&app),
-        "1: site | 2: train | 4: miniphant* dotfiles",
+        "1: site | 2: train | 5: miniphant* dotfiles",
         "the cursor is on the session one comes from"
     );
     assert_eq!(app.effects, [], "the app loads nothing for it");
@@ -60,12 +60,30 @@ fn sessions_stand_in_groups_by_what_they_do() {
     rests(&mut app);
     assert_eq!(
         groups(&app),
-        "1: site | 2: train | 3: dotfiles | 4: miniphant*"
+        "1: site | 2: train | 4: dotfiles | 5: miniphant*"
     );
     app.keys("]]k");
     assert_eq!(app.shown().sidebar.cursor, None, "a heading is no session");
     app.keys("q");
     assert_eq!(app.views(), ["1*"]);
+}
+
+#[test]
+fn a_session_with_subagents_at_work_is_told_apart() {
+    let mut app = overview();
+    app.session(&lab("7"), |info| {
+        info.subagents = 3;
+        true
+    });
+    app.session(&mac("3"), |info| {
+        info.subagents = 1;
+        true
+    });
+    rests(&mut app);
+    assert_eq!(groups(&app), "1: site | 3: train | 5: miniphant* dotfiles");
+    let text = lines(&app);
+    assert!(text[1].contains("  1 subagent"), "it waits all the same");
+    assert!(text[4].ends_with("  3 subagents"), "{}", text[4]);
 }
 
 #[test]
@@ -95,23 +113,23 @@ fn enter_goes_to_the_session_and_the_overview_stays_the_one_that_is_there() {
 #[test]
 fn a_group_is_listed_alone() {
     let mut app = overview();
-    app.keys("4");
-    assert_eq!(groups(&app), "4: miniphant* dotfiles");
+    app.keys("5");
+    assert_eq!(groups(&app), "5: miniphant* dotfiles");
     assert_eq!(app.shown().status.detail, "At rest");
     app.keys("1");
     assert_eq!(groups(&app), "1: site*");
     app.keys("1");
-    assert_eq!(groups(&app), "1: site* | 2: train | 4: miniphant dotfiles");
-    app.keys("3");
-    assert_eq!(lines(&app), ["3  Finished  0"]);
+    assert_eq!(groups(&app), "1: site* | 2: train | 5: miniphant dotfiles");
+    app.keys("4");
+    assert_eq!(lines(&app), ["4  Finished  0"]);
     app.keys("<Esc>");
     assert_eq!(app.shown().status.detail, "");
-    for only in ["1: site*", "2: train*", "4: miniphant* dotfiles"] {
+    for only in ["1: site*", "2: train*", "5: miniphant* dotfiles"] {
         app.keys("f");
         assert_eq!(groups(&app), only);
     }
     app.keys("f");
-    assert_eq!(groups(&app), "1: site | 2: train | 4: miniphant* dotfiles");
+    assert_eq!(groups(&app), "1: site | 2: train | 5: miniphant* dotfiles");
     app.keys("1q");
     app.runs("session.overview");
     assert_eq!(app.shown().status.detail, "", "opened anew it has all");
@@ -125,12 +143,12 @@ fn the_cursor_stays_on_its_session_while_rows_move() {
     let mut app = overview();
     app.status_of(&mac("1"), Status::Working);
     rests(&mut app);
-    assert_eq!(groups(&app), "1: site | 2: miniphant* train | 4: dotfiles");
+    assert_eq!(groups(&app), "1: site | 2: miniphant* train | 5: dotfiles");
     // One that ends leaves its place to the next at once.
     app.session(&mac("1"), |_| false);
-    assert_eq!(groups(&app), "1: site | 2: train* | 4: dotfiles");
+    assert_eq!(groups(&app), "1: site | 2: train* | 5: dotfiles");
     app.session(&lab("7"), |_| false);
-    assert_eq!(groups(&app), "1: site | 4: dotfiles*");
+    assert_eq!(groups(&app), "1: site | 5: dotfiles*");
     app.session(&mac("2"), |_| false);
     assert_eq!(groups(&app), "1: site*");
     app.session(&mac("3"), |_| false);
@@ -193,7 +211,7 @@ fn it_changes_twice_a_second_at_most_and_only_on_show() {
     assert_eq!(app.wait_ms, None, "nothing wakes the app for it");
     std::thread::sleep(Duration::from_millis(510));
     app.runs("tab.previous");
-    assert!(groups(&app).contains("3: c"), "{}", groups(&app));
+    assert!(groups(&app).contains("4: c"), "{}", groups(&app));
 }
 
 #[test]
@@ -360,5 +378,5 @@ fn a_restored_overview_is_written_by_the_desk() {
     let app = overview();
     let app = App::from(Desk::new(Some(&app.desk.save())));
     assert_eq!(app.views(), ["overview*"]);
-    assert_eq!(groups(&app), "1: site* | 2: train | 4: miniphant dotfiles");
+    assert_eq!(groups(&app), "1: site* | 2: train | 5: miniphant dotfiles");
 }

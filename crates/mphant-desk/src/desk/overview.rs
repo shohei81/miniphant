@@ -35,17 +35,26 @@ const NOTE: usize = 24;
 pub(super) enum Group {
     Waiting,
     Working,
+    /// It works, or others do for it.
+    Leading,
     Done,
     Resting,
 }
 
 /// In the order they stand in; their numbers are their keys.
-const GROUPS: [Group; 4] = [Group::Waiting, Group::Working, Group::Done, Group::Resting];
+const GROUPS: [Group; 5] = [
+    Group::Waiting,
+    Group::Working,
+    Group::Leading,
+    Group::Done,
+    Group::Resting,
+];
 
 impl Group {
     fn of(info: &SessionInfo) -> Self {
         match info.status {
             Status::Blocked => Self::Waiting,
+            _ if info.subagents > 0 => Self::Leading,
             Status::Working => Self::Working,
             Status::Done => Self::Done,
             Status::Idle | Status::Unknown => Self::Resting,
@@ -62,6 +71,7 @@ impl Group {
         match self {
             Self::Waiting => ("Waiting for you", "あなたを待っています"),
             Self::Working => ("Working", "作業中"),
+            Self::Leading => ("With subagents at work", "サブエージェントが作業中"),
             Self::Done => ("Finished", "完了"),
             Self::Resting => ("At rest", "休止中"),
         }
@@ -90,7 +100,7 @@ const fn column(paint: Option<Paint>, most: usize, right: bool, rank: u8) -> Col
 }
 
 /// In the order they stand in, as [`Desk::words`] tells them.
-const COLUMNS: [Column; 8] = [
+const COLUMNS: [Column; 9] = [
     // Name and number.
     column(None, 28, false, 0),
     column(Some(Paint::Command), 6, true, 1),
@@ -101,6 +111,8 @@ const COLUMNS: [Column; 8] = [
     // Lines added and removed.
     column(Some(Paint::Added), 8, true, 4),
     column(Some(Paint::Removed), 8, true, 4),
+    // Its subagents at work.
+    column(None, 18, true, 3),
     // Since when.
     column(Some(Paint::Command), 4, true, 3),
 ];
@@ -349,6 +361,12 @@ impl Desk {
             count => format!("{sign}{count}"),
         };
         let changes = info.changes.unwrap_or_default();
+        let subagents = match (info.subagents, self.japanese) {
+            (0, _) => String::new(),
+            (count, true) => format!("サブエージェント{count}"),
+            (1, false) => "1 subagent".into(),
+            (count, false) => format!("{count} subagents"),
+        };
         let since = info.active_at.map(|at| self.age(now.saturating_sub(at)));
         [
             info.name.clone(),
@@ -362,6 +380,7 @@ impl Desk {
             info.branch.clone().unwrap_or_default(),
             count('+', changes.added),
             count('−', changes.removed),
+            subagents,
             since.unwrap_or_default(),
         ]
     }

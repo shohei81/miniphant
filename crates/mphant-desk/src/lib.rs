@@ -271,6 +271,8 @@ pub struct SessionInfo {
     pub changes: Option<Changes>,
     /// When its status changed last, in seconds since the Unix epoch.
     pub active_at: Option<u64>,
+    /// How many agents work for it that its agent started.
+    pub subagents: u32,
     /// A [`Conversation::id`]: what is said in it can be gone on with once it
     /// has ended.
     pub conversation: Option<String>,

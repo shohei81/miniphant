@@ -166,11 +166,12 @@ Nothing is lost when you end an agent: it keeps its conversation.
 ### The overview
 
 `<leader>ao` lists the sessions of all machines in groups: those that wait for
-you, those at work, those that finished since you looked, and those at rest;
-last the machines that are not connected. A line has the session's name and
-number, its agent, machine and branch, the lines it changed, since when it is
-so, and what it asks, does or is about; a narrow window leaves out what matters
-least. It changes by itself, and the cursor stays on its session.
+you, those at work, those with subagents at work, those that finished since you
+looked, and those at rest; last the machines that are not connected. A line has
+the session's name and number, its agent, machine and branch, the lines it
+changed, how many subagents work for it, since when it is so, and what it asks,
+does or is about; a narrow window leaves out what matters least. It changes by
+itself, and the cursor stays on its session.
 
 It is a text, read with Vim's motions and searched with `/`, and has the keys of
 the sidebar: `Enter`, `l`, `<C-v>`, `<C-x>` and `<C-t>` open the session, `x` ends
@@ -178,7 +179,7 @@ it, `r` renames it, `p` pins it, `a` starts one.
 
 | Key | |
 | --- | --- |
-| `1` … `4` | Only this group; the same again, or `Esc`, shows all |
+| `1` … `5` | Only this group; the same again, or `Esc`, shows all |
 | `f` | The next group that has sessions, then all |
 | `]]`, `[[` | The next group, the previous one |
 | `q` | Back to the session it was opened over |

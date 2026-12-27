@@ -46,6 +46,7 @@ fn machines() -> Vec<Machine> {
         chat: agent.is_some(),
         changes: None,
         active_at: None,
+        subagents: 0,
         conversation: None,
         model: None,
         effort: None,
