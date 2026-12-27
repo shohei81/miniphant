@@ -89,6 +89,22 @@ private func line(_ text: String) -> ScreenLine {
     ])
 }
 
+@MainActor
+struct ScreenLightTests {
+    @Test func theScreenStaysOnUntilTheLastTerminalIsGone() {
+        var isOn = false
+        let light = ScreenLight { isOn = $0 }
+        let (first, second) = (UUID(), UUID())
+        light.keep(true, for: first)
+        #expect(isOn)
+        light.keep(true, for: second)
+        light.keep(false, for: first)
+        #expect(isOn)
+        light.keep(false, for: second)
+        #expect(!isOn)
+    }
+}
+
 struct CellWidthTests {
     @Test func wideCharactersTakeTwoCells() {
         #expect(cellWidths(of: Array("abc"), cells: 3) == [1, 1, 1])

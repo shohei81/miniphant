@@ -85,6 +85,7 @@ struct SshTerminalPage: View {
             }
         }
         .task(id: opened) {
+            // One that was left for the page it was opened from still runs.
             guard shell.live.screen == nil || opened > 0 else { return }
             // Its size is known once the page is laid out.
             try? await Task.sleep(for: .milliseconds(50))
@@ -95,6 +96,23 @@ struct SshTerminalPage: View {
     private var size: String { shell.live.state.map { " · \($0.cols) × \($0.rows)" } ?? "" }
 }
 
+/// Keeps the phone's screen on while a terminal that wants it is up. The next
+/// one appears before the last one is gone, so each speaks for itself.
+@MainActor
+final class ScreenLight {
+    static let shared = ScreenLight { UIApplication.shared.isIdleTimerDisabled = $0 }
+
+    private var wanted: Set<UUID> = []
+    private let stayOn: (Bool) -> Void
+
+    init(_ stayOn: @escaping (Bool) -> Void) { self.stayOn = stayOn }
+
+    func keep(_ on: Bool, for terminal: UUID) {
+        if on { wanted.insert(terminal) } else { wanted.remove(terminal) }
+        stayOn(!wanted.isEmpty)
+    }
+}
+
 /// A live terminal with its row of keys over the keyboard.
 struct TerminalScreen: View {
     let live: LiveTerminal
@@ -103,6 +121,7 @@ struct TerminalScreen: View {
     let connected: Bool
     @ViewState private var typing = false
     @ViewState private var room = CGSize.zero
+    @ViewState private var id = UUID()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -143,8 +162,8 @@ struct TerminalScreen: View {
             }
         }
         .measuresTerminal(live, fontSize: preferences.terminalFontSize, room: $room)
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = preferences.keepsScreenOn }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear { ScreenLight.shared.keep(preferences.keepsScreenOn, for: id) }
+        .onDisappear { ScreenLight.shared.keep(false, for: id) }
     }
 }
 
