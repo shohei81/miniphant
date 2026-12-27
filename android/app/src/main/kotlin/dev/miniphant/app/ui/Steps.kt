@@ -52,6 +52,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
@@ -83,11 +86,14 @@ val ChatMessage.said: String get() = listOfNotNull(did, target).joinToString(" "
 @Composable
 fun rememberElapsed(message: ChatMessage): Long {
     var elapsed by remember(message.seq) { mutableLongStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(message.seq) {
         val seen = SystemClock.elapsedRealtime()
-        while (true) {
-            elapsed = maxOf(System.currentTimeMillis() - message.at * 1000, SystemClock.elapsedRealtime() - seen)
-            delay(1000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                elapsed = maxOf(System.currentTimeMillis() - message.at * 1000, SystemClock.elapsedRealtime() - seen)
+                delay(1000)
+            }
         }
     }
     return elapsed
@@ -188,17 +194,23 @@ fun Counts(added: Int, removed: Int, modifier: Modifier = Modifier) {
 fun StepSheet(hubs: HubRepository, key: SessionKey, message: ChatMessage, waits: Boolean, onDismiss: () -> Unit) {
     var detail by remember(key, message.seq) { mutableStateOf<StepDetail?>(null) }
     var problem by remember(key, message.seq) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(key, message.seq, message.done) {
-        // One that still runs is asked again for what it has written so far.
-        while (true) {
+        suspend fun ask() {
             try {
                 detail = hubs.stepDetail(key, message.seq)
                 problem = null
             } catch (e: HubException) {
                 problem = e.message
             }
-            if (message.done) break
-            delay(DETAIL_MILLIS)
+        }
+        if (message.done) return@LaunchedEffect ask()
+        // One that still runs is asked again for what it has written so far.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                ask()
+                delay(DETAIL_MILLIS)
+            }
         }
     }
     val kind = message.step?.kind ?: StepKind.TOOL

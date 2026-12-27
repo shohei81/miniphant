@@ -39,7 +39,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Came
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
@@ -191,21 +194,24 @@ private fun UsageBars(engines: List<EngineUsage>) {
 
 private const val USAGE_EVERY_MS = 60_000L
 
-/** What each connected machine said of its agents' usage windows, asked again each minute. */
+/** What each connected machine said of its agents' usage windows, asked again each minute while the app is in front. */
 @Composable
 private fun rememberUsage(hubs: HubRepository, machines: List<MachineState>): Map<String, List<EngineUsage>> {
     val usage = remember { mutableStateMapOf<String, List<EngineUsage>>() }
     val connected = machines.filter { it.connected }.map { it.id }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(connected) {
-        while (true) {
-            for (id in connected) {
-                try {
-                    usage[id] = hubs.usage(id)
-                } catch (_: HubException) {
-                    // Kept as it was; asked again in a minute.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                for (id in connected) {
+                    try {
+                        usage[id] = hubs.usage(id)
+                    } catch (_: HubException) {
+                        // Kept as it was; asked again in a minute.
+                    }
                 }
+                delay(USAGE_EVERY_MS)
             }
-            delay(USAGE_EVERY_MS)
         }
     }
     return usage.filterKeys { it in connected }

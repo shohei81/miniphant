@@ -36,6 +36,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.QuickPrompt
 import dev.miniphant.app.R
@@ -52,21 +55,22 @@ private const val ASK_AGAIN_MILLIS = 2_000L
 @Composable
 fun rememberAgentCommands(hubs: HubRepository, key: SessionKey, wanted: Boolean): List<AgentCommand>? {
     var commands by remember(key) { mutableStateOf<List<AgentCommand>?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(key, wanted) {
         if (!wanted) return@LaunchedEffect
-        // The hub has none while the agent works or shows something else.
-        while (true) {
-            try {
-                val now = hubs.agentCommands(key)
-                if (now.isNotEmpty()) {
-                    commands = now
-                    break
+        var read = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // The hub has none while the agent works or shows something else.
+            while (!read) {
+                try {
+                    val now = hubs.agentCommands(key)
+                    if (now.isNotEmpty() || commands == null) commands = now
+                    read = now.isNotEmpty()
+                } catch (_: HubException) {
+                    // Without the list a command can still be typed.
                 }
-                if (commands == null) commands = emptyList()
-            } catch (_: HubException) {
-                // Without the list a command can still be typed.
+                if (!read) delay(ASK_AGAIN_MILLIS)
             }
-            delay(ASK_AGAIN_MILLIS)
         }
     }
     return commands
