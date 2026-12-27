@@ -46,6 +46,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   A working tree that went with its session is made once more
 ///   ([`NewWorktree::again`]). A shell says what runs in it
 ///   ([`Session::program`]).
+///   A session that is opened again keeps its number ([`NewSession::was`]).
+///   What an agent asks to do is whole, or says that it is not
+///   ([`Question::cut`]).
 pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
@@ -620,6 +623,11 @@ pub struct NewSession {
     /// made [`again`](NewWorktree::again), together with `resume`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<NewWorktree>,
+    /// The [`Session::id`] of one that has ended and goes on as this one: it
+    /// has that number again, so that all that names it stays right. Should
+    /// it not be free, it gets a new one, as from hubs before 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 /// A working tree to make for a session: [`NewSession::worktree`].

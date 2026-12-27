@@ -336,6 +336,11 @@ pub struct NewSession {
     /// before protocol 21.
     #[uniffi(default = None)]
     pub worktree: Option<NewWorktree>,
+    /// The [`Session::id`] of one that has ended and goes on as this one: it
+    /// has that number again when it is free, but not from a hub before
+    /// protocol 22.
+    #[uniffi(default = None)]
+    pub was: Option<String>,
 }
 
 pub type NewWorktree = mphant_protocol::NewWorktree;
