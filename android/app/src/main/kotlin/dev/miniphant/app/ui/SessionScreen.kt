@@ -511,14 +511,14 @@ private fun ConversationScreen(
             if (returned == null) return@LaunchedEffect
             // It stands for a moment only, so somebody has to be looking.
             lifecycle.withStarted {}
-            commands.report(
-                when (returned) {
-                    // A harness may ask something before its first message, such as whether to trust the folder.
-                    is Unsent.Refused -> if (blocked) asksFirst else returned.reason
-                    Unsent.Late -> late
-                    Unsent.Unknown -> unknown
-                },
-            )
+            when (returned) {
+                // A harness may ask something before its first message, such as whether to trust the folder.
+                is Unsent.Refused if blocked -> commands.report(asksFirst)
+                // That the session has ended stands there already.
+                is Unsent.Refused -> if (live) commands.report(returned.reason)
+                Unsent.Late -> commands.report(late)
+                Unsent.Unknown -> commands.report(unknown)
+            }
             draft.returned = null
             drafts.keep()
         }
