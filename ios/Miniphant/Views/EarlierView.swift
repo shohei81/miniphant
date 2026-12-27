@@ -53,9 +53,10 @@ struct EarlierView: View {
                     }
                     ForEach(titled) { row($0, name: Text(verbatim: $0.conversation.title)) }
                     if listing.contains(where: { kept[$0] == nil && problems[$0] == nil }) {
-                        LoadingLine(text: "Reading the conversations…").padding(.vertical, Space.x16)
+                        LoadingLine(text: "Reading the conversations…").padding(
+                            .vertical, Space.x16)
                     } else if titled.isEmpty, words == nil {
-                        note(query.isEmpty ? "No earlier conversations" : "Nothing found")
+                        note(query.isEmpty ? "No earlier conversations" : "No matches")
                     }
                     if let words { inWhatWasSaid(words, beside: titled) }
                 }
@@ -84,9 +85,9 @@ struct EarlierView: View {
                     title: one.earlier.conversation.title)
             }
             if said.more {
-                note("There may be more.")
+                note("Type more to find the rest")
             } else if found.isEmpty {
-                note("Nothing found")
+                note("No matches")
             }
         } else {
             LoadingLine(text: "Reading the conversations…").padding(.vertical, Space.x16)

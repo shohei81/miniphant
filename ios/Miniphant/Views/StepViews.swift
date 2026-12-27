@@ -117,7 +117,10 @@ struct StepSheet: View {
                 Icon(step.stepSymbol).foregroundStyle(step.failed ? Theme.danger : Theme.secondary)
             } trailing: {
                 if let detail {
-                    ShareLink(item: [detail.input, detail.output].compactMap { $0 }.joined(separator: "\n\n")) {
+                    ShareLink(
+                        item: [detail.input, detail.output].compactMap { $0 }.joined(
+                            separator: "\n\n")
+                    ) {
                         IconSpot(symbol: .share, size: 20)
                     }
                     .accessibilityLabel("Share")
@@ -140,12 +143,16 @@ struct StepSheet: View {
                         if let output = detail.output, !output.isEmpty {
                             part(String(localized: "Output"), output)
                             if detail.cut {
-                                Text("The last 64 KB. Earlier output was cut.")
+                                Text("The last 64 KB")
                                     .type(.caption).foregroundStyle(Theme.tertiary)
                             }
                         } else {
-                            Text(step.done ? "No output" : waits ? "Waiting for your answer" : "Still running")
-                                .type(.control).foregroundStyle(Theme.secondary)
+                            Text(
+                                step.done
+                                    ? "No output"
+                                    : waits ? "Waiting for your answer" : "Still running"
+                            )
+                            .type(.control).foregroundStyle(Theme.secondary)
                         }
                     } else {
                         LoadingLine(text: "Reading the step…")
@@ -191,8 +198,11 @@ struct StepSheet: View {
     private func part(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: Space.x8) {
             SectionHeader(text: title) { CopyIcon(text: text) }
-            CodeLines(lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
-                .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
+            CodeLines(
+                lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(
+                    String.init)
+            )
+            .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
         }
     }
 }
@@ -304,8 +314,11 @@ struct ExecutionPage: View {
                         LoadingLine(text: "Reading the conversation…")
                     }
                 } else if turns.isEmpty, running.isEmpty {
-                    Text(filter == .all ? "Nothing ran in this session yet" : "Nothing of this kind")
+                    Text(filter == .all ? "No steps" : "No steps of this kind")
                         .type(.control).foregroundStyle(Theme.secondary)
+                    if filter != .all {
+                        Button("Show all steps") { filter = .all }.buttonStyle(.smallPill)
+                    }
                 }
                 ForEach(turns) { turn in section(turn) }
             }
@@ -314,7 +327,8 @@ struct ExecutionPage: View {
         }
         .page(
             String(localized: "Execution"),
-            detail: "\(session.name) · \(stepCount(chat.messages))")
+            detail: "\(session.name) · \(stepCount(chat.messages))"
+        )
         .sheet(item: $opened) { opened in
             if let step = chat.messages.first(where: { $0.seq == opened.id }) {
                 StepSheet(
@@ -329,7 +343,9 @@ struct ExecutionPage: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Space.x6) {
                 ForEach(StepFilter.shown, id: \.self) { filter in
-                    Chip(label: filter.title, symbol: filter.symbol, selected: self.filter == filter) {
+                    Chip(
+                        label: filter.title, symbol: filter.symbol, selected: self.filter == filter
+                    ) {
                         self.filter = filter
                     }
                 }
@@ -338,14 +354,19 @@ struct ExecutionPage: View {
                     Picker("More kinds", selection: $filter) {
                         ForEach(StepFilter.more, id: \.self) { filter in
                             if let symbol = filter.symbol {
-                                Label { Text(verbatim: filter.title) } icon: { Image(menu: symbol) }
-                                    .tag(filter)
+                                Label {
+                                    Text(verbatim: filter.title)
+                                } icon: {
+                                    Image(menu: symbol)
+                                }
+                                .tag(filter)
                             }
                         }
                     }
                 } label: {
                     ChipLabel(
-                        label: other ? filter.title : nil, symbol: other ? filter.symbol : .listFilter,
+                        label: other ? filter.title : nil,
+                        symbol: other ? filter.symbol : .listFilter,
                         selected: other)
                 }
                 .plainMenu()

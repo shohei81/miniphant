@@ -31,6 +31,13 @@ final class LiveTerminal: TerminalTyping {
     /// Grows each time the end is asked for.
     private(set) var returns = 0
 
+    /// What is said when it ended without a reason.
+    @ObservationIgnored private let ending: String
+
+    init(ending: String = String(localized: "This session has ended.")) {
+        self.ending = ending
+    }
+
     /// Shows a session's terminal at the size it has. It is attached again by
     /// itself whenever the connection comes back.
     func open(_ session: String, on machine: HubSession, colors: TerminalColors) {
@@ -104,7 +111,7 @@ final class LiveTerminal: TerminalTyping {
     }
 
     fileprivate func detached(_ reason: String?) {
-        problem = reason ?? String(localized: "This session has ended.")
+        problem = reason ?? ending
         ended = true
     }
 

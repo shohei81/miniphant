@@ -12,6 +12,8 @@ final class OpenSession {
     let live = LiveTerminal()
     let search = ConversationSearch()
     let subagents = Subagents()
+    /// What was last heard of it, for when it has ended.
+    @ObservationIgnored var last: Session?
     /// The agent's field has been gone for longer than a change of screens.
     var lost = false
     /// The user put the agent's dialog away, or asked for it although the
@@ -22,6 +24,7 @@ final class OpenSession {
     init(_ ref: SessionRef, on machine: HubSession) {
         self.ref = ref
         self.machine = machine
+        last = machine.session(id: ref.session)
     }
 
     func close() {

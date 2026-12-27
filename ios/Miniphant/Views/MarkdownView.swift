@@ -81,9 +81,11 @@ private struct BlockView: View {
         case .paragraph(let text):
             InlineText(text: text)
         case .heading(let level, let text):
-            InlineText(text: text, points: level == 1 ? 20 : level == 2 ? 18 : 16, weight: .semibold)
-                .padding(.top, Space.x4)
-                .accessibilityAddTraits(.isHeader)
+            InlineText(
+                text: text, points: level == 1 ? 20 : level == 2 ? 18 : 16, weight: .semibold
+            )
+            .padding(.top, Space.x4)
+            .accessibilityAddTraits(.isHeader)
         case .code(let code, let language):
             CodeBlock(code: code, language: language)
         case .table(let headers, let rows):
@@ -331,8 +333,7 @@ private struct SvgBlock: View {
             if showsSource {
                 CodeBlock(code: source, language: "SVG")
             } else {
-                DrawnBlock(drawing: .svg(source, ground: ground, scale: scale), opens: true)
-                {
+                DrawnBlock(drawing: .svg(source, ground: ground, scale: scale), opens: true) {
                     CodeBlock(code: source, language: "SVG")
                 }
                 .accessibilityLabel(Text(verbatim: "SVG"))
@@ -391,6 +392,12 @@ private struct ImageBlock: View {
     @ViewState private var picture: NamedPicture?
     @ViewState private var failed = false
     @ViewState private var wanted = false
+    @ViewState private var tries = 0
+
+    private struct Try: Equatable {
+        let wanted: Bool
+        let count: Int
+    }
 
     private var web: URL? { NamedPicture.web(source) }
 
@@ -417,16 +424,15 @@ private struct ImageBlock: View {
                 }
             }
         }
-        .task(id: wanted) { await load() }
+        .task(id: Try(wanted: wanted, count: tries)) { await load() }
     }
 
     private var missing: some View {
-        VStack(alignment: .leading, spacing: Space.x2) {
-            Text("Image could not be loaded")
-            Text(verbatim: alt.isEmpty ? source : alt).lineLimit(2)
+        Button("Load \(alt.isEmpty ? (source as NSString).lastPathComponent : alt) again") {
+            (picture, failed) = (nil, false)
+            tries += 1
         }
-        .type(.caption)
-        .foregroundStyle(Theme.secondary)
+        .buttonStyle(.pill)
     }
 
     private func load() async {

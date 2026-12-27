@@ -126,10 +126,10 @@ struct StartPlan {
 extension Harness {
     var isReady: Bool { installed && account != .signedOut }
 
-    /// Why it cannot be used now.
-    var trouble: String? {
-        if !installed { return String(localized: "Not installed") }
-        return account == .signedOut ? String(localized: "Not signed in") : nil
+    /// What it needs before it can be used.
+    var needs: String? {
+        if !installed { return String(localized: "Install") }
+        return account == .signedOut ? String(localized: "Sign in") : nil
     }
 
     /// What the hub can do about that.

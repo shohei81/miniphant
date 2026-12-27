@@ -1,5 +1,6 @@
 import HubSession
 import MphantFFI
+import QuickLook
 import SwiftUI
 import UIKit
 
@@ -31,8 +32,10 @@ struct FilesView: View {
                 breadcrumb
                 Hairline()
                 if let opened {
-                    FileView(machine: machine, session: session, path: opened.path, line: opened.line)
-                        .id(opened.path)
+                    FileView(
+                        machine: machine, session: session, path: opened.path, line: opened.line
+                    )
+                    .id(opened.path)
                 } else {
                     list
                 }
@@ -54,7 +57,7 @@ struct FilesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let failure { ErrorLine(text: failure).padding(Space.x16) }
                 if let folder {
-                    if folder.entries.isEmpty { EmptyLine(text: "This folder is empty") }
+                    if folder.entries.isEmpty { EmptyLine(text: "Empty folder") }
                     ForEach(folder.entries, id: \.name) { entry in
                         Button {
                             open(entry)
@@ -64,7 +67,7 @@ struct FilesView: View {
                         .buttonStyle(.plain)
                         .disabled(entry.kind == .link)
                     }
-                    if folder.truncated { EmptyLine(text: "More files than can be listed here") }
+                    if folder.truncated { EmptyLine(text: "Find the others with the search") }
                 } else if failure == nil {
                     LoadingLine(text: "Reading the folder").padding(Space.x16)
                 }
@@ -144,8 +147,30 @@ private struct FileRow: View {
     }
 }
 
+/// A file of the session's folder on a sheet, to be read whole.
+struct WholeFileSheet: View {
+    let machine: HubSession
+    let session: Session
+    let path: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: Space.x8) {
+            SheetHeader(
+                title: (path as NSString).lastPathComponent, close: { dismiss() }
+            ) {
+                Icon(.file(path)).foregroundStyle(Theme.secondary)
+            }
+            FileView(machine: machine, session: session, path: path, line: nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .sheetPage(detents: [.large])
+    }
+}
+
 /// A file as text with its line numbers, a Markdown file as its page, a
-/// picture as the picture.
+/// picture as the picture. One the hub does not give as text is fetched whole,
+/// for the app that can show it if it is none; a large one only when asked for.
 private struct FileView: View {
     let machine: HubSession
     let session: Session
@@ -155,6 +180,17 @@ private struct FileView: View {
     @ViewState private var file: FileText?
     @ViewState private var picture: UIImage?
     @ViewState private var failure: String?
+    @ViewState private var broken = false
+    /// A large one is wanted all the same.
+    @ViewState private var wanted = false
+    /// Where one that is no text lies here, and whether it is shown.
+    @ViewState private var other: URL?
+    @ViewState private var shown: URL?
+
+    /// What is fetched without being asked for: over the air it takes a moment.
+    private static let unasked = 5 * 1024 * 1024
+
+    private var name: String { (path as NSString).lastPathComponent }
 
     private var isPicture: Bool {
         ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico"]
@@ -167,13 +203,37 @@ private struct FileView: View {
                 ErrorLine(text: failure).padding(Space.x16)
             } else if let picture {
                 ScrollView { TappablePicture(image: picture).padding(Space.x16) }
-            } else if let file {
+            } else if broken {
+                Button("Load \(name) again") {
+                    broken = false
+                    Task { await load() }
+                }
+                .buttonStyle(.pill)
+                .padding(Space.x16)
+            } else if let file, case .text = file.body {
                 FileTextView(file: file, path: path, line: line)
+            } else if let file, file.size > PickedFile.largest {
+                EmptyLine(text: "Open it on its machine: it is larger than 32 MB.")
+            } else if let other {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    Text("Open it in another app?").type(.control)
+                        .foregroundStyle(Theme.secondary)
+                    Button("Open it") { shown = other }.buttonStyle(.pill)
+                }
+                .padding(Space.x16)
+            } else if let file, file.size > Self.unasked, !wanted {
+                Button("Load \(Int64(file.size).formatted(.byteCount(style: .file)))") {
+                    wanted = true
+                    Task { await loadWhole() }
+                }
+                .buttonStyle(.pill)
+                .padding(Space.x16)
             } else {
                 LoadingLine(text: "Reading the file").padding(Space.x16)
             }
         }
         .task { await load() }
+        .quickLookPreview($shown)
     }
 
     private func load() async {
@@ -181,18 +241,55 @@ private struct FileView: View {
             if isPicture {
                 let data = try await machine.download(session: session.id, path: path)
                 picture = await NamedPicture.image(data, side: 2400)
-                if picture == nil { failure = String(localized: "Image could not be loaded") }
+                broken = picture == nil
             } else {
-                file = try await machine.file(path, session: session.id)
+                let read = try await machine.file(path, session: session.id)
+                file = read
+                if case .text = read.body { return }
+                if read.size <= Self.unasked { await loadWhole() }
             }
+        } catch {
+            if !Task.isCancelled { failure = error.userMessage }
+        }
+    }
+
+    private func loadWhole() async {
+        do {
+            let data = try await machine.download(session: session.id, path: path)
+            let (name, path) = (name, path)
+            let (text, place) = try await Task.detached { () throws -> (FileText?, URL?) in
+                if let text = FileText(data, at: path) { return (text, nil) }
+                // As it is now, not as it was when it was opened before.
+                let folder = FileManager.default.temporaryDirectory
+                    .appending(path: UUID().uuidString)
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                let place = folder.appending(path: name)
+                try data.write(to: place, options: .completeFileProtection)
+                return (nil, place)
+            }.value
+            if let text { file = text } else { other = place }
         } catch {
             if !Task.isCancelled { failure = error.userMessage }
         }
     }
 }
 
-/// What a file says, or why that cannot be shown. The pictures of a Markdown
-/// file are read as those of a message (`sessionFiles`).
+extension FileText {
+    /// Longer texts are not laid out.
+    private static let longest = 2 * 1024 * 1024
+
+    /// The text in `data`, if it is one that can be read here.
+    init?(_ data: Data, at path: String) {
+        guard data.count <= Self.longest, !data.contains(0),
+            let text = String(data: data, encoding: .utf8)
+        else { return nil }
+        self.init(path: path, size: UInt64(data.count), body: .text(text: text))
+    }
+}
+
+/// What a file says. The pictures of a Markdown file are read as those of a
+/// message (`sessionFiles`).
 struct FileTextView: View {
     let file: FileText
     /// On the machine: relative to the session's folder, or absolute.
@@ -217,15 +314,7 @@ struct FileTextView: View {
     private var isMarkdown: Bool { ["md", "markdown"].contains(suffix) }
 
     var body: some View {
-        switch file.body {
-        case .text(let text): page(text)
-        case .tooLarge:
-            EmptyLine(
-                text:
-                    "This file is too large to show here (\(Int64(file.size).formatted(.byteCount(style: .file))))"
-            )
-        case .binary: EmptyLine(text: "This file is not text")
-        }
+        if case .text(let text) = file.body { page(text) }
     }
 
     @ViewBuilder
@@ -338,25 +427,26 @@ private struct FileSearch: View {
     @ViewBuilder
     private var names: some View {
         if let files {
-            if files.files.isEmpty { EmptyLine(text: "Nothing found") }
+            if files.files.isEmpty { EmptyLine(text: "No matches") }
             ForEach(files.files, id: \.self) { path in
                 Button {
                     open(path, nil)
                 } label: {
                     let folder = (path as NSString).deletingLastPathComponent
                     Row(
-                        symbol: .file(path), name: (path as NSString).lastPathComponent, detail: folder.isEmpty ? nil : folder)
+                        symbol: .file(path), name: (path as NSString).lastPathComponent,
+                        detail: folder.isEmpty ? nil : folder)
                 }
                 .buttonStyle(.plain)
             }
-            if files.truncated { EmptyLine(text: "More than can be listed here") }
+            if files.truncated { EmptyLine(text: "Type more to narrow it down") }
         }
     }
 
     @ViewBuilder
     private var matches: some View {
         if let found {
-            if found.matches.isEmpty { EmptyLine(text: "Nothing found") }
+            if found.matches.isEmpty { EmptyLine(text: "No matches") }
             ForEach(Array(found.matches.enumerated()), id: \.offset) { _, match in
                 Button {
                     open(match.path, match.line)
@@ -375,7 +465,7 @@ private struct FileSearch: View {
                 }
                 .buttonStyle(.plain)
             }
-            if found.truncated { EmptyLine(text: "More than can be listed here") }
+            if found.truncated { EmptyLine(text: "Type more to narrow it down") }
         }
     }
 

@@ -157,13 +157,14 @@ extension SshError {
 extension SshKeyError {
     var sentence: String {
         switch self {
-        case .NotAKey: String(localized: "That is not a private key.")
-        case .Locked: String(localized: "This key is locked. Enter its passphrase.")
-        case .WrongPassphrase: String(localized: "The passphrase is wrong.")
+        case .NotAKey: String(localized: "Choose the private key: the file without .pub.")
+        case .Locked: String(localized: "Enter the passphrase of this key.")
+        case .WrongPassphrase:
+            String(localized: "Enter the passphrase again. This one did not open the key.")
         case .Unsupported:
             String(
                 localized:
-                    "A key of this kind cannot be read here. On a computer, “ssh-keygen -p -f <file>” writes it anew in a form that can."
+                    "On a computer, run “ssh-keygen -p -f <file>”, then import the key again. That writes it in a form this phone reads."
             )
         }
     }
@@ -184,7 +185,7 @@ final class SshShell: Hashable {
     /// What it was opened to run: it ends once that has worked, and is left to
     /// be read otherwise.
     let line: String?
-    let live = LiveTerminal()
+    let live = LiveTerminal(ending: String(localized: "The connection ended."))
 
     init(_ access: SshAccess, auth: SshAuth, line: String? = nil) {
         self.access = access

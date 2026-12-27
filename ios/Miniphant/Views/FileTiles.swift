@@ -317,7 +317,7 @@ private struct AttachmentTile: View {
         switch attachment.state {
         case .sending: Text("Sending \(attachment.name)")
         case .sent: Text(verbatim: attachment.name)
-        case .failed: Text("\(attachment.name) did not reach the machine. Tap it to try again.")
+        case .failed: Text("Tap \(attachment.name) to send it again.")
         }
     }
 }
@@ -350,8 +350,6 @@ final class FileOpener {
 
     /// The longest side of a picture that is looked at closely, in pixels.
     private nonisolated static let side = 4096
-    /// Longer texts are not laid out.
-    private nonisolated static let longest = 2 * 1024 * 1024
 
     private enum Content: Sendable {
         case picture(UIImage)
@@ -381,10 +379,9 @@ final class FileOpener {
     private nonisolated static func content(of file: URL, _ path: String) -> Content {
         if let image = SentFiles.picture(at: file, side: side) { return .picture(image) }
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
-            data.count <= longest, !data.contains(0), let text = String(data: data, encoding: .utf8)
+            let text = FileText(data, at: path)
         else { return .other }
-        return .text(
-            FileText(path: path, size: UInt64(data.count), body: .text(text: text)))
+        return .text(text)
     }
 }
 

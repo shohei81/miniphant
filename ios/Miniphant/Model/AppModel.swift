@@ -697,6 +697,10 @@ final class AppModel {
             guard let self, let machine else { return }
             self.forgetAnswered(on: machine)
             self.leaveSetUp(on: machine)
+            self.sortDrafts()
+            for (ref, open) in self.opened where ref.machine == machine.id {
+                open.last = machine.session(id: ref.session) ?? open.last
+            }
             let snapshot = Self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
         }
@@ -911,6 +915,22 @@ final class AppModel {
         let open = OpenSession(ref, on: machine)
         opened[ref] = open
         return open
+    }
+
+    /// The session as it was before it ended, when a page of it was open.
+    func ended(_ ref: SessionRef) -> Session? { opened[ref]?.last }
+
+    /// Goes on with the conversation of a session that has ended, under the
+    /// number it had, so that all that led to it leads there again; or opens
+    /// a new shell in the folder of one.
+    func goOn(with session: Session, on machine: HubSession) async throws {
+        let going = try await machine.newSession(
+            in: session.cwd ?? "~", harness: session.agent, text: nil,
+            vim: session.agent != nil && preferences.startsInVim, resume: session.conversation,
+            was: session.conversation == nil ? nil : session.id)
+        move(
+            SessionRef(machine: machine.id, session: session.id), to: going.session, on: machine)
+        sessionOpened(going.session, on: machine)
     }
 
     /// Reads along with a subagent of the session, as long as its page is on
@@ -1159,10 +1179,13 @@ final class AppModel {
                         text: words)
                     {
                         problem = String(
-                            localized: "It asks something else now; nothing was pressed")
+                            localized:
+                                "Answer what it asks now. The question had changed, and nothing was pressed."
+                        )
                     }
                 } catch {
-                    problem = String(localized: "The answer did not reach the machine. Try again.")
+                    problem = String(
+                        localized: "Answer again: the connection broke off before it arrived.")
                 }
                 if let problem {
                     plan { $0.unanswered(session: session, machine: id, problem: problem) }

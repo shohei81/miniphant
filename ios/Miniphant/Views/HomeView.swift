@@ -73,8 +73,12 @@ struct HomeView: View {
                 } else if narrowed, !(showsWaiting && !waiting.isEmpty),
                     machines.allSatisfy({ listed($0).isEmpty })
                 {
-                    Text("No session matches").type(.control)
-                        .foregroundStyle(Theme.secondary).padding(.vertical, Space.x16)
+                    VStack(alignment: .leading, spacing: Space.x12) {
+                        Text("No matches").type(.control).foregroundStyle(Theme.secondary)
+                        Button("Show all sessions") { (query, filter) = ("", .all) }
+                            .buttonStyle(.smallPill)
+                    }
+                    .padding(.vertical, Space.x16)
                 }
             }
             .plainRow()
@@ -218,9 +222,18 @@ struct HomeView: View {
             .padding(.bottom, Space.x8)
             .plainRow()
             if sessions.isEmpty, machine.state == .connected {
-                Text("No sessions").type(.control).foregroundStyle(Theme.secondary)
-                    .frame(minHeight: Size.button)
-                    .plainRow()
+                Group {
+                    if machine.control {
+                        Button("Start a session") {
+                            model.path.append(.newSession(machine: machine.id, folder: nil))
+                        }
+                        .buttonStyle(.smallPill)
+                    } else {
+                        Text("No sessions").type(.control).foregroundStyle(Theme.secondary)
+                    }
+                }
+                .frame(minHeight: Size.button)
+                .plainRow()
             }
         }
         ForEach(sessions) { session in

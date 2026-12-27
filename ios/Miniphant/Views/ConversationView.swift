@@ -73,7 +73,8 @@ enum ChatEntry: Identifiable {
         var entries = entries
         for answer in answers {
             let at = Int64(answer.at.timeIntervalSince1970)
-            let next = entries.firstIndex { ($0.messages.first?.at ?? .min) > at } ?? entries.endIndex
+            let next =
+                entries.firstIndex { ($0.messages.first?.at ?? .min) > at } ?? entries.endIndex
             entries.insert(.answer(answer), at: next)
         }
         return entries
@@ -206,7 +207,7 @@ struct ConversationView: View {
                                 LoadingLine(text: "Reading the conversation…")
                             }
                         } else if chat.messages.isEmpty, outgoing.isEmpty {
-                            Text("Nothing said in this session yet")
+                            Text("Write the first message")
                                 .type(.control).foregroundStyle(Theme.secondary)
                         }
                         ForEach(entries) { entry in
@@ -236,7 +237,9 @@ struct ConversationView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: current) { _, current in
                     guard let current,
-                        let entry = entries.first(where: { $0.messages.contains { $0.seq == current } })
+                        let entry = entries.first(where: {
+                            $0.messages.contains { $0.seq == current }
+                        })
                     else { return }
                     if case .folded = entry { open(entry).wrappedValue = true }
                     withAnimation { reader.scrollTo(entry.id, anchor: .center) }
@@ -257,7 +260,9 @@ struct ConversationView: View {
     private func open(_ entry: ChatEntry) -> Binding<Bool> {
         Binding(
             get: { turned.contains(entry.id) != opensSteps },
-            set: { if $0 != opensSteps { turned.insert(entry.id) } else { turned.remove(entry.id) } })
+            set: {
+                if $0 != opensSteps { turned.insert(entry.id) } else { turned.remove(entry.id) }
+            })
     }
 
     /// Whether the last message is a step still going on, with a spinner.

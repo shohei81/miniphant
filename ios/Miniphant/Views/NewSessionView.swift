@@ -176,7 +176,7 @@ struct NewSessionView: View {
         ) {
             ForEach(options.harnesses, id: \.name) { harness in
                 MenuChoice(
-                    title: harness.title, detail: harness.trouble, mark: .some(harness.name),
+                    title: harness.title, detail: harness.needs, mark: .some(harness.name),
                     quiet: !harness.isReady, chosen: harness.name == plan.harness?.name
                 ) {
                     if harness.isReady {
@@ -298,7 +298,7 @@ struct NewSessionView: View {
             }
             .buttonStyle(.cardRow)
             if found.isEmpty, !typed.isEmpty, !FolderSearch.isPath(typed) {
-                Text("No folder matches. Browse, or type a path that starts with / or ~.")
+                Text("Browse, or type a path that starts with / or ~.")
                     .type(.caption).foregroundStyle(Theme.secondary)
                     .padding(.horizontal, Space.x16)
             }
@@ -490,7 +490,7 @@ struct ModelSheet: View {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     FieldBox(placeholder: "Search", text: $query, searches: true)
                     if found.isEmpty {
-                        EmptyLine(text: "Nothing found")
+                        EmptyLine(text: "No matches")
                     } else {
                         CardGroup {
                             LazyVStack(spacing: 0) {
@@ -626,9 +626,12 @@ private struct FolderBrowser: View {
         }
         .buttonStyle(.cardRow)
         if listing.folders.isEmpty || listing.truncated {
-            Text(listing.truncated ? "More folders than can be listed here" : "No folders in here")
-                .type(.caption).foregroundStyle(Theme.secondary)
-                .padding(.horizontal, Space.x16)
+            Text(
+                listing.truncated
+                    ? "Find the others with the search, one page back" : "No folders in here"
+            )
+            .type(.caption).foregroundStyle(Theme.secondary)
+            .padding(.horizontal, Space.x16)
         }
     }
 

@@ -110,6 +110,40 @@ extension View {
     }
 }
 
+/// A session that has ended, and the way to go on where there is one.
+private struct EndedPage: View {
+    let model: AppModel
+    let machine: HubSession
+    /// As it was, if that is known.
+    let session: Session?
+    @ViewState private var going = false
+    @ViewState private var failure: String?
+
+    var body: some View {
+        EmptyPage(symbol: .squareTerminal, title: "This session has ended.") {
+            if let session, machine.control, session.agent == nil || session.conversation != nil {
+                VStack(spacing: Space.x12) {
+                    Button(session.agent == nil ? "Open a new shell" : "Go on") { goOn(session) }
+                        .buttonStyle(.pill(.primary))
+                        .disabled(going || machine.state != .connected)
+                    if let failure { ErrorLine(text: failure) }
+                }
+            }
+        }
+    }
+
+    private func goOn(_ session: Session) {
+        going = true
+        failure = nil
+        Task {
+            defer { going = false }
+            do { try await model.goOn(with: session, on: machine) } catch {
+                failure = error.userMessage
+            }
+        }
+    }
+}
+
 /// A pushed screen, or why it cannot be shown any more.
 private struct ScreenView: View {
     let model: AppModel
@@ -130,10 +164,8 @@ private struct ScreenView: View {
                         .frame(maxHeight: .infinity, alignment: .top)
                         .page(model.name(of: machine))
                 } else {
-                    EmptyPage(symbol: .squareTerminal, title: "This session has ended.") {
-                        EmptyView()
-                    }
-                    .page(model.name(of: machine))
+                    EndedPage(model: model, machine: machine, session: model.ended(ref))
+                        .page(model.name(of: machine))
                 }
             }
         case .newSession(let machine, let folder):

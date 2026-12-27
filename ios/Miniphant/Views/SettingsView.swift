@@ -471,8 +471,14 @@ private struct QuickPromptsPage: View {
         CardList {
             Section {
                 if preferences.quickPrompts.isEmpty {
-                    Text("No quick prompts").type(.control).foregroundStyle(Theme.secondary)
-                        .cardListRow()
+                    Button {
+                        edited = QuickPrompt(name: "", text: "")
+                    } label: {
+                        ListRow(
+                            symbol: .plus, title: String(localized: "Add your first prompt")
+                        ) { EmptyView() }
+                    }
+                    .cardListRow()
                 }
                 ForEach(preferences.quickPrompts) { prompt in
                     Button {
@@ -789,7 +795,7 @@ private struct NotificationsPage: View {
         CardPage {
             if permission == .denied {
                 VStack(alignment: .leading, spacing: Space.x12) {
-                    Text("Notifications are off for Miniphant in the system settings.")
+                    Text("Turn notifications on to hear what waits for you.")
                         .type(.detail).foregroundStyle(Theme.secondary)
                     Button("Open settings") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -936,7 +942,8 @@ private struct SshKeysPage: View {
         CardPage {
             if let failure { ErrorLine(text: failure) }
             if model.keys.keys.isEmpty {
-                Text("No keys on this phone").type(.control).foregroundStyle(Theme.secondary)
+                Text("Sign in to servers with a key of this phone").type(.control)
+                    .foregroundStyle(Theme.secondary)
             }
             if !made.isEmpty {
                 CardSection(
@@ -1247,7 +1254,7 @@ private struct LogPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.x10) {
                 if log.entries.isEmpty {
-                    Text("Nothing yet").type(.control).foregroundStyle(Theme.secondary)
+                    Text("No entries").type(.control).foregroundStyle(Theme.secondary)
                 }
                 ForEach(log.entries.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 0) {

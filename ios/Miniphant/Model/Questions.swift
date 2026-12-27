@@ -21,7 +21,8 @@ extension Question {
     var explanation: String? {
         guard kind == .approval else { return nil }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasSuffix("?") || last.hasSuffix("？"),
+        if let last = lines.last?.trimmingCharacters(in: .whitespaces),
+            last.hasSuffix("?") || last.hasSuffix("？"),
             code != nil || lines.count > 1
         {
             lines.removeLast()
@@ -33,7 +34,9 @@ extension Question {
     /// A change to a file rather than a command.
     static func isPatch(_ code: String) -> Bool {
         let lines = code.split(separator: "\n")
-        if lines.contains(where: { $0.hasPrefix("@@ ") || $0.hasPrefix("diff --git ") }) { return true }
+        if lines.contains(where: { $0.hasPrefix("@@ ") || $0.hasPrefix("diff --git ") }) {
+            return true
+        }
         // Agents show a change with line numbers, or with its signs alone.
         let changed = lines.count { $0.contains(/^\s*\d*\s*[+\-](\s|\S)/) }
         return changed > 0 && lines.allSatisfy { $0.contains(/^\s*(\d+\s|[+\-]|\d+$|\.\.\.|…)/) }
@@ -55,7 +58,9 @@ extension Question {
         var (shown, room) = ([String](), Self.noticeRows - 1)
         for line in lines where room > 0 {
             var part = line
-            while Self.rows(part) > room { part.removeLast(max(1, part.count - room * Self.columns)) }
+            while Self.rows(part) > room {
+                part.removeLast(max(1, part.count - room * Self.columns))
+            }
             shown.append(part)
             room -= Self.rows(part)
             if part != line { break }
@@ -86,8 +91,10 @@ extension Question {
             case .deny: 3
             }
         }
-        return choices.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
-            .map(\.element)
+        return choices.enumerated().sorted {
+            (rank($0.element), $0.offset) < (rank($1.element), $1.offset)
+        }
+        .map(\.element)
     }
 }
 
@@ -203,8 +210,11 @@ final class QuestionReader {
                     self.question = now
                     note =
                         now == nil
-                        ? String(localized: "It no longer asks that; nothing was pressed")
-                        : String(localized: "It asks something else now; nothing was pressed")
+                        ? String(localized: "That question is over. Nothing was pressed.")
+                        : String(
+                            localized:
+                                "Answer what it asks now. The question had changed, and nothing was pressed."
+                        )
                 }
                 failure = nil
             } catch {

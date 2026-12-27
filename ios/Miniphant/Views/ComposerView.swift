@@ -297,9 +297,9 @@ struct ComposerView: View {
             failure = nil
             draft.attach(file, to: machine.id, upload: machine.upload)
         case .failure(.unreadable):
-            failure = String(localized: "\(name) could not be read.")
+            failure = String(localized: "Choose \(name) again. It could not be read.")
         case .failure(.tooLarge):
-            failure = String(localized: "\(name) is larger than 32 MB.")
+            failure = String(localized: "Choose a file of up to 32 MB. \(name) is larger.")
         }
     }
 

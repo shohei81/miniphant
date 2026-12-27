@@ -72,7 +72,8 @@ struct AgentSheet: View {
     let close: () -> Void
 
     /// The header and the row of keys.
-    private static let around: CGFloat = Space.x14 + Size.button + Size.key + 2 * Space.x6 + Space.x12
+    private static let around: CGFloat =
+        Space.x14 + Size.button + Size.key + 2 * Space.x6 + Space.x12
 
     var body: some View {
         VStack(spacing: Space.x4) {
@@ -80,7 +81,8 @@ struct AgentSheet: View {
                 AgentMark(agent: agent, size: 18).foregroundStyle(Theme.ink)
             }
             TerminalView(
-                live: live, rows: dialog.rows, fontSize: $fontSize, typing: $typing, touched: touched
+                live: live, rows: dialog.rows, fontSize: $fontSize, typing: $typing,
+                touched: touched
             )
             .allowsHitTesting(controls)
             Hairline()
@@ -165,7 +167,8 @@ struct AgentSettings: View {
                         if let commands, !commands.isEmpty {
                             FieldBox(placeholder: "Search commands", text: $query, searches: true)
                             CardGroup {
-                                ForEach(AgentView.offers("/" + query, among: commands), id: \.name) { command in
+                                ForEach(AgentView.offers("/" + query, among: commands), id: \.name)
+                                { command in
                                     Button {
                                         run(command)
                                         dismiss()
@@ -178,10 +181,10 @@ struct AgentSettings: View {
                                 }
                             }
                         } else if commands == nil {
-                            LoadingLine(text: "Reading the commands…").padding(.horizontal, Space.x16)
+                            LoadingLine(text: "Reading the commands…").padding(
+                                .horizontal, Space.x16)
                         } else {
-                            Text("The agent lists its commands when it is at rest.")
-                                .type(.control).foregroundStyle(Theme.secondary)
+                            LoadingLine(text: "The commands come as soon as the agent is at rest…")
                                 .padding(.horizontal, Space.x16)
                         }
                     }
@@ -192,7 +195,13 @@ struct AgentSettings: View {
         }
         .sheetPage(detents: [.medium, .large])
         .sensoryFeedback(.selection, trigger: about)
-        .task { commands = (try? await machine.agentCommands(session: session.id)) ?? [] }
+        .task {
+            // The hub has none while the agent works or shows something else.
+            while commands?.isEmpty != false, !Task.isCancelled {
+                commands = (try? await machine.agentCommands(session: session.id)) ?? []
+                if commands?.isEmpty == true { try? await Task.sleep(for: .seconds(2)) }
+            }
+        }
     }
 
     /// Shift and Tab go to the next mode in every agent that has some; what

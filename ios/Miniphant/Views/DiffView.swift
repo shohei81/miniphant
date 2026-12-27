@@ -11,6 +11,8 @@ struct DiffView: View {
     @ViewState private var changes: Changes?
     @ViewState private var failure: String?
     @ViewState private var folded: Set<String> = []
+    /// The file that is read whole.
+    @ViewState private var opened: String?
 
     /// Read again when another turn is chosen, and when the agent stops.
     private struct Request: Equatable {
@@ -28,12 +30,13 @@ struct DiffView: View {
                         ErrorLine(text: failure).padding(Space.x16)
                     } else if let changes {
                         if changes.files.isEmpty {
-                            EmptyLine(text: turn == nil ? "No changes" : "This turn changed nothing")
+                            EmptyLine(text: "No changes")
                         }
                         ForEach(changes.files, id: \.path) { file in
                             FileDiffView(
                                 file: file, folded: folded.contains(file.path),
-                                toggle: { folded.formSymmetricDifference([file.path]) })
+                                toggle: { folded.formSymmetricDifference([file.path]) },
+                                open: { opened = file.path })
                         }
                     } else {
                         LoadingLine(text: "Reading the changes").padding(Space.x16)
@@ -48,6 +51,15 @@ struct DiffView: View {
                 connected: machine.state == .connected)
         ) { await load() }
         .page(String(localized: "Changes"), detail: detail)
+        .sheet(
+            isPresented: Binding {
+                opened != nil
+            } set: {
+                if !$0 { opened = nil }
+            }
+        ) {
+            if let opened { WholeFileSheet(machine: machine, session: session, path: opened) }
+        }
     }
 
     private var detail: String {
@@ -105,6 +117,7 @@ private struct FileDiffView: View {
     let file: FileDiff
     let folded: Bool
     let toggle: () -> Void
+    let open: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -130,8 +143,6 @@ private struct FileDiffView: View {
             if !folded {
                 if file.binary {
                     EmptyLine(text: "A binary file")
-                } else if file.tooLarge {
-                    EmptyLine(text: "Too many changes to show here")
                 } else {
                     // Long lines wrap: a phone is too narrow to cut them.
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -147,6 +158,12 @@ private struct FileDiffView: View {
                                 DiffLineView(line: line)
                             }
                         }
+                    }
+                    if file.tooLarge {
+                        Button("Open the file: it has more changes", action: open)
+                            .buttonStyle(.smallPill)
+                            .padding(.horizontal, Space.x16)
+                            .padding(.vertical, Space.x8)
                     }
                 }
             }

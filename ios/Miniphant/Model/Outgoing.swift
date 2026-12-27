@@ -88,10 +88,12 @@ extension Unsent {
     var sentence: String {
         switch self {
         case .refused(let reason): reason
-        case .late: String(localized: "It waited for an hour, so it was not sent.")
+        case .late: String(localized: "Send it now? It waited for an hour.")
         case .unknown:
             String(
-                localized: "The connection broke before the answer. Look whether the agent has it.")
+                localized:
+                    "Look whether the agent has it before you send it again. The connection broke off."
+            )
         }
     }
 }
