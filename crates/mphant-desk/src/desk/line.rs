@@ -320,6 +320,8 @@ enum Fit {
     Word(usize),
     /// The words of its title begin so, or its name does.
     Title,
+    /// So does the one of each of nine that differ by a number.
+    Counted,
     /// The letters are in it somewhere.
     Letters,
 }
@@ -1599,7 +1601,11 @@ impl Desk {
                     || begins(&words, title)
                     || begins(&words, other)
                 {
-                    Fit::Title
+                    if spec.is_counted() {
+                        Fit::Counted
+                    } else {
+                        Fit::Title
+                    }
                 } else {
                     score?;
                     Fit::Letters

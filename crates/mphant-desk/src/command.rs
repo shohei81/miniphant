@@ -238,6 +238,12 @@ impl Spec {
         })
     }
 
+    /// It is one of several that differ by a number.
+    pub fn is_counted(&self) -> bool {
+        let last = self.name.rsplit('.').next();
+        last.is_some_and(|last| last.parse::<u8>().is_ok())
+    }
+
     /// It counts only where the keyboard is, and is in no list of commands.
     pub fn is_local(&self) -> bool {
         let is_text = self.name.starts_with("read.");

@@ -189,6 +189,29 @@ fn every_list_has_its_own_title() {
 }
 
 #[test]
+fn what_one_can_name_stands_before_what_counts_through() {
+    let mut app = App::reading(&["one"]);
+    for (japanese, word, first, last) in [
+        (true, "タブ", "新しいタブ", "タブ1"),
+        (false, "tab", "New tab", "Tab 1"),
+    ] {
+        app.desk.set_japanese(japanese);
+        app.runs("help.commands");
+        app.types(word);
+        let rows = app.rows();
+        let at = |row: &str| rows.iter().position(|one| one == row);
+        assert!(at(first) < at(last), "{rows:?}");
+        assert!(at(last) > Some(8), "{rows:?}");
+        app.keys("<Esc>");
+        // The number itself is enough of a name.
+        app.runs("help.commands");
+        app.types(&format!("{word}3"));
+        assert_eq!(app.rows()[0], if japanese { "タブ3" } else { "Tab 3" });
+        app.keys("<Esc>");
+    }
+}
+
+#[test]
 fn a_split_shows_what_the_line_names() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
