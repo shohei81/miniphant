@@ -670,7 +670,7 @@ public final class HubSession: Identifiable {
             // What was said while the connection was down is only in the
             // history; the hub follows a session for a connection's length.
             for (session, chat) in chats where chat.askedOn != nil { follow(session: session) }
-        case .status(.retrying(let reason)):
+        case .status(.retrying(let reason, _)):
             state = .retrying(reason: reason)
         case .status(.outdated):
             state = .outdated

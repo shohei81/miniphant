@@ -8,6 +8,8 @@ import java.time.format.FormatStyle
 import java.time.format.TextStyle as JavaTextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import uniffi.mphant_ffi.Away
+import uniffi.mphant_ffi.ChoiceKind
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.QuestionKind
 import uniffi.mphant_ffi.Route
@@ -164,7 +166,14 @@ fun MachineState.describeStatus(resources: Resources): String {
     return when (val status = status) {
         Status.Connecting -> resources.getString(R.string.machine_connecting)
         Status.Connected -> state(resources)
-        is Status.Retrying -> resources.getString(R.string.machine_retrying, status.reason)
+        is Status.Retrying -> resources.getString(
+            when (status.trouble) {
+                Away.SILENT -> R.string.machine_silent
+                Away.NO_HUB -> R.string.machine_no_hub
+                Away.FORWARDING_OFF -> R.string.machine_forwarding_off
+                Away.OTHER -> R.string.machine_unreachable
+            },
+        )
         Status.Outdated -> resources.getString(R.string.machine_outdated)
         Status.Rejected -> resources.getString(R.string.machine_rejected)
         is Status.Untrusted -> resources.getString(R.string.machine_untrusted)

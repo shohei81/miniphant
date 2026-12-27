@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.mphant_ffi.Away
 import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
@@ -43,7 +44,7 @@ class SessionsTest {
         assertEquals(before, report(session(SessionStatus.WORKING).copy(title = "Fixing the relay", activeAt = 1_000u)).standing)
         assertEquals(before, report(session().copy(branch = "fix")).standing)
         assertNotEquals(before, report(session(SessionStatus.BLOCKED)).standing)
-        assertNotEquals(before, report(session(), Status.Retrying("asleep")).standing)
+        assertNotEquals(before, report(session(), Status.Retrying("asleep", Away.SILENT)).standing)
     }
 
     @Test

@@ -18,7 +18,9 @@
 
     <string name="machine_connecting">接続中…</string>
     <string name="machine_connected">接続済み</string>
-    <string name="machine_retrying">再接続中: %1$s</string>
+    <string name="machine_silent">再接続中: 応答を待っています</string>
+    <string name="machine_no_hub">再接続中: マシンにMiniphantをもう一度インストールしてください</string>
+    <string name="machine_forwarding_off">再接続中: マシンのsshd_configでAllowTcpForwardingをyesにしてください</string>
     <string name="machine_rejected">接続し直してください。マシンにこのスマートフォンの登録がなくなっています。</string>
     <string name="machine_untrusted">このスマートフォンが接続していたマシンではありません。証明書が異なります。Miniphantを入れ直したか、別の何かが代わりに応答しています。マシンを確認してから接続し直してください。</string>
     <string name="read_only">表示のみです。ここから入力するには、「操作」のコードで接続し直してください。</string>

@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use mphant_protocol::DeviceKind;
+use mphant_protocol::{DeviceKind, Trouble};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg, ChannelOpenFailure, ChannelStream, MethodKind, Preferred};
@@ -130,6 +130,20 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
+    /// Its kind, for an app that says it in its own language.
+    pub(crate) fn trouble(&self) -> Trouble {
+        match self {
+            Self::HostKeyUnknown(_) | Self::HostKeyChanged { .. } => Trouble::HostKey,
+            Self::Refused { .. } => Trouble::SignIn,
+            Self::NoHub => Trouble::NoHub,
+            Self::Outdated => Trouble::Outdated,
+            Self::HubStopped => Trouble::HubStopped,
+            Self::NoForwarding => Trouble::ForwardingOff,
+            Self::Failed(_) => Trouble::Other,
+            Self::Unreachable(_) => Trouble::Away,
+        }
+    }
+
     /// Whether another attempt ends the same way until the user does
     /// something about it.
     pub(crate) fn is_final(&self) -> bool {

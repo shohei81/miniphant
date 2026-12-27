@@ -140,9 +140,11 @@ impl Error {
             Self::Rejected => Trouble::Rejected,
             Self::Used => Trouble::Used,
             Self::Outdated => Trouble::Outdated,
+            #[cfg(feature = "ssh")]
+            Self::Ssh(e) => e.trouble(),
             #[cfg(all(unix, feature = "openssh"))]
             Self::Host(e) => e.trouble(),
-            _ => Trouble::Other,
+            Self::Protocol(_) => Trouble::Other,
         }
     }
 

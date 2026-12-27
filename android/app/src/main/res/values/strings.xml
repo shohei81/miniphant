@@ -18,7 +18,9 @@
 
     <string name="machine_connecting">Connecting…</string>
     <string name="machine_connected">Connected</string>
-    <string name="machine_retrying">Reconnecting: %1$s</string>
+    <string name="machine_silent">Reconnecting: waiting for its answer</string>
+    <string name="machine_no_hub">Reconnecting: install Miniphant there again</string>
+    <string name="machine_forwarding_off">Reconnecting: set AllowTcpForwarding to yes in sshd_config there</string>
     <string name="machine_rejected">Connect it again: the machine no longer knows this phone.</string>
     <string name="machine_untrusted">This is not the machine this phone was connected to: its certificate is another. Either Miniphant was set up anew there, or something else answers in its place. Check the machine before you connect it again.</string>
     <string name="read_only">Watching only. To type from here, connect again with a code for May type.</string>

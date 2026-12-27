@@ -79,7 +79,7 @@ private struct Link {
     }
 
     func lose() async throws {
-        observer.statusChanged(status: .retrying(reason: "Lost."))
+        observer.statusChanged(status: .retrying(reason: "Lost.", trouble: .silent))
         try await wait { machine.state != .connected }
     }
 

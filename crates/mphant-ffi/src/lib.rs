@@ -61,7 +61,7 @@ pub use files::{
 };
 #[cfg(feature = "desktop")]
 pub use hosts::{HostError, host_check, shell_line, ssh_add, ssh_first_hop, ssh_hosts};
-pub use hub::{Hub, HubError, HubObserver, Machine, Notice, Status, protocol_version};
+pub use hub::{Away, Hub, HubError, HubObserver, Machine, Notice, Status, protocol_version};
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub use join::{SshJoinListener, SshJoined, SshStep};
 #[cfg(feature = "desktop")]

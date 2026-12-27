@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use mphant_client::{Client, DeviceAdded, Observer, Refusal, WantsIn};
 use mphant_protocol::login::Login;
-use mphant_protocol::{Introduced, Session};
+use mphant_protocol::{Introduced, Session, Trouble};
 
 use crate::RUNTIME;
 use crate::check::Route;
@@ -125,6 +125,7 @@ pub enum Status {
     /// [`Hub::reconnect`] retries at once.
     Retrying {
         reason: String,
+        trouble: Away,
     },
     /// Miniphant on the hub's machine is too old for this version: say to
     /// update it there. The connection is tried again now and then, and on
@@ -164,6 +165,31 @@ pub enum Status {
     HostRefused,
 }
 
+/// What keeps a hub away that is tried again, by what helps, for an app that says
+/// it in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Away {
+    /// Nothing answers yet.
+    Silent,
+    /// Over SSH: Miniphant is not on the machine any more.
+    NoHub,
+    /// Over SSH: the machine's SSH server forwards no connections.
+    ForwardingOff,
+    /// Anything else, which the reason tells.
+    Other,
+}
+
+impl From<Trouble> for Away {
+    fn from(trouble: Trouble) -> Self {
+        match trouble {
+            Trouble::Away => Self::Silent,
+            Trouble::NoHub => Self::NoHub,
+            Trouble::ForwardingOff => Self::ForwardingOff,
+            _ => Self::Other,
+        }
+    }
+}
+
 impl From<mphant_client::Status> for Status {
     fn from(status: mphant_client::Status) -> Self {
         use mphant_client::Error as E;
@@ -195,6 +221,7 @@ impl From<mphant_client::Status> for Status {
             S::Retrying(E::Outdated) => Self::Outdated,
             S::Retrying(e) => Self::Retrying {
                 reason: words::error(&e),
+                trouble: e.trouble().into(),
             },
             S::Stopped(E::Rejected) => Self::Rejected,
             S::Stopped(e) => Self::Untrusted {
@@ -430,5 +457,24 @@ impl Hub {
     /// Every device then hears [`HubObserver::notices_seen`].
     pub async fn seen_notice(&self, notice: u64) -> Result<(), HubError> {
         reply(self.client.seen_notice(notice).await)
+    }
+}
+
+#[cfg(all(test, feature = "mobile"))]
+mod tests {
+    use mphant_client::{Error, Status as S, ssh};
+
+    use super::{Away, Status};
+
+    #[test]
+    fn what_keeps_a_hub_away_is_told_by_what_helps() {
+        let away = |error| match Status::from(S::Retrying(error)) {
+            Status::Retrying { trouble, .. } => trouble,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(away(Error::Closed("gone".into())), Away::Silent);
+        assert_eq!(away(ssh::Error::NoHub.into()), Away::NoHub);
+        assert_eq!(away(ssh::Error::NoForwarding.into()), Away::ForwardingOff);
+        assert_eq!(away(Error::Protocol("what".into())), Away::Other);
     }
 }

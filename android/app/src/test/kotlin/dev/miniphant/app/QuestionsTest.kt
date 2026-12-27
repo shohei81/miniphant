@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.mphant_ffi.Away
 import uniffi.mphant_ffi.Answered
 import uniffi.mphant_ffi.Choice
 import uniffi.mphant_ffi.ChoiceKind
@@ -58,7 +59,7 @@ class QuestionsTest {
         there = false
         report(Status.Connected)
         clock.pass(1)
-        report(Status.Retrying("connection lost"))
+        report(Status.Retrying("connection lost", Away.SILENT))
         clock.pass(HOUR)
         assertEquals(1, reads)
 

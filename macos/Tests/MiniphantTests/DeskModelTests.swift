@@ -195,7 +195,7 @@ private struct App {
     }
 
     func loseConnection() {
-        observer.statusChanged(status: .retrying(reason: "gone"))
+        observer.statusChanged(status: .retrying(reason: "gone", trouble: .silent))
     }
 
     func connect() {

@@ -846,7 +846,11 @@ class HubRepository(
                 if (away != before.awaySince) persist()
                 if (status is Status.Connected) before.hub?.let(yours::letIn)
                 val machine = state.value.first { it.id == id }
-                if (status !is Status.Connecting) log.add(machine.name, describe(machine), failed = status !is Status.Connected)
+                if (status !is Status.Connecting) {
+                    // The log has what was said, too, for whoever is to find out why.
+                    val said = (status as? Status.Retrying)?.reason
+                    log.add(machine.name, listOfNotNull(describe(machine), said).joinToString(" · "), failed = status !is Status.Connected)
+                }
                 if (over) forget(id)
             }
         }

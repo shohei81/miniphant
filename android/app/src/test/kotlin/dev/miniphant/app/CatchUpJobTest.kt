@@ -3,6 +3,7 @@ package dev.miniphant.app
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.mphant_ffi.Away
 import uniffi.mphant_ffi.Status
 
 class CatchUpJobTest {
@@ -14,7 +15,7 @@ class CatchUpJobTest {
     @Test
     fun a_catch_up_waits_for_a_machine_that_may_still_answer() {
         assertFalse(listOf(here, machine(Status.Connecting)).settled)
-        assertFalse(listOf(here, machine(Status.Retrying("asleep"))).settled)
+        assertFalse(listOf(here, machine(Status.Retrying("asleep", Away.SILENT))).settled)
         assertTrue(listOf(here, machine(Status.Rejected), machine(Status.Outdated)).settled)
     }
 

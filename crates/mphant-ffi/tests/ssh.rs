@@ -16,8 +16,8 @@ use common::WAIT;
 use foreign::from_the_app;
 use mphant_client::WantsIn;
 use mphant_ffi::{
-    Device, DeviceAdded, Hub, HubObserver, LiveScreen, LiveScreenListener, Machine, Notice, Route,
-    ScreenSize, SshAuth, SshError, SshTarget, Status, generate_device_key, generate_ssh_key,
+    Away, Device, DeviceAdded, Hub, HubObserver, LiveScreen, LiveScreenListener, Machine, Notice,
+    Route, ScreenSize, SshAuth, SshError, SshTarget, Status, generate_device_key, generate_ssh_key,
     own_colors, ssh_check, ssh_public_key, ssh_terminal,
 };
 use mphant_protocol::Introduced;
@@ -246,7 +246,16 @@ async fn a_hub_over_ssh_is_let_go_of_while_the_phone_sleeps() {
     let login = hub.login.to_string();
     let _phone = Hub::new_ssh(login, remote.target(), auth, device.clone(), observer).unwrap();
     let asleep = status(&mut statuses).await;
-    assert!(matches!(asleep, Status::Retrying { .. }), "{asleep:?}");
+    assert!(
+        matches!(
+            asleep,
+            Status::Retrying {
+                trouble: Away::Silent,
+                ..
+            }
+        ),
+        "{asleep:?}"
+    );
     assert_eq!(remote.sshd.connections(), 0);
 
     device.wake();
@@ -255,7 +264,16 @@ async fn a_hub_over_ssh_is_let_go_of_while_the_phone_sleeps() {
     assert_eq!(remote.sshd.open(), 1);
     device.sleep();
     let asleep = status(&mut statuses).await;
-    assert!(matches!(asleep, Status::Retrying { .. }), "{asleep:?}");
+    assert!(
+        matches!(
+            asleep,
+            Status::Retrying {
+                trouble: Away::Silent,
+                ..
+            }
+        ),
+        "{asleep:?}"
+    );
     // The connection to the machine goes with the one to its hub.
     timeout(WAIT, async {
         while remote.sshd.open() > 0 {
