@@ -9,11 +9,14 @@ use crate::keymap::Scope;
 use crate::reader::Step;
 use crate::{Effect, InputArea, Response, SessionRef, TerminalInfo, Typing, WindowId};
 
-/// How long the keys after `<Esc>` wait for the hub to say that the agent is
 /// How long a message is marked after it was copied.
 const COPIED: Duration = Duration::from_millis(600);
+/// How long the keys after `<Esc>` wait for the hub to say that the agent is
 /// in Normal mode.
 const SETTLE: Duration = Duration::from_millis(400);
+/// How often they wait that long again for what the agent asks: two seconds in
+/// all.
+const LONGER: u32 = 4;
 /// How long the desk trusts its own word that an agent is in Insert mode.
 const ASSUME: Duration = Duration::from_millis(1500);
 /// The pause in typing after which the files are searched.
@@ -83,6 +86,8 @@ pub(super) struct Hold {
     /// `<Esc>`.
     insert_first: bool,
     popup: Option<PopupThen>,
+    /// How often they waited longer.
+    longer: u32,
 }
 
 /// Where the agent took input when a key went to its popup.
@@ -215,6 +220,7 @@ impl Desk {
                             keys: Vec::new(),
                             insert_first,
                             popup: None,
+                            longer: 0,
                         });
                         Fate::Pass
                     }
@@ -452,7 +458,7 @@ impl Desk {
             hold.insert_first = false;
         }
         if opened || changed && !is_late {
-            self.settle(out);
+            self.settle(true, out);
         }
     }
 
@@ -474,6 +480,7 @@ impl Desk {
             keys: Vec::new(),
             insert_first: false,
             popup: Some(PopupThen(input)),
+            longer: 0,
         });
     }
 
@@ -509,12 +516,14 @@ impl Desk {
             Some(_) => !terminal.asks,
         };
         if settles {
-            self.settle(out);
+            self.settle(true, out);
         }
     }
 
-    /// Gives the held keys to whoever reads now, as far as the hub has said.
-    pub(super) fn settle(&mut self, out: &mut Vec<Effect>) {
+    /// Gives the held keys to whoever reads now, as far as the hub has said. A
+    /// field has them typed anew; when not `anew`, it gets none, and only those
+    /// that work everywhere count there.
+    fn settle(&mut self, anew: bool, out: &mut Vec<Effect>) {
         let Some(hold) = self.hold.take() else {
             return;
         };
@@ -530,7 +539,8 @@ impl Desk {
                 Place::Popup => false,
                 _ => hold.popup.is_some(),
             };
-            if self.over.is_none() && self.hold.is_none() && is_fields {
+            let is_fields = is_fields && self.over.is_none() && self.hold.is_none();
+            if is_fields && anew {
                 let events = std::iter::once(event).chain(keys.map(|(_, event)| event));
                 out.push(Effect::Retype {
                     events: events.collect(),
@@ -538,6 +548,11 @@ impl Desk {
                 // A question that came up instead was not read yet.
                 self.typed_at = Some(Instant::now());
                 return;
+            }
+            let is_apps = self.sequence.is_some() || self.keymap.look(Scope::Always, &[key]).any();
+            if is_fields && !is_apps {
+                drop_events([event], out);
+                continue;
             }
             let window = self.layout.focus();
             let was_over = self.over.is_some();
@@ -627,13 +642,14 @@ impl Desk {
     fn fire(&mut self, timer: Timer, out: &mut Vec<Effect>) {
         match timer {
             Timer::Hold => {
-                if self.awaits_question() {
+                let is_open = self.awaits_question();
+                match &mut self.hold {
                     // Soon it is known whether that is a popup too.
-                    if let Some(hold) = &mut self.hold {
+                    Some(hold) if is_open && hold.longer < LONGER => {
+                        hold.longer += 1;
                         hold.since = Instant::now();
                     }
-                } else {
-                    self.settle(out);
+                    _ => self.settle(!is_open, out),
                 }
             }
             Timer::Blank(session) => {
@@ -688,7 +704,8 @@ impl Desk {
     pub(super) fn interrupt(&mut self, out: &mut Vec<Effect>) {
         // Another `<Esc>` among the held keys holds those after it anew.
         while self.hold.is_some() {
-            self.settle(out);
+            // Typed anew they would come after what happens now.
+            self.settle(false, out);
         }
         self.sequence = None;
         match self.over.take() {

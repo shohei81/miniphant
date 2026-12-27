@@ -1275,6 +1275,55 @@ fn keys_meant_for_a_popup_answer_no_question_that_follows() {
 }
 
 #[test]
+fn keys_are_not_held_for_good_when_nobody_says_what_the_agent_asks() {
+    for is_away in [false, true] {
+        let mut app = leaving("<CR>");
+        app.desk
+            .set_always(&[(key::parse("cmd+d").unwrap()[0], "window.vsplit".into())]);
+        app.keys("1<CR>");
+        app.terminal(&mac("1"), info(None));
+        app.terminal(&mac("1"), info(input(15, 28, true)));
+        assert_eq!(app.effects, [Effect::AskQuestion(mac("1"))]);
+        if is_away {
+            let mut away = machines();
+            away[0].connected = false;
+            app.machines(away);
+        }
+        app.keys("cmd+d");
+        for _ in 0..4 {
+            assert_eq!(app.waits(), [], "the answer may still come");
+        }
+        assert_eq!(app.views(), ["1 chat*"]);
+        app.waits();
+        assert_eq!(app.views(), ["1 chat", "empty*"], "it works everywhere");
+        app.keys("<C-w>h");
+        assert_eq!(app.field(), "", "it was not meant for the composer");
+        assert_eq!(app.got(), "", "nor is it known that it was for the agent");
+        app.keys("x");
+        assert_eq!(app.got(), "1: x", "nothing is held any more");
+    }
+}
+
+#[test]
+fn held_keys_do_not_follow_a_click_into_another_composer() {
+    let mut app = leaving("<Esc>");
+    app.desk.chats.insert(mac("3"), true);
+    app.clicks(Click::Session {
+        session: mac("3"),
+        split: true,
+    });
+    let other = app.focus();
+    app.keys("<C-w>h<Esc>hello");
+    app.terminal(&mac("1"), info(None));
+    app.clicks(Click::Window {
+        window: other,
+        part: Part::Composer,
+    });
+    assert_eq!(app.views(), ["1 chat", "3 chat*"]);
+    assert_eq!(app.field(), "");
+}
+
+#[test]
 fn an_answer_in_the_users_own_words_is_written_in_the_field() {
     let mut app = asking();
     let mut asked = question("q1");

@@ -78,7 +78,9 @@ In its terminal an agent needs a moment to go from Insert to Normal after
 is known whose they are, rather than reach the wrong reader. The same holds
 after an `Esc` or `Enter` that may close what the agent opened over its
 conversation; keys that turn out to be the composer's are given to the app
-again, in order (`Effect::Retype`).
+again, in order (`Effect::Retype`). When the hub does not say within two seconds
+what the agent asks, or a click comes before it is known that they are the
+composer's, nobody gets them, and only those that work everywhere count.
 
 ## The protocol
 
