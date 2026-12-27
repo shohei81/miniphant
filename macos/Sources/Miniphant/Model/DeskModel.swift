@@ -1135,7 +1135,8 @@ final class DeskModel {
                     guard let machine = app.machine(id: session.machine) else { return }
                     if PictureWindow.shows(path) {
                         // The window reads it itself; the desk moves in no text.
-                        desk.setText(window: window, text: DeskTexts.plain([""], line: 0))
+                        let text = DeskTexts.plain([""], line: 0)
+                        carryOut(desk.setText(window: window, text: text))
                         return refresh()
                     }
                     var file = try await machine.file(path, session: session.session)
@@ -1169,7 +1170,7 @@ final class DeskModel {
                 refresh()
                 return
             }
-            desk.setText(window: window, text: text)
+            carryOut(desk.setText(window: window, text: text))
             refresh()
         }
     }

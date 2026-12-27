@@ -769,13 +769,11 @@ impl App {
             Ok(texts::file(&of, size, &body))
         };
         self.download(session, path, read, move |app, text| {
-            match text {
+            let response = match text {
                 Ok(text) => app.desk.borrow_mut().set_text(window, text),
-                Err(why) => {
-                    let response = app.desk.borrow_mut().failed(window, &why);
-                    app.respond(response);
-                }
-            }
+                Err(why) => app.desk.borrow_mut().failed(window, &why),
+            };
+            app.respond(response);
             app.changed();
         });
     }
@@ -853,13 +851,11 @@ impl App {
                 Ok(_) => return,
                 Err(why) => Err(why),
             };
-            match text {
+            let response = match text {
                 Ok(text) => app.desk.borrow_mut().set_text(window, text),
-                Err(why) => {
-                    let response = app.desk.borrow_mut().failed(window, &why);
-                    app.respond(response);
-                }
-            }
+                Err(why) => app.desk.borrow_mut().failed(window, &why),
+            };
+            app.respond(response);
             app.changed();
         });
     }
@@ -911,9 +907,9 @@ impl App {
             };
             let text = diagnosis.text(japanese());
             let lines = text.lines().map(line).collect();
-            app.desk
-                .borrow_mut()
-                .set_text(window, Text { lines, line: 0 });
+            let text = Text { lines, line: 0 };
+            let response = app.desk.borrow_mut().set_text(window, text);
+            app.respond(response);
             app.changed();
         });
     }
@@ -925,17 +921,15 @@ impl App {
             path,
             Box::new(move |picture| {
                 let Some(app) = weak.upgrade() else { return };
-                {
-                    let mut desk = app.desk.borrow_mut();
-                    match picture {
-                        Some(picture) => {
-                            // Nothing to move a cursor through.
-                            desk.set_text(window, Text::default());
-                            drop(desk);
-                            app.set_picture(window, &picture);
-                        }
-                        None => desk.set_text(window, texts::for_other_apps(&of)),
-                    }
+                // Nothing to move a cursor through, in a picture.
+                let text = match &picture {
+                    Some(_) => Text::default(),
+                    None => texts::for_other_apps(&of),
+                };
+                let response = app.desk.borrow_mut().set_text(window, text);
+                app.respond(response);
+                if let Some(picture) = picture {
+                    app.set_picture(window, &picture);
                 }
                 app.changed();
             }),
