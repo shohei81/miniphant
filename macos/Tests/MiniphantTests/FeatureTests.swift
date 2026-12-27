@@ -206,6 +206,27 @@ private func step(_ kind: StepKind, _ target: String) -> Step {
 }
 
 @MainActor
+@Test func aQuestionIsForgottenOnceItsSessionWaitsNoMore() {
+    func session(_ id: String, _ status: SessionStatus) -> Session {
+        Session(
+            id: id, agent: nil, name: "", status: status, title: nil, cwd: nil, chat: false,
+            repo: nil, branch: nil, activeAt: nil, changes: nil, conversation: nil, model: nil,
+            effort: nil, pinned: false)
+    }
+    let question = Question(
+        kind: .approval, title: nil, text: "", code: nil, choices: [], seen: "a")
+    let (mac, other) = (UUID(), UUID())
+    let waits = SessionRef(machine: mac, session: "1")
+    let works = SessionRef(machine: mac, session: "2")
+    let ended = SessionRef(machine: mac, session: "3")
+    let elsewhere = SessionRef(machine: other, session: "2")
+    let asked = [waits: question, works: question, ended: question, elsewhere: question]
+    let left = AppModel.stillAsked(
+        asked, on: mac, by: [session("1", .blocked), session("2", .working)])
+    #expect(Set(left.keys) == [waits, elsewhere])
+}
+
+@MainActor
 @Test func machinesThatCameAlongAreNamed() {
     #expect(AppModel.addedToo(["studio"], in: .en) == "studio was added too")
     #expect(

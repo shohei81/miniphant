@@ -559,6 +559,7 @@ final class AppModel {
         machine.onSessions = { [weak self, weak machine] sessions in
             guard let self, let machine else { return }
             if self.keptNames[machine.id] != machine.hubName { self.saveRecords() }
+            self.asked = Self.stillAsked(self.asked, on: machine.id, by: sessions)
             let snapshot = self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
         }
@@ -905,6 +906,14 @@ final class AppModel {
             let text = (asks + choices).joined(separator: "\n")
             plan { $0.question(text, session: session, machine: id) }
         }
+    }
+
+    /// `asked` without what the sessions of a machine no longer wait for.
+    static func stillAsked(
+        _ asked: [SessionRef: Question], on machine: UUID, by sessions: [Session]
+    ) -> [SessionRef: Question] {
+        let waiting = Set(sessions.filter { $0.status == .blocked }.map(\.id))
+        return asked.filter { $0.key.machine != machine || waiting.contains($0.key.session) }
     }
 
     private func snapshot(of machine: HubSession) -> MachineSnapshot {
