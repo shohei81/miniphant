@@ -159,6 +159,9 @@
     <string name="new_session_agent">エージェント</string>
     <string name="new_session_model">モデル</string>
     <string name="new_session_effort">エフォート</string>
+    <string name="own_tree">専用のワークツリー</string>
+    <string name="own_tree_hint">最後のコミットから専用のブランチで始めます。コミットしていない変更は含まれません。</string>
+    <string name="own_tree_branch">ブランチ（空なら自動で決まります）</string>
     <string name="new_session_models_reading">モデルを読み込み中…</string>
     <string name="default_choice">デフォルト</string>
     <string name="agent_signed_out">未サインイン</string>
@@ -187,6 +190,8 @@
     <string name="session_name">名前</string>
     <string name="close_session_title">%1$sを閉じますか？</string>
     <string name="close_session_body">ターミナルと、その中で動いているものがすべて終了します。</string>
+    <string name="close_keep_worktree">終了してワークツリーを残す</string>
+    <string name="close_remove_worktree">終了してワークツリーも削除</string>
     <string name="waiting_for_answer">回答を待っています</string>
     <string name="session_asks_first">先に質問が出ています。答えてから送信してください。</string>
     <string name="chat_stopped">ここで止めました</string>

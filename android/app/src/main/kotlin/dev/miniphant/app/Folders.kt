@@ -52,6 +52,9 @@ internal fun hasInOrder(text: String, letters: String): Boolean {
     return true
 }
 
+/** Whether the machine said that [path], absolute, is in a repository: a session there can have a working tree of its own. */
+fun inRepo(path: String, folders: List<KnownFolder>): Boolean = folders.any { it.repo && it.path == path }
+
 /** The folder [path] is in; null for the top. */
 fun parentFolder(path: String): String? = when {
     path == "/" -> null

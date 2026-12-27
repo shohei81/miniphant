@@ -99,7 +99,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                 SettingsGroup(stringResource(R.string.recent_folders)) {
                     for (folder in recent) {
                         row {
-                            FolderCell(folder.path, known.home, folder.usedAt, isRepo(machine, folder.path), { ways.newSession(folder.path) }) {
+                            FolderCell(folder.path, known.home, folder.usedAt, folder.repo || isRepo(machine, folder.path), { ways.newSession(folder.path) }) {
                                 EndIcon(R.drawable.ic_plus)
                             }
                         }

@@ -173,6 +173,9 @@
     <string name="agent_sign_in_to">Sign in to %1$s</string>
     <string name="agent_install_named">Install %1$s</string>
     <string name="agent_set_up_how">The agent’s own command for it runs in a terminal on %1$s.</string>
+    <string name="own_tree">Working tree of its own</string>
+    <string name="own_tree_hint">On a branch of its own, from the last commit. What is not committed stays behind.</string>
+    <string name="own_tree_branch">Branch (one is made up without a name)</string>
     <string name="new_session_search">Search, or type a path</string>
     <string name="new_session_browse">Browse folders</string>
     <string name="new_session_browse_this">Browse %1$s</string>
@@ -192,6 +195,8 @@
     <string name="session_name">Name</string>
     <string name="close_session_title">Close %1$s?</string>
     <string name="close_session_body">Its terminal and everything running in it ends.</string>
+    <string name="close_keep_worktree">End and keep its working tree</string>
+    <string name="close_remove_worktree">End and remove it</string>
     <string name="waiting_for_answer">Waiting for your answer</string>
     <string name="session_asks_first">It is asking something first. Answer it, then send.</string>
     <string name="chat_stopped">You stopped it here</string>

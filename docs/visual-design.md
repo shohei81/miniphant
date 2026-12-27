@@ -647,7 +647,9 @@ of 52 with mark, name and question, that opens by a tap. Then the sessions by
 machine, on the ground, 60 each: the mark in a tile of 40, the name 16
 semibold, what it does or its title, and the trailing slot. The pinned ones come
 first, with `pin` (14) in tertiary after the name. A swipe or a long press offers
-pin, terminal, changes, rename and close; a shell is its terminal already.
+pin, terminal, changes, rename and close; a shell is its terminal already. Closing
+asks once; where the hub made the working tree, with a button that keeps it and one
+in danger that removes it.
 
 **Machines.** A card each: name, a switch that leaves it out, the dot and
 words of its connection and how many sessions, the usage of its agents as bars
@@ -673,11 +675,13 @@ terminal over SSH.
 **New session.** The folders in a card, the ones used last first, with a search
 and a row that browses; under them a card with Agent, Model, Effort and, when
 there are several, Machine: the value and `chevrons-up-down`, which opens a menu,
-300 wide, the one in force with `check`. An agent that is not signed in or not
-installed is in tertiary and says so; a tap on it opens a sheet, *Sign in to
-Grok* or *Install opencode*, that says on which machine the agent's own command
-runs, with *Cancel* and the filled button that starts it. More than twelve models
-open as a sheet with a search instead of the menu. The button says where it
+300 wide, the one in force with `check`. For a folder in a repository there is a
+switch before Machine, *Working tree of its own* (`git-branch`); on, it has a field
+for the branch under it, and what stays behind is said under the card. An agent that
+is not signed in or not installed is in tertiary and says so; a tap on it opens a
+sheet, *Sign in to Grok* or *Install opencode*, that says on which machine the agent's
+own command runs, with *Cancel* and the filled button that starts it. More than twelve
+models open as a sheet with a search instead of the menu. The button says where it
 starts.
 
 **A session.** The conversation has the screen. The header has mark and name

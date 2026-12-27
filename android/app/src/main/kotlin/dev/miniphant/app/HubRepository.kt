@@ -388,9 +388,14 @@ class HubRepository(
     suspend fun setUpAgent(machineId: String, harness: String, step: SetUpStep, viewport: Viewport): String =
         hub(machineId).setUpAgent(harness, step, viewport).session
 
-    /** Ends [session]: its terminal and every program in it. */
+    /**
+     * Ends [session]: its terminal and every program in it, and with
+     * [removeWorktree] the working tree the hub made for it. The hub refuses
+     * that, and the session goes on, while there is work in it.
+     */
     @Throws(HubException::class)
-    suspend fun closeSession(session: SessionKey) = hub(session.machineId).closeSession(session.sessionId)
+    suspend fun closeSession(session: SessionKey, removeWorktree: Boolean) =
+        hub(session.machineId).closeSession(session.sessionId, removeWorktree)
 
     /** Names [session], or gives it back its folder's name when [name] is null. */
     @Throws(HubException::class)

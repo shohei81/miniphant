@@ -3,6 +3,7 @@ package dev.miniphant.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -230,10 +231,10 @@ private fun SessionMenu(
         }
     }
     if (closing) {
-        CloseSession(session.name, onDismiss = { closing = false }) {
+        CloseSession(session.name, session.known?.worktree == true, onDismiss = { closing = false }) { removeWorktree ->
             closing = false
             commands.send {
-                hubs.closeSession(key)
+                hubs.closeSession(key, removeWorktree)
                 ways.back()
             }
         }
@@ -260,15 +261,26 @@ fun RenameSession(session: Session, onDismiss: () -> Unit, onRename: (String?) -
     }
 }
 
+/** Asks before a session is ended, and whether the working tree goes too where the hub made one for it ([worktree]). */
 @Composable
-fun CloseSession(name: String, onDismiss: () -> Unit, onClose: () -> Unit) {
-    ConfirmDialog(
-        title = stringResource(R.string.close_session_title, name),
-        text = stringResource(R.string.close_session_body),
-        confirm = stringResource(R.string.close),
-        onConfirm = onClose,
+fun CloseSession(name: String, worktree: Boolean, onDismiss: () -> Unit, onClose: (removeWorktree: Boolean) -> Unit) {
+    val title = stringResource(R.string.close_session_title, name)
+    val text = stringResource(R.string.close_session_body)
+    if (!worktree) {
+        ConfirmDialog(title, text, confirm = stringResource(R.string.close), onConfirm = { onClose(false) }, onDismiss = onDismiss)
+        return
+    }
+    Sheet(
+        title = title,
         onDismiss = onDismiss,
-    )
+        text = text,
+        buttons = { PillButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f)) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            PillButton(stringResource(R.string.close_keep_worktree), { onClose(false) }, Modifier.fillMaxWidth())
+            PillButton(stringResource(R.string.close_remove_worktree), { onClose(true) }, Modifier.fillMaxWidth(), kind = ButtonKind.Danger)
+        }
+    }
 }
 
 /** How long an agent's field has to be out of sight before what covers it counts as a dialog. */

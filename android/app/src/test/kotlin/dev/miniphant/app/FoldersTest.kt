@@ -1,7 +1,9 @@
 package dev.miniphant.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.mphant_ffi.KnownFolder
 
@@ -24,6 +26,15 @@ class FoldersTest {
         assertEquals("~/src", typedPath(" ~/src/ "))
         assertNull(typedPath("~x"))
         assertNull(typedPath("src/mini"))
+    }
+
+    @Test
+    fun a_working_tree_is_offered_only_where_the_machine_knows_a_repository() {
+        val known = listOf(KnownFolder("/home/me/api", null, repo = true), KnownFolder("/home/me/notes", null))
+        assertTrue(inRepo("/home/me/api", known))
+        assertFalse(inRepo("/home/me/notes", known))
+        // Only the machine knows whether a folder nobody asked it about is in one.
+        assertFalse(inRepo("/home/me/api/src", known))
     }
 
     @Test

@@ -481,9 +481,9 @@ private fun SessionRow(hubs: HubRepository, placed: Placed, commands: Commands, 
         }
     }
     if (closing) {
-        CloseSession(session.name, onDismiss = { closing = false }) {
+        CloseSession(session.name, session.worktree, onDismiss = { closing = false }) { removeWorktree ->
             closing = false
-            commands.send { hubs.closeSession(key) }
+            commands.send { hubs.closeSession(key, removeWorktree) }
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
@@ -37,6 +39,7 @@ import dev.miniphant.app.Start
 import dev.miniphant.app.Starts
 import dev.miniphant.app.folderName
 import dev.miniphant.app.foldersFor
+import dev.miniphant.app.inRepo
 import dev.miniphant.app.lacks
 import dev.miniphant.app.longPath
 import dev.miniphant.app.modelsFor
@@ -52,6 +55,7 @@ import uniffi.mphant_ffi.Folders
 import uniffi.mphant_ffi.Harness
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.NewSession
+import uniffi.mphant_ffi.NewWorktree
 import uniffi.mphant_ffi.SetUpStep
 import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Viewport
@@ -115,6 +119,8 @@ fun NewSessionScreen(
     var browsing by rememberSaveable { mutableStateOf<String?>(null) }
     var picked by rememberSaveable(stateSaver = pickedSaver) { mutableStateOf(Picked()) }
     var lacking by remember { mutableStateOf<Harness?>(null) }
+    var ownTree by rememberSaveable { mutableStateOf(false) }
+    var branch by rememberSaveable { mutableStateOf("") }
 
     val from = browsing
     if (machine != null && from != null) {
@@ -139,20 +145,25 @@ fun NewSessionScreen(
     val place = if (machine != null && known != null && cwd != null) Starts.placeOf(machine.id, longPath(cwd, known.home)) else null
     val starts by habits.starts.flow.collectAsStateWithLifecycle()
     val start = remember(starts, picked, place, known) { starts.next(picked, place, known?.harnesses.orEmpty()) }
-    val context = LocalContext.current
-    val window = LocalWindowInfo.current.containerSize
-    val dark = Theme.colors.dark
-    fun viewport(): Viewport {
-        val size = TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null)
-        return Viewport(size.cols, size.rows, dark)
-    }
+    val repo = known != null && cwd != null && inRepo(longPath(cwd, known.home), known.folders)
+    // Chosen for a folder, not for whatever is chosen after one that has no repository.
+    LaunchedEffect(repo, known != null) { if (known != null && !repo) ownTree = false }
+    val viewport = rememberViewport()
     fun start() {
         val where = cwd ?: return
         val id = machine?.id ?: return
         commands.send {
             val opened = hubs.newSession(
                 id,
-                NewSession(where, start.agent.ifEmpty { null }, start.model, start.effort, viewport = viewport(), vim = habits.vim.value),
+                NewSession(
+                    where,
+                    start.agent.ifEmpty { null },
+                    start.model,
+                    start.effort,
+                    viewport = viewport(),
+                    vim = habits.vim.value,
+                    worktree = if (repo && ownTree) NewWorktree(branch.trim().ifEmpty { null }) else null,
+                ),
             )
             if (place != null) habits.starts.value = habits.starts.value.after(place, start)
             onOpened(SessionKey(id, opened))
@@ -192,6 +203,11 @@ fun NewSessionScreen(
                     onModel = { picked = Picked(start.agent, it, start.effort.orEmpty()) },
                     onEffort = { picked = Picked(start.agent, start.model.orEmpty(), it) },
                     onMachine = { chosenMachine = it },
+                    repo = repo,
+                    ownTree = ownTree,
+                    onOwnTree = { ownTree = it },
+                    branch = branch,
+                    onBranch = { branch = it },
                 )
             }
             if (commands.busy) {
@@ -236,6 +252,20 @@ fun NewSessionScreen(
     )
 }
 
+/** Says how large the terminal of a session opened here is to be. */
+@Composable
+fun rememberViewport(): () -> Viewport {
+    val context = LocalContext.current
+    val window = LocalWindowInfo.current.containerSize
+    val dark = Theme.colors.dark
+    return remember(context, window, dark) {
+        {
+            val size = TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null)
+            Viewport(size.cols, size.rows, dark)
+        }
+    }
+}
+
 private val pickedSaver = listSaver<Picked, String?>(save = { listOf(it.agent, it.model, it.effort) }, restore = { Picked(it[0], it[1], it[2]) })
 
 /** The folders [query] finds, or those used last, with the one chosen among them; at the end the way to all others. */
@@ -259,7 +289,7 @@ private fun FolderCard(
         }
         for (folder in found) {
             row {
-                FolderCell(folder.path, known.home, folder.usedAt, isRepo(machine, folder.path), onClick = { onChoose(folder.path) }) {
+                FolderCell(folder.path, known.home, folder.usedAt, folder.repo || isRepo(machine, folder.path), onClick = { onChoose(folder.path) }) {
                     if (folder.path == chosen) EndIcon(R.drawable.ic_check, Theme.colors.accent)
                 }
             }
@@ -277,7 +307,11 @@ private fun FolderCard(
     }
 }
 
-/** Which agent runs, with which model and effort, and on which of the [able] machines: a row each, with a menu. */
+/**
+ * Which agent runs, with which model and effort, for a folder in a [repo]
+ * whether in a working tree of its own and on which branch, and on which of
+ * the [able] machines: a row each.
+ */
 @Composable
 private fun StartCard(
     options: StartOptions,
@@ -290,11 +324,16 @@ private fun StartCard(
     onModel: (String) -> Unit,
     onEffort: (String) -> Unit,
     onMachine: (String) -> Unit,
+    repo: Boolean,
+    ownTree: Boolean,
+    onOwnTree: (Boolean) -> Unit,
+    branch: String,
+    onBranch: (String) -> Unit,
 ) {
     val harness = options.harnesses.find { it.name == start.agent }
     val shell = stringResource(R.string.shell)
     val default = stringResource(R.string.default_choice)
-    SettingsGroup(label = null) {
+    SettingsGroup(label = null, footer = if (repo && ownTree) stringResource(R.string.own_tree_hint) else null) {
         row {
             SelectRow(
                 stringResource(R.string.new_session_agent),
@@ -356,6 +395,20 @@ private fun StartCard(
                         MenuItem(default, onClick = { pick("") }, chosen = start.effort == null, note = ownEffort?.let(::effortTitle))
                         for (effort in model.efforts) MenuItem(effortTitle(effort), onClick = { pick(effort) }, chosen = effort == start.effort)
                     }
+                }
+            }
+        }
+        if (repo) {
+            row { SwitchRow(stringResource(R.string.own_tree), ownTree, onOwnTree, icon = R.drawable.ic_git_branch) }
+            if (ownTree) {
+                row {
+                    Field(
+                        branch,
+                        onBranch,
+                        stringResource(R.string.own_tree_branch),
+                        Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x8, bottom = Theme.space.x12),
+                        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    )
                 }
             }
         }
