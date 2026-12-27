@@ -721,6 +721,12 @@ impl Desk {
             _ => 0,
         });
         out.append(&mut unread);
+        for (session, terminal) in &mut self.terminals {
+            // The answer was lost with the connection.
+            if terminal.question.is_none() && connected.contains(&session.machine.as_str()) {
+                terminal.asked = false;
+            }
+        }
         self.drop_joining();
         // What they ask is told in the sidebar, whether they are open or not.
         let waiting: Vec<_> = self

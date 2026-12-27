@@ -1031,6 +1031,42 @@ fn a_question_is_asked_for_again_when_the_hub_says_that_it_waits() {
 }
 
 #[test]
+fn a_question_that_was_lost_with_the_connection_is_asked_for_again() {
+    let connects = |app: &mut App, connected: bool| {
+        let mut machines = app.desk.machines.clone();
+        machines[0].connected = connected;
+        app.machines(machines).to_vec()
+    };
+    // Another one waits on that machine, out of sight.
+    let ask = [mac("1"), mac("3")].map(Effect::AskQuestion);
+    for is_told in [true, false] {
+        let mut app = asking();
+        app.status(Status::Blocked);
+        assert_eq!(connects(&mut app, false), []);
+        if is_told {
+            app.desk.set_question(&mac("1"), None);
+        }
+        assert_eq!(connects(&mut app, true), ask);
+        assert_eq!(connects(&mut app, true), [], "once is enough");
+        app.desk.set_question(&mac("1"), None);
+        assert_eq!(connects(&mut app, true), [], "the hub could not say");
+        assert_eq!(connects(&mut app, false), []);
+        assert_eq!(connects(&mut app, true), ask);
+
+        // One on show stays as it is.
+        app.desk.set_question(&mac("1"), Some(question("q1")));
+        app.desk.set_question(&mac("3"), Some(question("q3")));
+        app.keys("j");
+        let card = app.window().question;
+        assert!(card.as_ref().is_some_and(|card| card.chosen == 1));
+        assert_eq!(connects(&mut app, false), []);
+        assert_eq!(app.window().question, card);
+        assert_eq!(connects(&mut app, true), []);
+        assert_eq!(app.window().question, card);
+    }
+}
+
+#[test]
 fn tab_shows_the_agents_own_dialog_instead_of_the_card() {
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
