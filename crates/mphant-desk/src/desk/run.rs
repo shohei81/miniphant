@@ -353,7 +353,7 @@ impl Desk {
                 let tabs = self.layout.tab_count();
                 let current = self.layout.current();
                 self.select_tab(match count {
-                    Some(tab) => (tab as usize).saturating_sub(1),
+                    Some(tab) => return self.go_to_tab(tab),
                     None if command == "tab.next" => (current + 1) % tabs,
                     None => (current + tabs - 1) % tabs,
                 });
@@ -506,8 +506,7 @@ impl Desk {
                 } else if let Some(group) = command.strip_prefix("group.") {
                     self.show_group_named(group);
                 } else if let Some(tab) = command.strip_prefix("tab.") {
-                    let tab: usize = tab.parse().unwrap_or(1);
-                    self.select_tab(tab - 1);
+                    self.go_to_tab(tab.parse().unwrap_or(1));
                 } else {
                     self.read(command, count, out);
                 }
@@ -886,6 +885,20 @@ impl Desk {
         let near = self.similar(&tried.wanted, tried.near.into_iter());
         let near = near.map_or_else(String::new, |near| format!("{near} "));
         self.say(&format!("{near}{text}{problem}"), true);
+    }
+
+    /// By its number, from 1.
+    fn go_to_tab(&mut self, number: u32) {
+        match (number as usize).max(1) - 1 {
+            tab if tab < self.layout.tab_count() => self.select_tab(tab),
+            _ => self.say(&self.last_tab(), true),
+        }
+    }
+
+    /// There is no tab of the number asked for.
+    pub(super) fn last_tab(&self) -> String {
+        let text = self.tr("The last tab is number {}", "最後のタブは{}番です");
+        text.replace("{}", &self.layout.tab_count().to_string())
     }
 
     fn select_tab(&mut self, tab: usize) {

@@ -11,7 +11,7 @@ use super::keys::DEEPEST;
 use super::near::Near;
 use super::overview::Group;
 use super::run::{New, Where};
-use super::{Desk, Land, Over, label};
+use super::{Content, Desk, Land, Over, label};
 use crate::clock::Instant;
 use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
@@ -546,10 +546,7 @@ impl Desk {
             Takes::Model => self.model_named(rest),
             Takes::Setting => self.read_setting(rest),
             Takes::Number => match rest.parse::<u32>() {
-                Ok(number) if number as usize > self.layout.tab_count() => {
-                    let text = self.tr("The last tab is number {}", "最後のタブは{}番です");
-                    Err(text.replace("{}", &self.layout.tab_count().to_string()))
-                }
+                Ok(number) if number as usize > self.layout.tab_count() => Err(self.last_tab()),
                 Ok(number) if full == "tabmove" => Ok(Order::MoveTab(number)),
                 Ok(number) => Ok(run(Some(number)).expect("it is a command")),
                 Err(_) => {
@@ -1331,6 +1328,17 @@ impl Desk {
                 force,
                 tree,
             } => self.end_all(sessions, End { force, tree }, out),
+            // It cannot stand in two windows side by side.
+            Order::Go(session, place)
+                if place != Where::Tab
+                    && !self.sidebar.focused
+                    && matches!(&self.pane().content, Content::Session(here) if *here == session) =>
+            {
+                let name = self.info(&session).map_or_else(String::new, label);
+                let name = format!("{}  {name}", self.number_of(&session));
+                let text = self.tr("{} is on show here", "{}はここに表示されています");
+                self.say(&text.replace("{}", &name), false);
+            }
             Order::Go(session, place) => self.go_to_session(session, place, out),
             Order::Open(view, line, place) => {
                 let sessions = self.sessions().map(|(_, info)| info.name.clone());

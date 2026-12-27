@@ -151,6 +151,32 @@ fn what_is_no_command_is_said_and_nothing_runs() {
 }
 
 #[test]
+fn what_is_not_there_or_is_here_already_is_said() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    app.runs("read.close");
+    for line in ["vs 1", "sp mini", "b 1"] {
+        app.runs("line.open");
+        app.types(line);
+        app.keys("<CR>");
+        assert_eq!(app.message(), "1  omp  miniphant is on show here", "{line}");
+        assert_eq!(app.views(), ["1*"], "{line}");
+    }
+    app.runs("sidebar.focus");
+    app.runs("line.open");
+    app.types("b 1");
+    app.keys("<CR>");
+    assert!(!app.shown().sidebar.focused, "it went there");
+    app.runs("tab.new");
+    for keys in ["9gt", "<Space>9"] {
+        app.runs("diff.show");
+        app.desk.message = None;
+        app.keys(keys);
+        assert_eq!(app.message(), "The last tab is number 2", "{keys}");
+    }
+}
+
+#[test]
 fn sessions_go_by_number_and_name() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.hits("<Space>uh");
