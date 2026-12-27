@@ -202,7 +202,7 @@ until_row "$(either "Remove from everywhere" "すべてのマシンから外す"
 key Return
 shows "whom it let in" "$(either "It let these in" "このデバイスが追加したデバイスです")"
 shot remove-device 1
-key Return
+key Tab Return
 at air
 shows "air is told" "$(either "This device was removed by studio" "このデバイスはstudioから外されました")"
 shot removed 1
@@ -227,7 +227,7 @@ until_row "$(either "Remove from all my devices" "すべてのデバイスから
 shot settings-machine 0.6
 key Return
 shot remove-machine 0.8
-key Return
+key Tab Return
 sleep 1
 at kitchen
 shows "gone on the other, which says so" "$(either "build-01 was taken off this device" "build-01はこのデバイスから外れました")"
@@ -237,7 +237,7 @@ devices_page
 until_row "$(either "Leave your other devices" "自分のデバイスから抜ける")"
 key Return
 shot leave 0.8
-key Return
+key Tab Return
 sleep 2
 is "kitchen has its own machine only" "$(machines)" "kitchen "
 shot left 1

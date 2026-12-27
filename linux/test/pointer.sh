@@ -24,6 +24,18 @@ at() {
     xdotool click --repeat "${3:-1}" --delay 80 1
     sleep 1
 }
+# steps: clicks the line of the steps, right of its words, and scrolls up to it
+# where a long answer has pushed it out of the window.
+steps() {
+    for _ in $(seq 20); do
+        # shellcheck disable=SC2046 # two numbers
+        set -- $(python3 test/drive.py spot "Searched once" button)
+        [ "${2:-0}" -gt 120 ] && break
+        xdotool mousemove 1500 700 click 4
+        sleep 0.3
+    done
+    at 2000 "${2:-0}"
+}
 state() { # of a switch: its name
     python3 test/drive.py read "check box" | grep "^check box.$1" | grep -q checked && echo on || echo off
 }
@@ -57,13 +69,12 @@ say "Why does it fail?"
 press Send
 shows "a message is sent" "Searched once"
 sleep 3
-# Right of its words.
-at 2000 266
+steps
 python3 test/drive.py read button | grep "^button.Searched once" | grep -q expanded &&
     told 0 "the steps open wherever their line is clicked" ||
     told 1 "the steps open wherever their line is clicked" "they are shut"
 shot steps
-at 2000 266
+steps
 press "Message Claude Code"
 say "ask"
 press Send
