@@ -85,7 +85,7 @@ impl Place {
 
     /// The id for the next terminal. It is written down before it is used,
     /// so that none comes twice, whatever happens then.
-    pub(crate) fn next_id(&self) -> Result<u64> {
+    pub(crate) fn next_id(&mut self) -> Result<u64> {
         let path = self.folder.join("next");
         let id = match fs::read_to_string(&path) {
             Ok(text) => (text.trim().parse())

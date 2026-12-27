@@ -2,8 +2,10 @@
 //! home of its own and leaves nothing running.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
@@ -371,6 +373,97 @@ async fn ids_go_on_after_the_host_restarted() {
     while next(&mut events).await != HostEvent::Gone {}
     let (host, _events) = home.connect().await;
     assert_eq!(host.open(shell("true")).await.unwrap(), 4);
+}
+
+/// Has the host wait for the next number until it is written here.
+struct Numbers(std::path::PathBuf);
+
+impl Numbers {
+    fn of(home: &Home) -> Self {
+        let path = home.path.join("terminals/next");
+        let _ = fs::remove_file(&path);
+        let made = Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        Self(path)
+    }
+
+    /// Once the host reads. Dropped, it reads that there is none.
+    async fn asked(&self) -> fs::File {
+        let mut open = OpenOptions::new();
+        // Without a reader there is an error instead of a wait.
+        open.write(true).custom_flags(libc::O_NONBLOCK);
+        let mut asked = None;
+        eventually("the host wants a number", || {
+            asked = open.open(&self.0).ok();
+            asked.is_some()
+        })
+        .await;
+        asked.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn terminals_go_on_while_another_one_opens() {
+    let home = Home::new("opens");
+    let (host, mut events) = home.connect().await;
+    held(&mut events).await;
+    let script = "while read line; do echo \"got $line\"; done";
+    let id = host.open(shell(script)).await.unwrap();
+    let numbers = Numbers::of(&home);
+    let opening = tokio::spawn({
+        let host = host.clone();
+        async move { host.open(shell("true")).await }
+    });
+    let mut number = numbers.asked().await;
+    host.write(id, b"this\n".to_vec());
+    let goes_on = timeout(Duration::from_secs(3), output(&mut events, "got this")).await;
+    assert!(goes_on.is_ok(), "it waits for the one that opens");
+    number.write_all(b"7").unwrap();
+    drop(number);
+    assert_eq!(opening.await.unwrap().unwrap(), 7);
+
+    // However many open at once, each has a number of its own.
+    let mut all = JoinSet::new();
+    for _ in 0..16 {
+        let host = host.clone();
+        all.spawn(async move { host.open(shell("true")).await.unwrap() });
+    }
+    let mut ids = timeout(LONG, all.join_all()).await.unwrap();
+    ids.sort();
+    assert_eq!(ids, (8..24).collect::<Vec<u64>>());
+}
+
+#[tokio::test]
+async fn a_terminal_that_opens_as_the_host_is_stopped_ends_with_the_others() {
+    let home = Home::new("ends");
+    let (host, mut events) = home.connect().await;
+    held(&mut events).await;
+    let id = host.open(shell("sleep 100")).await.unwrap();
+    let numbers = Numbers::of(&home);
+    let opening = tokio::spawn({
+        let host = host.clone();
+        async move { host.open(shell("sleep 100")).await }
+    });
+    let mut number = numbers.asked().await;
+    let stopping = tokio::spawn({
+        let home = home.path.clone();
+        async move { stop(&home).await }
+    });
+    let ended = timeout(Duration::from_secs(5), exited(&mut events, id)).await;
+    assert!(ended.is_ok(), "it waits for the one that opens");
+    number.write_all(b"7").unwrap();
+    drop(number);
+    let _ = opening.await.unwrap();
+    let mut late = None;
+    loop {
+        match next(&mut events).await {
+            HostEvent::Held(held) => late = Some(held.pid),
+            HostEvent::Gone => break,
+            _ => {}
+        }
+    }
+    stopping.await.unwrap().unwrap();
+    assert!(!is_alive(late.expect("it is told of before it ends")));
 }
 
 /// Prints a long sequence of numbers and then creates `done`.

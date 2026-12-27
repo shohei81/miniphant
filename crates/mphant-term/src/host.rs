@@ -10,7 +10,7 @@ use std::fs::{self, Permissions};
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,11 +22,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::Child;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::place::Place;
-use crate::pty::{self, Program};
+use crate::pty::{self, Program, Pty};
 use crate::wire::{self, GREETING, Label, Order, Reply, Request, Role};
 use crate::{Held, HostEvent, Size};
 
@@ -82,7 +82,8 @@ pub(crate) async fn serve_for(home: &Path, idle: Duration) -> Result<()> {
     fs::set_permissions(&socket, Permissions::from_mode(0o600)).with_context(named)?;
 
     let keeper = Arc::new(Keeper {
-        place,
+        place: Mutex::new(place),
+        socket: socket.clone(),
         state: Mutex::default(),
         changed: watch::Sender::new(()),
     });
@@ -112,7 +113,11 @@ pub(crate) async fn serve_for(home: &Path, idle: Duration) -> Result<()> {
 }
 
 struct Keeper {
-    place: Place,
+    /// Locked while it gives a number.
+    place: Mutex<Place>,
+    socket: PathBuf,
+    /// Never locked for what takes its time: every terminal's output and
+    /// input goes by here.
     state: Mutex<State>,
     /// Told whenever a terminal or the hub comes or goes.
     changed: watch::Sender<()>,
@@ -124,6 +129,8 @@ struct State {
     hub: Option<Hub>,
     /// How many hubs there were.
     hubs: u64,
+    /// Terminals that are not among them yet.
+    opening: usize,
     /// Closed terminals whose programs have not all ended.
     ending: usize,
     /// The host ends; it takes nothing on any more.
@@ -237,14 +244,14 @@ impl Keeper {
     async fn ask(self: Arc<Self>, mut stream: UnixStream) -> Result<()> {
         let frame = timeout(PATIENCE, wire::read_frame(&mut stream)).await??;
         let reply = match wire::read_message(frame) {
-            Ok(request) => self.answer(request),
+            Ok(request) => self.answer(request).await,
             Err(error) => Reply::Failed(format!("{error:#}")),
         };
         stream.write_all(&wire::message(&reply)?).await?;
         Ok(())
     }
 
-    fn answer(self: &Arc<Self>, request: Request) -> Reply {
+    async fn answer(self: &Arc<Self>, request: Request) -> Reply {
         match request {
             Request::Open {
                 argv,
@@ -252,10 +259,15 @@ impl Keeper {
                 cwd,
                 size,
                 labels,
-            } => match self.open(&argv, &env, &cwd, size, labels) {
-                Ok(id) => Reply::Opened(id),
-                Err(error) => Reply::Failed(format!("{error:#}")),
-            },
+            } => {
+                let keeper = self.clone();
+                let opened =
+                    spawn_blocking(move || keeper.open(&argv, &env, &cwd, size, labels)).await;
+                match opened.map_err(Into::into).flatten() {
+                    Ok(id) => Reply::Opened(id),
+                    Err(error) => Reply::Failed(format!("{error:#}")),
+                }
+            }
             Request::Report(Label { id, key, value }) => {
                 let mut state = self.state();
                 let Some(terminal) = state.terminals.get_mut(&id) else {
@@ -272,6 +284,8 @@ impl Keeper {
         }
     }
 
+    /// Opens a terminal: see [`crate::Host::open`]. Blocks while the number is
+    /// written down and the program started.
     fn open(
         self: &Arc<Self>,
         argv: &[String],
@@ -280,19 +294,56 @@ impl Keeper {
         size: Size,
         labels: BTreeMap<String, String>,
     ) -> Result<u64> {
-        let mut state = self.state();
-        if state.leaving {
-            bail!("the terminal host is about to end");
+        {
+            let mut state = self.state();
+            if state.leaving {
+                bail!("the terminal host is about to end");
+            }
+            state.opening += 1;
         }
-        let id = self.place.next_id()?;
+        let started = self.start(argv, env, cwd, size);
+        let mut state = self.state();
+        state.opening -= 1;
+        let opened = started.and_then(|(id, pty)| {
+            self.hold(&mut state, id, pty, size, labels)?;
+            Ok(id)
+        });
+        drop(state);
+        self.changed.send_replace(());
+        opened
+    }
+
+    /// Starts a program in a terminal that nobody knows of yet, and gives it
+    /// its number.
+    fn start(
+        &self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: &Path,
+        size: Size,
+    ) -> Result<(u64, Pty)> {
+        let place = self.place.lock();
+        let id = place.unwrap_or_else(PoisonError::into_inner).next_id()?;
         let pty = pty::spawn(&Program {
             id,
-            socket: &self.place.socket,
+            socket: &self.socket,
             argv,
             env,
             cwd,
             size,
         })?;
+        Ok((id, pty))
+    }
+
+    /// Takes a new terminal among the others.
+    fn hold(
+        self: &Arc<Self>,
+        state: &mut State,
+        id: u64,
+        pty: Pty,
+        size: Size,
+        labels: BTreeMap<String, String>,
+    ) -> Result<()> {
         let (input, typed) = mpsc::unbounded_channel();
         let mut terminal = Terminal {
             pid: pty.child.id().context("the program is gone")?,
@@ -320,10 +371,12 @@ impl Keeper {
         let typing = write_all(terminal.master.clone(), typed, terminal.unwritten.clone());
         state.tell(&HostEvent::Held(terminal.held(id)));
         state.terminals.insert(id, terminal);
-        drop(state);
         tokio::spawn(pump.run(typing));
-        self.changed.send_replace(());
-        Ok(id)
+        if state.leaving {
+            // The others were closed while it opened.
+            self.close(state, id);
+        }
+        Ok(())
     }
 
     /// Ends a terminal: see [`crate::Host::close`].
@@ -445,7 +498,7 @@ impl State {
     /// How long the host still waits for something to do; None while it has
     /// something.
     fn patience(&self, idle: Duration) -> Option<Duration> {
-        if !self.terminals.is_empty() || self.ending > 0 {
+        if !self.terminals.is_empty() || self.opening + self.ending > 0 {
             None
         } else if self.leaving {
             Some(Duration::ZERO)
