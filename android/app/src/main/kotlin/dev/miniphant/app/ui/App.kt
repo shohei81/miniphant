@@ -186,6 +186,9 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
         open(Screen.Connected(machine, meant.takeIf { it != machine }))
     }
 
+    // What was written to a session that has ended, for the next one that is started.
+    var carried by remember { mutableStateOf<SessionKey?>(null) }
+
     // Like every copy of a link it stays out of saved state.
     var offered by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(requested) {
@@ -222,6 +225,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
             Screen.Home -> HomeScreen(
                 hubs,
                 app.questions,
+                app.drafts,
                 app.updates,
                 machines,
                 page,
@@ -232,7 +236,11 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     agentScreen = { open(Screen.SessionPart(Part.Screen, it)) },
                     changes = { open(Screen.SessionPart(Part.Changes, it)) },
                     machine = { open(Screen.Machine(it)) },
-                    newSession = { open(Screen.NewSession()) },
+                    newSession = { open(Screen.NewSession(it)) },
+                    newSessionFor = {
+                        carried = it
+                        open(Screen.NewSession())
+                    },
                     addMachine = { open(Screen.AddMachine()) },
                     settings = { open(Screen.Settings) },
                     earlier = { open(Screen.Earlier(it)) },
@@ -245,9 +253,16 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 machines,
                 on = screen.machine,
                 at = screen.folder,
-                onOpened = ::show,
+                onOpened = { opened ->
+                    carried?.let { app.drafts.move(it, opened) }
+                    carried = null
+                    show(opened)
+                },
                 onSetUp = { open(Screen.SetUp(it)) },
-                onBack = { leave() },
+                onBack = {
+                    carried = null
+                    leave()
+                },
             )
 
             is Screen.Earlier -> EarlierScreen(hubs, habits, machines, screen.query, onOpened = ::show, onBack = { leave() })

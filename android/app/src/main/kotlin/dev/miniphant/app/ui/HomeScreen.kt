@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -45,6 +46,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Answer
+import dev.miniphant.app.Drafts
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.Questions
@@ -88,7 +90,10 @@ class HomeWays(
     val agentScreen: (SessionKey) -> Unit,
     val changes: (SessionKey) -> Unit,
     val machine: (String) -> Unit,
-    val newSession: () -> Unit,
+    /** On this machine at first, if one is given. */
+    val newSession: (machine: String?) -> Unit,
+    /** The same, for what was written to a session that has ended. */
+    val newSessionFor: (SessionKey) -> Unit,
     val addMachine: () -> Unit,
     val settings: () -> Unit,
     /** The conversations the agents kept, those with these words first. */
@@ -100,6 +105,7 @@ class HomeWays(
 fun HomeScreen(
     hubs: HubRepository,
     questions: Questions,
+    drafts: Drafts,
     updates: Updates,
     machines: List<MachineState>,
     page: HomePage,
@@ -122,7 +128,7 @@ fun HomeScreen(
                             IconAction(
                                 R.drawable.ic_plus,
                                 stringResource(R.string.new_session),
-                                ways.newSession,
+                                { ways.newSession(null) },
                                 enabled = machines.any { it.active && !it.readOnly },
                             )
                         }
@@ -146,7 +152,7 @@ fun HomeScreen(
                 }
             }
             page == HomePage.Machines -> MachineCards(hubs, updates, machines, ways, padding)
-            else -> Sessions(hubs, questions, updates, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
+            else -> Sessions(hubs, questions, drafts, updates, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
         }
     }
 }
@@ -166,6 +172,7 @@ private class Placed(val machine: MachineState, val session: Session) {
 private fun Sessions(
     hubs: HubRepository,
     questions: Questions,
+    drafts: Drafts,
     updates: Updates,
     machines: List<MachineState>,
     commands: Commands,
@@ -223,6 +230,19 @@ private fun Sessions(
         }
         items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) ->
             ArrivedCard(hubs, from, came, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+        }
+        items(drafts.stranded.entries.toList(), key = { "stranded/${it.key}" }) { (session, draft) ->
+            StrandedCard(
+                draft.text,
+                machines,
+                onSession = {
+                    drafts.move(session, it)
+                    ways.session(it)
+                },
+                onNew = { ways.newSessionFor(session) },
+                onDiscard = { drafts.discard(session) },
+                Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12),
+            )
         }
         item(key = "search") {
             SearchField(query, { query = it }, stringResource(R.string.search), Modifier.padding(horizontal = Theme.space.x16))
@@ -319,6 +339,65 @@ private fun Sessions(
         }
     }
 }
+
+/** The [text] of what came back from a session that has ended, and the ways to send it all the same: to one of the others, or to a new one. */
+@Composable
+private fun StrandedCard(
+    text: String,
+    machines: List<MachineState>,
+    onSession: (SessionKey) -> Unit,
+    onNew: () -> Unit,
+    onDiscard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    CardOf(modifier) {
+        Column(Modifier.padding(Theme.space.x16), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            Text(stringResource(R.string.stranded_title), Modifier.semantics { heading() }, style = Theme.type.strong)
+            Text(text, style = Theme.type.step, maxLines = STRANDED_LINES, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.stranded_why), style = Theme.type.label, color = Theme.colors.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+                PillButton(stringResource(R.string.stranded_choose), { choosing = true }, kind = ButtonKind.Primary, small = true)
+                PillButton(stringResource(R.string.discard), onDiscard, kind = ButtonKind.Danger, small = true)
+            }
+        }
+    }
+    if (!choosing) return
+    LowerSheet(onDismiss = { choosing = false }) {
+        SheetTitle(stringResource(R.string.stranded_choose)) {
+            IconAction(R.drawable.ic_x, stringResource(R.string.close), { choosing = false }, tint = Theme.colors.secondary)
+        }
+        LazyColumn(Modifier.weight(1f, fill = false).navigationBarsPadding()) {
+            item {
+                SettingsRow(
+                    stringResource(R.string.new_session),
+                    icon = R.drawable.ic_plus,
+                    onClick = {
+                        choosing = false
+                        onNew()
+                    },
+                ) {}
+            }
+            for (machine in machines.filter { it.controllable }) {
+                items(machine.sessions.filter { it.agent != null }, key = { "${machine.id}/${it.id}" }) { session ->
+                    ListRow(
+                        session.name,
+                        listOf(session.runs(LocalResources.current), machine.name).joinToString(" · "),
+                        onClick = {
+                            choosing = false
+                            onSession(SessionKey(machine.id, session.id))
+                        },
+                        mark = session.mark,
+                        activeAt = session.activeAt,
+                    ) { AgentTile(session.agent) }
+                }
+            }
+        }
+    }
+}
+
+/** How much of what came back its card shows. */
+private const val STRANDED_LINES = 3
 
 /** Narrows the list down to one machine. */
 @Composable

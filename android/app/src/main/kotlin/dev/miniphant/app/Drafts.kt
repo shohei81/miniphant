@@ -68,8 +68,8 @@ data class Outgoing(
     val sent: Boolean = false,
 )
 
-/** What is kept of a draft over the end of the app: the text, and why it came back if the user was not told yet. */
-data class Kept(val text: String, val why: Unsent? = null)
+/** What is kept of a draft over the end of the app: the text, whether it [cameBack], and why if the user was not told yet. */
+data class Kept(val text: String, val why: Unsent? = null, val cameBack: Boolean = why != null)
 
 /** What the user is about to send to one session, and what they sent that the hub has not answered yet. */
 @Stable
@@ -88,10 +88,16 @@ class Draft(kept: Kept = Kept("")) {
     /** Why something came back from there, until the user was told. */
     var returned by mutableStateOf(kept.why)
 
+    /** What is written was sent, and came back by itself: it is not to be lost with its session. */
+    private var cameBack = kept.cameBack
+
     /** Every attached file is on the machine. */
     val complete: Boolean get() = attachments.all { it.state is Attachment.State.There }
 
     val empty: Boolean get() = text.isBlank() && attachments.isEmpty()
+
+    /** It can go to another session once its own has ended. */
+    val homeless: Boolean get() = cameBack && !empty
 
     /** What goes to the agent. */
     val prompt: String
@@ -111,6 +117,7 @@ class Draft(kept: Kept = Kept("")) {
         waiting += Outgoing(key, prompt, text.trim(), attachments.toList(), after.takeIf { lands })
         text = ""
         attachments.clear()
+        cameBack = false
     }
 
     /** These are all that have no answer now. */
@@ -122,7 +129,10 @@ class Draft(kept: Kept = Kept("")) {
     }
 
     /** These are not sent any more. */
-    fun returned(prompts: List<WaitingPrompt>, why: Unsent) = giveBack(prompts.map(::known), why)
+    fun returned(prompts: List<WaitingPrompt>, why: Unsent) {
+        cameBack = true
+        giveBack(prompts.map(::known), why)
+    }
 
     /** Puts [prompts] above what is written, and says [why] if it was not the user who took them back. */
     fun giveBack(prompts: List<Outgoing>, why: Unsent?) {
@@ -133,10 +143,22 @@ class Draft(kept: Kept = Kept("")) {
     }
 
     /** Nothing sends what waits any more. Of what went out nobody will know whether it arrived. */
-    fun giveUp() = giveBack(waiting, if (waiting.any { it.sent }) Unsent.Unknown else null)
+    fun giveUp() {
+        cameBack = cameBack || waiting.isNotEmpty()
+        giveBack(waiting, if (waiting.any { it.sent }) Unsent.Unknown else null)
+    }
+
+    /** Puts [words], which were written for another session, above what is written. */
+    fun takeOver(words: String) {
+        text = joined(listOf(words, text))
+    }
 
     /** What the draft is when the app starts again now. */
-    fun kept() = Kept(joined(waiting.map { it.prompt } + prompt), if (waiting.any { it.sent }) Unsent.Unknown else returned)
+    fun kept() = Kept(
+        joined(waiting.map { it.prompt } + prompt),
+        if (waiting.any { it.sent }) Unsent.Unknown else returned,
+        cameBack || waiting.isNotEmpty(),
+    )
 
     /**
      * What was sent and is not in the conversation [messages], in order: each
@@ -197,6 +219,19 @@ class Drafts(
     private val listeners = HashMap<SessionKey, Listener>()
     private val ids = AtomicLong()
 
+    /** What came back from sessions that have ended, to which nothing leads any more. */
+    var stranded by mutableStateOf(emptyMap<SessionKey, Draft>())
+        private set
+
+    init {
+        scope.launch(Dispatchers.Main) { hubs.machines.collect(::sort) }
+    }
+
+    private fun sort(machines: List<MachineState>) {
+        val now = drafts.filter { (session, draft) -> draft.homeless && !machines.mayHave(session) }
+        if (now != stranded) stranded = now
+    }
+
     fun of(session: SessionKey): Draft = drafts.getOrPut(session) { Draft() }
 
     /** Sends [session]'s draft, now or once its machine is there again; [after] as in [Outgoing.after]. */
@@ -227,8 +262,30 @@ class Drafts(
     /** Has on the disk what is written and what waits now. */
     fun keep() {
         val machines = hubs.machines.value
-        val kept = drafts.mapValues { it.value.kept() }.filter { (session, kept) -> kept.text.isNotBlank() && machines.mayHave(session) }
+        val kept = drafts.mapValues { it.value.kept() }.filter { (session, kept) -> kept.text.isNotBlank() && (kept.cameBack || machines.mayHave(session)) }
         if (kept != saved.value) saved.value = kept
+        sort(machines)
+    }
+
+    /** Writes what was written to the session [from] into the composer of [to]. */
+    fun move(from: SessionKey, to: SessionKey) {
+        if (from == to) return
+        val left = drafts.remove(from) ?: return
+        val draft = of(to)
+        draft.takeOver(left.text)
+        if (from.machineId == to.machineId) {
+            draft.attachments.addAll(0, left.attachments)
+        } else {
+            // They are on the other machine: this one gets them, too.
+            for (file in left.attachments) attach(draft, to.machineId, file.uri) {}
+        }
+        keep()
+    }
+
+    /** Forgets what was written to [session]. */
+    fun discard(session: SessionKey) {
+        drafts -= session
+        keep()
     }
 
     /** Hears what becomes of the prompts to [session]. Called on the client core's threads. */
@@ -348,11 +405,12 @@ class Drafts(
         const val LATE = "late"
         const val UNKNOWN = "unknown"
         const val REFUSED = "refused"
+        const val TOLD = "told"
 
         fun encode(drafts: Map<SessionKey, Kept>): String = JSONArray(
             drafts.map { (session, kept) ->
                 val why = when (val why = kept.why) {
-                    null -> emptyList()
+                    null -> if (kept.cameBack) listOf(TOLD) else emptyList()
                     Unsent.Late -> listOf(LATE)
                     Unsent.Unknown -> listOf(UNKNOWN)
                     is Unsent.Refused -> listOf(REFUSED, why.reason)
@@ -370,7 +428,7 @@ class Drafts(
                     REFUSED -> Unsent.Refused(it.getString(4))
                     else -> null
                 }
-                SessionKey(it.getString(0), it.getString(1)) to Kept(it.getString(2), why)
+                SessionKey(it.getString(0), it.getString(1)) to Kept(it.getString(2), why, cameBack = it.length() > 3)
             }
         }
     }

@@ -242,8 +242,12 @@
     <string name="chat_stopped">You stopped it here</string>
     <string name="sends_once_connected">Sends once connected</string>
     <string name="take_back">Put back into the message</string>
-    <string name="unsent_late">It waited for an hour, so it was not sent.</string>
-    <string name="unsent_unknown">The connection broke before the answer. Look whether the agent has it.</string>
+    <string name="unsent_late">Send it now? It waited for an hour.</string>
+    <string name="unsent_unknown">Look whether the agent has it before you send it again. The connection broke off.</string>
+    <string name="stranded_title">Send it to another session?</string>
+    <string name="stranded_why">Its session has ended.</string>
+    <string name="stranded_choose">Choose a session</string>
+    <string name="discard">Discard</string>
     <string name="commands_write">Write out %1$s</string>
 
     <!-- Composer -->

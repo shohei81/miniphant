@@ -51,7 +51,7 @@ class DraftTest {
     fun an_app_that_ends_keeps_what_waits_with_what_is_written() {
         send(1, "one")
         draft.text = "two"
-        assertEquals(Kept("one\n\ntwo"), draft.kept())
+        assertEquals(Kept("one\n\ntwo", cameBack = true), draft.kept())
         assertEquals("one\n\ntwo", Draft(draft.kept()).text)
         // The agent may have it: only the user can tell.
         draft.heard(listOf(waits(1, "one", sent = true)))
@@ -72,6 +72,24 @@ class DraftTest {
         draft.giveUp()
         assertEquals("two", draft.text)
         assertEquals(Unsent.Unknown, draft.returned)
+    }
+
+    @Test
+    fun only_what_came_back_by_itself_outlives_its_session() {
+        draft.text = "a thought"
+        assertFalse(draft.homeless)
+        send(1, "one")
+        draft.giveBack(draft.waiting, why = null)
+        assertFalse(draft.homeless)
+        send(2, "two")
+        draft.returned(listOf(waits(2, "two")), Unsent.Refused("gone"))
+        // Also after the user has read why.
+        draft.returned = null
+        assertTrue(draft.homeless)
+        assertTrue(Draft(draft.kept()).homeless)
+        // Sent again, or emptied, there is nothing to save.
+        draft.text = ""
+        assertFalse(draft.homeless)
     }
 
     @Test
