@@ -13,7 +13,8 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, agy, open_read_only};
+use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, agy, open_read_only, past};
+use crate::agents;
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
 pub(super) fn plain_id(id: &str) -> bool {
@@ -258,6 +259,20 @@ fn since(time: SystemTime, earliest: SystemTime) -> bool {
     time + EARLIER >= earliest
 }
 
+/// Whether the terminal's title `shown` names the conversation `title`, of a
+/// long one perhaps only the beginning: `OC | Please look at every sin…`, or
+/// with three dots.
+fn names(shown: &str, title: &str) -> bool {
+    /// How much of it is left at least.
+    const LEFT: usize = 20;
+    let begins = |(cut, _)| {
+        let mut ends = title.char_indices().skip(LEFT).map(|(end, _)| end);
+        ends.any(|end| shown[..cut].ends_with(&title[..end]))
+    };
+    let mut cuts = shown.match_indices('…').chain(shown.match_indices("..."));
+    !title.is_empty() && (shown.contains(title) || cuts.any(begins))
+}
+
 /// Finds the conversation `writer` has now. `current` is the one found
 /// before, `taken` are those of other terminals. What the harness itself
 /// noted of its terminal or process counts first, then the id it was told
@@ -289,6 +304,16 @@ pub(super) fn choose(
     current: Option<AgentSession>,
     mut found: Vec<Candidate>,
 ) -> Option<AgentSession> {
+    // The one the terminal's title names is open, also before anything is said
+    // in it. Of two that fit, the longer name says more.
+    let named = found.iter().filter_map(|found| {
+        let title = found.title.as_deref()?;
+        let stays = Some(&found.session) == current.as_ref();
+        names(writer.title, title).then_some(((title.len(), stays, found.written), found))
+    });
+    if let Some((_, open)) = named.max_by_key(|(fits, _)| *fits) {
+        return Some(open.session.clone());
+    }
     // What it writes to now was written since then. A turn that is over at
     // once never shows, so what was sent may be all there is to go by.
     let (from, works) = match (writer.turn, writer.sent) {
@@ -323,17 +348,12 @@ pub(super) fn choose(
         found.retain(begun);
     }
     // One begun with this prompt is likelier than one that goes on, the
-    // first one after it above all, and one the terminal's title names
-    // likelier still.
-    let named = |found: &Candidate| {
-        let title = found.title.as_deref().unwrap_or_default();
-        !title.is_empty() && writer.title.contains(title)
-    };
+    // first one after it above all.
     found
         .into_iter()
         .max_by_key(|found| {
             let first = begun(found).then_some(std::cmp::Reverse(found.born));
-            (named(found), first, found.written)
+            (first, found.written)
         })
         .map(|found| found.session)
         .or(current)
@@ -342,8 +362,8 @@ pub(super) fn choose(
 /// The conversation a harness noted for the terminal or the process it runs
 /// in: Claude Code in `sessions/<process>.json`; omp in
 /// `agent/terminal-sessions/<terminal>`, the folder and then the transcript a
-/// line each; Grok Build in `active_sessions.json`, the latest last;
-/// Antigravity by the lock it holds.
+/// line each; Grok Build in `active_sessions.json`; Codex and Antigravity by the
+/// lock they hold.
 fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
     match writer.agent {
         "claude" => {
@@ -384,15 +404,65 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
             }
             let list = roots.grok.parent()?.parent()?.join("active_sessions.json");
             let list: Vec<Active> = serde_json::from_slice(&fs::read(list).ok()?).ok()?;
-            let own = list.into_iter().rfind(|active| active.pid == writer.pid)?;
-            let opened: Timestamp = own.opened_at.parse().ok()?;
-            since(opened.try_into().ok()?, writer.started)
-                .then(|| reference("grok", "id", &own.session_id))
-                .filter(readable)
+            let is_own = |active: &Active| {
+                let opened = active.opened_at.parse::<Timestamp>().ok();
+                active.pid == writer.pid
+                    && opened
+                        .and_then(|at| at.try_into().ok())
+                        .is_some_and(|at| since(at, writer.started))
+            };
+            let own = list.into_iter().filter(is_own);
+            let own = own.map(|active| reference("grok", "id", &active.session_id));
+            let own: Vec<AgentSession> = own.filter(readable).collect();
+            // The latest stands last, but it goes back to one that it has open
+            // without a word here.
+            let named = own.iter().filter(|_| own.len() > 1).filter_map(|one| {
+                let title = grok_title(&roots.grok, &one.value)?;
+                names(writer.title, &title).then_some((title.len(), one))
+            });
+            let named = named.max_by_key(|(fits, _)| *fits).map(|(_, one)| one);
+            named.or(own.last()).cloned()
         }
+        "codex" => codex_noted(&roots.codex, writer.pid),
         "agy" => agy::noted(&roots.agy, writer.pid),
         _ => None,
     }
+}
+
+/// What Grok Build calls its session `id`.
+fn grok_title(root: &Path, id: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Meta {
+        title: String,
+    }
+    let meta = fs::read(root.join(id).join("meta.json")).ok()?;
+    Some(serde_json::from_slice::<Meta>(&meta).ok()?.title)
+}
+
+/// The session Codex shows: it holds a lock `thread-writer-locks/<id>.lock` for
+/// each that it has open, and takes it anew when it goes there. Its subagents
+/// write sessions of their own, which name them as their source.
+fn codex_noted(root: &Path, pid: u32) -> Option<AgentSession> {
+    let locks = root
+        .parent()?
+        .join("thread-writer-locks")
+        .canonicalize()
+        .ok()?;
+    let open = agents::open_files(pid);
+    let lock = |file: &PathBuf| {
+        let id = file.strip_prefix(&locks).ok()?.to_str()?;
+        let id = id.strip_suffix(".lock").filter(|id| plain_id(id))?;
+        Some((fs::metadata(file).ok()?.modified().ok()?, id.to_owned()))
+    };
+    let mut held: Vec<(SystemTime, String)> = open.iter().filter_map(lock).collect();
+    held.sort_unstable();
+    let is_users = |id: &str| {
+        let rollout = open.iter().find(|file| codex_session(file) == Some(id));
+        let first = rollout.and_then(|rollout| first_line(rollout));
+        first.is_none_or(|first| !first["payload"]["source"].is_object())
+    };
+    let shown = held.iter().rev().find(|(_, id)| is_users(id));
+    shown.map(|(_, id)| reference("codex", "id", id))
 }
 
 /// The id a harness goes on with a conversation by. omp's is in the name of
@@ -442,7 +512,7 @@ pub(super) fn pi_path(root: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// The transcripts written since `writer` started for conversations in its
-/// folder.
+/// folder, and those its terminal is named after.
 fn candidates(roots: &Roots, writer: &Writer) -> Vec<Candidate> {
     let file = |path: &Path, session: AgentSession| {
         let meta = fs::metadata(path).ok()?;
@@ -466,13 +536,27 @@ fn candidates(roots: &Roots, writer: &Writer) -> Vec<Candidate> {
             file(path, reference("claude", "id", id)).filter(|c| readable(&c.session))
         })
         .collect(),
-        "codex" => codex_since(&roots.codex, writer.started)
-            .iter()
-            .filter_map(|path| {
+        "codex" => {
+            let written = codex_since(&roots.codex, writer.started);
+            let written = written.iter().filter_map(|path| {
                 let found = file(path, reference("codex", "id", codex_session(path)?))?;
                 (codex_cwd(path)?.as_path() == writer.cwd).then_some(found)
-            })
-            .collect(),
+            });
+            // One that shares a server with others holds no lock itself.
+            let threads = past::codex_in(roots, &writer.cwd.to_string_lossy());
+            let threads = threads.unwrap_or_default().into_iter();
+            let named = threads.filter(|thread| names(writer.title, &thread.title));
+            let named = named.map(|thread| {
+                let used = UNIX_EPOCH + Duration::from_secs(thread.used_at);
+                Candidate {
+                    session: reference("codex", "id", &thread.id),
+                    born: used,
+                    written: used,
+                    title: Some(thread.title),
+                }
+            });
+            written.chain(named).collect()
+        }
         "pi" => {
             let folder = pi_folder(&writer.cwd.to_string_lossy());
             let mut files = newest_first(&roots.pi.join(folder));
@@ -519,7 +603,8 @@ fn codex_cwd(path: &Path) -> Option<PathBuf> {
     Some(cwd.canonicalize().unwrap_or(cwd))
 }
 
-/// The conversations in opencode's database.
+/// The conversations in opencode's database: those that something happened in
+/// since it was started, and those the terminal may be named after.
 fn opencode_since(roots: &Roots, writer: &Writer) -> Result<Vec<Candidate>> {
     if !roots.opencode.is_file() {
         return Ok(Vec::new());
@@ -531,10 +616,14 @@ fn opencode_since(roots: &Roots, writer: &Writer) -> Result<Vec<Candidate>> {
     let db = open_read_only(&roots.opencode)?;
     let mut query = db.prepare(
         "SELECT id, title, time_created, time_updated FROM session \
-         WHERE directory = ?1 AND parent_id IS NULL AND time_updated >= ?2",
+         WHERE directory = ?1 AND parent_id IS NULL \
+         AND (time_updated >= ?2 OR ?3 <> '' AND substr(title, 1, length(?3)) = ?3)",
     )?;
     let earliest = millis(writer.started) - EARLIER.as_millis() as i64;
-    let rows = query.query_map(params![writer.cwd.to_string_lossy(), earliest], |row| {
+    let shown = writer.title.strip_prefix("OC | ").unwrap_or_default();
+    let shown = shown.trim_end_matches('…');
+    let cwd = writer.cwd.to_string_lossy();
+    let rows = query.query_map(params![cwd, earliest, shown], |row| {
         let time = |at: i64| UNIX_EPOCH + Duration::from_millis(at.max(0) as u64);
         Ok(Candidate {
             session: reference("opencode", "id", &row.get::<_, String>(0)?),

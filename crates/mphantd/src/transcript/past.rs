@@ -584,6 +584,19 @@ fn codex(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Those begun in the folder `cwd`.
+pub(super) fn codex_in(roots: &Roots, cwd: &str) -> Result<Vec<Conversation>> {
+    let Some(db) = codex_threads(roots)? else {
+        return Ok(Vec::new());
+    };
+    let mut query = db.prepare(&format!(
+        "{THREADS} AND source IN ('cli', 'vscode') AND cwd = ?1"
+    ))?;
+    let rows = query.query_map([cwd], codex_row)?;
+    let found = rows.filter_map(rusqlite::Result::transpose);
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
 fn codex_one(roots: &Roots, id: &str) -> Result<Option<Conversation>> {
     let Some(db) = codex_threads(roots)? else {
         return Ok(None);

@@ -33,19 +33,27 @@ this order the hub takes
    `~/.claude/sessions/<pid>.json`, omp in
    `~/.omp/agent/terminal-sessions/<tty>`, Grok Build in
    `~/.grok/active_sessions.json`. Antigravity holds a lock on
-   `presence/<id>.lock` for the conversation it shows: the hub looks which of
-   these files the process has open;
+   `presence/<id>.lock` for the conversation it shows, Codex one on
+   `~/.codex/thread-writer-locks/<id>.lock` for each that it has open, the one it
+   went to last with the latest time: the hub looks which of these files the
+   process has open;
 2. the id the agent was started with (`claude --session-id`, `omp
    --session-id`, `pi --session-id`, or the one it goes on with);
-3. the newest transcript in the agent's own directory for that working
+3. the conversation in that working folder that the terminal is named after:
+   opencode and Codex put its name into their title. Grok Build does, too, which
+   tells apart those it has open;
+4. the newest transcript in the agent's own directory for that working
    folder, written since the program started and not taken by another session.
 
-The third rule is not for Antigravity. One that you started by hand with
+The last rule is not for Antigravity. One that you started by hand with
 a shared server (`sharedServer`, off by default) holds no lock itself, so the hub
-shows its terminal only.
+shows its terminal only. Codex started by hand shares one, and holds none either:
+there its title tells.
 
-So an agent you started by hand in a shell has a conversation too, by the
-third rule. The user's own configuration is not touched.
+So an agent you started by hand in a shell has a conversation too. The user's own
+configuration is not touched. What `/resume` chose shows at once, but in two
+cases only with the next prompt: in a pi started by hand, which says nothing of
+it, and in Grok Build when it goes back to one that it has open.
 
 ## The formats
 

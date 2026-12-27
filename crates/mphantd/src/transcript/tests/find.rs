@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::{Timestamp, ZonedDateTime};
+use rusqlite::{Connection, params};
 
 use super::*;
 use crate::transcript::find::{Candidate, choose, claude_folder, readable, reference};
@@ -220,6 +221,173 @@ fn a_conversation_is_told_by_what_is_written_while_its_agent_works() {
     assert_eq!(choose(&titled, None, found).unwrap().value, "ses_2");
 }
 
+fn write(path: PathBuf, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn codex_shows_the_session_whose_lock_it_took_last() {
+    let home = scratch("codex-locks");
+    let roots = Roots::of(&home);
+    let codex = roots.codex.parent().unwrap();
+    // The locks are held by this process.
+    let own = Writer {
+        pid: std::process::id(),
+        turn: Some(at(100)),
+        ..writer("codex")
+    };
+    let hold = |id: &str, taken: u64, source: &str| {
+        let rollout = roots
+            .codex
+            .join(format!("2026/12/27/rollout-2026-12-27T10-54-41-{id}.jsonl"));
+        let line = format!(r#"{{"type":"session_meta","payload":{{"source":{source}}}}}"#);
+        write(rollout.clone(), &line);
+        let lock = codex.join(format!("thread-writer-locks/{id}.lock"));
+        write(lock.clone(), "");
+        let lock = fs::File::options().write(true).open(lock).unwrap();
+        lock.set_modified(at(taken)).unwrap();
+        (lock, fs::File::open(rollout).unwrap())
+    };
+    let nobody = HashSet::new();
+    let now = |current: &str| {
+        let current = reference("codex", "id", current);
+        let found = find(&roots, &own, Some(&current), &nobody);
+        found.unwrap().value
+    };
+    assert_eq!(now("aaaa-1"), "aaaa-1");
+    let first = hold("aaaa-1", 10, r#""cli""#);
+    let _second = hold("bbbb-2", 20, r#""cli""#);
+    assert_eq!(now("aaaa-1"), "bbbb-2");
+    // One that a subagent writes is none the user sees.
+    let _sub = hold("cccc-3", 30, r#"{"subagent":"review"}"#);
+    assert_eq!(now("aaaa-1"), "bbbb-2");
+    // Back in the first.
+    first.0.set_modified(at(40)).unwrap();
+    assert_eq!(now("bbbb-2"), "aaaa-1");
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn codex_with_a_shared_server_shows_the_session_its_terminal_is_named_after() {
+    let home = scratch("codex-title");
+    let roots = Roots::of(&home);
+    let codex = roots.codex.parent().unwrap();
+    fs::create_dir_all(codex).unwrap();
+    let db = Connection::open(codex.join("state_5.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, name TEXT,
+           preview TEXT NOT NULL, cwd TEXT NOT NULL, source TEXT NOT NULL,
+           recency_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);",
+    )
+    .unwrap();
+    for (id, name) in [
+        ("aaaa-1", "Fix the build"),
+        (
+            "bbbb-2",
+            "please have a careful look at every single file of this who…",
+        ),
+    ] {
+        let rollout = codex.join(format!("{id}.jsonl"));
+        write(rollout.clone(), "");
+        let row = params![id, rollout.to_str(), name];
+        let insert = "INSERT INTO threads VALUES (?1, ?2, ?3, 'words', '/work/proj', 'cli', 1, 0)";
+        db.execute(insert, row).unwrap();
+    }
+    let nobody = HashSet::new();
+    let current = reference("codex", "id", "aaaa-1");
+    for (title, id) in [
+        ("work", "aaaa-1"),
+        ("⠸ Fix the build | work", "aaaa-1"),
+        (
+            "please have a careful look at every single fi... | work",
+            "bbbb-2",
+        ),
+    ] {
+        let own = Writer {
+            title,
+            ..writer("codex")
+        };
+        let found = find(&roots, &own, Some(&current), &nobody);
+        assert_eq!(found.unwrap().value, id, "{title}");
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn grok_build_shows_the_session_its_terminal_is_named_after() {
+    let home = scratch("grok-title");
+    let roots = Roots::of(&home);
+    let opened = Timestamp::try_from(at(1)).unwrap().to_string();
+    let mut list = Vec::new();
+    for (id, title) in [
+        ("aaaa-1", "Fix the build"),
+        ("bbbb-2", "Please look at every file of this project"),
+        ("cccc-3", "Say hello"),
+    ] {
+        list.push(serde_json::json!({ "session_id": id, "pid": 1, "opened_at": opened }));
+        let about = serde_json::json!({ "title": title }).to_string();
+        write(roots.grok.join(id).join("meta.json"), &about);
+    }
+    let active = home.join(".grok/active_sessions.json");
+    write(active, &serde_json::json!(list).to_string());
+    let nobody = HashSet::new();
+    for (title, id) in [
+        // The one it went to last, whose name is not known yet.
+        ("grok", "cccc-3"),
+        ("Fix the build - grok", "aaaa-1"),
+        ("⠼ - Responding - Please look at every f… - grok", "bbbb-2"),
+    ] {
+        let own = Writer {
+            title,
+            ..writer("grok")
+        };
+        assert_eq!(find(&roots, &own, None, &nobody).unwrap().value, id);
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn opencode_shows_the_session_its_terminal_is_named_after() {
+    let home = scratch("opencode-title");
+    let roots = Roots::of(&home);
+    fs::create_dir_all(roots.opencode.parent().unwrap()).unwrap();
+    let db = Connection::open(&roots.opencode).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
+           title TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+         INSERT INTO session VALUES
+           ('ses_1', NULL, '/work/proj', 'Fix the build', 1, 1),
+           ('ses_2', NULL, '/work/proj', 'Please look at every single file of this project', 2, 2),
+           ('ses_3', NULL, '/work/proj', 'Say hello', 3, 3),
+           ('ses_4', NULL, '/elsewhere', 'Something else', 4, 4);",
+    )
+    .unwrap();
+    let nobody = HashSet::new();
+    let current = reference("opencode", "id", "ses_3");
+    let find = |title: &str, taken: &HashSet<String>| {
+        // Nothing was said in any of them since it was started.
+        let own = Writer {
+            title,
+            ..writer("opencode")
+        };
+        find(&roots, &own, Some(&current), taken).unwrap().value
+    };
+    assert_eq!(find("OC | Say hello", &nobody), "ses_3");
+    assert_eq!(find("OC | Fix the build", &nobody), "ses_1");
+    assert_eq!(
+        find("OC | Please look at every single file of t…", &nobody),
+        "ses_2"
+    );
+    for title in ["OpenCode", "", "OC | Something else"] {
+        assert_eq!(find(title, &nobody), "ses_3", "{title}");
+    }
+    // Another terminal has it.
+    let taken = HashSet::from(["ses_1".to_owned()]);
+    assert_eq!(find("OC | Fix the build", &taken), "ses_3");
+    fs::remove_dir_all(home).unwrap();
+}
+
 #[test]
 fn two_agents_in_one_folder_never_have_the_same_conversation() {
     let home = scratch("find");
@@ -235,10 +403,6 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         grok: home.join("grok/agent-host/sessions"),
         agy: home.join("agy"),
         claude_state: home.join("claude.json"),
-    };
-    let write = |path: PathBuf, text: &str| {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
     };
     // Linux gives a file the time of its last tick, which is a little before
     // what the clock says.
