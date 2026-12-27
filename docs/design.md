@@ -167,8 +167,31 @@ writes down itself, and its terminal is always one key away.
   does now, and their conversations. While one is at work the session is, too
   ([session-view.md](session-view.md#subagents)). A device that only looks may
   ask.
-- **Usage**: how much of an account's limits is used, as the agents recorded
-  it on that machine. Nothing is asked of their services.
+- **Usage**: how much of an account's limits is used and what is paid by use, as
+  the agents recorded it on that machine
+  ([session-view.md](session-view.md#limits-and-money)). Nothing is asked of their
+  services, and no key is read. The client core puts the answers of all machines
+  together (`crates/mphant-client/src/usage.rs`):
+  - **A quota is a provider and an account**, whichever agents on whichever machines
+    spend it. With each reading goes a hash of what the provider calls the user and
+    the organization and of the e-mail address, the same on every machine; the
+    address itself, the organization's name and the plan only for a device with
+    control.
+  - Two readings are of one account when something both know of it is the same and
+    nothing differs. Unless that is the user and the organization, their windows must
+    not contradict each other either: two of a kind that both ran when the older
+    reading was made and end more than ten minutes apart are of two accounts. One
+    that began later says nothing, as providers start windows over early. Where
+    nothing is known of the account, as from a hub before protocol 22, a window of a
+    day or longer that ends in the same minute tells. What could belong to either of
+    two accounts stays by itself.
+  - **For each window the latest reading counts**; percentages are never added up. A
+    reading from the future, by a clock that is ahead, counts as made when it arrived.
+    A window that is over is unused again. While a longer one over all models is used
+    up, nothing is left of the shorter ones.
+  - **What is paid by use** adds up over agents and machines. It is what the agents
+    worked out from list prices, so the bill may differ, and tokens where they have no
+    price. What a subscription paid is not in it.
 - **Diagnostics** (`Diagnostics`, `mph doctor`): what the hub knows of itself, its
   connections and the way it reads each session, for finding out why something does
   not work, and its latest 100 troubles. Next to nothing is kept for it: a few

@@ -311,6 +311,39 @@ the transcript as well, also when nobody follows the conversation
   at once are the exception.
 - An answer that failed or was cut short says 0 or too little, and does not count.
 
+### Limits and money
+
+`Command::Usage` reads how much of each account's limits is used
+(`crates/mphantd/src/usage.rs`):
+
+| | The numbers | Whose they are |
+| --- | --- | --- |
+| Claude Code | `cachedUsageUtilization` in `~/.claude.json`: the windows by name, those of a single model in `limits`, money in `spend`, before that `extra_usage` | `accountUuid` there; the organization, the address and the plan in `oauthAccount`, if that is the same account |
+| Codex | the last `rate_limits` in a rollout, with `credits`, `individual_limit` and `plan_type` | `creator_user_id` and `creator_account_id`, the workspace, in the rollout's first line |
+| omp | `~/.omp/agent/agent.db`, for every provider it is signed in to: `cache` has the last report of each account for a day, `usage_history` its limits by the hour | in the report's `metadata`; `account_key`, `account_id` and `email`. For ChatGPT its account is the workspace |
+
+- **omp's database** has the logins in it, too. Only the columns with the numbers and
+  the kinds of the logins are read, in one go, and never written. While omp has the
+  file to itself there is no reading.
+- Codex does not change who began a conversation when somebody else goes on with it.
+
+What is paid by use is what they wrote down with this month's conversations, and only
+where a login is a key (`crates/mphantd/src/usage/spent.rs`):
+
+| | Used | A key when |
+| --- | --- | --- |
+| omp | `usage` of `message` and `model_usage`, with `cost.total` | `credential_type` of the message's `credentialId` in `agent.db` is `api_key`; without one, all logins of the provider are |
+| pi | the same | `type` in its `auth.json` is `api_key` |
+| opencode | `cost` and `tokens` of an assistant's `message` | `type` in its `auth.json` is `api` |
+| Claude Code | `message.usage`; the cost of a whole conversation so far in `cost-state`, written when it stops | `~/.claude.json` has a `primaryApiKey`, or a key was approved and nobody is signed in |
+| Codex | `last_token_usage` in `token_count`; no cost | `auth.json` has a key and no `tokens`; a conversation with a plan or a creator does not count |
+
+- A key that only stands in the environment is not seen, but for Claude Code.
+- **Read once**: the hub remembers how far it read each file, and what was used in each
+  quarter of an hour, from which today and this month are cut where the device is. The
+  first time this can be more than a gigabyte. The answer waits three seconds for it;
+  if that is too short, a later one has it. Without a key nothing is read.
+
 ### Earlier conversations
 
 `Command::Conversations` lists the conversations that can be gone on with

@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mphant_protocol::{
     AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, NewSession,
-    NewWorktree, Request, ServerMessage, Session, UsageWindow,
+    NewWorktree, Request, ServerMessage, Session, UsageAccount, UsageReading, UsageSpent, UsageSum,
+    UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -211,8 +212,39 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
                     resets_at: Some(1_700_003_600),
                 }],
             }],
-            readings: vec![],
-            spent: vec![],
+            readings: vec![
+                UsageReading {
+                    harness: "claude".into(),
+                    provider: "anthropic".into(),
+                    account: ann(),
+                    as_of: 1_700_000_000,
+                    windows: vec![],
+                    extra: vec![],
+                },
+                UsageReading {
+                    harness: "omp".into(),
+                    provider: "anthropic".into(),
+                    account: ann(),
+                    as_of: 1_700_000_060,
+                    windows: vec![UsageWindow {
+                        minutes: 300,
+                        models: None,
+                        used_percent: 45,
+                        resets_at: Some(4_000_000_000),
+                    }],
+                    extra: vec![],
+                },
+            ],
+            spent: vec![UsageSpent {
+                harness: "omp".into(),
+                provider: "deepseek".into(),
+                today: UsageSum::default(),
+                month: UsageSum {
+                    cost: Some(1_500_000),
+                    tokens: 900,
+                    unpriced: 0,
+                },
+            }],
         },
         Command::Notify {
             title,
@@ -671,20 +703,53 @@ async fn agents_are_listed_once_all_were_heard() {
     assert_eq!(out.status.code(), Some(1));
 }
 
+fn ann() -> Option<UsageAccount> {
+    Some(UsageAccount {
+        user: Some("ann".into()),
+        org: Some("home".into()),
+        name: Some("ann@example.com".into()),
+        plan: Some("Max 5x".into()),
+        ..UsageAccount::default()
+    })
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn usage_prints_each_window() {
+async fn usage_prints_what_is_left_of_each_account() {
     let (home, _) = start("usage").await;
     let text = home.ok(&["usage"]);
-    assert!(text.starts_with("claude (as of Nov "), "{text}");
+    assert!(text.starts_with("Claude, Max 5x (as of Nov "), "{text}");
     assert!(
-        text.contains("\n   42%  5 hours, starts over Nov "),
+        text.contains(", by omp, claude)\n   55% left  5 hours, starts over "),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "DeepSeek API: 0 tokens today, $1.50 this month (from list prices, by omp)\n"
+        ),
         "{text}"
     );
     assert_eq!(
         home.json(&["usage", "--json"]),
-        json!({ "usage": [{ "agent": "claude", "as_of": 1_700_000_000, "windows": [
-            { "minutes": 300, "models": null, "used_percent": 42, "resets_at": 1_700_003_600 },
-        ]}]})
+        json!({
+            "usage": [{ "agent": "claude", "as_of": 1_700_000_000, "windows": [
+                { "minutes": 300, "models": null, "used_percent": 42, "resets_at": 1_700_003_600 },
+            ]}],
+            "quotas": [{
+                "provider": "anthropic", "name": "Claude", "account": null, "plan": "Max 5x",
+                "as_of": 1_700_000_060,
+                "windows": [{ "minutes": 300, "models": null, "left_percent": 55,
+                    "resets_at": 4_000_000_000_u64, "as_of": 1_700_000_060 }],
+                "extra": [],
+                "seen": [{ "agent": "omp", "as_of": 1_700_000_060 },
+                    { "agent": "claude", "as_of": 1_700_000_000 }],
+            }],
+            "spent": [{
+                "provider": "deepseek", "name": "DeepSeek API",
+                "today": { "cost": null, "tokens": 0, "unpriced": 0 },
+                "month": { "cost": 1.5, "tokens": 900, "unpriced": 0 },
+                "agents": ["omp"],
+            }],
+        })
     );
 }
 

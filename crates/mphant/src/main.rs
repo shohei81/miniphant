@@ -99,7 +99,8 @@ const USAGE: &str = "usage: mph <command>
                              and the latest troubles. It names devices, addresses
                              and folders, and nothing that was said. `mphd doctor`
                              checks the hub's machine
-  usage [--json]             how much of each agent's usage limits is used
+  usage [--json]             how much is left of the limits of each account the agents
+                             use, and what they used by key, by list prices
 <session> is the number shown in `sessions`, e.g. 3
 --json prints one JSON object for scripts, and notices one per line as they come:
 status     {machine, sessions: <count>, needs_you, waiting: [session]}
@@ -126,7 +127,13 @@ notices    {notice: notice}, a line for each
 doctor     {device: {version, protocol, system, now, way, address, ping_us}, hub,
            error}, hub the report, null when there is none and error says why
 usage      {usage: [{agent, as_of, windows: [{minutes, models, used_percent,
-           resets_at}]}]}
+           resets_at}]}], quotas: [{provider, name, account, plan, as_of,
+           windows: [{minutes, models, left_percent, resets_at, as_of}],
+           extra: [{kind, used, limit, left, unit}], seen: [{agent, as_of}]}],
+           spent: [{provider, name, today: {cost, tokens, unpriced}, month,
+           agents}]}, usage what Claude Code and Codex recorded themselves,
+           quotas one for each account whichever agents read it, cost in US
+           dollars and null when nothing has a price
 where a session is {session, agent, name, title, status, cwd, repo, branch,
 worktree, subagents, context: {tokens, window, percent, compact}}, its agent
 null for a shell, worktree whether it has a working tree of its own, subagents
