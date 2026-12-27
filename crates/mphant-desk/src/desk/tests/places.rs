@@ -844,3 +844,94 @@ fn a_screen_in_a_window_of_its_own_is_left_and_found_again_or_closed() {
         assert_eq!(app.views(), ["1", "2*"]);
     }
 }
+
+#[test]
+fn a_session_has_its_number_again_when_its_end_is_undone() {
+    let mut app = beside();
+    app.does("diff.show");
+    app.goes("5G<CR>ma");
+    let there = app.here();
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    app.runs("session.reopen");
+    let [Effect::Start { was, .. }] = &app.effects[..] else {
+        panic!("it starts: {:?}", app.effects);
+    };
+    assert_eq!(was.as_deref(), Some("2"));
+    // While it starts, lists come that do not have it.
+    let response = app.desk.set_machines(app.desk.machines.clone());
+    app.effects.extend(response.effects);
+    obeys(&mut app, "2", "2");
+    assert_eq!(app.views(), ["1", "2*"]);
+    app.desk.go_to_mark('a', &mut Vec::new());
+    assert_eq!(app.here().1, there.1);
+    app.keys(":");
+    app.types("b 1");
+    app.keys("<CR>");
+    assert_eq!(app.views()[0], "1*");
+    app.keys(":");
+    app.types("b 2");
+    app.keys("<CR>");
+    assert_eq!(app.message(), "");
+    // It can end once more, and come back once more.
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    app.runs("session.reopen");
+    assert!(matches!(app.effects[..], [Effect::Start { .. }]));
+}
+
+/// `q` goes up, `<C-o>` goes back.
+#[test]
+fn q_leads_to_the_conversation_a_text_belongs_to_and_not_to_another() {
+    for open in ["diff.show", "file.tree", "agent.steps", "agent.subagents"] {
+        let mut app = App::on(mac("1"), Typing::Normal);
+        app.desk.chats.insert(mac("1"), true);
+        app.goes_to(mac("2"));
+        app.goes_to(mac("1"));
+        app.does(open);
+        let text = app.views();
+        assert_ne!(text, ["1 chat*"], "{open}");
+        app.does("session.alternate");
+        app.does("session.alternate");
+        assert_eq!(app.views(), text, "{open}");
+        assert_eq!(app.back().as_deref(), Some("1 miniphant"), "{open}");
+        app.goes("q");
+        assert_eq!(app.views(), ["1 chat*"], "{open}");
+        app.does("jump.back");
+        assert_eq!(app.views(), text, "{open}");
+        app.does("jump.back");
+        assert_eq!(app.views(), ["2*"], "{open}");
+    }
+}
+
+#[test]
+fn q_leads_from_a_file_to_what_it_was_opened_from() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.does("diff.show");
+    app.goes("14G");
+    let place = app.here();
+    app.goes("<CR>");
+    app.goes_to(mac("2"));
+    app.does("session.alternate");
+    assert_eq!(app.views(), ["file f1.rs*"]);
+    assert_eq!(app.back().as_deref(), Some("changes  mac"));
+    app.goes("q");
+    assert_eq!(app.here(), place);
+    app.goes("q");
+    assert_eq!(app.views(), ["1*"]);
+}
+
+#[test]
+fn closing_the_window_of_a_text_says_how_its_session_comes_back() {
+    for text in [false, true] {
+        let mut app = beside();
+        if text {
+            app.does("diff.show");
+        }
+        app.does("window.close");
+        assert_eq!(app.views(), ["1*"]);
+        assert_eq!(app.message(), "shell  dotfiles goes on. ␣bb shows it again");
+        app.does("session.alternate");
+        assert_eq!(app.views(), ["2*"]);
+    }
+}

@@ -283,7 +283,7 @@ impl Desk {
         if let Content::Text(last) = self.pane().jumps.last().unwrap_or(&Content::Empty)
             && *last == view
         {
-            return self.close_text(out);
+            return self.walk(false, 1, out);
         }
         self.open_view(view, Some(Land::On(target)), Where::Here, out);
     }

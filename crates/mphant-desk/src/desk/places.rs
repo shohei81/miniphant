@@ -198,6 +198,16 @@ impl Pane {
     }
 }
 
+/// Where `q` leads.
+enum Up {
+    /// To a place in the window's list, by its index.
+    Place(usize),
+    /// To this session, which was not in the window.
+    Session(Content),
+    /// The window closes, and the keyboard goes to this one.
+    Close(Option<WindowId>),
+}
+
 impl Desk {
     /// Shows something else in a window, with a way back to what it shows now.
     /// Returns its number from now on.
@@ -405,7 +415,8 @@ impl Desk {
         }
     }
 
-    /// The place `q` leads to in this window, by its index in the list.
+    /// The last place of this window that can be shown, by its index in the
+    /// list.
     fn below(&self, window: WindowId) -> Option<usize> {
         let pane = &self.panes[&window];
         pane.jumps.back.iter().rposition(|jump| {
@@ -438,25 +449,84 @@ impl Desk {
         }
     }
 
-    /// `q`: one step back from what one went to, or its window closes. The only
-    /// one of all has the session the user was in last.
+    /// Where `q` leads from a text: up to what it belongs to. A file, or what
+    /// one subagent does, belongs to the text or the conversation it was opened
+    /// from, all else of a session to its conversation. What is about no session
+    /// leads to the place before.
+    fn above(&self, window: WindowId) -> Up {
+        let pane = &self.panes[&window];
+        let Some(session) = pane.content.session().filter(|of| !self.is_gone(of)) else {
+            return self.below(window).map_or(Up::Close(None), Up::Place);
+        };
+        let is_part = matches!(
+            pane.content,
+            Content::Text(View::File { .. } | View::Subagent { .. })
+        );
+        let own = Content::Session(session.clone());
+        let is_above = |content: &Content| {
+            *content == own
+                || is_part && *content != pane.content && content.session() == Some(session)
+        };
+        for (at, jump) in pane.jumps.back.iter().enumerate().rev() {
+            match jump {
+                Jump::Here(spot) => {
+                    if is_above(&spot.content) && self.beside(window, &spot.content).is_none() {
+                        return Up::Place(at);
+                    }
+                }
+                // The window was opened from there.
+                Jump::Window(from) => {
+                    let pane = self.panes.get(from).filter(|_| at == 0);
+                    if pane.is_some_and(|pane| pane.content.session() == Some(session)) {
+                        return Up::Close(Some(*from));
+                    }
+                }
+            }
+        }
+        match self.beside(window, &own) {
+            Some(beside) => Up::Close(Some(beside)),
+            None => Up::Session(own),
+        }
+    }
+
+    /// `q`: up from what one went to, or its window closes. The only one of all
+    /// has the session the user was in last.
     pub(super) fn close_text(&mut self, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         let here = Jump::Here(self.pane().spot().into());
-        if let Some(at) = self.below(window) {
-            self.step_to(window, at, out);
-        } else if self.panes.len() > 1 {
-            let from = self.came_from(window);
-            self.close_window(window);
-            if let Some(from) = from {
-                self.focus(from);
+        match self.above(window) {
+            Up::Place(at) => {
+                let jumps = &mut self.pane_mut().jumps;
+                let between = &jumps.back[at + 1..];
+                if between.iter().any(|jump| jump.spot().is_some()) {
+                    // The way back goes on leading through what lies between.
+                    let up = jumps.back[at].spot().cloned();
+                    jumps.keep(here);
+                    if let Some(up) = up {
+                        self.restore(window, up, out);
+                    }
+                    return;
+                }
+                self.step_to(window, at, out);
             }
-            return;
-        } else {
-            let mut recent = self.recent.iter();
-            let last = recent.find(|session| !self.is_gone(session));
-            let last = last.map_or(Content::Empty, |last| Content::Session(last.clone()));
-            self.show(window, last);
+            Up::Session(session) => {
+                self.go_in(window, session);
+                return;
+            }
+            Up::Close(to) if self.panes.len() > 1 => {
+                let to = to.or_else(|| self.came_from(window));
+                self.close_window(window);
+                if let Some(to) = to {
+                    self.focus(to);
+                }
+                return;
+            }
+            Up::Close(_) => {
+                let mut recent = self.recent.iter();
+                let last = recent.find(|session| !self.is_gone(session));
+                let last = last.map_or(Content::Empty, |last| Content::Session(last.clone()));
+                self.show(window, last);
+            }
         }
         self.pane_mut().jumps.ahead.push(here);
     }
@@ -476,11 +546,13 @@ impl Desk {
         if !matches!(pane.content, Content::Text(_)) {
             return None;
         }
-        if let Some(at) = self.below(window) {
-            return Some(pane.jumps.back[at].spot()?.content.clone());
-        }
-        let from = self.came_from(window).filter(|from| *from != window)?;
-        Some(self.panes[&from].content.clone())
+        let to = match self.above(window) {
+            Up::Place(at) => return Some(pane.jumps.back[at].spot()?.content.clone()),
+            Up::Session(session) => return Some(session),
+            Up::Close(to) => to.or_else(|| self.came_from(window)),
+        };
+        let to = to.filter(|to| *to != window)?;
+        Some(self.panes[&to].content.clone())
     }
 
     /// The session a text stands over, whose terminal goes on below it.
