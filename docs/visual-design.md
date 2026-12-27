@@ -857,6 +857,11 @@ stands `gauge` in attention with *Context 85 % full · /compact*. The menu of
 with `/` offers the agent's commands above it, 52 a row. A dialog the agent
 opens is a sheet with its live terminal and the row of keys.
 
+**A screen reader** hears a screen's name when it comes, each thing by one name, and an
+answer block by block, as what has no room on the screen is not read with the rest. It
+is told what it does not come to by itself: what an agent asks, that one finished and
+how its answer begins, and what was answered. A swipe and a drag are actions of the row.
+
 **Subagents.** While some are at work, the conversation's foot has a row with `bot` and
 how many, which leads to them; so does the menu, after Execution. Their page is a tree,
 each under the one that started it and 16 further in, those at work first: a spinner,

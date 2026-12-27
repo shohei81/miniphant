@@ -1,5 +1,6 @@
 package dev.miniphant.app.ui
 
+import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.saveable.listSaver
@@ -191,6 +192,10 @@ class Commands(private val scope: CoroutineScope) {
 
     private fun refuse(refusal: HubException) = report(refusal.message.orEmpty())
 }
+
+/** Has a screen reader say [text]: something happened that it does not come to by itself. */
+@Suppress("DEPRECATION") // A live region says what is on show, which this is not.
+fun View.say(text: String) = announceForAccessibility(text)
 
 @Composable
 fun rememberCommands(): Commands {

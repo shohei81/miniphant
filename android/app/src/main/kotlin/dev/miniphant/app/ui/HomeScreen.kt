@@ -33,7 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -46,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Answer
+import dev.miniphant.app.Asked
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
@@ -60,6 +63,7 @@ import dev.miniphant.app.listsEarlier
 import dev.miniphant.app.matches
 import dev.miniphant.app.place
 import dev.miniphant.app.runs
+import dev.miniphant.app.spoken
 import dev.miniphant.app.state
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -215,6 +219,7 @@ private fun Sessions(
     var unfolded by rememberSaveable { mutableStateOf<String?>(null) }
     val open = waiting.find { it.card == unfolded } ?: waiting.firstOrNull()
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
+    Told(all, asked)
     val arrived = rememberArrived(hubs)
     val update by updates.state.collectAsStateWithLifecycle()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
@@ -357,6 +362,27 @@ private fun Sessions(
                 )
             }
         }
+    }
+}
+
+/** Has a screen reader say which of the sessions on show wait or have finished from now on: they only move in the list. */
+@Composable
+private fun Told(all: List<Placed>, asked: Map<SessionKey, Asked>) {
+    val view = LocalView.current
+    val resources = LocalResources.current
+    val now = all.associate { placed ->
+        val name = placed.session.name
+        placed.key to when (placed.session.status) {
+            SessionStatus.BLOCKED -> asked[placed.key]?.let { "$name: ${it.question?.spoken(resources) ?: resources.getString(R.string.waiting_for_answer)}" }
+            SessionStatus.DONE -> resources.getString(R.string.notification_finished_title, name)
+            else -> null
+        }
+    }
+    val before = remember { Ref<Map<SessionKey, String?>>() }
+    LaunchedEffect(now) {
+        val known = before.value.orEmpty()
+        for ((key, words) in now) if (words != null && key in known && words != known[key]) view.say(words)
+        before.value = now
     }
 }
 

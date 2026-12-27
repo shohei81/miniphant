@@ -58,4 +58,12 @@ class QuestionTest {
         assertFalse(isPatch("npm install"))
         assertFalse(isPatch("git diff --stat\nls -l"))
     }
+
+    @Test
+    fun a_long_command_is_said_in_short() {
+        assertEquals("cargo test", inShort("cargo test\n"))
+        assertEquals("set -eu", inShort("set -eu\n" + "echo step\n".repeat(200)))
+        val long = "cargo build --release && ".repeat(20)
+        assertEquals(long.take(100).trimEnd() + "…", inShort(long))
+    }
 }

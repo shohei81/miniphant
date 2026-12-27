@@ -42,10 +42,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +67,7 @@ import dev.miniphant.app.isPatch
 import dev.miniphant.app.labelled
 import dev.miniphant.app.ordered
 import dev.miniphant.app.said
+import dev.miniphant.app.spoken
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
 import uniffi.mphant_ffi.ChoiceKind
@@ -92,10 +96,15 @@ fun Ask(
 ) {
     val question = asked.question
     val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
+    val resources = LocalResources.current
     fun give(choice: Choice, text: String? = null) {
         val seen = question?.seen ?: return
         haptics.performHapticFeedback(if (choice.kind == ChoiceKind.DENY) HapticFeedbackType.Reject else HapticFeedbackType.Confirm)
-        commands.send { questions.answer(key, seen, choice, text) }
+        commands.send {
+            if (questions.answer(key, seen, choice, text) != null) return@send
+            questions.answered.value[key]?.lastOrNull()?.let { view.say(it.spoken(resources)) }
+        }
     }
     val able = enabled && !commands.busy
     val gap = if (compact) Theme.space.x10 else Theme.space.x12
@@ -374,14 +383,10 @@ private fun OwnWords(enabled: Boolean, optional: Boolean, onBack: () -> Unit, on
 /** What was answered, in one quiet line where the card was. */
 @Composable
 fun AnsweredLine(answer: Answer, modifier: Modifier = Modifier) {
-    val said = when (answer.kind) {
-        ChoiceKind.ALLOW -> stringResource(R.string.answered_allowed)
-        ChoiceKind.ALLOW_MORE -> stringResource(R.string.answered_allowed_more)
-        ChoiceKind.DENY -> stringResource(R.string.answered_refused)
-        ChoiceKind.PICK -> answer.label
-    }
+    val resources = LocalResources.current
+    val spoken = answer.spoken(resources)
     Row(
-        modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier.clearAndSetSemantics { contentDescription = spoken },
         horizontalArrangement = Arrangement.spacedBy(Theme.space.x6),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -392,7 +397,7 @@ fun AnsweredLine(answer: Answer, modifier: Modifier = Modifier) {
             tint = Theme.colors.tertiary,
         )
         Text(
-            listOfNotNull(said, answer.about).joinToString(" · "),
+            listOfNotNull(answer.said(resources), answer.about).joinToString(" · "),
             style = Theme.type.second,
             color = Theme.colors.secondary,
             maxLines = 1,

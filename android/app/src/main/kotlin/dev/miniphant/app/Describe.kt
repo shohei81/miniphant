@@ -82,6 +82,30 @@ fun Question.heading(resources: Resources): String = when (kind) {
     QuestionKind.QUESTION -> text.trim().lineSequence().first().ifEmpty { title ?: resources.getString(R.string.waiting_for_answer) }
 }
 
+/** How much of a command or an answer is said by itself: who wants the rest goes to it. */
+private const val SAID_LENGTH = 100
+
+/** The first line of [text], as much as one listens to without having asked for it. */
+fun inShort(text: String): String {
+    val line = text.trim().lineSequence().first()
+    return if (line.length <= SAID_LENGTH) line else line.take(SAID_LENGTH).trimEnd() + "…"
+}
+
+/** What is asked, for a screen reader to say when it comes. */
+fun Question.spoken(resources: Resources): String =
+    listOfNotNull(heading(resources), code?.takeIf { it.isNotBlank() && !isPatch(it) }?.let(::inShort)).joinToString(" ")
+
+/** What became of a question, in a word or two. */
+fun Answer.said(resources: Resources): String = when (kind) {
+    ChoiceKind.ALLOW -> resources.getString(R.string.answered_allowed)
+    ChoiceKind.ALLOW_MORE -> resources.getString(R.string.answered_allowed_more)
+    ChoiceKind.DENY -> resources.getString(R.string.answered_refused)
+    ChoiceKind.PICK -> label
+}
+
+/** What was answered, and to what, for a screen reader. */
+fun Answer.spoken(resources: Resources): String = listOfNotNull(said(resources), about?.let(::inShort)).joinToString(" · ")
+
 /** What stands under the [heading]: what the agent says about it, then the command or change. */
 val Question.body: String
     get() = listOfNotNull(said, code?.trim('\n')).filter { it.isNotEmpty() }.joinToString("\n")

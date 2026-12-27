@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
@@ -46,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withStarted
+import dev.miniphant.app.Asked
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
@@ -57,7 +60,9 @@ import dev.miniphant.app.SessionKey
 import dev.miniphant.app.defaultQuickPrompts
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.folderName
+import dev.miniphant.app.inShort
 import dev.miniphant.app.runs
+import dev.miniphant.app.spoken
 import dev.miniphant.app.tellsSubagents
 import dev.miniphant.app.terminal.Terminal
 import dev.miniphant.app.terminal.TerminalView
@@ -419,6 +424,35 @@ fun rememberChat(hubs: HubRepository, key: SessionKey, live: Boolean): Pair<List
     return chats[key] to failed
 }
 
+/** How long the last words of a turn may take after the agent is at rest. */
+private const val LAST_WORDS_MILLIS = 500L
+
+/** Has a screen reader say what the agent [asked], and once it is not [working] any more, that it finished and what its answer begins with. */
+@Composable
+private fun Told(asked: Asked?, working: Boolean, blocked: Boolean, live: Boolean, messages: List<ChatMessage>, agent: String) {
+    val view = LocalView.current
+    val resources = LocalResources.current
+    val question = asked?.let { it.question?.spoken(resources) ?: resources.getString(R.string.waiting_for_answer) }
+    LaunchedEffect(question) { if (question != null) view.say(question) }
+    val said by rememberUpdatedState(messages)
+    val worked = remember { Ref<Boolean>() }
+    LaunchedEffect(working, blocked) {
+        if (working) worked.value = true
+        if (working || blocked || !live || worked.value != true) return@LaunchedEffect
+        worked.value = false
+        delay(LAST_WORDS_MILLIS)
+        val last = said.lastOrNull()
+        val finished = resources.getString(R.string.notification_finished_title, agent)
+        view.say(
+            when (last?.role) {
+                ChatRole.STOPPED -> resources.getString(R.string.chat_stopped)
+                ChatRole.AGENT -> listOfNotNull(finished, wordsOf(parsed(last.text)).firstOrNull()?.let(::inShort)).joinToString(". ")
+                else -> finished
+            },
+        )
+    }
+}
+
 /** What the sheets over a conversation show; one at a time. */
 private sealed interface Over {
     data object Agent : Over
@@ -496,6 +530,7 @@ private fun ConversationScreen(
         session.current == null && machine.snapshot != null -> stringResource(R.string.session_ended)
         else -> failed
     }
+    Told(asked, working, blocked, live, messages.orEmpty(), agentTitle)
     val prompts by habits.quickPrompts.flow.collectAsStateWithLifecycle()
     val returnSends by habits.returnSends.flow.collectAsStateWithLifecycle()
     val stepsOpen by habits.stepsOpen.flow.collectAsStateWithLifecycle()

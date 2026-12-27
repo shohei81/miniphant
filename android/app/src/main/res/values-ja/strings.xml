@@ -237,6 +237,7 @@
     <plurals name="subagents_at_work">
         <item quantity="other">サブエージェント %1$d 件が作業中</item>
     </plurals>
+    <string name="you_said">あなた: %1$s</string>
     <string name="chat_stopped">ここで止めました</string>
     <string name="sends_once_connected">接続したら送信</string>
     <string name="take_back">入力欄に戻す</string>
