@@ -392,7 +392,9 @@ fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: Strin
     val came = along[id].orEmpty()
     LaunchedEffect(along) { hubs.told(id) }
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
-    val added = yours.news.filterIsInstance<News.Added>()
+    // What came before has nothing to do with this machine: Home tells of it.
+    val before = rememberSaveable { yours.news.filterIsInstance<News.Added>().map { it.about } }
+    val added = yours.news.filterIsInstance<News.Added>().filter { it.about !in before }
     // Listed here they are told of, and stay as long as the page does.
     var shown by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(added) {
