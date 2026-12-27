@@ -539,8 +539,9 @@ fn ending() -> AskCard {
                 "Its branch stays when it has commits of its own",
                 ChoiceKind::Deny,
             ),
+            choice("Let it go on", "", ChoiceKind::Pick),
         ],
-        chosen: Some(0),
+        chosen: Some(2),
         scroll_keys: scroll_keys(),
     }
 }

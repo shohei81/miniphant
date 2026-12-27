@@ -253,6 +253,30 @@ fn a_moments_thought_runs_nothing() {
 }
 
 #[test]
+fn the_answer_that_changes_nothing_is_the_chosen_one() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    for session in ["1", "2"] {
+        app.status_of(&mac(session), Status::Working);
+    }
+    app.keys("<Space>s");
+    app.keys("ggVGd");
+    let Some(crate::Sheet::End(card)) = app.shown().sheet else {
+        panic!("it asks");
+    };
+    let last = card.choices.len() as u32 - 1;
+    assert_eq!(card.chosen, Some(last));
+    assert_eq!(card.choices[last as usize].label, "Let them go on");
+    assert_eq!(app.keys("<CR>"), []);
+    assert!(app.shown().sheet.is_none());
+    // The one that ends is a key away.
+    app.keys("<Esc>");
+    app.runs("sidebar.focus");
+    app.keys("ggVGd");
+    let ended = app.keys("k<CR>").to_vec();
+    assert!(!ended.is_empty() && ended.iter().all(|e| matches!(e, Effect::Close(_))));
+}
+
+#[test]
 fn control_d_in_a_picker_scrolls() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("help.commands");

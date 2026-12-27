@@ -177,7 +177,7 @@ private struct Shell: View {
                 AskCardView(card: ending, move: cardMove) {
                     desk.click(.sheet(action: .close))
                 } answer: {
-                    desk.click(.sheet(action: $0 == 0 ? .keep : .remove))
+                    desk.click(.sheet(action: .answer(index: UInt32($0))))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()

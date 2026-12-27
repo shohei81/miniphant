@@ -243,7 +243,7 @@ fn every_way_to_end_a_session_asks_about_its_tree() {
         assert_eq!(app.effects, [], "{at}");
         let asked = question(&app);
         assert_eq!(asked.title, "End omp  miniphant?", "{at}");
-        assert_eq!((asked.text, asked.chosen), (None, Some(0)));
+        assert_eq!((asked.text, asked.chosen), (None, Some(2)));
         assert_eq!(app.keys("<Esc>"), [], "{at}");
         assert_eq!(app.shown().sheet, None);
         assert_eq!(
@@ -258,12 +258,14 @@ fn the_tree_is_kept_or_removed() {
     let keep = [Effect::Close(mac("1"))];
     let remove = [Effect::CloseAndRemove(mac("1"))];
     for (keys, effect) in [
-        ("<CR>", &keep),
-        ("1", &keep),
-        ("jk<CR>", &keep),
-        ("j<CR>", &remove),
-        ("<C-n><CR>", &remove),
-        ("2", &remove),
+        ("1", &keep[..]),
+        ("j<CR>", &keep[..]),
+        ("jj<CR>", &remove[..]),
+        ("k<CR>", &remove[..]),
+        ("<C-p><CR>", &remove[..]),
+        ("<CR>", &[][..]),
+        ("3", &[][..]),
+        ("2", &remove[..]),
     ] {
         let mut app = in_tree();
         app.runs("session.close");
@@ -272,7 +274,7 @@ fn the_tree_is_kept_or_removed() {
     }
     let mut app = in_tree();
     app.runs("session.close");
-    let action = SheetAction::Remove;
+    let action = SheetAction::Answer { index: 1 };
     assert_eq!(app.clicks(Click::Sheet { action }), remove);
     app.runs("session.close");
     assert_eq!(app.clicks(Click::Away), []);

@@ -506,8 +506,8 @@ fn sessions_are_ended_in_the_sidebar_as_lines_are_and_come_back_together() {
         text.ends_with("shell  dotfiles\nOne of them is working."),
         "{text}"
     );
-    assert_eq!(card.choices.len(), 1);
-    app.keys("<CR>");
+    assert_eq!(card.choices.len(), 2);
+    app.keys("1");
     assert_eq!(app.effects.len(), 4);
 }
 

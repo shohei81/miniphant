@@ -542,11 +542,8 @@ impl App {
         let weak = Rc::downgrade(self);
         ending.on_answer(move |answer| {
             if let Some(app) = weak.upgrade() {
-                let action = match answer {
-                    Some(0) => SheetAction::Keep,
-                    Some(_) => SheetAction::Remove,
-                    None => SheetAction::Close,
-                };
+                let answer = answer.map(|index| SheetAction::Answer { index });
+                let action = answer.unwrap_or(SheetAction::Close);
                 app.click(Click::Sheet { action });
             }
         });

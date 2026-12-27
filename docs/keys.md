@@ -609,9 +609,9 @@ Nothing is lost when you end an agent: it keeps its conversation.
   and the button on a row of the sidebar that one. The window stays and shows the
   session that was there before. While it works, the first press says so and the
   second, for the same session, ends it.
-- A session that got a working tree of its own asks what becomes of that: `1` or
-  `Enter` ends it and keeps the tree, `2` ends it and removes the tree, `j` and
-  `k` choose, `Esc` ends nothing. A tree with changes that are not committed, or
+- A session that got a working tree of its own asks what becomes of that: `1` ends
+  it and keeps the tree, `2` ends it and removes the tree, `j` and `k` choose. `Esc`,
+  and `Enter` alone, let it go on. A tree with changes that are not committed, or
   where another session works, is not removed; the status line says why, and the
   session goes on. The branch stays when it has commits of its own.
 - `<leader>bu`, `u` in the sidebar and the overview, and `:u` open what ended last again,

@@ -266,7 +266,7 @@ private func agent(_ id: String) -> Session {
         Issue.record("nothing is asked")
         return
     }
-    desk.click(.sheet(action: .remove))
+    desk.click(.sheet(action: .answer(index: 1)))
     #expect(desk.shown.sheet == nil)
     try await wait { desk.shown.status.message != nil }
     #expect(desk.shown.status.message?.text == StartingHub.refusal)

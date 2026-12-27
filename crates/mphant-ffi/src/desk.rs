@@ -905,10 +905,8 @@ pub enum DeskSheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
-    /// `1`: ends the session of [`DeskSheet::End`] and keeps its working tree.
-    Keep,
-    /// `2`: ends it and removes the tree.
-    Remove,
+    /// `1` … and `<CR>`: this answer of [`DeskSheet::End`], from 0.
+    Answer { index: u32 },
 }
 
 /// What the user says to a machine that is being added.
@@ -1760,9 +1758,9 @@ pub enum DeskConnectState {
 pub enum DeskSheet {
     /// Add a phone or a computer.
     Invite(DeskInviteSheet),
-    /// What becomes of the working tree of a session that is to end. Its
-    /// answers are [`DeskSheetAction::Keep`] and [`DeskSheetAction::Remove`];
-    /// beside them [`DeskSheetAction::Close`] ends nothing.
+    /// Whether sessions are to end, and what becomes of their working trees. Its
+    /// answers are [`DeskSheetAction::Answer`]. The last one, chosen at first,
+    /// ends nothing, as [`DeskSheetAction::Close`] does.
     End(DeskAskCard),
 }
 

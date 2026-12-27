@@ -18,10 +18,28 @@ use crate::{
 #[derive(Debug)]
 pub(super) struct Ending {
     sessions: Vec<SessionRef>,
-    /// That is the answer chosen.
-    removes: bool,
+    /// The answer chosen. At first the one that ends nothing.
+    chosen: Choice,
     /// The list it was chosen in, which comes back.
     list: Option<Box<Picker>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Keeps,
+    Removes,
+    GoesOn,
+}
+
+impl Choice {
+    /// As they are numbered.
+    fn all(has_trees: bool) -> &'static [Self] {
+        if has_trees {
+            &[Self::Keeps, Self::Removes, Self::GoesOn]
+        } else {
+            &[Self::Keeps, Self::GoesOn]
+        }
+    }
 }
 
 /// How sessions are to end.
@@ -230,7 +248,7 @@ impl Desk {
         };
         self.over = Some(Over::End(Ending {
             sessions,
-            removes: false,
+            chosen: Choice::GoesOn,
             list,
         }));
     }
@@ -255,7 +273,7 @@ impl Desk {
             self.over = Some(Over::End(ending));
             return true;
         }
-        let has_trees = self.has_trees(&ending);
+        let all = Choice::all(self.has_trees(&ending));
         let among = [
             "card.next",
             "card.previous",
@@ -266,36 +284,59 @@ impl Desk {
         ];
         let command = self.keymap.means(Scope::Card, key, &among);
         match command {
-            Some("card.next") => ending.removes = has_trees,
-            Some("card.previous") => ending.removes = false,
+            Some(command @ ("card.next" | "card.previous")) => {
+                let at = all.iter().position(|one| *one == ending.chosen);
+                let by = if command == "card.next" {
+                    1
+                } else {
+                    all.len() - 1
+                };
+                ending.chosen = all[(at.unwrap_or(0) + by) % all.len()];
+            }
             Some(command @ ("card.half_down" | "card.half_up")) => {
                 out.push(half_a_page(None, command));
             }
             _ => {}
         }
-        let action = match (self.answer_of(key), command) {
-            (Some(0), _) => Some(SheetAction::Keep),
-            (Some(1), _) if has_trees => Some(SheetAction::Remove),
-            (_, Some("card.leave")) => Some(SheetAction::Close),
-            (_, Some("card.answer")) if ending.removes => Some(SheetAction::Remove),
-            (_, Some("card.answer")) => Some(SheetAction::Keep),
-            _ if key.is(Code::Char('q')) => Some(SheetAction::Close),
+        let answer = match (self.answer_of(key), command) {
+            (Some(at), _) if (at as usize) < all.len() => Some(all[at as usize]),
+            (_, Some("card.leave")) => Some(Choice::GoesOn),
+            (_, Some("card.answer")) => Some(ending.chosen),
+            _ if key.is(Code::Char('q')) => Some(Choice::GoesOn),
             _ => None,
         };
         self.over = Some(Over::End(ending));
-        if let Some(action) = action {
-            self.answer_ending(action, out);
+        if let Some(answer) = answer {
+            self.answer_ending(answer, out);
         } else if command.is_none() {
             self.mistyped = Some(Instant::now());
         }
         true
     }
 
-    pub(super) fn answer_ending(&mut self, action: SheetAction, out: &mut Vec<Effect>) {
+    /// A button of the question.
+    pub(super) fn click_ending(&mut self, action: SheetAction, out: &mut Vec<Effect>) {
+        let Some(Over::End(ending)) = &self.over else {
+            return;
+        };
+        let answer = match action {
+            SheetAction::Answer { index } => {
+                let all = Choice::all(self.has_trees(ending));
+                all.get(index as usize).copied()
+            }
+            SheetAction::Close => Some(Choice::GoesOn),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            self.answer_ending(answer, out);
+        }
+    }
+
+    fn answer_ending(&mut self, answer: Choice, out: &mut Vec<Effect>) {
         let sessions = self.leave_ending();
-        let removes = action == SheetAction::Remove;
-        let ends = removes || action == SheetAction::Keep;
-        if ends && !sessions.iter().any(|session| self.machine_problem(session)) {
+        let removes = answer == Choice::Removes;
+        if answer != Choice::GoesOn && !sessions.iter().any(|session| self.machine_problem(session))
+        {
             self.close(sessions, removes, out);
         }
     }
@@ -409,12 +450,20 @@ impl Desk {
             };
             choices.push(answer(remove, Some(branch.into()), ChoiceKind::Deny));
         }
+        let goes_on = match (is_one, self.japanese) {
+            (true, false) => "Let it go on",
+            (false, false) => "Let them go on",
+            (_, true) => "終了しない",
+        };
+        choices.push(answer(goes_on, None, ChoiceKind::Pick));
+        let mut all = Choice::all(has_trees).iter();
+        let chosen = all.position(|one| *one == ending.chosen);
         Some(Sheet::End(AskCard {
             title,
             icon: icon::agent(first.agent.as_deref()),
             text: (!text.is_empty()).then(|| text.join("\n")),
             choices,
-            chosen: Some(ending.removes.into()),
+            chosen: chosen.map(|at| at as u32),
             scroll_keys: self.scroll_keys(),
         }))
     }

@@ -1071,10 +1071,8 @@ pub enum SheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
-    /// `1`: ends the session of [`Sheet::End`] and keeps its working tree.
-    Keep,
-    /// `2`: ends it and removes the tree.
-    Remove,
+    /// `1` … and `<CR>`: this answer of [`Sheet::End`], from 0.
+    Answer { index: u32 },
 }
 
 // ── What the desk asks of the app ──────────────────────────────────────
@@ -1940,9 +1938,9 @@ pub enum ConnectState {
 pub enum Sheet {
     /// Add a phone or a computer.
     Invite(InviteSheet),
-    /// What becomes of the working tree of a session that is to end. Its
-    /// answers are [`SheetAction::Keep`] and [`SheetAction::Remove`]; beside
-    /// them [`SheetAction::Close`] ends nothing.
+    /// Whether sessions are to end, and what becomes of their working trees. Its
+    /// answers are [`SheetAction::Answer`]. The last one, chosen at first, ends
+    /// nothing, as [`SheetAction::Close`] does.
     End(AskCard),
 }
 

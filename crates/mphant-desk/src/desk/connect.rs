@@ -442,7 +442,7 @@ impl Desk {
     /// A button may come up right under the pointer.
     pub(super) fn sheet_click(&mut self, action: SheetAction, out: &mut Vec<Effect>) {
         if let Some(Over::End(_)) = &self.over {
-            return self.answer_ending(action, out);
+            return self.click_ending(action, out);
         }
         let was_seen = match &self.over {
             Some(Over::Invite(invite)) => invite.quiet_since.elapsed() >= PAUSE,
@@ -484,7 +484,7 @@ impl Desk {
                 }
             }
             // Of another sheet.
-            SheetAction::Keep | SheetAction::Remove => {}
+            SheetAction::Answer { .. } => {}
         }
         self.over = Some(Over::Invite(invite));
     }
