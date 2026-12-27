@@ -1322,7 +1322,6 @@ impl Fold {
         line.set_child(Some(&content));
         line.add_css_class("fold");
         line.set_focusable(false);
-        line.set_halign(gtk::Align::Start);
         let press = acts.clone();
         line.connect_clicked(move |_| press(Act::Block { seq, fold: true }));
         Self {

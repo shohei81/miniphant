@@ -241,9 +241,10 @@ impl App {
         }
     }
 
-    fn close_setup(self: &Rc<Self>) {
+    /// False when nothing was set up.
+    pub(super) fn close_setup(self: &Rc<Self>) -> bool {
         let Some(setup) = self.setup.take() else {
-            return;
+            return false;
         };
         self.input.get().expect("built").attend(None);
         self.ui().overlay.remove_overlay(&setup.root);
@@ -266,6 +267,7 @@ impl App {
             settings.focus_row();
         }
         self.changed();
+        true
     }
 
     /// A key while the popup is there. True when it was the popup's own.

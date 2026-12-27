@@ -52,8 +52,9 @@ impl TextView {
         *self.imp().on_click.borrow_mut() = Some(Box::new(action));
     }
 
-    /// A character was double-clicked.
-    pub fn on_open(&self, action: impl Fn(u32, u32) + 'static) {
+    /// A line that stands for something, a file or a session, was
+    /// double-clicked.
+    pub fn on_open(&self, action: impl Fn() + 'static) {
         *self.imp().on_open.borrow_mut() = Some(Box::new(action));
     }
 
@@ -63,6 +64,19 @@ impl TextView {
     pub fn on_view(&self, action: impl Fn(WindowId, u32, u32) + 'static) {
         *self.imp().on_view.borrow_mut() = Some(Box::new(action));
     }
+}
+
+/// The first and the last character of the word at one.
+fn word(text: &str, column: u32) -> (u32, u32) {
+    let mut from = 0;
+    for part in text.split_word_bounds() {
+        let end = from + part.graphemes(true).count() as u32;
+        if column < end {
+            return (from, end - 1);
+        }
+        from = end;
+    }
+    (column, column)
 }
 
 /// All of a text as a screen reader gets it: before a line of changes the sign
@@ -384,7 +398,7 @@ mod imp {
     pub struct TextView {
         pub lines: OnceCell<Lines>,
         pub on_click: Callback<dyn Fn(u32, u32, bool)>,
-        pub on_open: Callback<dyn Fn(u32, u32)>,
+        pub on_open: Callback<dyn Fn()>,
         pub on_view: Callback<dyn Fn(WindowId, u32, u32)>,
         /// The window and its number of whole lines, as last told.
         told: Cell<Option<(WindowId, u32)>>,
@@ -1171,21 +1185,40 @@ mod imp {
                     view.imp().end_drag();
                 }
             });
-            view.add_controller(drag);
 
             let click = gtk::GestureClick::new();
             click.set_button(gdk::BUTTON_PRIMARY);
             let weak = view.downgrade();
             click.connect_pressed(move |_, times, x, y| {
                 if let Some(view) = weak.upgrade()
-                    && times == 2
                     && let Some((line, column)) = view.imp().character(x, y)
-                    && let Some(open) = &*view.imp().on_open.borrow()
                 {
-                    open(line, column);
+                    match times {
+                        2 => view.imp().take_word(line, column),
+                        3 => view.imp().take(line, 0, u32::MAX),
+                        _ => {}
+                    }
                 }
             });
+            let weak = view.downgrade();
+            click.connect_released(move |_, times, x, y| {
+                let weak = weak.clone();
+                // The text may go with it: not while the button is still down.
+                glib::idle_add_local_once(move || {
+                    if let Some(view) = weak.upgrade()
+                        && times == 2
+                        && let Some((line, _)) = view.imp().character(x, y)
+                        && view.imp().stands_for(line)
+                        && let Some(open) = &*view.imp().on_open.borrow()
+                    {
+                        open();
+                    }
+                });
+            });
             view.add_controller(click);
+            // The last one hears first: where a press puts the cursor comes
+            // before what more of them take.
+            view.add_controller(drag);
 
             let wheel = gtk::EventControllerScroll::new(
                 gtk::EventControllerScrollFlags::BOTH_AXES
@@ -1242,6 +1275,41 @@ mod imp {
                 }
             };
             Some((line, column))
+        }
+
+        fn line_at(&self, line: u32) -> Option<Line> {
+            let id = self
+                .state
+                .borrow()
+                .window
+                .as_ref()
+                .map(|window| window.id)?;
+            self.lines.get()?(id, line, 1).pop()
+        }
+
+        /// Whether a line stands for a file or a session, which two clicks open.
+        fn stands_for(&self, line: u32) -> bool {
+            self.line_at(line).is_some_and(|line| line.icon.is_some())
+        }
+
+        /// Two clicks in a text select the word.
+        fn take_word(&self, line: u32, column: u32) {
+            if let Some(on) = self.line_at(line)
+                && on.icon.is_none()
+            {
+                let (from, to) = word(&on.text, column);
+                self.take(line, from, to);
+            }
+        }
+
+        /// Selects from one character of a line to another.
+        fn take(&self, line: u32, from: u32, to: u32) {
+            if let Some(click) = &*self.on_click.borrow() {
+                click(line, from, false);
+                if to > from {
+                    click(line, to, true);
+                }
+            }
         }
 
         fn point(&self, x: f64, y: f64, extend: bool, always: bool) {

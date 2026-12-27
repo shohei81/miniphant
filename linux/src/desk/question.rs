@@ -24,7 +24,7 @@ pub struct QuestionCard {
     text: gtk::Label,
     code: gtk::Label,
     choices: gtk::Box,
-    quiet: gtk::Box,
+    quiet: gtk::Button,
     dialog: gtk::Label,
     mark: Icon,
     agent: gtk::Label,
@@ -68,7 +68,7 @@ impl QuestionCard {
         widgets::name(&shows, does);
         let on_whole: Rc<Callback<dyn Fn()>> = Rc::default();
         let show = on_whole.clone();
-        shows.connect_clicked(move |_| {
+        let show = move |_: &gtk::Button| {
             // The card goes with it: not while its button is still at work.
             let show = show.clone();
             gtk::glib::idle_add_local_once(move || {
@@ -76,7 +76,8 @@ impl QuestionCard {
                     show();
                 }
             });
-        });
+        };
+        shows.connect_clicked(show.clone());
         let offer = Beside::new(&asks, &shows, Else::Under);
         offer.set_hexpand(true);
         whole.append(&offer);
@@ -91,13 +92,18 @@ impl QuestionCard {
         about.append(&code);
         let choices = gtk::Box::new(gtk::Orientation::Vertical, 0);
         choices.set_accessible_role(gtk::AccessibleRole::ListBox);
-        let quiet = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        quiet.add_css_class("desk-quiet");
-        quiet.set_halign(gtk::Align::End);
-        quiet.append(&super::keys("⇥"));
+        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        foot.append(&super::keys("⇥"));
         let dialog = wrapped(&[]);
         dialog.set_selectable(false);
-        quiet.append(&dialog);
+        foot.append(&dialog);
+        let quiet = gtk::Button::builder()
+            .child(&foot)
+            .focusable(false)
+            .halign(gtk::Align::End)
+            .css_classes(["desk-quiet"])
+            .build();
+        quiet.connect_clicked(show);
         let root = Asked::new(&about, &choices, [14, 14, 12]);
         root.add_css_class("desk-panel");
         root.add_css_class("desk-question");
@@ -144,10 +150,12 @@ impl QuestionCard {
         }
         self.mark.set(&card.agent_icon);
         self.agent.set_text(&card.agent);
-        self.dialog.set_text(&tr(
+        let dialog = tr(
             format!("{}’s own screen", card.agent),
             format!("{}の画面", card.agent),
-        ));
+        );
+        self.dialog.set_text(&dialog);
+        widgets::name(&self.quiet, &dialog);
         self.icon.set(&card.icon);
         let approves = card.kind == QuestionKind::Approval;
         set_class(&self.icon, "attention", approves);

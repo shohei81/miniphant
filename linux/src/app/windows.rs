@@ -472,7 +472,7 @@ impl App {
             }
         });
         let weak = Rc::downgrade(self);
-        text.on_open(move |_, _| {
+        text.on_open(move || {
             // The click put the cursor there.
             if let Some(app) = weak.upgrade() {
                 app.run("read.open");

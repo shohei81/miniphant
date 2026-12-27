@@ -636,7 +636,10 @@ impl App {
         let weak = Rc::downgrade(self);
         status.on_run(move |command| {
             if let Some(app) = weak.upgrade() {
-                app.run(command);
+                // What is set up lies over all that the commands are about.
+                if !app.close_setup() {
+                    app.run(command);
+                }
             }
         });
         let weak = Rc::downgrade(self);
@@ -826,6 +829,7 @@ impl App {
         end.set_visible(hidden || !shown.sidebar.right);
         ui.sidebar.show(self, &shown.sidebar, session);
         ui.sidebar.show_keys(&self.commands.borrow());
+        ui.status.show_keys(|command| self.keys_of(command));
         ui.tabs
             .show(&shown.tabs, shown.tabs_before, shown.tabs_after);
         let one = shown.tabs.len() < 2;

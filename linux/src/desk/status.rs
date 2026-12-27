@@ -35,6 +35,10 @@ pub struct StatusBar {
     branch: gtk::Box,
     branch_name: gtk::Label,
     counts: Counts,
+    /// Those two: what changed.
+    changes: gtk::Button,
+    /// What has no other place for the pointer.
+    ends: [gtk::Button; 2],
     message_icon: Icon,
     message: gtk::Box,
     said: RefCell<Option<Message>>,
@@ -54,6 +58,18 @@ pub struct StatusBar {
     filling: Cell<bool>,
     on_typed: Callback<dyn Fn(&str)>,
     on_waiting: Callback<dyn Fn()>,
+}
+
+/// What the buttons run: the one with the branch, and those at the end.
+const CHANGES: &str = "diff.show";
+const ENDS: [&str; 2] = ["window.vsplit", "help.commands"];
+
+fn says(command: &str) -> &'static str {
+    match command {
+        CHANGES => tr("Show the changes", "変更を表示"),
+        "window.vsplit" => tr("Split to the right", "右に分割"),
+        _ => tr("Everything one can do", "すべてのコマンド"),
+    }
 }
 
 /// The icon of what a window shows of a session, when that is not the
@@ -111,8 +127,21 @@ impl StatusBar {
         detail.append(&detail_text);
         let (branch, branch_name) = super::branch();
         let counts = Counts::new();
-        let parts = [&session, &detail, &branch, &counts.root];
-        let about = Saying::new(&parts.map(|part| part.upcast_ref()), 14, 72);
+        let both = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        both.append(&branch);
+        both.append(&counts.root);
+        let changes = gtk::Button::builder()
+            .child(&both)
+            .focusable(false)
+            .valign(gtk::Align::Center)
+            .css_classes(["desk-status-changes"])
+            .build();
+        let parts = [
+            session.upcast_ref(),
+            detail.upcast_ref(),
+            changes.upcast_ref(),
+        ];
+        let about = Saying::new(&parts, 14, 72);
         middle.add_named(&about, Some("about"));
         let saying = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let message_icon = Icon::new("info", 14);
@@ -162,6 +191,20 @@ impl StatusBar {
         waiting.set_valign(gtk::Align::Center);
         waiting.set_visible(false);
         root.append(&waiting);
+        let ends = ["columns-2", "ellipsis"].map(|icon| {
+            gtk::Button::builder()
+                .child(&Icon::new(icon, 14))
+                .focusable(false)
+                .valign(gtk::Align::Center)
+                .css_classes(["desk-status-end"])
+                .build()
+        });
+        let end = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        end.add_css_class("desk-status-ends");
+        for button in &ends {
+            end.append(button);
+        }
+        root.append(&end);
 
         let bar = Rc::new(Self {
             root: root.upcast(),
@@ -179,6 +222,8 @@ impl StatusBar {
             branch,
             branch_name,
             counts,
+            changes,
+            ends,
             message_icon,
             message,
             said: RefCell::default(),
@@ -222,6 +267,15 @@ impl StatusBar {
             });
         });
         bar.message.add_controller(click);
+        for (button, command) in bar.buttons() {
+            let weak = Rc::downgrade(&bar);
+            button.connect_clicked(move |_| {
+                if let Some(bar) = weak.upgrade() {
+                    bar.moment.run(command);
+                }
+            });
+        }
+        bar.show_keys(|_| String::new());
         let weak = Rc::downgrade(&bar);
         bar.waiting.connect_clicked(move |_| {
             if let Some(bar) = weak.upgrade()
@@ -231,6 +285,24 @@ impl StatusBar {
             }
         });
         bar
+    }
+
+    fn buttons(&self) -> impl Iterator<Item = (&gtk::Button, &'static str)> {
+        let all = std::iter::once(&self.changes).chain(&self.ends);
+        all.zip(std::iter::once(CHANGES).chain(ENDS))
+    }
+
+    /// The keys of the commands that have a button here.
+    pub fn show_keys(&self, keys: impl Fn(&str) -> String) {
+        for (button, command) in self.buttons() {
+            let says = says(command);
+            let whole = format!("{says}  {}", keys(command));
+            let whole = whole.trim_end();
+            if button.tooltip_text().as_deref() != Some(whole) {
+                button.set_tooltip_text(Some(whole));
+                widgets::name(button, says);
+            }
+        }
     }
 
     /// The field a prompt is typed in.
@@ -276,6 +348,7 @@ impl StatusBar {
         self.show_leave(Some(&MomentKey {
             shown: "^w c".into(),
             text: tr("close", "閉じる").into(),
+            command: "window.close".into(),
             ..MomentKey::default()
         }));
         self.moment.show(&[], false);
@@ -322,6 +395,8 @@ impl StatusBar {
         } else {
             self.counts.show(None, None);
         }
+        self.changes
+            .set_visible(self.branch.get_visible() || self.counts.root.get_visible());
         if let Some(message) = &status.message
             && self.said.borrow().as_ref() != Some(message)
         {
