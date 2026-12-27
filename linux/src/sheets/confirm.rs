@@ -15,7 +15,8 @@ use crate::settings::devices::Known;
 use crate::widgets::{self, Pill, Sheet};
 
 /// A question with two answers. The confirming button is the only place a
-/// destructive action is red, and has the keyboard.
+/// destructive action is red. *Cancel* has the keyboard: a second `<CR>` out of
+/// habit ends nothing.
 fn confirm(
     app: &Rc<App>,
     title: &str,
@@ -24,7 +25,7 @@ fn confirm(
     run: impl Fn(&Rc<App>) + 'static,
 ) {
     let sheet = Sheet::new(title, message, 380);
-    sheet.cancel(tr("Cancel", "キャンセル"));
+    let cancel = sheet.cancel(tr("Cancel", "キャンセル"));
     let button = widgets::pill(action, Pill::Danger);
     let (weak, dialog) = (Rc::downgrade(app), sheet.dialog.clone());
     button.connect_clicked(move |_| {
@@ -34,7 +35,7 @@ fn confirm(
         dialog.close();
     });
     sheet.actions.append(&button);
-    sheet.dialog.set_focus(Some(&button));
+    sheet.dialog.set_focus(Some(&cancel));
     sheet.present(&app.window);
 }
 
@@ -107,7 +108,7 @@ pub fn for_all(app: &Rc<App>, act: &CircleAct) {
         sheet.content.append(&list);
         machine
     });
-    sheet.cancel(tr("Cancel", "キャンセル"));
+    let cancel = sheet.cancel(tr("Cancel", "キャンセル"));
     let button = widgets::pill(&asked.button, Pill::Danger);
     let (weak, dialog, act) = (Rc::downgrade(app), sheet.dialog.clone(), act.clone());
     button.connect_clicked(move |_| {
@@ -120,7 +121,7 @@ pub fn for_all(app: &Rc<App>, act: &CircleAct) {
         dialog.close();
     });
     sheet.actions.append(&button);
-    sheet.dialog.set_focus(Some(&button));
+    sheet.dialog.set_focus(Some(&cancel));
     sheet.present(&app.window);
 }
 
