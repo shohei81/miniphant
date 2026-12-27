@@ -59,12 +59,15 @@ sleep 2
 shows "the card says how much is below" "$(either " more lines" あと)"
 shot asks-long-narrow
 : >/tmp/typed
+key Return
+shows "Enter reads on" "$(either "read on" 続きを読む)"
+is "and allows nothing that was not on show" "$(read_so_far)" "b''"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do key ctrl+d; done
 shows "the keys lead to its end" "$(either "The end" ここまで)"
 shot asks-long-end
-expect "and answer nothing" ""
-key 1
-expect "then a digit answers" "1"
+is "and answer nothing" "$(read_so_far)" "b''"
+key Return
+expect "then Enter gives the marked answer" "1"
 xdotool windowsize "$window" 2560 1640
 sleep 1
 
