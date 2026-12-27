@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
-# Checks the systemd unit packaging/install.sh writes for a home folder and a
-# PATH that have characters with a meaning to systemd, with stand-ins for the
-# machine and the release.
+# Checks the systemd unit and the launch agent packaging/install.sh writes for
+# folders that have characters with a meaning to systemd or in XML, with
+# stand-ins for the machine and the release.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-name=miniphant-hub-1.2.3-linux-x86_64
-mkdir -p "$tmp/bin" "$tmp/release/$name"
-# shellcheck disable=SC2016 # expanded by the stand-in, not here
-printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$0"' >"$tmp/release/$name/mphd"
-cp "$tmp/release/$name/mphd" "$tmp/release/$name/mph"
-tar -czf "$tmp/release/$name.tar.gz" -C "$tmp/release" "$name"
+mkdir -p "$tmp/bin"
+for name in linux-x86_64 macos-arm64; do
+    name=miniphant-hub-1.2.3-$name
+    mkdir -p "$tmp/release/$name"
+    # shellcheck disable=SC2016 # expanded by the stand-in, not here
+    printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$0"' >"$tmp/release/$name/mphd"
+    cp "$tmp/release/$name/mphd" "$tmp/release/$name/mph"
+    tar -czf "$tmp/release/$name.tar.gz" -C "$tmp/release" "$name"
+done
 
 cat >"$tmp/bin/uname" <<'EOS'
 #!/bin/sh
-case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac
+case $1 in -s) echo "$SYSTEM" ;; -m) echo "$MACHINE" ;; esac
 EOS
 cat >"$tmp/bin/curl" <<'EOS'
 #!/bin/sh
@@ -26,18 +29,28 @@ cp "$(dirname "$0")/../release/${4##*/}" "$3"
 EOS
 cat >"$tmp/bin/sha256sum" <<'EOS'
 #!/bin/sh
-exec openssl dgst -sha256 -r "$1"
+for file; do :; done
+exec openssl dgst -sha256 -r "$file"
 EOS
+cp "$tmp/bin/sha256sum" "$tmp/bin/shasum"
 printf '#!/bin/sh\n' >"$tmp/bin/systemctl"
+cp "$tmp/bin/systemctl" "$tmp/bin/launchctl"
 printf '#!/bin/sh\necho yes\n' >"$tmp/bin/loginctl"
 chmod +x "$tmp/bin"/*
-sum=$("$tmp/bin/sha256sum" "$tmp/release/$name.tar.gz")
-echo "${sum%% *}  $name.tar.gz" >"$tmp/release/SHA256SUMS"
+for archive in "$tmp/release"/*.tar.gz; do
+    sum=$("$tmp/bin/sha256sum" "$archive")
+    echo "${sum%% *}  ${archive##*/}" >>"$tmp/release/SHA256SUMS"
+done
 
-# Reads the unit the way systemd does and prints what it sets PATH to, then
-# runs its command.
+# Reads the unit the way systemd does, or the launch agent, and prints what it
+# sets PATH to, then runs its command.
 cat >"$tmp/start" <<'EOS'
-import re, shlex, subprocess, sys
+import plistlib, re, shlex, subprocess, sys
+if sys.argv[1].endswith(".plist"):
+    agent = plistlib.load(open(sys.argv[1], "rb"))
+    print("PATH=" + agent["EnvironmentVariables"]["PATH"], flush=True)
+    subprocess.run(agent["ProgramArguments"], check=True)
+    sys.exit()
 settings = dict(line.rstrip("\n").split("=", 1) for line in open(sys.argv[1]) if re.match(r"\w+=", line))
 def words(key):
     return [re.sub("%(.)", lambda m: "%" if m[1] == "%" else "<specifier>", word) for word in shlex.split(settings[key])]
@@ -45,20 +58,31 @@ print(*words("Environment"), sep="\n", flush=True)
 command = words("ExecStart")
 if re.search(r"""["'\\]""", command[0]):
     sys.exit("Executable path contains special characters: " + command[0])
+command[1:] = [word.replace("$$", "$") for word in command[1:]]
 subprocess.run(command, check=True)
 EOS
 
-# systemd runs no program with a quote or a backslash in its path, so those
-# are in PATH only.
 home=$tmp/"a b %h \$d"
 path=$tmp/bin:/usr/bin:/bin:$tmp/"\"b\" \\c 'e'"
-env -u XDG_CONFIG_HOME -u MINIPHANT_BIN HOME="$home" PATH="$path" \
-    sh "$here/../packaging/install.sh" --version 1.2.3 --no-app --service 2>/dev/null
-seen=$(python3 "$tmp/start" "$home/.config/systemd/user/mphd.service" 2>&1) || true
-expected="PATH=$home/.local/bin:$path
-$home/.local/bin/mphd"
-if [[ $seen != "$expected" ]]; then
-    printf 'FAIL the unit of a home folder and a PATH with special characters\nexpected:\n%s\nseen:\n%s\n' "$expected" "$seen" >&2
-    exit 1
-fi
-echo "ok the unit of a home folder and a PATH with special characters"
+
+# check <what> <system> <machine> <service file> <folder of the programs>
+check() {
+    env -u XDG_CONFIG_HOME SYSTEM="$2" MACHINE="$3" MINIPHANT_BIN="$5" HOME="$home" PATH="$path" \
+        sh "$here/../packaging/install.sh" --version 1.2.3 --no-app --service 2>/dev/null
+    local seen expected
+    seen=$(python3 "$tmp/start" "$home/$4" 2>&1) || true
+    expected="PATH=$5:$path
+$5/mphd"
+    if [[ $seen != "$expected" ]]; then
+        printf 'FAIL %s\nexpected:\n%s\nseen:\n%s\n' "$1" "$expected" "$seen" >&2
+        exit 1
+    fi
+    echo "ok $1"
+}
+
+unit=.config/systemd/user/mphd.service
+agent=Library/LaunchAgents/dev.miniphant.hub.plist
+quoted=$tmp/"it's \"b\" \\c %h \$d \${e} <&>"
+check "the unit of a home folder and a PATH with special characters" Linux x86_64 "$unit" "$home/.local/bin"
+check "the unit of a program with quotes and a backslash in its path" Linux x86_64 "$unit" "$quoted"
+check "the launch agent of a program with special characters in its path" Darwin arm64 "$agent" "$quoted"

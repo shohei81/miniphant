@@ -70,6 +70,17 @@ unit() {
     printf '%s' "$1" | sed 's/[\\"]/\\&/g; s/%/%%/g'
 }
 
+# starts <program>: the command of a systemd unit that runs it. systemd takes
+# no program with a quote or a backslash in its path, so a shell runs those.
+starts() {
+    case $1 in
+    *[\'\"\\]*)
+        printf "/bin/sh -c 'exec \"\$\$0\"' \"%s\"" "$(unit "$1" | sed 's/\$/$$/g')"
+        ;;
+    *) printf '"%s"' "$(unit "$1")" ;;
+    esac
+}
+
 while [ $# -gt 0 ]; do
     case $1 in
     --version | --app-dir | --bin)
@@ -332,7 +343,7 @@ Description=Miniphant hub
 Documentation=$repo
 
 [Service]
-ExecStart="$(unit "$bin/mphd")"
+ExecStart=$(starts "$bin/mphd")
 # The hub starts git and the coding agents, which it finds on this PATH.
 Environment="PATH=$(unit "$bin:$PATH")"
 # Only the hub is stopped or restarted: the process that holds the terminals,
