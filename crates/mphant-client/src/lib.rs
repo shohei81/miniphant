@@ -3,6 +3,7 @@
 
 pub mod check;
 mod client;
+pub mod context;
 pub mod diagnostics;
 pub mod entry;
 #[cfg(all(unix, feature = "openssh"))]

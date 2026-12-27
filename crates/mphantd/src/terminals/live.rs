@@ -1091,14 +1091,14 @@ impl Live {
     pub fn watch(&mut self) -> Option<Watch> {
         let agent = self.agent.as_mut().filter(|agent| agent.chats())?;
         let session = Some(agent.conversation()?);
-        if agent
-            .read
-            .is_some_and(|read| self.printed.is_none_or(|at| at < read))
-        {
+        // Another conversation counts at once.
+        let known = agent
+            .watch
+            .take_if(|watch| watch.reference.session != session || self.printed >= agent.read);
+        if agent.watch.is_some() {
             return None;
         }
         agent.read = Some(Instant::now());
-        let known = agent.watch.take();
         let known = known.filter(|watch| watch.reference.session == session);
         Some(known.unwrap_or_else(|| {
             Watch::new(Reference {
@@ -1164,6 +1164,7 @@ impl Live {
             model: agent.and_then(|agent| agent.using.told.model.clone()),
             effort: agent.and_then(|agent| agent.using.told.effort.clone()),
             subagents: self.subagents(),
+            context: agent.and_then(|agent| agent.using.context.clone()),
         }
     }
 }

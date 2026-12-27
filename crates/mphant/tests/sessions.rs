@@ -19,7 +19,8 @@ fn sessions() -> Vec<Session> {
         { "id": "1", "name": "api", "pinned": true, "status": "idle", "cwd": "/src/api" },
         { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
           "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main",
-          "worktree": true, "subagents": 2, "model": "opus", "effort": "high" },
+          "worktree": true, "subagents": 2, "model": "opus", "effort": "high",
+          "context": { "tokens": 84_000, "window": 200_000, "compact": "/compact" } },
         { "id": "4", "agent": "codex", "name": "docs", "status": "blocked" },
     ]))
     .unwrap()
@@ -277,12 +278,15 @@ async fn listings_print_every_session_and_the_waiting_ones() {
     let shell = json!({
         "session": "1", "agent": null, "name": "api", "pinned": true, "title": null,
         "status": "idle", "cwd": "/src/api", "repo": null, "branch": null, "worktree": false,
-        "subagents": 0,
+        "subagents": 0, "context": null,
     });
     let web = json!({
         "session": "3", "agent": "claude", "name": "web", "pinned": false,
         "title": "fix tests", "status": "blocked", "cwd": "/src/web", "repo": "web",
         "branch": "main", "worktree": true, "subagents": 2,
+        "context": {
+            "tokens": 84_000, "window": 200_000, "percent": 42, "compact": "/compact",
+        },
     });
     assert_eq!(listed["machine"], "testbox");
     assert_eq!(listed["sessions"][0], shell);

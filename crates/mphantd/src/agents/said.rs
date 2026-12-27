@@ -6,7 +6,7 @@
 //! What they print may hold an address or part of a key. Only the words made
 //! here leave this module, and nothing is logged.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use super::{Known, isolate, with_effort};
+use super::{Known, isolate, tagged_window, with_effort};
 
 /// The most of an answer that is read. omp's two hundred models are 80 kB.
 const MOST: u64 = 8 << 20;
@@ -55,6 +55,9 @@ pub(crate) struct Models {
     pub detail: Option<String>,
     /// Other names it has for them ([`super::Listed::names`]).
     pub names: Vec<(String, String)>,
+    /// How many tokens each takes ([`super::Listed::windows`]), as far as it
+    /// says so.
+    pub windows: HashMap<String, u64>,
 }
 
 /// The environment programs have in the user's terminals.
@@ -227,10 +230,15 @@ impl Asked<'_> {
             self.run(&["auth", "status", "--json"], ""),
             self.run(HOSTED, QUESTIONS),
         );
+        let config = self.env.folder("CLAUDE_CONFIG_DIR", ".claude");
+        let models = hosted.and_then(|said| claude_models(&said.out));
         Said {
             version,
             account: account.map_or(AgentAccount::Unknown, |said| claude_account(&said.out)),
-            models: hosted.and_then(|said| claude_models(&said.out)),
+            models: models.map(|models| Models {
+                windows: claude_windows(&models, &claude_catalog(&config)),
+                ..models
+            }),
         }
     }
 
@@ -240,12 +248,12 @@ impl Asked<'_> {
             // What it fetched last is what the account has; what it was
             // shipped with is the next best.
             let kept = std::fs::read(home.join("models_cache.json")).ok();
-            let list = match kept.as_deref().and_then(codex_models) {
-                Some(list) => list,
+            let models = match kept.as_deref().and_then(codex_models) {
+                Some(models) => models,
                 None => codex_models(&self.printed(&["debug", "models", "--bundled"]).await?)?,
             };
             let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
-            Some(codex_default(list, &config))
+            Some(codex_default(models, &config))
         };
         let (version, status, models) =
             tokio::join!(self.version(), self.run(&["login", "status"], ""), models);
@@ -327,7 +335,7 @@ impl Asked<'_> {
                 ..Said::default()
             };
         };
-        let list = opencode_models(&String::from_utf8_lossy(&printed));
+        let Models { list, windows, .. } = opencode_models(&String::from_utf8_lossy(&printed));
         let read = |path: PathBuf| std::fs::read_to_string(path).ok();
         let auth = self.env.folder("XDG_DATA_HOME", ".local/share");
         let auth = read(auth.join("opencode/auth.json"));
@@ -346,6 +354,7 @@ impl Asked<'_> {
             models: Some(Models {
                 default: opencode_default(&list, &configs, state.as_deref()),
                 list,
+                windows,
                 ..Models::default()
             }),
         }
@@ -519,8 +528,69 @@ fn claude_models(said: &[u8]) -> Option<Models> {
                 default_effort: None,
             })
             .collect(),
-        detail: None,
+        ..Models::default()
     })
+}
+
+#[derive(Default, Deserialize)]
+struct ClaudeCatalog {
+    catalog: ClaudeSurface,
+}
+
+#[derive(Default, Deserialize)]
+struct ClaudeSurface {
+    config: ClaudeConfig,
+}
+
+#[derive(Default, Deserialize)]
+struct ClaudeConfig {
+    models: Vec<ClaudeRow>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeRow {
+    id: String,
+    section: String,
+    runtime: ClaudeRuntime,
+}
+
+#[derive(Deserialize)]
+struct ClaudeRuntime {
+    max_input_tokens: u64,
+}
+
+/// What Claude Code last fetched of the models an account has. The list it
+/// tells an app has no sizes. There is a file for each account, and small ones
+/// beside them that say something else.
+fn claude_catalog(config: &Path) -> Vec<ClaudeRow> {
+    let files = std::fs::read_dir(config.join("cache/model-catalog"));
+    let files = files.into_iter().flatten().flatten();
+    let mut files: Vec<_> = files
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    files.sort_unstable();
+    let latest = files.iter().rev().find_map(|(_, path)| {
+        let catalog = serde_json::from_slice::<ClaudeCatalog>(&std::fs::read(path).ok()?);
+        Some(catalog.ok()?.catalog.config.models)
+    });
+    latest.unwrap_or_default()
+}
+
+/// How many tokens the models take, by their full names and by what the list
+/// calls them. The catalog has the most a model can take. Those it keeps under
+/// `overflow`, the older ones, may take that only when their name asks for it
+/// (`claude-opus-4-6[1m]`), so it says nothing of them.
+fn claude_windows(models: &Models, catalog: &[ClaudeRow]) -> HashMap<String, u64> {
+    let rows = catalog.iter().filter(|row| row.section == "main");
+    let mut windows: HashMap<String, u64> = rows
+        .map(|row| (row.id.clone(), row.runtime.max_input_tokens))
+        .collect();
+    for (name, id) in &models.names {
+        if let Some(window) = tagged_window(name).or_else(|| windows.get(name).copied()) {
+            windows.insert(id.clone(), window);
+        }
+    }
+    windows
 }
 
 /// What Claude Code's screen calls the model `claude-opus-5-6`: `opus 5.6`.
@@ -568,6 +638,11 @@ struct CodexModel {
     default_reasoning_level: Option<String>,
     #[serde(default)]
     supported_reasoning_levels: Vec<CodexEffort>,
+    #[serde(default)]
+    context_window: Option<u64>,
+    /// How much of it Codex fills.
+    #[serde(default)]
+    effective_context_window_percent: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -576,8 +651,14 @@ struct CodexEffort {
 }
 
 /// The models it offers, the first one its own choice.
-fn codex_models(said: &[u8]) -> Option<Vec<AgentModel>> {
+fn codex_models(said: &[u8]) -> Option<Models> {
     let CodexModels { mut models } = serde_json::from_slice(said).ok()?;
+    let windows = models.iter().filter_map(|model| {
+        let percent = model.effective_context_window_percent.unwrap_or(100);
+        let window = model.context_window?.saturating_mul(percent) / 100;
+        Some((model.slug.clone(), window))
+    });
+    let windows = windows.collect();
     models.retain(|model| model.visibility == "list");
     models.sort_by_key(|model| model.priority);
     let list = models.into_iter().map(|model| AgentModel {
@@ -590,17 +671,28 @@ fn codex_models(said: &[u8]) -> Option<Vec<AgentModel>> {
         default_effort: model.default_reasoning_level,
     });
     let list: Vec<_> = list.collect();
-    (!list.is_empty()).then_some(list)
+    (!list.is_empty()).then_some(Models {
+        list,
+        windows,
+        ..Models::default()
+    })
 }
 
-fn codex_default(list: Vec<AgentModel>, config: &str) -> Models {
+fn codex_default(models: Models, config: &str) -> Models {
     let config: toml::Table = config.parse().unwrap_or_default();
     let set = |key: &str| config.get(key)?.as_str().map(str::to_owned);
+    // The user's own size counts for every model, as far as that can take it;
+    // what came of it is only in the rollout.
+    let sized = config.contains_key("model_context_window");
     Models {
-        default: set("model").or_else(|| Some(list.first()?.id.clone())),
+        default: set("model").or_else(|| Some(models.list.first()?.id.clone())),
         default_effort: set("model_reasoning_effort"),
-        list,
-        ..Models::default()
+        windows: if sized {
+            HashMap::new()
+        } else {
+            models.windows
+        },
+        ..models
     }
 }
 
@@ -612,6 +704,7 @@ pub(crate) struct OmpModels {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OmpModel {
     selector: String,
     provider: String,
@@ -620,6 +713,8 @@ struct OmpModel {
     kind: Option<String>,
     #[serde(default)]
     thinking: Option<Vec<String>>,
+    #[serde(default)]
+    context_window: Option<u64>,
 }
 
 /// It lists the models of the providers it can use, and no others.
@@ -634,6 +729,10 @@ fn omp_models(
         let named: BTreeSet<&str> = models.iter().map(|m| m.provider.as_str()).collect();
         providers(named.len())
     };
+    let windows = models
+        .iter()
+        .filter_map(|model| Some((model.selector.clone(), model.context_window?)))
+        .collect();
     let list: Vec<AgentModel> = models
         .into_iter()
         .map(|model| AgentModel {
@@ -670,6 +769,7 @@ fn omp_models(
     let models = Models {
         names: names.collect(),
         list,
+        windows,
         default,
         default_effort: effort,
         ..Models::default()
@@ -687,6 +787,8 @@ struct PiModel {
     provider: String,
     #[serde(default)]
     reasoning: bool,
+    #[serde(default)]
+    context_window: Option<u64>,
     /// What the provider calls a level; null for one the model has not.
     #[serde(default)]
     thinking_level_map: BTreeMap<String, Value>,
@@ -738,12 +840,14 @@ fn pi_models(
     known.extend(rows.filter_map(|row| {
         let mut row = row.split_whitespace();
         let (provider, id) = (row.next()?.to_owned(), row.next()?.to_owned());
-        let reasoning = row.nth(2)? == "yes";
+        let context_window = in_short(row.next()?);
+        let reasoning = row.nth(1)? == "yes";
         (!named.contains(&format!("{provider}/{id}"))).then(|| PiModel {
             name: id.clone(),
             id,
             provider,
             reasoning,
+            context_window,
             thinking_level_map: BTreeMap::new(),
         })
     }));
@@ -766,6 +870,9 @@ fn pi_models(
     let models = Models {
         // Its last row leaves out the provider where there is only one.
         names: known.iter().map(|m| (m.id.clone(), id(m))).collect(),
+        windows: (known.iter())
+            .filter_map(|model| Some((id(model), model.context_window?)))
+            .collect(),
         list: (known.iter())
             .map(|model| AgentModel {
                 id: id(model),
@@ -782,6 +889,16 @@ fn pi_models(
     (account, Some(models))
 }
 
+/// The number `200K` or `1M` stands for.
+fn in_short(said: &str) -> Option<u64> {
+    let (number, unit) = match said.strip_suffix('K') {
+        Some(number) => (number, 1e3),
+        None => (said.strip_suffix('M')?, 1e6),
+    };
+    let number: f64 = number.parse().ok()?;
+    Some((number * unit) as u64)
+}
+
 // ── opencode ───────────────────────────────────────────────────────────
 
 /// Its own provider, some of whose models need no account.
@@ -792,11 +909,20 @@ struct OpencodeModel {
     name: String,
     #[serde(default)]
     variants: serde_json::Map<String, Value>,
+    #[serde(default)]
+    limit: OpencodeLimit,
+}
+
+/// 0 where it is not known.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpencodeLimit {
+    context: u64,
 }
 
 /// A line `provider/id` and the model as JSON, for each.
-fn opencode_models(said: &str) -> Vec<AgentModel> {
-    let mut list = Vec::new();
+fn opencode_models(said: &str) -> Models {
+    let mut models = Models::default();
     let mut rest = said;
     while let Some((line, after)) = rest.split_once('\n') {
         rest = after;
@@ -812,7 +938,10 @@ fn opencode_models(said: &str) -> Vec<AgentModel> {
             continue;
         };
         rest = &rest[objects.byte_offset()..];
-        list.push(AgentModel {
+        if model.limit.context > 0 {
+            models.windows.insert(id.to_owned(), model.limit.context);
+        }
+        models.list.push(AgentModel {
             id: id.to_owned(),
             title: model.name,
             detail: Some(provider.to_owned()),
@@ -820,7 +949,7 @@ fn opencode_models(said: &str) -> Vec<AgentModel> {
             default_effort: None,
         });
     }
-    list
+    models
 }
 
 /// The names of the variants that are not turned off, the smallest first as
@@ -971,6 +1100,7 @@ fn grok_models(
     let own = |id: &str| config.get("model")?.get(id)?.as_table();
     let mut default = None;
     let mut list = Vec::new();
+    let mut windows = HashMap::new();
     for line in said.lines() {
         let line = line.trim();
         let Some(row) = line.strip_prefix("* ").or_else(|| line.strip_prefix("- ")) else {
@@ -986,6 +1116,10 @@ fn grok_models(
             set.is_some_and(|set| set.contains_key("api_key") || set.contains_key("env_key"));
         if own_key && !has_key && session != Some(true) {
             continue;
+        }
+        let window = set.and_then(|set| set.get("context_window")?.as_integer());
+        if let Some(window) = window.and_then(|window| u64::try_from(window).ok()) {
+            windows.insert(id.to_owned(), window);
         }
         let word = |key: &str| set?.get(key)?.as_str().map(str::to_owned);
         let efforts = set
@@ -1007,6 +1141,7 @@ fn grok_models(
         .and_then(|models| models.get("default_reasoning_effort")?.as_str());
     let models = Models {
         list,
+        windows,
         default,
         default_effort: effort.map(str::to_owned),
         ..Models::default()

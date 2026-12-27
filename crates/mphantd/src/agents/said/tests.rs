@@ -77,6 +77,53 @@ fn claude_says_its_models_and_what_it_uses() {
 }
 
 #[test]
+fn claudes_catalog_tells_how_much_its_models_take() {
+    let config = std::env::temp_dir().join(format!("mphd-catalog-{}", std::process::id()));
+    let folder = config.join("cache/model-catalog");
+    fs::create_dir_all(&folder).unwrap();
+    assert!(claude_catalog(&config.join("none")).is_empty());
+    let row = |id: &str, section: &str, most: u64| {
+        serde_json::json!({
+            "id": id, "section": section, "runtime": { "max_input_tokens": most },
+        })
+    };
+    let rows = [
+        row("claude-opus-5-6", "main", 1_000_000),
+        row("claude-haiku-4-5-20251001", "main", 200_000),
+        row("claude-opus-4-6", "overflow", 1_000_000),
+    ];
+    let catalog = serde_json::json!({ "version": 2, "catalog": { "config": { "models": rows } } });
+    fs::write(folder.join("account.json"), catalog.to_string()).unwrap();
+    // Written later, and no catalog, or one without the sizes.
+    let badges = r#"{"version":2,"catalog":{"config":{"models":[{"id":"x","section":"main"}]}}}"#;
+    for (name, text) in [("badges", badges), ("failed", r#"{"failures":1}"#)] {
+        let path = folder.join(format!("account.{name}.json"));
+        fs::write(&path, text).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(later))
+            .unwrap();
+    }
+    let hosted = fixture!("claude-hosted.jsonl").replace(
+        r#""claude-opus-5-5", "displayName""#,
+        r#""claude-opus-5-5[1m]", "displayName""#,
+    );
+    let models = claude_models(hosted.as_bytes()).unwrap();
+    let windows = claude_windows(&models, &claude_catalog(&config));
+    let takes = |model: &str| windows.get(model).copied();
+    // As the list calls it, and as the transcript does.
+    assert_eq!(takes("opus"), Some(1_000_000));
+    assert_eq!(takes("claude-opus-5-6"), Some(1_000_000));
+    assert_eq!(takes("claude-haiku-4-5-20251001"), Some(200_000));
+    // It takes that only when its name asks for it, as another one's does.
+    assert_eq!(takes("claude-opus-4-6"), None);
+    assert_eq!(takes("claude-opus-5-5"), Some(1_000_000));
+    fs::remove_dir_all(config).unwrap();
+}
+
+#[test]
 fn claude_tells_the_plan_and_nobodys_name() {
     let status = fixture!("claude-status.json");
     assert_eq!(
@@ -101,19 +148,26 @@ fn claude_tells_the_plan_and_nobodys_name() {
 
 #[test]
 fn codex_offers_what_it_lists_in_its_own_order() {
-    let list = codex_models(fixture!("codex-models.json").as_bytes()).unwrap();
+    let models = || codex_models(fixture!("codex-models.json").as_bytes()).unwrap();
+    let list = models().list;
     assert_eq!(ids(&list), ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]);
     assert_eq!(list[0].title, "GPT-6.3-Astra");
     assert_eq!(list[0].default_effort.as_deref(), Some("low"));
     assert_eq!(list[2].efforts, ["low", "medium", "high", "xhigh", "max"]);
 
-    let unset = codex_default(list.clone(), "");
+    let unset = codex_default(models(), "");
     assert_eq!(unset.default.as_deref(), Some("gpt-6.3-astra"));
     assert_eq!(unset.default_effort, None);
+    // As its rollouts have it, of a model it does not list too.
+    assert_eq!(unset.windows["gpt-6.2-sol"], 475_000);
+    assert_eq!(unset.windows["gpt-5.6-sol"], 258_400);
     let config = "model = \"gpt-6-luna\"\nmodel_reasoning_effort = \"high\"\n[tui]\n";
-    let set = codex_default(list, config);
+    let set = codex_default(models(), config);
     assert_eq!(set.default.as_deref(), Some("gpt-6-luna"));
     assert_eq!(set.default_effort.as_deref(), Some("high"));
+    assert_eq!(set.windows.len(), 4);
+    let sized = codex_default(models(), "model_context_window = 100000\n");
+    assert!(sized.windows.is_empty());
 }
 
 #[test]
@@ -162,7 +216,10 @@ fn omp_lists_the_models_of_its_providers() {
     );
 
     let (_, models) = omp_models(listed(), roles("anthropic/claude-opus-5-6"), level());
-    assert_eq!(models.unwrap().default_effort.as_deref(), Some("auto"));
+    let models = models.unwrap();
+    assert_eq!(models.default_effort.as_deref(), Some("auto"));
+    assert_eq!(models.windows["anthropic/claude-haiku-4-5"], 200_000);
+    assert_eq!(models.windows["anthropic/claude-opus-5-6"], 1_000_000);
 
     let nothing = serde_json::from_str(r#"{"models":[]}"#).unwrap();
     assert_eq!(omp_models(nothing, None, None).0, AgentAccount::SignedOut);
@@ -200,6 +257,12 @@ fn pi_says_what_each_model_can_do_and_lists_those_of_extensions_too() {
     assert_eq!(models.default_effort.as_deref(), Some("low"));
     let short = ("thinker".to_owned(), "other/thinker".to_owned());
     assert!(models.names.contains(&short));
+    assert_eq!(models.windows["local/thinker"], 200_000);
+    assert_eq!(models.windows["mine/coder"], 128_000);
+    assert_eq!(
+        (in_short("1M"), in_short("8.2K")),
+        (Some(1_000_000), Some(8200))
+    );
 
     // Without its extensions pi begins with another one than it will.
     let set = serde_json::json!({
@@ -218,7 +281,9 @@ fn pi_says_what_each_model_can_do_and_lists_those_of_extensions_too() {
 
 #[test]
 fn opencode_lists_models_with_their_variants() {
-    let list = opencode_models(fixture!("opencode-models.txt"));
+    let Models { list, windows, .. } = opencode_models(fixture!("opencode-models.txt"));
+    assert_eq!(windows["anthropic/claude-fable-5"], 1_000_000);
+    assert_eq!(windows["openai/gpt-5.2"], 400_000);
     assert_eq!(
         ids(&list),
         [
@@ -246,7 +311,7 @@ fn opencode_lists_models_with_their_variants() {
 
 #[test]
 fn opencode_uses_what_is_set_else_what_was_used_last() {
-    let list = opencode_models(fixture!("opencode-models.txt"));
+    let list = opencode_models(fixture!("opencode-models.txt")).list;
     let state = r#"{"recent":[{"providerID":"gone","modelID":"x"},
         {"providerID":"openai","modelID":"gpt-5.2"}]}"#;
     let default = |configs: &[&str], state| {
@@ -285,6 +350,7 @@ default_reasoning_effort = "high"
 [model.mine]
 name = "My Model"
 api_key = "sk-fake"
+context_window = 128000
 reasoning_efforts = [{ value = "low" }, "high"]
 [model.other]
 model = "x"
@@ -305,7 +371,10 @@ model = "x"
 
     let key = listed("You are using XAI_API_KEY.");
     let (_, models) = grok_models(Some(&key), who(false), config);
-    assert_eq!(ids(&models.unwrap().list), ["mine", "other"]);
+    let models = models.unwrap();
+    assert_eq!(ids(&models.list), ["mine", "other"]);
+    assert_eq!(models.windows.get("mine"), Some(&128_000));
+    assert_eq!(models.windows.get("other"), None);
     assert_eq!(grok_models(None, who(false), "").0, AgentAccount::Unknown);
 }
 

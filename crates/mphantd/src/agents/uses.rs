@@ -3,6 +3,8 @@
 //! `Opus 5.6 with high effort`, a transcript `claude-opus-5-6`, and the list
 //! `opus`.
 
+use std::collections::HashMap;
+
 use mphant_protocol::{AgentModel, Harness};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,14 @@ pub(crate) struct Listed<'a> {
     pub harness: &'a Harness,
     /// A name, and the [`AgentModel::id`] it stands for.
     pub names: &'a [(String, String)],
+    /// How many tokens a model takes, by its [`AgentModel::id`] or, where the
+    /// list has it not, the harness's own name for it.
+    pub windows: &'a HashMap<String, u64>,
+}
+
+/// How many tokens a model takes whose name says so: `claude-opus-4-6[1m]`.
+pub(crate) fn tagged_window(model: &str) -> Option<u64> {
+    model.ends_with("[1m]").then_some(1_000_000)
 }
 
 /// The words the harnesses have for an effort, also for none.
@@ -88,6 +98,11 @@ fn provider(words: &str, id: &str) -> bool {
 impl<'a> Listed<'a> {
     pub fn model(&self, id: &str) -> Option<&'a AgentModel> {
         self.harness.models.iter().find(|model| model.id == id)
+    }
+
+    /// How many tokens the model takes that [`Self::told`] calls `model`.
+    pub fn window(&self, model: &str) -> Option<u64> {
+        self.windows.get(model).copied()
     }
 
     /// The models `said` may begin with the name of, and what follows that.
@@ -299,6 +314,7 @@ mod tests {
         let listed = Listed {
             harness: &harness,
             names: &names,
+            windows: &HashMap::new(),
         };
         let heard = |said: &str, likely: Option<&str>| {
             let said = Uses {
@@ -337,6 +353,7 @@ mod tests {
         let listed = Listed {
             harness: &harness,
             names: &[],
+            windows: &HashMap::new(),
         };
         let said = Uses {
             model: Some("My Own high fast".to_owned()),
@@ -359,6 +376,7 @@ mod tests {
         let listed = Listed {
             harness: &harness,
             names: &[],
+            windows: &HashMap::new(),
         };
         assert_eq!(listed.told(None, None), uses("a", "high"));
         assert_eq!(listed.told(Some("b"), None), uses("b", "low"));

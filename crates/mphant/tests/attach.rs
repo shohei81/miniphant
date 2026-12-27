@@ -140,6 +140,7 @@ async fn serve(
             effort: None,
             worktree: false,
             subagents: 0,
+            context: None,
         }],
     };
     let Step::Send(greeting) = welcome() else {

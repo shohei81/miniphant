@@ -649,7 +649,8 @@ pub(super) fn record(path: &Path, key: &str) -> Result<Option<Record>> {
     }))
 }
 
-/// The model and effort of the last answer, `Gemini 4 Neon (High)`.
+/// The model and effort of the last answer, `Gemini 4 Neon (High)`, and how
+/// full the context is.
 pub(super) fn uses(path: &Path, wrote: &mut Wrote) -> Result<()> {
     const MODEL: &[u64] = &[1, 21];
     let db = open(path)?;
@@ -668,7 +669,44 @@ pub(super) fn uses(path: &Path, wrote: &mut Wrote) -> Result<()> {
         wrote.model = Some((model.to_owned(), at));
         wrote.effort = Some((effort.to_owned(), at));
     }
+    (wrote.tokens, wrote.window) = filled(&db)?;
     Ok(())
+}
+
+/// The tokens the last answer left in the context, none once that was
+/// compacted, and how many its model takes.
+fn filled(db: &Connection) -> Result<(Option<u64>, Option<u64>)> {
+    /// The steps an answer made, in one field.
+    const STEPS: &[u64] = &[2];
+    const USAGE: &[u64] = &[1, 4];
+    /// Read anew, written, kept by the model and read from there.
+    const PARTS: [u64; 4] = [2, 3, 4, 5];
+    const WINDOW: &[u64] = &[1, 9, 10, 4];
+    let last: Option<i64> = db.query_row("SELECT max(idx) FROM steps", [], |row| row.get(0))?;
+    let mut answers = db.prepare("SELECT data FROM gen_metadata ORDER BY idx DESC")?;
+    let mut answers = answers.query([])?;
+    while let Some(row) = answers.next()? {
+        let answer = row.get_ref(0)?.as_blob_or_null()?.unwrap_or_default();
+        let usage = wire::bytes(answer, USAGE).unwrap_or_default();
+        let tokens: u64 = PARTS.iter().filter_map(|&at| wire::int(usage, &[at])).sum();
+        let step = wire::bytes(answer, STEPS).and_then(|steps| wire::numbers(steps).last());
+        let step = step.and_then(|step| i64::try_from(step).ok());
+        // One that is not done yet or failed has none of it, and a rewind took
+        // the steps out of others.
+        let Some(step) = step.filter(|step| tokens > 0 && Some(*step) <= last) else {
+            continue;
+        };
+        let compacted: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM steps WHERE step_type = ?1 AND idx > ?2)",
+            params![CHECKPOINT, step],
+            |row| row.get(0),
+        )?;
+        return Ok((
+            (!compacted).then_some(tokens),
+            wire::int(answer, WINDOW).filter(|window| *window > 0),
+        ));
+    }
+    Ok((None, None))
 }
 
 // ── A subagent ─────────────────────────────────────────────────────────

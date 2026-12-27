@@ -87,6 +87,11 @@ pub(super) fn int(message: &[u8], path: &[u64]) -> Option<u64> {
     })
 }
 
+/// The numbers a repeated field packs into its bytes.
+pub(super) fn numbers(mut packed: &[u8]) -> impl Iterator<Item = u64> {
+    std::iter::from_fn(move || varint(&mut packed))
+}
+
 /// The text at `path`, unless it is empty.
 pub(super) fn text<'a>(message: &'a [u8], path: &[u64]) -> Option<&'a str> {
     let text = std::str::from_utf8(bytes(message, path)?).ok()?;

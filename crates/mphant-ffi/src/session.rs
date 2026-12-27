@@ -9,9 +9,10 @@ use std::task::{Context, Waker};
 use mphant_client::{Answered, Folders, FoundConversations, Opened, StartOptions, StepDetail};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
-    Conversation, EngineUsage, FolderEntry, FoundConversation, Harness, InputArea, KnownFolder,
-    MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step,
-    StepKind, Subagent, SubagentStatus, TerminalState, Typing, UsageWindow, Viewport,
+    ContextUse, Conversation, EngineUsage, FolderEntry, FoundConversation, Harness, InputArea,
+    KnownFolder, MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus,
+    SetUpStep, Step, StepKind, Subagent, SubagentStatus, TerminalState, Typing, UsageWindow,
+    Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -64,6 +65,39 @@ pub struct Session {
     /// prompts as ever, and [`Hub::stop`] does not stop them.
     #[uniffi(default = 0)]
     pub subagents: u32,
+    /// How full the agent's context is; absent before its first answer and
+    /// when nothing tells. Beside it [`agent_about`] says what the agent's
+    /// screen says of the rest.
+    #[uniffi(default = None)]
+    pub context: Option<ContextUse>,
+}
+
+/// What an agent's model had before it for its last answer.
+#[uniffi::remote(Record)]
+pub struct ContextUse {
+    /// Tokens, that answer included.
+    pub tokens: u64,
+    /// How many the model takes; absent when nothing tells. Then there is no
+    /// [`context_percent`] either, and the tokens stand alone.
+    #[uniffi(default = None)]
+    pub window: Option<u64>,
+    /// The command that shortens it, as the agent takes it, e.g. `/compact`.
+    #[uniffi(default = None)]
+    pub compact: Option<String>,
+}
+
+/// How full a context is, from 0 to 100; none without a window.
+#[uniffi::export]
+pub fn context_percent(context: &ContextUse) -> Option<u8> {
+    context.percent()
+}
+
+/// What there is to show of [`AgentField::about`] beside the session's
+/// [`Session::context`]: without how full the context is where that says so
+/// itself, and all of it where it does not.
+#[uniffi::export]
+pub fn agent_about(about: Vec<String>, context: Option<ContextUse>) -> Vec<String> {
+    mphant_client::context::about(about, context.as_ref())
 }
 
 pub type WorkingChanges = mphant_protocol::Changes;

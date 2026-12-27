@@ -286,6 +286,31 @@ it, and in Grok Build when it goes back to one that it has open.
 - **Errors**: the message shown to the user, or else the short one; never the
   stack trace beside it.
 
+### How full the context is
+
+`Session.context` ([terminals.md](terminals.md#what-the-hub-makes-out)) is read from
+the transcript as well, also when nobody follows the conversation
+(`crates/mphantd/src/transcript/uses.rs`):
+
+| | Tokens of the last answer | How many there is room for | After a compaction |
+| --- | --- | --- | --- |
+| Claude Code | `message.usage`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` and `output_tokens`, the same in each line of one answer | `[1m]` in `requestedModel`; else `runtime.max_input_tokens` in `~/.claude/cache/model-catalog/*.json`, there with a subscription | absent: `compactMetadata.postTokens` leaves out the system's prompt and the tools |
+| Codex | `token_count`: `last_token_usage.total_tokens` (`total_token_usage` is the sum of all answers) | `model_context_window` there and in `task_started`; else `context_window`, of which it fills `effective_context_window_percent`, in its list of models | a `token_count` right behind it |
+| omp | `usage` of an assistant's `message` (`model_usage` is a call beside the conversation) | `contextWindow` in its list | `tokensAfter` |
+| pi | the same | the same | absent |
+| opencode | `data.tokens` of the last answer; one with `summary` is a compaction's own | `limit.context` in its list | absent |
+| Grok Build | field 5.1 of the root blob | field 5.2; `context_window` of your own models in `config.toml` | another root has it |
+| Antigravity | `gen_metadata`: the numbers 2 to 5 in 1.4 | 1.9.10.4 | absent while a step of type 23 stands behind the steps of the answer, which field 2 lists |
+
+- **Claude Code's older models** (`overflow` in the catalog) may take the size that
+  stands there only when `[1m]` is asked for, so without that none is told of them.
+  Signed in with a key there is no catalog, and the tokens stand alone.
+- **A rewind** counts once the transcript shows it: for Claude Code, omp, pi and Grok
+  Build with the next prompt. An entry that follows another one than the latest takes
+  the number away until the next answer; the results of tools that Claude Code called
+  at once are the exception.
+- An answer that failed or was cut short says 0 or too little, and does not count.
+
 ### Earlier conversations
 
 `Command::Conversations` lists the conversations that can be gone on with

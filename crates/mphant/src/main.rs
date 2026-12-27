@@ -128,10 +128,11 @@ doctor     {device: {version, protocol, system, now, way, address, ping_us}, hub
 usage      {usage: [{agent, as_of, windows: [{minutes, models, used_percent,
            resets_at}]}]}
 where a session is {session, agent, name, title, status, cwd, repo, branch,
-worktree, subagents}, its agent null for a shell, worktree whether it has a
-working tree of its own and subagents how many of them are at work, a screen
-the session with {screen, error}, and a notice
-{id, session, title, body}";
+worktree, subagents, context: {tokens, window, percent, compact}}, its agent
+null for a shell, worktree whether it has a working tree of its own, subagents
+how many of them are at work and context how full its agent's is, null while
+nothing tells, as window and percent are; a screen the session with
+{screen, error}, and a notice {id, session, title, body}";
 
 /// Lines of terminal shown per waiting session in `inbox`.
 const INBOX_LINES: u32 = 15;

@@ -303,6 +303,25 @@ is. The files are looked at about once a second, and only when the session print
 something since; they are read when they changed. Where omp chooses the effort
 itself (`auto`), none is told.
 
+**How full the context is** (`Session.context`) comes from the same files, read at
+the same time: what the model read and wrote for its last answer, which is what the
+next one goes on from. So a conversation that was gone on with has its number before
+its first new answer. An agent's subagents do not count. What each harness writes
+down is in [session-view.md](session-view.md#how-full-the-context-is).
+
+- **Of how much**: what the transcript says for the model in use, else what the
+  harness's own list says of it. The hub has no sizes of its own: where neither
+  tells, the devices hear the tokens alone. Another model changes the size at once.
+- **When it is told**: when the percentage is another one, or without a size when the
+  tokens are by a twentieth; for a session that works for an hour a few dozen times.
+  After a compaction, a `/clear` or a rewind it is what the harness says is left, or
+  absent until the next answer, never the number from before.
+- **What shortens it** is told along: `/compact`, which all of these agents have.
+- **What the screen says of the same** stays in `AgentField`, and nothing is made of
+  it here: a percentage without tokens, which some round, some count from another
+  start and some count down. An app leaves it out where the session has a percentage
+  of its own (`mphant_client::context::about`), and shows it where it has none.
+
 **Another model** (`Command::SetModel`, `mph model`) is told to the agent as a
 person would, also while it works:
 

@@ -17,7 +17,7 @@ pub(crate) use offers::{Choice, Offers, limit, switches};
 #[cfg(test)]
 pub(crate) use said::Models;
 pub(crate) use said::{Asked, Env};
-pub(crate) use uses::{Listed, Uses, is_level, with_effort};
+pub(crate) use uses::{Listed, Uses, is_level, tagged_window, with_effort};
 
 /// A coding agent the hub knows.
 #[derive(Debug, PartialEq, Eq)]

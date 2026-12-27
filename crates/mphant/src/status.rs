@@ -64,6 +64,12 @@ fn session(s: &Session) -> Value {
         "branch": s.branch,
         "worktree": s.worktree,
         "subagents": s.subagents,
+        "context": s.context.as_ref().map(|context| json!({
+            "tokens": context.tokens,
+            "window": context.window,
+            "percent": context.percent(),
+            "compact": context.compact,
+        })),
     })
 }
 
@@ -122,7 +128,8 @@ mod tests {
     fn waiting_sessions_are_listed_with_what_shows_them() {
         let machine = machine(json!([
             { "id": "1", "name": "api", "status": "working" },
-            { "id": "4", "agent": "claude", "name": "web", "status": "blocked", "branch": "main" },
+            { "id": "4", "agent": "claude", "name": "web", "status": "blocked", "branch": "main",
+              "context": { "tokens": 170_000, "window": 200_000, "compact": "/compact" } },
         ]));
         assert_eq!(
             text(&machine),
@@ -147,6 +154,12 @@ mod tests {
                     "branch": "main",
                     "worktree": false,
                     "subagents": 0,
+                    "context": {
+                        "tokens": 170_000,
+                        "window": 200_000,
+                        "percent": 85,
+                        "compact": "/compact",
+                    },
                 }],
             })
         );
@@ -155,6 +168,7 @@ mod tests {
         let listed = sessions_json(&machine);
         assert_eq!(listed["sessions"][1], summary["waiting"][0]);
         assert_eq!(listed["sessions"][0]["agent"], Value::Null);
+        assert_eq!(listed["sessions"][0]["context"], Value::Null);
     }
 
     #[test]

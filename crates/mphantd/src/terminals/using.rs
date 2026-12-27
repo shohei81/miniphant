@@ -1,6 +1,7 @@
 //! What an agent uses now, out of what its screen and its transcript say of
 //! that, each in its own time.
 
+use mphant_protocol::ContextUse;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{Listed, Uses};
@@ -74,7 +75,20 @@ pub(super) struct Using {
     /// The list that was gone by, unless something is new since.
     #[serde(skip)]
     list: Option<u64>,
+    /// How full its context is, as the devices hear it.
+    #[serde(skip)]
+    pub context: Option<ContextUse>,
+    /// What its transcript says of that: the tokens, and how many a model of
+    /// this name takes.
+    #[serde(skip)]
+    tokens: Option<u64>,
+    #[serde(skip)]
+    window: Option<(String, u64)>,
 }
+
+/// What shortens the conversation, in every harness whose transcripts the hub
+/// reads.
+const COMPACT: &str = "/compact";
 
 impl Using {
     /// Of an agent started at `started` with what its command line says.
@@ -149,10 +163,42 @@ impl Using {
         self.model.writes(model.as_ref(), vague);
         self.effort.writes(effort.as_ref(), false);
         let new = before != (self.model.now.clone(), self.effort.now.clone());
+        self.tokens = wrote.tokens;
+        let model = wrote.model.as_ref().map(|(model, _)| model.clone());
+        self.window = model.zip(wrote.window);
         if new {
             self.list = None;
+            return true;
         }
-        new
+        self.fills(listed)
+    }
+
+    /// Makes out how full its context is, of the model it uses now. Returns
+    /// whether the devices have to hear it: a session at work goes to all of
+    /// them with each change.
+    fn fills(&mut self, listed: Listed) -> bool {
+        let uses = self.told.model.as_deref();
+        let said = self.window.as_ref().filter(|(model, _)| {
+            let said = listed.told(Some(model), None).model;
+            said.as_deref() == uses
+        });
+        let window = said.map(|(_, window)| *window);
+        let now = self.tokens.map(|tokens| ContextUse {
+            tokens,
+            window: window.or_else(|| listed.window(uses?)),
+            compact: Some(COMPACT.to_owned()),
+        });
+        let same = match (&self.context, &now) {
+            (Some(told), Some(now)) if told.window == now.window => match told.percent() {
+                Some(percent) => now.percent() == Some(percent),
+                None => told.tokens.abs_diff(now.tokens) < told.tokens.div_ceil(20),
+            },
+            (told, now) => told == now,
+        };
+        if !same {
+            self.context = now;
+        }
+        !same
     }
 
     /// Makes out what to tell of all that, by the list with this `number`.
@@ -173,6 +219,7 @@ impl Using {
             self.model.now = default.map(str::to_owned);
         }
         self.told = listed.told(self.model.now.as_deref(), self.effort.now.as_deref());
+        self.fills(listed);
     }
 
     /// It is about to be told to use this model, and what its screen says from
@@ -278,6 +325,86 @@ mod tests {
         using.model.shows(some("b"), 20, false);
         using.sees(says(None), says(Some("a")), 50);
         assert_eq!(using.sees.0.model, None);
+    }
+
+    /// A harness with two models of different sizes and one of none.
+    fn with_list<T>(take: impl FnOnce(Listed) -> T) -> T {
+        let models = ["small", "large", "other"];
+        let models = models.map(|id| serde_json::json!({ "id": id, "title": id }));
+        let harness = serde_json::json!({
+            "name": "any", "title": "Any", "installed": true, "models": models,
+        });
+        let sizes = [("small", 200_000), ("large", 1_000_000)];
+        take(Listed {
+            harness: &serde_json::from_value(harness).unwrap(),
+            names: &[],
+            windows: &sizes.map(|(id, size)| (id.to_owned(), size)).into(),
+        })
+    }
+
+    fn wrote(model: &str, tokens: Option<u64>, window: Option<u64>) -> Wrote {
+        let mut wrote = Wrote::default();
+        wrote.model = Some((model.to_owned(), 20));
+        (wrote.tokens, wrote.window) = (tokens, window);
+        wrote
+    }
+
+    #[test]
+    fn a_context_is_told_anew_only_when_it_reads_otherwise() {
+        // An answer every five seconds for an hour, each a little longer.
+        let hour = |model: &str| {
+            with_list(|listed| {
+                let mut using = Using::new(Uses::default(), 10);
+                let mut told = 0;
+                for answer in 0..720 {
+                    let said = wrote(model, Some(20_000 + answer * 230), None);
+                    told += u32::from(using.reads(listed, &said));
+                    using.learn(listed, 1);
+                }
+                told
+            })
+        };
+        // From 10 to 93 percent, and by a twentieth from 20000 to 185370.
+        assert_eq!(hour("small"), 84);
+        assert!(hour("other") <= 46, "{}", hour("other"));
+    }
+
+    #[test]
+    fn a_context_is_as_full_as_the_model_in_use_has_it() {
+        with_list(|listed| {
+            let mut using = Using::new(Uses::default(), 10);
+            let told = |using: &mut Using, said: &Wrote| {
+                using.reads(listed, said);
+                using.learn(listed, 1);
+                let context = using.context.clone()?;
+                assert_eq!(context.compact.as_deref(), Some("/compact"));
+                Some((context.tokens, context.window))
+            };
+            let none = wrote("small", None, None);
+            assert_eq!(told(&mut using, &none), None);
+            let said = wrote("small", Some(84_000), None);
+            assert_eq!(told(&mut using, &said), Some((84_000, Some(200_000))));
+            // The user chose another one on its screen.
+            using.asked(Some("large"));
+            using.takes(
+                &Uses {
+                    model: some("large"),
+                    effort: None,
+                },
+                30,
+            );
+            using.asked(None);
+            assert_eq!(told(&mut using, &said), Some((84_000, Some(1_000_000))));
+            // What a transcript says of the one before is none of this one's.
+            let own = wrote("small", Some(84_000), Some(190_000));
+            assert_eq!(told(&mut using, &own), Some((84_000, Some(1_000_000))));
+            let mut own = wrote("large", Some(90_000), Some(950_000));
+            own.model.as_mut().unwrap().1 = 40;
+            assert_eq!(told(&mut using, &own), Some((90_000, Some(950_000))));
+            // A compaction, or another conversation.
+            own.tokens = None;
+            assert_eq!(told(&mut using, &own), None);
+        });
     }
 
     #[test]

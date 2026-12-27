@@ -37,6 +37,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   listed ([`Command::Subagents`]) and followed.
 ///   A prompt can have a key, by which it is typed once however often it
 ///   is sent ([`Command::Prompt`]).
+///   What is sent to an agent can name another session, `@session:3`
+///   ([`Command::Prompt`]).
+///   A session says how full its agent's context is ([`Session::context`]).
 pub const PROTOCOL_VERSION: u32 = 21;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
@@ -254,10 +257,40 @@ pub struct Session {
     /// own agent has ended its turn. It takes prompts then as ever.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub subagents: u32,
+    /// How full the agent's context is, from its transcript. Absent before the
+    /// first answer of a conversation, for some harnesses after a compaction
+    /// until the next one, and when the harness writes nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUse>,
 }
 
 fn is_zero(count: &u32) -> bool {
     *count == 0
+}
+
+/// What an agent's model had before it for its last answer. That of its
+/// subagents does not count. A session tells it anew once the percentage is
+/// another one, or without a window once the tokens are by a twentieth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUse {
+    /// Tokens, that answer included.
+    pub tokens: u64,
+    /// How many the model takes; absent when neither transcript nor harness
+    /// tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    /// The command that shortens it, as the agent takes it, e.g. `/compact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<String>,
+}
+
+impl ContextUse {
+    /// How full it is, from 0 to 100; none without a window.
+    pub fn percent(&self) -> Option<u8> {
+        let window = u128::from(self.window.filter(|window| *window > 0)?);
+        let percent = (u128::from(self.tokens) * 100 + window / 2) / window;
+        Some(percent.min(100) as u8)
+    }
 }
 
 /// An agent that a session's agent, or a subagent of its, started to work for
@@ -382,7 +415,8 @@ pub struct AgentField {
     /// What the agent says of itself, short and in its own words: its
     /// model, its mode, how full its context is, e.g. `Opus 5.6`, `auto mode
     /// on`, `5%`. Vim's mode, hints about keys, the folder and the branch
-    /// are left out.
+    /// are left out. Where [`Session::context`] says how full it is too, a
+    /// device shows that alone (`mphant_client::context::about`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub about: Vec<String>,
     /// What it says it does while it works, e.g. `Catapulting… 2s · ↓ 12
@@ -1877,6 +1911,36 @@ mod tests {
             serde_json::from_str::<ChatMessage>(said).unwrap().step,
             None
         );
+    }
+
+    #[test]
+    fn a_context_is_as_full_as_its_tokens_are_of_its_window() {
+        let filled = |tokens, window| ContextUse {
+            tokens,
+            window,
+            compact: None,
+        };
+        for (tokens, window, percent) in [
+            (84_000, Some(200_000), Some(42)),
+            (0, Some(200_000), Some(0)),
+            (199_999, Some(200_000), Some(100)),
+            // An answer may go beyond it.
+            (210_000, Some(200_000), Some(100)),
+            (u64::MAX, Some(u64::MAX), Some(100)),
+            (84_000, None, None),
+            (84_000, Some(0), None),
+        ] {
+            assert_eq!(filled(tokens, window).percent(), percent, "{tokens}");
+        }
+        let told = r#"{"id":"3","name":"web","status":"idle","chat":true,"context":{"tokens":84000,"window":200000,"compact":"/compact"}}"#;
+        let session: Session = serde_json::from_str(told).unwrap();
+        let context = session.context.as_ref().unwrap();
+        assert_eq!(context.compact.as_deref(), Some("/compact"));
+        assert_eq!(serde_json::to_string(&session).unwrap(), told);
+        // As an older hub says it.
+        let older = r#"{"id":"3","name":"web","status":"idle"}"#;
+        let older: Session = serde_json::from_str(older).unwrap();
+        assert_eq!(older.context, None);
     }
 
     #[test]

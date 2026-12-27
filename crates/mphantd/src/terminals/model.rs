@@ -453,8 +453,8 @@ mod tests {
 
     /// Says in its banner what it began with, as Claude Code does, and above
     /// its text field, which has Vim's modes, what `/model` and `/effort` came
-    /// to. It asks back before it changes to `haiku`, and writes down that
-    /// another one answers `hello`.
+    /// to. It asks back before it changes to `haiku`, writes down that another
+    /// one answers `hello`, and notes that `/clear` began another conversation.
     const TAKES_COMMANDS: &str = r#"
 stty raw -echo
 rule=────────────────────────────────────────
@@ -485,9 +485,13 @@ while IFS= read -rsn1 key; do
     '/model sonnet') says 'Set model to Sonnet 5.6 and saved as your default for new sessions' ;;
     '/model opus') says 'Set model to Opus 5.6 and saved as your default for new sessions' ;;
     '/effort '*) says "Set effort level to ${text#/effort }" ;;
+    /clear)
+      says '(no content)'
+      mkdir -p "$folder/../../sessions"
+      echo '{"sessionId":"two"}' >"$folder/../../sessions/$$.json" ;;
     *)
       one="⏺ you said $text" two=
-      [ "$text" = hello ] && printf '{"type":"assistant","timestamp":"%s","effort":"%s","message":{"role":"assistant","model":"%s","content":[]}}\n' \
+      [ "$text" = hello ] && printf '{"type":"assistant","timestamp":"%s","effort":"%s","message":{"role":"assistant","model":"%s","content":[],"usage":{"input_tokens":4,"cache_read_input_tokens":83000,"output_tokens":996}}}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%S.999Z)" low claude-haiku-5-5 >>"$folder/one.jsonl" ;;
     esac
     text= ;;
@@ -514,6 +518,9 @@ done
                 model("haiku", &["low"]),
             ],
             names,
+            windows: [("opus", 1_000_000), ("haiku", 200_000)]
+                .map(|(id, window)| (id.to_owned(), window))
+                .into(),
             ..Models::default()
         };
         offers.tell(agents::named("claude").unwrap(), models);
@@ -602,6 +609,33 @@ done
         listed(&terminals, uses("haiku", "low")).await;
         terminals.close(&id).await.unwrap();
         terminals.close(&shell).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_says_how_full_its_context_is_of_the_model_it_uses() {
+        let (terminals, home, id, _view) = runs("context").await;
+        let filled = |window: u64, percent: u8| {
+            move |session: &Session| {
+                session.context.as_ref().is_some_and(|context| {
+                    (context.tokens, context.window) == (84_000, Some(window))
+                        && context.percent() == Some(percent)
+                })
+            }
+        };
+        assert_eq!(terminals.sessions().borrow()[0].context, None);
+        terminals.prompt(&id, "hello").await.unwrap();
+        listed(&terminals, filled(200_000, 42)).await;
+        // The stand-in dates its answer up to a second ahead, and what is said
+        // before that does not count.
+        sleep(Duration::from_secs(1)).await;
+        terminals.set_model(&id, Some("opus"), None).await.unwrap();
+        listed(&terminals, filled(1_000_000, 8)).await;
+
+        // Another conversation has none yet.
+        terminals.prompt(&id, "/clear").await.unwrap();
+        listed(&terminals, |session| session.context.is_none()).await;
+        terminals.close(&id).await.unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
 

@@ -71,6 +71,8 @@ struct Told {
     harnesses: Vec<Harness>,
     /// The other names a harness has for its models ([`Listed::names`]).
     names: HashMap<&'static str, Vec<(String, String)>>,
+    /// How many tokens they take ([`Listed::windows`]).
+    windows: HashMap<&'static str, HashMap<String, u64>>,
     /// Counts what was heard of their models.
     number: u64,
     /// Folders other programs know.
@@ -140,6 +142,7 @@ impl Offers {
                 env: None,
                 harnesses,
                 names: HashMap::new(),
+                windows: HashMap::new(),
                 number: 0,
                 folders: Vec::new(),
                 installed: HashSet::new(),
@@ -273,8 +276,10 @@ impl Offers {
                     default_effort,
                     detail,
                     names,
+                    windows,
                 } = models;
                 told.names.insert(known.name, names);
+                told.windows.insert(known.name, windows);
                 told.number += 1;
                 harness.models = list;
                 harness.default_model = default;
@@ -330,9 +335,11 @@ impl Offers {
     /// one means that it may have changed.
     pub fn listed<T>(&self, harness: &Known, take: impl FnOnce(Listed, u64) -> T) -> T {
         let told = self.0.told.borrow();
+        let none = HashMap::new();
         let listed = Listed {
             harness: &told.harnesses[index(harness)],
             names: told.names.get(harness.name).map_or(&[], Vec::as_slice),
+            windows: told.windows.get(harness.name).unwrap_or(&none),
         };
         take(listed, told.number)
     }

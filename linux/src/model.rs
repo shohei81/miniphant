@@ -573,6 +573,7 @@ mod tests {
             effort: None,
             worktree: false,
             subagents: 0,
+            context: None,
             pinned: false,
         }
     }
