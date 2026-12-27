@@ -131,3 +131,31 @@ private func key(_ code: DeskCode, ctrl: Bool = false) -> DeskKey {
     #expect(few > 0)
     #expect(reads(rows: 40) == few)
 }
+
+/// After the first Return on the first start a second one stops nothing. The agents
+/// below are not known yet then.
+@MainActor
+@Test func theCursorGoesOnOnceARowIsDone() {
+    var (known, ran) = (false, [String]())
+    let page = RowPage {
+        [
+            RowSection(
+                id: "one",
+                rows: ["hub", "agent", "colours"].map { id in
+                    PageRow(
+                        id: id, icon: "", title: "", off: id == "agent" && !known,
+                        control: .button("") { ran.append(id) })
+                })
+        ]
+    }
+    page.pass("hub")
+    _ = page.press(key(.enter))
+    #expect(page.here == "agent" && ran.isEmpty)
+    known = true
+    page.pass("hub")
+    _ = page.press(key(.enter))
+    #expect(ran == ["agent"])
+    known = false
+    _ = page.press(key(.char("j")))
+    #expect(page.here == "colours")
+}

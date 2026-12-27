@@ -167,8 +167,10 @@ final class RowPage {
 
     /// The same on the page as it was read already.
     func here(in sections: [RowSection]) -> String? {
-        let rows = Self.rows(of: sections)
-        return cursor.flatMap { at in rows.contains { $0.id == at } ? at : nil } ?? rows.first?.id
+        let left = cursor.flatMap { at in
+            sections.contains { $0.rows.contains { $0.id == at } } ? at : nil
+        }
+        return left ?? Self.rows(of: sections).first?.id
     }
 
     /// Another page is on show: from its first row, or this one.
@@ -214,9 +216,22 @@ final class RowPage {
         return true
     }
 
+    /// What the row was for is done: on to the next one, though that may be of
+    /// use only in a moment.
+    func pass(_ row: String) {
+        let all = sections.flatMap(\.rows)
+        guard here == row, open == nil, awaiting == nil,
+            let at = all.firstIndex(where: { $0.id == row }), at + 1 < all.count
+        else { return }
+        cursor = all[at + 1].id
+        moves += 1
+    }
+
     private func move(_ by: Int) {
-        let rows = rows
-        guard let here, let at = rows.firstIndex(where: { $0.id == here }) else { return }
+        let here = here
+        // From one that cannot be used, too.
+        let rows = sections.flatMap(\.rows).filter { !$0.off || $0.id == here }
+        guard let at = rows.firstIndex(where: { $0.id == here }) else { return }
         cursor = rows[min(max(0, at.addingReportingOverflow(by).partialValue), rows.count - 1)].id
         if by == .max { cursor = rows.last?.id }
         if by == .min { cursor = rows.first?.id }
