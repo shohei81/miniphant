@@ -2486,13 +2486,23 @@ done
         };
         let heard = timeout(Duration::from_secs(5), heard).await.unwrap();
         assert_eq!(heard, "Hello you");
-        // The next hub gets what the terminal remembers.
+        // The next hub gets what the terminal remembers. What was heard is
+        // taken back from it a moment later.
         let host = [OsString::from("/usr/bin/false")];
-        let (_host, mut events) = Host::connect(&home.join("hub"), &host).await.unwrap();
-        let Some(HostEvent::Held(held)) = events.recv().await else {
-            panic!("no terminal is held");
+        let forgotten = async {
+            loop {
+                let (_host, mut events) = Host::connect(&home.join("hub"), &host).await.unwrap();
+                let Some(HostEvent::Held(held)) = events.recv().await else {
+                    panic!("no terminal is held");
+                };
+                if !held.labels.contains_key(SAYS) {
+                    return;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
         };
-        assert!(!held.labels.contains_key(SAYS), "{:?}", held.labels);
+        let forgotten = timeout(Duration::from_secs(5), forgotten).await;
+        forgotten.expect("the terminal keeps it");
         std::fs::remove_dir_all(home).unwrap();
     }
 
