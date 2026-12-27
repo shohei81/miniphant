@@ -54,6 +54,10 @@ pub(crate) use step::Detail;
 pub(crate) use subagents::Subagents;
 pub(crate) use uses::{Watch, Wrote};
 
+/// What names another session of the same machine in a message, before its
+/// number.
+pub(crate) const MENTION: &str = "@session:";
+
 /// Messages of one session the hub keeps; older ones are dropped.
 pub(crate) const KEPT: usize = 1000;
 /// How much of a transcript is read when following starts. Claude Code and

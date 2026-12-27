@@ -66,7 +66,9 @@ const USAGE: &str = "usage: mph <command>
   inbox [--json]             show sessions waiting for an answer
   read <session> [lines] [--json]
                              print the end of a session's terminal
-  prompt <session> <text>    send a prompt, or a command line to a shell
+  prompt <session> <text>    send a prompt, or a command line to a shell. To an
+                             agent, @session:3 in it is a file with what session 3
+                             changed and said; so it is in --text
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   stop <session>             stop what the agent does now
   subagents <session> [--json]

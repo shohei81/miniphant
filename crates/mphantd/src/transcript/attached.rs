@@ -4,11 +4,13 @@
 //! picture out of it, writes a mark such as `[Image #1]` in its place and
 //! notes beside the text where the picture was.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
 use mphant_protocol::MessageFile;
 
+use super::MENTION;
 use crate::transfer;
 
 /// Pictures the apps can show.
@@ -41,6 +43,41 @@ pub(super) fn cut(text: &str, marks: bool) -> (&str, Vec<&str>) {
         paths.push(path);
         rest = rest[path.len()..].trim_start();
     }
+}
+
+/// What the user wrote, with `@session:3` where the hub put the path of what it
+/// wrote down of that session ([`MENTION`]).
+pub(super) fn mentioned(text: &str) -> Cow<'_, str> {
+    const UPLOADS: &str = "/uploads/";
+    /// 16 digits and `.md`.
+    const NAME: usize = 19;
+    let mut told = String::new();
+    let mut done = 0;
+    for (at, _) in text.match_indices(UPLOADS) {
+        let before = text[done..at].rfind(char::is_whitespace);
+        let start = before.map_or(done, |before| {
+            let space = text[done + before..].chars().next();
+            done + before + space.map_or(0, char::len_utf8)
+        });
+        let end = at + UPLOADS.len() + NAME;
+        let name = text
+            .get(start..end)
+            .map(Path::new)
+            .and_then(transfer::uploaded_as);
+        let Some(mention) = name.as_deref().and_then(|name| name.strip_suffix(".md")) else {
+            continue;
+        };
+        if mention.starts_with(MENTION) {
+            told.push_str(&text[done..start]);
+            told.push_str(mention);
+            done = end;
+        }
+    }
+    if done == 0 {
+        return text.into();
+    }
+    told.push_str(&text[done..]);
+    told.into()
 }
 
 /// What follows the mark `text` begins with: `[Image #1]`, or opencode's

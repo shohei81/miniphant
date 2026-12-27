@@ -183,6 +183,10 @@ writes down itself, and its terminal is always one key away.
   of the message; in the conversation it is a file of that message again, under
   the name it had on the device, also where the agent made a picture of it. One
   taken out of the message while it is sent stops, and what arrived is deleted.
+- **One agent about another**: `@session:3` in what is sent to an agent is a file with
+  what session 3 of that machine changed and said, which the hub writes as the
+  message goes out ([terminals.md](terminals.md)). So it works from every device,
+  and none of them has to read the other session for it.
 
 ### Connections
 

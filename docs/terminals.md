@@ -336,6 +336,17 @@ Markdown beside the uploads, where it is deleted after a week like them: what
 was said in full, what was done a line for each step, nothing of what tools
 printed. Of one that is longer than 200 KiB the first message and the end stay.
 
+**Naming a session.** `@session:3` in a prompt, or in the first message of a new
+session, hands over what session 3 of the same machine has come to. The hub
+writes a file beside the uploads, with what changed in that session's folder
+since the last commit, as a patch of at most 384 KiB, and then its conversation as
+above, and types the path in the place of the word (`crates/mphantd/src/terminals/mention.rs`).
+It counts at the start or after white space, several times in one message and
+behind a command such as `/review`. In code between backticks it stays, and so
+do the number of no session, that of the session itself, and a shell's command
+line. Read back from the transcript the path is `@session:3` again, until the file
+is deleted after a week.
+
 **Questions** (`Command::Question`) are read from the screen, by rules for each
 agent. There are two kinds: an **approval**, whether the agent may do
 something, with the command or change in `code`; and any other **question**.

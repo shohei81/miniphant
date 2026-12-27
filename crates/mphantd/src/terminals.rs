@@ -10,6 +10,7 @@
 
 mod commands;
 mod live;
+mod mention;
 mod model;
 mod once;
 mod shape;
@@ -652,7 +653,8 @@ impl Terminals {
     async fn submit(&self, terminal: &Terminal, text: &str, mark: Option<&str>) -> Result<()> {
         terminal.live().interrupt_reading();
         let _turn = terminal.submitting.lock().await;
-        self.submit_now(terminal, text, mark).await
+        let text = self.with_mentioned(terminal, text).await?;
+        self.submit_now(terminal, &text, mark).await
     }
 
     /// The same for one who holds [`Terminal::submitting`].

@@ -5,6 +5,8 @@ mod common;
 
 #[path = "hub/diagnostics.rs"]
 mod diagnostics;
+#[path = "hub/mentions.rs"]
+mod mentions;
 #[path = "hub/pairing.rs"]
 mod pairing;
 #[path = "hub/prompts.rs"]

@@ -238,7 +238,9 @@ Press Space, `m`, `a` on the computer you sit at. The list has
 - **Paste a link**: the one that *Copy link for a computer* or `mphd pair` gives.
   Both computers have to be on the same network, or on Tailscale.
 
-For `mph` alone, run `mph login <link>`.
+For `mph` alone, run `mph login <link>`. `mph help` lists what it does. Agents work
+together by it, too: `mph prompt 4 'Review @session:3'` has the agent in session 4
+read what session 3 of the same machine changed and said.
 
 ### The devices you let in
 

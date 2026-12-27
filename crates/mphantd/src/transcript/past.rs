@@ -249,7 +249,8 @@ fn title(text: &str) -> String {
 /// How the user began, as a title: without the files sent along, and without
 /// what a harness or an editor put in front of it. None when nothing is left.
 fn words(text: &str) -> Option<String> {
-    let (mut rest, files) = attached::cut(text, true);
+    let told = attached::mentioned(text);
+    let (mut rest, files) = attached::cut(&told, true);
     if rest.is_empty() {
         // Only a picture, whose mark says so.
         let name = files.first().map(|path| attached::file(path).name);

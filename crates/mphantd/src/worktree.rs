@@ -517,6 +517,38 @@ pub fn changes(cwd: &str, tree: &str) -> Result<Changes> {
 /// What changed under `cwd` from the tree `from` to the tree `to`.
 pub fn diff(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
     let mut files = numstat(cwd, from, to)?;
+    let (patch, cut) = patch(cwd, from, to)?;
+    let mut sections = sections(&patch);
+    // The last section may be cut short.
+    let whole = sections.len() - usize::from(cut && !sections.is_empty());
+    sections.truncate(whole);
+    for (i, file) in files.iter_mut().enumerate() {
+        match sections.get(i) {
+            _ if file.binary => {}
+            Some(section) => match hunks(section) {
+                Some(hunks) => file.hunks = hunks,
+                None => file.too_large = true,
+            },
+            None => file.too_large = true,
+        }
+    }
+    Ok(files)
+}
+
+/// What the working tree of `cwd` has changed against `HEAD`, as git's patch in
+/// whole lines, and whether more of it is left out.
+pub fn uncommitted(cwd: &str) -> Result<(String, bool)> {
+    let (mut patch, cut) = patch(cwd, &head(cwd)?, &snapshot(cwd)?)?;
+    if cut {
+        let end = patch.iter().rposition(|b| *b == b'\n');
+        patch.truncate(end.map_or(0, |end| end + 1));
+    }
+    Ok((String::from_utf8_lossy(&patch).into_owned(), cut))
+}
+
+/// The patch from the tree `from` to the tree `to`, at most
+/// [`MAX_PATCH_BYTES`] of it, and whether there is more.
+fn patch(cwd: &str, from: &str, to: &str) -> Result<(Vec<u8>, bool)> {
     let mut child = git_in(Path::new(cwd))
         .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"])
         .args(["-M", "-U3", "--relative", from, to])
@@ -537,21 +569,7 @@ pub fn diff(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
     if cut {
         patch.truncate(MAX_PATCH_BYTES);
     }
-    let mut sections = sections(&patch);
-    // The last section may be cut short.
-    let whole = sections.len() - usize::from(cut && !sections.is_empty());
-    sections.truncate(whole);
-    for (i, file) in files.iter_mut().enumerate() {
-        match sections.get(i) {
-            _ if file.binary => {}
-            Some(section) => match hunks(section) {
-                Some(hunks) => file.hunks = hunks,
-                None => file.too_large = true,
-            },
-            None => file.too_large = true,
-        }
-    }
-    Ok(files)
+    Ok((patch, cut))
 }
 
 /// `git diff --numstat -z`: `added\tremoved\tpath\0`, or for a rename
@@ -1020,6 +1038,11 @@ mod tests {
         assert!(files[0].too_large && files[0].hunks.is_empty());
         assert_eq!(files[0].added as usize, MAX_FILE_LINES + 1);
         assert!(!files[1].too_large);
+        let (patch, cut) = uncommitted(cwd).unwrap();
+        assert!(!cut && patch.ends_with("\n+s\n"), "{patch}");
+        write(&dir, "huge.txt", &"一二三\n".repeat(MAX_PATCH_BYTES / 10));
+        let (patch, cut) = uncommitted(cwd).unwrap();
+        assert!(cut && patch.len() <= MAX_PATCH_BYTES && patch.ends_with("一二三\n"));
     }
 
     #[test]

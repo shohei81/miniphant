@@ -319,7 +319,8 @@ impl Transcript {
                     if self.find(&key).is_some_and(|kept| kept.said == text) {
                         return None;
                     }
-                    let (rest, paths) = attached::cut(&text, false);
+                    let told = attached::mentioned(&text);
+                    let (rest, paths) = attached::cut(&told, false);
                     files.extend(paths.into_iter().map(attached::file));
                     let rest = shorten(rest, longest);
                     said = text;

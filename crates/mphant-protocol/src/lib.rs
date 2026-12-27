@@ -537,7 +537,7 @@ pub struct NewSession {
     /// What the hub submits once it takes input: to a harness as the first
     /// message, unless it asks something first
     /// ([`ServerMessage::SessionOpened`]'s `unsent`); to a shell as a
-    /// command line.
+    /// command line. It can name sessions as a [`Command::Prompt`] does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// The size of its terminal until a device attaches with another.
@@ -869,6 +869,13 @@ pub enum Command {
     /// reaches the agent as the command it is. Refused while the agent asks
     /// something ([`SessionStatus::Blocked`]) or has a dialog open
     /// ([`InputArea::dialog`]).
+    ///
+    /// To an agent `@session:3`, a word of its own and not in code, is another
+    /// session of this machine: in its place the agent gets the path of a file
+    /// with what that one changed since the last commit and the end of its
+    /// conversation, kept as long as one that [`Command::Upload`] brought. The
+    /// conversation shows what was sent. A number of no other session stays as
+    /// it is.
     Prompt {
         session: String,
         text: String,

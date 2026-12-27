@@ -174,6 +174,7 @@ impl Live {
 fn is(text: &Text, message: &ChatMessage) -> bool {
     if text.prompt {
         let said = omp::typed(&text.text);
+        let said = attached::mentioned(&said);
         let (said, _) = attached::cut(&said, true);
         return message.role == Role::User && same(said, &message.text);
     }
@@ -183,8 +184,9 @@ fn is(text: &Text, message: &ChatMessage) -> bool {
 /// The message that shows `text`, which began at `at` or just now.
 fn message(seq: u64, text: &Text, at: Option<i64>) -> ChatMessage {
     let typed = omp::typed(&text.text);
+    let told = attached::mentioned(&typed);
     let (said, paths) = match text.prompt {
-        true => attached::cut(&typed, true),
+        true => attached::cut(&told, true),
         false => (text.text.trim_end(), Vec::new()),
     };
     ChatMessage {
