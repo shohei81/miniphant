@@ -77,6 +77,31 @@ async fn history(device: &mut Device, session: &str) -> Vec<ChatMessage> {
     }
 }
 
+/// What the user or the agent said, once that is so many messages, and with how
+/// many files.
+async fn said(
+    device: &mut Device,
+    session: &str,
+    role: Role,
+    messages: usize,
+) -> Vec<(String, usize)> {
+    let there = async {
+        loop {
+            let all = history(device, session).await.into_iter();
+            let said: Vec<_> = all
+                .filter(|message| message.role == role)
+                .map(|message| (message.text, message.files.len()))
+                .collect();
+            if said.len() == messages {
+                return said;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let said = timeout(WAIT, there).await;
+    said.unwrap_or_else(|_| panic!("{role:?} did not say {messages} messages"))
+}
+
 #[tokio::test]
 async fn an_agent_gets_what_another_session_changed_and_said() {
     let home = Home::new("mention");
@@ -91,7 +116,13 @@ async fn an_agent_gets_what_another_session_changed_and_said() {
     fs::write(project.join("new.md"), "```\n").unwrap();
 
     let first = open(&mut laptop, &project, "write a poem").await;
-    told(&home, &["write a poem"]).await;
+    said(&mut laptop, &first, Role::Agent, 1).await;
+    laptop
+        .until("the branch", |d| {
+            let session = d.session(&first);
+            session.is_some_and(|session| session.branch.is_some())
+        })
+        .await;
     // In the first message of a new one, and in a prompt.
     let named = format!("Read @session:{first}, `@session:{first}` and @session:99");
     let second = open(&mut laptop, &project, &named).await;
@@ -131,19 +162,8 @@ async fn an_agent_gets_what_another_session_changed_and_said() {
     assert_eq!(words[3], format!("@session:{second}"));
 
     // The user reads what they wrote.
-    let said = async {
-        loop {
-            let messages = history(&mut laptop, &second).await;
-            let user = messages.into_iter().filter(|m| m.role == Role::User);
-            let user: Vec<_> = user.map(|m| (m.text, m.files.len())).collect();
-            if user.len() == 2 {
-                return user;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let said = timeout(WAIT, said).await.unwrap();
-    assert_eq!(said, [(named, 0), (line, 0)]);
+    let wrote = said(&mut laptop, &second, Role::User, 2).await;
+    assert_eq!(wrote, [(named, 0), (line, 0)]);
 }
 
 #[tokio::test]
