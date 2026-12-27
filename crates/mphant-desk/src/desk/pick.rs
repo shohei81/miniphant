@@ -598,6 +598,9 @@ impl Desk {
                         row.shown.group = group.into();
                     }
                 }
+                if rows.is_empty() && picker.query.is_empty() && !self.lacks_conversations() {
+                    rows.push(self.first_conversation());
+                }
                 picker.rows = rows;
                 picker.busy = self.lacks_conversations()
                     || self.find_since.is_some()
@@ -736,6 +739,24 @@ impl Desk {
                     go: Go::Command(name),
                 })
             })
+    }
+
+    /// Starts what would be listed.
+    fn first_conversation(&self) -> Row {
+        let name = "agent.new";
+        let text = self.tr(
+            "Start a session, and its conversation stands here",
+            "セッションを始めると、会話がここに並びます",
+        );
+        Row {
+            shown: PickerRow {
+                text: text.into(),
+                keys: self.keys_of(name).unwrap_or_default(),
+                icon: command::find(name).and_then(Spec::icon).map(Into::into),
+                ..PickerRow::default()
+            },
+            go: Go::Command(name),
+        }
     }
 
     /// Searches the files for the query as it is now.

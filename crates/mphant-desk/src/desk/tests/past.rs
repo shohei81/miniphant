@@ -82,6 +82,20 @@ fn a_session_that_is_ended_leaves_its_window_and_comes_back_there() {
 }
 
 #[test]
+fn without_conversations_the_list_starts_one() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("session.resume");
+    assert_eq!(app.picker().rows, [], "no machine has said yet");
+    app.desk.set_conversations("m1", Vec::new());
+    app.desk.set_conversations("m2", Vec::new());
+    let rows = app.picker().rows;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].text.starts_with("Start a session"), "{rows:?}");
+    app.keys("<CR>");
+    assert_eq!(app.picker().title, "New session");
+}
+
+#[test]
 fn the_last_window_goes_back_to_the_session_before() {
     let mut app = at_work();
     app.desk.open(mac("3"));
