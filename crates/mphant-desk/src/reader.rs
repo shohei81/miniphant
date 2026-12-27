@@ -28,7 +28,7 @@
 //! | `read.parent` | `-` | the folder above | |
 //! | `read.group` | `f` | the next group of the overview | |
 //! | `read.reload` | `r` | loads it again | |
-//! | `read.close` | `q` | goes back one step, or closes the window when there was nothing before | |
+//! | `read.close` | `q` | goes up to what this belongs to, or closes the window when that is on show beside it | |
 //! | `read.type` | `i a` | back to the live shell | to the agent's text field |
 //!
 //! In the sidebar `j k gg G`, the pages and `<CR>` with its companions move

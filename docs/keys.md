@@ -76,12 +76,14 @@ something, that one counts there.
 | `m` | `mark.set` | And a letter: marks this session and place |
 | `'` `` ` `` | `mark.go` | And that letter: goes there; `''` goes back |
 
-`q` leads one step back from whatever you went to, and the head of the window says
-where to: `‹ 1 miniphant`. Every window has its own list of places, with the cursor
-and the scroll of each: conversations, files, changes, the overview. Going somewhere
-new drops what was ahead. A jump that lands in another window or tab counts, too, so
-`<C-o>` comes back from the next session that waits. A mouse's back and forward
-buttons do the same.
+`q` leads up from whatever you went to, and the head of the window says where to:
+`‹ 1 miniphant`. From a file that is the changes or the folder you opened it from; from
+those, the steps and the subagents it is the conversation of their session, whatever
+you looked at in between. `<C-o>` goes back in time: every window has its own list of
+places, with the cursor and the scroll of each: conversations, files, changes, the
+overview. Going somewhere new drops what was ahead. A jump that lands in another window
+or tab counts, too, so `<C-o>` comes back from the next session that waits. A mouse's
+back and forward buttons do the same.
 
 ### Windows
 
@@ -375,7 +377,7 @@ the composer. The message the keyboard is on is marked.
 | `K` | `read.peek` | What stands under the cursor: a step's input and output, what changed in a file, a session's facts |
 | `-` | `read.parent` | The folder above |
 | `r` | `read.reload` | Load it again |
-| `q` | `read.close` | One step back |
+| `q` | `read.close` | Up to what this belongs to ([above](#the-way-back)) |
 | `i` `a` | `read.type` | Back to the live shell; to the composer |
 
 What an agent did, its steps, folds into one line as soon as it is done:
@@ -611,10 +613,11 @@ Nothing is lost when you end an agent: it keeps its conversation.
   session goes on. The branch stays when it has commits of its own.
 - `<leader>bu`, `u` in the sidebar and the overview, and `:u` open what ended last again,
   then the one before it, up to 25; in a window that says what has ended there, that one.
-  It comes back into the window, split and tab where it stood, with its working tree. An
-  agent goes on with its conversation, with the model it had, as long as its harness lists
-  it, and what you had written and not sent; a shell starts anew in its folder. A shell you
-  left with `exit` stays away. What ended while the app was closed comes back too.
+  It comes back into the window, split and tab where it stood, with its number and its
+  working tree. An agent goes on with its conversation, with the model it had, as long as
+  its harness lists it, and what you had written and not sent; a shell starts anew in its
+  folder. A shell you left with `exit` stays away. What ended while the app was closed
+  comes back too.
 - `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp, pi,
   opencode, Grok Build and Antigravity on your machines, also those you had
   outside of Miniphant, the one used last first. Type what it was about, the folder or the
