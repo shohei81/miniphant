@@ -74,8 +74,9 @@ fun TerminalScreen(
     val state = terminal?.state
     val title = session?.title?.takeIf { agent == null && it.isNotBlank() }
     val what = title ?: session?.runs(resources) ?: machine.name
+    val crowded = rememberCrowded()
     Page(
-        top = { TerminalBar(name, agent, listOfNotNull(what, state?.let { "${it.cols} × ${it.rows}" }).joinToString(" · "), terminal, habits, onBack, menu) },
+        top = { if (!crowded) TerminalBar(name, agent, listOfNotNull(what, state?.let { "${it.cols} × ${it.rows}" }).joinToString(" · "), terminal, habits, onBack, menu) },
         commands = commands,
         keyboard = true,
     ) { padding ->
@@ -125,8 +126,9 @@ fun SshTerminalScreen(shells: SshShells, habits: Habits, shell: SshShell, name: 
     var problem by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableIntStateOf(0) }
     val state = terminal?.state
+    val crowded = rememberCrowded()
     Page(
-        top = { TerminalBar(name, null, listOfNotNull(signIn.address, state?.let { "${it.cols} × ${it.rows}" }).joinToString(" · "), terminal, habits, onBack) },
+        top = { if (!crowded) TerminalBar(name, null, listOfNotNull(signIn.address, state?.let { "${it.cols} × ${it.rows}" }).joinToString(" · "), terminal, habits, onBack) },
         commands = commands,
         keyboard = true,
     ) { padding ->

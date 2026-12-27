@@ -301,6 +301,9 @@ object Sizes {
     /** From this height on a question has a part for its answers, apart from what they are about. */
     val askParts = 320.dp
 
+    /** With less than this over the keyboard, a screen's bar leaves its place to what is written. */
+    val overKeyboard = 240.dp
+
     /** The bars that show how much is left. */
     val bar = 4.dp
 

@@ -592,12 +592,13 @@ private fun ConversationScreen(
         val files = remember(key) { SessionFiles(hubs, key) }
         val sentFiles = remember(key) { FilesOf(sent, key) }
         CompositionLocalProvider(LocalFiles provides files, LocalFilesOf provides sentFiles) {
+            val crowded = rememberCrowded()
             Page(
                 top = {
                     if (search.open) {
                         val loaded = messages.orEmpty().size
                         SearchBar(search, if (loaded == 0) stringResource(R.string.search_conversation) else pluralStringResource(R.plurals.search_messages, loaded, loaded))
-                    } else {
+                    } else if (!crowded) {
                         DetailBar(
                             session.name,
                             ways.back,
