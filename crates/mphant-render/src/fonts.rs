@@ -57,6 +57,9 @@ struct State {
     db: Database,
     /// A face's key is its place here.
     faces: Vec<ID>,
+    /// The faces to ask for a character, the best first: for regular text and
+    /// for bold.
+    order: [Vec<ID>; 2],
     /// Which face has a character, regular or bold. Asking every font on the
     /// system takes a while.
     covering: HashMap<(char, bool), Option<ID>>,
@@ -96,12 +99,7 @@ pub fn system() -> &'static Fonts {
         if let Some(name) = missing(&db, Family::Monospace, MONO) {
             db.set_monospace_family(name);
         }
-        Fonts(Mutex::new(State {
-            faces: db.faces().map(|face| face.id).collect(),
-            db,
-            covering: HashMap::new(),
-            ordinary: HashMap::new(),
-        }))
+        Fonts(Mutex::new(State::new(db)))
     })
 }
 
@@ -123,6 +121,26 @@ fn missing(db: &Database, family: Family, names: &[&'static str]) -> Option<&'st
         .find(|name| installed(Family::Name(name)))
 }
 
+/// Those of `FALLBACK`, then every upright face, the nearest in weight first.
+fn order(db: &Database, weight: Weight) -> Vec<ID> {
+    let mut plain: Vec<_> = db
+        .faces()
+        .filter(|face| face.style == Style::Normal && face.stretch == Stretch::Normal)
+        .collect();
+    plain.sort_by_key(|face| face.weight.0.abs_diff(weight.0));
+    FALLBACK
+        .iter()
+        .filter_map(|name| {
+            db.query(&Query {
+                families: &[Family::Name(name)],
+                weight,
+                ..Query::default()
+            })
+        })
+        .chain(plain.iter().map(|face| face.id))
+        .collect()
+}
+
 impl Fonts {
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -141,11 +159,21 @@ impl Fonts {
     pub fn covering(&self, c: char) -> Option<FontData> {
         let mut state = self.state();
         let id = state.covering(c, 400)?;
-        state.data(id)
+        data(&mut state.db, id)
     }
 }
 
 impl State {
+    fn new(db: Database) -> Self {
+        Self {
+            faces: db.faces().map(|face| face.id).collect(),
+            order: [Weight::NORMAL, Weight::BOLD].map(|weight| order(&db, weight)),
+            db,
+            covering: HashMap::new(),
+            ordinary: HashMap::new(),
+        }
+    }
+
     /// Whether `c` is one that a font for Latin text has.
     fn ordinary(&mut self, c: char) -> bool {
         // Lines and blocks only join within one monospaced font.
@@ -159,7 +187,7 @@ impl State {
             families: &[Family::SansSerif],
             ..Query::default()
         });
-        let ordinary = sans.is_some_and(|id| self.has(id, c));
+        let ordinary = sans.is_some_and(|id| has(&mut self.db, id, c));
         self.ordinary.insert(c, ordinary);
         ordinary
     }
@@ -174,55 +202,28 @@ impl State {
         if let Some(known) = self.covering.get(&(c, bold)) {
             return *known;
         }
-        let weight = Weight(if bold { 700 } else { 400 });
-        let found = FALLBACK
-            .iter()
-            .filter_map(|name| {
-                self.db.query(&Query {
-                    families: &[Family::Name(name)],
-                    weight,
-                    ..Query::default()
-                })
-            })
-            .find(|id| self.has(*id, c))
-            .or_else(|| {
-                let plain = self
-                    .db
-                    .faces()
-                    .filter(|face| face.style == Style::Normal && face.stretch == Stretch::Normal);
-                let near = |face: ID| {
-                    self.db
-                        .face(face)
-                        .map_or(u16::MAX, |face| face.weight.0.abs_diff(weight.0))
-                };
-                plain
-                    .map(|face| face.id)
-                    .filter(|id| self.has(*id, c))
-                    .min_by_key(|id| near(*id))
-            });
+        let order = &self.order[usize::from(bold)];
+        let found = order.iter().copied().find(|id| has(&mut self.db, *id, c));
         self.covering.insert((c, bold), found);
         found
     }
+}
 
-    fn has(&self, id: ID, c: char) -> bool {
-        self.db
-            .with_face_data(id, |data, index| {
-                FontRef::from_index(data, index)
-                    .ok()
-                    .and_then(|font| font.charmap().map(c))
-            })
-            .flatten()
-            .is_some()
-    }
+fn has(db: &mut Database, id: ID, c: char) -> bool {
+    data(db, id).is_some_and(|font| {
+        FontRef::from_index(font.as_bytes(), font.index)
+            .is_ok_and(|face| face.charmap().map(c).is_some())
+    })
+}
 
-    fn data(&mut self, id: ID) -> Option<FontData> {
-        // SAFETY: the mapping is only wrong if another process rewrites an
-        // installed font in place. Installers replace the file, which leaves
-        // the mapped one as it was; every toolkit relies on that. A copy would
-        // be some 20 MB for each Japanese font.
-        let (data, index) = unsafe { self.db.make_shared_face_data(id) }?;
-        Some(FontData { data, index })
-    }
+/// The file stays mapped, for the next character or picture.
+fn data(db: &mut Database, id: ID) -> Option<FontData> {
+    // SAFETY: the mapping is only wrong if another process rewrites an
+    // installed font in place. Installers replace the file, which leaves
+    // the mapped one as it was; every toolkit relies on that. A copy would
+    // be some 20 MB for each Japanese font.
+    let (data, index) = unsafe { db.make_shared_face_data(id) }?;
+    Some(FontData { data, index })
 }
 
 /// The character whose font [`family_for`] asked for.
@@ -286,6 +287,32 @@ impl FontResolver for Fonts {
     fn load(&self, key: FontKey) -> Option<FontData> {
         let mut state = self.state();
         let id = *state.faces.get(key.0 as usize)?;
-        state.data(id)
+        data(&mut state.db, id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_is_opened_once() {
+        let folder = std::env::temp_dir().join(format!("mphant-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["KaTeX_Main-Regular.ttf", "KaTeX_Main-Bold.ttf"] {
+            let bytes = ratex_katex_fonts::ttf_bytes(name).unwrap();
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let mut db = Database::new();
+        db.load_fonts_dir(&folder);
+        let mut state = State::new(db);
+
+        // No font has it, so both are asked.
+        assert_eq!(state.covering('日', 400), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+        for weight in [400, 700] {
+            let found = state.covering('a', weight).unwrap();
+            assert_eq!(state.db.face(found).unwrap().weight.0, weight);
+        }
     }
 }
