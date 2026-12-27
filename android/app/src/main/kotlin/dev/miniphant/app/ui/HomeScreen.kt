@@ -322,11 +322,29 @@ private fun Sessions(
             }
             if (!stale && !narrowed && machine.sessions.isEmpty()) {
                 item(key = "${machine.id}/empty") {
-                    Note(listOf(stringResource(R.string.no_sessions), stringResource(R.string.no_sessions_hint)).joinToString(" · "))
+                    if (machine.controllable) {
+                        SettingsRow(stringResource(R.string.no_sessions_hint), icon = R.drawable.ic_plus, onClick = { ways.newSession(machine.id) }) {}
+                    } else {
+                        Note(stringResource(R.string.no_sessions))
+                    }
                 }
             }
         }
-        if (narrowed && shown.isEmpty()) item(key = "none") { Note(stringResource(R.string.no_sessions_found)) }
+        if (narrowed && shown.isEmpty()) {
+            item(key = "none") {
+                Column(Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x12), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+                    Note(stringResource(R.string.search_none), rail = Theme.size.none)
+                    PillButton(
+                        stringResource(R.string.no_sessions_found),
+                        onClick = {
+                            query = ""
+                            filter = SessionFilter.All
+                        },
+                        small = true,
+                    )
+                }
+            }
+        }
         if (chosen.any { it.listsEarlier }) {
             item(key = "earlier") {
                 SettingsRow(

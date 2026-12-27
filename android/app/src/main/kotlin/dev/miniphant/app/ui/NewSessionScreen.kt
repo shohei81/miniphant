@@ -359,7 +359,7 @@ private fun StartCard(
                         enabled = other.ready || lacks != null,
                         chosen = other.name == start.agent,
                         quiet = !other.ready,
-                        note = if (other.ready) null else stringResource(if (other.installed) R.string.agent_signed_out else R.string.agent_not_installed),
+                        note = if (other.ready) null else stringResource(if (other.installed) R.string.agent_sign_in else R.string.agent_install),
                         leading = { AgentMark(other.name, size = Theme.size.rowIcon, tint = if (other.ready) Theme.colors.secondary else Theme.colors.tertiary) },
                     )
                 }

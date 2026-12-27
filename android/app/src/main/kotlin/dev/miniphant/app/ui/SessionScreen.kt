@@ -146,15 +146,56 @@ fun SessionScreen(
             unreadable = true
         }
     }
+    val goOn = rememberGoOn(hubs, habits, drafts, session, commands, ways)
     // Until the list is there nobody knows which of the two it is.
     val shell = session.known != null && session.agent == null
     if (shell || unreadable) {
         TerminalScreen(
-            hubs, habits, drafts, session.machine, key, session.current, session.name, session.agent, commands, ways.back,
+            hubs, habits, drafts, session.machine, key, session.current, session.name, session.agent, commands, ways.back, goOn,
         ) { SessionMenu(hubs, session, commands, ways, steps = null, conversation = false) }
         return
     }
-    ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways)
+    ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways, goOn)
+}
+
+/**
+ * How to go on once [session] has ended: with its conversation, under the
+ * number it had, so that all that led to it leads there again; or for a shell
+ * with a new one in its folder. Null while it runs, and where nothing is known of it.
+ */
+@Composable
+private fun rememberGoOn(
+    hubs: HubRepository,
+    habits: Habits,
+    drafts: Drafts,
+    session: SessionOf,
+    commands: Commands,
+    ways: SessionWays,
+): Pair<String, () -> Unit>? {
+    val viewport = rememberViewport()
+    val known = session.known ?: return null
+    val key = session.key
+    if (session.current != null || !session.machine.controllable) return null
+    val conversation = known.conversation
+    if (known.agent != null && conversation == null) return null
+    return stringResource(if (known.agent == null) R.string.session_new_shell else R.string.session_go_on) to {
+        commands.send {
+            val opened = hubs.newSession(
+                key.machineId,
+                NewSession(
+                    known.cwd ?: "~",
+                    known.agent,
+                    viewport = viewport(),
+                    vim = habits.vim.value,
+                    resume = conversation,
+                    was = key.sessionId.takeIf { conversation != null },
+                ),
+            )
+            val now = SessionKey(key.machineId, opened)
+            drafts.move(key, now)
+            ways.open(now)
+        }
+    }
 }
 
 /** The rest of what can be done with a session. A [conversation] can be searched, and has a shell, its agent's screen and its steps behind it; while its agent [turns], it can be stopped. */
@@ -393,6 +434,7 @@ private fun ConversationScreen(
     session: SessionOf,
     commands: Commands,
     ways: SessionWays,
+    goOn: Pair<String, () -> Unit>?,
 ) {
     val machine = session.machine
     val key = session.key
@@ -585,6 +627,8 @@ private fun ConversationScreen(
                     Column {
                         if (!machine.connected) {
                             Away(machine)
+                        } else if (!live && machine.snapshot != null) {
+                            Ended(stringResource(R.string.session_ended), goOn)
                         } else if (problem != null) {
                             Problem(problem)
                         } else if (machine.readOnly) {

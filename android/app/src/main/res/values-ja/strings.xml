@@ -7,9 +7,9 @@
 
     <string name="sessions">セッション</string>
     <string name="machines">マシン</string>
-    <string name="question_changed">別のことを尋ねています。何も押されませんでした</string>
-    <string name="question_gone">もう尋ねていません。何も押されませんでした</string>
-    <string name="answer_unsent">回答がマシンに届きませんでした。もう一度お試しください。</string>
+    <string name="question_changed">今の質問に答えてください。質問が変わっていたため、何も押していません。</string>
+    <string name="question_gone">その質問は終わっています。何も押していません。</string>
+    <string name="answer_unsent">もう一度回答してください。届く前に接続が切れました。</string>
     <string name="no_machines_title">最初のマシンを追加</string>
 
     <string name="mark_working">作業中</string>
@@ -25,9 +25,11 @@
 
 
     <string name="session_ended">このセッションは終了しました。</string>
+    <string name="session_go_on">続ける</string>
+    <string name="session_new_shell">新しいシェルを開く</string>
     <string name="prompt_hint">%1$sへのメッセージ</string>
     <string name="session_chat_loading">会話を読み込んでいます…</string>
-    <string name="session_chat_empty">このセッションではまだ何も話されていません</string>
+    <string name="session_chat_empty">最初のメッセージをどうぞ</string>
     <string name="session_working">%1$sが作業中</string>
     <string name="send">送信</string>
     <string name="composer_more">その他</string>
@@ -133,8 +135,8 @@
     <string name="image_failed_named">画像を読み込めませんでした: %1$s</string>
 
     <!-- Home -->
-    <string name="no_sessions">セッションはありません</string>
-    <string name="no_sessions_found">一致するセッションはありません</string>
+    <string name="no_sessions">セッションなし</string>
+    <string name="no_sessions_found">すべてのセッションを表示</string>
     <string name="search_clear">消去</string>
     <string name="filter_all">すべて</string>
     <string name="filter_waiting">回答待ち</string>
@@ -175,10 +177,10 @@
     <!-- Earlier conversations -->
     <string name="earlier">以前の会話</string>
     <string name="earlier_reading">会話を読み込み中…</string>
-    <string name="earlier_none">以前の会話はありません</string>
+    <string name="earlier_none">以前の会話なし</string>
     <string name="earlier_open">開いています</string>
     <string name="earlier_said">会話の中</string>
-    <string name="earlier_more">ほかにもあるかもしれません。</string>
+    <string name="earlier_more">さらに入力すると、残りも見つかります</string>
     <string name="earlier_failed">%1$s: %2$s</string>
 
     <!-- New session -->
@@ -192,8 +194,6 @@
     <string name="own_tree_branch">ブランチ（空なら自動で決まります）</string>
     <string name="new_session_models_reading">モデルを読み込み中…</string>
     <string name="default_choice">デフォルト</string>
-    <string name="agent_signed_out">未サインイン</string>
-    <string name="agent_not_installed">未インストール</string>
     <string name="agent_sign_in">サインイン</string>
     <string name="agent_install">インストール</string>
     <string name="agent_sign_in_to">%1$sにサインイン</string>
@@ -202,14 +202,14 @@
     <string name="new_session_search">検索、またはパスを入力</string>
     <string name="new_session_browse">フォルダを選ぶ</string>
     <string name="new_session_browse_this">%1$sの中を見る</string>
-    <string name="new_session_no_folder">一致するフォルダはありません。一覧から選ぶか、/ または ~ で始まるパスを入力してください。</string>
+    <string name="new_session_no_folder">一覧から選ぶか、/ または ~ で始まるパスを入力してください。</string>
     <string name="new_session_choose">フォルダを選んでください</string>
     <string name="new_session_opening">起動しています…</string>
     <string name="new_session_reading">マシンに問い合わせています…</string>
     <string name="browse_title">フォルダを選ぶ</string>
     <string name="browse_up">上のフォルダ</string>
     <string name="browse_use">このフォルダを使う</string>
-    <string name="browse_empty">この中にフォルダはありません</string>
+    <string name="browse_empty">サブフォルダなし</string>
     <string name="browse_more">ここに表示できる以上のフォルダがあります</string>
 
     <!-- Session -->
@@ -221,11 +221,11 @@
     <string name="close_keep_worktree">終了してワークツリーを残す</string>
     <string name="close_remove_worktree">終了してワークツリーも削除</string>
     <string name="waiting_for_answer">回答を待っています</string>
-    <string name="session_asks_first">先に質問が出ています。答えてから送信してください。</string>
+    <string name="session_asks_first">先に質問に答えてから送信してください。</string>
     <string name="subagents">サブエージェント</string>
     <string name="subagent">サブエージェント</string>
     <string name="subagents_reading">サブエージェントを読み込み中…</string>
-    <string name="subagents_none">サブエージェントはありません</string>
+    <string name="subagents_none">サブエージェントなし</string>
     <plurals name="subagents_count">
         <item quantity="other">サブエージェント %1$d</item>
     </plurals>
@@ -249,10 +249,10 @@
     <string name="attach_photos">写真</string>
     <string name="attach_files">ファイル</string>
     <string name="attach_remove">%1$sを外す</string>
-    <string name="attach_unreadable">%1$sを読み込めませんでした。</string>
-    <string name="attach_too_large">%1$sは32 MBを超えています。</string>
+    <string name="attach_unreadable">%1$sをもう一度選んでください。読み込めませんでした。</string>
+    <string name="attach_too_large">32 MBまでのファイルを選んでください。%1$sはそれより大きいファイルです。</string>
     <string name="attach_uploading">%1$sを送信中</string>
-    <string name="attach_failed">%1$sはマシンに届きませんでした。タップするともう一度送ります。</string>
+    <string name="attach_failed">%1$sをタップすると、もう一度送ります。</string>
     <string name="photo_name">写真</string>
     <string name="quick_prompts">定型の指示</string>
     <string name="quick_prompts_hint">よく使う指示をワンタップで</string>
@@ -302,7 +302,7 @@
     <string name="needs_you">確認待ち</string>
     <string name="changes">変更</string>
     <string name="execution">実行履歴</string>
-    <string name="no_sessions_hint">+ から始められます</string>
+    <string name="no_sessions_hint">セッションを始める</string>
     <string name="machines_off">表示するマシンを選ぶ</string>
     <string name="machine_unreachable">再接続中…</string>
     <string name="machine_off">対象外</string>
@@ -356,10 +356,10 @@
     <string name="step_input">入力</string>
     <string name="step_change">変更</string>
     <string name="step_output">出力</string>
-    <string name="step_no_output">出力はありません</string>
+    <string name="step_no_output">出力なし</string>
     <string name="step_running">実行中</string>
     <string name="step_failed">失敗</string>
-    <string name="step_cut">最後の64 KBです。それより前は省略されています。</string>
+    <string name="step_cut">最後の64 KB</string>
     <string name="commands">コマンド</string>
     <string name="agent_model">モデル</string>
     <string name="agent_model_hint">エージェント自身の一覧から</string>
@@ -367,7 +367,7 @@
     <string name="agent_mode_hint">次のモードに切り替えます</string>
     <string name="agent_commands">すべてのコマンド</string>
     <string name="search_commands">コマンドを検索</string>
-    <string name="no_commands">コマンドの一覧は、エージェントが待機しているときに読み込めます。</string>
+    <string name="no_commands">エージェントの手が空きしだい、コマンドを表示します…</string>
     <string name="approve_command">このコマンドを実行しますか？</string>
     <string name="approve_change">このファイルを変更しますか？</string>
     <string name="approve_other">許可しますか？</string>
@@ -383,8 +383,9 @@
     <string name="notification_hidden">Miniphantを開いて確認してください</string>
     <string name="exec_web">ウェブ</string>
     <string name="exec_other">その他</string>
-    <string name="exec_none">このセッションではまだ何も実行されていません</string>
-    <string name="exec_none_kind">この種類はありません</string>
+    <string name="exec_none">手順なし</string>
+    <string name="exec_none_kind">この種類の手順なし</string>
+    <string name="exec_show_all">すべての手順を表示</string>
     <string name="exec_start">最初のメッセージの前</string>
     <string name="terminal_size">大きさ</string>
     <string name="terminal_copy">表示中の内容をコピー</string>

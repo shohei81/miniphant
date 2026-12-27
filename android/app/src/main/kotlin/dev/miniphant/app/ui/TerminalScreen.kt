@@ -2,6 +2,7 @@ package dev.miniphant.app.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -64,6 +65,8 @@ fun TerminalScreen(
     agent: String?,
     commands: Commands,
     onBack: () -> Unit,
+    /** What can be done once the session has ended. */
+    again: Pair<String, () -> Unit>? = null,
     menu: (@Composable () -> Unit)? = null,
 ) {
     val terminal = rememberTerminal(hubs, key, live = session != null)
@@ -91,9 +94,23 @@ fun TerminalScreen(
                 trouble,
             )
             away != null -> Box(modifier) { Away(away) }
-            trouble != null -> Box(modifier) { Problem(trouble) }
+            trouble != null -> Column(modifier) { Ended(trouble, again) }
         }
     }
+}
+
+/** That a session is over, and the way to go on where there is one. */
+@Composable
+fun Ended(text: String, again: Pair<String, () -> Unit>?) {
+    Note(text)
+    if (again == null) return
+    PillButton(
+        again.first,
+        again.second,
+        Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12),
+        kind = ButtonKind.Primary,
+        small = true,
+    )
 }
 
 /** The [shell] on a machine reached over SSH, without a hub: the one that runs there already, or a new one. It ends with its connection. */

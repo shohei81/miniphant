@@ -145,7 +145,7 @@ fun EarlierScreen(
                 if (listing.any { it !in kept }) {
                     item(key = "reading") { Loading(stringResource(R.string.earlier_reading)) }
                 } else if (named.isEmpty() && !looks) {
-                    item(key = "none") { Note(stringResource(if (query.isBlank()) R.string.earlier_none else R.string.search_files_none)) }
+                    item(key = "none") { Note(stringResource(if (query.isBlank()) R.string.earlier_none else R.string.search_none)) }
                 }
                 if (looks) {
                     item(key = "said") { SectionHeader(stringResource(R.string.earlier_said), Modifier.padding(top = Theme.space.x20)) }
@@ -163,7 +163,7 @@ fun EarlierScreen(
                     when {
                         now == null -> item(key = "looking") { Loading(stringResource(R.string.earlier_reading)) }
                         now.more -> item(key = "more") { Note(stringResource(R.string.earlier_more)) }
-                        found.isEmpty() -> item(key = "nothing") { Note(stringResource(R.string.search_files_none)) }
+                        found.isEmpty() -> item(key = "nothing") { Note(stringResource(R.string.search_none)) }
                     }
                 }
             }

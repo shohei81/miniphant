@@ -7,9 +7,9 @@
 
     <string name="sessions">Sessions</string>
     <string name="machines">Machines</string>
-    <string name="question_changed">It asks something else now; nothing was pressed</string>
-    <string name="question_gone">It no longer asks that; nothing was pressed</string>
-    <string name="answer_unsent">The answer did not reach the machine. Try again.</string>
+    <string name="question_changed">Answer what it asks now. The question had changed, and nothing was pressed.</string>
+    <string name="question_gone">That question is over. Nothing was pressed.</string>
+    <string name="answer_unsent">Answer again: the connection broke off before it arrived.</string>
     <string name="no_machines_title">Add your first machine</string>
 
     <string name="mark_working">Working</string>
@@ -25,9 +25,11 @@
 
 
     <string name="session_ended">This session has ended.</string>
+    <string name="session_go_on">Go on</string>
+    <string name="session_new_shell">Open a new shell</string>
     <string name="prompt_hint">Message %1$s</string>
     <string name="session_chat_loading">Reading the conversation…</string>
-    <string name="session_chat_empty">Nothing said in this session yet</string>
+    <string name="session_chat_empty">Write the first message</string>
     <string name="session_working">%1$s is working</string>
     <string name="send">Send</string>
     <string name="composer_more">More</string>
@@ -139,7 +141,7 @@
 
     <!-- Home -->
     <string name="no_sessions">No sessions</string>
-    <string name="no_sessions_found">No session matches</string>
+    <string name="no_sessions_found">Show all sessions</string>
     <string name="search_clear">Clear</string>
     <string name="filter_all">All</string>
     <string name="filter_waiting">Waiting</string>
@@ -183,7 +185,7 @@
     <string name="earlier_none">No earlier conversations</string>
     <string name="earlier_open">open</string>
     <string name="earlier_said">In what was said</string>
-    <string name="earlier_more">There may be more.</string>
+    <string name="earlier_more">Type more to find the rest</string>
     <string name="earlier_failed">%1$s: %2$s</string>
 
     <!-- New session -->
@@ -194,8 +196,6 @@
     <string name="new_session_effort">Effort</string>
     <string name="new_session_models_reading">Reading the models…</string>
     <string name="default_choice">Default</string>
-    <string name="agent_signed_out">Not signed in</string>
-    <string name="agent_not_installed">Not installed</string>
     <string name="agent_sign_in">Sign in</string>
     <string name="agent_install">Install</string>
     <string name="agent_sign_in_to">Sign in to %1$s</string>
@@ -207,7 +207,7 @@
     <string name="new_session_search">Search, or type a path</string>
     <string name="new_session_browse">Browse folders</string>
     <string name="new_session_browse_this">Browse %1$s</string>
-    <string name="new_session_no_folder">No folder matches. Browse, or type a path that starts with / or ~.</string>
+    <string name="new_session_no_folder">Browse, or type a path that starts with / or ~.</string>
     <string name="new_session_choose">Choose a folder</string>
     <string name="new_session_opening">Starting…</string>
     <string name="new_session_reading">Asking the machine…</string>
@@ -226,7 +226,7 @@
     <string name="close_keep_worktree">End and keep its working tree</string>
     <string name="close_remove_worktree">End and remove it</string>
     <string name="waiting_for_answer">Waiting for your answer</string>
-    <string name="session_asks_first">It is asking something first. Answer it, then send.</string>
+    <string name="session_asks_first">Answer its question first, then send.</string>
     <string name="subagents">Subagents</string>
     <string name="subagent">Subagent</string>
     <string name="subagents_reading">Reading the subagents…</string>
@@ -256,10 +256,10 @@
     <string name="attach_photos">Photos</string>
     <string name="attach_files">Files</string>
     <string name="attach_remove">Remove %1$s</string>
-    <string name="attach_unreadable">%1$s could not be read.</string>
-    <string name="attach_too_large">%1$s is larger than 32 MB.</string>
+    <string name="attach_unreadable">Choose %1$s again. It could not be read.</string>
+    <string name="attach_too_large">Choose a file of up to 32 MB. %1$s is larger.</string>
     <string name="attach_uploading">Sending %1$s</string>
-    <string name="attach_failed">%1$s did not reach the machine. Tap it to try again.</string>
+    <string name="attach_failed">Tap %1$s to send it again.</string>
     <string name="photo_name">Photo</string>
     <string name="quick_prompts">Quick prompts</string>
     <string name="quick_prompts_hint">What you ask often, one tap away</string>
@@ -310,7 +310,7 @@
     <string name="needs_you">Needs you</string>
     <string name="changes">Changes</string>
     <string name="execution">Execution</string>
-    <string name="no_sessions_hint">Start one with +</string>
+    <string name="no_sessions_hint">Start a session</string>
     <string name="machines_off">Choose machines to show</string>
     <string name="machine_unreachable">Reconnecting…</string>
     <string name="machine_off">Left out</string>
@@ -367,7 +367,7 @@
     <string name="step_no_output">No output</string>
     <string name="step_running">Still running</string>
     <string name="step_failed">Failed</string>
-    <string name="step_cut">The last 64 KB. Earlier output was cut.</string>
+    <string name="step_cut">The last 64 KB</string>
     <string name="commands">Commands</string>
     <string name="agent_model">Model</string>
     <string name="agent_model_hint">In the agent’s own list</string>
@@ -375,7 +375,7 @@
     <string name="agent_mode_hint">Switches to the next one</string>
     <string name="agent_commands">All commands</string>
     <string name="search_commands">Search commands</string>
-    <string name="no_commands">The agent lists its commands when it is at rest.</string>
+    <string name="no_commands">The commands come as soon as the agent is at rest…</string>
     <string name="approve_command">Run this command?</string>
     <string name="approve_change">Change this file?</string>
     <string name="approve_other">Allow this?</string>
@@ -391,8 +391,9 @@
     <string name="notification_hidden">Open Miniphant to see it</string>
     <string name="exec_web">Web</string>
     <string name="exec_other">Other</string>
-    <string name="exec_none">Nothing ran in this session yet</string>
-    <string name="exec_none_kind">Nothing of this kind</string>
+    <string name="exec_none">No steps</string>
+    <string name="exec_none_kind">No steps of this kind</string>
+    <string name="exec_show_all">Show all steps</string>
     <string name="exec_start">Before your first message</string>
     <string name="terminal_size">Size</string>
     <string name="terminal_copy">Copy what is shown</string>

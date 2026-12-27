@@ -90,7 +90,9 @@ fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onSubagent: (String
             when {
                 messages == null && problem == null -> Loading(stringResource(R.string.session_chat_loading))
                 messages == null -> if (session.machine.connected) Problem(problem.orEmpty()) else Away(session.machine)
-                turns.isEmpty() -> EmptyState(stringResource(if (kinds == Kinds.All) R.string.exec_none else R.string.exec_none_kind), icon = R.drawable.ic_activity)
+                turns.isEmpty() -> EmptyState(stringResource(if (kinds == Kinds.All) R.string.exec_none else R.string.exec_none_kind), icon = R.drawable.ic_activity) {
+                    if (kinds != Kinds.All) PillButton(stringResource(R.string.exec_show_all), { kinds = Kinds.All }, small = true)
+                }
                 else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x8)) {
                     items(running, key = { "running/${it.seq}" }) { RunsNow(it) { shown = it } }
                     for (turn in turns) {

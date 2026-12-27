@@ -231,7 +231,7 @@ fun CommandsSheet(hubs: HubRepository, key: SessionKey, onRun: (String) -> Unit,
         val found = remember(commands, query) { commandsFor("/" + query.trim().removePrefix("/"), commands.orEmpty()) }
         when {
             commands == null -> Loading(stringResource(R.string.reading_commands))
-            commands.isEmpty() -> Note(stringResource(R.string.no_commands))
+            commands.isEmpty() -> Loading(stringResource(R.string.no_commands))
         }
         LazyColumn(Modifier.weight(1f, fill = false).navigationBarsPadding(), contentPadding = PaddingValues(Theme.space.x6)) {
             items(found, key = { it.name }) { CommandRow(it, "/" + query.trim(), first = false, onRun, onWrite) }
