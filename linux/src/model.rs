@@ -379,6 +379,12 @@ impl Machine {
         since.unwrap_or_else(|| tr("No answer", "応答なし").to_owned())
     }
 
+    /// What the user's other devices know it by.
+    pub fn machine_id(&self) -> Option<String> {
+        self.fingerprint
+            .map(|hub| mphant_protocol::hex::encode(&hub))
+    }
+
     /// Whether a phone or a tablet may reach it.
     fn has_phone(&self) -> Option<bool> {
         let devices = self.devices.as_ref()?;
@@ -504,6 +510,7 @@ impl Machine {
             control: self.control,
             here: self.is_local(),
             has_phone: self.has_phone(),
+            machine_id: self.machine_id(),
             sessions: self
                 .sessions
                 .iter()

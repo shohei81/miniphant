@@ -7,10 +7,10 @@
 //! Their look is in `data/desk.css`; what is drawn by hand takes its colours
 //! from [`theme`].
 
+pub mod asking;
 pub mod composer;
 pub mod connect;
 pub mod empty;
-pub mod ending;
 mod grid;
 pub mod head;
 pub mod hints;

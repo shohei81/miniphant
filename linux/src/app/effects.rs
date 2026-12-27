@@ -282,7 +282,13 @@ impl App {
             Effect::Ask { ask, peer } => self.ask(ask, &peer),
             Effect::SshAdd { ask, host } => self.ssh_add(ask, host),
             Effect::Paste { ask, link } => self.paste_link(ask, link),
-            Effect::AcceptAsk { ask, both } => self.accept_ask(ask, both),
+            Effect::LetJoin { machine, ticket } => self.let_join(machine, ticket),
+            Effect::Join { number } => self.join(number, true),
+            Effect::DeclineJoin { number } => self.join(number, false),
+            Effect::Share { machine_id } => self.share(&machine_id),
+            Effect::KeepHere { machine_id } => self.keep_here(&machine_id),
+            Effect::StartOver => self.start_over(),
+            Effect::AcceptAsk { ask, how } => self.accept_ask(ask, how),
             Effect::CancelAdd { ask } => self.cancel_add(ask),
             // Linux lets every app onto the network.
             Effect::NetworkSettings => {}

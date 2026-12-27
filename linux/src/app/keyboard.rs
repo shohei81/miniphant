@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use mphant_desk::{Code, Key, Mode, SettingValue, WindowId};
+use mphant_desk::{Code, Key, Mode, SettingValue, Shown, WindowId};
 
 use super::App;
 use crate::input::Input;
@@ -130,20 +130,21 @@ impl App {
         }
         let asked = {
             let shown = self.shown.borrow();
-            shown.as_ref().is_some_and(|shown| shown.request.is_some())
+            let is_asked = |shown: &Shown| shown.request.is_some() || shown.asks.is_some();
+            shown.as_ref().is_some_and(is_asked)
         };
         let settings = ui.settings.borrow().clone();
-        if let Some(settings) = settings
-            && !asked
-        {
+        if let Some(settings) = settings {
             let press = Press::new(event);
-            return match press.and_then(|press| press.key) {
-                Some(key) => {
-                    settings.key(self, key);
-                    Stop
-                }
-                None => Proceed,
+            let Some(key) = press.and_then(|press| press.key) else {
+                return Proceed;
             };
+            let answered = asked.then(|| self.desk.borrow_mut().card_key(key));
+            match answered.flatten() {
+                Some(response) => self.respond(response),
+                None => settings.key(self, key),
+            }
+            return Stop;
         }
         // While an input method composes, its keys are its own, also those it
         // does nothing with.
@@ -175,6 +176,7 @@ impl App {
                     && !shown.sidebar.focused
                     && shown.sheet.is_none()
                     && shown.request.is_none()
+                    && shown.asks.is_none()
             })
         };
         if ui.welcome.root.is_visible()

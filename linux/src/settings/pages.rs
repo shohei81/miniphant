@@ -401,9 +401,10 @@ pub fn devices(app: &App) -> Vec<Section> {
         ));
         here.push(devices::diagnostics(&format!("doctor:{}", own.id)));
     }
+    here.extend(devices::circle_rows(app.circle_rows(None, None)));
     vec![
         Section::new(tr("This computer", "このパソコン"), here),
-        devices::section(&devices::known(&state.machines), &state.machines),
+        devices::section(&app.known_devices(&state.machines), &state.machines),
     ]
 }
 
@@ -477,6 +478,7 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
         "reach" => app.open_settings(SettingsPage::Reach),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),
         "add" => add(app, form),
+        "circle" if *act == Act::Go => sheets::for_all(app, &devices::act_of(rest)),
         "doctor" if *act == Act::Go => app.diagnose(rest),
         "run" if *act == Act::Go => {
             app.close_settings();

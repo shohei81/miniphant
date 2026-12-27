@@ -114,6 +114,9 @@ pub struct Logins {
 /// The file of the key other machines know this device by. No machine's id
 /// has a dash.
 const DEVICE_KEY: &str = "device-key";
+/// The same of what the user's devices know of each other, with the key this
+/// one signs with.
+pub const CIRCLE: &str = "device-circle";
 
 impl Logins {
     /// Those of this app: in its data folder, which a Flatpak has for itself.

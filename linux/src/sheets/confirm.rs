@@ -4,12 +4,14 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use mphant_desk::CircleAct;
 use mphant_protocol::Command;
 
 use super::failure;
 use crate::app::App;
 use crate::l10n::tr;
-use crate::settings::devices::{self, Known};
+use crate::model;
+use crate::settings::devices::Known;
 use crate::widgets::{self, Pill, Sheet};
 
 /// A question with two answers. The confirming button is the only place a
@@ -62,9 +64,64 @@ pub fn remove_machine(app: &Rc<App>, machine: &str) {
 }
 
 fn known_as(app: &App, machine: &str) -> Option<Known> {
-    let known = devices::known(&app.state.borrow().machines);
+    let known = app.known_devices(&app.state.borrow().machines);
     let mut known = known.into_iter();
     known.find(|known| known.machine.as_deref() == Some(machine))
+}
+
+/// What ends something on all of the user's devices, asked first; the rest is
+/// done at once.
+pub fn for_all(app: &Rc<App>, act: &CircleAct) {
+    let Some(asked) = app.circle_confirm(act) else {
+        return app.circle_act(act, &[], false);
+    };
+    let sheet = Sheet::new(&asked.title, &asked.text, 420);
+    let switch = |list: &gtk::Box, icon: &str, title: &str, detail: &str| {
+        let switch = gtk::Switch::new();
+        switch.set_active(true);
+        widgets::name(&switch, title);
+        let row = widgets::settings_row(icon, title, detail, Some(switch.upcast_ref()));
+        list.append(&row);
+        switch
+    };
+    let group = || {
+        let list = widgets::vbox(0);
+        list.add_css_class("group");
+        list
+    };
+    let mut keeps = Vec::new();
+    if !asked.let_in.is_empty() {
+        let title = widgets::text(&asked.let_in_title, &["body"]);
+        sheet.content.append(&title);
+        let list = group();
+        for device in &asked.let_in {
+            let since = device.since.map(model::day_of).unwrap_or_default();
+            let keep = switch(&list, &device.icon, &device.name, &since);
+            keeps.push((device.id.clone(), keep));
+        }
+        sheet.content.append(&list);
+    }
+    let machine = asked.its_machine.as_ref().map(|title| {
+        let list = group();
+        let machine = switch(&list, "server", title, "");
+        sheet.content.append(&list);
+        machine
+    });
+    sheet.cancel(tr("Cancel", "キャンセル"));
+    let button = widgets::pill(&asked.button, Pill::Danger);
+    let (weak, dialog, act) = (Rc::downgrade(app), sheet.dialog.clone(), act.clone());
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            let keep = keeps.iter().filter(|(_, keep)| keep.is_active());
+            let keep: Vec<String> = keep.map(|(id, _)| id.clone()).collect();
+            let its_machine = machine.as_ref().is_some_and(gtk::Switch::is_active);
+            app.circle_act(&act, &keep, its_machine);
+        }
+        dialog.close();
+    });
+    sheet.actions.append(&button);
+    sheet.dialog.set_focus(Some(&button));
+    sheet.present(&app.window);
 }
 
 /// The hub on this computer is to end.

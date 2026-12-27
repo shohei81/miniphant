@@ -23,6 +23,7 @@ use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
 use crate::form::{Act, Control, Form, Row, Section};
 use crate::l10n::tr;
+use crate::model::Machine;
 use crate::{sheets, widgets};
 
 /// How long until the hub is asked again how it is reached.
@@ -397,9 +398,13 @@ impl Settings {
             }
             SettingsPage::Device(device) => {
                 let state = app.state.borrow();
-                let known = devices::known(&state.machines);
+                let known = app.known_devices(&state.machines);
                 let known = known.iter().find(|known| known.id == *device)?;
-                return Some((known.name.clone(), known.sections(&state.machines)));
+                let machine_id = known.machine(&state.machines);
+                let machine_id = machine_id.and_then(Machine::machine_id);
+                let circle = app.circle_rows(machine_id.as_deref(), known.member.as_deref());
+                let sections = known.sections(&state.machines, circle);
+                return Some((known.name.clone(), sections));
             }
         };
         Some((title(), sections))
@@ -522,7 +527,7 @@ fn about() -> Vec<Section> {
 fn act_on_device(app: &Rc<App>, device: &str, id: &str, act: &Act) {
     let known = {
         let state = app.state.borrow();
-        let known = devices::known(&state.machines);
+        let known = app.known_devices(&state.machines);
         known.into_iter().find(|known| known.id == device)
     };
     let Some(known) = known else { return };
@@ -562,6 +567,7 @@ fn act_on_device(app: &Rc<App>, device: &str, id: &str, act: &Act) {
                 app.diagnose(machine);
             }
         }
+        "circle" => sheets::for_all(app, &devices::act_of(rest)),
         "take" => sheets::take_away(app, &known, rest),
         "remove" => sheets::remove(app, &known),
         _ => {}

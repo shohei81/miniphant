@@ -17,7 +17,8 @@ use mphant_client::introduce::{enroll_with_all, introduce};
 use mphant_client::nearby::{self, AskError, Found, Nearby, NearbyListener, Reach};
 use mphant_client::{Client, Device, Enrolled, Error, LinkFrom};
 use mphant_desk::{
-    ConnectState, DeviceKind, JoinAnswer, JoinRequest, SessionRef, SshHost, WindowId,
+    Accept, ConnectState, DeviceKind, JoinAnswer, JoinRequest, Newcomer, SessionRef, SshHost,
+    WindowId,
 };
 use mphant_protocol::login::{InvalidLink, Invitation};
 use mphant_protocol::{AskAnswer, Command, Introduced, NewSession, ServerMessage, hex};
@@ -35,9 +36,9 @@ pub(super) type Adding = HashMap<u32, Way>;
 /// One of them, on its way.
 pub(super) struct Way {
     task: Option<AbortHandle>,
-    /// Says that both screens showed the same digits, and whether the other
-    /// machine is let in here too.
-    accept: Option<oneshot::Sender<bool>>,
+    /// Says that both screens showed the same digits, and what the user agrees
+    /// to.
+    accept: Option<oneshot::Sender<Accept>>,
     /// The host's name, and what `ssh` needs a person for.
     host: String,
     command: Vec<String>,
@@ -54,6 +55,8 @@ enum Step {
         allowed: bool,
         /// It wants to be let in here too.
         both: bool,
+        /// It says that this computer is its user's own.
+        own: bool,
     },
     /// `ssh` cannot go on alone; the command does what it needs.
     Person {
@@ -78,7 +81,7 @@ impl NearbyListener for Seen {
     }
 }
 
-fn kind(kind: mphant_protocol::DeviceKind) -> DeviceKind {
+pub(super) fn kind(kind: mphant_protocol::DeviceKind) -> DeviceKind {
     use mphant_protocol::DeviceKind as Is;
     match kind {
         Is::Phone => DeviceKind::Phone,
@@ -88,12 +91,12 @@ fn kind(kind: mphant_protocol::DeviceKind) -> DeviceKind {
 }
 
 impl App {
-    fn client(&self, machine: &str) -> Option<Arc<Client>> {
+    pub(super) fn client(&self, machine: &str) -> Option<Arc<Client>> {
         self.state.borrow().machine(machine)?.client.clone()
     }
 
     /// This computer's own machine, when this app may let others in there.
-    fn own_machine(&self) -> Option<Arc<Client>> {
+    pub(super) fn own_machine(&self) -> Option<Arc<Client>> {
         let state = self.state.borrow();
         let mut machines = state.machines.iter();
         let own = machines.find(|m| m.is_local() && m.connected() && m.control)?;
@@ -140,13 +143,30 @@ impl App {
     }
 
     pub(super) fn device_added(self: &Rc<Self>, machine: &str, added: &mphant_client::DeviceAdded) {
-        let kind = kind(added.kind);
-        let response =
-            self.desk
-                .borrow_mut()
-                .device_added(machine, &added.name, kind, added.ticket);
-        self.respond(response);
-        self.load_devices(machine);
+        let circle = self.circle().zip(self.client(machine)).zip(added.ticket);
+        let newcomer = circle.and_then(|((circle, client), ticket)| circle.asks(&client, ticket));
+        let newcomer = newcomer.map(|newcomer| Newcomer {
+            name: newcomer.name,
+            kind: kind(newcomer.kind),
+            machines: newcomer.machines,
+        });
+        let (id, added) = (machine.to_owned(), added.clone());
+        // The hub's list tells which device it is, by more than its name.
+        self.change_devices(machine, Command::Devices, move |app, _| {
+            let known = {
+                let state = app.state.borrow();
+                let devices = state.machine(&id).and_then(|m| m.devices.as_ref());
+                let mut devices = devices.into_iter().flatten();
+                let device = devices.find(|device| device.name == added.name);
+                let info_id = device.and_then(|device| device.id.as_deref());
+                info_id.is_some_and(|info_id| app.is_own_device(info_id))
+            };
+            let kind = kind(added.kind);
+            let mut desk = app.desk.borrow_mut();
+            let response = desk.device_added(&id, &added.name, kind, added.ticket, newcomer, known);
+            drop(desk);
+            app.respond(response);
+        });
     }
 
     /// Gives the device that came with the code `ticket` the other machines
@@ -361,10 +381,12 @@ impl App {
                 number,
                 allowed,
                 both,
+                own,
             } => ConnectState::Digits {
                 number,
                 allowed,
                 both,
+                own,
                 confirmed: false,
             },
             Step::Person { command, install } => {
@@ -412,10 +434,11 @@ impl App {
             }
             Step::Done { new, both } => {
                 let entry = self.is_again(&new);
+                let hub = hex::encode(&new.login.fingerprint);
                 match self.keep(*new, entry.as_deref()) {
                     Ok(name) => {
                         self.adding.borrow_mut().remove(&ask);
-                        self.desk.borrow_mut().machine_added(ask, &name, both);
+                        self.desk.borrow_mut().machine_added(ask, &hub, &name, both);
                         self.changed();
                     }
                     Err(why) => self.not_added(ask, &why),
@@ -463,10 +486,10 @@ impl App {
         }
     }
 
-    pub(super) fn accept_ask(&self, ask: u32, both: bool) {
+    pub(super) fn accept_ask(&self, ask: u32, how: Accept) {
         let mut adding = self.adding.borrow_mut();
         if let Some(accept) = adding.get_mut(&ask).and_then(|way| way.accept.take()) {
-            let _ = accept.send(both);
+            let _ = accept.send(how);
         }
     }
 
@@ -609,6 +632,7 @@ impl App {
             kind: kind(request.kind),
             number: request.number,
             both: request.both,
+            joins: request.joins,
         });
         let is_new = request.is_some();
         self.desk.borrow_mut().set_join_request(machine, request);
@@ -628,11 +652,24 @@ impl App {
 
     pub(super) fn answer_ask(self: &Rc<Self>, machine: &str, ask: u64, answer: JoinAnswer) {
         let answer = match answer {
+            JoinAnswer::Own => {
+                if let Some(client) = self.client(machine) {
+                    self.lets_in(client, ask);
+                }
+                return;
+            }
             JoinAnswer::Refuse => AskAnswer::Refuse,
             JoinAnswer::Allow => AskAnswer::Allow,
             JoinAnswer::AllowBoth => AskAnswer::AllowBoth,
         };
-        self.report(machine, Command::AnswerAsk { ask, answer });
+        self.report(
+            machine,
+            Command::AnswerAsk {
+                ask,
+                answer,
+                link: None,
+            },
+        );
     }
 }
 
@@ -645,7 +682,7 @@ fn came_along(names: &[String]) -> String {
     )
 }
 
-fn new(enrolled: Enrolled) -> New {
+pub(super) fn new(enrolled: Enrolled) -> New {
     New {
         login: enrolled.login,
         machine: enrolled.machine,
@@ -735,7 +772,7 @@ async fn ask_in(
     device: &Arc<Device>,
     found: Found,
     own: Option<Arc<Client>>,
-    accepted: oneshot::Receiver<bool>,
+    accepted: oneshot::Receiver<Accept>,
     steps: &Steps,
 ) -> Result<(New, bool), Step> {
     let failed = |e: AskError| Step::Failed(asking(&e, &found.name));
@@ -744,16 +781,22 @@ async fn ask_in(
         .await
         .map_err(failed)?;
     let number = asked.digits().to_owned();
-    let digits = |allowed, both| Step::Digits {
+    let digits = |allowed, both, own| Step::Digits {
         number: number.clone(),
         allowed,
         both,
+        own,
     };
-    let _ = steps.send(digits(false, false)).await;
+    let _ = steps.send(digits(false, false, false)).await;
     let wants_both = asked.answered().await.map_err(failed)?;
-    let _ = steps.send(digits(true, wants_both)).await;
+    let _ = steps.send(digits(true, wants_both, asked.is_own())).await;
     // It is gone when the user gives up, and this task with it.
-    let both = accepted.await.map_err(|_| failed(AskError::TimedOut))?;
+    let how = accepted.await.map_err(|_| failed(AskError::TimedOut))?;
+    if how == Accept::Own {
+        let enrolled = asked.accept_own().await.map_err(failed)?;
+        return Ok((new(enrolled), false));
+    }
+    let both = how == Accept::BothWays;
     let let_in = asked.accept(own.as_deref(), both).await.map_err(failed)?;
     let both = matches!(let_in.back, Some(Ok(())));
     Ok((new(let_in.enrolled), both))

@@ -550,13 +550,14 @@ minutes`, 12; a card with May type | Only watch; the button that copies the
 link; one quiet line that says from where the code works, with *How it is
 reached*, which opens that page of the settings. *Connected*: the device's
 icon at 28 in a tile of 56, its name, and a card with the machines it has.
-When there are others, the sheet asks before it gives them: *Give it your
-other machines too?*, 14 semibold, their names under it, *Not now* (`esc`) and
-*Give them* (`⏎`); nothing is given before the user saw who came. Then each
-has its own row: a spinner on its way, a check in `added`, or `wifi-off` and
-why; *Add another* and *Done*. *Out of date*: the code at 8 % with *New code*
-over it. While no phone is connected, the sidebar has a row
-*Add a phone* over Settings.
+Then the sheet asks *Is it yours?*, 14 semibold, under it which machines it
+then gets, now and later, *Only studio* (`esc`) and *It is mine* (`⏎`); a
+device of an earlier version, or one that only watches, is asked about with
+*Give it your other machines too?*, *Not now* and *Give them*. Nothing is given
+before the user saw who came. Then each has its own row: a spinner on its way, a
+check in `added`, or `wifi-off` and why; *Add another* and *Done*. *Out of date*:
+the code at 8 % with *New code* over it. While no phone is connected, the sidebar
+has a row *Add a phone* over Settings.
 
 **Add a machine** is the picker with groups: Nearby, From ~/.ssh/config,
 Elsewhere. A group's name is 12 in tertiary, 12 above it and 4 below. A
@@ -576,8 +577,23 @@ click that lets somebody in counts once its button has stood for half a
 second, and never from a held key. The other side has a card of 420 over a
 scrim, over everything, on each connected app: who asks, the digits, *Is this
 number on its screen?*, and Allow, Allow both ways, Refuse, with what each
-means on a second line. No answer is chosen from the start, so that a stray
-Enter allows nothing.
+means on a second line. On the machine itself, and when the one that asks can
+be one of the user's devices, they are *It is mine*, *Only let it in*, Refuse;
+the side that asks then has *It is mine: same digits* (`⏎`) and *Only open its
+sessions: same digits* (`o`), one over the other, their words being long. No
+answer is chosen from the start, so that a stray Enter allows nothing.
+
+**Questions about your devices** come up by themselves, on the card that asks
+what becomes of a working tree: its icon and title, 14 semibold, on as many
+lines as it needs, what it means in secondary, and the answers with numbers.
+*Join your devices with those of MacBook Air?* names every device and machine
+of both sides, and has no answer chosen; *Give studio to your other devices
+too?* has the first one. *This device was removed by MacBook Air* and *studio
+no longer lets this computer in* say what to do and have *OK*. The card stands
+over a scrim and over the settings, and has no *Cancel*: a click beside it does
+nothing. It waits until a picker or a sheet is closed, and takes a key only
+after a pause in typing. What came by itself is one line in the status line:
+*studio and mini were added by MacBook Air*.
 
 **Settings** is a sheet, 840 × 660, over a scrim: at the left, 208 wide and
 before a hairline, the pages as rows with icons: General, Agents, Appearance,
@@ -620,7 +636,14 @@ or computer* asks which way: *It uses this Mac* or *Its sessions show here*. A
 device opens in the page, its name as title behind `chevron-left`: its name, how
 it is reached, whether its sessions show here, the machines it may use, each with
 *Take away*, and *Remove* with a sentence that says what ends; its button asks
-once more, *Remove?*, in the same place. How it is reached opens in the same way
+once more, *Remove?*, in the same place. One of your own devices has *Opens the
+sessions of all your machines* as second line; its page says who added it and when
+(*Added by MacBook Air*, *2 weeks ago*), and has nothing to take away, and
+*Remove from everywhere*, which asks in a dialog: what ends, then with a switch
+each, on, those it let in, the newest first with the date, and *Its machine,
+too*. A machine all of them have is removed *from this computer* or *from all my
+devices*; one only this computer has can be given to the others. *Leave your
+other devices* stands with *This Mac*. How it is reached opens in the same way
 and has nothing to choose. *On this network*: a row for each address, with the
 machine's name and the port. *Tailscale*: its address, or that it is off here; the
 Mac has *Open Tailscale* beside that. What keeps other machines out stands on the

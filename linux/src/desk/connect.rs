@@ -49,6 +49,7 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
             number,
             allowed,
             both,
+            own,
             confirmed,
         } => {
             root.append(&badge(&connect.icon));
@@ -69,6 +70,9 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
             ));
             root.append(&digits(number));
             if is_mine {
+                if *own {
+                    root.append(&middle(of_both(), &["desk-connect-words"]));
+                }
                 if *both {
                     root.append(&middle(
                         &tr(
@@ -78,17 +82,33 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
                         &["desk-connect-words"],
                     ));
                 }
-                let buttons = widgets::hbox(8);
+                // Its words need a line each.
+                let buttons = if *own {
+                    widgets::vbox(8)
+                } else {
+                    widgets::hbox(8)
+                };
                 buttons.set_homogeneous(true);
                 buttons.set_margin_top(8);
+                if *own {
+                    let mine = tr("It is mine: same digits", "自分のデバイスです（同じ数字）");
+                    buttons.append(&choice(mine, "⏎", go, ConnectAnswer::Go));
+                    let opens = tr(
+                        "Only open its sessions: same digits",
+                        "セッションを開くだけ（同じ数字）",
+                    );
+                    buttons.append(&choice(opens, "o", go, ConnectAnswer::GoOneWay));
+                }
                 let stop = tr("Stop", "中止");
                 buttons.append(&choice(stop, "esc", go, ConnectAnswer::Stop));
                 if *both {
                     let both = tr("Connect both ways", "双方向で接続");
                     buttons.append(&choice(both, "b", go, ConnectAnswer::GoBothWays));
                 }
-                let connect = tr("Connect", "接続");
-                buttons.append(&choice(connect, "⏎", go, ConnectAnswer::Go));
+                if !*own {
+                    let connect = tr("Connect", "接続");
+                    buttons.append(&choice(connect, "⏎", go, ConnectAnswer::Go));
+                }
                 root.append(&buttons);
             } else {
                 let status = if *confirmed {
@@ -177,6 +197,14 @@ pub(super) fn title(icon: &str, text: &str, class: &str) -> gtk::Box {
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
     line.append(&text);
     line
+}
+
+/// What it means that the other machine is the user's own.
+fn of_both() -> &'static str {
+    tr(
+        "Then each of your devices opens the sessions of both.",
+        "お互いのマシンを、すべての自分のデバイスから開けるようになります。",
+    )
 }
 
 pub(super) fn words(text: &str) -> gtk::Label {
@@ -374,9 +402,22 @@ impl RequestCard {
                 });
             }));
         };
+        let first = 1 + u32::from(request.joins);
+        if request.joins {
+            row(
+                1,
+                tr("It is mine", "自分のデバイスです"),
+                of_both(),
+                JoinAnswer::Own,
+            );
+        }
         row(
-            1,
-            tr("Allow", "許可"),
+            first,
+            if request.joins {
+                tr("Only let it in", "接続だけ許可")
+            } else {
+                tr("Allow", "許可")
+            },
             &tr(
                 format!("{name} may type in the sessions of {machine}"),
                 format!("{name}から{machine}のセッションを操作できます"),
@@ -385,7 +426,7 @@ impl RequestCard {
         );
         if request.both {
             row(
-                2,
+                first + 1,
                 tr("Allow both ways", "双方向で許可"),
                 &tr(
                     format!("{machine} may also type in the sessions of {name}"),
@@ -395,12 +436,13 @@ impl RequestCard {
             );
         }
         row(
-            2 + u32::from(request.both),
+            first + 1 + u32::from(request.both),
             tr("Refuse", "拒否"),
             "",
             JoinAnswer::Refuse,
         );
         self.card.append(&list);
+        widgets::announce(&self.card, &title);
         if request.more > 0 {
             let more = request.more;
             self.card.append(&middle(

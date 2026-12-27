@@ -3,6 +3,7 @@
 //! [`App::respond`]; everything on screen comes from [`App::show`].
 
 mod adding;
+mod circle;
 mod effects;
 mod events;
 mod here;
@@ -21,16 +22,17 @@ use adw::prelude::*;
 use gtk::pango::FontDescription;
 use gtk::{gio, glib};
 use mphant_client::Device;
+use mphant_client::circle::Circle;
 use mphant_client::nearby::{Found, Nearby};
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
     Block, Click, CommandInfo, ConnectState, Desk, HarnessRow, Mode, Part, Response, SessionRef,
-    Setting, SettingValue, Sheet, Shown, View, WindowId,
+    Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
+use crate::desk::asking::AskCard;
 use crate::desk::connect::RequestCard;
-use crate::desk::ending::EndCard;
 use crate::desk::head::WindowHead;
 use crate::desk::hints::Hints;
 use crate::desk::icon;
@@ -230,8 +232,9 @@ struct Ui {
     picker: Rc<Picker>,
     hints: Hints,
     invite: InviteSheet,
-    ending: EndCard,
+    ending: AskCard,
     request: RequestCard,
+    asks: AskCard,
     settings: RefCell<Option<Rc<settings::Settings>>>,
 }
 
@@ -293,6 +296,8 @@ pub struct App {
     /// This end of every connection to another machine; none without the key
     /// it is known by.
     device: RefCell<Option<Arc<Device>>>,
+    /// The user's devices; there with `device`.
+    circle: RefCell<Option<Arc<Circle>>>,
     logins: store::Logins,
     /// The machine without a login that the user connects again.
     again: RefCell<Option<MachineId>>,
@@ -391,6 +396,7 @@ impl App {
             saved: RefCell::new((sidebar_width, saved.desk.unwrap_or_default())),
             generations: Cell::new(0),
             device: RefCell::new(None),
+            circle: RefCell::new(None),
             logins: store::Logins::new(),
             again: RefCell::new(None),
             adding: RefCell::default(),
@@ -449,8 +455,9 @@ impl App {
         let picker = Picker::new();
         let hints = Hints::new();
         let invite = InviteSheet::new();
-        let ending = EndCard::new();
+        let ending = AskCard::new(true);
         let request = RequestCard::new();
+        let asks = AskCard::new(false);
 
         let strip = widgets::hbox(8);
         strip.add_css_class("strip");
@@ -515,6 +522,7 @@ impl App {
         overlay.add_overlay(&invite.root);
         overlay.add_overlay(&ending.root);
         overlay.add_overlay(&request.root);
+        overlay.add_overlay(&asks.root);
         self.window.set_content(Some(&overlay));
 
         self.listen(&tabs, &status, &picker);
@@ -525,9 +533,20 @@ impl App {
             }
         });
         let weak = Rc::downgrade(self);
-        ending.on_act(move |action| {
+        ending.on_answer(move |answer| {
             if let Some(app) = weak.upgrade() {
+                let action = match answer {
+                    Some(0) => SheetAction::Keep,
+                    Some(_) => SheetAction::Remove,
+                    None => SheetAction::Close,
+                };
                 app.click(Click::Sheet { action });
+            }
+        });
+        let weak = Rc::downgrade(self);
+        asks.on_answer(move |answer| {
+            if let (Some(app), Some(index)) = (weak.upgrade(), answer) {
+                app.click(Click::Answer { index });
             }
         });
         let weak = Rc::downgrade(self);
@@ -554,6 +573,7 @@ impl App {
             invite,
             ending,
             request,
+            asks,
             settings: RefCell::new(None),
         });
         self.listen_to_keys();
@@ -856,6 +876,7 @@ impl App {
         ui.invite.show(invite, is_here);
         ui.ending.show(ending);
         ui.request.show(shown.request.as_ref());
+        ui.asks.show(shown.asks.as_ref());
         if shown.picker.is_none() {
             self.stop_finding();
         }

@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
 
-pub use confirm::{remove, remove_machine, rename, rename_machine, stop_here, take_away};
+pub use confirm::{for_all, remove, remove_machine, rename, rename_machine, stop_here, take_away};
 pub use machine::check;
 
 /// A hub's refusal or failure, in its own words, for an action that has no

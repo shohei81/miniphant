@@ -78,8 +78,11 @@ tried is at the end.
   page has its name, whether its sessions show here, which machines it may
   use, and Remove, which ends all of it.
 - **A phone or computer is let in** with a code to scan, or its link. Once
-  it is there, the app asks whether it gets the other machines too. While there is no phone, a row in the
-  sidebar opens that sheet.
+  it is there, the app asks whether it is the user's own, and so gets all
+  machines. While there is no phone, a row in the sidebar opens that sheet.
+- **The user's devices** know each other (`src/app/circle.rs`): what one adds
+  the others have, and what one removes is gone from all. What they know is
+  kept with the logins, as it holds the key this computer signs with.
 - **A machine is added** in a picker: those nearby, where both screens show
   the same six digits, the hosts of `~/.ssh/config`, or a link, pasted or
   opened with the app (`miniphant mphant://pair/…`), which waits for Return.
@@ -117,6 +120,7 @@ linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
 linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
 linux/test/container.sh test/first.sh     # the first start, the settings
+linux/test/container.sh test/devices.sh   # three computers whose apps know each other
 linux/test/container.sh test/gallery.sh   # the desk's parts in every theme
 docker volume rm miniphant-linux-target; docker rmi miniphant-linux
 ```

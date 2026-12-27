@@ -76,10 +76,10 @@ pub fn sections(reach: Option<&Result<Reach, String>>) -> Vec<Section> {
         None => Row::new(
             "tailscale",
             "waypoints",
-            tr("Off here", "この端末ではオフ"),
+            tr("Off here", "このデバイスではオフ"),
             tr(
                 "Turn it on here and on your devices to reach this computer from anywhere.",
-                "この端末と使う端末の両方でオンにすると、どこからでも接続できます。",
+                "このデバイスと使うデバイスの両方でオンにすると、どこからでも接続できます。",
             ),
             Control::None,
         ),

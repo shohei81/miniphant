@@ -2,6 +2,9 @@
 //! connected. The hubs tell which devices may use them; a machine of this
 //! app and a device that runs on the same computer are one.
 
+use mphant_client::circle::CircleDevice;
+use mphant_desk::{CircleAct, CircleRow};
+use mphant_protocol::circle::Fingerprint;
 use mphant_protocol::{DeviceInfo, DeviceKind};
 
 use crate::form::{Control, Row, Section};
@@ -17,6 +20,13 @@ pub struct Known {
     pub kind: DeviceKind,
     /// The machine it is in this app.
     pub machine: Option<String>,
+    /// It is one of the user's other devices, which know each other, by their
+    /// [`CircleDevice::id`].
+    pub member: Option<String>,
+    /// The one of them that let it in, and when.
+    let_in: Option<(String, Option<u64>)>,
+    /// All of them have the machine it is.
+    pub shared: bool,
     /// The machines it may use.
     pub uses: Vec<Use>,
     /// Any of its apps is connected.
@@ -40,10 +50,12 @@ pub struct Use {
 }
 
 /// All devices but this computer: the app's machines first, in their order.
-pub fn known(machines: &[Machine]) -> Vec<Known> {
+/// `own` are the user's as they know each other, `shared` the machines that all
+/// of those have.
+pub fn known(machines: &[Machine], own: &[CircleDevice], shared: &[Fingerprint]) -> Vec<Known> {
     let hub = |m: &Machine| m.fingerprint.map(|hub| mphant_protocol::hex::encode(&hub));
     let here = machines.iter().find(|m| m.is_local());
-    let own = here.and_then(hub);
+    let own_hub = here.and_then(hub);
     let others = machines.iter().filter(|m| !m.is_local());
     let mut all: Vec<Known> = others
         .map(|m| Known {
@@ -51,6 +63,11 @@ pub fn known(machines: &[Machine]) -> Vec<Known> {
             name: m.name(),
             kind: DeviceKind::Computer,
             machine: Some(m.id.clone()),
+            member: None,
+            let_in: None,
+            shared: m
+                .fingerprint
+                .is_some_and(|hub| shared.contains(&Fingerprint(hub))),
             uses: Vec::new(),
             connected: false,
             last_seen: None,
@@ -64,7 +81,7 @@ pub fn known(machines: &[Machine]) -> Vec<Known> {
     for machine in sorted {
         for device in machine.devices.iter().flatten() {
             // This app, and what else runs on this computer.
-            if device.this || device.machine.is_some() && device.machine == own {
+            if device.this || device.machine.is_some() && device.machine == own_hub {
                 continue;
             }
             let at = all.iter().position(|known| known.is(device, &machine.id));
@@ -77,6 +94,9 @@ pub fn known(machines: &[Machine]) -> Vec<Known> {
                         name: device.name.clone(),
                         kind: device.kind,
                         machine: None,
+                        member: None,
+                        let_in: None,
+                        shared: false,
                         uses: Vec::new(),
                         connected: false,
                         last_seen: None,
@@ -99,7 +119,83 @@ pub fn known(machines: &[Machine]) -> Vec<Known> {
             });
         }
     }
+    for device in own.iter().filter(|device| !device.this) {
+        let is_it = |known: &&mut Known| {
+            let same = |one: &Option<String>, other: Option<&str>| {
+                one.is_some() && one.as_deref() == other
+            };
+            let hub = device.hub.map(|hub| hub.to_string());
+            known.member.is_none()
+                && (same(&known.device, Some(&device.info_id)) || same(&known.hub, hub.as_deref()))
+        };
+        // Each has a row: what one says of the machine it runs on hides none.
+        let id = device.id.to_string();
+        let let_in = device.let_in_by.clone().map(|by| (by, device.since));
+        match all.iter_mut().find(is_it) {
+            Some(known) => {
+                known.member = Some(id);
+                known.let_in = let_in;
+            }
+            None => all.push(Known {
+                id: format!("member:{id}"),
+                name: device.name.clone(),
+                kind: device.kind,
+                machine: None,
+                member: Some(id),
+                let_in,
+                shared: false,
+                uses: Vec::new(),
+                connected: false,
+                last_seen: None,
+                device: Some(device.info_id.clone()),
+                hub: None,
+            }),
+        }
+    }
     all
+}
+
+/// The id of a row for one of these acts, after `circle:`.
+fn act_id(act: &CircleAct) -> String {
+    match act {
+        CircleAct::Share { machine_id } => format!("circle:share:{machine_id}"),
+        CircleAct::RemoveMachine { machine_id } => format!("circle:machine:{machine_id}"),
+        CircleAct::RemoveDevice { id } => format!("circle:device:{id}"),
+        CircleAct::Leave => "circle:leave".into(),
+    }
+}
+
+/// The act of such a row.
+pub fn act_of(id: &str) -> CircleAct {
+    let (kind, of) = id.split_once(':').unwrap_or((id, ""));
+    match kind {
+        "share" => CircleAct::Share {
+            machine_id: of.into(),
+        },
+        "machine" => CircleAct::RemoveMachine {
+            machine_id: of.into(),
+        },
+        "device" => CircleAct::RemoveDevice { id: of.into() },
+        _ => CircleAct::Leave,
+    }
+}
+
+/// What can be done for all of the user's devices, as rows.
+pub fn circle_rows(rows: Vec<CircleRow>) -> impl Iterator<Item = Row> {
+    rows.into_iter().map(|row| {
+        let control = if row.danger {
+            Control::Danger(row.button)
+        } else {
+            Control::Button(row.button)
+        };
+        Row::new(
+            &act_id(&row.act),
+            &row.icon,
+            &row.title,
+            &row.detail,
+            control,
+        )
+    })
 }
 
 impl Known {
@@ -140,6 +236,16 @@ impl Known {
         let mut may = Vec::new();
         if shown {
             may.push(tr("Its sessions show here", "セッションをここに表示").to_owned());
+        }
+        if self.member.is_some() {
+            may.push(
+                tr(
+                    "Opens the sessions of all your machines",
+                    "すべてのマシンを操作可能",
+                )
+                .to_owned(),
+            );
+            return may.join(" · ");
         }
         let uses = |control: bool| {
             let uses = self.uses.iter().filter(|used| used.control == control);
@@ -251,8 +357,14 @@ impl Known {
             .find(|machine| Some(&machine.id) == self.machine.as_ref())
     }
 
-    /// What there is to say and do about it, on a page of its own.
-    pub fn sections(&self, machines: &[Machine]) -> Vec<Section> {
+    /// It stays one of the user's when it is taken off this computer.
+    pub fn stays_with_others(&self) -> bool {
+        self.member.is_some() || self.shared
+    }
+
+    /// What there is to say and do about it, on a page of its own; `circle` is
+    /// what can be done for all of the user's devices.
+    pub fn sections(&self, machines: &[Machine], circle: Vec<CircleRow>) -> Vec<Section> {
         let machine = self.machine(machines);
         let mut about = vec![Row::new(
             "rename",
@@ -311,6 +423,15 @@ impl Known {
         if machine.is_some_and(|machine| machine.shown) {
             about.push(diagnostics("doctor"));
         }
+        if let Some((by, since)) = &self.let_in {
+            about.push(Row::new(
+                "let-in",
+                "link",
+                &tr(format!("Added by {by}"), format!("{by}が追加")),
+                "",
+                Control::Says(since.map(model::day_of).unwrap_or_default()),
+            ));
+        }
         let mut sections = vec![Section::new("", about)];
         if let Some(machine) = machine {
             let count = machine.sessions.len();
@@ -344,24 +465,47 @@ impl Known {
             )
         });
         let uses: Vec<Row> = uses.collect();
-        if !uses.is_empty() {
+        // The user's own may use all of them.
+        if !uses.is_empty() && self.member.is_none() {
             sections.push(Section::new(tr("It may use", "使えるマシン"), uses));
         }
-        sections.push(Section::new(
-            "",
-            vec![Row::new(
+        let (all, one): (Vec<Row>, Vec<Row>) =
+            circle_rows(circle).partition(|row| matches!(row.control, Control::Danger(_)));
+        if !one.is_empty() {
+            sections.push(Section::new("", one));
+        }
+        let mut ends = Vec::new();
+        if self.member.is_none() || self.machine.is_some() {
+            let (title, button) = if self.stays_with_others() {
+                (
+                    tr("Remove from this computer", "このパソコンから外す"),
+                    tr("Remove", "外す"),
+                )
+            } else {
+                (tr("Remove", "削除"), tr("Remove", "削除"))
+            };
+            ends.push(Row::new(
                 "remove",
                 "trash-2",
-                tr("Remove", "削除"),
+                title,
                 &self.what_ends(),
-                Control::Danger(tr("Remove", "削除").into()),
-            )],
-        ));
+                Control::Danger(button.into()),
+            ));
+        }
+        ends.extend(all);
+        sections.push(Section::new("", ends));
         sections
     }
 
     /// Exactly what its removal ends.
     pub fn what_ends(&self) -> String {
+        if self.stays_with_others() {
+            return tr(
+                "Its sessions no longer show here. Your other devices keep it.",
+                "セッションはここに表示されなくなります。ほかのデバイスでは引き続き使えます。",
+            )
+            .to_owned();
+        }
         let uses = self.machines_it_uses();
         match (self.machine.is_some(), uses.as_str()) {
             (true, "") => tr(
@@ -428,6 +572,75 @@ mod tests {
         machine
     }
 
+    fn known_of(machines: &[Machine]) -> Vec<Known> {
+        known(machines, &[], &[])
+    }
+
+    fn own(name: &str, info_id: &str, hub: Option<u8>) -> CircleDevice {
+        let id = name.bytes().next().unwrap_or_default();
+        CircleDevice {
+            id: hex::encode(&[id; 32]).parse().unwrap(),
+            name: name.into(),
+            kind: DeviceKind::Phone,
+            this: false,
+            let_in_by: None,
+            since: None,
+            hub: hub.map(|hub| Fingerprint([hub; 32])),
+            info_id: info_id.into(),
+        }
+    }
+
+    #[test]
+    fn each_of_the_users_devices_has_a_row_whatever_it_says_of_itself() {
+        let machines = [
+            machine("a", 1, true, vec![device("iPhone", Some("p1"), 1)]),
+            machine("b", 2, false, vec![]),
+        ];
+        let devices = [
+            own("iPhone", "p1", None),
+            own("Air", "x", Some(2)),
+            // Two that name a machine that another is, or this computer.
+            own("Thief", "t", Some(2)),
+            own("Other", "o", Some(1)),
+            CircleDevice {
+                this: true,
+                ..own("laptop", "me", Some(1))
+            },
+        ];
+        let all = known(&machines, &devices, &[Fingerprint([2; 32])]);
+        let rows: Vec<(&str, Option<&str>, bool)> = all
+            .iter()
+            .map(|k| (&*k.name, k.machine.as_deref(), k.member.is_some()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("B", Some("b"), true),
+                ("iPhone", None, true),
+                ("Thief", None, true),
+                ("Other", None, true),
+            ]
+        );
+        assert!(all[0].shared);
+    }
+
+    #[test]
+    fn a_row_knows_what_it_does_for_all_devices() {
+        for act in [
+            CircleAct::Share {
+                machine_id: "a".into(),
+            },
+            CircleAct::RemoveMachine {
+                machine_id: "a".into(),
+            },
+            CircleAct::RemoveDevice { id: "b".into() },
+            CircleAct::Leave,
+        ] {
+            let id = act_id(&act);
+            assert_eq!(act_of(id.strip_prefix("circle:").unwrap()), act);
+        }
+    }
+
     fn uses(known: &Known) -> Vec<&str> {
         known.uses.iter().map(|used| &*used.machine).collect()
     }
@@ -438,7 +651,7 @@ mod tests {
             this: true,
             ..device("laptop", Some("me"), 9)
         };
-        let all = known(&[
+        let all = known_of(&[
             machine("b", 2, false, vec![device("iPhone 2", Some("p1"), 5)]),
             machine(
                 "a",
@@ -478,7 +691,7 @@ mod tests {
             machine("a", 1, true, vec![studio("studio"), own]),
             machine("b", 2, false, vec![]),
         ];
-        let all = known(&machines);
+        let all = known_of(&machines);
         assert_eq!(all.len(), 1);
         assert_eq!(
             (all[0].machine.as_deref(), uses(&all[0])),
@@ -493,12 +706,12 @@ mod tests {
             machine("a", 1, true, vec![device("B", None, 1)]),
             machine("b", 2, false, vec![]),
         ];
-        assert_eq!(known(&named).len(), 2);
+        assert_eq!(known_of(&named).len(), 2);
     }
 
     #[test]
     fn hubs_that_only_know_names_are_told_apart_by_them() {
-        let all = known(&[
+        let all = known_of(&[
             machine("a", 1, true, vec![device("iPhone", None, 1)]),
             machine(
                 "b",

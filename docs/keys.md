@@ -440,22 +440,29 @@ last; `q` goes back.
 **Letting one in** (`<leader>md`) shows a code. `c` copies its link, `w` changes
 between typing and only watching, `n` makes a new code, `r` opens the settings
 at how this machine is reached, and `Esc` closes it and takes the code back. Once
-a device has come, it says which, and asks whether that gets your other machines
-too: `Enter` gives them, `Esc` or `n` does not.
+a device has come, it says which, and asks whether it is yours, and so gets all
+your machines: `Enter` says yes, `Esc` or `n` leaves it at this one.
 
 **Adding a machine** (`<leader>ma`) lists those nearby, the hosts of
 `~/.ssh/config` and *Paste a link*; a link can be pasted into the line as well.
 `Enter` chooses one, and then says yes to what is asked: that both screens show
 the same digits, that a terminal may open, that Miniphant should be installed
 there. If the other machine wants to come in here too, `Enter` connects one way
-only and `b` both ways. While macOS keeps Miniphant from the local network,
+only and `b` both ways. If its user said that this computer is theirs, `Enter`
+says so here, too, and `o` only opens its sessions. While macOS keeps Miniphant from the local network,
 `Enter` opens the settings that allow it. `Esc` gives up. A host that is not in
 the list can be typed, such as `ann@build-01`.
 
 **When another machine asks to be let in**, a card says so over everything. Look
 whether its screen shows the same digits: `y` allows it, `b` allows both ways
-where that is offered, `n` refuses. It takes no key until you have typed nothing
-for half a second.
+and `m` says that it is yours where that is offered, `n` refuses. It takes no key
+until you have typed nothing for half a second.
+
+**What you are asked about your devices**, whether to join those of another or to
+give them a machine you added, comes up the same way and waits for the same
+pause: `1` and `2` answer, `j` `k` and `Enter` do, `y` is the first answer, and
+`n` and `Esc` are the last, which gives nothing away. `Enter` alone answers only
+where one is marked.
 
 Wherever a key or a click lets somebody in, it counts only once its button has
 been on show for half a second.

@@ -14,14 +14,14 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
-    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, ContextShown, EndSheet, Head, Hint,
+    AskCard, Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, ContextShown, Head, Hint,
     Line, LineKind, Message, Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt,
     QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
     StripItem, StripPart, Tab, View, Window,
 };
 
 use super::steps::Timeline;
-use super::{empty, ending, head, hints, picker, status, tabs, talk, text, theme};
+use super::{asking, empty, head, hints, picker, status, tabs, talk, text, theme};
 use crate::markdown::{LoadImage, Markdown};
 
 struct Gallery {
@@ -477,11 +477,7 @@ fn trees(on: bool) -> gtk::Widget {
 }
 
 fn ending_card() -> gtk::Widget {
-    let card = ending::EndCard::new();
-    let over = gtk::Overlay::new();
-    over.set_child(Some(&file()));
-    over.add_overlay(&card.root);
-    card.show(Some(&EndSheet {
+    asked(AskCard {
         title: "End claude  miniphant?".into(),
         icon: "agent-claude".into(),
         text: Some("It is still working.".into()),
@@ -497,8 +493,30 @@ fn ending_card() -> gtk::Widget {
                 ChoiceKind::Deny,
             ),
         ],
-        chosen: 0,
-    }));
+        chosen: Some(0),
+    })
+}
+
+/// What stands over everything without a way beside its answers.
+fn joining_card() -> gtk::Widget {
+    asked(AskCard {
+        title: "MacBook Airのデバイスと一緒に使いますか？".into(),
+        icon: "link".into(),
+        text: Some("iPhoneとMacBook Airからhomeのセッションを開けるようになり、このデバイスからはstudioとminiを開けるようになります。".into()),
+        choices: vec![
+            choice("一緒に使う", "", ChoiceKind::Pick),
+            choice("studioだけ", "", ChoiceKind::Pick),
+        ],
+        chosen: None,
+    })
+}
+
+fn asked(question: AskCard) -> gtk::Widget {
+    let card = asking::AskCard::new(question.chosen.is_some());
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&file()));
+    over.add_overlay(&card.root);
+    card.show(Some(&question));
     keep(&over, card);
     over.upcast()
 }
@@ -965,6 +983,7 @@ fn gallery() {
     gallery.shoot("tree", 860, 560, || trees(true));
     gallery.shoot("tree-off", 560, 400, || trees(false));
     gallery.shoot("ending", 860, 440, ending_card);
+    gallery.shoot("joining", 860, 440, joining_card);
     gallery.shoot("sessions", 860, 560, sessions);
     gallery.shoot("bars", 860, 440, bars);
     gallery.shoot("empty", 1200, 360, empties);

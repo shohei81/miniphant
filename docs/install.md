@@ -187,11 +187,11 @@ connect the device once more on the same network afterwards.
 3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
    phone asks whether Miniphant may use the local network, allow it.
 
-The computer says which device has come. If the app has other machines too, it
-then asks *Give it your other machines too?*, with their names: **Give them**, or
-**Not now**. Until you say so the phone has this machine only. Answer within ten
-minutes and leave Miniphant open on the phone meanwhile; after that, and for a
-machine that cannot be reached just then, use a code of that machine's own.
+The computer says which device has come and asks *Is it yours?* Say **It is mine**,
+and it is one of [your devices](#your-devices): it gets all your machines, now and
+later. Say **Only studio**, or nothing, and it has this machine only. Answer within
+ten minutes and leave Miniphant open on the phone meanwhile. A phone with an
+earlier version gets the other machines there are now, if you say **Give them**.
 
 **Only watch**, chosen before the scan, lets a device read but not type, start or
 end anything. It sees every terminal and conversation, with whatever is shown
@@ -230,7 +230,9 @@ Press Space, `m`, `a` on the computer you sit at. The list has
 - **machines nearby**: on the same network, with Miniphant open. Choose one, and
   both screens show six digits. If they are the same, choose **Allow** on the
   other one, then **Connect** here. For both to reach each other, both have to
-  say so: **Allow both ways** there, then **Connect both ways** here. A machine
+  say so: **Allow both ways** there, then **Connect both ways** here. If both are
+  yours, choose **It is mine** on both, and all [your devices](#your-devices) have
+  both. A machine
   finds others and is found only while Settings › Permissions › **Find devices
   nearby** is on; it is off at first;
 - **hosts of `~/.ssh/config`**: signed in to with the `ssh` of your system. When
@@ -242,13 +244,41 @@ For `mph` alone, run `mph login <link>`. `mph help` lists what it does. Agents w
 together by it, too: `mph prompt 4 'Review @session:3'` has the agent in session 4
 read what session 3 of the same machine changed and said.
 
+### Your devices
+
+Devices that you said are yours know each other. Add a machine on one, say **Give**
+when it asks *Give studio to your other devices too?*, and it is on all of them;
+add a device to one, and it has all machines. No server and no account is behind
+it: they tell each other through the hubs of your machines, so one that was off
+hears of it when it connects next.
+
+A device that has machines or devices of its own asks before it joins those of
+another, with everything named that either side gets. Each of your devices can type
+in the sessions of every machine, and can add and remove others. So say **It is
+mine** only of what is.
+
+**A lost device**: Settings › Devices, its page, **Remove from everywhere**. Its
+connections end, and no machine that has heard of it lets it in again. One that is
+off hears of it as soon as one of your devices connects to it. If it let others in
+since, they are listed with the date: turn off those you do not know. What it did
+in a terminal before, such as adding an SSH key, is not undone by that.
+
+**A machine** is taken off one device with **Remove from this computer** (**Remove
+from this Mac** there), and does not come back there by itself, or off all with
+**Remove from all my devices**.
+**Leave your other devices** has this computer go its own way.
+
+*studio no longer lets this computer in* says that somebody removed this one there,
+and your other devices know nothing of it. Run `mphd distrust` on studio, which
+forgets all of your devices there, and add it again.
+
 ### The devices you let in
 
-Settings › Devices lists them with the machines whose sessions you see. Each has
-a page of its own, where you rename it, take away its access to one machine, or
-remove it. On the machine itself, `mphd devices` lists them and when each was
-last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
-<name>` removes it. Its connections end at once.
+Settings › Devices lists them, yours and others, with the machines whose sessions
+you see. Each has a page of its own, where you rename it, take away its access to
+one machine, or remove it. On the machine itself, `mphd devices` lists them and
+when each was last connected, `mphd rename <name> <new-name>` renames one and `mphd
+revoke <name>` removes it. Its connections end at once.
 
 ### When a device does not get through
 

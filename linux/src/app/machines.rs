@@ -9,8 +9,9 @@ use mphant_client::check::{Checked, Hint, Unreached};
 use mphant_client::entry::hub_of;
 use mphant_client::hosts::Host;
 use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive};
+use mphant_protocol::circle::Fingerprint;
 use mphant_protocol::login::{InvalidLink, Login, Reach};
-use mphant_protocol::{Command, ServerMessage, hex};
+use mphant_protocol::{Command, ServerMessage};
 
 use super::App;
 use crate::hub::{self, Forward};
@@ -47,6 +48,7 @@ impl App {
             Ok(key) => {
                 let _inside = self.rt.enter();
                 let device = Device::new(DeviceKey::from_bytes(key));
+                self.load_circle(&device);
                 self.device.replace(Some(device));
             }
             // Each machine says it for itself.
@@ -162,7 +164,8 @@ impl App {
             }
             (None, _) => Client::start(login.clone(), device, forward),
         };
-        machine.reset_for(login, Arc::new(client), generation);
+        let client = Arc::new(client);
+        machine.reset_for(login, client.clone(), generation);
         self.desk.borrow_mut().parted(id);
         // Only this computer is where the app is.
         if machine.is_local()
@@ -172,6 +175,9 @@ impl App {
         }
         drop(state);
         self.name_own_hub();
+        if let Some(circle) = self.circle() {
+            circle.attach(&client);
+        }
         self.machines_changed();
         Ok(())
     }
@@ -179,11 +185,12 @@ impl App {
     /// Tells the machines which hub runs on the computer of this app, so that
     /// they list the two as one device.
     fn name_own_hub(&self) {
-        let state = self.state.borrow();
-        let own = state.machines.iter().find(|m| m.is_local());
-        let own = own.and_then(|m| m.fingerprint);
+        let own = self.own_device();
         if let Some(device) = &*self.device.borrow() {
-            device.set_machine(own.map(|hub| hex::encode(&hub)));
+            device.set_machine(own.hub.map(|hub| hub.to_string()));
+        }
+        if let Some(circle) = self.circle() {
+            circle.set_own(own);
         }
     }
 
@@ -210,8 +217,12 @@ impl App {
     }
 
     /// Ends all there is with a device: what it may use, and that its own
-    /// sessions show here, on both sides.
+    /// sessions show here, on both sides. A computer of the user's others, or
+    /// a machine they all have, is only taken off this one.
     pub fn remove_known(self: &Rc<Self>, known: &Known) {
+        if let (true, Some(id)) = (known.stays_with_others(), &known.machine) {
+            return self.remove_machine(id);
+        }
         for used in &known.uses {
             let (device, machine) = (known.name.clone(), used.machine_name.clone());
             let command = Command::RevokeDevice {
@@ -401,6 +412,9 @@ impl App {
         };
         let machine = state.machines.remove(index);
         drop(state);
+        if let (Some(circle), Some(hub)) = (self.circle(), machine.fingerprint) {
+            circle.forget(Fingerprint(hub));
+        }
         self.withdraw(id, machine.sessions.iter().map(|s| s.id.as_str()));
         drop(machine);
         if let Err(why) = self.logins.remove(id) {

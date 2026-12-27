@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use gtk::prelude::*;
-use mphant_desk::{InviteState, InvitedMachine, InvitedState, SheetAction};
+use mphant_desk::{InviteQuestion, InviteState, InvitedMachine, InvitedState, SheetAction};
 use mphant_protocol::login::Invitation;
 
 use super::Callback;
@@ -92,14 +92,13 @@ impl InviteSheet {
                 name,
                 icon,
                 machines,
-                asks,
+                question,
                 ..
             } => {
                 self.connected(sheet.control, name, icon, machines);
-                if *asks {
-                    self.asks(&sheet.others);
-                } else {
-                    self.done();
+                match question {
+                    Some(question) => self.asks(question),
+                    None => self.done(),
                 }
             }
             _ => self.code(sheet, is_here),
@@ -297,9 +296,9 @@ impl InviteSheet {
         self.body.append(&group);
     }
 
-    /// Whether the device gets the other machines too: nothing is given
-    /// before the user saw who came.
-    fn asks(&self, others: &[String]) {
+    /// Whether the device is the user's, or gets the other machines: nothing is
+    /// given before the user saw who came.
+    fn asks(&self, question: &InviteQuestion) {
         let line = |text: &str, classes: &[&str]| {
             let line = widgets::label(text, classes);
             line.set_wrap(true);
@@ -308,18 +307,14 @@ impl InviteSheet {
             self.body.append(&line);
         };
         self.space();
-        line(
-            tr(
-                "Give it your other machines too?",
-                "ほかのマシンも使えるようにしますか？",
-            ),
-            &["invite-question"],
-        );
-        line(&others.join(", "), &["detail", "invite-names"]);
+        line(&question.title, &["invite-question"]);
+        line(&question.text, &["detail", "invite-names"]);
         self.buttons(
-            (tr("Not now", "今はしない"), SheetAction::NotNow, "esc"),
-            (tr("Give them", "追加する"), SheetAction::Give, "⏎"),
+            (&question.no, SheetAction::NotNow, "esc"),
+            (&question.yes, SheetAction::Give, "⏎"),
         );
+        let says = format!("{} {}", question.title, question.text);
+        widgets::announce(&self.body, &says);
     }
 
     /// What follows stands at the bottom.
