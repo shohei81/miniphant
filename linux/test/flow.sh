@@ -491,4 +491,31 @@ key space comma
 sleep 0.6
 python3 test/drive.py click "$(either Keys キー)"
 shot settings-keys 1
+key Escape
+sleep 0.4
+
+# 13. A shell is in the mode in which one left it, and in Normal while its
+# machine is away.
+line "on"
+line "te"
+sleep 2.5
+key Escape
+sleep 0.4
+line "ls"
+key q
+sleep 0.5
+at "q leads from the overview to a shell in Normal" "NORMAL*shell*"
+key k k
+sleep 0.4
+at "whose text is there for a cursor" "NORMAL*shell*"
+shot shell-come-back
+key i
+sleep 0.4
+at "i types into it" "INSERT*shell*"
+kill "$(cat /tmp/hub.pid)"
+sleep 2
+at "without its machine it is in Normal" "NORMAL*shell*"
+shot shell-away
+line "b 1"
+at "where a line runs" "NORMAL*claude 1 *"
 finish
