@@ -7,8 +7,9 @@ import MphantFFI
 @MainActor
 final class GhosttyRuntime {
     /// Created on first use and kept for the life of the process; `nil` if
-    /// libghostty could not start.
-    static let shared: GhosttyRuntime? = GhosttyRuntime()
+    /// libghostty could not start, and outside an app bundle, where terminals
+    /// have nothing to run and libghostty's crash reporter has macOS end tests.
+    static let shared: GhosttyRuntime? = HubInstall.bundled.flatMap { _ in GhosttyRuntime() }
 
     /// Posted when the app switches between its light and dark appearance.
     static let appearanceDidChange = Notification.Name("GhosttyRuntime.appearance")
@@ -267,20 +268,10 @@ final class GhosttyRuntime {
     }
 
     /// Points libghostty at themes and terminfo before it starts: the copy in
-    /// the app bundle, which matches the embedded engine, or an installed
-    /// Ghostty when running outside a bundle.
+    /// the app bundle, which matches the embedded engine.
     private static func exportResourcesDirectory() {
-        let candidates = [
-            Bundle.main.resourceURL?.appendingPathComponent("ghostty"),
-            URL(fileURLWithPath: "/Applications/Ghostty.app/Contents/Resources/ghostty"),
-        ]
-        for case let candidate? in candidates {
-            let themes = candidate.appendingPathComponent("themes").path
-            if FileManager.default.fileExists(atPath: themes) {
-                setenv("GHOSTTY_RESOURCES_DIR", candidate.path, 1)
-                return
-            }
-        }
+        guard let own = Bundle.main.resourceURL?.appending(path: "ghostty") else { return }
+        setenv("GHOSTTY_RESOURCES_DIR", own.path, 1)
     }
 }
 

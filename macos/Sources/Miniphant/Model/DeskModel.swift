@@ -61,6 +61,8 @@ final class DeskModel {
     private var terminals: [TerminalKey: SessionTerminal] = [:]
     /// Sessions started here that their machine has not listed yet.
     private var arriving: Set<SessionRef> = []
+    /// The windows that sessions are on their way to, and from which machine.
+    @ObservationIgnored private var starts: [UInt32: HubSession] = [:]
     @ObservationIgnored private var followed: Set<SessionRef> = []
     @ObservationIgnored private var machines: [DeskMachine] = []
     @ObservationIgnored private var connected: Set<UUID> = []
@@ -765,7 +767,9 @@ final class DeskModel {
             desk.failed(window: window, problem: notReached)
             return
         }
+        starts[window] = machine
         Task {
+            defer { starts[window] = nil }
             do {
                 let ref = SessionRef(
                     machine: machine.id, session: try await start(machine).session)
@@ -891,8 +895,9 @@ final class DeskModel {
     /// The message that is being written in a window, and where it goes.
     private func message(in window: UInt32) -> (draft: UInt64, machine: HubSession)? {
         guard let window = shown.windows.first(where: { $0.id == window }),
-            case .session(let session, _) = window.view, let composer = window.composer,
-            let machine = app.machine(id: session.machine)
+            let composer = window.composer,
+            let machine = window.view.session.flatMap({ app.machine(id: $0.machine) })
+                ?? starts[window.id]
         else { return nil }
         return (composer.draft, machine)
     }
