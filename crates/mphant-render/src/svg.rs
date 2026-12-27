@@ -29,7 +29,15 @@ pub fn svg(source: &str, max_width: f32, scale: f32, palette: &Palette) -> Optio
         return None;
     }
     apart(|| {
-        let tree = Tree::from_str(&clean(source, palette)?, &options(), &resolvers()).ok()?;
+        let source = clean(source, palette)?;
+        let document = parse(&source)?;
+        // Not before `clean`: variables can hold references.
+        let root = document.root_element();
+        let (cost, _) = Weight::new(root).of(root, 0)?;
+        if cost > MAX_ELEMENTS {
+            return None;
+        }
+        let tree = Tree::from_xmltree(&document, &options(), &resolvers()).ok()?;
         let size = tree.size();
         let shown = size.width().min(max_width);
         // Whole pixels, so that a point is `scale` of them exactly.
@@ -88,30 +96,29 @@ fn resolvers() -> Resolvers<'static> {
     }
 }
 
-/// The drawing again, without what does not belong in a still picture, and
-/// with the palette's colours in place.
-fn clean(source: &str, palette: &Palette) -> Option<String> {
-    let document = Document::parse_with_options(
-        source.trim_start(),
-        ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: 2 * MAX_ELEMENTS as u32,
-            ..ParsingOptions::default()
-        },
-    )
-    .ok()?;
-    let root = document.root_element();
-    if !drawn(root) || root.tag_name().name() != "svg" {
-        return None;
-    }
-    let sheets: Vec<&str> = root
-        .descendants()
+fn parse(source: &str) -> Option<Document<'_>> {
+    let options = ParsingOptions {
+        allow_dtd: true,
+        nodes_limit: 2 * MAX_ELEMENTS as u32,
+        ..ParsingOptions::default()
+    };
+    Document::parse_with_options(source, options).ok()
+}
+
+/// What the style sheets in a drawing say.
+fn sheets<'a>(root: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
+    root.descendants()
         .filter(|node| node.has_tag_name("style") || node.has_tag_name((SVG, "style")))
         .flat_map(|node| node.children())
         .filter_map(|node| node.text())
-        .collect();
-    let (cost, _) = Weight::new(root, &sheets).of(root, 0)?;
-    if cost > MAX_ELEMENTS {
+}
+
+/// The drawing again, without what does not belong in a still picture, and
+/// with the palette's colours in place. `None` when it is too deep.
+fn clean(source: &str, palette: &Palette) -> Option<String> {
+    let document = parse(source.trim_start())?;
+    let root = document.root_element();
+    if !drawn(root) || root.tag_name().name() != "svg" {
         return None;
     }
 
@@ -119,7 +126,7 @@ fn clean(source: &str, palette: &Palette) -> Option<String> {
     let styles = root
         .descendants()
         .filter_map(|node| node.attribute("style"));
-    for text in sheets.iter().copied().chain(styles) {
+    for text in sheets(root).chain(styles) {
         variables(text, &mut own);
     }
     let writer = Writer {
@@ -128,7 +135,7 @@ fn clean(source: &str, palette: &Palette) -> Option<String> {
         room: Cell::new(MAX_SOURCE),
     };
     let mut out = String::with_capacity(source.len() + 256);
-    writer.element(root, true, false, &mut out);
+    writer.element(root, 0, false, &mut out)?;
     Some(out)
 }
 
@@ -150,7 +157,7 @@ struct Weight<'a, 'input> {
 }
 
 impl<'a, 'input> Weight<'a, 'input> {
-    fn new(root: Node<'a, 'input>, sheets: &[&'a str]) -> Self {
+    fn new(root: Node<'a, 'input>) -> Self {
         let mut ids = HashMap::new();
         for node in root.descendants() {
             if let Some(id) = node.attribute("id") {
@@ -158,7 +165,7 @@ impl<'a, 'input> Weight<'a, 'input> {
             }
         }
         let mut sheet: HashMap<&str, Vec<&str>> = HashMap::new();
-        for rule in sheets.iter().flat_map(|sheet| sheet.split('}')) {
+        for rule in sheets(root).flat_map(|sheet| sheet.split('}')) {
             let Some((before, body)) = rule.rsplit_once('{') else {
                 continue;
             };
@@ -271,12 +278,16 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn element(&self, node: Node, root: bool, in_text: bool, out: &mut String) {
+    /// `None` when it is too deep.
+    fn element(&self, node: Node, depth: usize, in_text: bool, out: &mut String) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
         let tag = node.tag_name().name();
         let in_text = in_text || tag == "text";
         out.push('<');
         out.push_str(tag);
-        if root {
+        if depth == 0 {
             out.push_str(" xmlns=\"");
             out.push_str(SVG);
             out.push('"');
@@ -322,7 +333,7 @@ impl Writer<'_> {
         for child in node.children() {
             if child.is_element() {
                 if drawn(child) {
-                    self.element(child, false, in_text, out);
+                    self.element(child, depth + 1, in_text, out)?;
                 }
             } else if let Some(text) = child.text().filter(|_| child.is_text()) {
                 if tag == "style" {
@@ -346,6 +357,7 @@ impl Writer<'_> {
         out.push_str("</");
         out.push_str(tag);
         out.push('>');
+        Some(())
     }
 
     /// `text` with each `var()` replaced by what it stands for, and
@@ -798,6 +810,58 @@ mod tests {
         assert_eq!(draw(&masks), None);
         let itself = "<svg viewBox='0 0 1 1'><g id='a'><use href='#a'/></g></svg>";
         assert_eq!(draw(itself), None);
+    }
+
+    #[test]
+    fn references_in_variables_count() {
+        // Each definition draws the next one twice: 2^30 elements in the end,
+        // and not too deep.
+        let set: String = (1..=30)
+            .map(|n| format!("--m{n}: url(#a{n}); --i{n}: a{n};"))
+            .collect();
+        let set = format!("--u: u; {set}");
+        let sheet = format!("<style>#vars {{ {set} }}</style><g id='vars'/>");
+        let inline = format!("<g style='{set}'/>");
+        let refused = |first: &str, link: &dyn Fn(usize) -> String| {
+            let links: String = (1..30).map(link).collect();
+            for own in [&sheet, &inline] {
+                let source = format!("<svg viewBox='0 0 1 1'>{own}{links}{first}</svg>");
+                assert_eq!(draw(&source), None, "{first}");
+            }
+        };
+        let rect = |attribute: &str| format!("<rect width='1' height='1' {attribute}/>");
+        for (tag, attribute) in [("mask", "mask"), ("clipPath", "clip-path")] {
+            refused(&rect(&format!("{attribute}='var(--m1)'")), &|n| {
+                let next = rect(&format!("{attribute}='var(--m{})'", n + 1));
+                format!("<{tag} id='a{n}'>{next}{next}</{tag}>")
+            });
+        }
+        refused(&rect("filter='var(--m1)'"), &|n| {
+            let image = format!("<feImage href='#b{n}'/>");
+            let next = rect(&format!("id='b{n}' filter='var(--m{})'", n + 1));
+            format!("<filter id='a{n}'>{image}{image}</filter>{next}")
+        });
+        // A variable may also hold a part of the reference.
+        refused(&rect("mask='var(--u)rl(#a1)'"), &|n| {
+            let next = rect(&format!("style='mask: var(--u)rl(#a{})'", n + 1));
+            format!("<mask id='a{n}'>{next}{next}</mask>")
+        });
+        refused("<use href='#var(--i1)'/>", &|n| {
+            let next = format!("<use href='#var(--i{})'/>", n + 1);
+            format!("<g id='a{n}'>{next}{next}</g>")
+        });
+
+        // An ordinary one is drawn.
+        let gradient = "<linearGradient id='a'><stop stop-color='blue'/></linearGradient>";
+        for own in [
+            "<g style='--paint: url(#a)'/>",
+            "<style>#vars { --paint: url(#a) }</style><g id='vars'/>",
+        ] {
+            assert_eq!(
+                middle(&format!("{own}{gradient}<rect {ALL} fill='var(--paint)'/>")),
+                BLUE
+            );
+        }
     }
 
     /// Where the ink of `text` ends, in a line 100 points wide.
