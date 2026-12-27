@@ -28,8 +28,9 @@ pub fn svg(source: &str, max_width: f32, scale: f32, palette: &Palette) -> Optio
     if source.len() > MAX_SOURCE || !fits(max_width) || !fits(scale) {
         return None;
     }
-    apart(|| {
-        let source = clean(source, palette)?;
+    let (source, palette) = (source.to_owned(), *palette);
+    apart(move || {
+        let source = clean(&source, &palette)?;
         let document = parse(&source)?;
         // Not before `clean`: variables can hold references.
         let root = document.root_element();

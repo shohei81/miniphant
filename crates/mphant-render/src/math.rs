@@ -54,9 +54,10 @@ pub fn math(latex: &str, display: bool, size: f32, color: [u8; 4], scale: f32) -
     if latex.len() > MAX_SOURCE || !(em.is_finite() && em > 0.0 && scale > 0.0) {
         return None;
     }
-    apart(|| {
+    let latex = latex.to_owned();
+    apart(move || {
         let mut fonts = Fonts::default();
-        let list = set(latex, display, color, &mut fonts)?;
+        let list = set(&latex, display, color, &mut fonts)?;
         draw(&list, em, color[3], &mut fonts, scale)
     })
 }
