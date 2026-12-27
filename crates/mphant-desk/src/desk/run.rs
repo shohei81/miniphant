@@ -1091,13 +1091,13 @@ impl Desk {
         let title = run
             .as_ref()
             .map(|run| self.harness_title(&machine, &run.harness));
-        let start = self.occupy(window, title, draft);
+        let start = self.occupy(window, &machine, title, draft);
         start.parent = parent;
         let was = ended.as_ref().map(|ended| ended.session().main().into());
         start.ended = ended;
         // One that was there before is nothing to ask for the next session.
         let tree = worktree.clone().filter(|tree| !tree.again);
-        start.worktree = tree.map(|tree| (machine.clone(), tree));
+        start.worktree = tree;
         let window = start.window;
         let vim = run.is_some() && self.config.options.vim;
         let (harness, model, effort) = run.map_or((None, None, None), |run| {
@@ -1122,6 +1122,7 @@ impl Desk {
     pub(super) fn occupy(
         &mut self,
         window: WindowId,
+        machine: &str,
         title: Option<String>,
         mut draft: Option<Draft>,
     ) -> &mut Start {
@@ -1162,6 +1163,7 @@ impl Desk {
         }
         self.starts.push(Start {
             window,
+            machine: machine.into(),
             parent: None,
             draft,
             ended: None,
@@ -1199,9 +1201,8 @@ impl Desk {
     // ── Shells ─────────────────────────────────────────────────────────
 
     fn new_terminal(&mut self, out: &mut Vec<Effect>) {
-        let here = self.session_near();
-        if let Some(machine) = self.start_machine(here.as_ref(), out) {
-            self.new_terminal_on(machine, out);
+        if let Some(near) = self.start_near(out) {
+            self.new_terminal_on(near.machine, out);
         }
     }
 

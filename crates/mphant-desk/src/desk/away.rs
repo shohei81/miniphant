@@ -32,6 +32,12 @@ enum Does {
         window: WindowId,
         in_sidebar: bool,
     },
+    /// The same of a line, without its `:`.
+    Line {
+        line: String,
+        window: WindowId,
+        in_sidebar: bool,
+    },
     End {
         sessions: Vec<SessionRef>,
         force: bool,
@@ -54,14 +60,22 @@ fn may_wait(command: &str) -> bool {
 impl Desk {
     /// Reaches for a machine, and does then what the user has just asked for.
     pub(super) fn wait_for(&mut self, machine: &str) {
-        let does = match self.running.filter(|(name, _)| may_wait(name)) {
-            Some((name, count)) => Does::Command {
+        let window = self.layout.focus();
+        let in_sidebar = self.sidebar.focused;
+        let running = self.running.filter(|(name, _)| may_wait(name));
+        let does = match (self.running_line.clone(), running) {
+            (Some(line), _) => Does::Line {
+                line,
+                window,
+                in_sidebar,
+            },
+            (None, Some((name, count))) => Does::Command {
                 name,
                 count,
-                window: self.layout.focus(),
-                in_sidebar: self.sidebar.focused,
+                window,
+                in_sidebar,
             },
-            None => Does::Nothing,
+            (None, None) => Does::Nothing,
         };
         self.add_wanted(machine, does);
         // It is what the line says from now on.
@@ -150,6 +164,9 @@ impl Desk {
             let is_free = match &wanted.does {
                 Does::Command {
                     window, in_sidebar, ..
+                }
+                | Does::Line {
+                    window, in_sidebar, ..
                 } => {
                     let is_here =
                         *window == self.layout.focus() && *in_sidebar == self.sidebar.focused;
@@ -177,8 +194,18 @@ impl Desk {
                     window,
                     ..
                 } => {
-                    if self.panes.contains_key(&window) {
+                    let starts = matches!(name, "agent.new" | "terminal.new");
+                    if self.panes.contains_key(&window) && (starts || self.is_near(&machine)) {
+                        self.meant = Some(machine);
                         self.execute(name, count, out);
+                        self.meant = None;
+                    }
+                }
+                Does::Line { line, window, .. } => {
+                    if self.panes.contains_key(&window) && self.is_near(&machine) {
+                        self.meant = Some(machine);
+                        self.obey_line(&line, out);
+                        self.meant = None;
                     }
                 }
                 Does::End {
@@ -197,6 +224,11 @@ impl Desk {
         }
     }
 
+    /// What is about the window's session is about none on another machine.
+    fn is_near(&self, machine: &str) -> bool {
+        self.is_free() || self.near().is_some_and(|near| near.machine == machine)
+    }
+
     /// `<Esc>` drops what waits, and does what else it does.
     pub(super) fn drops_wanted(&mut self) {
         self.wanted.clear();
@@ -206,6 +238,7 @@ impl Desk {
     pub(super) fn wanted_said(&self) -> Option<Message> {
         let wanted = self.wanted.last()?;
         let machine = self.machine(&wanted.machine)?;
+        let line;
         let what = match &wanted.does {
             Does::Nothing => {
                 let text = self.tr("Connecting to {}…", "{}に接続しています…");
@@ -213,6 +246,10 @@ impl Desk {
             }
             Does::Command { name, .. } => {
                 command::find(name).map_or("", |spec| spec.title(self.japanese))
+            }
+            Does::Line { line: typed, .. } => {
+                line = format!(":{typed}");
+                &line
             }
             Does::End { .. } => self.tr("End session", "セッションを終了"),
             Does::Reopen { .. } => self.tr("Open it again", "開き直す"),

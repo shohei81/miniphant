@@ -12,6 +12,7 @@ mod keys;
 mod line;
 mod maps;
 mod moment;
+mod near;
 mod outbox;
 mod overview;
 mod past;

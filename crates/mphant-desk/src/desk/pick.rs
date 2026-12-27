@@ -370,11 +370,10 @@ impl Desk {
     }
 
     pub(super) fn pick_start(&mut self, out: &mut Vec<Effect>) {
-        let here = self.session_near();
-        let Some(machine) = self.start_machine(here.as_ref(), out) else {
+        let Some(near) = self.start_near(out) else {
             return;
         };
-        let mut start = self.start_on(machine, here.as_ref());
+        let mut start = self.start_on(near.machine, near.session.as_ref());
         let refused = self.refused.take();
         let refused = refused.filter(|(machine, _)| *machine == start.machine);
         start.worktree = refused.map(|(_, worktree)| worktree);
@@ -425,33 +424,6 @@ impl Desk {
         if !text {
             self.find(out);
         }
-    }
-
-    /// The machine a new session starts on: that of `here`, else the first
-    /// there is. Without any: [`want_a_machine`](Self::want_a_machine).
-    pub(super) fn start_machine(
-        &mut self,
-        here: Option<&SessionRef>,
-        out: &mut Vec<Effect>,
-    ) -> Option<String> {
-        let ready = |id: &str| {
-            self.machine(id)
-                .is_some_and(|machine| machine.connected && machine.control)
-        };
-        if let Some(here) = here
-            && ready(&here.machine)
-        {
-            return Some(here.machine.clone());
-        }
-        let first = self
-            .machines
-            .iter()
-            .find(|machine| ready(&machine.id))
-            .map(|machine| machine.id.clone());
-        if first.is_none() {
-            self.want_a_machine(out);
-        }
-        first
     }
 
     pub(super) fn start_on(&self, machine: String, here: Option<&SessionRef>) -> Start {
@@ -913,7 +885,7 @@ impl Desk {
     pub(super) fn session_near(&self) -> Option<SessionRef> {
         self.session_here().or_else(|| {
             let mut recent = self.recent.iter();
-            recent.find(|session| self.info(session).is_some()).cloned()
+            recent.find(|session| !self.is_gone(session)).cloned()
         })
     }
 

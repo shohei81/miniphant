@@ -11,6 +11,7 @@ mod help;
 mod keys;
 mod line;
 mod moment;
+mod near;
 mod options;
 mod outbox;
 mod overview;
@@ -113,6 +114,10 @@ pub struct Desk {
     wanted: Vec<Wanted>,
     /// The command that is carried out now, and how often.
     running: Option<(&'static str, Option<u32>)>,
+    /// The line that is carried out now.
+    running_line: Option<String>,
+    /// The machine of what was asked for earlier and is done now.
+    meant: Option<String>,
     /// What was to open again in a window, and did not.
     lost: Option<(SessionRef, WindowId, Instant)>,
     /// A command that would end work waits to be given again.
@@ -480,14 +485,15 @@ struct Terminal {
 struct Start {
     /// Where it was started, which no other start has. The window may be gone.
     window: WindowId,
+    machine: String,
     /// The session whose shell it will be.
     parent: Option<SessionRef>,
     /// What is written to the agent before it is there.
     draft: Option<Draft>,
     /// What it opens again.
     ended: Option<Ended>,
-    /// The machine it is on, and the working tree it was to get there.
-    worktree: Option<(String, NewWorktree)>,
+    /// The working tree it was to get.
+    worktree: Option<NewWorktree>,
     /// The command line a shell runs once it is there.
     runs: Option<String>,
 }
@@ -667,6 +673,8 @@ impl Desk {
             message: None,
             wanted: Vec::new(),
             running: None,
+            running_line: None,
+            meant: None,
             lost: None,
             confirm: None,
             came_up: None,
@@ -1246,11 +1254,12 @@ impl Desk {
                 draft,
                 ended,
                 worktree,
+                machine,
                 ..
             } = self.starts.remove(at);
             let was = ended.as_ref().map(|ended| ended.session().clone());
             self.keep_unsent(draft, ended);
-            self.refused = worktree;
+            self.refused = worktree.map(|tree| (machine, tree));
             if let Some(was) = was {
                 if let Some(pane) = self.panes.get_mut(&window) {
                     pane.was = Some(was.clone());

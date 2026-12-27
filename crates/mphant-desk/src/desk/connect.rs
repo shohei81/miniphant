@@ -856,7 +856,7 @@ impl Desk {
             self.adding = None;
             return;
         };
-        let window = self.occupy(window, None, None).window;
+        let window = self.occupy(window, &machine, None, None).window;
         if let Some(adding) = &mut self.adding {
             adding.in_terminal = true;
             out.push(Effect::RunInTerminal {

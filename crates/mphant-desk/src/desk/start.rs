@@ -755,6 +755,10 @@ impl Desk {
             return;
         }
         let machine = session.machine.clone();
+        if !self.is_ready(&machine) {
+            self.over = Some(Over::Picker(picker));
+            return self.want(&machine);
+        }
         let cwd = self.folder_of(Some(&session), &machine);
         let has_words = info.conversation.is_some();
         let start = Start {
@@ -826,7 +830,7 @@ impl Desk {
             Where::Below
         };
         if let Some(window) = self.window_for(place) {
-            let window = self.occupy(window, None, None).window;
+            let window = self.occupy(window, &machine, None, None).window;
             out.push(Effect::SetUpAgent {
                 window,
                 machine,
@@ -848,6 +852,10 @@ impl Desk {
             return;
         };
         let machine = start.machine.clone();
+        if !self.is_ready(&machine) {
+            self.over = Some(Over::Picker(picker));
+            return self.want(&machine);
+        }
         let Some(planned) = self.planned(start, Some(&cwd)) else {
             let name = self.machine(&machine).map_or("", |machine| &machine.name);
             let text = self.tr(

@@ -447,7 +447,7 @@ impl Desk {
         let ready: Vec<SessionRef> = self
             .drafts
             .iter()
-            .filter(|(session, draft)| draft.waits && self.is_ready(session))
+            .filter(|(session, draft)| draft.waits && self.takes_input(session))
             .map(|(session, _)| session.clone())
             .collect();
         for session in ready {
@@ -457,7 +457,7 @@ impl Desk {
 
     /// The agent is there and asks nothing. One whose field cannot be found
     /// gets the message all the same: its hub tells when it cannot take it.
-    fn is_ready(&self, session: &SessionRef) -> bool {
+    fn takes_input(&self, session: &SessionRef) -> bool {
         let terminal = self.terminals.get(session);
         if let Some(info) = terminal.map(|terminal| &terminal.info)
             && info.rows > 0
@@ -1096,7 +1096,7 @@ impl Desk {
         };
         let session = session.clone();
         let is_coming = self.fresh.contains(&session) || self.is_starting(&session);
-        if is_coming && !self.is_ready(&session) {
+        if is_coming && !self.takes_input(&session) {
             if let Some(draft) = self.draft_here() {
                 draft.waits = true;
             }

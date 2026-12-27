@@ -336,28 +336,27 @@ impl Desk {
         if self.undoes {
             return;
         }
-        let may_start = |ended: &Ended| {
-            let mut machines = self.start_machines();
-            machines.any(|machine| machine.id == ended.session.machine)
+        let may_start = |ended: &Ended| self.is_ready(&ended.session.machine);
+        // One whose machine is away is waited for, not another one opened.
+        let is_there = |ended: &Ended| {
+            let machine = self.machine(&ended.session.machine);
+            machine.is_some_and(|machine| machine.control)
         };
         let in_list = self.sidebar.focused || self.in_overview();
         let was = self.pane().was.as_ref().filter(|_| !self.sidebar.focused);
         let mut here = self.ended.iter();
-        let here = here.position(|ended| Some(&ended.session) == was && may_start(ended));
-        let Some(at) = here.or_else(|| self.ended.iter().position(may_start)) else {
-            let away = self.ended.iter().find_map(|ended| {
-                let machine = self.machine(&ended.session.machine)?;
-                (!machine.connected && machine.control).then(|| machine.id.clone())
-            });
-            if let Some(machine) = away {
-                return self.want(&machine);
-            }
+        let here = here.position(|ended| Some(&ended.session) == was && is_there(ended));
+        let Some(at) = here.or_else(|| self.ended.iter().position(is_there)) else {
             let text = self.tr(
                 "{keys} lists earlier conversations",
                 "{keys} で以前の会話を開けます",
             );
             return self.propose("session.resume", text);
         };
+        let machine = self.ended[at].session.machine.clone();
+        if !self.is_ready(&machine) {
+            return self.want(&machine);
+        }
         let batch = self.ended[at].batch;
         let mut meant: Vec<usize> = (0..self.ended.len())
             .filter(|other| {
@@ -674,6 +673,10 @@ impl Desk {
         if let Some(info) = open.and_then(|open| open_in(open, &agent, &id)) {
             let session = info.id.clone();
             return self.go_to_session(SessionRef { machine, session }, place, out);
+        }
+        if !self.is_ready(&machine) {
+            self.over = Some(Over::Picker(picker));
+            return self.want(&machine);
         }
         let harness = self.harness_of(&machine, &agent);
         if let Some(harness) = harness.filter(|one| one.state != HarnessState::Ready) {

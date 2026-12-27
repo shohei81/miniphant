@@ -8,6 +8,7 @@ use super::compose::Draft;
 use super::end::End;
 use super::help::Listing;
 use super::keys::DEEPEST;
+use super::near::Near;
 use super::overview::Group;
 use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
@@ -640,11 +641,8 @@ impl Desk {
     /// An agent by its name or title, or by how only one of them begins. Before
     /// its machine has told, what was typed.
     fn agent_named(&self, wanted: &str) -> Result<String, String> {
-        let near = self.session_near();
-        let near = near.as_ref().map(|session| &session.machine);
-        let mut machines = self.machines.iter();
-        let machine = near.or_else(|| Some(&machines.find(|one| one.connected)?.id));
-        let options = machine.and_then(|machine| self.start_options.get(machine));
+        let near = self.near();
+        let options = near.and_then(|near| self.start_options.get(&near.machine));
         let Some(options) = options.filter(|options| !options.harnesses.is_empty()) else {
             return Ok(wanted.into());
         };
@@ -1205,7 +1203,7 @@ impl Desk {
                 Ok(order) => {
                     self.find_since = None;
                     self.remember_line(&line);
-                    self.obey(order, out);
+                    self.obey_as(&line, order, out);
                 }
                 Err(problem) => {
                     // The first row says what leads on from here.
@@ -1249,9 +1247,16 @@ impl Desk {
     /// Runs a line as it stands, or says what is wrong with it.
     pub(super) fn obey_line(&mut self, line: &str, out: &mut Vec<Effect>) {
         match self.read_line(line) {
-            Ok(order) => self.obey(order, out),
+            Ok(order) => self.obey_as(line, order, out),
             Err(problem) => self.say(&problem, true),
         }
+    }
+
+    /// What waits for a machine is the line, not a command in it.
+    fn obey_as(&mut self, line: &str, order: Order, out: &mut Vec<Effect>) {
+        let before = self.running_line.replace(line.into());
+        self.obey(order, out);
+        self.running_line = before;
     }
 
     /// Lines, each begun with `:` and ended with `<CR>`, and keys between them.
@@ -1383,8 +1388,7 @@ impl Desk {
     /// `:New claude`: this agent in the folder here, or the panel with what was
     /// typed.
     fn start_named(&mut self, wanted: &str, out: &mut Vec<Effect>) {
-        let near = self.session_near();
-        let Some(machine) = self.start_machine(near.as_ref(), out) else {
+        let Some(Near { machine, session }) = self.start_near(out) else {
             return;
         };
         let options = self.start_options.get(&machine);
@@ -1394,7 +1398,7 @@ impl Desk {
             all.find(|one| one.name == name || one.title.to_lowercase() == name)
         });
         let ready = harness.filter(|one| one.state == crate::HarnessState::Ready);
-        let (Some(harness), Some(_)) = (ready, near.as_ref()) else {
+        let (Some(harness), Some(_)) = (ready, session.as_ref()) else {
             self.pick_start(out);
             return self.type_in(wanted, out);
         };
@@ -1402,7 +1406,7 @@ impl Desk {
             harness: harness.name.clone(),
             ..Run::default()
         };
-        let cwd = self.folder_of(near.as_ref(), &machine);
+        let cwd = self.folder_of(session.as_ref(), &machine);
         let new = New {
             machine,
             cwd,
@@ -1784,11 +1788,8 @@ impl Desk {
             Takes::Session | Takes::Sessions | Takes::Place => self.session_completions(name, rest),
             Takes::Setting => self.setting_completions(name, rest),
             Takes::Agent => {
-                let near = self.session_near();
-                let near = near.as_ref().map(|session| &session.machine);
-                let mut machines = self.machines.iter();
-                let machine = near.or_else(|| Some(&machines.find(|one| one.connected)?.id));
-                let options = machine.and_then(|machine| self.start_options.get(machine));
+                let near = self.near();
+                let options = near.and_then(|near| self.start_options.get(&near.machine));
                 let all = options.into_iter().flat_map(|options| &options.harnesses);
                 all.filter(|one| one.name.starts_with(&rest.to_lowercase()))
                     .map(|one| Row {
