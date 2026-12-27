@@ -58,10 +58,14 @@ struct StartPicks: Equatable {
     var worktree = false
     /// The branch of that; empty when the hub is to name one.
     var branch = ""
+    /// The repository found by browsing, which may be none of the folders the
+    /// machine knows.
+    var repository: String?
 
     /// Another agent has other models.
     mutating func take(agent: String?) {
-        self = StartPicks(agent: .some(agent), worktree: worktree, branch: branch)
+        self = StartPicks(
+            agent: .some(agent), worktree: worktree, branch: branch, repository: repository)
     }
 }
 
@@ -84,7 +88,9 @@ struct StartPlan {
         _ picks: StartPicks, options: StartOptions, folder: String?, machine: UUID,
         memory: StartMemory
     ) {
-        inRepository = options.folders.contains { $0.path == folder && $0.repo }
+        inRepository =
+            folder != nil && folder == picks.repository
+            || options.folders.contains { $0.path == folder && $0.repo }
         let branch = picks.branch.trimmingCharacters(in: .whitespaces)
         worktree =
             inRepository && picks.worktree

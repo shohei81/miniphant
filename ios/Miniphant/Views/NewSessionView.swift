@@ -83,7 +83,10 @@ struct NewSessionView: View {
         }
         .sheet(isPresented: $browses) {
             if let machine {
-                FolderBrowser(machine: machine, start: folder ?? "~") { choose($0) }
+                FolderBrowser(machine: machine, start: folder ?? "~") { path, isRepository in
+                    if isRepository { picks.repository = path }
+                    choose(path)
+                }
             }
         }
         .sheet(item: $lacking) { lacking in
@@ -559,8 +562,11 @@ struct SetUpSheet: View {
 private struct FolderBrowser: View {
     let machine: HubSession
     let start: String
-    let use: (String) -> Void
+    /// Its path, and whether it is a repository.
+    let use: (String, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
+    /// Only the folder above says that one is a repository.
+    @ViewState private var repository: String?
     @ViewState private var path: String?
     @ViewState private var listing: Folders?
     @ViewState private var failure: String?
@@ -593,7 +599,7 @@ private struct FolderBrowser: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let listing {
-                Button("Use this folder") { use(listing.path) }
+                Button("Use this folder") { use(listing.path, listing.path == repository) }
                     .buttonStyle(.pill(.primary))
                     .padding(.horizontal, Space.x16)
                     .padding(.vertical, Space.x8)
@@ -616,7 +622,9 @@ private struct FolderBrowser: View {
             }
             ForEach(listing.folders, id: \.name) { entry in
                 Button {
-                    path = FolderSearch.child(entry.name, of: listing.path)
+                    let below = FolderSearch.child(entry.name, of: listing.path)
+                    if entry.repo { repository = below }
+                    path = below
                 } label: {
                     CardRow(symbol: entry.repo ? .folderGit : .folder, title: entry.name) {
                         Leads()

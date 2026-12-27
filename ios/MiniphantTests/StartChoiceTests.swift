@@ -124,6 +124,13 @@ struct StartChoiceTests {
             let plan = plan(picks, options, in: folder, StartMemory())
             #expect(!plan.inRepository && plan.worktree == nil)
         }
+        // Found by browsing, it is none the machine knows; an agent chosen
+        // afterwards changes nothing about that.
+        picks.repository = "/found"
+        picks.take(agent: "claude")
+        #expect(plan(picks, options, in: "/found", StartMemory()).worktree?.branch == "fix/it")
+        #expect(plan(picks, options, in: "/b", StartMemory()).worktree == nil)
+        #expect(plan(picks, options, in: nil, StartMemory()).worktree == nil)
     }
 
     @Test func aModelIsFoundByItsProviderToo() {
