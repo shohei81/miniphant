@@ -404,6 +404,13 @@ final class DeskModel {
         carryOut(desk.open(session: ref.desk))
     }
 
+    /// Shows what may be wrong with a machine, in place of the settings.
+    func diagnose(_ machine: HubSession) {
+        app.settings = nil
+        app.welcoming = false
+        carryOut(desk.diagnose(machine: machine.id.uuidString))
+    }
+
     /// Opens the picker with a link to a machine in it; the user takes it.
     func addMachine(link: String) {
         carryOut(desk.offerLink(link: link))
@@ -941,6 +948,17 @@ final class DeskModel {
                     text = DeskTexts.changes(
                         try await machine.changes(session: session.session, turn: turn),
                         turn: turn, in: lang)
+                case .diagnosis(let id):
+                    guard let machine = app.machine(id: id) else { return }
+                    if let diagnosis = await machine.diagnose() {
+                        let all = diagnosisText(diagnosis: diagnosis, japanese: lang == .ja)
+                        let lines = all.split(separator: "\n", omittingEmptySubsequences: false)
+                        text = DeskTexts.plain(lines.dropLast().map(String.init), line: 0)
+                    } else {
+                        let problem = app.trouble(of: machine, in: lang) ?? notReached
+                        desk.failed(window: window, problem: problem)
+                        return refresh()
+                    }
                 case .empty, .session, .execution, .help, .overview:
                     return
                 }
@@ -1199,7 +1217,7 @@ extension DeskView {
         case .session(let session, _), .files(let session, _), .file(let session, _),
             .diff(let session, _), .execution(let session):
             session
-        case .empty, .help, .overview: nil
+        case .empty, .help, .overview, .diagnosis: nil
         }
     }
 
@@ -1212,6 +1230,7 @@ extension DeskView {
         case .execution: Glyph.activity.rawValue
         case .help: Glyph.keyboard.rawValue
         case .overview: "list-tree"
+        case .diagnosis: Glyph.info.rawValue
         case .session, .empty: nil
         }
     }
@@ -1219,6 +1238,7 @@ extension DeskView {
     /// The session whose messages, or steps, it shows.
     var conversation: DeskSessionRef? {
         switch self {
+        case .diagnosis: nil
         case .session(let session, true), .execution(let session): session
         case .session, .files, .file, .diff, .empty, .help, .overview: nil
         }

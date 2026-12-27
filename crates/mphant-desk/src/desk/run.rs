@@ -367,6 +367,7 @@ impl Desk {
             "app.welcome" => out.push(Effect::Welcome),
             "device.add" => self.open_invite(out),
             "machine.add" => self.pick_machine(out),
+            "machine.doctor" => self.diagnose_here(out),
             "app.quit" => out.push(Effect::Quit),
             _ => {
                 if let Some(tab) = command.strip_prefix("tab.") {

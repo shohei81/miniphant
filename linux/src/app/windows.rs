@@ -35,6 +35,8 @@ const MESSAGES: u32 = 500;
 
 pub(super) enum Pane {
     Text(TextView),
+    /// A text below a button that copies all of it.
+    Diagnosis(gtk::Box, TextView),
     Empty(Rc<EmptyWindow>),
     /// An agent that starts: what is written waits for it.
     Starting(Rc<Talk>),
@@ -198,6 +200,8 @@ impl App {
                     self.show_steps(window, session);
                 }
                 View::Execution { .. } => self.show_empty(window, false),
+                View::Diagnosis { .. } if window.problem.is_none() => self.show_diagnosis(window),
+                View::Diagnosis { .. } => self.show_empty(window, false),
                 View::Files { .. }
                 | View::File { .. }
                 | View::Diff { .. }
@@ -348,6 +352,40 @@ impl App {
         let text = known.unwrap_or_else(|| {
             let text = self.new_text(window.id);
             panes.insert(window.id, Pane::Text(text.clone()));
+            text
+        });
+        drop(panes);
+        text.show(window);
+    }
+
+    fn show_diagnosis(self: &Rc<Self>, window: &Window) {
+        let mut panes = self.panes.borrow_mut();
+        let known = match panes.get(&window.id) {
+            Some(Pane::Diagnosis(_, text)) => Some(text.clone()),
+            _ => None,
+        };
+        let text = known.unwrap_or_else(|| {
+            let text = self.new_text(window.id);
+            let copy = widgets::small_pill(tr("Copy", "コピー"), widgets::Pill::Normal);
+            copy.set_tooltip_text(Some(tr("Copy the whole text", "テキスト全体をコピー")));
+            // The keyboard stays with the text.
+            copy.set_focusable(false);
+            copy.set_halign(gtk::Align::End);
+            let weak = Rc::downgrade(self);
+            let window = window.id;
+            copy.connect_clicked(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    let part = Part::Reading;
+                    app.click(Click::Window { window, part });
+                    app.run("read.copy_all");
+                }
+            });
+            let all = widgets::vbox(0);
+            all.add_css_class("desk-diagnosis");
+            all.append(&copy);
+            text.set_vexpand(true);
+            all.append(&text);
+            panes.insert(window, Pane::Diagnosis(all, text.clone()));
             text
         });
         drop(panes);
@@ -977,6 +1015,7 @@ impl App {
                         self.kept_pane(window.id, session)?.stage.clone().upcast()
                     }
                     (None, Some(Pane::Text(text))) => text.clone().upcast(),
+                    (None, Some(Pane::Diagnosis(all, _))) => all.clone().upcast(),
                     (None, Some(Pane::Empty(empty))) => empty.root.clone(),
                     (None, Some(Pane::Starting(talk))) => talk.root.clone(),
                     (None, Some(Pane::Steps(_, steps))) => steps.root.clone().upcast(),
@@ -1096,7 +1135,7 @@ impl App {
             text.set_metrics(&metrics.font, metrics.cell.0.into(), metrics.cell.1.into());
         };
         for pane in self.panes.borrow().values() {
-            if let Pane::Text(text) = pane {
+            if let Pane::Text(text) | Pane::Diagnosis(_, text) = pane {
                 set(text);
             }
         }

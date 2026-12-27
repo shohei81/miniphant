@@ -4,6 +4,7 @@
 mod changing;
 mod compose;
 mod connect;
+mod diagnosis;
 mod keys;
 mod outbox;
 mod overview;
@@ -398,6 +399,7 @@ impl App {
                     View::Execution { .. } => "steps".into(),
                     View::Help => "help".into(),
                     View::Overview => "overview".into(),
+                    View::Diagnosis { machine } => format!("diagnosis {machine}"),
                 };
                 let star = if window.focused { "*" } else { "" };
                 format!("{view}{star}")

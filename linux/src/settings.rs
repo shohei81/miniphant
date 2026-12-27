@@ -557,6 +557,11 @@ fn act_on_device(app: &Rc<App>, device: &str, id: &str, act: &Act) {
                 }
             }
         }
+        "doctor" => {
+            if let Some(machine) = machine {
+                app.diagnose(machine);
+            }
+        }
         "take" => sheets::take_away(app, &known, rest),
         "remove" => sheets::remove(app, &known),
         _ => {}

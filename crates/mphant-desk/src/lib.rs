@@ -99,6 +99,10 @@ pub enum View {
     Help,
     /// The sessions of all machines, in groups by what they do.
     Overview,
+    /// What may be wrong with a machine and the way to it, as the client core
+    /// tells it, also of one that is not connected. The window asks for it anew
+    /// every few seconds while it is on show.
+    Diagnosis { machine: String },
 }
 
 /// What a key means depends on it; the status line names it.

@@ -174,7 +174,7 @@ fn names(names: impl Iterator<Item = String>) -> String {
 }
 
 /// How a machine is reached, or since when it is not.
-fn state_of(machine: &Machine) -> String {
+pub fn state_of(machine: &Machine) -> String {
     match &machine.state {
         _ if !machine.shown => String::new(),
         ConnState::Connected => machine.way().to_owned(),
@@ -228,6 +228,20 @@ pub fn section(all: &[Known], machines: &[Machine]) -> Section {
         );
     }
     section
+}
+
+/// Leads to the text that tells what may be wrong with a machine.
+pub fn diagnostics(id: &str) -> Row {
+    Row::new(
+        id,
+        "info",
+        tr("Diagnostics", "診断"),
+        tr(
+            "What may be wrong, as a text to copy",
+            "問題を調べるための情報。コピーできます",
+        ),
+        Control::Button(tr("Open", "開く").into()),
+    )
 }
 
 impl Known {
@@ -293,6 +307,9 @@ impl Known {
                 });
             }
             None => {}
+        }
+        if machine.is_some_and(|machine| machine.shown) {
+            about.push(diagnostics("doctor"));
         }
         let mut sections = vec![Section::new("", about)];
         if let Some(machine) = machine {

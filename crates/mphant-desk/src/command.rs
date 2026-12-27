@@ -36,6 +36,7 @@
 //! | `help.commands` `help.keys` | `<leader>fc` `<leader>?` |
 //! | `device.add`: lets a phone or computer in | `<leader>md` |
 //! | `machine.add`: adds one to this app | `<leader>ma` |
+//! | `machine.doctor`: what may be wrong with it | `<leader>mi` |
 //! | `app.settings` `app.config` `app.welcome` `app.quit` | `<leader>,` and none for the rest |
 //! | `read.*`: what moves through a text, see [`crate::reader`] | Vim's |
 //!
@@ -225,6 +226,7 @@ impl Spec {
             "sidebar.side" => "arrow-left-right",
             "device.add" => "smartphone",
             "machine.add" => "monitor",
+            "machine.doctor" => "info",
             "app.quit" => "log-out",
             name if name.starts_with("window.") => "app-window",
             name if name.starts_with("tab.") => "panels-top-left",
@@ -377,6 +379,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("app.welcome", &[], "First start", "初期設定"),
     spec("device.add", &["<leader>md"], "Add a phone or computer", "スマートフォンやパソコンを追加"),
     spec("machine.add", &["<leader>ma"], "Add a machine", "マシンを追加"),
+    spec("machine.doctor", &["<leader>mi"], "Diagnostics", "診断"),
     spec("app.quit", &[], "Quit Miniphant", "Miniphantを終了"),
     spec("read.left", &["h", "<Left>"], "Left", "左へ"),
     spec("read.down", &["j", "<Down>"], "Down", "下へ"),
@@ -409,6 +412,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.select_lines", &["V"], "Select lines", "行単位で選択"),
     spec("read.copy", &["y"], "Copy", "コピー"),
     spec("read.copy_line", &["yy", "Y"], "Copy line or message", "行・メッセージをコピー"),
+    spec("read.copy_all", &["C"], "Copy the whole text", "テキスト全体をコピー"),
     spec("read.copy_code", &["yc"], "Copy code block", "コードブロックをコピー"),
     spec("read.toggle_fold", &["za"], "Fold or unfold", "折りたたみを切り替え"),
     spec("read.unfold", &["zo"], "Unfold", "開く"),

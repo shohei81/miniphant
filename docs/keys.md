@@ -379,6 +379,7 @@ last; `q` goes back.
 | `v` `V` | `read.select` `.select_lines` | Select | |
 | `y` | `read.copy` | The selection, or what a motion passes: `yw`, `y3j` | The message |
 | `yy`, `Y` | `read.copy_line` | Lines | The message or the step |
+| `C` | `read.copy_all` | The whole text | |
 | `yc` | `read.copy_code` | | Its code, with a number that block; what went into a step |
 | `c` | `read.quote` | Say something to the selection or the line, for the agent | The same to the message or the step |
 | `za` `zo` `zc`, `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | | A turn's steps, or a step's input and output; all steps |
@@ -404,6 +405,7 @@ last; `q` goes back.
 | | `app.welcome` | The page of the first start again |
 | `<leader>md` | `device.add` | Let a phone or computer in |
 | `<leader>ma` | `machine.add` | Add a machine to this app |
+| `<leader>mi` | `machine.doctor` | What may be wrong with the machine of this window ([below](#diagnostics)) |
 | | `app.quit` | Quit; sessions go on |
 
 **Letting one in** (`<leader>md`) shows a code. `c` copies its link, `w` changes
@@ -427,6 +429,17 @@ for half a second.
 
 Wherever a key or a click lets somebody in, it counts only once its button has
 been on show for half a second.
+
+### Diagnostics
+
+`<leader>mi` shows what may be wrong with a machine and the way to it, also of
+one that is not connected: the versions on both sides, how they are connected and
+since when, why it was lost before, and what the hub says of its terminals, its
+network and its sessions. It is of the machine of the window, or of the
+sidebar's cursor; the settings lead to that of each device. It is a text as any
+other, and is asked for again every five seconds while it is on show, but does
+not change under a selection. `C`, or its button *Copy*, copies all of it. Its
+first line says what is in it, so read that before you send it to somebody.
 
 ## Keys that work everywhere
 

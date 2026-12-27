@@ -209,6 +209,7 @@ private struct WindowView: View {
                 ExecutionWindow(model: model, window: window, session: session)
             case .help: text(lang.t("Commands and keys", "コマンドとキー"))
             case .overview: text(lang.t("Overview", "一覧"))
+            case .diagnosis: diagnosis
             }
         }
     }
@@ -218,6 +219,19 @@ private struct WindowView: View {
         if window.starting { return window.composer != nil }
         if case .session(_, true) = window.view { return !window.frozen && window.problem == nil }
         return false
+    }
+
+    private var diagnosis: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Button(lang.t("Copy", "コピー")) {
+                model.desk.click(.window(window: window.id, part: .reading))
+                model.desk.run("read.copy_all")
+            }
+            .buttonStyle(.pill)
+            .help(lang.t("Copy the whole text", "テキスト全体をコピー"))
+            .padding(Space.x8)
+            text(lang.t("Diagnostics", "診断"))
+        }
     }
 
     private func text(_ label: String, face: TerminalFace? = nil) -> some View {

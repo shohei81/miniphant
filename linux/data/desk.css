@@ -1042,3 +1042,7 @@ button.md-copy {
 button.md-copy:hover {
   color: var(--ink);
 }
+
+.desk-diagnosis > button.pill {
+  margin: 8px 12px;
+}

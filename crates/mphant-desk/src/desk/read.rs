@@ -177,6 +177,13 @@ impl Desk {
                 self.copy(copied, out);
             }
             "read.copy_code" => self.no_code(),
+            "read.copy_all" => {
+                let all = match &pane.told[..] {
+                    [] => text.whole(),
+                    told => told.join("\n"),
+                };
+                self.copy(all, out);
+            }
             "read.open" => self.open_target(Where::Here, out),
             "read.open_right" => self.open_target(Where::Right, out),
             "read.open_below" => self.open_target(Where::Below, out),
@@ -761,7 +768,7 @@ fn packed(keys: &[String], cells: usize) -> Vec<String> {
 }
 
 /// A text in pieces of at most so many cells, broken between words.
-fn wrapped(text: &str, cells: usize) -> Vec<&str> {
+pub(super) fn wrapped(text: &str, cells: usize) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut start, mut width) = (0, 0);
     for (at, word) in text.split_word_bound_indices() {

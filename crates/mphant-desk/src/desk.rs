@@ -2,6 +2,7 @@
 
 mod compose;
 mod connect;
+mod diagnosis;
 mod end;
 mod keys;
 mod options;
@@ -240,6 +241,10 @@ struct Pane {
     cells: Option<usize>,
     /// When the overview was written.
     written: Option<Instant>,
+    /// When a diagnosis was asked for last.
+    asked: Option<Instant>,
+    /// The lines of a diagnosis as they came: some are wrapped to be read.
+    told: Vec<String>,
     land: Option<Land>,
     /// The cursor's block in a conversation; none for the last one, also
     /// when more follow.
@@ -904,6 +909,9 @@ impl Desk {
             return;
         };
         pane.awaits = false;
+        if let Content::Text(View::Diagnosis { .. }) = pane.content {
+            return self.diagnosed(window, text);
+        }
         match &pane.content {
             Content::Session(_) if pane.frozen => pane.text = Some(Reader::at_end(text, rows)),
             content if content.has_lines() => {
@@ -1132,6 +1140,7 @@ impl Desk {
         self.ask_questions(&mut effects);
         self.send_waiting(&mut effects);
         self.settle_posted();
+        self.ask_diagnosis(&mut effects);
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
                 && let Some(pane) = self.panes.get_mut(window)
@@ -1192,6 +1201,7 @@ impl Desk {
         }
         self.fit_help();
         self.fit_overview();
+        self.fit_diagnosis();
     }
 }
 

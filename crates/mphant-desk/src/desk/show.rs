@@ -331,6 +331,13 @@ impl Desk {
                 return named(self.tr("Empty", "空"));
             }
             Content::Text(View::Help) => return named(self.tr("Keys", "キーの一覧")),
+            Content::Text(View::Diagnosis { machine }) => {
+                let name = self.machine(machine).map(|machine| machine.name.clone());
+                return Head {
+                    detail: name.unwrap_or_default(),
+                    ..named(self.tr("Diagnostics", "診断"))
+                };
+            }
             Content::Text(View::Overview) => {
                 return Head {
                     detail: self.group_title().unwrap_or_default().into(),

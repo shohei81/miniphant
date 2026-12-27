@@ -391,7 +391,7 @@ pub fn devices(app: &App) -> Vec<Section> {
     let mut here = vec![self::here(app, "")];
     here.extend(at_login(app));
     let state = app.state.borrow();
-    if state.machines.iter().any(Machine::is_local) {
+    if let Some(own) = state.machines.iter().find(|machine| machine.is_local()) {
         here.push(Row::new(
             "reach",
             "waypoints",
@@ -399,6 +399,7 @@ pub fn devices(app: &App) -> Vec<Section> {
             &super::reach::detail(state.here.reach.as_ref()),
             Control::Leads(String::new()),
         ));
+        here.push(devices::diagnostics(&format!("doctor:{}", own.id)));
     }
     vec![
         Section::new(tr("This computer", "このパソコン"), here),
@@ -476,6 +477,7 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
         "reach" => app.open_settings(SettingsPage::Reach),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),
         "add" => add(app, form),
+        "doctor" if *act == Act::Go => app.diagnose(rest),
         "run" if *act == Act::Go => {
             app.close_settings();
             app.run(rest);

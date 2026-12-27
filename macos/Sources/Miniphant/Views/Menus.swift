@@ -181,5 +181,6 @@ private struct MachineItems: View {
         Divider()
         Item(model: model, name: "machine.add")
         Item(model: model, name: "device.add")
+        Item(model: model, name: "machine.doctor")
     }
 }

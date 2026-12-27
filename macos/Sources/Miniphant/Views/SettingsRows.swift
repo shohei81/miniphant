@@ -348,6 +348,7 @@ struct SettingsRows {
                     detail: reached,
                     control: .leads(nil) { model.showSettings(detail: .reach) }))
         }
+        if let machine = model.localConnection { here.append(diagnostics(of: machine)) }
         let now = Date()
         var known = model.devices.map { device in
             PageRow(
@@ -440,6 +441,7 @@ struct SettingsRows {
                     control: .both(state(of: device, now: Date()), lang.t("Check", "確認")) {
                         model.checking = machine
                     }))
+            if shows { first.append(diagnostics(of: machine)) }
         } else {
             first.append(
                 PageRow(
@@ -499,6 +501,14 @@ struct SettingsRows {
                         })
                 ]))
         return sections
+    }
+
+    /// Leads to the text that tells what may be wrong with a machine.
+    private func diagnostics(of machine: HubSession) -> PageRow {
+        PageRow(
+            id: "doctor", icon: "info", title: lang.t("Diagnostics", "診断"),
+            detail: lang.t("What may be wrong, as a text to copy", "問題を調べるための情報。コピーできます"),
+            control: .button(lang.t("Open", "開く")) { desk.diagnose(machine) })
     }
 
     /// What can be done here about a machine out of reach.

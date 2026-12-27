@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mphant_client::Client;
+use mphant_client::diagnostics::{Diagnosis, HubLink};
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
@@ -15,7 +16,8 @@ use mphant_protocol::{AgentAccount, Command, NewSession, NewWorktree, ServerMess
 
 use super::windows::is_picture;
 use super::{App, SettingsPage};
-use crate::l10n::tr;
+use crate::l10n::{japanese, tr};
+use crate::settings::devices;
 use crate::{config, hub, texts};
 
 /// How many results a search asks for.
@@ -646,6 +648,7 @@ impl App {
                 let of = session.session.clone();
                 (session, Command::Diff { session: of, turn })
             }
+            View::Diagnosis { machine } => return self.ask_diagnosis(window, &machine),
             // Steps come with the conversation.
             View::Empty
             | View::Session { .. }
@@ -679,6 +682,57 @@ impl App {
                     Err(why) => desk.failed(window, &why),
                 }
             }
+            app.changed();
+        });
+    }
+
+    /// Shows what may be wrong with a machine, in place of the settings.
+    pub fn diagnose(self: &Rc<Self>, machine: &str) {
+        self.close_settings();
+        let response = self.desk.borrow_mut().diagnose(machine);
+        self.respond(response);
+    }
+
+    fn ask_diagnosis(self: &Rc<Self>, window: WindowId, machine: &str) {
+        let (client, state) = {
+            let state = self.state.borrow();
+            let Some(machine) = state.machine(machine) else {
+                return;
+            };
+            (machine.client.clone(), devices::state_of(machine))
+        };
+        let task = self.rt.spawn(async move {
+            match client {
+                Some(client) => client.diagnose().await,
+                // There is no login that leads to it.
+                None => {
+                    let problem = Some(state.clone());
+                    let link = HubLink {
+                        problem,
+                        ..HubLink::default()
+                    };
+                    Diagnosis {
+                        link,
+                        hub: None,
+                        refused: Some(state),
+                    }
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let (Ok(diagnosis), Some(app)) = (task.await, weak.upgrade()) else {
+                return;
+            };
+            let line = |text: &str| TextLine {
+                text: text.into(),
+                ..TextLine::default()
+            };
+            let text = diagnosis.text(japanese());
+            let lines = text.lines().map(line).collect();
+            app.desk
+                .borrow_mut()
+                .set_text(window, Text { lines, line: 0 });
             app.changed();
         });
     }

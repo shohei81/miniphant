@@ -365,6 +365,10 @@ pub enum DeskView {
     Help,
     /// The sessions of all machines, in groups by what they do.
     Overview,
+    /// What may be wrong with a machine and the way to it, as
+    /// [`crate::Hub::diagnose`] tells it, also of one that is not connected. The
+    /// window asks for it anew every few seconds while it is on show.
+    Diagnosis { machine: String },
 }
 
 /// What a key means depends on it; the status line names it.
@@ -2336,6 +2340,12 @@ impl Desk {
     /// shows it, in whichever tab, or shows it in the focused one.
     pub fn open(&self, session: DeskSessionRef) -> DeskResponse {
         self.desk().open(session)
+    }
+
+    /// Shows what may be wrong with a machine, for a button of the settings;
+    /// `machine.doctor` does so for the one the user works on.
+    pub fn diagnose(&self, machine: String) -> DeskResponse {
+        self.desk().diagnose(&machine)
     }
 
     pub fn shown(&self) -> DeskShown {

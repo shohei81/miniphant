@@ -135,6 +135,8 @@ enum Timer {
     Copied,
     /// The overview is not what it could be.
     Overview,
+    /// What may be wrong with a machine is to be asked for again.
+    Diagnosis,
     /// An agent has not written down a message it took.
     Posted,
 }
@@ -632,6 +634,9 @@ impl Desk {
         if let Some(at) = self.overview_until() {
             timers.push((at, Timer::Overview));
         }
+        if let Some(at) = self.diagnosis_until() {
+            timers.push((at, Timer::Diagnosis));
+        }
         if let Some(at) = self.posted_until() {
             timers.push((at, Timer::Posted));
         }
@@ -690,6 +695,7 @@ impl Desk {
             Timer::Invite => self.invite_ended(),
             Timer::Copied => self.copied = None,
             Timer::Overview => self.renew_overview(),
+            Timer::Diagnosis => self.renew_diagnosis(),
             Timer::Posted => self.lose_patience(),
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {

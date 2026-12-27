@@ -19,6 +19,7 @@
 //! | `read.select` `.select_lines` | `v V` | selects; again or `<Esc>` ends it | |
 //! | `read.copy` | `y` | the selection, or what a motion passes: `yw` `y3j` | the message, after a moment |
 //! | `read.copy_line` | `yy Y` | lines | the message, or the step |
+//! | `read.copy_all` | `C` | the whole text | |
 //! | `read.copy_code` | `yc` | | its code block, with a number that one; what went into a step |
 //! | `read.toggle_fold` `.unfold` `.fold` | `za zo zc` | | the steps under the cursor; on a step what went in and came out |
 //! | `read.unfold_all` `.fold_all` | `zR zM` | | all steps |
@@ -362,6 +363,11 @@ impl Reader {
                 .or_else(|| (to..lines.len()).find(|at| opens(&lines[*at])))
                 .or_else(|| lines.iter().rposition(opens))
                 .unwrap_or(0);
+        } else if let Some(line) = self.line() {
+            // It opens nothing, but has a name, as in `runs: for 3 min`.
+            let here = name(line);
+            let same = (0..lines.len()).filter(|at| name(&lines[*at]) == here);
+            to = same.min_by_key(|at| at.abs_diff(to)).unwrap_or(to);
         }
         self.lines = lines;
         self.top = self.top.min(self.last_top());
@@ -634,6 +640,12 @@ impl Reader {
         Some(self.copied(span.from, span.to, span.lines, false))
     }
 
+    /// All of it, whatever is selected.
+    pub fn whole(&self) -> String {
+        let lines: Vec<&str> = self.lines.iter().map(|line| line.text.as_str()).collect();
+        lines.join("\n")
+    }
+
     pub fn copy_lines(&self, count: u32) -> String {
         let last = Position {
             line: self
@@ -719,6 +731,11 @@ impl Reader {
             })
             .collect()
     }
+}
+
+/// What a line is about, whatever it says of it now.
+fn name(line: &TextLine) -> Option<&str> {
+    line.text.split(':').next()
 }
 
 #[cfg(test)]

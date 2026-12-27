@@ -10,7 +10,6 @@ use unicode_width::UnicodeWidthStr;
 use super::read::painted;
 use super::run::Where;
 use super::{Asks, Content, Desk, Land, Over, Pane};
-use crate::reader::Reader;
 use crate::{
     Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Status, Target, Text, TextLine,
     View, WindowId,
@@ -185,28 +184,27 @@ impl Desk {
 
     // ── When it is written ─────────────────────────────────────────────
 
-    /// The windows on show whose overview may change now: not under a
-    /// selection, or while a search in it is typed.
+    /// The windows on show whose overview may change now.
     fn overviews(&self) -> Vec<WindowId> {
         if !self.panes.values().any(is_overview) {
             return Vec::new();
         }
+        let (windows, _) = self.layout.shown();
+        let windows = windows.into_iter().map(|(window, _)| window);
+        windows
+            .filter(|window| is_overview(&self.panes[window]) && self.may_rewrite(*window))
+            .collect()
+    }
+
+    /// Nothing is selected in the window's text, and no search in it typed.
+    pub(super) fn may_rewrite(&self, window: WindowId) -> bool {
         let searches = matches!(
             &self.over,
             Some(Over::Prompt(prompt)) if matches!(prompt.asks, Asks::Search { .. })
         );
-        let focus = self.layout.focus();
-        let (windows, _) = self.layout.shown();
-        let windows = windows.into_iter().map(|(window, _)| window);
-        windows
-            .filter(|window| {
-                let pane = &self.panes[window];
-                let selects = |text: &Reader| text.selection().is_some();
-                is_overview(pane)
-                    && !(searches && *window == focus)
-                    && !pane.text.as_ref().is_some_and(selects)
-            })
-            .collect()
+        let text = self.panes[&window].text.as_ref();
+        !(searches && window == self.layout.focus())
+            && text.is_none_or(|text| text.selection().is_none())
     }
 
     fn written_until(&self, pane: &Pane) -> Option<Instant> {
