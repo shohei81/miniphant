@@ -941,6 +941,13 @@ impl Book {
         self.out.contains_key(id)
     }
 
+    /// Whether this machine or another device keeps `id` out, and not its own
+    /// word alone.
+    pub fn is_kept_out(&self, id: &Id) -> bool {
+        let out = self.out.get(id);
+        out.is_some_and(|out| out.here || !out.by.is_empty())
+    }
+
     /// The ids that are out and logged in with this key.
     pub fn out_with(&self, login: &LoginKey) -> BTreeSet<Id> {
         let out = self

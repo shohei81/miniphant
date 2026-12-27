@@ -805,15 +805,27 @@ impl Connection {
             Command::Trust {
                 device: own,
                 entries,
+                start_over,
             } => {
                 let device = self.device.clone();
-                let trust = move |hub: &Hub| hub.trust(&device, own, &entries);
+                let trust = move |hub: &Hub| hub.trust(&device, own, &entries, start_over);
                 match self.hub.aside(trust).await {
-                    Ok(()) => {
+                    Ok(taken) => {
                         self.hub.reachable().await;
                         self.id = Some(own);
-                        self.circle.get_or_insert(self.hub.circle.subscribe());
-                        self.say_book(Some(id));
+                        let circle = self.circle.get_or_insert(self.hub.circle.subscribe());
+                        if taken {
+                            self.say_book(Some(id));
+                        } else {
+                            let book = circle.borrow_and_update().clone();
+                            let mut said =
+                                self.hub.book_for(&book, &self.device, self.id, Some(id));
+                            // Its login may be out, and the id a new one.
+                            if let ServerMessage::Book { out, .. } = &mut said {
+                                *out = true;
+                            }
+                            self.answer(&said);
+                        }
                     }
                     Err(e) => self.answer(&failed(id, &e)),
                 }

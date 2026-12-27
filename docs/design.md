@@ -378,7 +378,8 @@ they hand each other what is new whenever they are connected. The apps' half is
 - **Whoever is only a guest**, let in for one machine, never sees the book and cannot
   change it. The hub's own word goes further than the book: `mphd revoke`, or its own
   app, shuts a login key out until a new code of that machine, whatever the others
-  say. `mphd distrust` forgets the book.
+  say. The app on that machine is out until its user starts over there: it does not
+  do so by itself. `mphd distrust` forgets the book.
 - **Limits.** 32 devices, 64 machines, 512 bytes for an entry, 128 entries of one
   device. Of the removed ones what they vouched for is kept, up to 256 entries, as a
   hub that was off for long needs it to see why the others are trusted. A whole book

@@ -360,7 +360,8 @@ impl State {
                 // It says so once it answers.
                 None => true,
             };
-            can && !self.is_shared(hub) && !self.saved.kept_here.contains(hub)
+            let may = !self.saved.kept_here.contains(hub) && !self.saved.out_at.contains(hub);
+            can && may && !self.is_shared(hub)
         });
         attached.map(|(hub, _)| *hub).collect()
     }
@@ -728,6 +729,11 @@ impl Inner {
         })?;
         if let Some(gone) = &book.gone {
             self.is_gone(hub, gone);
+        } else if book.out {
+            let is_new = self.change(|state| !state.is_leaving() && state.saved.out_at.insert(hub));
+            if is_new {
+                self.sink.shut_out(hub, None);
+            }
         }
         Some(digests)
     }
@@ -765,7 +771,7 @@ impl Inner {
         }
         let retry = self.compare(hub, client).await;
 
-        let shared = self.share(hub, client, |state| {
+        let shared = self.share(hub, client, false, |state| {
             let Some(one) = state.attached.get(&hub) else {
                 return false;
             };
@@ -779,10 +785,11 @@ impl Inner {
                 && one.may_share
                 && !one.member
                 && !state.others().is_empty()
-                && state.is_shared(&hub)
-                && !state.saved.out_at.contains(&hub);
+                && state.is_shared(&hub);
             let wanted = is_own || forgot || state.saved.to_share.contains(&hub);
-            wanted && !state.saved.kept_here.contains(&hub)
+            // Where it is out only the user can start over.
+            let may = !state.saved.kept_here.contains(&hub) && !state.saved.out_at.contains(&hub);
+            wanted && may
         });
         if let Some(Err(_) | Ok(Err(_))) = shared.await {
             let can = self.change(|state| {
@@ -904,7 +911,8 @@ impl Inner {
         self.in_step(hub, term, member, told);
         let state = self.state();
         // It may not have heard yet that this device is one of them.
-        (state.is_shared(&hub) && !member).then_some(FIRST_UNHEARD)
+        let is_out = state.saved.out_at.contains(&hub);
+        (state.is_shared(&hub) && !member && !is_out).then_some(FIRST_UNHEARD)
     }
 
     /// The hub knows all that is in the book with this digest.
@@ -950,6 +958,7 @@ impl Inner {
         self: &Arc<Self>,
         hub: Fingerprint,
         client: &Client,
+        start_over: bool,
         wanted: impl FnOnce(&State) -> bool,
     ) -> Option<Reply<()>> {
         let mut term = None;
@@ -962,7 +971,7 @@ impl Inner {
                 return None;
             }
             let (me, book) = state.signer(&self.device);
-            Some(client.trust(me.id(), book.entries()))
+            Some(client.trust(me.id(), book.entries(), start_over))
         });
         let trusted = trusted.await;
         let term = term?;
@@ -1451,7 +1460,7 @@ impl Circle {
         let Some(client) = client else {
             return Err(Error::Closed("not connected".into()));
         };
-        let shared = self.0.share(hub, &client, |_| true).await;
+        let shared = self.0.share(hub, &client, false, |_| true).await;
         shared.unwrap_or_else(|| Ok(Err(LEFT.into())))
     }
 
@@ -1644,12 +1653,14 @@ impl Circle {
             None => return Ok(Err(LEFT.into())),
         }
         self.0.change_in(term, |state| {
-            state.saved.out_at.remove(&hub);
             if let Some(one) = state.attached.get_mut(&hub) {
                 one.member = false;
             }
         });
-        let shared = self.0.share(hub, client, |state| state.term == term).await;
+        let shared = self
+            .0
+            .share(hub, client, true, |state| state.term == term)
+            .await;
         shared.unwrap_or_else(|| Ok(Err(LEFT.into())))
     }
 }
@@ -1701,7 +1712,8 @@ impl Inner {
         let sharing = unshared.iter().map(|(hub, is_here, client)| async move {
             let shared = *is_here
                 && matches!(
-                    self.share(*hub, client, |state| state.term == term).await,
+                    self.share(*hub, client, false, |state| state.term == term)
+                        .await,
                     Some(Ok(Ok(())))
                 );
             (!shared).then_some(*hub)

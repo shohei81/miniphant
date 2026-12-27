@@ -243,6 +243,7 @@ impl Hub {
             may_share: standing.may_share,
             address: self.peer.address().borrow().clone(),
             gone: gone.and_then(|id| book.gone(&id).cloned()),
+            out: device.is_keyless() && gone.is_some_and(|id| book.is_kept_out(&id)),
         }
     }
 
@@ -284,9 +285,17 @@ impl Hub {
         self.changed(&taken)
     }
 
-    /// Trusts `id`, which is `device`, and whom it vouches for.
-    pub(crate) fn trust(&self, device: &Device, id: Id, entries: &[Entry]) -> Result<()> {
+    /// Trusts `id`, which is `device`, and whom it vouches for. False when it is
+    /// the app of this machine and out here: only its user may `start_over`.
+    pub(crate) fn trust(
+        &self,
+        device: &Device,
+        id: Id,
+        entries: &[Entry],
+        start_over: bool,
+    ) -> Result<bool> {
         let home = &self.config.home;
+        let mut is_out = false;
         let taken = change(home, |book| {
             // Its pairing may be over and its connection open still.
             let is_its = |one: &Device| one.token_sha256 == device.token_sha256;
@@ -301,16 +310,25 @@ impl Hub {
             if device.is_keyless()
                 && let Some(card) = own.filter_map(Card::read).next()
             {
-                book.readmit(id, card.login);
+                if start_over {
+                    book.readmit(id, card.login);
+                } else if book.is_kept_out(&id) || book.is_shut_out(&card.login) {
+                    is_out = true;
+                    return Ok(Taken::default());
+                }
             }
             book.adopt(id, entries, now())
                 .map_err(|e| anyhow::anyhow!("{e}"))
         })?;
+        if is_out {
+            return Ok(false);
+        }
         let book = read(&self.config.home)?;
         if let Some(card) = book.card(&id) {
             eprintln!("mphd: the devices of {} are trusted now", card.name);
         }
-        self.changed(&taken)
+        self.changed(&taken)?;
+        Ok(true)
     }
 
     pub(crate) fn distrust(&self, device: &Device) -> Result<()> {

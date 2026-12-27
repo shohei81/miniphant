@@ -159,6 +159,8 @@ pub struct HubBook {
     pub address: Option<Address>,
     /// By what this device is out there, if it is.
     pub gone: Option<Entry>,
+    /// The app of that machine is out there until its user starts over.
+    pub out: bool,
 }
 
 impl HubBook {
@@ -170,6 +172,7 @@ impl HubBook {
                 may_share,
                 address,
                 gone,
+                out,
                 ..
             } => Some(Self {
                 entries,
@@ -177,6 +180,7 @@ impl HubBook {
                 may_share,
                 address: address.filter(Address::valid),
                 gone,
+                out,
             }),
             _ => None,
         }
@@ -507,11 +511,17 @@ impl Client {
     }
 
     /// Has the hub trust the user's devices: see [`Command::Trust`].
-    pub(crate) async fn trust(&self, id: Id, entries: Vec<Entry>) -> Reply<Option<HubBook>> {
+    pub(crate) async fn trust(
+        &self,
+        id: Id,
+        entries: Vec<Entry>,
+        start_over: bool,
+    ) -> Reply<Option<HubBook>> {
         book(
             self.call(Command::Trust {
                 device: id,
                 entries,
+                start_over,
             })
             .await?,
         )

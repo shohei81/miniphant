@@ -251,6 +251,7 @@ async fn says(ws: &mut Ws, asked: &Request) {
         may_share: true,
         address: None,
         gone: None,
+        out: false,
     };
     let said = match &asked.command {
         Command::Book { .. } => book(false),
@@ -398,6 +399,7 @@ async fn what_is_said_while_a_hub_answers_is_told_next() {
                 may_share: true,
                 address: None,
                 gone: None,
+                out: false,
             };
             send(&mut app.ws, &book).await;
             if has_all {
@@ -430,6 +432,7 @@ async fn a_hub_that_is_not_the_users_is_told_nothing_of_them() {
                 may_share: false,
                 address: None,
                 gone: None,
+                out: false,
             };
             send(&mut ws, &book).await;
         }
@@ -576,6 +579,7 @@ async fn a_hub_that_answers_whoever_was_removed_trusts_nobody_again() {
         may_share: false,
         address: None,
         gone: None,
+        out: false,
     };
     send(&mut ws, &removed).await;
     let alone = async {
@@ -686,4 +690,48 @@ async fn a_machine_that_is_connected_when_it_comes_is_asked() {
     let _client = busy.await.unwrap();
     let asked = request(&mut ws).await;
     assert!(matches!(asked.command, Command::Book { .. }), "{asked:?}");
+}
+
+/// The user shut the app out at its own machine.
+#[tokio::test]
+async fn a_hub_the_app_is_out_at_is_asked_again_only_when_the_user_starts_over() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    app.circle.set_own(own(&app, "laptop"));
+    let asked = until(&mut app.ws, is_trust).await;
+    assert!(matches!(
+        asked.command,
+        Command::Trust {
+            start_over: false,
+            ..
+        }
+    ));
+    let out = ServerMessage::Book {
+        id: Some(asked.id),
+        entries: Vec::new(),
+        member: false,
+        may_share: true,
+        address: None,
+        gone: None,
+        out: true,
+    };
+    send(&mut app.ws, &out).await;
+    let quiet = std::time::Duration::from_secs(3);
+    let heard = timeout(quiet, until(&mut app.ws, is_trust)).await;
+    assert!(heard.is_err(), "{heard:?}");
+
+    let hub = async {
+        let asked = until(&mut app.ws, is_trust).await;
+        says(&mut app.ws, &asked).await;
+        asked.command
+    };
+    let (again, asked) = tokio::join!(app.circle.start_over(&app.client), hub);
+    again.unwrap().unwrap();
+    assert!(matches!(
+        asked,
+        Command::Trust {
+            start_over: true,
+            ..
+        }
+    ));
 }

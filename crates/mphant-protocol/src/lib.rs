@@ -1297,6 +1297,10 @@ pub enum Command {
     Trust {
         device: circle::Id,
         entries: Vec<circle::Entry>,
+        /// The user says so. It lifts what the machine said against this device,
+        /// which nothing does that an app sends by itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        start_over: bool,
     },
     /// Keeps what this device and the hub know of the user's devices and
     /// machines in step. Answered with [`ServerMessage::Done`] when the digest
@@ -1618,6 +1622,9 @@ pub enum ServerMessage {
         /// By what this device is out here, if it is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gone: Option<circle::Entry>,
+        /// The app of this machine is out here until its user starts over.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        out: bool,
     },
     /// Answers [`Command::Devices`] and the commands that change them.
     Devices {
@@ -1992,6 +1999,7 @@ mod tests {
             Command::Trust {
                 device,
                 entries: Vec::new(),
+                start_over: true,
             },
             Command::Book {
                 device: Some(device),

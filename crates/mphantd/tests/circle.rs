@@ -990,6 +990,7 @@ async fn a_device_whose_pairing_is_over_has_nobody_trusted() {
     let trust = Command::Trust {
         device: me.id(),
         entries,
+        start_over: false,
     };
     let held = mphantd::store::lock(&server.home.0.join("devices.lock")).unwrap();
     let asks = tokio::spawn(async move { hub.call(trust).await });
@@ -1076,10 +1077,35 @@ async fn a_machine_that_shut_its_own_app_out_can_start_over() {
         .unwrap()
         .unwrap();
     studio.mphd(&["revoke", "Air"]);
-    until("nobody is trusted", || {
-        !studio.trusts().contains(&"Air".into())
-    })
-    .await;
+    let out = Told::ShutOut(studio.id, None);
+    until("it hears that it is out", || air.told().contains(&out)).await;
+    // Nor when it comes again, or by another id.
+    let air = air.again();
+    let hub = air.at(&studio).await;
+    sleep(QUIET).await;
+    let login = air.hubs.lock().unwrap()[&studio.id].1.clone();
+    let (me, entries) = own_circle("Air", &air.device);
+    let trust = Command::Trust {
+        device: me.id(),
+        entries,
+        start_over: false,
+    };
+    let mut own = Connection::open(&login, Some(&air.device)).await.unwrap();
+    let answer = own.call(trust).await.unwrap();
+    assert!(
+        matches!(
+            answer,
+            ServerMessage::Book {
+                member: false,
+                out: true,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
+    assert!(!studio.trusts().contains(&"Air".into()));
+    assert!(!air.told().contains(&out), "it was told already");
+
     air.circle().start_over(&hub).await.unwrap().unwrap();
     studio.trusting(&["Air", "pad", "phone"]).await;
 }
@@ -1212,6 +1238,7 @@ async fn a_guest_neither_hears_of_the_users_devices_nor_brings_its_own() {
         let trust = Command::Trust {
             device: me.id(),
             entries: entries.clone(),
+            start_over: true,
         };
         let answer = asks(&login, &device, trust).await;
         assert!(
