@@ -9,6 +9,7 @@ mod context;
 mod diagnosis;
 mod keys;
 mod line;
+mod maps;
 mod outbox;
 mod overview;
 mod past;

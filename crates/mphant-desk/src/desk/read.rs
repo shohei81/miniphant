@@ -8,12 +8,11 @@ use unicode_width::UnicodeWidthStr;
 
 use super::run::Where;
 use super::{Asks, Content, Desk, Land, label};
-use crate::key::written;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
 use crate::{
-    Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Span, Target, Text, TextLine, View,
-    WindowId, command,
+    Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Span, Target, TextLine, View,
+    WindowId,
 };
 
 /// How far a page goes in the sidebar, whose height the desk does not know.
@@ -602,153 +601,17 @@ impl Desk {
         self.sidebar.cursor = listed.into_iter().nth(to as usize);
     }
 
-    // ── The keys ───────────────────────────────────────────────────────
-
-    /// Writes [`View::Help`], the overview and the subagents into the windows
-    /// that show them.
-    pub(super) fn write_help(&mut self) {
-        for pane in self.panes.values_mut() {
-            pane.cells = None;
-        }
-        self.fit_help();
-        self.fit_overview();
-        self.fit_subagents();
-    }
-
-    /// Writes it anew where the window has got another width since.
-    pub(super) fn fit_help(&mut self) {
-        let windows: Vec<_> = self
-            .panes
-            .iter()
-            .filter(|(_, pane)| pane.content == Content::Text(View::Help))
-            .map(|(window, pane)| (*window, pane.cells, self.cells(*window)))
-            .filter(|(_, written, cells)| *written != Some(*cells))
-            .collect();
-        for (window, _, cells) in windows {
-            let help = self.help(cells);
-            self.set_text(window, help);
-            if let Some(pane) = self.panes.get_mut(&window) {
-                pane.cells = Some(cells);
-            }
-        }
-    }
+    // ── What fits ──────────────────────────────────────────────────────
 
     /// How many cells of a line fit in a window, whichever app draws it.
     pub(super) fn cells(&self, window: WindowId) -> usize {
         let width = self.layout.frame(window).width - 2.0 * EDGE;
         (width / self.layout.space().cell_width).max(0.0) as usize
     }
-
-    fn help(&self, cells: usize) -> Text {
-        let rows: Vec<(Vec<String>, &command::Spec)> = command::ALL
-            .iter()
-            .map(|spec| {
-                let keys = self.keymap.bound(spec.name).into_iter().map(written);
-                (keys.collect(), spec)
-            })
-            .collect();
-        let widest = |texts: &mut dyn Iterator<Item = &str>| {
-            texts.map(UnicodeWidthStr::width).max().unwrap_or_default()
-        };
-        // Each column as wide as it has to be, with two cells after it. Where
-        // that is too much, a command's keys stand below each other.
-        let beside = |keys: &Vec<String>| {
-            let all: usize = keys.iter().map(|key| key.width() + 2).sum();
-            all.max(2)
-        };
-        let all = rows.iter().map(|(keys, _)| beside(keys)).max();
-        let one = 2 + widest(&mut rows.iter().flat_map(|(keys, _)| keys).map(String::as_str));
-        let titles = 2 + widest(&mut rows.iter().map(|(_, spec)| spec.title(self.japanese)));
-        let names = widest(&mut rows.iter().map(|(_, spec)| spec.name));
-        let mut first = all.unwrap_or(one);
-        let has_names = first + titles + names <= cells;
-        if first + titles > cells {
-            first = (cells * 2 / 5).clamp(one, first);
-        }
-        let room = cells.saturating_sub(first).max(LEAST);
-        let mut lines = Vec::new();
-        let heading =
-            |english, japanese| painted(&[(self.tr(english, japanese), 0, Some(Paint::Heading))]);
-        lines.push(heading("Modes", "モード"));
-        for (mode, paint, english, japanese) in [
-            (
-                "NORMAL",
-                Paint::ModeNormal,
-                "The app's keys work: in a text, the messages, the sidebar and beside an agent's own Normal mode",
-                "アプリのキーが使える。テキスト、会話、サイドバー、エージェントのノーマルモードで",
-            ),
-            (
-                "INSERT",
-                Paint::ModeInsert,
-                "What you type is text for an agent or a shell",
-                "エージェントやシェルに文字を入力する",
-            ),
-            (
-                "VISUAL",
-                Paint::ModeVisual,
-                "You select text",
-                "文字を選択する",
-            ),
-            (
-                "PROGRAM",
-                Paint::ModeProgram,
-                "A program in the terminal gets every key",
-                "ターミナルのプログラムがすべてのキーを受け取る",
-            ),
-        ] {
-            let mut mode = (mode, first, Some(paint));
-            for part in wrapped(self.tr(english, japanese), room) {
-                lines.push(painted(&[mode, (part, 0, None)]));
-                mode = ("", first, None);
-            }
-        }
-        lines.push(TextLine::default());
-        lines.push(heading(
-            "While the app's keys work",
-            "アプリのキーが使えるとき",
-        ));
-        let mut last = "";
-        for (keys, spec) in &rows {
-            let family = spec.name.split('.').next().unwrap_or_default();
-            if last != family {
-                lines.push(TextLine::default());
-                if spec.reads() {
-                    lines.push(heading("In a text or a conversation", "テキストと会話の中"));
-                } else {
-                    let name = command::family(family, self.japanese);
-                    lines.push(painted(&[(name, 0, Some(Paint::Group))]));
-                }
-            }
-            last = family;
-            let title = spec.title(self.japanese);
-            let keys = packed(keys, first - 2);
-            let parts = wrapped(title, room);
-            for at in 0..keys.len().max(parts.len()) {
-                let keys = keys.get(at).map_or("", String::as_str);
-                let part = parts.get(at).copied().unwrap_or_default();
-                let mut columns = vec![(keys, first, Some(Paint::Key)), (part, 0, None)];
-                if has_names {
-                    columns[1].1 = titles;
-                    columns.push((spec.name, 0, Some(Paint::Command)));
-                }
-                lines.push(painted(&columns));
-            }
-        }
-        // `]]` goes from one part to the next.
-        for line in &mut lines {
-            if line.spans.iter().any(|span| span.paint == Paint::Heading) {
-                line.kind = LineKind::Heading;
-            }
-        }
-        Text { lines, line: 0 }
-    }
 }
 
 /// What the apps keep free at both sides of a text, in points.
 const EDGE: f64 = 16.0;
-/// What stands right of the keys has at least so many cells.
-const LEAST: usize = 16;
-
 /// How many lines of a file go along with their place: an agent reads more of
 /// them itself.
 const QUOTED: usize = 60;
@@ -773,21 +636,6 @@ fn fenced<'a>(ending: &str, lines: impl Iterator<Item = &'a str> + Clone) -> Str
         block.push('\n');
     }
     block + &fence
-}
-
-/// Keys beside each other, in lines of at most so many cells.
-fn packed(keys: &[String], cells: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for key in keys {
-        match lines.last_mut() {
-            Some(line) if line.width() + 2 + key.width() <= cells => {
-                line.push_str("  ");
-                line.push_str(key);
-            }
-            _ => lines.push(key.clone()),
-        }
-    }
-    lines
 }
 
 /// A text in pieces of at most so many cells, broken between words.

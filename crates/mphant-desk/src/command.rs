@@ -161,6 +161,8 @@
 //!   or is `~` is a path, from the session's folder when it does not start
 //!   at `/` or `~`: `<Tab>` completes one folder, `<C-w>` goes one up.
 
+use crate::key::{self, Key};
+
 /// A command, for menus, settings and the palette.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandInfo {
@@ -174,10 +176,142 @@ pub struct CommandInfo {
     pub icon: Option<String>,
 }
 
+/// The mode keys are for, as a section of the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Table {
+    /// Wherever the keyboard is, in every terminal and whatever runs in it.
+    Terminal,
+    /// Where nothing else reads letters.
+    Normal,
+    /// In the composer.
+    Insert,
+    /// While something is selected.
+    Visual,
+    /// In a text or a conversation.
+    Text,
+    /// In the sidebar and the overview.
+    List,
+    /// In every list with a field over it.
+    Picker,
+    /// On a question.
+    Card,
+}
+
+impl Table {
+    /// In the order they are listed.
+    pub const ALL: [Self; 8] = [
+        Self::Normal,
+        Self::Insert,
+        Self::Visual,
+        Self::Terminal,
+        Self::Text,
+        Self::List,
+        Self::Picker,
+        Self::Card,
+    ];
+
+    /// Its section, `[keys.normal]`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Normal => "normal",
+            Self::Insert => "insert",
+            Self::Visual => "visual",
+            Self::Text => "text",
+            Self::List => "list",
+            Self::Picker => "picker",
+            Self::Card => "card",
+        }
+    }
+
+    /// Two sections had another name before.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "always" => Some(Self::Terminal),
+            "reading" => Some(Self::Text),
+            name => Self::ALL.into_iter().find(|table| table.name() == name),
+        }
+    }
+
+    /// For the list of keys.
+    pub fn title(self, japanese: bool) -> &'static str {
+        let (english, title) = match self {
+            Self::Terminal => (
+                "Everywhere, in every terminal too",
+                "どこでも（ターミナルの中でも）",
+            ),
+            Self::Normal => ("Normal", "ノーマル"),
+            Self::Insert => ("Insert, in the composer", "インサート（入力欄）"),
+            Self::Visual => (
+                "Visual, while something is selected",
+                "ビジュアル（選択中）",
+            ),
+            Self::Text => ("In a text or a conversation", "テキストと会話の中"),
+            Self::List => ("In the sidebar and the overview", "サイドバーと一覧"),
+            Self::Picker => ("In a list with a field", "検索つきの一覧"),
+            Self::Card => ("When something is asked", "質問されたとき"),
+        };
+        if japanese { title } else { english }
+    }
+}
+
+/// What keys do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Does {
+    Command(&'static str),
+    /// Lines of the command line, each begun with `:` and ended with `<CR>`,
+    /// and keys between them.
+    Line(String),
+    /// Other keys, with their own meaning.
+    Keys(Vec<Key>),
+    /// The key is taken away.
+    Nothing,
+}
+
+impl Does {
+    /// The right side of a map. Fails with a name that no command has, or with
+    /// what is no key.
+    pub fn read(text: &str, leader: Key) -> Result<Self, String> {
+        let trimmed = text.trim();
+        let line = trimmed
+            .get(..5)
+            .filter(|begun| begun.eq_ignore_ascii_case("<cmd>"));
+        if let Some(line) = line.and_then(|_| trimmed.get(5..)) {
+            return Ok(Self::Line(format!(":{line}")));
+        }
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("<nop>") {
+            return Ok(Self::Nothing);
+        }
+        if trimmed.starts_with(':') {
+            return Ok(Self::Line(trimmed.into()));
+        }
+        if let Some(spec) = find(trimmed) {
+            return Ok(Self::Command(spec.name));
+        }
+        let is_name = |part: &str| {
+            let mut all = part.chars();
+            part.len() > 1 && all.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        match trimmed.split_once('.') {
+            Some((family, name)) if is_name(family) && is_name(name) => Err(trimmed.into()),
+            _ => key::read(trimmed, Some(leader)).map(Self::Keys),
+        }
+    }
+
+    /// As one writes it.
+    pub fn written(&self) -> String {
+        match self {
+            Self::Command(name) => (*name).into(),
+            Self::Line(line) => line.clone(),
+            Self::Keys(keys) => key::written(keys),
+            Self::Nothing => String::new(),
+        }
+    }
+}
+
 pub(crate) struct Spec {
     pub name: &'static str,
-    /// Its default keys: in a text for `read.*`, else while the app's keys
-    /// work.
+    /// Its default keys, in the mode of its [`Spec::table`].
     pub keys: &'static [&'static str],
     en: &'static str,
     ja: &'static str,
@@ -228,6 +362,7 @@ impl Spec {
             "jump.forward" => "arrow-right",
             "line.open" => "search",
             "help.here" => "keyboard",
+            "agent.interrupt" => "circle-stop",
             "app.theme" => "sun-moon",
             "window.split" => "rows-2",
             "window.vsplit" => "columns-2",
@@ -251,12 +386,43 @@ impl Spec {
 
     /// It counts only where the keyboard is, and is in no list of commands.
     pub fn is_local(&self) -> bool {
-        self.reads()
+        let is_text = self.name.starts_with("read.");
+        let is_way = matches!(
+            self.name,
+            "terminal.leave" | "agent.interrupt" | "line.open"
+        );
+        is_text || is_way || self.table() != Table::Normal || self.edits() || self.is_group()
     }
 
-    /// It moves through a text or does something with it.
-    pub fn reads(&self) -> bool {
-        self.name.starts_with("read.")
+    /// The mode its default keys are for.
+    pub fn table(&self) -> Table {
+        match self.name.split('.').next() {
+            Some("read") => Table::Text,
+            Some("insert") => Table::Insert,
+            Some("pick") => Table::Picker,
+            Some("card") => Table::Card,
+            _ if self.name == "terminal.leave" => Table::Terminal,
+            _ => Table::Normal,
+        }
+    }
+
+    /// It is a command of the text field, which knows it by its first key.
+    pub fn edits(&self) -> bool {
+        self.name.starts_with("edit.")
+    }
+
+    fn is_group(&self) -> bool {
+        self.name.starts_with("group.")
+    }
+
+    /// The keys the text field knows a command by.
+    pub fn typed(&self) -> &'static str {
+        match self.name {
+            "edit.inside" => "i",
+            "edit.around" => "a",
+            "edit.other_end" => "o",
+            _ => self.keys[0],
+        }
     }
 }
 
@@ -334,6 +500,12 @@ pub(crate) fn family(name: &str, japanese: bool) -> &str {
         "app" => ("app", "アプリ"),
         "device" => ("device", "デバイス"),
         "machine" => ("machine", "マシン"),
+        "read" => ("reading", "読む"),
+        "group" => ("groups of the overview", "一覧のグループ"),
+        "insert" => ("writing", "入力"),
+        "edit" => ("editing", "編集"),
+        "pick" => ("choosing", "選択"),
+        "card" => ("answering", "回答"),
         name => (name, name),
     };
     if japanese { title } else { english }
@@ -389,6 +561,8 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.new", &["<leader>an", "<leader>bn"], "New session", "新しいセッション"),
     spec("agent.chat", &["<leader>ac"], "Conversation or terminal", "会話とターミナルを切り替え"),
     spec("agent.stop", &["<leader>as"], "Stop agent", "エージェントを止める"),
+    spec("agent.interrupt", &[], "Stop the agent, or what is begun", "エージェントか入力中の操作を止める"),
+    spec("agent.next_mode", &[], "The agent's next mode, as Shift-Tab in it", "エージェントのモードを切り替え（Shift-Tab）"),
     spec("agent.commands", &["<leader>a/"], "Agent's commands", "エージェントのコマンド"),
     spec("agent.attach", &["<leader>af"], "Attach files", "ファイルを添付"),
     spec("agent.dialog", &["<leader>ap"], "Agent's own screen", "エージェントの画面を開く"),
@@ -414,6 +588,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("terminal.new", &["<leader>tn"], "New terminal", "新しいターミナル"),
     spec("terminal.toggle", &["<leader>tt"], "Show or hide terminal", "ターミナルを表示・隠す"),
     spec("terminal.kill", &["<leader>tk"], "End terminal", "ターミナルを終了"),
+    spec("terminal.leave", &["<C-\\><C-n>"], "To the app's Normal mode, from any program", "プログラムからアプリのノーマルモードへ"),
     spec("file.find", &["<leader>ff", "<leader><Space>"], "Find file", "ファイルを探す"),
     spec("file.grep", &["<leader>fg", "<leader>/"], "Find text in files", "ファイルの中を検索"),
     spec("file.tree", &["<leader>e"], "Files", "ファイル一覧"),
@@ -432,6 +607,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("window.split_alternate", &["<C-w>^"], "Split with the session before", "直前のセッションと分割"),
     spec("window.new", &["<C-w>n"], "New empty window", "空のウィンドウを開く"),
     spec("window.close", &["<C-w>c", "<C-w>q", "<leader>wd"], "Close window", "ウィンドウを閉じる"),
+    spec("window.quit", &["ZZ", "ZQ"], "Back from here, or close window", "前の画面に戻る・ウィンドウを閉じる"),
     spec("window.only", &["<C-w>o"], "Close other windows", "ほかのウィンドウを閉じる"),
     spec("window.exchange", &["<C-w>x"], "Swap with the next window", "次のウィンドウと入れ替え"),
     spec("window.rotate_down", &["<C-w>r"], "Rotate windows onwards", "ウィンドウを順に回す"),
@@ -535,63 +711,233 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.open_below", &["<C-x>"], "Open below", "下に開く"),
     spec("read.open_tab", &["<C-t>"], "Open in a new tab", "新しいタブで開く"),
     spec("read.parent", &["-"], "Folder above", "上のフォルダ"),
-    spec("read.group", &["f"], "Next group of the overview", "一覧の次のグループ"),
     spec("read.reload", &["r"], "Load again", "読み直す"),
     spec("read.close", &["q"], "Close", "閉じる"),
     spec("read.quote", &["c"], "Quote to the agent", "エージェントに引用"),
-    spec("read.type", &["i", "a"], "Back to the terminal", "ターミナルに戻る"),
+    spec("read.type", &["i", "a"], "Write", "入力する"),
+    spec("read.cancel", &[], "Take back what is begun", "途中の操作を取り消す"),
+    spec("group.1", &[], "Only those that wait for you", "待っているものだけ"),
+    spec("group.2", &[], "Only those at work", "作業中のものだけ"),
+    spec("group.3", &[], "Only those with subagents at work", "サブエージェントが作業中のものだけ"),
+    spec("group.4", &[], "Only those that finished", "完了したものだけ"),
+    spec("group.5", &[], "Only those at rest", "休止中のものだけ"),
+    spec("group.next", &[], "Next group, then all", "次のグループ、最後にすべて"),
+    spec("insert.send", &["<CR>", "<C-CR>", "<D-CR>"], "Send", "送信"),
+    spec("insert.newline", &["<S-CR>", "<A-CR>", "<C-j>"], "New line", "改行"),
+    spec("insert.leave", &["<Esc>"], "To Normal mode", "ノーマルモードへ"),
+    spec("insert.delete_word", &["<C-w>"], "Delete the word before", "前の単語を削除"),
+    spec("insert.delete_line", &["<C-u>"], "Delete to the start of the line", "行頭まで削除"),
+    spec("insert.clear", &["<C-c>"], "Empty the field, or stop the agent", "入力欄を空に・エージェントを止める"),
+    spec("insert.earlier", &["<C-p>", "<Up>"], "What you sent before", "前に送ったもの"),
+    spec("insert.later", &["<C-n>", "<Down>"], "What you sent after that", "その次に送ったもの"),
+    spec("insert.complete", &["<Tab>"], "Write out the chosen offer", "候補を入力"),
+    spec("edit.left", &["h", "<Left>", "<BS>"], "Left", "左へ"),
+    spec("edit.down", &["j", "<Down>"], "Down, or what you sent after", "下へ・次に送ったもの"),
+    spec("edit.up", &["k", "<Up>"], "Up, or what you sent before", "上へ・前に送ったもの"),
+    spec("edit.right", &["l", "<Right>", "<Space>"], "Right", "右へ"),
+    spec("edit.word", &["w"], "Next word", "次の単語"),
+    spec("edit.word_back", &["b"], "Previous word", "前の単語"),
+    spec("edit.word_end", &["e"], "End of word", "単語の終わり"),
+    spec("edit.big_word", &["W"], "Next word, by spaces", "次の単語（空白区切り）"),
+    spec("edit.big_word_back", &["B"], "Previous word, by spaces", "前の単語（空白区切り）"),
+    spec("edit.big_word_end", &["E"], "End of word, by spaces", "単語の終わり（空白区切り）"),
+    spec("edit.line_start", &["0", "<Home>"], "Start of line", "行の先頭"),
+    spec("edit.line_text", &["^"], "First character of line", "行の最初の文字"),
+    spec("edit.line_end", &["$", "<End>"], "End of line", "行の終わり"),
+    spec("edit.top", &["gg"], "First line", "先頭へ"),
+    spec("edit.bottom", &["G"], "Last line", "末尾へ"),
+    spec("edit.next_paragraph", &["}"], "Next paragraph", "次の段落"),
+    spec("edit.previous_paragraph", &["{"], "Previous paragraph", "前の段落"),
+    spec("edit.find", &["f"], "To the next … of the line", "行内の次の文字へ"),
+    spec("edit.find_back", &["F"], "To the last … before", "行内の前の文字へ"),
+    spec("edit.till", &["t"], "Before the next … of the line", "行内の次の文字の手前へ"),
+    spec("edit.till_back", &["T"], "After the last … before", "行内の前の文字の直後へ"),
+    spec("edit.find_again", &[";"], "The same again", "同じ検索をもう一度"),
+    spec("edit.find_reverse", &[","], "The same the other way", "同じ検索を逆向きに"),
+    spec("edit.delete", &["d"], "Delete …", "削除…"),
+    spec("edit.change", &["c"], "Change …", "変更…"),
+    spec("edit.copy", &["y"], "Copy …", "コピー…"),
+    spec("edit.delete_end", &["D"], "Delete to the end of the line", "行末まで削除"),
+    spec("edit.change_end", &["C"], "Change to the end of the line", "行末まで変更"),
+    spec("edit.copy_line", &["Y"], "Copy the line", "行をコピー"),
+    spec("edit.delete_char", &["x", "<Del>"], "Delete the character", "文字を削除"),
+    spec("edit.delete_before", &["X"], "Delete the character before", "前の文字を削除"),
+    spec("edit.substitute", &["s"], "Change the character", "文字を変更"),
+    spec("edit.substitute_line", &["S"], "Change the line", "行を変更"),
+    spec("edit.replace", &["r"], "Replace the character with …", "文字を置き換え…"),
+    spec("edit.case", &["~"], "Upper or lower case", "大文字・小文字を切り替え"),
+    spec("edit.join", &["J"], "Join lines", "行をつなげる"),
+    spec("edit.put", &["p"], "Put what was taken behind", "後ろに貼り付け"),
+    spec("edit.put_before", &["P"], "Put what was taken before", "前に貼り付け"),
+    spec("edit.undo", &["u"], "Undo", "元に戻す"),
+    spec("edit.redo", &["<C-r>"], "Redo", "やり直す"),
+    spec("edit.again", &["."], "The last change again", "直前の変更を繰り返す"),
+    spec("edit.select", &["v"], "Select characters", "文字単位で選択"),
+    spec("edit.select_lines", &["V"], "Select lines", "行単位で選択"),
+    spec("edit.insert", &["i"], "Write here", "ここに入力"),
+    spec("edit.append", &["a"], "Write behind", "次の文字から入力"),
+    spec("edit.insert_line", &["I"], "Write at the start of the line", "行頭に入力"),
+    spec("edit.append_line", &["A"], "Write at the end of the line", "行末に入力"),
+    spec("edit.open_below", &["o"], "Write on a new line below", "下に行を足して入力"),
+    spec("edit.open_above", &["O"], "Write on a new line above", "上に行を足して入力"),
+    spec("edit.inside", &[], "Select inside …", "内側を選択…"),
+    spec("edit.around", &[], "Select around …", "全体を選択…"),
+    spec("edit.other_end", &[], "To the other end of the selection", "選択範囲の反対の端へ"),
+    spec("pick.next", &["<C-n>", "<C-j>", "<Down>"], "Next row", "次の行"),
+    spec("pick.previous", &["<C-p>", "<C-k>", "<Up>"], "Previous row", "前の行"),
+    spec("pick.half_down", &["<C-d>"], "Half a page down", "半ページ下へ"),
+    spec("pick.half_up", &["<C-u>"], "Half a page up", "半ページ上へ"),
+    spec("pick.open", &["<CR>"], "Take it", "決定"),
+    spec("pick.open_right", &["<C-v>"], "Open to the right", "右に開く"),
+    spec("pick.open_below", &["<C-s>", "<C-x>"], "Open below", "下に開く"),
+    spec("pick.open_tab", &["<C-t>"], "Open in a new tab", "新しいタブで開く"),
+    spec("pick.end", &["<C-x>"], "End the session", "セッションを終了"),
+    spec("pick.complete", &["<Tab>"], "Write it out", "補完"),
+    spec("pick.delete_word", &["<C-w>"], "Delete the last word or folder", "最後の単語・フォルダを削除"),
+    spec("pick.agent", &["<C-a>"], "Choose the agent", "エージェントを選ぶ"),
+    spec("pick.model", &["<C-o>"], "Choose the model", "モデルを選ぶ"),
+    spec("pick.effort", &["<C-e>"], "Choose the effort", "エフォートを選ぶ"),
+    spec("pick.machine", &["<C-r>"], "Choose the machine", "マシンを選ぶ"),
+    spec("pick.worktree", &["<C-g>"], "A working tree of its own, or not", "専用のワークツリーを使う・使わない"),
+    spec("pick.branch", &["<C-b>"], "Name its branch", "ブランチの名前を付ける"),
+    spec("pick.close", &["<Esc>", "<C-c>"], "Close", "閉じる"),
+    spec("card.1", &["1"], "Answer 1", "回答1"),
+    spec("card.2", &["2"], "Answer 2", "回答2"),
+    spec("card.3", &["3"], "Answer 3", "回答3"),
+    spec("card.4", &["4"], "Answer 4", "回答4"),
+    spec("card.5", &["5"], "Answer 5", "回答5"),
+    spec("card.6", &["6"], "Answer 6", "回答6"),
+    spec("card.7", &["7"], "Answer 7", "回答7"),
+    spec("card.8", &["8"], "Answer 8", "回答8"),
+    spec("card.9", &["9"], "Answer 9", "回答9"),
+    spec("card.next", &["j", "<Down>", "<C-n>"], "Next answer", "次の回答"),
+    spec("card.previous", &["k", "<Up>", "<C-p>"], "Previous answer", "前の回答"),
+    spec("card.answer", &["<CR>"], "Give the chosen answer", "選んだ回答を送る"),
+    spec("card.dialog", &["<Tab>"], "The agent's own dialog", "エージェントの画面で答える"),
+    spec("card.yes", &["y"], "Yes, to what concerns your devices", "はい（デバイスについての質問）"),
+    spec("card.no", &["n"], "No, to what concerns your devices", "いいえ（デバイスについての質問）"),
+    spec("card.both", &["b"], "Yes, both ways", "はい、双方向で"),
+    spec("card.own", &["m"], "It is one of mine", "自分のデバイスです"),
+    spec("card.leave", &["<Esc>", "<C-c>"], "Leave without an answer, where that is possible", "答えずに閉じる（閉じられる場合）"),
 ];
 
-/// More default keys of commands that are not `read.*`, for where nothing else
-/// reads letters: in a text, the messages, the sidebar and the composer's
-/// Normal mode.
+/// More default keys, by the mode they are for: those of [`ALL`] are for the
+/// mode its family belongs to.
 #[rustfmt::skip]
-pub(crate) const READING: &[(&str, &str)] = &[
-    (":", "line.open"),
-    ("g?", "help.here"),
-    ("H", "tab.previous"),
-    ("L", "tab.next"),
-    ("gT", "tab.previous"),
-    ("gt", "tab.next"),
-    ("[t", "tab.previous"),
-    ("]t", "tab.next"),
-    ("[b", "session.previous"),
-    ("]b", "session.next"),
-    ("[q", "waiting.previous"),
-    ("]q", "waiting.next"),
-    ("<C-^>", "session.alternate"),
-    ("<C-6>", "session.alternate"),
-    ("<C-o>", "jump.back"),
-    ("<A-Left>", "jump.back"),
-    ("<C-i>", "jump.forward"),
-    ("<Tab>", "jump.forward"),
-    ("<A-Right>", "jump.forward"),
-    ("m", "mark.set"),
-    ("'", "mark.go"),
-    ("`", "mark.go"),
-    ("ZZ", "window.close"),
-    ("ZQ", "window.close"),
+pub(crate) const MORE: &[(Table, &[(&str, &str)])] = &[
+    // Where nothing else reads letters: in the composer's Normal mode, in texts
+    // and messages, and in lists.
+    (Table::Normal, &[
+        (":", "line.open"),
+        ("g?", "help.here"),
+        ("H", "tab.previous"),
+        ("L", "tab.next"),
+        ("gt", "tab.next"),
+        ("gT", "tab.previous"),
+        ("]t", "tab.next"),
+        ("[t", "tab.previous"),
+        ("]b", "session.next"),
+        ("[b", "session.previous"),
+        ("]q", "waiting.next"),
+        ("[q", "waiting.previous"),
+        ("<C-^>", "session.alternate"),
+        ("<C-6>", "session.alternate"),
+        ("<C-o>", "jump.back"),
+        ("<A-Left>", "jump.back"),
+        ("<C-i>", "jump.forward"),
+        ("<Tab>", "jump.forward"),
+        ("<A-Right>", "jump.forward"),
+        ("m", "mark.set"),
+        ("'", "mark.go"),
+        ("`", "mark.go"),
+        ("<C-h>", "window.left"),
+        ("<C-j>", "window.down"),
+        ("<C-k>", "window.up"),
+        ("<C-l>", "window.right"),
+        ("<C-Left>", "window.narrower"),
+        ("<C-Right>", "window.wider"),
+        ("<C-Up>", "window.taller"),
+        ("<C-Down>", "window.shorter"),
+        ("<Esc>", "read.cancel"),
+        ("<C-c>", "agent.interrupt"),
+        // These read the messages over the composer.
+        ("<C-d>", "read.half_down"),
+        ("<C-u>", "read.half_up"),
+        ("<C-f>", "read.page_down"),
+        ("<PageDown>", "read.page_down"),
+        ("<C-b>", "read.page_up"),
+        ("<PageUp>", "read.page_up"),
+        ("/", "read.search"),
+        ("?", "read.search_back"),
+        ("n", "read.next_match"),
+        ("N", "read.previous_match"),
+        ("<CR>", "insert.send"),
+        ("<C-CR>", "insert.send"),
+        ("<D-CR>", "insert.send"),
+        ("<S-Tab>", "agent.next_mode"),
+    ]),
+    (Table::Insert, &[("<S-Tab>", "agent.next_mode")]),
+    (Table::Visual, &[
+        ("i", "edit.inside"),
+        ("a", "edit.around"),
+        ("o", "edit.other_end"),
+        ("d", "session.close"),
+    ]),
+    (Table::List, &[
+        ("<CR>", "read.open"),
+        ("l", "read.open"),
+        ("<Right>", "read.open"),
+        ("o", "read.open"),
+        ("a", "agent.new"),
+        ("r", "session.rename"),
+        ("p", "session.pin"),
+        ("dd", "session.close"),
+        ("x", "session.close"),
+        ("u", "session.reopen"),
+        ("g1", "group.1"),
+        ("g2", "group.2"),
+        ("g3", "group.3"),
+        ("g4", "group.4"),
+        ("g5", "group.5"),
+        ("f", "group.next"),
+        ("q", "read.close"),
+    ]),
+];
+
+/// On a Mac also these, wherever the keyboard is.
+#[rustfmt::skip]
+pub(crate) const MAC: &[(&str, &str)] = &[
+    ("<D-n>", "agent.new"),
+    ("<D-A-n>", "terminal.new"),
+    ("<D-t>", "tab.new"),
+    ("<D-S-t>", "session.reopen"),
+    ("<D-w>", "window.close"),
+    ("<D-S-w>", "tab.close"),
+    ("<D-d>", "window.vsplit"),
+    ("<D-S-d>", "window.split"),
+    ("<D-[>", "jump.back"),
+    ("<D-]>", "jump.forward"),
+    ("<D-{>", "tab.previous"),
+    ("<D-}>", "tab.next"),
+    ("<D-k>", "session.find"),
+    ("<D-j>", "waiting.next"),
+    ("<D-A-Up>", "session.previous"),
+    ("<D-A-Down>", "session.next"),
+    ("<D-p>", "file.find"),
+    ("<D-S-f>", "file.grep"),
+    ("<D-S-g>", "diff.show"),
+    ("<D-e>", "agent.chat"),
+    ("<D-C-s>", "sidebar.toggle"),
+    ("<D-S-p>", "help.commands"),
+    ("<D-,>", "app.settings"),
+];
+
+/// From a terminal, too, where the user wants them there.
+pub(crate) const WINDOW_KEYS: &[(&str, &str)] = &[
     ("<C-h>", "window.left"),
     ("<C-j>", "window.down"),
     ("<C-k>", "window.up"),
     ("<C-l>", "window.right"),
-    ("<C-Left>", "window.narrower"),
-    ("<C-Right>", "window.wider"),
-    ("<C-Up>", "window.taller"),
-    ("<C-Down>", "window.shorter"),
-];
-
-/// The same in the sidebar and the overview alone, where they come before all others.
-pub(crate) const SIDEBAR: &[(&str, &str)] = &[
-    ("l", "read.open"),
-    ("<Right>", "read.open"),
-    ("o", "read.open"),
-    ("a", "agent.new"),
-    ("r", "session.rename"),
-    ("p", "session.pin"),
-    ("dd", "session.close"),
-    ("x", "session.close"),
-    ("u", "session.reopen"),
 ];
 
 /// Keys that were the defaults before. They go on where nothing else has taken
@@ -605,6 +951,15 @@ pub(crate) const OLD: &[(&str, &str)] = &[
     ("<leader>ao", "session.overview"),
     ("<leader>]", "session.next"),
     ("<leader>[", "session.previous"),
+];
+
+/// What must stay possible, whatever the user takes away.
+pub(crate) const NEEDED: &[(Table, &str, &str)] = &[
+    (Table::Normal, "<Esc>", "read.cancel"),
+    (Table::Insert, "<Esc>", "insert.leave"),
+    (Table::Terminal, "<C-\\><C-n>", "terminal.leave"),
+    (Table::Picker, "<Esc>", "pick.close"),
+    (Table::Card, "<Esc>", "card.leave"),
 ];
 
 /// Names that commands had before.

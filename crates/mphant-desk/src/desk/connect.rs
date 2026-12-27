@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::run::Where;
 use super::{Desk, Over};
 use crate::key::{Code, Key};
+use crate::keymap::Scope;
 use crate::picker::{Candidate, Go, Kind, Picker, Row};
 use crate::{
     Accept, Connect, ConnectAnswer, ConnectState, DeviceKind, Effect, InviteQuestion, InviteSheet,
@@ -919,16 +920,16 @@ impl Desk {
             (false, true) => &[JoinAnswer::Allow, JoinAnswer::AllowBoth, JoinAnswer::Refuse],
             (false, false) => &[JoinAnswer::Allow, JoinAnswer::Refuse],
         };
-        let answer = match key.text() {
-            Some('m') => Some(JoinAnswer::Own),
-            Some('y') => Some(JoinAnswer::Allow),
-            Some('b') => Some(JoinAnswer::AllowBoth),
-            Some('n') => Some(JoinAnswer::Refuse),
-            Some(c) => c
-                .to_digit(10)
-                .and_then(|number| numbered.get((number as usize).checked_sub(1)?))
-                .copied(),
-            None => None,
+        let among = ["card.yes", "card.no", "card.both", "card.own"];
+        let answer = match self.keymap.means(Scope::Card, key, &among) {
+            Some("card.own") => Some(JoinAnswer::Own),
+            Some("card.yes") => Some(JoinAnswer::Allow),
+            Some("card.both") => Some(JoinAnswer::AllowBoth),
+            Some(_) => Some(JoinAnswer::Refuse),
+            None => {
+                let number = self.answer_of(key);
+                number.and_then(|at| numbered.get(at as usize)).copied()
+            }
         };
         if let Some(answer) = answer {
             self.answer_joining(answer, out);

@@ -2,6 +2,7 @@
 
 use super::compose::Draft;
 use super::end::End;
+use super::help::Listing;
 use super::past::Ended;
 use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
@@ -236,6 +237,7 @@ impl Desk {
             "window.split" => self.split_view(Where::Below, out),
             "window.vsplit" => self.split_view(Where::Right, out),
             "window.close" => self.close_here(out),
+            "window.quit" => self.quit_here(out),
             "window.only" => {
                 let focus = self.layout.focus();
                 for window in self.layout.windows_of(self.layout.current()) {
@@ -259,7 +261,7 @@ impl Desk {
             | "window.new" => {}
             "tab.first" | "tab.last" | "tab.only" | "tab.rename" | "tab.move" => {}
             "jump.back" | "jump.forward" => self.walk(command == "jump.forward", times, out),
-            "mark.set" | "mark.go" => {}
+            "mark.set" | "mark.go" => self.await_mark(command),
             "window.wider" => self.layout.grow(true, f64::from(times)),
             "window.narrower" => self.layout.grow(true, -f64::from(times)),
             "window.taller" => self.layout.grow(false, f64::from(times)),
@@ -308,6 +310,10 @@ impl Desk {
                     out.push(Effect::Stop(session));
                 }
             }
+            "agent.interrupt" => self.interrupt_agent(out),
+            "agent.next_mode" => self.press_next_mode(out),
+            "read.cancel" => self.cancel_begun(out),
+            "terminal.leave" => self.leave_terminal(out),
             "agent.commands" => self.offer_commands(out),
             "agent.attach" => self.attach(out),
             "agent.dialog" => self.open_dialog(),
@@ -398,9 +404,9 @@ impl Desk {
             "text.wrap" => self.turn_setting("text.wrap!", out),
             "text.numbers" => self.turn_setting("text.numbers!", out),
             "app.theme" => self.turn_theme(out),
-            "help.here" => {}
+            "help.here" => self.list_keys_here(),
             "help.commands" | "line.open" => self.open_line(out),
-            "help.keys" => self.show_help(),
+            "help.keys" => self.list_keys(Listing::All),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => out.push(Effect::OpenConfig),
             "app.welcome" => out.push(Effect::Welcome),
@@ -409,7 +415,11 @@ impl Desk {
             "machine.doctor" => self.diagnose_here(out),
             "app.quit" => out.push(Effect::Quit),
             _ => {
-                if let Some(tab) = command.strip_prefix("tab.") {
+                if command.starts_with("insert.") {
+                    self.insert_command(command, out);
+                } else if let Some(group) = command.strip_prefix("group.") {
+                    self.show_group_named(group);
+                } else if let Some(tab) = command.strip_prefix("tab.") {
                     let tab: usize = tab.parse().unwrap_or(1);
                     self.select_tab(tab - 1);
                 } else {
@@ -733,23 +743,6 @@ impl Desk {
         let pane = self.pane_mut();
         if pane.content == Content::Text(view) {
             pane.name = name;
-        }
-    }
-
-    fn show_help(&mut self) {
-        let windows = self.layout.windows_of(self.layout.current());
-        let help = Content::Text(View::Help);
-        if let Some(open) = windows.iter().find(|id| self.panes[*id].content == help) {
-            return self.jump_to(*open);
-        }
-        let place = if self.pane().content == Content::Empty {
-            Where::Here
-        } else {
-            Where::Right
-        };
-        if let Some(window) = self.window_for(place) {
-            self.go_in(window, help);
-            self.write_help();
         }
     }
 

@@ -1,142 +1,326 @@
-//! Which keys stand for which command, and where.
+//! Which keys do what, and where: the defaults of [`crate::command`] by mode,
+//! and over them the user's own.
 
-use crate::command::{self, Spec};
-use crate::config::{Bound, Config};
-use crate::key::{self, Key, symbols, written};
+use crate::command::{self, Does, Spec, Table};
+use crate::config::Config;
+use crate::key::{self, Code, Key, symbols, written};
 use crate::{CommandInfo, Hint};
 
 /// Where a key was pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
-    /// Where keys are otherwise text, or a program's.
-    Always,
-    /// Beside an agent's own Normal mode.
-    Normal,
-    /// In a text or a conversation; the keys of `Normal` work there too.
+    /// In a terminal, where keys are otherwise text or a program's.
+    Terminal,
+    /// Beside an agent's own Normal mode, which has every key but the leader and
+    /// `<C-w>`.
+    Agent,
+    /// In a text, a conversation or an empty window.
     Reading,
-    /// In the sidebar and the overview, those of `Reading` too.
-    Sidebar,
-    /// In the composer's Normal mode, those of `Normal` too.
+    Selecting,
+    /// In the sidebar and the overview.
+    List,
+    ListSelecting,
+    /// In the composer's Normal mode.
     Composer,
+    ComposerVisual,
+    Insert,
+    Picker,
+    Card,
 }
 
-#[derive(Debug)]
-struct Bind {
-    keys: Vec<Key>,
-    command: &'static str,
-    own: bool,
+const SCOPES: [Scope; 11] = [
+    Scope::Terminal,
+    Scope::Agent,
+    Scope::Reading,
+    Scope::Selecting,
+    Scope::List,
+    Scope::ListSelecting,
+    Scope::Composer,
+    Scope::ComposerVisual,
+    Scope::Insert,
+    Scope::Picker,
+    Scope::Card,
+];
+
+impl Scope {
+    /// The modes whose keys work there, the nearest first.
+    pub fn tables(self) -> &'static [Table] {
+        use Table::{Card, Insert, List, Normal, Picker, Terminal, Text, Visual};
+        match self {
+            Self::Terminal => &[Terminal],
+            Self::Agent | Self::Composer => &[Normal, Terminal],
+            Self::Reading => &[Text, Normal, Terminal],
+            Self::Selecting => &[Visual, Text, Normal, Terminal],
+            Self::List => &[List, Text, Normal, Terminal],
+            Self::ListSelecting => &[Visual, List, Text, Normal, Terminal],
+            Self::ComposerVisual => &[Visual, Normal, Terminal],
+            Self::Insert => &[Insert, Terminal],
+            Self::Picker => &[Picker],
+            Self::Card => &[Card, Normal, Terminal],
+        }
+    }
+
+    pub fn is_composer(self) -> bool {
+        matches!(self, Self::Composer | Self::ComposerVisual)
+    }
+
+    fn is_list(self) -> bool {
+        matches!(self, Self::List | Self::ListSelecting)
+    }
+
+    /// Whether what a mode's keys do can be done there.
+    fn fits(self, table: Table, does: &Does, is_own: bool) -> bool {
+        let Does::Command(name) = does else {
+            return true;
+        };
+        match name.split('.').next() {
+            Some("edit") => self.is_composer(),
+            Some("insert") => self.is_composer() || self == Self::Insert,
+            Some("pick") => self == Self::Picker,
+            Some("card") => self == Self::Card,
+            Some("group") => self.is_list(),
+            Some("session") if table == Table::Visual => self == Self::ListSelecting,
+            Some("read") if is_own => true,
+            Some("read") if self == Self::ComposerVisual => {
+                !matches!(*name, "read.search" | "read.search_back")
+                    && !matches!(*name, "read.next_match" | "read.previous_match")
+            }
+            Some("read") => !matches!(self, Self::Agent | Self::Terminal | Self::Insert),
+            _ => true,
+        }
+    }
+
+    /// Whether a default of Normal mode may begin with this key there. On a card
+    /// a letter could be of a word that answers it.
+    pub fn begins(self, key: Key, leader: Key) -> bool {
+        match self {
+            Self::Agent => key == leader || key == Key::ctrl('w'),
+            Self::Card => key == leader || key.is_chord() || key.is(Code::Char(':')),
+            _ => true,
+        }
+    }
 }
 
-/// In each list the user's own keys come first.
+#[derive(Debug, Clone)]
+pub(crate) struct Bind {
+    pub keys: Vec<Key>,
+    pub does: Does,
+    pub from: Origin,
+}
+
+/// Who bound a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Default,
+    /// It was a default before.
+    Before,
+    /// The terminal's configuration.
+    Terminal,
+    File,
+    /// `:map`, for as long as the app runs.
+    Line,
+}
+
+impl Origin {
+    pub fn is_own(self) -> bool {
+        matches!(self, Self::File | Self::Line)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Keymap {
     leader: Vec<Key>,
-    always: Vec<Bind>,
-    normal: Vec<Bind>,
-    reading: Vec<Bind>,
-    sidebar: Vec<Bind>,
-    composer: Vec<Bind>,
-    /// The defaults of before, where nothing above has taken them.
-    old: Vec<Bind>,
+    /// What works in each of [`SCOPES`]. Of the same keys the first counts.
+    places: Vec<Vec<Bind>>,
+    /// The keys of each mode, for the lists.
+    tables: Vec<(Table, Vec<Bind>)>,
 }
 
 /// What keys typed so far lead to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Hit {
-    pub command: Option<&'static str>,
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Hit<'a> {
+    pub bind: Option<&'a Bind>,
     /// Longer ones start with them too.
     pub more: bool,
-    /// The user bound the command to them.
-    pub own: bool,
+    /// The user took them away.
+    pub dead: bool,
 }
 
-impl Hit {
+impl<'a> Hit<'a> {
     pub fn any(self) -> bool {
-        self.command.is_some() || self.more
+        self.bind.is_some() || self.more
+    }
+
+    pub fn command(self) -> Option<&'static str> {
+        match self.bind?.does {
+            Does::Command(name) => Some(name),
+            _ => None,
+        }
     }
 }
+
+/// A map of the user's: its mode, keys and what they do.
+pub(crate) type Map = (Table, Vec<Key>, Does);
 
 impl Keymap {
-    /// The configuration over the defaults. `always` are the keys the app
-    /// found in the terminal's configuration.
-    pub fn new(config: &Config, always: &[(Key, String)]) -> Self {
-        let mut normal = Vec::new();
-        let mut reading = Vec::new();
-        for spec in command::ALL {
-            let binds = if spec.reads() {
-                &mut reading
-            } else {
-                &mut normal
+    /// The configuration over the defaults, and over it what was mapped since.
+    /// `found` are the keys the app found in the terminal's configuration.
+    pub fn new(config: &Config, found: &[(Key, String)], mapped: &[Map], mac: bool) -> Self {
+        let leader = config.leader;
+        let mut own: Vec<(Table, Bind)> = Vec::new();
+        let from_file = config.keys.iter().map(|map| (map, Origin::File));
+        for ((table, keys, does), from) in
+            from_file.chain(mapped.iter().map(|map| (map, Origin::Line)))
+        {
+            own.retain(|(other, bind)| other != table || bind.keys != *keys);
+            let bind = Bind {
+                keys: keys.clone(),
+                does: does.clone(),
+                from,
             };
-            for keys in spec.keys {
-                let mut add = |keys: &str| {
-                    let keys = key::read(keys, Some(config.leader));
-                    debug_assert!(keys.is_ok(), "{keys:?}");
-                    binds.extend(keys.map(|keys| (keys, spec.name)));
-                };
-                add(keys);
-                if let Some(rest) = keys.strip_prefix("<C-w>") {
-                    add(&format!("<leader>w{rest}"));
-                }
+            own.push((*table, bind));
+        }
+        let found: Vec<Bind> = found
+            .iter()
+            .filter_map(|(key, name)| {
+                Some(Bind {
+                    keys: vec![key.canonical()],
+                    does: Does::Command(command::find(name)?.name),
+                    from: Origin::Terminal,
+                })
+            })
+            .collect();
+        let defaults = defaults(leader, config.options.window_keys, mac);
+        let old = binds(command::OLD, leader, Origin::Before);
+        let is_taken = |table: Table, keys: &[Key]| {
+            own.iter()
+                .any(|(other, bind)| *other == table && bind.keys == keys)
+        };
+
+        let places = SCOPES.into_iter().map(|scope| {
+            let tables = scope.tables();
+            let mut place: Vec<Bind> = Vec::new();
+            // A nearer mode's key hides that of the others.
+            let hides = |at: usize, keys: &[Key]| tables[..at].iter().any(|t| is_taken(*t, keys));
+            for (at, table) in tables.iter().enumerate() {
+                let own = own.iter().filter(|(other, bind)| {
+                    other == table
+                        && bind.does != Does::Nothing
+                        && scope.fits(*table, &bind.does, true)
+                        && !hides(at, &bind.keys)
+                });
+                place.extend(own.map(|(_, bind)| bind.clone()));
+            }
+            if tables.contains(&Table::Terminal) {
+                let free = found.iter();
+                let free = free.filter(|bind| !hides(tables.len(), &bind.keys));
+                place.extend(free.cloned());
+            }
+            for (at, table) in tables.iter().enumerate() {
+                let taken_away = own
+                    .iter()
+                    .filter(|(other, bind)| other == table && bind.does == Does::Nothing);
+                place.extend(taken_away.map(|(_, bind)| bind.clone()));
+                let all = defaults.iter().filter(|(other, _)| other == table);
+                let free = all.map(|(_, bind)| bind).filter(|bind| {
+                    scope.fits(*table, &bind.does, false)
+                        && (*table != Table::Normal || scope.begins(bind.keys[0], leader))
+                        && !hides(at + 1, &bind.keys)
+                });
+                place.extend(free.cloned());
+            }
+            if tables.contains(&Table::Normal) {
+                let free = old.iter().filter(|bind| !hides(tables.len(), &bind.keys));
+                place.extend(free.cloned());
+            }
+            place
+        });
+        let places = places.collect();
+        let tables = Table::ALL.into_iter().map(|table| {
+            let mine = own.iter().filter(|(other, _)| *other == table);
+            let mut binds: Vec<Bind> = mine.map(|(_, bind)| bind.clone()).collect();
+            if table == Table::Terminal {
+                let free = found.iter().filter(|bind| !is_taken(table, &bind.keys));
+                binds.extend(free.cloned());
+            }
+            let all = defaults.iter().filter(|(other, _)| *other == table);
+            let free = all.filter(|(_, bind)| !is_taken(table, &bind.keys));
+            binds.extend(free.map(|(_, bind)| bind.clone()));
+            (table, binds)
+        });
+        let tables = tables.collect();
+        Self {
+            leader: vec![leader],
+            places,
+            tables,
+        }
+    }
+
+    fn binds(&self, scope: Scope) -> &[Bind] {
+        let at = SCOPES.iter().position(|other| *other == scope);
+        &self.places[at.unwrap_or_default()]
+    }
+
+    /// The keys that work in a place, by their modes, without those that others
+    /// hide.
+    pub fn here(&self, scope: Scope) -> Vec<(Table, Vec<&Bind>)> {
+        let tables = scope.tables().iter();
+        let mut parts: Vec<(Table, Vec<&Bind>)> =
+            tables.map(|table| (*table, Vec::new())).collect();
+        let mut seen: Vec<&[Key]> = Vec::new();
+        for bind in self.binds(scope) {
+            if seen.contains(&&bind.keys[..]) || bind.from == Origin::Before {
+                continue;
+            }
+            seen.push(&bind.keys);
+            let is_in = |binds: &[Bind]| {
+                let mut same = binds.iter();
+                same.any(|other| other.keys == bind.keys && other.does == bind.does)
+            };
+            let part = parts.iter_mut().find(|(table, _)| {
+                let mut tables = self.tables.iter();
+                tables.any(|(other, binds)| other == table && is_in(binds))
+            });
+            if let Some((_, binds)) = part {
+                binds.push(bind);
             }
         }
-        let more = |keys: &'static [(&'static str, &'static str)]| {
-            keys.iter().filter_map(|(keys, command)| {
-                let keys = key::read(keys, Some(config.leader));
-                debug_assert!(keys.is_ok(), "{keys:?}");
-                let keys = keys.ok()?;
-                // What the user bound beside an agent holds here too.
-                let is_free = config.normal.iter().all(|(taken, _)| *taken != keys);
-                is_free.then_some((keys, *command))
-            })
-        };
-        reading.extend(more(command::READING));
-        let old = merged(&config.normal, more(command::OLD));
-        let always = always.iter().filter_map(|(key, name)| {
-            let command = command::find(name)?.name;
-            Some((vec![key.canonical()], command))
-        });
-        Self {
-            leader: vec![config.leader],
-            always: merged(&config.always, always),
-            normal: merged(&config.normal, normal),
-            // A key the user gave another meaning in texts has it there too.
-            sidebar: merged(&config.reading, more(command::SIDEBAR)),
-            composer: merged(&[], more(command::READING))
-                .into_iter()
-                .filter(|bind| config.reading.iter().all(|(taken, _)| *taken != bind.keys))
-                .collect(),
-            reading: merged(&config.reading, reading),
-            old,
-        }
+        parts
     }
 
-    fn binds(&self, scope: Scope) -> impl Iterator<Item = &Bind> {
-        let lists: [&[Bind]; 3] = match scope {
-            Scope::Always => [&self.always, &[], &[]],
-            Scope::Normal => [&self.normal, &[], &[]],
-            Scope::Reading => [&self.reading, &self.normal, &[]],
-            Scope::Sidebar => [&self.sidebar, &self.reading, &self.normal],
-            Scope::Composer => [&self.composer, &self.normal, &[]],
-        };
-        lists.into_iter().flatten()
+    /// The keys of each mode, the user's own first.
+    pub fn tables(&self) -> &[(Table, Vec<Bind>)] {
+        &self.tables
     }
 
-    pub fn look(&self, scope: Scope, keys: &[Key]) -> Hit {
+    pub fn look(&self, scope: Scope, keys: &[Key]) -> Hit<'_> {
         let mut hit = Hit::default();
-        let old = self.old.iter().filter(|_| scope != Scope::Always);
-        for bind in self.binds(scope).chain(old) {
+        for bind in self.binds(scope) {
             if !bind.keys.starts_with(keys) {
                 continue;
             }
             if bind.keys.len() > keys.len() {
-                hit.more = true;
-            } else if hit.command.is_none() {
-                hit.command = Some(bind.command);
-                hit.own = bind.own;
+                hit.more |= bind.does != Does::Nothing;
+            } else if hit.bind.is_none() && !hit.dead {
+                match bind.does {
+                    Does::Nothing => hit.dead = true,
+                    _ => hit.bind = Some(bind),
+                }
             }
         }
         hit
+    }
+
+    /// Which of these commands one key is there; several may be bound to it, of
+    /// which only one makes sense at a time.
+    pub fn means(&self, scope: Scope, key: Key, among: &[&str]) -> Option<&'static str> {
+        let binds = self.binds(scope).iter();
+        let mut binds = binds.filter(|bind| bind.keys == [key]);
+        binds.find_map(|bind| match bind.does {
+            Does::Command(name) if among.contains(&name) => Some(Some(name)),
+            Does::Command(_) => None,
+            _ => Some(None),
+        })?
     }
 
     /// What may follow the keys typed so far.
@@ -146,22 +330,36 @@ impl Keymap {
             binds: Vec<&'a Bind>,
         }
         let mut next: Vec<Next> = Vec::new();
-        for bind in self.binds(scope) {
+        let now = self.binds(scope).iter();
+        for bind in now.filter(|bind| bind.from != Origin::Before) {
             let Some(rest) = bind.keys.strip_prefix(typed) else {
                 continue;
             };
             let Some(&key) = rest.first() else { continue };
             match next.iter_mut().find(|next| next.key == key) {
-                Some(next) => next.binds.push(bind),
+                Some(next) => {
+                    if next.binds.iter().all(|other| other.keys != bind.keys) {
+                        next.binds.push(bind);
+                    }
+                }
                 None => next.push(Next {
                     key,
                     binds: vec![bind],
                 }),
             }
         }
+        for next in &mut next {
+            next.binds.retain(|bind| bind.does != Does::Nothing);
+        }
+        next.retain(|next| !next.binds.is_empty());
         // Nine lines that differ by a number say no more than one.
         let tabs = |next: &Next| match next.binds[..] {
-            [bind] => bind.command.strip_prefix("tab.")?.parse::<u8>().ok(),
+            [
+                Bind {
+                    does: Does::Command(name),
+                    ..
+                },
+            ] => name.strip_prefix("tab.")?.parse::<u8>().ok(),
             _ => None,
         };
         let all_tabs = next.iter().filter_map(tabs).count() == 9;
@@ -170,8 +368,11 @@ impl Keymap {
             .map(|next| {
                 let length = typed.len() + 1;
                 if let Some(bind) = next.binds.iter().find(|bind| bind.keys.len() == length) {
-                    let title = title(bind.command, japanese);
-                    let icon = command::find(bind.command).and_then(Spec::icon);
+                    let title = title(&bind.does, japanese);
+                    let icon = match bind.does {
+                        Does::Command(name) => command::find(name).and_then(Spec::icon),
+                        _ => None,
+                    };
                     return match tabs(next) {
                         Some(1) if all_tabs => Hint {
                             keys: "1…9".into(),
@@ -183,7 +384,7 @@ impl Keymap {
                         _ => Hint {
                             keys: next.key.to_string(),
                             shown: symbols(&[next.key], mac),
-                            text: title.into(),
+                            text: title,
                             group: false,
                             icon: icon.map(Into::into),
                         },
@@ -209,7 +410,7 @@ impl Keymap {
     }
 
     /// Keys as the list of commands writes them, with `<leader>`.
-    fn general(&self, keys: &[Key]) -> String {
+    pub fn general(&self, keys: &[Key]) -> String {
         match keys.strip_prefix(&self.leader[..]) {
             Some(rest) => format!("<leader>{}", written(rest)),
             None => written(keys),
@@ -240,46 +441,105 @@ impl Keymap {
             .collect()
     }
 
-    /// The keys that run a command, the user's own first.
+    /// The keys that run a command, the user's own first. What only works on a
+    /// selection is not among them.
     pub fn bound(&self, command: &str) -> Vec<&[Key]> {
+        let tables = || {
+            self.tables
+                .iter()
+                .filter(|(table, _)| *table != Table::Visual)
+        };
+        let binds = |own: bool| {
+            let all = tables().flat_map(|(_, binds)| binds);
+            all.filter(move |bind| bind.from.is_own() == own)
+        };
         let mut keys: Vec<&[Key]> = Vec::new();
-        for bind in self.binds(Scope::Reading).chain(&self.always) {
-            if bind.command == command && !keys.contains(&&bind.keys[..]) {
+        for bind in binds(true).chain(binds(false)) {
+            if bind.does == Does::Command(known(command)) && !keys.contains(&&bind.keys[..]) {
                 keys.push(&bind.keys);
             }
         }
         keys
     }
+
+    /// The first key of a command where the keyboard is.
+    pub fn key_of(&self, scope: Scope, command: &str) -> Option<&[Key]> {
+        let mut binds = self.binds(scope).iter();
+        let runs = |bind: &&Bind| {
+            bind.from != Origin::Before
+                && bind.does == Does::Command(known(command))
+                && self
+                    .look(scope, &bind.keys)
+                    .bind
+                    .is_some_and(|first| std::ptr::eq(first, *bind))
+        };
+        binds.find(runs).map(|bind| &bind.keys[..])
+    }
 }
 
-fn title(command: &'static str, japanese: bool) -> &'static str {
-    command::find(command).map_or(command, |spec| spec.title(japanese))
+fn known(command: &str) -> &'static str {
+    command::find(command).map_or("", |spec| spec.name)
 }
 
-/// What the user bound, then the defaults for all other keys.
-fn merged(
-    own: &[Bound],
-    defaults: impl IntoIterator<Item = (Vec<Key>, &'static str)>,
-) -> Vec<Bind> {
-    let mut binds: Vec<Bind> = own
-        .iter()
-        .filter_map(|(keys, command)| {
-            Some(Bind {
-                keys: keys.clone(),
-                command: (*command)?,
-                own: true,
-            })
+/// What keys do, in words.
+pub(crate) fn title(does: &Does, japanese: bool) -> String {
+    match does {
+        Does::Command(name) => match command::find(name) {
+            Some(spec) => spec.title(japanese).into(),
+            None => (*name).into(),
+        },
+        does => does.written(),
+    }
+}
+
+/// The defaults of every mode, in the order they are listed.
+fn defaults(leader: Key, window_keys: bool, mac: bool) -> Vec<(Table, Bind)> {
+    let mut all: Vec<(Table, Bind)> = Vec::new();
+    for spec in command::ALL {
+        let mut add = |keys: &str| {
+            let of = [(keys, spec.name)];
+            let bound = binds(&of, leader, Origin::Default);
+            // The leader alone moves nothing.
+            let bound = bound.into_iter().filter(|bind| bind.keys != [leader]);
+            all.extend(bound.map(|bind| (spec.table(), bind)));
+        };
+        for keys in spec.keys {
+            add(keys);
+            if let Some(rest) = keys.strip_prefix("<C-w>")
+                && spec.table() == Table::Normal
+            {
+                let other = format!("<leader>w{rest}");
+                if !spec.keys.contains(&&*other) {
+                    add(&other);
+                }
+            }
+        }
+    }
+    let mut more = |table: Table, keys: &[(&str, &'static str)]| {
+        let bound = binds(keys, leader, Origin::Default);
+        all.extend(bound.into_iter().map(|bind| (table, bind)));
+    };
+    for (table, keys) in command::MORE {
+        more(*table, keys);
+    }
+    if window_keys {
+        more(Table::Terminal, command::WINDOW_KEYS);
+    }
+    if mac {
+        more(Table::Terminal, command::MAC);
+    }
+    all
+}
+
+fn binds(all: &[(&str, &'static str)], leader: Key, from: Origin) -> Vec<Bind> {
+    let read = all.iter().filter_map(|(keys, command)| {
+        let keys = key::read(keys, Some(leader));
+        debug_assert!(keys.is_ok(), "{keys:?}");
+        Some(Bind {
+            keys: keys.ok()?,
+            does: Does::Command(command),
+            from,
         })
-        .collect();
-    binds.extend(
-        defaults
-            .into_iter()
-            .filter(|(keys, _)| own.iter().all(|(taken, _)| taken != keys))
-            .map(|(keys, command)| Bind {
-                keys,
-                command,
-                own: false,
-            }),
-    );
-    binds
+    });
+    read.collect()
 }

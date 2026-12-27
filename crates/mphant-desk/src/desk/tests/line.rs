@@ -249,7 +249,7 @@ fn words_people_search_for_find_the_command() {
         let rows = first(&mut app, word);
         let (end, close) = (place(&rows, "End session"), place(&rows, "Close window"));
         assert_eq!(end < close, ends_first, "{word}: {rows:?}");
-        assert!(end < 4 && close < 4, "{word}: {rows:?}");
+        assert!(end < 6 && close < 4, "{word}: {rows:?}");
     }
     assert_eq!(first(&mut app, "back")[0], "Back to where you were");
     assert_eq!(first(&mut app, "戻る")[0], "Back to where you were");

@@ -165,6 +165,17 @@ impl Desk {
         }
     }
 
+    /// `1` to `5` for one alone, `next` for the next.
+    pub(super) fn show_group_named(&mut self, name: &str) {
+        if !self.in_overview() {
+            return;
+        }
+        match name.chars().next().and_then(Group::keyed) {
+            Some(group) => self.show_group(Some(group)),
+            None => self.next_group(),
+        }
+    }
+
     /// The next group that has sessions, and after the last one all of them.
     pub(super) fn next_group(&mut self) {
         let after = GROUPS.iter().position(|group| self.group == Some(*group));
@@ -330,7 +341,7 @@ impl Desk {
             if !rows.is_empty() || self.group.is_some() {
                 let (english, japanese) = group.title();
                 parts.push(Part {
-                    key: number.to_string(),
+                    key: self.keys_of(&format!("group.{number}")).unwrap_or_default(),
                     title: self.tr(english, japanese).into(),
                     rows,
                 });

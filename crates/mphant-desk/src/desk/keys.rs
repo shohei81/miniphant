@@ -2,12 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use super::compose::is_send;
 use super::connect::PAUSE;
-use super::overview::Group;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
-use crate::key::{Code, Key};
-use crate::keymap::Scope;
+use crate::command::{self, Does};
+use crate::config::Config;
+use crate::key::{self, Code, Key, symbols, written};
+use crate::keymap::{Bind, Keymap, Origin, Scope};
+use crate::picker::now;
 use crate::reader::Step;
 use crate::{Effect, InputArea, Response, SessionRef, TerminalInfo, Typing, WindowId};
 
@@ -27,6 +28,12 @@ pub(super) const FIND_PAUSE: Duration = Duration::from_millis(120);
 /// How long an agent that does not work may show no place to write before its
 /// whole screen is shown.
 const BLANK: Duration = Duration::from_secs(1);
+/// The number of a key that a map stands for.
+const NO_EVENT: u64 = u64::MAX;
+/// How often lines and keys may stand for others in turn.
+pub(super) const DEEPEST: u32 = 20;
+/// How long after a key that resizes the next one goes on without its prefix.
+const GOES_ON: Duration = Duration::from_secs(1);
 /// When another question of an agent has come up after an answer.
 const ASK_AGAIN: Duration = Duration::from_millis(150);
 /// How often it is asked for while the hub still sees the one answered, which
@@ -40,8 +47,9 @@ const MOST: u32 = 99_999;
 pub(super) struct Sequence {
     pub scope: Scope,
     pub keys: Vec<Key>,
-    /// All that was typed, for the status line.
+    /// All that was typed, for the status line, and the app's numbers for it.
     pub typed: Vec<Key>,
+    events: Vec<u64>,
     count: Option<u32>,
     /// The last key was a digit of `count`.
     counting: bool,
@@ -49,8 +57,20 @@ pub(super) struct Sequence {
     /// takes, and this was its number.
     pub motion: Option<(usize, Option<u32>)>,
     since: Instant,
+    /// The next key is the letter of a mark, for this command.
+    mark: Option<&'static str>,
     /// The user hesitated, so the hints show until it ends.
     pub hinted: bool,
+}
+
+/// `<C-w>>` was typed a moment ago: the last key alone goes on.
+#[derive(Debug)]
+pub(super) struct Resizing {
+    scope: Scope,
+    /// The keys before the last.
+    before: Vec<Key>,
+    count: Option<u32>,
+    since: Instant,
 }
 
 impl Sequence {
@@ -59,10 +79,12 @@ impl Sequence {
             scope,
             keys: Vec::new(),
             typed: Vec::new(),
+            events: Vec::new(),
             count: None,
             counting: false,
             motion: None,
             since: Instant::now(),
+            mark: None,
             hinted: false,
         }
     }
@@ -187,30 +209,37 @@ impl Desk {
                 Fate::Pass
             };
         }
+        let place = self.place();
+        let scope = self.scope_of(&place);
         // Shortcuts of the app's own menu.
-        let is_foreign = key.cmd
-            && !self.keymap.look(Scope::Always, &[key]).any()
-            && !self.keymap.look(Scope::Reading, &[key]).any();
-        if is_foreign && !(is_send(key) && matches!(self.place(), Place::Composer)) {
+        if key.cmd && !self.keymap.look(scope, &[key]).any() {
             return Fate::Pass;
         }
         if let Some(hold) = &mut self.hold {
             hold.keys.push((key, event));
             return Fate::Held;
         }
-        if let Some(sequence) = self.sequence.take()
-            && (sequence.scope == Scope::Always || !self.keymap.look(Scope::Always, &[key]).any())
-        {
-            self.follow(sequence, key, out);
+        if let Some(sequence) = self.sequence.take() {
+            // A key that works everywhere does so in the middle of others, too.
+            let keys = [&sequence.keys[..], &[key]].concat();
+            let is_everywhere = self.keymap.look(Scope::Terminal, &[key]).any();
+            if !is_everywhere || self.keymap.look(sequence.scope, &keys).any() {
+                self.follow(sequence, key, event, out);
+                return Fate::Taken;
+            }
+        }
+        if self.resizes_on(key, out) {
             return Fate::Taken;
         }
-        if self.begins(Scope::Always, key, out) {
-            return Fate::Taken;
-        }
-        match self.place() {
+        match place {
             Place::Agent(session) => {
                 let terminal = self.terminals.entry(session.clone()).or_default();
-                if !terminal.commands.waits() && self.begins(Scope::Normal, key, out) {
+                let scope = if terminal.commands.waits() {
+                    Scope::Terminal
+                } else {
+                    Scope::Agent
+                };
+                if self.begins(scope, key, event, out) {
                     return Fate::Taken;
                 }
                 self.confirm = None;
@@ -221,6 +250,9 @@ impl Desk {
                 Fate::Pass
             }
             Place::Types(session, typing) => {
+                if self.begins(Scope::Terminal, key, event, out) {
+                    return Fate::Taken;
+                }
                 self.confirm = None;
                 match typing {
                     Typing::Shell if key.is(Code::Esc) && self.config.options.shell_esc => {
@@ -254,21 +286,26 @@ impl Desk {
             }
             Place::Composer => {
                 self.confirm = None;
-                if self.composer_key(key, out) {
+                if self.composer_key(key, event, out) {
                     Fate::Taken
                 } else {
                     Fate::Pass
                 }
             }
             Place::Question(session) => {
-                self.question_key(&session, key, out);
+                self.question_key(&session, key, event, out);
                 Fate::Taken
             }
             Place::Popup => {
-                self.confirm = None;
-                if key == Key::ctrl('w') && self.begins(Scope::Normal, key, out) {
+                let scope = if key == Key::ctrl('w') {
+                    Scope::Agent
+                } else {
+                    Scope::Terminal
+                };
+                if self.begins(scope, key, event, out) {
                     return Fate::Taken;
                 }
+                self.confirm = None;
                 if self.leaves_dialog(key) {
                     return Fate::Taken;
                 }
@@ -278,31 +315,43 @@ impl Desk {
                 Fate::Pass
             }
             Place::Nobody => {
-                let is_list = self.in_overview();
-                let scope = if self.sidebar.focused || is_list {
-                    Scope::Sidebar
-                } else if self.is_free() || self.reads_text() || self.talks(self.pane()) {
-                    Scope::Reading
+                if counts(key) {
+                    self.follow(Sequence::new(scope), key, event, out);
                 } else {
-                    // A terminal that is on its way, or whose machine is away:
-                    // letters are text for it.
-                    Scope::Normal
-                };
-                let is_count = key.text().is_some_and(|c| matches!(c, '1'..='9'));
-                if is_list && let Some(group) = key.text().and_then(Group::keyed) {
-                    self.show_group(Some(group));
-                } else if is_count {
-                    self.follow(Sequence::new(scope), key, out);
-                } else if self.begins(scope, key, out) {
-                    return Fate::Taken;
-                } else if key.is(Code::Esc) {
-                    self.escape(out);
-                } else if key == Key::ctrl('c') && self.is_chat(self.pane()) {
-                    self.stop(out);
+                    self.begins(scope, key, event, out);
                 }
                 Fate::Taken
             }
         }
+    }
+
+    /// Whose keys count there.
+    fn scope_of(&self, place: &Place) -> Scope {
+        match place {
+            Place::Agent(_) => Scope::Agent,
+            Place::Types(..) | Place::Popup => Scope::Terminal,
+            Place::Question(_) => Scope::Card,
+            Place::Composer => self.composer_scope(),
+            Place::Nobody if self.sidebar.focused || self.in_overview() => {
+                if self.selects_sessions() {
+                    Scope::ListSelecting
+                } else {
+                    Scope::List
+                }
+            }
+            Place::Nobody if self.has_selection() => Scope::Selecting,
+            Place::Nobody if self.is_free() || self.reads_text() || self.talks(self.pane()) => {
+                Scope::Reading
+            }
+            // A terminal that is on its way, or whose machine is away: letters
+            // are text for it.
+            Place::Nobody => Scope::Agent,
+        }
+    }
+
+    /// Whose keys count where the keyboard is now.
+    pub(super) fn scope_here(&self) -> Scope {
+        self.scope_of(&self.place())
     }
 
     fn place(&self) -> Place {
@@ -384,21 +433,48 @@ impl Desk {
 
     // ── Sequences ──────────────────────────────────────────────────────
 
-    /// Takes the key when one of the app's commands starts with it.
-    pub(super) fn begins(&mut self, scope: Scope, key: Key, out: &mut Vec<Effect>) -> bool {
+    /// Takes the key when something there starts with it.
+    pub(super) fn begins(
+        &mut self,
+        scope: Scope,
+        key: Key,
+        event: u64,
+        out: &mut Vec<Effect>,
+    ) -> bool {
         let begins = self.keymap.look(scope, &[key]).any();
         if begins {
-            self.follow(Sequence::new(scope), key, out);
+            self.follow(Sequence::new(scope), key, event, out);
         }
         begins
     }
 
-    /// The next key of a sequence: it runs its command, goes on, or ends
-    /// without one.
-    fn follow(&mut self, mut sequence: Sequence, key: Key, out: &mut Vec<Effect>) {
+    /// A key in the composer's Normal mode while nothing is under way there.
+    pub(super) fn begin_edit(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) {
+        self.follow(Sequence::new(self.composer_scope()), key, event, out);
+    }
+
+    /// The next key of a sequence: it does what is bound to them, goes on, or
+    /// ends without anything.
+    fn follow(&mut self, mut sequence: Sequence, key: Key, event: u64, out: &mut Vec<Effect>) {
         let scope = sequence.scope;
         sequence.since = Instant::now();
         sequence.typed.push(key);
+        sequence.events.push(event);
+        if let Some(command) = sequence.mark {
+            return match key.text() {
+                Some(name) if command == "mark.set" => self.set_mark(name),
+                Some(name) => self.go_to_mark(name, out),
+                None => {}
+            };
+        }
+        if key.is(Code::Backspace) && sequence.hinted && sequence.keys.pop().is_some() {
+            // One step back in the panel.
+            sequence.typed.truncate(sequence.typed.len() - 2);
+            if !sequence.typed.is_empty() {
+                self.sequence = Some(sequence);
+            }
+            return;
+        }
         sequence.keys.push(key);
         let mut hit = self.keymap.look(scope, &sequence.keys);
         if !hit.any()
@@ -430,27 +506,31 @@ impl Desk {
             && !hit.any()
         {
             let hit = self.keymap.look(scope, &sequence.keys[from..]);
-            if let Some(motion) = hit.command.and_then(Step::of) {
+            if let Some(motion) = hit.command().and_then(Step::of) {
                 self.copy_passed(motion, sequence.total(), out);
             } else if hit.more {
                 self.sequence = Some(sequence);
             }
             return;
         }
-        let Some(command) = hit.command else {
+        let Some(bind) = hit.bind else {
             if hit.more {
                 self.sequence = Some(sequence);
-            } else if scope == Scope::Composer {
-                // It was a command of the field, such as `gg`.
-                for key in sequence.keys {
-                    self.edit(key, out);
-                }
+            } else if hit.dead {
+                // The user took it away.
+            } else if scope.is_composer() && sequence.keys.len() == 1 {
+                self.edit_with(sequence.count, &[key], out);
+            } else if scope == Scope::Terminal
+                || scope == Scope::Agent && !scope.begins(sequence.keys[0], self.config.leader)
+            {
+                self.pass_on(sequence.events, out);
             }
             return;
         };
-        if command == "read.copy" {
+        let command = hit.command();
+        if command == Some("read.copy") && !scope.is_composer() {
             if self.has_selection() {
-                return self.execute(command, None, out);
+                return self.execute("read.copy", None, out);
             }
             if self.reads_text() {
                 sequence.motion = Some((sequence.keys.len(), sequence.count.take()));
@@ -460,9 +540,154 @@ impl Desk {
         }
         if hit.more {
             self.sequence = Some(sequence);
-        } else {
-            self.execute(command, sequence.total(), out);
+            return;
         }
+        let bind = bind.clone();
+        let count = sequence.total();
+        self.run_bind(&bind, count, out);
+        let is_size = matches!(
+            command,
+            Some("window.wider" | "window.narrower" | "window.taller" | "window.shorter")
+        );
+        if is_size && sequence.keys.len() > 1 {
+            sequence.keys.pop();
+            self.resizing = Some(Resizing {
+                scope,
+                before: sequence.keys,
+                count,
+                since: Instant::now(),
+            });
+        }
+    }
+
+    /// A lone `>` right after `<C-w>>`.
+    fn resizes_on(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+        let Some(mut on) = self.resizing.take() else {
+            return false;
+        };
+        if on.since.elapsed() >= GOES_ON {
+            return false;
+        }
+        let keys = [&on.before[..], &[key]].concat();
+        let command = self.keymap.look(on.scope, &keys).command();
+        let Some(
+            command @ ("window.wider" | "window.narrower" | "window.taller" | "window.shorter"),
+        ) = command
+        else {
+            return false;
+        };
+        self.execute(command, on.count, out);
+        on.since = Instant::now();
+        self.resizing = Some(on);
+        true
+    }
+
+    /// Does what is bound to keys, which were typed or stand for others.
+    pub(super) fn run_bind(&mut self, bind: &Bind, count: Option<u32>, out: &mut Vec<Effect>) {
+        match &bind.does {
+            Does::Command(name) => {
+                let spec = command::find(name).filter(|spec| spec.edits());
+                match spec.and_then(|spec| key::parse(spec.typed())) {
+                    Some(typed) => self.edit_with(count, &typed, out),
+                    None => self.execute(name, count, out),
+                }
+            }
+            Does::Line(line) => self.obey_text(line, out),
+            Does::Keys(keys) => self.feed(keys, out),
+            Does::Nothing => {}
+        }
+        if bind.from == Origin::Before {
+            self.name_the_new(bind);
+        }
+    }
+
+    /// The key that was used has another by now: says so once a day.
+    fn name_the_new(&mut self, bind: &Bind) {
+        let Does::Command(command) = bind.does else {
+            return;
+        };
+        let today = now() / (24 * 60 * 60);
+        let old = written(&bind.keys);
+        if self.told.insert(old, today) == Some(today) || self.message.is_some() {
+            return;
+        }
+        if let Some(new) = self.keys_of(command) {
+            let text = self
+                .tr(
+                    "The key for this is {new} now; {old} goes on",
+                    "このキーは {new} に変わりました。{old} も引き続き使えます",
+                )
+                .replace("{new}", &new)
+                .replace("{old}", &symbols(&bind.keys, self.mac));
+            self.say(&text, false);
+        }
+    }
+
+    /// The next key is the letter of a mark.
+    pub(super) fn await_mark(&mut self, command: &'static str) {
+        let mut sequence = Sequence::new(self.scope_here());
+        sequence.mark = Some(command);
+        let keys = self.keymap.bound(command);
+        sequence.typed = keys.first().map_or_else(Vec::new, |keys| keys.to_vec());
+        self.sequence = Some(sequence);
+    }
+
+    /// Hands keys that were taken as the beginning of something to the terminal
+    /// after all.
+    fn pass_on(&mut self, events: Vec<u64>, out: &mut Vec<Effect>) {
+        if matches!(
+            self.place(),
+            Place::Types(..) | Place::Agent(_) | Place::Popup
+        ) {
+            let window = self.layout.focus();
+            out.push(Effect::Pass { window, events });
+        } else {
+            drop_events(events, out);
+        }
+    }
+
+    /// Types keys as if the user did, each with the meaning it has without any
+    /// maps.
+    pub(super) fn feed(&mut self, keys: &[Key], out: &mut Vec<Effect>) {
+        if self.deep >= DEEPEST {
+            return;
+        }
+        self.deep += 1;
+        let plain = Keymap::new(
+            &Config {
+                leader: self.config.leader,
+                ..Config::default()
+            },
+            &[],
+            &[],
+            self.mac,
+        );
+        let mapped = std::mem::replace(&mut self.keymap, plain);
+        for key in keys {
+            let to_terminal = self.over.is_none()
+                && self.sequence.is_none()
+                && match self.place() {
+                    Place::Types(..) | Place::Popup => true,
+                    Place::Agent(_) => !self.keymap.look(Scope::Agent, &[*key]).any(),
+                    _ => false,
+                };
+            if to_terminal {
+                self.press(*key, out);
+                continue;
+            }
+            // No event of the app's stands for it.
+            if self.route(*key, NO_EVENT, out) == Fate::Pass
+                && let Some(c) = key.text()
+            {
+                if self.over.is_some() {
+                    self.type_on(c, out);
+                } else if let Some(draft) = self.draft_here() {
+                    draft.editor.write(&c.to_string());
+                }
+            }
+        }
+        self.keymap = mapped;
+        self.deep -= 1;
     }
 
     // ── After <Esc> ────────────────────────────────────────────────────
@@ -587,7 +812,8 @@ impl Desk {
                 self.typed_at = Some(Instant::now());
                 return;
             }
-            let is_apps = self.sequence.is_some() || self.keymap.look(Scope::Always, &[key]).any();
+            let is_apps =
+                self.sequence.is_some() || self.keymap.look(Scope::Terminal, &[key]).any();
             if is_fields && !is_apps {
                 drop_events([event], out);
                 continue;
@@ -631,6 +857,7 @@ impl Desk {
         if let Some(sequence) = &self.sequence
             && !sequence.hinted
             && !sequence.keys.is_empty()
+            && sequence.mark.is_none()
         {
             let hint = Duration::from_millis(self.config.options.hint_ms.into());
             timers.push((sequence.since + hint, Timer::Hint));
@@ -745,9 +972,10 @@ impl Desk {
                 // Longer keys start with these, but the user stopped here, and
                 // gave them this meaning himself.
                 let hit = self.keymap.look(sequence.scope, &sequence.keys);
-                match hit.command {
-                    Some(command) if hit.own && sequence.motion.is_none() => {
-                        self.execute(command, sequence.total(), out);
+                match hit.bind {
+                    Some(bind) if bind.from.is_own() && sequence.motion.is_none() => {
+                        let bind = bind.clone();
+                        self.run_bind(&bind, sequence.total(), out);
                     }
                     _ => {
                         sequence.hinted = true;
@@ -778,6 +1006,11 @@ impl Desk {
             None => {}
         }
     }
+}
+
+/// It begins a number, before a command.
+pub(super) fn counts(key: Key) -> bool {
+    key.text().is_some_and(|c| matches!(c, '1'..='9'))
 }
 
 fn drop_events(events: impl IntoIterator<Item = u64>, out: &mut Vec<Effect>) {

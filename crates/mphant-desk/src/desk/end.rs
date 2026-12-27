@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use super::{CONFIRM, Desk, Over, label};
 use crate::key::{Code, Key};
+use crate::keymap::Scope;
 use crate::picker::{Picker, short};
 use crate::{
     AskCard, CardChoice, ChoiceKind, Effect, SessionInfo, SessionRef, Sheet, SheetAction, Status,
@@ -257,30 +258,27 @@ impl Desk {
             self.over = Some(Over::End(ending));
             return true;
         }
-        let typed = key.text();
-        let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
-        let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
-        let moves = if typed == Some('j') || down.contains(&key) {
-            Some(true)
-        } else if typed == Some('k') || up.contains(&key) {
-            Some(false)
-        } else {
-            None
-        };
-        ending.removes = moves.unwrap_or(ending.removes);
-        let action = match typed {
-            Some('1') => Some(SheetAction::Keep),
-            Some('2') => Some(SheetAction::Remove),
-            Some('q') => Some(SheetAction::Close),
-            _ if key.is(Code::Esc) || key == Key::ctrl('c') => Some(SheetAction::Close),
-            _ if key.is(Code::Enter) && ending.removes => Some(SheetAction::Remove),
-            _ if key.is(Code::Enter) => Some(SheetAction::Keep),
+        let has_trees = self.has_trees(&ending);
+        let among = ["card.next", "card.previous", "card.answer", "card.leave"];
+        let command = self.keymap.means(Scope::Card, key, &among);
+        match command {
+            Some("card.next") => ending.removes = has_trees,
+            Some("card.previous") => ending.removes = false,
+            _ => {}
+        }
+        let action = match (self.answer_of(key), command) {
+            (Some(0), _) => Some(SheetAction::Keep),
+            (Some(1), _) if has_trees => Some(SheetAction::Remove),
+            (_, Some("card.leave")) => Some(SheetAction::Close),
+            (_, Some("card.answer")) if ending.removes => Some(SheetAction::Remove),
+            (_, Some("card.answer")) => Some(SheetAction::Keep),
+            _ if key.is(Code::Char('q')) => Some(SheetAction::Close),
             _ => None,
         };
         self.over = Some(Over::End(ending));
         if let Some(action) = action {
             self.answer_ending(action, out);
-        } else if moves.is_none() {
+        } else if !matches!(command, Some("card.next" | "card.previous")) {
             self.mistyped = Some(Instant::now());
         }
         true

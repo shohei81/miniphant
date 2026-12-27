@@ -471,6 +471,11 @@ impl Editor {
         !self.keys.is_empty()
     }
 
+    /// The next key is a character, whatever it means otherwise.
+    pub fn awaits_any(&self) -> bool {
+        self.waits() && self.commands.waits_for_any()
+    }
+
     /// The keys of the command under way.
     pub fn pending(&self) -> &[Key] {
         &self.keys

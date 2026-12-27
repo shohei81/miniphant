@@ -63,18 +63,35 @@
 # waiting = "~/sounds/request.mp3"
 # done = "~/sounds/done.mp3"
 
-# Keys, each with the name of a command. The app's list of keys (<leader>?) has
-# all names. "" takes a default away.
+# Keys, by the mode they are for. Each does what a command does, named as in the
+# app's list of keys (<leader>?), what a line after : does, or what other keys do.
+# "" takes a default away.
 
-# While the app's keys work.
+# Where nothing else reads letters: the text field's Normal mode, texts, lists.
 [keys.normal]
 # "<leader>wl" = "window.right"
+# "<leader>r" = ":vs<CR>:New claude<CR>"
 # "<C-w>x" = ""
 
-# Everywhere, also in an agent's text and in an editor.
-[keys.always]
+# In the text field, and while something is selected.
+[keys.insert]
+# "jk" = "insert.leave"
+[keys.visual]
+# "x" = "read.copy"
+
+# Everywhere, in every terminal and in whatever runs there.
+[keys.terminal]
 # "cmd+l" = "window.right"
 
-# In a text or a conversation.
-[keys.reading]
+# In a text or a conversation, in the sidebar and the overview, in lists with a
+# field, and when something is asked.
+[keys.text]
 # "J" = "read.next_message"
+[keys.list]
+[keys.picker]
+# "<C-y>" = "pick.open"
+[keys.card]
+
+# Commands of your own for the line after :, with a capital.
+[commands]
+# Review = ":vs<CR>:New claude<CR>"

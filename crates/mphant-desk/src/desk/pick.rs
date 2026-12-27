@@ -5,9 +5,11 @@ use std::time::Instant;
 
 use super::connect::PAUSE;
 use super::run::Where;
-use super::start::part_of;
+use super::start::{PARTS, part_of};
 use super::{Asks, Content, Desk, Land, Over, Prompt, label};
+use crate::command::Does;
 use crate::key::{Code, Key};
+use crate::keymap::Scope;
 use crate::picker::{Go, Kind, Line, Picker, Row, Said, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
@@ -55,106 +57,153 @@ impl Desk {
 
     /// The keys that are not text for the field. False for all others.
     pub(super) fn over_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
-        let gives_up = key.is(Code::Esc) || key == Key::ctrl('c');
+        let ends = ["pick.close", "pick.open"];
+        let ends = self.keymap.means(Scope::Picker, key, &ends);
+        let gives_up = ends == Some("pick.close");
         match self.over.take() {
-            Some(Over::Prompt(prompt)) => {
-                if gives_up {
-                    self.cancel(prompt, out);
-                } else if key.is(Code::Enter) {
-                    self.accept(prompt, out);
-                } else {
+            Some(Over::Prompt(prompt)) => match ends {
+                Some("pick.close") => self.cancel(prompt, out),
+                Some(_) => self.accept(prompt, out),
+                None => {
                     self.over = Some(Over::Prompt(prompt));
                     return false;
                 }
-            }
+            },
             Some(Over::Invite(invite)) => return self.invite_key(invite, key, out),
             Some(Over::End(ending)) => return self.ending_key(ending, key, out),
             Some(Over::Picker(picker)) if self.connect_shown(&picker.kind).is_some() => {
                 self.over = Some(Over::Picker(picker));
                 return self.connect_key(key, gives_up, out);
             }
-            Some(Over::Picker(mut picker)) => {
-                if gives_up {
-                    self.find_since = None;
-                    if self.leave_choices(&mut picker, out) {
-                        self.over = Some(Over::Picker(picker));
-                    }
-                    return true;
-                }
-                if picker.came_at.take_if(|at| at.elapsed() < PAUSE).is_some() {
-                    picker.came_at = Some(Instant::now());
-                    self.over = Some(Over::Picker(picker));
-                    return !key.cmd;
-                }
-                picker.came_at = None;
-                if let (Kind::Start(_), Some(part)) = (&picker.kind, part_of(key)) {
-                    self.choose_part(&mut picker, part, out);
-                    self.over = Some(Over::Picker(picker));
-                    return true;
-                }
-                if let Kind::Line(_) = picker.kind {
-                    if key.is(Code::Enter) {
-                        self.enter_line(picker, out);
-                        return true;
-                    }
-                    // As in Vim, there is no line any more.
-                    if key.is(Code::Backspace) && picker.query.is_empty() {
-                        self.find_since = None;
-                        return true;
-                    }
-                }
-                let ends = matches!(picker.kind, Kind::Sessions);
-                let place = match key.code {
-                    Code::Enter if key.is(Code::Enter) => Some(Where::Here),
-                    Code::Char('v') if key == Key::ctrl('v') => Some(Where::Right),
-                    Code::Char('s') if key == Key::ctrl('s') => Some(Where::Below),
-                    Code::Char('x') if key == Key::ctrl('x') && !ends => Some(Where::Below),
-                    Code::Char('t') if key == Key::ctrl('t') => Some(Where::Tab),
-                    _ => None,
-                };
-                if let Some(place) = place {
-                    self.pick(picker, place, out);
-                    return true;
-                }
-                let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
-                let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
-                let taken = if down.contains(&key) {
-                    if !self.walk_lines(&mut picker, false, out) {
-                        self.choose(&mut picker, 1);
-                    }
-                    true
-                } else if up.contains(&key) {
-                    if !self.walk_lines(&mut picker, true, out) {
-                        self.choose(&mut picker, -1);
-                    }
-                    true
-                } else if key == Key::ctrl('d') || key == Key::ctrl('u') {
-                    picker.scroll(key == Key::ctrl('d'));
-                    self.complete_quietly(&mut picker);
-                    true
-                } else if key == Key::ctrl('x') {
-                    self.over = Some(Over::Picker(picker));
-                    self.end_chosen(out);
-                    return true;
-                } else if key.is(Code::Tab) {
-                    self.complete(&mut picker, out);
-                    true
-                } else if key == Key::ctrl('w') {
-                    let home = match &picker.kind {
-                        Kind::Start(start) => self.home(&start.machine),
-                        _ => "",
-                    };
-                    let query = shorter(&picker.query, home);
-                    self.query(&mut picker, query, out);
-                    true
-                } else {
-                    false
-                };
-                self.over = Some(Over::Picker(picker));
-                return taken;
-            }
+            Some(Over::Picker(picker)) => return self.picker_key(picker, key, out),
             None => return false,
         }
+        true
+    }
+
+    fn picker_key(&mut self, mut picker: Box<Picker>, key: Key, out: &mut Vec<Effect>) -> bool {
+        let does = self.means_in(&picker, key);
+        if does != Some("pick.close") {
+            if picker.came_at.take_if(|at| at.elapsed() < PAUSE).is_some() {
+                picker.came_at = Some(Instant::now());
+                self.over = Some(Over::Picker(picker));
+                return !key.cmd;
+            }
+            picker.came_at = None;
+        }
+        // As in Vim, there is no line any more.
+        let is_line = matches!(picker.kind, Kind::Line(_));
+        if is_line && key.is(Code::Backspace) && picker.query.is_empty() {
+            self.find_since = None;
+            return true;
+        }
+        let Some(does) = does else {
+            self.over = Some(Over::Picker(picker));
+            return self.runs_from_picker(key, out);
+        };
+        match does {
+            "pick.close" => {
+                self.find_since = None;
+                if self.leave_choices(&mut picker, out) {
+                    self.over = Some(Over::Picker(picker));
+                }
+                return true;
+            }
+            "pick.open" => {
+                self.pick(picker, Where::Here, out);
+                return true;
+            }
+            "pick.open_right" => {
+                self.pick(picker, Where::Right, out);
+                return true;
+            }
+            "pick.open_below" => {
+                self.pick(picker, Where::Below, out);
+                return true;
+            }
+            "pick.open_tab" => {
+                self.pick(picker, Where::Tab, out);
+                return true;
+            }
+            "pick.end" => {
+                self.over = Some(Over::Picker(picker));
+                self.end_chosen(out);
+                return true;
+            }
+            "pick.next" | "pick.previous" => {
+                let is_next = does == "pick.next";
+                if !self.walk_lines(&mut picker, !is_next, out) {
+                    self.choose(&mut picker, if is_next { 1 } else { -1 });
+                }
+            }
+            "pick.half_down" | "pick.half_up" => {
+                picker.scroll(does == "pick.half_down");
+                self.complete_quietly(&mut picker);
+            }
+            "pick.complete" => self.complete(&mut picker, out),
+            "pick.delete_word" => {
+                let home = match &picker.kind {
+                    Kind::Start(start) => self.home(&start.machine),
+                    _ => "",
+                };
+                let query = shorter(&picker.query, home);
+                self.query(&mut picker, query, out);
+            }
+            part => {
+                if let Some(part) = part_of(part) {
+                    self.choose_part(&mut picker, part, out);
+                }
+            }
+        }
+        self.over = Some(Over::Picker(picker));
+        true
+    }
+
+    /// What a key does in this picker: some mean something in one kind alone.
+    fn means_in(&self, picker: &Picker, key: Key) -> Option<&'static str> {
+        let mut among = vec![
+            "pick.next",
+            "pick.previous",
+            "pick.half_down",
+            "pick.half_up",
+            "pick.open",
+            "pick.open_right",
+            "pick.open_below",
+            "pick.open_tab",
+            "pick.complete",
+            "pick.delete_word",
+            "pick.close",
+        ];
+        match picker.kind {
+            // It comes before the split, which has another key.
+            Kind::Sessions => {
+                among.push("pick.end");
+                let ends = self.keymap.means(Scope::Picker, key, &["pick.end"]);
+                if ends.is_some() {
+                    return ends;
+                }
+            }
+            Kind::Start(_) => among.extend(PARTS.map(|(name, _)| name)),
+            _ => {}
+        }
+        self.keymap.means(Scope::Picker, key, &among)
+    }
+
+    /// Whatever else the user bound for pickers: it leaves this one, unless it
+    /// stands for other keys.
+    fn runs_from_picker(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+        let bind = self.keymap.look(Scope::Picker, &[key]).bind;
+        let bind = bind.filter(|bind| match bind.does {
+            Does::Command(name) => !name.starts_with("pick."),
+            _ => true,
+        });
+        let Some(bind) = bind.cloned() else {
+            return false;
+        };
+        if !matches!(bind.does, Does::Keys(_)) {
+            self.interrupt(out);
+        }
+        self.run_bind(&bind, None, out);
         true
     }
 
@@ -720,14 +769,14 @@ impl Desk {
     }
 
     fn pick(&mut self, picker: Box<Picker>, place: Where, out: &mut Vec<Effect>) {
+        if let Kind::Line(_) = &picker.kind {
+            return self.enter_line(picker, out);
+        }
         let Some(row) = picker.rows.get(picker.chosen) else {
             self.over = Some(Over::Picker(picker));
             return;
         };
         self.find_since = None;
-        if let Kind::Line(_) = &picker.kind {
-            return self.enter_line(picker, out);
-        }
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
             (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),

@@ -7,11 +7,15 @@ use std::time::Instant;
 
 use super::compose::Draft;
 use super::end::End;
+use super::help::Listing;
+use super::keys::DEEPEST;
 use super::overview::Group;
 use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
-use crate::command::{self, Spec};
-use crate::key::symbols;
+use crate::command::{self, Does, Spec, Table};
+use crate::config::{is_command_name, needed, refused};
+use crate::key::{self, Key, symbols, written};
+use crate::keymap::{Origin, title};
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
 use crate::reader::Search;
 use crate::settings::{self, SettingKind, SettingValue};
@@ -80,12 +84,12 @@ const fn bang(ex: Ex) -> Ex {
 /// Vim's, then the app's own with a capital, as plugins have them.
 #[rustfmt::skip]
 const ALL: &[Ex] = &[
-    bang(ex("q[uit]", Takes::Nothing, "window.close")),
-    bang(ex("clo[se]", Takes::Nothing, "window.close")),
-    bang(ex("wq", Takes::Nothing, "window.close")),
-    bang(ex("x[it]", Takes::Nothing, "window.close")),
-    bang(ex("exi[t]", Takes::Nothing, "window.close")),
-    bang(ex("hid[e]", Takes::Nothing, "window.close")),
+    bang(ex("q[uit]", Takes::Nothing, "window.quit")),
+    bang(ex("clo[se]", Takes::Nothing, "window.quit")),
+    bang(ex("wq", Takes::Nothing, "window.quit")),
+    bang(ex("x[it]", Takes::Nothing, "window.quit")),
+    bang(ex("exi[t]", Takes::Nothing, "window.quit")),
+    bang(ex("hid[e]", Takes::Nothing, "window.quit")),
     bang(ex("on[ly]", Takes::Nothing, "window.only")),
     bang(ex("qa[ll]", Takes::Nothing, "app.quit")),
     bang(ex("quita[ll]", Takes::Nothing, "app.quit")),
@@ -134,6 +138,27 @@ const ALL: &[Ex] = &[
     ex("h[elp]", Takes::Words, "help.keys"),
     own("noh[lsearch]", Takes::Nothing, "Take the marks of the search away", "検索の強調表示を消す"),
     ex("se[t]", Takes::Setting, "app.settings"),
+    own("colo[rscheme]", Takes::Words, "Colours", "配色"),
+    own("map", Takes::Words, "Keys of Normal and Visual", "ノーマルとビジュアルのキー"),
+    own("nm[ap]", Takes::Words, "Keys of Normal", "ノーマルのキー"),
+    own("vm[ap]", Takes::Words, "Keys of Visual", "ビジュアルのキー"),
+    own("xm[ap]", Takes::Words, "Keys of Visual", "ビジュアルのキー"),
+    own("im[ap]", Takes::Words, "Keys of Insert", "インサートのキー"),
+    own("tma[p]", Takes::Words, "Keys that work in terminals too", "ターミナルでも使えるキー"),
+    own("no[remap]", Takes::Words, "Keys of Normal and Visual", "ノーマルとビジュアルのキー"),
+    own("nn[oremap]", Takes::Words, "Keys of Normal", "ノーマルのキー"),
+    own("vn[oremap]", Takes::Words, "Keys of Visual", "ビジュアルのキー"),
+    own("xn[oremap]", Takes::Words, "Keys of Visual", "ビジュアルのキー"),
+    own("ino[remap]", Takes::Words, "Keys of Insert", "インサートのキー"),
+    own("tno[remap]", Takes::Words, "Keys that work in terminals too", "ターミナルでも使えるキー"),
+    own("unm[ap]", Takes::Words, "Take a key of Normal and Visual away", "ノーマルとビジュアルのキーを外す"),
+    own("nun[map]", Takes::Words, "Take a key of Normal away", "ノーマルのキーを外す"),
+    own("vu[nmap]", Takes::Words, "Take a key of Visual away", "ビジュアルのキーを外す"),
+    own("xu[nmap]", Takes::Words, "Take a key of Visual away", "ビジュアルのキーを外す"),
+    own("iu[nmap]", Takes::Words, "Take a key of Insert away", "インサートのキーを外す"),
+    own("tunma[p]", Takes::Words, "Take a key of terminals away", "ターミナルのキーを外す"),
+    bang(own("com[mand]", Takes::Words, "Commands of your own", "自分で定義したコマンド")),
+    own("delc[ommand]", Takes::Words, "Take a command of your own away", "自分で定義したコマンドを消す"),
     ex("u[ndo]", Takes::Nothing, "session.reopen"),
     ex("checkh[ealth]", Takes::Nothing, "machine.doctor"),
     ex("Stop", Takes::Nothing, "agent.stop"),
@@ -255,6 +280,15 @@ enum Order {
     Set(&'static str, SettingValue),
     Tell(&'static str),
     Saved,
+    Map(Vec<Table>, Vec<Key>, Does),
+    /// The list of the maps of these modes.
+    Maps(Vec<Table>),
+    Define(String, String),
+    Undefine(String),
+    /// The list of one's own commands.
+    Commands,
+    /// Lines and keys that a command of one's own stands for.
+    Text(String),
 }
 
 /// How well a command fits what was typed, the best first.
@@ -364,6 +398,16 @@ impl Desk {
         if name.is_empty() && rest.is_empty() && count.is_some() {
             return Ok(Order::Line(count));
         }
+        if let Some(text) = self.own_command(name) {
+            return match (text.contains("<args>"), rest) {
+                (true, rest) => Ok(Order::Text(text.replace("<args>", rest))),
+                (false, "") => Ok(Order::Text(text.into())),
+                (false, _) => {
+                    let text = self.tr("“{}” takes nothing more", "「{}」の後には何も書けません");
+                    Err(text.replace("{}", name))
+                }
+            };
+        }
         let Some(ex) = Ex::find(name) else {
             return Err(self.no_such(line));
         };
@@ -421,6 +465,7 @@ impl Desk {
                     tree,
                 })
             }
+            Takes::Words if ex.runs.is_none() => self.read_definition(&full, rest),
             _ if rest.is_empty() => Ok(run(count).expect("the others are commands")),
             Takes::Session => Ok(Order::Go(self.session_named(rest)?, Where::Here)),
             Takes::Place => {
@@ -463,6 +508,129 @@ impl Desk {
                 _ => Order::NameSession(rest.into()),
             }),
         }
+    }
+
+    /// The maps, the colours and one's own commands.
+    fn read_definition(&self, name: &str, rest: &str) -> Result<Order, String> {
+        let tables = match name {
+            "map" | "noremap" | "unmap" => vec![Table::Normal, Table::Visual],
+            name if name.starts_with('n') => vec![Table::Normal],
+            name if name.starts_with(['v', 'x']) => vec![Table::Visual],
+            name if name.starts_with('i') => vec![Table::Insert],
+            _ => vec![Table::Terminal],
+        };
+        let (first, then) = rest
+            .split_once(char::is_whitespace)
+            .map_or((rest, ""), |(first, then)| (first, then.trim()));
+        match name {
+            "colorscheme" => {
+                let now = "appearance.colors";
+                Ok(match rest {
+                    "" => Order::Tell(now),
+                    rest => Order::Set(now, SettingValue::Text(rest.into())),
+                })
+            }
+            "command" if rest.is_empty() => Ok(Order::Commands),
+            "command" if !is_command_name(first) => {
+                let text = self.tr(
+                    "“{}” must begin with a capital and have letters alone",
+                    "「{}」は大文字で始まる英字だけの名前にしてください",
+                );
+                Err(text.replace("{}", first))
+            }
+            "command" if then.is_empty() => match self.own_command(first) {
+                Some(line) => Err(format!("{first}  {line}")),
+                None => Err(self.no_such(first)),
+            },
+            "command" => {
+                let is_line = then.starts_with([':', '<']);
+                let line = if is_line {
+                    then.into()
+                } else {
+                    format!(":{then}")
+                };
+                Ok(Order::Define(first.into(), line))
+            }
+            "delcommand" if self.own_command(first).is_some() => Ok(Order::Undefine(first.into())),
+            "delcommand" => Err(self.no_such(first)),
+            _ if rest.is_empty() => Ok(Order::Maps(tables)),
+            _ => self.read_map(tables, first, then, name.contains("unmap")),
+        }
+    }
+
+    fn read_map(
+        &self,
+        tables: Vec<Table>,
+        first: &str,
+        then: &str,
+        is_away: bool,
+    ) -> Result<Order, String> {
+        let leader = self.config.leader;
+        let keys = key::read(first, Some(leader)).map_err(|piece| {
+            let text = self.tr("“{}” is not a key", "「{}」というキーはありません");
+            text.replace("{}", &piece)
+        })?;
+        let does = match then {
+            _ if is_away => Does::Nothing,
+            "" => return Err(self.told_map(&tables, &keys)),
+            then => Does::read(then, leader).map_err(|name| self.no_such(&name))?,
+        };
+        for table in &tables {
+            let map = (*table, keys.clone(), does.clone());
+            let all = [&self.config.keys[..], &self.mapped].concat();
+            if let Some(command) = needed(&all, &map) {
+                let text = self.tr(
+                    "{keys} stays, or no key would be left for: {}",
+                    "{keys} は変更できません。「{}」のキーがなくなります",
+                );
+                let what = command::find(command).map_or("", |spec| spec.title(self.japanese));
+                return Err(text.replace("{keys}", first).replace("{}", what));
+            }
+            if let Some(problem) = refused(*table, &keys).filter(|_| !is_away) {
+                let (english, japanese) = problem.words();
+                let gap = if self.japanese { "" } else { " " };
+                return Err(format!("{first}{gap}{}", self.tr(english, japanese)));
+            }
+        }
+        Ok(Order::Map(tables, keys, does))
+    }
+
+    /// What keys do now, and where that comes from.
+    fn told_map(&self, tables: &[Table], keys: &[Key]) -> String {
+        let all = self.keymap.tables().iter();
+        let mut all = all
+            .filter(|(table, _)| tables.contains(table))
+            .flat_map(|(_, binds)| binds);
+        match all.find(|bind| bind.keys == keys) {
+            Some(bind) => {
+                let from = self.origin(bind.from);
+                format!("{}  {}  ({from})", written(keys), bind.does.written())
+            }
+            None => self
+                .tr("{} does nothing there", "{} には何も割り当てられていません")
+                .replace("{}", &written(keys)),
+        }
+    }
+
+    pub(super) fn origin(&self, from: Origin) -> &'static str {
+        match from {
+            Origin::Default | Origin::Before => self.tr("default", "デフォルト"),
+            Origin::Terminal => self.tr("terminal's configuration", "ターミナルの設定"),
+            Origin::File => self.tr("configuration file", "設定ファイル"),
+            Origin::Line => self.tr("this run", "今回のみ"),
+        }
+    }
+
+    /// What was defined last counts.
+    fn own_command(&self, name: &str) -> Option<&str> {
+        let mut all = self.own_commands();
+        let own = all.find(|(own, _)| *own == name)?;
+        Some(own.1)
+    }
+
+    pub(super) fn own_commands(&self) -> impl Iterator<Item = (&str, &str)> {
+        let all = self.commanded.iter().chain(&self.config.commands);
+        all.map(|(name, line)| (&**name, &**line))
     }
 
     fn no_session(&self) -> String {
@@ -738,9 +906,56 @@ impl Desk {
         }
     }
 
+    /// Lines, each begun with `:` and ended with `<CR>`, and keys between them.
+    pub(super) fn obey_text(&mut self, text: &str, out: &mut Vec<Effect>) {
+        if self.deep >= DEEPEST {
+            let text = self.tr(
+                "Too many maps and commands stand for each other",
+                "マップやコマンドが互いを呼び出し続けています",
+            );
+            return self.say(text, true);
+        }
+        self.deep += 1;
+        let mut rest = text;
+        while !rest.is_empty() {
+            let end = rest.to_ascii_lowercase().find("<cr>");
+            let (piece, after) = match end {
+                Some(end) => rest.split_at(end + "<cr>".len()),
+                None => (rest, ""),
+            };
+            if let Some(line) = piece.trim_start().strip_prefix(':') {
+                let line = &line[..line.len() - end.map_or(0, |_| "<cr>".len())];
+                // What the line before opened is filled by this one.
+                self.over.take_if(|over| matches!(over, Over::Picker(_)));
+                self.obey_line(line, out);
+            } else if let Ok(keys) = key::read(piece, Some(self.config.leader)) {
+                self.feed(&keys, out);
+            }
+            rest = after;
+        }
+        self.deep -= 1;
+    }
+
     fn obey(&mut self, order: Order, out: &mut Vec<Effect>) {
         match order {
             Order::Run(command, count) => self.execute(command, count, out),
+            Order::Map(tables, keys, does) => {
+                for table in tables {
+                    self.mapped.push((table, keys.clone(), does.clone()));
+                }
+                self.map_keys();
+            }
+            Order::Maps(tables) => self.list_keys(Listing::Maps(tables)),
+            Order::Commands => self.list_keys(Listing::Commands),
+            Order::Define(name, line) => {
+                self.commanded.retain(|(other, _)| *other != name);
+                self.commanded.push((name, line));
+            }
+            Order::Undefine(name) => {
+                self.commanded.retain(|(other, _)| *other != name);
+                self.config.commands.retain(|(other, _)| *other != name);
+            }
+            Order::Text(text) => self.obey_text(&text, out),
             Order::End {
                 sessions,
                 force,
@@ -1002,6 +1217,20 @@ impl Desk {
                 rows.push(((Fit::Title, 0), row));
             }
         }
+        for (name, line) in self.own_commands() {
+            if name.to_lowercase().starts_with(&words) && typed(query).name != name {
+                let row = Row {
+                    shown: PickerRow {
+                        text: name.into(),
+                        detail: line.into(),
+                        icon: Some("square-slash".into()),
+                        ..PickerRow::default()
+                    },
+                    go: Go::Line(name.into()),
+                };
+                rows.push(((Fit::Title, 0), row));
+            }
+        }
         rows.sort_by_key(|(order, _)| *order);
         rows.into_iter().map(|(_, row)| row).collect()
     }
@@ -1095,7 +1324,19 @@ impl Desk {
                     Some("settings"),
                 )
             }
-            Order::NoMarks | Order::Waiting | Order::Ends { .. } | Order::Saved => {
+            Order::Map(_, keys, does) => {
+                let does = title(does, self.japanese);
+                (format!("{}  {does}", written(keys)), Some("keyboard"))
+            }
+            Order::Define(name, line) => (format!(":{name}  {line}"), Some("square-slash")),
+            Order::Undefine(name) => (format!(":{name}"), Some("x")),
+            Order::Text(text) => (text.clone(), Some("square-slash")),
+            Order::NoMarks
+            | Order::Waiting
+            | Order::Ends { .. }
+            | Order::Saved
+            | Order::Maps(_)
+            | Order::Commands => {
                 let ex = Ex::find(typed(query).name);
                 (ex.map_or("", |ex| ex.title(self.japanese)).into(), None)
             }

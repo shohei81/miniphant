@@ -6,6 +6,7 @@ mod connect;
 mod context;
 mod diagnosis;
 mod end;
+mod help;
 mod keys;
 mod line;
 mod options;
@@ -29,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::key::{Key, symbols};
-use crate::keymap::Keymap;
+use crate::keymap::{Keymap, Map};
 use crate::layout::{HEAD, Layout, Space};
 use crate::palette::TerminalLook;
 use crate::pending::Commands;
@@ -45,7 +46,8 @@ use circle::{Asked, Came, Card};
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use end::{Closing, Ending};
-use keys::{Hold, Sequence};
+use help::Listing;
+use keys::{Hold, Resizing, Sequence};
 use options::{Preview, Written};
 use outbox::Posted;
 use overview::Group;
@@ -72,6 +74,13 @@ pub struct Desk {
     /// From the terminal's configuration.
     always: Vec<(Key, String)>,
     keymap: Keymap,
+    /// What `:map` and `:command` added, for as long as the app runs.
+    mapped: Vec<Map>,
+    commanded: Vec<(String, String)>,
+    /// How many maps and commands stand for each other right now.
+    deep: u32,
+    /// The day the new key was told to who used one of before, by the old one.
+    told: BTreeMap<String, u64>,
     japanese: bool,
     /// Keys are drawn as on a Mac.
     mac: bool,
@@ -86,6 +95,7 @@ pub struct Desk {
     sidebar: Sidebar,
     over: Option<Over>,
     sequence: Option<Sequence>,
+    resizing: Option<Resizing>,
     hold: Option<Hold>,
     search: Option<Search>,
     /// What was searched is marked until `<Esc>`.
@@ -188,6 +198,8 @@ pub struct Desk {
     mistyped: Option<Instant>,
     /// How often `<Esc>` was pressed in a row.
     escapes: u32,
+    /// Keys typed in Insert mode that may be the beginning of a map.
+    begun: Option<(Vec<Key>, Instant)>,
     /// When `q` led back to a live shell.
     left_shell: Option<Instant>,
     /// When text was last typed in a composer: a question that comes up
@@ -321,6 +333,8 @@ struct Pane {
     reading: bool,
     frozen: bool,
     text: Option<Reader>,
+    /// Which keys a list of them has.
+    listing: Listing,
     /// How many cells the list of keys, the overview or the subagents were
     /// written for.
     cells: Option<usize>,
@@ -517,6 +531,8 @@ struct Saved {
     known: Vec<Ended>,
     #[serde(default)]
     places: BTreeMap<char, Spot>,
+    #[serde(default)]
+    told: BTreeMap<String, u64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -559,6 +575,7 @@ impl Desk {
                 ended: VecDeque::new(),
                 known: Vec::new(),
                 places: BTreeMap::new(),
+                told: BTreeMap::new(),
             });
         let Saved {
             layout, mut panes, ..
@@ -589,7 +606,11 @@ impl Desk {
             preview: None,
             terminal_look: TerminalLook::default(),
             always: Vec::new(),
-            keymap: Keymap::new(&Config::default(), &[]),
+            keymap: Keymap::default(),
+            mapped: Vec::new(),
+            commanded: Vec::new(),
+            deep: 0,
+            told: saved.told,
             japanese: false,
             machines: Vec::new(),
             start_options: HashMap::new(),
@@ -606,6 +627,7 @@ impl Desk {
             },
             over: None,
             sequence: None,
+            resizing: None,
             hold: None,
             search: None,
             marks: false,
@@ -659,11 +681,12 @@ impl Desk {
             last_key: None,
             mistyped: None,
             escapes: 0,
+            begun: None,
             left_shell: None,
             typed_at: None,
             copied: None,
         };
-        desk.write_help();
+        desk.map_keys();
         desk
     }
 
@@ -720,6 +743,7 @@ impl Desk {
             ended: self.ended.clone(),
             known: self.known(),
             places: self.places.clone(),
+            told: self.told.clone(),
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
@@ -733,7 +757,7 @@ impl Desk {
     }
 
     fn map_keys(&mut self) {
-        self.keymap = Keymap::new(&self.config, &self.always);
+        self.keymap = Keymap::new(&self.config, &self.always, &self.mapped, self.mac);
         self.sequence = None;
         self.write_help();
     }
@@ -741,6 +765,7 @@ impl Desk {
     /// How keys are drawn: as on a Mac, or as elsewhere.
     pub fn set_symbols(&mut self, mac: bool) {
         self.mac = mac;
+        self.map_keys();
     }
 
     /// Titles and messages in Japanese rather than English.

@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use super::Desk;
 use super::connect::PAUSE;
-use crate::key::{Code, Key};
+use crate::key::Key;
+use crate::keymap::Scope;
 use crate::{
     AskCard, CardChoice, ChoiceKind, Circle, CircleAct, CircleConfirm, CircleDevice, CircleRow,
     Effect, JoinRequest, Joining, LetIn, Machine, Response, icon,
@@ -221,26 +222,30 @@ impl Desk {
             return;
         };
         let last = choices.len() as u32 - 1;
-        let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
-        let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
-        let typed = key.text();
-        let to = if typed == Some('j') || down.contains(&key) {
+        let among = [
+            "card.next",
+            "card.previous",
+            "card.answer",
+            "card.yes",
+            "card.no",
+            "card.leave",
+        ];
+        let command = self.keymap.means(Scope::Card, key, &among);
+        let to = if command == Some("card.next") {
             chosen.map_or(0, |at| (at + 1).min(last))
-        } else if typed == Some('k') || up.contains(&key) {
+        } else if command == Some("card.previous") {
             chosen.map_or(last, |at| at.saturating_sub(1))
         } else {
-            let number = typed.and_then(|c| c.to_digit(10)?.checked_sub(1));
-            let answer = match typed {
-                Some('y') => Some(0),
-                Some('n') => Some(last),
+            let answer = match command {
+                Some("card.yes") => Some(0),
                 // The last one gives nothing away.
-                _ if key.is(Code::Esc) || key == Key::ctrl('c') => Some(last),
-                _ if key.is(Code::Enter) => chosen,
-                _ => number.filter(|at| *at <= last),
+                Some("card.no" | "card.leave") => Some(last),
+                Some(_) => chosen,
+                None => self.answer_of(key).filter(|at| *at <= last),
             };
             if let Some(answer) = answer {
                 self.answer_question(answer, out);
-            } else if !key.is(Code::Enter) {
+            } else if command.is_none() {
                 self.mistyped = Some(Instant::now());
             }
             return;

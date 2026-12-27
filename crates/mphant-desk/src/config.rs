@@ -33,21 +33,24 @@
 //! waiting = "~/sounds/request.mp3"
 //! done = "~/sounds/done.mp3"
 //!
-//! [keys.normal]             # while the app's keys work
+//! [keys.normal]             # and insert, visual, text, list, picker, card, as the modes are
 //! "<leader>wl" = "window.right"
 //! "<C-w>x" = ""             # takes a default away
+//! "<leader>r" = ":vs<CR>:New claude<CR>"
 //!
-//! [keys.always]             # everywhere, in an agent's text and in an editor too
+//! [keys.terminal]           # everywhere, in an agent's text and in an editor too
 //! "cmd+l" = "window.right"
 //!
-//! [keys.reading]            # in a text or a conversation
-//! "J" = "read.next_message"
+//! [commands]                # of one's own, for the command line
+//! Review = ":vs<CR>:New claude<CR>"
 //! ```
 
-use toml::{Table, Value};
+use toml::Value;
 
+use crate::command::{self, Does, Table};
 use crate::key::{self, Key};
-use crate::{command, themes};
+use crate::keymap::Map;
+use crate::themes;
 
 /// The file as the app writes it for a user who has none yet: every setting
 /// with its default, commented out, so that it changes nothing.
@@ -158,18 +161,15 @@ fn number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_integer().map(|whole| whole as f64))
 }
 
-/// A key binding of the file: a command, or none when it takes a default
-/// away.
-pub(crate) type Bound = (Vec<Key>, Option<&'static str>);
-
 /// All the file says.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Config {
     pub options: Options,
     pub leader: Key,
-    pub normal: Vec<Bound>,
-    pub always: Vec<Bound>,
-    pub reading: Vec<Bound>,
+    /// In the order they stand.
+    pub keys: Vec<Map>,
+    /// The user's own commands: a name, and the line it stands for.
+    pub commands: Vec<(String, String)>,
 }
 
 impl Default for Config {
@@ -177,9 +177,8 @@ impl Default for Config {
         Self {
             options: Options::default(),
             leader: ' '.into(),
-            normal: Vec::new(),
-            always: Vec::new(),
-            reading: Vec::new(),
+            keys: Vec::new(),
+            commands: Vec::new(),
         }
     }
 }
@@ -197,7 +196,7 @@ pub(crate) struct Problem {
 /// Reads the file. None when it is no TOML at all; the sentences say what is
 /// wrong either way.
 pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>) {
-    let table: Table = match text.parse() {
+    let table: toml::Table = match text.parse() {
         Ok(table) => table,
         Err(error) => {
             let error: toml::de::Error = error;
@@ -232,6 +231,7 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>)
     for (name, value) in &table {
         reader.top(name, value);
     }
+    reader.keep_needed();
     (Some(reader.config), reader.problems)
 }
 
@@ -309,17 +309,25 @@ impl Reader {
                     self.setting(&format!("{name}.{key}"), value);
                 }
             }
+            ("commands", Value::Table(table)) => {
+                for (name, line) in table {
+                    self.command(name, line);
+                }
+            }
             ("keys", Value::Table(table)) => {
                 for (scope, value) in table {
                     self.keys(scope, value);
                 }
             }
-            ("agents" | "appearance" | "shell" | "sound" | "terminal" | "text" | "keys", _) => self
-                .wrong(
-                    name,
-                    &format!("a section, [{name}]"),
-                    &format!("[{name}]というセクション"),
-                ),
+            (
+                "agents" | "appearance" | "shell" | "sound" | "terminal" | "text" | "commands"
+                | "keys",
+                _,
+            ) => self.wrong(
+                name,
+                &format!("a section, [{name}]"),
+                &format!("[{name}]というセクション"),
+            ),
             _ => self.unknown(name),
         }
     }
@@ -416,9 +424,9 @@ impl Reader {
 
     fn keys(&mut self, scope: &str, value: &Value) {
         let section = format!("keys.{scope}");
-        if !matches!(scope, "normal" | "always" | "reading") {
+        let Some(mode) = Table::named(scope) else {
             return self.unknown(&section);
-        }
+        };
         let Value::Table(table) = value else {
             return self.wrong(
                 &section,
@@ -426,20 +434,14 @@ impl Reader {
                 &format!("[{section}]というセクション"),
             );
         };
-        for (written, command) in table {
-            let Some(bound) = self.bound(&section, written, command) else {
-                continue;
-            };
-            match scope {
-                "normal" => &mut self.config.normal,
-                "always" => &mut self.config.always,
-                _ => &mut self.config.reading,
+        for (written, does) in table {
+            if let Some(map) = self.map(&section, mode, written, does) {
+                self.config.keys.push(map);
             }
-            .push(bound);
         }
     }
 
-    fn bound(&mut self, section: &str, written: &str, command: &Value) -> Option<Bound> {
+    fn map(&mut self, section: &str, mode: Table, written: &str, does: &Value) -> Option<Map> {
         let keys = match key::read(written, Some(self.config.leader)) {
             Ok(keys) => keys,
             Err(piece) => {
@@ -450,34 +452,129 @@ impl Reader {
                 return None;
             }
         };
-        if section == "keys.always" && !keys[0].is_chord() {
+        if let Some(problem) = refused(mode, &keys) {
+            let (english, japanese) = problem.words();
             self.problem(
-                format!("[{section}] “{written}” must start with Ctrl, Alt, Cmd or a function key, or it could not be typed any more."),
-                format!("[{section}]「{written}」はCtrl、Alt、Cmd、ファンクションキーのどれかで始めてください。そうしないと文字を入力できなくなります。"),
+                format!("[{section}] “{written}” {english}"),
+                format!("[{section}]「{written}」{japanese}"),
             );
             return None;
         }
-        let Some(name) = command.as_str() else {
+        let Some(does) = does.as_str() else {
             self.problem(
-                format!("[{section}] “{written}” must have the name of a command in quotes."),
+                format!("[{section}] “{written}” must have the name of a command, a line or keys, in quotes."),
                 format!(
-                    "[{section}]「{written}」にはコマンドの名前を引用符で囲んで書いてください。"
+                    "[{section}]「{written}」にはコマンドの名前、コマンドライン、キーのどれかを引用符で囲んで書いてください。"
                 ),
             );
             return None;
         };
-        if name.is_empty() {
-            return Some((keys, None));
+        match Does::read(does, self.config.leader) {
+            Ok(does) => Some((mode, keys, does)),
+            Err(name) => {
+                self.problem(
+                    format!("[{section}] “{written}”: there is no command “{name}”."),
+                    format!("[{section}]「{written}」: 「{name}」というコマンドはありません。"),
+                );
+                None
+            }
         }
-        let Some(spec) = command::find(name) else {
-            self.problem(
-                format!("[{section}] “{written}”: there is no command “{name}”."),
-                format!("[{section}]「{written}」: 「{name}」というコマンドはありません。"),
-            );
-            return None;
-        };
-        Some((keys, Some(spec.name)))
     }
+
+    fn command(&mut self, name: &str, line: &Value) {
+        let Some(line) = line.as_str().filter(|line| !line.trim().is_empty()) else {
+            return self.wrong(
+                &format!("commands.{name}"),
+                "a line such as \":vs<CR>\"",
+                "\":vs<CR>\"のようなコマンドライン",
+            );
+        };
+        if !is_command_name(name) {
+            return self.problem(
+                format!("[commands] “{name}” must begin with a capital and have letters alone."),
+                format!("[commands]「{name}」は大文字で始まる英字だけの名前にしてください。"),
+            );
+        }
+        self.config.commands.push((name.into(), line.into()));
+    }
+
+    /// What must stay possible keeps its key when the file leaves none for it.
+    fn keep_needed(&mut self) {
+        let all = &self.config.keys;
+        let lost = all
+            .iter()
+            .enumerate()
+            .filter_map(|(at, map)| Some((at, needed(all, map)?)));
+        let lost: Vec<_> = lost.collect();
+        for (at, command) in lost.into_iter().rev() {
+            let (mode, keys, _) = self.config.keys.remove(at);
+            let keys = key::written(&keys);
+            let what = |japanese| command::find(command).map_or("", |spec| spec.title(japanese));
+            self.problem(
+                format!(
+                    "[keys.{}] “{keys}” stays as it is, or no key would be left for: {}.",
+                    mode.name(),
+                    what(false)
+                ),
+                format!(
+                    "[keys.{}]「{keys}」は変更していません。変更すると「{}」のキーがなくなります。",
+                    mode.name(),
+                    what(true)
+                ),
+            );
+        }
+    }
+}
+
+/// Why keys cannot be bound in a mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// They would take a character away from what is typed.
+    Text,
+    /// Only one key at a time counts there.
+    Several,
+}
+
+impl Refusal {
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Text => (
+                "must start with Ctrl, Alt, Cmd or a function key, or it could not be typed any more.",
+                "はCtrl、Alt、Cmd、ファンクションキーのどれかで始めてください。そうしないと文字を入力できなくなります。",
+            ),
+            Self::Several => ("must be one key.", "に使えるキーは1つだけです。"),
+        }
+    }
+}
+
+/// What would have no key any more if these did something else in this mode.
+pub(crate) fn needed(all: &[Map], (mode, keys, does): &Map) -> Option<&'static str> {
+    let mut needed = command::NEEDED.iter();
+    let (_, _, command) = needed
+        .find(|(table, written, _)| table == mode && key::parse(written).as_ref() == Some(keys))?;
+    let runs = |does: &Does| *does == Does::Command(command);
+    let has_other = all
+        .iter()
+        .any(|(table, other, does)| table == mode && other != keys && runs(does));
+    (!runs(does) && !has_other).then_some(command)
+}
+
+pub(crate) fn refused(mode: Table, keys: &[Key]) -> Option<Refusal> {
+    let is_text = keys[0].text().is_some();
+    match mode {
+        Table::Terminal if !keys[0].is_chord() => Some(Refusal::Text),
+        // `jk` can still be typed slowly, a letter alone not at all.
+        Table::Insert if is_text && keys.len() == 1 => Some(Refusal::Text),
+        Table::Picker if is_text => Some(Refusal::Text),
+        Table::Picker | Table::Card if keys.len() > 1 => Some(Refusal::Several),
+        _ => None,
+    }
+}
+
+/// As Vim has it for those of one's own.
+pub(crate) fn is_command_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 #[cfg(test)]
@@ -545,22 +642,30 @@ mod tests {
                 sidebar_right: true,
             }
         );
-        assert_eq!(config.normal.len(), 2);
-        assert_eq!(config.normal[0].1, None);
-        assert_eq!(key::written(&config.normal[1].0), "<Space>wl");
-        assert_eq!(key::written(&config.always[0].0), "<D-l>");
+        let written: Vec<_> = config
+            .keys
+            .iter()
+            .map(|(table, keys, does)| (table.name(), key::written(keys), does.written()))
+            .collect();
+        let written: Vec<_> = written.iter().map(|(a, b, c)| (*a, &**b, &**c)).collect();
+        // Sections of before are those that took their place.
         assert_eq!(
-            config.reading,
-            [(vec!['J'.into()], Some("read.next_message"))]
+            written,
+            [
+                ("terminal", "<D-l>", "window.right"),
+                ("normal", "<C-w>x", ""),
+                ("normal", "<Space>wl", "window.right"),
+                ("text", "J", "read.next_message"),
+            ]
         );
     }
 
     #[test]
     fn the_leader_counts_for_all_keys_wherever_it_stands() {
         let config = good("[keys.normal]\n\"<leader>x\" = \"tab.new\"\n");
-        assert_eq!(key::written(&config.normal[0].0), "<Space>x");
+        assert_eq!(key::written(&config.keys[0].1), "<Space>x");
         let config = good("leader = \"ctrl+a\"\n[keys.normal]\n\"<leader>x\" = \"tab.new\"\n");
-        assert_eq!(key::written(&config.normal[0].0), "<C-a>x");
+        assert_eq!(key::written(&config.keys[0].1), "<C-a>x");
     }
 
     #[test]
@@ -586,7 +691,7 @@ mod tests {
         };
         assert_eq!(others, Options::default());
         assert_eq!(config.leader, ' '.into());
-        assert_eq!(config.normal.len(), 2);
+        assert_eq!(config.keys.len(), 8);
     }
 
     #[test]
@@ -605,15 +710,14 @@ mod tests {
             "<leader>y" = "tab.new"
             [keys.always]
             "x" = "tab.new"
-            [keys.insert]
+            [keys.pending]
             "#,
             false,
         );
         let config = config.expect("the file is read");
         assert_eq!(config.options.hint_ms, 200);
         assert!(!config.options.vim);
-        assert_eq!(config.normal.len(), 1);
-        assert_eq!(config.always, []);
+        assert_eq!(config.keys.len(), 1);
         for part in [
             "“hint_ms” must be a whole number",
             "no setting “colour”",
@@ -622,7 +726,7 @@ mod tests {
             "no command “window.explode”",
             "“<foo>” is not a key",
             "“x” must start with Ctrl",
-            "no setting “keys.insert”",
+            "no setting “keys.pending”",
         ] {
             assert!(
                 problems.iter().any(|problem| problem.text.contains(part)),

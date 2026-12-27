@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use super::compose::Draft;
 use super::run::{New, Where};
 use super::{Desk, Over, label};
-use crate::key::{Key, symbols};
 use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start, below};
 use crate::{
     Effect, Harness, HarnessRow, HarnessState, Machine, Model, NewWorktree, PickerRow, SessionRef,
@@ -284,7 +283,7 @@ impl Desk {
             part,
             icon,
             text,
-            key: symbols(&[key(part)], self.mac),
+            key: self.key_of_part(part),
             open: open == Some(part),
             on: None,
         };
@@ -315,7 +314,7 @@ impl Desk {
             part,
             icon: (part == StripPart::Branch).then(|| icon::BRANCH.into()),
             text: text.into(),
-            key: symbols(&[key(part)], self.mac),
+            key: self.key_of_part(part),
             open: open == Some(part),
             on,
         };
@@ -421,6 +420,12 @@ impl Desk {
         });
         let of = model.map_or_else(|| label(info), |model| model.title.clone());
         title.replace("{}", &of)
+    }
+
+    fn key_of_part(&self, part: StripPart) -> String {
+        let command = PARTS.iter().find(|(_, other)| *other == part);
+        let keys = command.and_then(|(name, _)| self.keys_of(name));
+        keys.unwrap_or_default()
     }
 
     // ── Choosing ───────────────────────────────────────────────────────
@@ -1089,27 +1094,17 @@ impl Desk {
     }
 }
 
-/// What lists a part's choices.
-fn key(part: StripPart) -> Key {
-    Key::ctrl(match part {
-        StripPart::Agent => 'a',
-        StripPart::Model => 'o',
-        StripPart::Effort => 'e',
-        StripPart::Machine => 'r',
-        StripPart::Worktree => 'g',
-        StripPart::Branch => 'b',
-    })
-}
+/// The commands that list a part's choices.
+pub(super) const PARTS: [(&str, StripPart); 6] = [
+    ("pick.agent", StripPart::Agent),
+    ("pick.model", StripPart::Model),
+    ("pick.effort", StripPart::Effort),
+    ("pick.machine", StripPart::Machine),
+    ("pick.worktree", StripPart::Worktree),
+    ("pick.branch", StripPart::Branch),
+];
 
-pub(super) fn part_of(pressed: Key) -> Option<StripPart> {
-    [
-        StripPart::Agent,
-        StripPart::Model,
-        StripPart::Effort,
-        StripPart::Machine,
-        StripPart::Worktree,
-        StripPart::Branch,
-    ]
-    .into_iter()
-    .find(|part| key(*part) == pressed)
+pub(super) fn part_of(command: &str) -> Option<StripPart> {
+    let part = PARTS.iter().find(|(name, _)| *name == command);
+    part.map(|(_, part)| *part)
 }

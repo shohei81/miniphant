@@ -89,7 +89,7 @@ fn closing_a_window_ends_nothing_and_the_last_one_stays() {
     let effects = app.runs("window.close").to_vec();
     assert_eq!(effects, []);
     assert_eq!(app.views(), ["1*"]);
-    assert_eq!(app.message(), "shell  dotfiles goes on. ^^ shows it again");
+    assert_eq!(app.message(), "shell  dotfiles goes on. ␣bb shows it again");
     app.runs("window.close");
     assert_eq!(app.views(), ["1*"]);
     let last = "This is the last window. :qa quits, and sessions go on";
@@ -796,7 +796,7 @@ fn commands_come_with_their_keys_and_in_the_users_language() {
             .find(|command| command.name == "window.right")
             .unwrap()
     };
-    assert_eq!(find(&app).keys, ["<C-l>", "<C-w>l", "<Space>wl", "<D-l>"]);
+    assert_eq!(find(&app).keys, ["<C-l>", "<D-l>", "<C-w>l", "<Space>wl"]);
     assert_eq!(find(&app).title, "Go right");
     app.desk.set_japanese(true);
     assert_eq!(find(&app).title, "右へ");
@@ -956,7 +956,7 @@ fn keys_are_drawn_in_the_systems_symbols() {
         split.unwrap()
     };
     app.desk.set_symbols(true);
-    assert_eq!(split(&app).shown, ["⌃w v", "␣wv", "␣|"]);
+    assert_eq!(split(&app).shown, ["⌃w v", "␣wv", "␣|", "⌘d"]);
     app.desk.set_symbols(false);
     assert_eq!(split(&app).shown, ["^w v", "␣wv", "␣|"]);
     assert_eq!(split(&app).keys, ["<C-w>v", "<Space>wv", "<Space>|"]);

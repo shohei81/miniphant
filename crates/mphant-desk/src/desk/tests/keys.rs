@@ -595,7 +595,11 @@ fn keys_and_names_of_before_go_on_where_nothing_took_them() {
         let command = commands.into_iter().find(|command| command.name == name);
         command.unwrap().keys
     };
-    assert_eq!(named(&app, "session.rename"), ["<Space>br"], "in no list");
+    assert_eq!(
+        named(&app, "session.rename"),
+        ["<Space>br", "r"],
+        "in no list"
+    );
     let problems = app.desk.configure(
         "[keys.normal]\n\"<leader>ar\" = \"tab.new\"\n\"<leader>x\" = \"session.last\"\n",
     );

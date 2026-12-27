@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use super::read::ruler;
 use super::{Asks, Content, Desk, Over, Pane};
 use crate::key::symbols;
-use crate::keymap::Scope;
 use crate::layout::HEAD;
 use crate::motion::Lines;
 use crate::picker::Kind;
@@ -638,7 +637,7 @@ impl Desk {
             && let Some((from, _)) = sequence.motion
         {
             hints = self.keymap.hints(
-                Scope::Reading,
+                sequence.scope,
                 &sequence.keys[from..],
                 self.japanese,
                 self.mac,

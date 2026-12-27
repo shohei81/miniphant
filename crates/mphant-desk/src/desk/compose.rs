@@ -10,8 +10,9 @@ use super::outbox::is_command;
 use super::past::Ended;
 use super::talk::running;
 use super::{Content, Desk, Pane, label};
+use crate::command::{self, Does};
 use crate::editor::{Did, Editor};
-use crate::key::{Code, Key, symbols};
+use crate::key::{self, Code, Key, symbols};
 use crate::keymap::Scope;
 use crate::motion::length;
 use crate::picker::short;
@@ -26,6 +27,9 @@ use crate::{
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
 const TYPING: Duration = Duration::from_millis(500);
+
+/// How long the first keys of a map wait for the others while one writes.
+const BEGUN: Duration = Duration::from_secs(1);
 
 /// What names another session in a message, after `@` and before its number.
 const SESSION: &str = "session:";
@@ -616,8 +620,18 @@ impl Desk {
 
     // ── Keys ───────────────────────────────────────────────────────────
 
+    /// The composer's mode, for its keys.
+    pub(super) fn composer_scope(&self) -> Scope {
+        let draft = self.draft_of(self.pane());
+        match draft.map(|draft| &draft.editor) {
+            Some(editor) if editor.is_insert() => Scope::Insert,
+            Some(editor) if editor.selects_lines().is_some() => Scope::ComposerVisual,
+            _ => Scope::Composer,
+        }
+    }
+
     /// False when the key belongs to the native field.
-    pub(super) fn composer_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+    pub(super) fn composer_key(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) -> bool {
         if self.writes_own(self.pane()) {
             return self.own_words_key(key, out);
         }
@@ -631,7 +645,7 @@ impl Desk {
         let taken = if is_insert {
             self.insert_key(key, out)
         } else {
-            self.command_key(key, out);
+            self.command_key(key, event, out);
             true
         };
         if taken {
@@ -642,123 +656,223 @@ impl Desk {
 
     fn insert_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
         self.typed_at = Some(Instant::now());
+        let has_offers = self.has_offers();
+        if has_offers {
+            let moves = ["pick.next", "pick.previous"];
+            if let Some(command) = self.keymap.means(Scope::Picker, key, &moves) {
+                self.choose_offer(command == "pick.next");
+                return true;
+            }
+        }
+        // `jk` may stand for something, though both are typed.
+        let begun = self.begun.take();
+        let begun = begun.filter(|(_, since)| since.elapsed() < BEGUN);
+        let mut keys = begun.map_or_else(Vec::new, |(keys, _)| keys);
+        keys.push(key);
+        let mut hit = self.keymap.look(Scope::Insert, &keys);
+        if !hit.any() && keys.len() > 1 {
+            keys.drain(..keys.len() - 1);
+            hit = self.keymap.look(Scope::Insert, &keys);
+        }
+        if let Some(bind) = hit.bind {
+            let bind = bind.clone();
+            let typed = keys[..keys.len() - 1].iter();
+            let typed = typed.filter(|key| key.text().is_some()).count() as u32;
+            if let Some(draft) = self.draft_here().filter(|_| typed > 0) {
+                draft.editor.replace_before(typed, "");
+            }
+            return match bind.does {
+                Does::Command(name) if name.starts_with("insert.") => {
+                    self.insert_command(name, out)
+                }
+                _ => {
+                    self.run_bind(&bind, None, out);
+                    true
+                }
+            };
+        }
+        let is_dead = hit.dead;
+        if hit.more {
+            self.begun = Some((keys, Instant::now()));
+            return key.text().is_none();
+        }
+        if is_agents(key) {
+            if !is_dead {
+                self.press(key, out);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn has_offers(&mut self) -> bool {
+        self.draft_here()
+            .and_then(|draft| draft.offering.as_ref())
+            .is_some_and(|offering| !offering.rows.is_empty())
+    }
+
+    fn choose_offer(&mut self, down: bool) {
+        let offering = self.draft_here().and_then(|draft| draft.offering.as_mut());
+        if let Some(offering) = offering {
+            let count = offering.rows.len();
+            let by = if down { 1 } else { count - 1 };
+            offering.chosen = (offering.chosen + by) % count;
+        }
+    }
+
+    /// What the keys of Insert mode do. False when the key belongs to the native
+    /// field after all.
+    pub(super) fn insert_command(&mut self, command: &str, out: &mut Vec<Effect>) -> bool {
+        let has_offers = self.has_offers();
         let vim = self.config.options.vim;
+        if self.writes_own(self.pane()) && command == "insert.send" {
+            self.answer_in_words(out);
+            return true;
+        }
         let Some(draft) = self.draft_here() else {
-            return false;
+            self.only_in_conversations();
+            return true;
         };
-        let has_offers = draft
-            .offering
-            .as_ref()
-            .is_some_and(|offering| !offering.rows.is_empty());
-        let is_line = |code: Code| {
-            let shift = Key {
-                shift: true,
-                ..code.into()
-            };
-            let alt = Key {
-                alt: true,
-                ..code.into()
-            };
-            key == shift || key == alt
-        };
-        let up = key.is(Code::Up) || key == Key::ctrl('p') || has_offers && key == Key::ctrl('k');
-        let down =
-            key.is(Code::Down) || key == Key::ctrl('n') || has_offers && key == Key::ctrl('j');
-        if is_send(key) {
-            if has_offers {
-                self.take_offer(None, true, out);
-            } else {
-                self.send(out);
+        match command {
+            "insert.send" if has_offers => self.take_offer(None, true, out),
+            "insert.send" => self.send(out),
+            "insert.newline" => draft.editor.write("\n"),
+            "insert.complete" => self.take_offer(None, false, out),
+            "insert.earlier" if draft.editor.on_first_line() => return self.go_back(true),
+            "insert.later" if draft.editor.on_last_line() => return self.go_back(false),
+            "insert.leave" => {
+                if vim {
+                    draft.offering = None;
+                    draft.editor.end_insert();
+                } else if has_offers {
+                    draft.declined = draft.offering.take().map(|offering| offering.word);
+                } else if !self.stop(out) {
+                    // As in a shell: the app's keys work there.
+                    self.pane_mut().reading = self.draft_ahead(self.pane()).is_none();
+                }
             }
-        } else if (up || down) && has_offers {
-            if let Some(offering) = &mut draft.offering {
-                let count = offering.rows.len();
-                let by = if down { 1 } else { count - 1 };
-                offering.chosen = (offering.chosen + by) % count;
-            }
-        } else if is_line(Code::Enter) || key == Key::ctrl('j') {
-            draft.editor.write("\n");
-        } else if key.is(Code::Tab) {
-            self.take_offer(None, false, out);
-        } else if up && draft.editor.on_first_line() || down && draft.editor.on_last_line() {
-            return self.go_back(up);
-        } else if key.is(Code::Esc) {
-            if vim {
-                draft.offering = None;
-                draft.editor.end_insert();
-            } else if has_offers {
-                draft.declined = draft.offering.take().map(|offering| offering.word);
-            } else if !self.stop(out) {
-                // As in a shell: the app's keys work there.
-                self.pane_mut().reading = self.draft_ahead(self.pane()).is_none();
-            }
-        } else if key == Key::ctrl('w') {
-            draft.editor.delete_word();
-        } else if key == Key::ctrl('u') {
-            draft.editor.delete_line_start();
-        } else if key == Key::ctrl('c') {
-            self.clear_or_stop(out);
-        } else if is_agents(key) {
-            self.press(key, out);
-        } else {
-            return false;
+            "insert.delete_word" => draft.editor.delete_word(),
+            "insert.delete_line" => draft.editor.delete_line_start(),
+            "insert.clear" => self.clear_or_stop(out),
+            _ => return false,
         }
         true
     }
 
-    fn command_key(&mut self, key: Key, out: &mut Vec<Effect>) {
+    fn command_key(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) {
+        let scope = self.composer_scope();
+        let ends = ["read.cancel", "agent.interrupt"];
+        let ends = self.keymap.means(scope, key, &ends).is_some();
         let Some(draft) = self.draft_here() else {
             return;
         };
-        let editor = &mut draft.editor;
-        if key == Key::ctrl('c') {
-            if editor.is_busy() {
-                editor.give_up();
+        if !draft.editor.waits() {
+            return self.begin_edit(key, event, out);
+        }
+        if ends {
+            return draft.editor.give_up();
+        }
+        if draft.editor.awaits_any() {
+            return self.edit(key, out);
+        }
+        // The rest of a command under way: a key that was moved means there what
+        // it means elsewhere.
+        let hit = self.keymap.look(scope, &[key]);
+        let spec = hit.command().and_then(command::find);
+        let typed = spec.filter(|spec| spec.edits()).map(command::Spec::typed);
+        match typed.and_then(key::parse) {
+            Some(typed) => self.edit_with(None, &typed, out),
+            None if hit.dead => {}
+            None => self.edit(key, out),
+        }
+    }
+
+    /// Hands a command to the field, with its number before it.
+    pub(super) fn edit_with(&mut self, count: Option<u32>, keys: &[Key], out: &mut Vec<Effect>) {
+        for digit in count
+            .into_iter()
+            .flat_map(|count| count.to_string().into_bytes())
+        {
+            self.edit(char::from(digit).into(), out);
+        }
+        for key in keys {
+            self.edit(*key, out);
+        }
+        // A number alone is no command.
+        let is_done = keys.is_empty();
+        if let Some(draft) = self.draft_here().filter(|_| is_done) {
+            draft.editor.give_up();
+        }
+    }
+
+    /// `<Esc>` and what else means the same: takes back what is begun, and
+    /// nothing else.
+    pub(super) fn cancel_begun(&mut self, out: &mut Vec<Effect>) {
+        if !self.in_composer() {
+            return self.escape(out);
+        }
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        if draft.editor.is_busy() {
+            draft.editor.give_up();
+        } else {
+            self.marks = false;
+            self.say_what_stops();
+        }
+    }
+
+    /// `<C-c>` in Normal mode: stops the agent and leaves the draft, unless
+    /// something is begun.
+    pub(super) fn interrupt_agent(&mut self, out: &mut Vec<Effect>) {
+        if self.in_composer()
+            && let Some(draft) = self.draft_here()
+        {
+            if draft.editor.is_busy() {
+                draft.editor.give_up();
             } else if draft.waits {
                 draft.waits = false;
             } else {
                 self.stop(out);
             }
-            return;
+        } else if self.is_chat(self.pane()) && !self.sidebar.focused {
+            self.stop(out);
+        } else {
+            self.cancel_begun(out);
         }
-        if key.is(Code::Esc) {
-            if editor.is_busy() {
-                editor.give_up();
-            } else {
-                self.marks = false;
-                self.say_what_stops();
-            }
-            return;
-        }
-        if !editor.waits() {
-            let is_visual = editor.selects_lines().is_some();
-            if self.begins(Scope::Composer, key, out) {
-                return;
-            }
-            let scrolls = match key.code {
-                Code::Char('d') if key.ctrl => "read.half_down",
-                Code::Char('u') if key.ctrl => "read.half_up",
-                Code::Char('f') if key.ctrl => "read.page_down",
-                Code::Char('b') if key.ctrl => "read.page_up",
-                Code::PageDown => "read.page_down",
-                Code::PageUp => "read.page_up",
-                Code::Char('/') if !is_visual => "read.search",
-                Code::Char('?') if !is_visual => "read.search_back",
-                Code::Char('n') if key.text().is_some() && !is_visual => "read.next_match",
-                Code::Char('N') if key.text().is_some() && !is_visual => "read.previous_match",
-                _ => "",
-            };
-            if !scrolls.is_empty() {
-                return self.read_talk(scrolls, None, out);
-            }
-            if is_send(key) {
-                return self.send(out);
-            }
-            if key.code == Code::Tab && key.shift {
-                return self.press(key, out);
+    }
+
+    /// Out of whatever runs in the terminal here, or of Insert mode.
+    pub(super) fn leave_terminal(&mut self, out: &mut Vec<Effect>) {
+        if self.popup(self.pane()).is_some() {
+            let pane = self.pane_mut();
+            pane.dialog = false;
+            pane.by_hand = false;
+            pane.escaped = false;
+            if self.popup(self.pane()).is_some() {
+                self.pane_mut().hidden = true;
             }
         }
-        self.edit(key, out);
+        let pane = self.pane();
+        if self.has_composer(pane) {
+            let vim = self.config.options.vim;
+            if let Some(draft) = self.draft_here().filter(|_| vim) {
+                draft.offering = None;
+                draft.editor.end_insert();
+            }
+        } else if matches!(pane.content, Content::Session(_)) && !pane.frozen && !self.is_chat(pane)
+        {
+            self.leave_shell(out);
+        }
+    }
+
+    /// Shift-Tab in the agent's own field, which changes its mode.
+    pub(super) fn press_next_mode(&mut self, out: &mut Vec<Effect>) {
+        let key = Key {
+            shift: true,
+            ..Code::Tab.into()
+        };
+        self.press(key, out);
     }
 
     /// A key of a command in Normal or Visual mode.
@@ -788,7 +902,7 @@ impl Desk {
     }
 
     /// Presses a key in the agent's own terminal.
-    fn press(&mut self, key: Key, out: &mut Vec<Effect>) {
+    pub(super) fn press(&mut self, key: Key, out: &mut Vec<Effect>) {
         if let Content::Session(session) = &self.pane().content {
             out.push(Effect::Press {
                 session: session.clone(),
@@ -816,19 +930,22 @@ impl Desk {
         if self.escapes < 2 || !self.may_stop(self.pane()) {
             return;
         }
-        let keys = symbols(&[Key::ctrl('c')], self.mac);
-        let text = match self.keys_of("agent.stop") {
-            Some(also) => self
+        let keys = ["agent.interrupt", "agent.stop"].map(|command| self.keys_of(command));
+        let mut keys = keys.into_iter().flatten();
+        let text = match (keys.next(), keys.next()) {
+            (Some(one), Some(other)) => self
                 .tr(
                     "{} or {also} stops the agent",
                     "エージェントは {} か {also} で止まります",
                 )
-                .replace("{also}", &also),
-            None => self
+                .replace("{}", &one)
+                .replace("{also}", &other),
+            (Some(one), None) => self
                 .tr("{} stops the agent", "エージェントは {} で止まります")
-                .into(),
+                .replace("{}", &one),
+            _ => return,
         };
-        self.say(&text.replace("{}", &keys), false);
+        self.say(&text, false);
     }
 
     /// Stops the agent; false when it does not work.
@@ -1268,7 +1385,13 @@ impl Desk {
 
     // ── Questions and the agent's own screen ───────────────────────────
 
-    pub(super) fn question_key(&mut self, session: &SessionRef, key: Key, out: &mut Vec<Effect>) {
+    pub(super) fn question_key(
+        &mut self,
+        session: &SessionRef,
+        key: Key,
+        event: u64,
+        out: &mut Vec<Effect>,
+    ) {
         // The rest of a sentence is no answer.
         if let Some(at) = self.typed_at
             && at.elapsed() < TYPING
@@ -1279,10 +1402,16 @@ impl Desk {
         if self.is_mistyped() {
             return;
         }
-        if key.is(Code::Char(':')) {
-            return self.open_line(out);
-        }
-        if self.begins(Scope::Normal, key, out) {
+        let answer = self.answer_of(key);
+        let moves = ["card.next", "card.previous", "card.answer", "card.dialog"];
+        let command = self.keymap.means(Scope::Card, key, &moves);
+        if answer.is_none() && command.is_none() {
+            // The others are answers to something else.
+            let hit = self.keymap.look(Scope::Card, &[key]);
+            let is_answer = hit.command().is_some_and(|name| name.starts_with("card."));
+            if is_answer || !self.begins(Scope::Card, key, event, out) {
+                self.mistyped = Some(Instant::now());
+            }
             return;
         }
         let is_answered = |terminal: &super::Terminal| terminal.answered.is_some();
@@ -1295,29 +1424,32 @@ impl Desk {
         let Some(terminal) = self.terminals.get_mut(session) else {
             return;
         };
-        let digit = key.text().and_then(|c| c.to_digit(10));
-        if let Some(digit) = digit {
-            if (1..=count).contains(&digit) {
-                self.answer(digit - 1, out);
-            } else {
-                self.mistyped = Some(Instant::now());
+        match command {
+            _ if answer.is_some_and(|answer| answer < count) => {
+                self.answer(answer.unwrap_or_default(), out);
             }
-        } else if key.is(Code::Char('j')) || key.is(Code::Down) || key == Key::ctrl('n') {
-            terminal.chosen = (terminal.chosen + 1) % count.max(1);
-        } else if key.is(Code::Char('k')) || key.is(Code::Up) || key == Key::ctrl('p') {
-            terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1);
-        } else if key.is(Code::Enter) {
-            let chosen = terminal.chosen;
-            self.answer(chosen, out);
-        } else if key.is(Code::Tab) {
-            self.pane_mut().by_hand = true;
-        } else if key == Key::ctrl('d') {
-            self.read_talk("read.half_down", None, out);
-        } else if key == Key::ctrl('u') {
-            self.read_talk("read.half_up", None, out);
-        } else {
-            self.mistyped = Some(Instant::now());
+            Some("card.next") => terminal.chosen = (terminal.chosen + 1) % count.max(1),
+            Some("card.previous") => {
+                terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1);
+            }
+            Some("card.answer") => {
+                let chosen = terminal.chosen;
+                self.answer(chosen, out);
+            }
+            Some(_) => self.pane_mut().by_hand = true,
+            None => self.mistyped = Some(Instant::now()),
         }
+    }
+
+    /// The answer whose number this key is, from 0.
+    pub(super) fn answer_of(&self, key: Key) -> Option<u32> {
+        const ANSWERS: [&str; 9] = [
+            "card.1", "card.2", "card.3", "card.4", "card.5", "card.6", "card.7", "card.8",
+            "card.9",
+        ];
+        let command = self.keymap.means(Scope::Card, key, &ANSWERS)?;
+        let at = ANSWERS.iter().position(|answer| *answer == command)?;
+        Some(at as u32)
     }
 
     /// A key right after one that meant nothing on a card means nothing
@@ -1397,28 +1529,37 @@ impl Desk {
         let Some(draft) = self.draft_here() else {
             return true;
         };
-        let leaves = key.is(Code::Esc) || key == Key::ctrl('c') && draft.editor.is_empty();
-        if is_send(key) {
-            self.answer_in_words(out);
-        } else if leaves {
-            if let Content::Session(session) = &self.pane().content
-                && let Some(terminal) = self.terminals.get_mut(&session.clone())
-            {
-                terminal.writing = false;
-                // The next key is meant for the card.
-                self.typed_at = None;
+        let is_empty = draft.editor.is_empty();
+        let own = [
+            "insert.send",
+            "insert.leave",
+            "insert.clear",
+            "insert.delete_word",
+            "insert.delete_line",
+            "insert.newline",
+            "insert.complete",
+        ];
+        let command = self.keymap.means(Scope::Insert, key, &own);
+        match command {
+            Some("insert.send") => self.answer_in_words(out),
+            Some("insert.clear") if !is_empty => {
+                self.insert_command("insert.clear", out);
             }
-        } else if key == Key::ctrl('c') {
-            draft.editor.set("");
-        } else if key == Key::ctrl('w') {
-            draft.editor.delete_word();
-        } else if key == Key::ctrl('u') {
-            draft.editor.delete_line_start();
-        } else {
+            Some("insert.leave" | "insert.clear") => {
+                if let Content::Session(session) = &self.pane().content
+                    && let Some(terminal) = self.terminals.get_mut(&session.clone())
+                {
+                    terminal.writing = false;
+                    // The next key is meant for the card.
+                    self.typed_at = None;
+                }
+            }
+            Some(command @ ("insert.delete_word" | "insert.delete_line")) => {
+                self.insert_command(command, out);
+            }
             // It is one line, and nothing here is the agent's.
-            return is_agents(key)
-                || matches!(key.code, Code::Enter | Code::Tab)
-                || key == Key::ctrl('j');
+            Some(_) => {}
+            None => return is_agents(key),
         }
         true
     }
@@ -1719,11 +1860,6 @@ fn same_list(a: &Question, b: &Question) -> bool {
     is_list(a) && is_list(b) && a.choices.iter().map(name).eq(b.choices.iter().map(name))
 }
 
-/// `<CR>`, and with `Ctrl` or `Cmd` as other apps send.
-pub(super) fn is_send(key: Key) -> bool {
-    key.code == Code::Enter && !key.shift && !key.alt
-}
-
 /// `after` is `before` with a line begun right before the cursor.
 fn adds_only_a_line(before: &Editor, after: &str, cursor: u32) -> bool {
     let Some(at) = (cursor as usize).checked_sub(1) else {
@@ -1757,6 +1893,13 @@ fn pressed(key: Key) -> String {
     let mut name = String::new();
     let (code, shift) = match key.code {
         Code::Tab => ("tab".to_string(), key.shift),
+        Code::Enter => ("enter".into(), key.shift),
+        Code::Esc => ("esc".into(), false),
+        Code::Backspace => ("backspace".into(), key.shift),
+        Code::Up => ("up".into(), key.shift),
+        Code::Down => ("down".into(), key.shift),
+        Code::Left => ("left".into(), key.shift),
+        Code::Right => ("right".into(), key.shift),
         Code::Char(' ') => ("space".into(), false),
         Code::Char(c) => (c.to_ascii_lowercase().into(), c.is_ascii_uppercase()),
         _ => (String::new(), key.shift),

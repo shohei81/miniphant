@@ -52,7 +52,7 @@ fn sessions_stand_in_groups_by_what_they_do() {
     assert_eq!(app.views(), ["overview*"]);
     assert_eq!(
         groups(&app),
-        "1: site | 2: train | 5: miniphant* dotfiles",
+        "g1: site | g2: train | g5: miniphant* dotfiles",
         "the cursor is on the session one comes from"
     );
     assert_eq!(app.effects, [], "the app loads nothing for it");
@@ -60,7 +60,7 @@ fn sessions_stand_in_groups_by_what_they_do() {
     rests(&mut app);
     assert_eq!(
         groups(&app),
-        "1: site | 2: train | 4: dotfiles | 5: miniphant*"
+        "g1: site | g2: train | g4: dotfiles | g5: miniphant*"
     );
     app.keys("]]k");
     assert_eq!(app.shown().sidebar.cursor, None, "a heading is no session");
@@ -80,7 +80,10 @@ fn a_session_with_subagents_at_work_is_told_apart() {
         true
     });
     rests(&mut app);
-    assert_eq!(groups(&app), "1: site | 3: train | 5: miniphant* dotfiles");
+    assert_eq!(
+        groups(&app),
+        "g1: site | g3: train | g5: miniphant* dotfiles"
+    );
     let text = lines(&app);
     assert!(text[1].contains("  1 subagent"), "it waits all the same");
     assert!(text[4].ends_with("  3 subagents"), "{}", text[4]);
@@ -113,24 +116,30 @@ fn enter_goes_to_the_session_and_the_overview_stays_the_one_that_is_there() {
 #[test]
 fn a_group_is_listed_alone() {
     let mut app = overview();
-    app.keys("5");
-    assert_eq!(groups(&app), "5: miniphant* dotfiles");
+    app.keys("g5");
+    assert_eq!(groups(&app), "g5: miniphant* dotfiles");
     assert_eq!(app.shown().status.detail, "At rest");
-    app.keys("1");
-    assert_eq!(groups(&app), "1: site*");
-    app.keys("1");
-    assert_eq!(groups(&app), "1: site* | 2: train | 5: miniphant dotfiles");
-    app.keys("4");
-    assert_eq!(lines(&app), ["4  Finished  0"]);
+    app.keys("g1");
+    assert_eq!(groups(&app), "g1: site*");
+    app.keys("g1");
+    assert_eq!(
+        groups(&app),
+        "g1: site* | g2: train | g5: miniphant dotfiles"
+    );
+    app.keys("g4");
+    assert_eq!(lines(&app), ["g4  Finished  0"]);
     app.keys("<Esc>");
     assert_eq!(app.shown().status.detail, "");
-    for only in ["1: site*", "2: train*", "5: miniphant* dotfiles"] {
+    for only in ["g1: site*", "g2: train*", "g5: miniphant* dotfiles"] {
         app.keys("f");
         assert_eq!(groups(&app), only);
     }
     app.keys("f");
-    assert_eq!(groups(&app), "1: site | 2: train | 5: miniphant* dotfiles");
-    app.keys("1q");
+    assert_eq!(
+        groups(&app),
+        "g1: site | g2: train | g5: miniphant* dotfiles"
+    );
+    app.keys("g1q");
     app.runs("session.overview");
     assert_eq!(app.shown().status.detail, "", "opened anew it has all");
     // A number that belongs to a key is one still.
@@ -143,14 +152,17 @@ fn the_cursor_stays_on_its_session_while_rows_move() {
     let mut app = overview();
     app.status_of(&mac("1"), Status::Working);
     rests(&mut app);
-    assert_eq!(groups(&app), "1: site | 2: miniphant* train | 5: dotfiles");
+    assert_eq!(
+        groups(&app),
+        "g1: site | g2: miniphant* train | g5: dotfiles"
+    );
     // One that ends leaves its place to the next at once.
     app.session(&mac("1"), |_| false);
-    assert_eq!(groups(&app), "1: site | 2: train* | 5: dotfiles");
+    assert_eq!(groups(&app), "g1: site | g2: train* | g5: dotfiles");
     app.session(&lab("7"), |_| false);
-    assert_eq!(groups(&app), "1: site | 5: dotfiles*");
+    assert_eq!(groups(&app), "g1: site | g5: dotfiles*");
     app.session(&mac("2"), |_| false);
-    assert_eq!(groups(&app), "1: site*");
+    assert_eq!(groups(&app), "g1: site*");
     app.session(&mac("3"), |_| false);
     assert_eq!(lines(&app), ["There are no sessions"]);
 }
@@ -204,14 +216,14 @@ fn it_changes_twice_a_second_at_most_and_only_on_show() {
         assert_eq!(lines(&app), before);
     }
     rests(&mut app);
-    assert!(groups(&app).contains("2: c "), "{}", groups(&app));
+    assert!(groups(&app).contains("g2: c "), "{}", groups(&app));
     assert!(app.wait_ms.unwrap() > 20_000, "then it waits for the ages");
     app.runs("tab.new");
     app.status_of(&lab("7"), Status::Done);
     assert_eq!(app.wait_ms, None, "nothing wakes the app for it");
     std::thread::sleep(Duration::from_millis(510));
     app.runs("tab.previous");
-    assert!(groups(&app).contains("4: c"), "{}", groups(&app));
+    assert!(groups(&app).contains("g4: c"), "{}", groups(&app));
 }
 
 #[test]
@@ -226,7 +238,7 @@ fn a_selection_and_a_search_hold_it_still() {
     app.keys("jy");
     assert_eq!(app.copied().lines().count(), 2);
     rests(&mut app);
-    assert!(groups(&app).starts_with("2: train"));
+    assert!(groups(&app).starts_with("g2: train"));
     app.keys("/");
     app.types("dot");
     assert_eq!(app.shown().sidebar.cursor, Some(mac("2")));
@@ -234,7 +246,7 @@ fn a_selection_and_a_search_hold_it_still() {
     app.keys("<CR>");
     rests(&mut app);
     assert_eq!(app.shown().sidebar.cursor, Some(mac("2")));
-    assert!(groups(&app).starts_with("1: dotfiles*"));
+    assert!(groups(&app).starts_with("g1: dotfiles*"));
 }
 
 #[test]
@@ -308,10 +320,10 @@ fn a_machine_that_is_away_stands_last() {
     let text = lines(&app);
     assert_eq!(text[text.len() - 2], "lab is not connected  1");
     assert!(text[text.len() - 1].starts_with("train"));
-    app.keys("2");
+    app.keys("g2");
     assert_eq!(
         lines(&app),
-        ["2  Working  0"],
+        ["g2  Working  0"],
         "nobody knows whether it works"
     );
 }
@@ -371,7 +383,7 @@ fn columns_line_up_and_leave_where_it_is_narrow() {
     }
     app.desk.set_area(1001.0, 601.0, 10.0, 20.0);
     app.desk.set_japanese(true);
-    assert!(lines(&app).contains(&"1  あなたを待っています  1".to_string()));
+    assert!(lines(&app).contains(&"g1  あなたを待っています  1".to_string()));
 }
 
 #[test]
@@ -402,5 +414,8 @@ fn a_restored_overview_is_written_by_the_desk() {
     let app = overview();
     let app = App::from(Desk::new(Some(&app.desk.save())));
     assert_eq!(app.views(), ["overview*"]);
-    assert_eq!(groups(&app), "1: site* | 2: train | 5: miniphant dotfiles");
+    assert_eq!(
+        groups(&app),
+        "g1: site* | g2: train | g5: miniphant dotfiles"
+    );
 }
