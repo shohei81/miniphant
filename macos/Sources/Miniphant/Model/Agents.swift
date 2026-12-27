@@ -15,6 +15,7 @@ final class Agents {
     private(set) var setUp: SetUp?
 
     struct SetUp {
+        let id = UUID()
         let machine: UUID
         /// The mark and the name of the agent.
         let harness: String
@@ -69,7 +70,8 @@ final class Agents {
 
     func setUp(_ harness: String, title: String, _ step: SetUpStep, on machine: HubSession) {
         guard setUp == nil || setUp?.problem != nil else { return }
-        setUp = SetUp(machine: machine.id, harness: harness, title: title, step: step)
+        let begun = SetUp(machine: machine.id, harness: harness, title: title, step: step)
+        setUp = begun
         let cell = cell() ?? CGSize(width: 8, height: 17)
         let viewport = Viewport(
             cols: UInt16(Self.room.width / cell.width), rows: UInt16(Self.room.height / cell.height),
@@ -78,8 +80,8 @@ final class Agents {
             do {
                 let opened = try await machine.setUpAgent(harness, step: step, viewport: viewport)
                 let session = SessionRef(machine: machine.id, session: opened.session)
-                // Put away before it was there.
-                guard setUp != nil, setUp?.session == nil else {
+                // Put away before it was there; another may stand in its place.
+                guard setUp?.id == begun.id else {
                     try await machine.close(session: session.session)
                     return
                 }
@@ -92,7 +94,7 @@ final class Agents {
                 setUp?.session = session
                 setUp?.terminal = terminal
             } catch {
-                setUp?.problem = error.userMessage
+                if setUp?.id == begun.id { setUp?.problem = error.userMessage }
             }
         }
     }
