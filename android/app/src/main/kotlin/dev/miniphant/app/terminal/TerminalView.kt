@@ -139,6 +139,9 @@ class TerminalView(context: Context) : View(context) {
 
     /** What the keyboard composes and has not decided on. */
     private var composing = ""
+
+    /** What of the word the keyboard is at is in the terminal already. */
+    private var sent = ""
     private var typing: Typing? = null
 
     private val changed: () -> Unit = {
@@ -702,6 +705,8 @@ class TerminalView(context: Context) : View(context) {
     private fun press(key: String, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false) {
         if (!writable) return
         toLatest()
+        // Whoever asked for it: a keyboard takes letters back by itself, too.
+        if (key == "backspace") sent = shortened(sent)
         terminal?.press(key, ctrl, alt, shift)
     }
 
@@ -739,6 +744,7 @@ class TerminalView(context: Context) : View(context) {
             if (typing == Typing.NORMAL) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else 0
         info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
         composing = ""
+        sent = ""
         return Typist()
     }
 
@@ -749,9 +755,6 @@ class TerminalView(context: Context) : View(context) {
      * corrected by taking letters back.
      */
     private inner class Typist : BaseInputConnection(this, false) {
-        /** What of the present word is in the terminal already. */
-        private var sent = ""
-
         private val holds: Boolean
             get() = keyboard().currentInputMethodSubtype?.languageTag?.substringBefore('-') in composed
 

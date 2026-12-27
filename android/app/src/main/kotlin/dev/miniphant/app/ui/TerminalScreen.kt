@@ -182,7 +182,8 @@ private fun TerminalBar(
 @Composable
 private fun SizeMenu(habits: Habits, sized: Boolean) {
     var open by remember { mutableStateOf(false) }
-    val fits by habits.fits.flow.collectAsStateWithLifecycle()
+    val habit by habits.fits.flow.collectAsStateWithLifecycle()
+    val fits = habit || !sized
     val points by habits.terminalText.flow.collectAsStateWithLifecycle()
     Box {
         IconAction(R.drawable.ic_a_large_small, stringResource(R.string.terminal_size), onClick = { open = true })

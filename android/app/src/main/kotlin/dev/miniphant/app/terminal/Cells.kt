@@ -68,6 +68,10 @@ fun correction(sent: String, text: String): Pair<Int, String> {
     return sent.codePointCount(common, sent.length) to text.substring(common)
 }
 
+/** What is left in the terminal of a word that reads [sent] there, after a backspace. */
+fun shortened(sent: String): String =
+    if (sent.isEmpty()) sent else sent.substring(0, sent.offsetByCodePoints(sent.length, -1))
+
 /** The arms of a box-drawing character, each 0 (none), 1 (light), 2 (heavy) or 3 (double). */
 data class Arms(val left: Int, val up: Int, val right: Int, val down: Int)
 

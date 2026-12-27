@@ -118,10 +118,10 @@ private fun pointPixels(): Float = LocalResources.current.let { it.displayMetric
 
 /**
  * A live terminal with the keys an on-screen keyboard lacks. With the habit
- * to fit, it takes this phone's size; otherwise it is shown as wide as the
- * screen at the size it has on the desktop. A pinch changes the text in
- * either. [trouble] says why nothing is typed now, and [again] what to do
- * about it.
+ * to fit, and always over SSH, it takes this phone's size; otherwise it is
+ * shown as wide as the screen at the size it has on the desktop. A pinch
+ * changes the text in either. [trouble] says why nothing is typed now, and
+ * [again] what to do about it.
  */
 @Composable
 fun TerminalPane(
@@ -135,7 +135,8 @@ fun TerminalPane(
     again: Pair<String, () -> Unit>? = null,
 ) {
     val view = remember { Ref<TerminalView>() }
-    val fits by habits.fits.flow.collectAsStateWithLifecycle()
+    val habit by habits.fits.flow.collectAsStateWithLifecycle()
+    val fits = habit || !terminal.hubKnows
     val points by habits.terminalText.flow.collectAsStateWithLifecycle()
     val keys by habits.rowKeys.flow.collectAsStateWithLifecycle()
     val keepsOn by habits.keepsScreenOn.flow.collectAsStateWithLifecycle()

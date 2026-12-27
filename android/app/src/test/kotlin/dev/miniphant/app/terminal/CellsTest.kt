@@ -38,4 +38,12 @@ class CellsTest {
         assertEquals(2 to "the", correction("teh", "tthe"))
         assertEquals(1 to "", correction("a😀", "a"))
     }
+
+    @Test
+    fun a_letter_the_keyboard_took_back_is_not_taken_back_again() {
+        assertEquals(0 to "", correction(shortened("hel"), "he"))
+        assertEquals(0 to "llo", correction(shortened("hel"), "hello"))
+        assertEquals(0 to "b", correction(shortened("a😀"), "ab"))
+        assertEquals(0 to "a", correction(shortened(""), "a"))
+    }
 }
