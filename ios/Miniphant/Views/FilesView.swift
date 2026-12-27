@@ -41,6 +41,7 @@ struct FilesView: View {
                 }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .task(id: path) { await load() }
         .page(back: .chevronLeft) {
             PageTitle(name: String(localized: "Files"), detail: session.name)
@@ -53,27 +54,27 @@ struct FilesView: View {
     }
 
     private var list: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let failure { ErrorLine(text: failure).padding(Space.x16) }
-                if let folder {
-                    if folder.entries.isEmpty { EmptyLine(text: "Empty folder") }
-                    ForEach(folder.entries, id: \.name) { entry in
-                        Button {
-                            open(entry)
-                        } label: {
-                            FileRow(entry: entry)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(entry.kind == .link)
+        VStack(alignment: .leading, spacing: 0) {
+            if let failure { ErrorLine(text: failure).padding(Space.x16) }
+            if let folder {
+                if folder.entries.isEmpty { EmptyLine(text: "Empty folder") }
+                RowList(rows: folder.entries, margins: .zero) { entry in
+                    Button {
+                        open(entry)
+                    } label: {
+                        FileRow(entry: entry)
                     }
-                    if folder.truncated { EmptyLine(text: "Find the others with the search") }
-                } else if failure == nil {
-                    LoadingLine(text: "Reading the folder").padding(Space.x16)
+                    .buttonStyle(.plain)
+                    .disabled(entry.kind == .link)
                 }
+                .id(folder.path)
+                .refreshable { await load() }
+                if folder.truncated { EmptyLine(text: "Find the others with the search") }
+            } else if failure == nil {
+                LoadingLine(text: "Reading the folder").padding(Space.x16)
             }
         }
-        .refreshable { await load() }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var breadcrumb: some View {
@@ -124,6 +125,10 @@ struct FilesView: View {
             if !Task.isCancelled { failure = error.userMessage }
         }
     }
+}
+
+extension FileEntry: @retroactive Identifiable {
+    public var id: String { name }
 }
 
 private struct FileRow: View {
@@ -381,6 +386,22 @@ struct FileTextView: View {
     }
 }
 
+/// A file found by its name.
+private struct FoundFile: Identifiable {
+    /// Its path.
+    let id: String
+}
+
+/// A line found by its text, by its place among them.
+private struct FoundLine: Identifiable {
+    let id: Int
+    let match: TextMatch
+
+    static func all(_ matches: [TextMatch]) -> [FoundLine] {
+        matches.enumerated().map { FoundLine(id: $0, match: $1) }
+    }
+}
+
 /// Files by their names or by their text, as it is typed.
 private struct FileSearch: View {
     let machine: HubSession
@@ -414,13 +435,9 @@ private struct FileSearch: View {
             )
             .padding(.horizontal, Space.x16)
             .padding(.vertical, Space.x8)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let failure { ErrorLine(text: failure).padding(Space.x16) }
-                    if inText { matches } else { names }
-                }
-            }
-            .scrollDismissesKeyboard(.immediately)
+            if let failure { ErrorLine(text: failure).padding(Space.x16) }
+            Group { if inText { matches } else { names } }
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .task(id: Request(query: query, inText: inText)) { await search() }
     }
@@ -428,45 +445,51 @@ private struct FileSearch: View {
     @ViewBuilder
     private var names: some View {
         if let files {
-            if files.files.isEmpty { EmptyLine(text: "No matches") }
-            ForEach(files.files, id: \.self) { path in
-                Button {
-                    open(path, nil)
-                } label: {
-                    let folder = (path as NSString).deletingLastPathComponent
-                    Row(
-                        symbol: .file(path), name: (path as NSString).lastPathComponent,
-                        detail: folder.isEmpty ? nil : folder)
+            VStack(spacing: 0) {
+                if files.files.isEmpty { EmptyLine(text: "No matches") }
+                RowList(rows: files.files.map(FoundFile.init), margins: .zero) { file in
+                    Button {
+                        open(file.id, nil)
+                    } label: {
+                        let path = file.id as NSString
+                        let folder = path.deletingLastPathComponent
+                        Row(
+                            symbol: .file(file.id), name: path.lastPathComponent,
+                            detail: folder.isEmpty ? nil : folder)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                if files.truncated { EmptyLine(text: "Type more to narrow it down") }
             }
-            if files.truncated { EmptyLine(text: "Type more to narrow it down") }
         }
     }
 
     @ViewBuilder
     private var matches: some View {
         if let found {
-            if found.matches.isEmpty { EmptyLine(text: "No matches") }
-            ForEach(Array(found.matches.enumerated()), id: \.offset) { _, match in
-                Button {
-                    open(match.path, match.line)
-                } label: {
-                    VStack(alignment: .leading, spacing: Space.x2) {
-                        Text(verbatim: match.text.trimmingCharacters(in: .whitespaces))
-                            .type(.code).foregroundStyle(Theme.ink)
-                        Text(verbatim: "\(match.path):\(match.line)")
-                            .type(.caption).foregroundStyle(Theme.secondary)
-                            .truncationMode(.head)
+            VStack(spacing: 0) {
+                if found.matches.isEmpty { EmptyLine(text: "No matches") }
+                RowList(rows: FoundLine.all(found.matches), margins: .zero) { line in
+                    let match = line.match
+                    Button {
+                        open(match.path, match.line)
+                    } label: {
+                        VStack(alignment: .leading, spacing: Space.x2) {
+                            Text(verbatim: match.text.trimmingCharacters(in: .whitespaces))
+                                .type(.code).foregroundStyle(Theme.ink)
+                            Text(verbatim: "\(match.path):\(match.line)")
+                                .type(.caption).foregroundStyle(Theme.secondary)
+                                .truncationMode(.head)
+                        }
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: Size.row, alignment: .leading)
+                        .padding(.horizontal, Space.x16)
+                        .contentShape(Rectangle())
                     }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: Size.row, alignment: .leading)
-                    .padding(.horizontal, Space.x16)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                if found.truncated { EmptyLine(text: "Type more to narrow it down") }
             }
-            if found.truncated { EmptyLine(text: "Type more to narrow it down") }
         }
     }
 
