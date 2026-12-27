@@ -4347,6 +4347,16 @@
         }
       }
     },
+    "Set a passcode in Settings first, then turn this on." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に「設定」でパスコードを設定してから、オンにしてください。"
+          }
+        }
+      }
+    },
     "Set AllowTcpForwarding to yes in sshd_config on %@, then try again. Its hub is reached through SSH." : {
       "localizations" : {
         "ja" : {

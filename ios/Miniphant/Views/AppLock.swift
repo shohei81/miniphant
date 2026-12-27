@@ -11,7 +11,7 @@ final class AppLock {
     enum Outcome {
         case opened, refused
         /// The phone has none of them set up.
-        case unavailable(String)
+        case unavailable
     }
 
     private(set) var isLocked = false
@@ -57,9 +57,8 @@ final class AppLock {
     }
 
     static func ask(_ context: LAContext = LAContext()) async -> Outcome {
-        var problem: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem) else {
-            return .unavailable(problem?.localizedDescription ?? "")
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            return .unavailable
         }
         let opened = try? await context.evaluatePolicy(
             .deviceOwnerAuthentication, localizedReason: String(localized: "Open Miniphant"))
@@ -118,7 +117,8 @@ final class AppLock {
             return
         }
         guard
-            let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+            let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first
         else { return }
         for window in scene.windows where window !== curtain { window.endEditing(true) }
         if curtain == nil {

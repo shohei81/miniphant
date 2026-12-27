@@ -925,7 +925,8 @@ private struct SecurityPage: View {
                 model.preferences.locksApp = on
                 failure = nil
             case .refused: failure = nil
-            case .unavailable(let reason): failure = reason
+            case .unavailable:
+                failure = String(localized: "Set a passcode in Settings first, then turn this on.")
             }
         }
     }
