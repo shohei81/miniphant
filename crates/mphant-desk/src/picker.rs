@@ -370,8 +370,10 @@ pub(crate) fn shorter(query: &str, home: &str) -> String {
     let Some(slash) = query.rfind('/') else {
         let query = query.trim_end();
         let end = query
-            .rfind(char::is_whitespace)
-            .map_or(0, |space| space + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(at, c)| at + c.len_utf8());
         return query[..end].trim_start().into();
     };
     if slash + 1 < query.len() {
@@ -486,6 +488,21 @@ mod tests {
         assert_eq!(shorter("../", "/Users/me"), "../../");
         assert_eq!(shorter("two words", "/Users/me"), "two ");
         assert_eq!(shorter("two ", "/Users/me"), "");
+    }
+
+    #[test]
+    fn taking_a_word_away_stops_after_any_whitespace() {
+        let shorter = |query: &str| shorter(query, "/Users/me");
+        for space in [" ", "\t", "\u{a0}", "\u{3000}"] {
+            let left = format!("二つ{space}");
+            assert_eq!(shorter(&format!("二つ{space}言葉")), left);
+            assert_eq!(shorter(&format!("二つ{space}言葉{space}")), left);
+            assert_eq!(shorter(&left), "");
+            assert_eq!(shorter(&format!("{space}言葉")), "");
+            assert_eq!(shorter(space), "");
+        }
+        assert_eq!(shorter("one\u{3000} two"), "one\u{3000} ");
+        assert_eq!(shorter("one \u{3000}two"), "one \u{3000}");
     }
 
     #[test]
