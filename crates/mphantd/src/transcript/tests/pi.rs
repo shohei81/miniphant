@@ -111,7 +111,7 @@ fn the_conversation_of_a_pi_started_by_hand_is_the_one_written_in_its_folder() {
             agent: "pi",
             pid: 1,
             cwd: &cwd,
-            started: SystemTime::now() - Duration::from_secs(5),
+            started: SystemTime::now() - Duration::from_secs(60),
             tty: None,
             given: None,
             turn: None,

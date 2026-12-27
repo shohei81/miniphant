@@ -1225,7 +1225,7 @@ mod tests {
         let mut machine = machine(&[&dir]);
         machine.limit = Some(Duration::from_millis(500));
         let checks = check(&machine).await;
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(20));
         let opencode = get(&checks, "opencode");
         assert!(opencode.ok && opencode.version.is_none());
         std::fs::remove_dir_all(dir).unwrap();

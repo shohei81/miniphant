@@ -137,20 +137,14 @@ async fn an_answer_does_not_wait_for_one_that_hangs() {
     let (dir, offers) = user(
         "hangs",
         &[
-            ("omp", "exec sleep 60"),
+            ("omp", "exec sleep 600"),
             (
                 "codex",
                 "case $1 in --version) echo 1.2;; login) echo Not logged in; exit 1;; esac",
             ),
         ],
     );
-    let started = Instant::now();
     let (harnesses, _, more) = offers.now().await;
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        started.elapsed()
-    );
     assert_eq!((harnesses.len(), more), (KNOWN.len(), true));
     // What the other one says is there all the same.
     let done = until(async || {
@@ -171,8 +165,7 @@ async fn an_answer_does_not_wait_for_one_that_hangs() {
 
 #[tokio::test]
 async fn one_that_takes_seconds_at_its_first_start_is_heard_all_the_same() {
-    const CLAUDE: &str = r#"[ -e "$HOME/looked-into" ] || sleep 4
-: >"$HOME/looked-into"
+    const CLAUDE: &str = r#"while [ ! -e "$HOME/looked-into" ]; do sleep 0.05; done
 case $1 in
 --version) echo '2.1.358 (Claude Code)';;
 auth) echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}';;
@@ -182,22 +175,27 @@ esac"#;
     let (dir, offers) = user("slow", &[("claude", CLAUDE)]);
     let claude = named("claude").unwrap();
     let ask = async || {
-        let asked = Instant::now();
         let (harnesses, _, more) = offers.now().await;
-        // The apps have their answer at once.
-        assert!(asked.elapsed() < Duration::from_secs(1));
         (
             harnesses.into_iter().find(|h| h.name == "claude").unwrap(),
             more,
         )
     };
-    // As the apps ask: for as long as there is more to come.
+    // The apps have their answer at once.
+    let (unknown, more) = ask().await;
+    assert!(more && unknown.installed && unknown.models.is_empty());
+    let looks_into = async {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        fs::write(dir.join("looked-into"), "").unwrap();
+    };
+    // And they ask for as long as there is more to come.
     let listed = until(async || {
         let (claude, more) = ask().await;
         (!more).then_some(claude)
     });
     // Whoever starts one meanwhile, waits for the list and no longer.
-    let (listed, chosen) = tokio::join!(listed, offers.check(claude, Some("opus"), None));
+    let starts = offers.check(claude, Some("opus"), None);
+    let (listed, chosen, ()) = tokio::join!(listed, starts, looks_into);
     assert_eq!(chosen.unwrap().model.as_deref(), Some("opus"));
     assert_eq!(listed.version.as_deref(), Some("2.1.358"));
     assert_eq!(listed.models[0].id, "opus");

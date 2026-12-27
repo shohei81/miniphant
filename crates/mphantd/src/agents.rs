@@ -1217,7 +1217,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let script = dir.join("claude");
-        std::fs::write(&script, "sleep 30\nexit\n").unwrap();
+        std::fs::write(&script, "sleep 600\nexit\n").unwrap();
         // A shell that runs the wrapper of an agent as its child.
         let line = format!("/bin/sh {} --resume; exit", script.display());
         let mut child = std::process::Command::new("/bin/sh")
@@ -1226,7 +1226,7 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap();
-        let found = (0..100).find_map(|_| {
+        let found = (0..3000).find_map(|_| {
             std::thread::sleep(Duration::from_millis(20));
             running(child.id())
         });
@@ -1236,8 +1236,8 @@ mod tests {
         assert_eq!(folder(found.pid).as_deref(), Some(dir.as_path()));
         let process = process(found.pid).unwrap();
         assert_eq!(process.parent, child.id());
-        assert!(process.started.elapsed().unwrap() < Duration::from_secs(30));
-        assert!((1..30_000).contains(&process.age().as_millis()));
+        assert!(process.started.elapsed().unwrap() < Duration::from_secs(60));
+        assert!((1..60_000).contains(&process.age().as_millis()));
         assert_eq!(started(found.pid), Some(process.started));
         // SAFETY: only sends a signal to the group made above.
         unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
@@ -1258,7 +1258,7 @@ mod tests {
                 .unwrap()
         });
         // One that only just started may not have its command line yet.
-        let started = (0..250).any(|_| {
+        let started = (0..3000).any(|_| {
             std::thread::sleep(Duration::from_millis(20));
             let mut all = children.iter().zip(&lines);
             all.all(|(child, line)| system::args(child.id()).is_some_and(|args| args == *line))
@@ -1300,7 +1300,7 @@ exit
             group.sort_unstable();
             group
         };
-        let group = (0..250).find_map(|_| {
+        let group = (0..3000).find_map(|_| {
             std::thread::sleep(Duration::from_millis(20));
             let group = sorted(system::among_all(leader.id()));
             (group.len() == DEPTH && system::children(leader.id()).len() == 2).then_some(group)

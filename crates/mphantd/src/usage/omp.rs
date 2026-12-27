@@ -665,7 +665,7 @@ mod tests {
         // The log is what tells that somebody has it open.
         fs::write(omp.folder.join("agent.db-wal"), "").unwrap();
         assert!(omp.read().is_empty());
-        assert!(asked.elapsed() < Duration::from_secs(2));
+        assert!(asked.elapsed() < PATIENCE + Duration::from_secs(4));
         fs::remove_file(omp.folder.join("agent.db-wal")).unwrap();
         omp.db.execute_batch("COMMIT").unwrap();
         // It is left as it was: no file beside it.

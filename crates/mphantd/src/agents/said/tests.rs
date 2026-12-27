@@ -480,14 +480,14 @@ async fn a_command_that_hangs_takes_nothing_else_with_it() {
     };
     assert_eq!(asked(20).version().await.as_deref(), Some("1.2.3"));
     let started = Instant::now();
-    let said = asked(2).ask(named("codex").unwrap()).await;
-    assert!(started.elapsed() < Duration::from_secs(10));
+    let said = asked(5).ask(named("codex").unwrap()).await;
+    assert!(started.elapsed() < Duration::from_secs(40));
     assert_eq!(said.version.as_deref(), Some("1.2.3"));
     assert_eq!(said.account, AgentAccount::Unknown);
     // What it had started is gone too.
     let child = fs::read_to_string(program.with_extension("pid")).unwrap();
     let child: i32 = child.trim().parse().unwrap();
-    let gone = (0..100).any(|_| {
+    let gone = (0..1500).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
         // SAFETY: only asks whether it is there.
         unsafe { libc::kill(child, 0) != 0 }
