@@ -12,6 +12,7 @@ use super::{Content, Desk, Pane};
 use crate::editor::{Did, Editor};
 use crate::key::{Code, Key, symbols};
 use crate::keymap::Scope;
+use crate::motion::length;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
     Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
@@ -1122,7 +1123,7 @@ impl Desk {
             return;
         };
         draft.editor.insert_here();
-        let count = offering.word.chars().count() as u32;
+        let count = length(&offering.word);
         if offering.word.starts_with('@') {
             draft
                 .editor

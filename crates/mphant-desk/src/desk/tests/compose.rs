@@ -432,6 +432,24 @@ fn an_at_sign_offers_files() {
 }
 
 #[test]
+fn an_offer_replaces_its_word_and_nothing_before_it() {
+    // As a Mac writes names, and an emoji of several.
+    for word in ["@か\u{3099}か\u{3099}", "@👨\u{200d}👩\u{200d}👧"] {
+        let mut app = App::writing();
+        app.writes(&format!("look at {word}"));
+        app.waits();
+        let found = Found {
+            path: "画像.png".into(),
+            line: None,
+            text: String::new(),
+        };
+        app.desk.set_found(1, vec![found]);
+        app.keys("<Tab>");
+        assert_eq!(app.field(), "look at @画像.png ", "{word}");
+    }
+}
+
+#[test]
 fn files_go_along_with_the_message() {
     let mut app = App::writing();
     assert_eq!(app.keys("<Esc><Space>af"), [Effect::Attach { window: 1 }]);
