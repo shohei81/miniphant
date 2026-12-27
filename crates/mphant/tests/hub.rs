@@ -259,7 +259,7 @@ async fn doctor_says_what_both_ends_know() {
     for line in [
         "  connection: on the hub's own machine, 127.0.0.1:",
         "  machine: testbox\n",
-        "  for other machines: closed: no device of another machine is paired\n",
+        "  for other machines: add a phone or computer to open the port\n",
         "  laptop: on the hub's own machine, for ",
         &format!("  {id}: shell, ~/web\n    status: at rest, for "),
         "    processes: ",
@@ -284,7 +284,8 @@ async fn doctor_says_what_both_ends_know() {
     let alone = home.mph(&["doctor"]);
     assert_eq!(alone.status.code(), Some(1));
     let said = String::from_utf8(alone.stdout).unwrap();
-    let none = "  connection: none: cannot reach the hub: ";
+    let none =
+        "  connection: Try again once the machine answers: it is silent. (cannot reach the hub: ";
     assert!(said.contains(none), "{said}");
 }
 

@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use mphant_client::Client;
 use mphant_client::diagnostics::Diagnosis;
 use mphant_protocol::diagnostics::{ConnectionWay, Diagnostics};
-use mphant_protocol::{Command, PROTOCOL_VERSION, ServerMessage};
+use mphant_protocol::{Command, PROTOCOL_VERSION, ServerMessage, Trouble, Why};
 use tokio::time::timeout;
 
 fn report() -> Diagnostics {
@@ -75,7 +75,7 @@ async fn it_says_the_way_the_ping_and_why_a_connection_was_lost() {
     for (japanese, lost) in [(false, "  lost: "), (true, "  切断: ")] {
         let text = alone.text(japanese);
         let line = text.lines().find(|line| line.starts_with(lost));
-        assert!(line.is_some_and(|line| line.ends_with(why)), "{text}");
+        assert!(line.is_some_and(|line| line.ends_with(&why.said)), "{text}");
     }
 
     // It is made anew, and says so.
@@ -97,5 +97,14 @@ async fn a_hub_that_is_too_old_is_told_from_one_that_is_away() {
     assert_eq!(diagnosis.link.way, Some(ConnectionWay::Here));
     assert_eq!(diagnosis.link.hub_protocol, Some(20));
     assert!(diagnosis.link.ping_us.is_some());
-    assert!(diagnosis.refused.unwrap().contains("update Miniphant"));
+    // What helps, in the app's words, and then what was said.
+    for (japanese, sentence) in [
+        (false, "  answer: Update Miniphant on that machine"),
+        (true, "  応答: 相手のマシンのMiniphantを更新してください"),
+    ] {
+        let text = diagnosis.text(japanese);
+        assert!(text.contains(sentence), "{text}");
+    }
+    let why = diagnosis.refused.unwrap();
+    assert_eq!(why.trouble, Trouble::Refused(Some(Why::Outdated)));
 }

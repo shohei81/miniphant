@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use mphant_client::diagnostics::{Diagnosis, HubLink};
+use mphant_client::diagnostics::{Diagnosis, HubLink, Problem};
 use mphant_client::usage::MachineUsage;
 use mphant_client::{Client, Refusal};
+use mphant_desk::trouble::Trouble;
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
@@ -879,15 +880,18 @@ impl App {
                 Some(client) => client.diagnose().await,
                 // There is no login that leads to it.
                 None => {
-                    let problem = Some(state.clone());
+                    let problem = Problem {
+                        trouble: Trouble::Other,
+                        said: state,
+                    };
                     let link = HubLink {
-                        problem,
+                        problem: Some(problem.clone()),
                         ..HubLink::default()
                     };
                     Diagnosis {
                         link,
                         hub: None,
-                        refused: Some(state),
+                        refused: Some(problem),
                     }
                 }
             }

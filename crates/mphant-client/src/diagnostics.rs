@@ -27,7 +27,7 @@ pub struct Diagnosis {
     pub link: HubLink,
     /// What the hub says. None when it did not, and then `refused` says why.
     pub hub: Option<Diagnostics>,
-    pub refused: Option<String>,
+    pub refused: Option<Problem>,
 }
 
 /// How this device is connected with a hub, and was. Times are in seconds
@@ -54,7 +54,7 @@ pub struct HubLink {
     /// How many connections were made since this client was started.
     pub connections: u32,
     /// Why there is no connection now.
-    pub problem: Option<String>,
+    pub problem: Option<Problem>,
     /// The connections that ended, the last first, at most ten.
     pub lost: Vec<LostConnection>,
 }
@@ -65,7 +65,15 @@ pub struct LostConnection {
     pub at: u64,
     /// How long it was there, in seconds.
     pub lasted: u64,
-    pub why: String,
+    pub why: Problem,
+}
+
+/// Something that went wrong, by what helps and as it was said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub trouble: mphant_protocol::Trouble,
+    /// In English, without the user's home folder.
+    pub said: String,
 }
 
 fn unix_now() -> u64 {
@@ -154,9 +162,12 @@ impl HubLink {
 }
 
 /// `error` as it may be shown to others: `ssh` can name files of the user's.
-fn reason(error: &Error) -> String {
+fn reason(error: &Error) -> Problem {
     let home = std::env::var("HOME").unwrap_or_default();
-    without_home(&error.to_string(), &home)
+    Problem {
+        trouble: error.trouble(),
+        said: without_home(&error.to_string(), &home),
+    }
 }
 
 impl Client {
@@ -169,7 +180,11 @@ impl Client {
             let (_, answer) = tokio::join!(self.ping(), self.call(Command::Diagnostics));
             replies::diagnostics(answer?)
         };
-        let late = || Ok(Err("it did not answer within five seconds".into()));
+        let late = || {
+            Err(Error::Closed(
+                "it did not answer within five seconds".into(),
+            ))
+        };
         let answer = timeout(ANSWER, asked).await.unwrap_or_else(|_| late());
         let link = HubLink {
             now: unix_now(),
@@ -184,14 +199,20 @@ impl Diagnosis {
     pub fn new(link: HubLink, answer: Reply<Diagnostics>) -> Self {
         let (hub, refused) = match answer {
             Ok(Ok(report)) => (Some(report), None),
-            Ok(Err(refusal)) => (None, Some(refusal.message)),
+            Ok(Err(refusal)) => {
+                let problem = Problem {
+                    trouble: mphant_protocol::Trouble::Refused(refusal.why),
+                    said: refusal.message,
+                };
+                (None, Some(problem))
+            }
             Err(error) => (None, Some(reason(&error))),
         };
         Self { link, hub, refused }
     }
 
-    /// All of it as text, in English or Japanese. What went wrong is in the
-    /// words of the system and the hub, which are English. Its first line says
+    /// All of it as text, in English or Japanese. What went wrong is followed by
+    /// the words of the system and the hub, which are English. Its first line says
     /// what is in it, for whoever pastes it somewhere.
     pub fn text(&self, japanese: bool) -> String {
         let mut text = Text {
@@ -280,14 +301,14 @@ impl Text {
             Some(hub) => self.hub(hub),
             None => {
                 self.heading("Hub", "ハブ");
-                let why = all.refused.as_deref().unwrap_or_default();
-                self.line(1, self.tr("says nothing", "応答なし"), why);
+                let why = all.refused.as_ref().map(|why| self.problem(why));
+                self.line(1, self.tr("answer", "応答"), &why.unwrap_or_default());
             }
         }
         self.out.push('\n');
         self.out.push_str(self.tr(
-            "What is wrong with the hub's machine itself, `mphd doctor` and `mphd reach` say there.\n",
-            "ハブのマシン自体の問題は、そのマシンで `mphd doctor` と `mphd reach` を実行すると分かります。\n",
+            "Run `mphd doctor` and `mphd reach` on the hub's machine to check that machine itself.\n",
+            "ハブのマシン自体は、そのマシンで `mphd doctor` と `mphd reach` を実行して確認してください。\n",
         ));
     }
 
@@ -320,10 +341,9 @@ impl Text {
                 self.line(1, connection, &self.list(how));
             }
             None => {
-                let why = link.problem.as_deref();
-                let why = why.unwrap_or(self.tr("still on its way", "接続中"));
-                let what = format!("{}: {why}", self.tr("none", "なし"));
-                self.line(1, connection, &what);
+                let why = link.problem.as_ref().map(|why| self.problem(why));
+                let why = why.unwrap_or_else(|| self.tr("on its way", "接続中").to_owned());
+                self.line(1, connection, &why);
             }
         }
         if let Some(ping) = link.ping_us {
@@ -338,10 +358,19 @@ impl Text {
             let ago = self.ago(link.now, lost.at);
             let lasted = self.span(lost.lasted);
             let what = match self.japanese {
-                true => format!("{ago}、{lasted}続いた後: {}", lost.why),
-                false => format!("{ago}, after {lasted}: {}", lost.why),
+                true => format!("{ago}、{lasted}続いた後: {}", lost.why.said),
+                false => format!("{ago}, after {lasted}: {}", lost.why.said),
             };
             self.line(1, self.tr("lost", "切断"), &what);
+        }
+    }
+
+    /// What helps, then what was said of it.
+    fn problem(&self, problem: &Problem) -> String {
+        match problem.trouble.sentence(self.japanese) {
+            Some(sentence) if self.japanese => format!("{sentence}（{}）", problem.said),
+            Some(sentence) => format!("{sentence} ({})", problem.said),
+            None => problem.said.clone(),
         }
     }
 
@@ -376,17 +405,23 @@ impl Text {
         self.line(1, self.tr("runs", "実行中"), &runs);
         let terminals = match &hub.terminals_problem {
             Some(problem) => problem.clone(),
-            None => holder.unwrap_or(self.tr("no answer", "応答なし").to_owned()),
+            None => holder.unwrap_or(
+                self.tr(
+                    "run `mphd doctor` there: they are silent",
+                    "ハブのマシンで `mphd doctor` を実行してください（応答なし）",
+                )
+                .to_owned(),
+            ),
         };
         self.line(1, self.tr("terminals", "ターミナル"), &terminals);
         let closed = match hub.paired {
             0 => (
-                "closed: no device of another machine is paired",
-                "閉じています: 他のマシンのデバイスは登録されていません",
+                "add a phone or computer to open the port",
+                "スマートフォンやパソコンを追加するとポートが開きます",
             ),
             _ => (
-                "closed, although devices of other machines are paired",
-                "他のマシンのデバイスが登録されていますが、閉じています",
+                "run `mphd reach` there: the port is closed, and devices are paired",
+                "ハブのマシンで `mphd reach` を実行してください。登録済みのデバイスがありますが、ポートが閉じています",
             ),
         };
         let reached = match hub.addresses.is_empty() {
@@ -431,7 +466,10 @@ impl Text {
         let by = by.unwrap_or_else(|| self.tr("the first here", "ここで最初の端末").to_owned());
         let away = match member.paired {
             true => "",
-            false => self.tr("never connected yet", "まだ接続していません"),
+            false => self.tr(
+                "open Miniphant on it to connect it",
+                "その端末でMiniphantを開くと接続されます",
+            ),
         };
         self.list([by, away.to_owned()])
     }
@@ -464,8 +502,8 @@ impl Text {
                 Some(conversation) => self.conversation(now, conversation),
                 None => {
                     let why = (
-                        "the hub does not read those of this agent",
-                        "このエージェントの会話は読めません",
+                        "on show in its terminal only",
+                        "ターミナルでのみ表示できます",
                     );
                     self.tr(why.0, why.1).to_owned()
                 }
@@ -512,8 +550,8 @@ impl Text {
         );
         let from = match session.status_from {
             StatusFrom::Nothing if busy => (
-                "nothing says so at this moment",
-                "現在はそれを示すものがありません",
+                "look at its terminal: nothing there says so now",
+                "ターミナルを確認してください。現在の表示からは読み取れません",
             ),
             StatusFrom::Nothing | StatusFrom::Unknown => ("", ""),
             StatusFrom::Title => ("by its terminal's title", "ターミナルのタイトルから"),
@@ -532,8 +570,8 @@ impl Text {
             None => String::new(),
             Some(0) => self
                 .tr(
-                    "the hub cannot read what it asks, so it can be answered in its terminal only",
-                    "質問を読み取れないため、ターミナルでのみ回答できます",
+                    "answer it in its terminal: the hub cannot read the question",
+                    "ターミナルで回答してください。質問を読み取れません",
                 )
                 .to_owned(),
             Some(count) if self.japanese => format!("読み取れた選択肢{count}件"),
@@ -551,8 +589,8 @@ impl Text {
     fn conversation(&self, now: u64, conversation: &ConversationReport) -> String {
         let (Some(id), Some(from)) = (&conversation.id, conversation.from) else {
             let none = (
-                "none was found; one that was just begun is once something is said in it",
-                "見つかりません。始めたばかりの会話は、最初の発言の後に見つかります",
+                "say something in it: it is found then",
+                "最初のメッセージを送ると見つかります",
             );
             return self.tr(none.0, none.1).to_owned();
         };
@@ -576,9 +614,7 @@ impl Text {
         };
         let (bytes, written) = (conversation.bytes, conversation.written_at);
         let file = match (bytes, written) {
-            (None, _) => self
-                .tr("its file is not there", "ファイルがありません")
-                .to_owned(),
+            (None, _) => self.tr("no file", "ファイルなし").to_owned(),
             (Some(bytes), None) => size(bytes),
             (Some(bytes), Some(at)) => {
                 let ago = self.ago(now, at);
@@ -590,7 +626,7 @@ impl Text {
             }
         };
         let problem = conversation.problem.as_ref().map(|problem| {
-            let unreadable = self.tr("cannot be read", "読めません");
+            let unreadable = self.tr("read it in its terminal", "ターミナルで確認してください");
             format!("{unreadable}: {problem}")
         });
         self.list([
@@ -604,33 +640,30 @@ impl Text {
     fn unread(&self, now: u64, unread: &UnreadReport) -> String {
         let why = match unread.why {
             UnreadWhy::Never => (
-                "it never showed one the hub knows; the agent may be of a version that looks different",
-                "ハブの知っている形で表示されたことがありません。エージェントの版によって見た目が違うのかもしれません",
+                "update Miniphant there: the agent draws it as no version the hub knows",
+                "ハブのマシンのMiniphantを更新してください。エージェントの表示が、ハブの対応する形と異なります",
             ),
             UnreadWhy::Covered => (
-                "something the hub does not know stands in its place",
-                "ハブの知らないものが、その場所に表示されています",
+                "look at its terminal: something else stands in its place",
+                "ターミナルを確認してください。別のものが表示されています",
             ),
             UnreadWhy::Empty => ("the screen is empty", "画面が空です"),
-            UnreadWhy::Drawing => (
-                "the agent began to draw and did not finish",
-                "エージェントが描画を終えていません",
-            ),
+            UnreadWhy::Drawing => ("the agent is still drawing", "エージェントが描画中です"),
             UnreadWhy::Unknown => ("", ""),
         };
         let why = self.tr(why.0, why.1);
         let (cols, rows) = (unread.cols, unread.rows);
         let times = self.times(unread.times);
         let when = match unread.now {
-            true => self.tr("cannot be read now", "現在読めません").to_owned(),
+            true => self.tr("unread now", "現在は読み取り不可").to_owned(),
             false => self.ago(now, unread.last),
         };
         match (self.japanese, unread.now) {
             (true, true) => format!("{when}({times}目、{cols}×{rows}): {why}"),
-            (true, false) => format!("読めなかったこと{times}、最後は{when}({cols}×{rows}): {why}"),
+            (true, false) => format!("読み取り不可{times}、最後は{when}({cols}×{rows}): {why}"),
             (false, true) => format!("{when} ({times} so far, {cols}×{rows}): {why}"),
             (false, false) => {
-                format!("could not be read {times}, last {when} ({cols}×{rows}): {why}")
+                format!("unread {times}, last {when} ({cols}×{rows}): {why}")
             }
         }
     }
@@ -654,7 +687,29 @@ impl Text {
         if trouble.times > 1 {
             when = self.list([when, self.times(trouble.times)]);
         }
-        self.line(1, &when, &format!("{about}: {}", trouble.what));
+        let helps = match trouble.kind {
+            TroubleKind::Connection => (
+                "if it goes on, add the device again",
+                "続く場合は、デバイスを追加し直してください",
+            ),
+            TroubleKind::Reach => (
+                "run `mphd reach` there",
+                "ハブのマシンで `mphd reach` を実行してください",
+            ),
+            TroubleKind::Terminals => (
+                "run `mphd doctor` there",
+                "ハブのマシンで `mphd doctor` を実行してください",
+            ),
+            TroubleKind::Transcript => ("read it in its terminal", "ターミナルで確認してください"),
+            TroubleKind::Unknown => ("", ""),
+        };
+        let helps = self.tr(helps.0, helps.1);
+        let what = match (helps, self.japanese) {
+            ("", _) => trouble.what.clone(),
+            (_, true) => format!("{helps}（{}）", trouble.what),
+            (_, false) => format!("{helps} ({})", trouble.what),
+        };
+        self.line(1, &when, &format!("{about}: {what}"));
     }
 }
 

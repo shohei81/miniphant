@@ -24,7 +24,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
         print!("{}", found.text(false));
     }
     match found.refused {
-        Some(why) => bail!(why),
+        Some(why) => bail!(why.said),
         None => Ok(()),
     }
 }
@@ -57,6 +57,6 @@ fn value(found: &Diagnosis) -> Value {
             "ping_us": link.ping_us,
         },
         "hub": found.hub,
-        "error": found.refused,
+        "error": found.refused.as_ref().map(|why| &why.said),
     })
 }
