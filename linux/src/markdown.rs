@@ -3,6 +3,7 @@
 //! sit on the line of the text around them.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -573,6 +574,79 @@ struct Look {
     scale: f32,
     load: LoadImage,
     on_link: OnLink,
+    formulas: Formulas,
+}
+
+/// The formulas of a text as they were set at its scale, by how they are
+/// written and whether they are blocks: a text that grows sets only new ones.
+/// None for one that cannot be set.
+type Formulas = Rc<RefCell<HashMap<(String, bool), Option<Formula>>>>;
+
+/// A formula as a picture.
+#[derive(Clone)]
+struct Formula {
+    texture: gdk::Texture,
+    width: f32,
+    height: f32,
+    baseline: f32,
+    /// What it was set in, when it has other colours, too. One without is
+    /// drawn in any.
+    colour: Option<gdk::RGBA>,
+}
+
+impl Formula {
+    /// What its picture is drawn in to be of a colour.
+    fn tint(&self, colour: gdk::RGBA) -> Option<gdk::RGBA> {
+        self.colour.is_none().then_some(colour)
+    }
+}
+
+impl Look {
+    fn formula(&self, latex: &str, is_block: bool, colour: gdk::RGBA) -> Option<Formula> {
+        let has_colours = ["color", r"\href", r"\url"];
+        let has_colours = has_colours.iter().any(|command| latex.contains(command));
+        let own = has_colours.then_some(colour);
+        let key = (latex.to_owned(), is_block);
+        let mut known = self.formulas.borrow_mut();
+        if let Some(formula) = known.get(&key)
+            && formula.as_ref().is_none_or(|formula| formula.colour == own)
+        {
+            return formula.clone();
+        }
+        let size = if is_block { DISPLAY } else { TEXT };
+        let set = mphant_render::math(latex, is_block, size, bytes(colour), self.scale);
+        let formula = set.and_then(|picture| {
+            Some(Formula {
+                texture: texture_of(&picture)?,
+                width: picture.width,
+                height: picture.height,
+                baseline: picture.baseline,
+                colour: own,
+            })
+        });
+        known.insert(key, formula.clone());
+        formula
+    }
+}
+
+/// Draws a picture; with a tint all of it is in that colour.
+fn append(
+    snapshot: &gtk::Snapshot,
+    texture: &gdk::Texture,
+    place: &graphene::Rect,
+    tint: Option<gdk::RGBA>,
+) {
+    let Some(tint) = tint else {
+        return snapshot.append_texture(texture, place);
+    };
+    let mut opacity_alone = [0.0; 16];
+    opacity_alone[15] = tint.alpha();
+    snapshot.push_color_matrix(
+        &graphene::Matrix::from_float(opacity_alone),
+        &graphene::Vec4::new(tint.red(), tint.green(), tint.blue(), 0.0),
+    );
+    snapshot.append_texture(texture, place);
+    snapshot.pop();
 }
 
 /// How far a block is from the one before it.
@@ -663,10 +737,11 @@ impl Block {
                 } else {
                     look.theme.ink
                 };
-                let picture = mphant_render::math(latex, true, DISPLAY, bytes(colour), look.scale);
-                match picture.and_then(|p| Some((texture_of(&p)?, p.width, p.height))) {
-                    Some((texture, width, height)) => {
-                        let drawing = Drawing::new(texture, width, height);
+                match look.formula(latex, true, colour) {
+                    Some(formula) => {
+                        let tint = formula.tint(colour);
+                        let drawing = Drawing::new(formula.texture, formula.width, formula.height);
+                        drawing.imp().tint.set(tint);
                         drawing.set_halign(gtk::Align::Center);
                         with_copy(&drawing, latex, latex)
                     }
@@ -995,14 +1070,12 @@ glib::wrapper! {
 /// Stands for a formula in a label's text.
 const GAP: char = '\u{fffc}';
 
-struct Formula {
+/// A formula in a line.
+struct Inline {
     /// The byte of the label's text it stands at.
     at: usize,
     latex: String,
-    texture: gdk::Texture,
-    width: f32,
-    height: f32,
-    baseline: f32,
+    formula: Formula,
 }
 
 impl Line {
@@ -1047,17 +1120,11 @@ impl Line {
                     text.push_str(part);
                 }
                 Span::Formula(latex) => {
-                    let picture =
-                        mphant_render::math(latex, false, TEXT, bytes(colour), look.scale);
-                    let texture = picture.as_ref().and_then(texture_of);
-                    if let (Some(picture), Some(texture)) = (picture, texture) {
-                        formulas.push(Formula {
+                    if let Some(formula) = look.formula(latex, false, colour) {
+                        formulas.push(Inline {
                             at: text.len(),
                             latex: latex.clone(),
-                            texture,
-                            width: picture.width,
-                            height: picture.height,
-                            baseline: picture.baseline,
+                            formula,
                         });
                         markup.push(GAP);
                         text.push(GAP);
@@ -1094,7 +1161,7 @@ impl Line {
         if !formulas.is_empty() {
             let attributes = pango::AttrList::new();
             let units = |points: f32| (points * pango::SCALE as f32).round() as i32;
-            for formula in &formulas {
+            for Inline { at, formula, .. } in &formulas {
                 let place = pango::Rectangle::new(
                     0,
                     -units(formula.baseline),
@@ -1102,8 +1169,8 @@ impl Line {
                     units(formula.height),
                 );
                 let mut shape = pango::AttrShape::new(&place, &place);
-                shape.set_start_index(formula.at as u32);
-                shape.set_end_index((formula.at + GAP.len_utf8()) as u32);
+                shape.set_start_index(*at as u32);
+                shape.set_end_index((at + GAP.len_utf8()) as u32);
                 attributes.insert(shape);
             }
             label.set_attributes(Some(&attributes));
@@ -1130,6 +1197,7 @@ impl Line {
         }
         let _ = line.imp().drawn.set(imp::Drawn {
             formulas,
+            colour,
             scale: look.scale,
             code,
         });
@@ -1152,6 +1220,7 @@ mod imp {
         pub load: OnceCell<LoadImage>,
         pub on_link: OnLink,
         pub source: RefCell<String>,
+        formulas: Formulas,
         blocks: RefCell<Vec<(Block, gtk::Widget)>>,
         scale: Cell<f64>,
         screen: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
@@ -1163,6 +1232,7 @@ mod imp {
                 load: OnceCell::new(),
                 on_link: OnLink::default(),
                 source: RefCell::default(),
+                formulas: Formulas::default(),
                 blocks: RefCell::default(),
                 scale: Cell::new(1.0),
                 screen: RefCell::default(),
@@ -1183,6 +1253,13 @@ mod imp {
             let view = self.obj();
             view.set_orientation(gtk::Orientation::Vertical);
             theme::watch(&*view, |view| view.imp().draw_again());
+            // It gets its text before its place, which is likely to be in the
+            // app's window.
+            let windows = gtk::Window::list_toplevels().into_iter();
+            let mut surfaces = windows.filter_map(|window| window.native()?.surface());
+            if let Some(surface) = surfaces.next() {
+                self.scale.set(surface.scale());
+            }
         }
     }
 
@@ -1223,6 +1300,7 @@ mod imp {
                     .expect("a Markdown is made with its loader")
                     .clone(),
                 on_link: self.on_link.clone(),
+                formulas: self.formulas.clone(),
             }
         }
 
@@ -1247,6 +1325,7 @@ mod imp {
 
         fn set_scale(&self, scale: f64) {
             if self.scale.replace(scale) != scale {
+                self.formulas.borrow_mut().clear();
                 self.draw_again();
             }
         }
@@ -1275,6 +1354,8 @@ mod imp {
     #[derive(Default)]
     pub struct Drawing {
         pub texture: RefCell<Option<gdk::Texture>>,
+        /// All of it is drawn in this colour, if there is one.
+        pub tint: Cell<Option<gdk::RGBA>>,
         pub size: Cell<(f32, f32)>,
     }
 
@@ -1318,7 +1399,7 @@ mod imp {
             let (width, height) = self.size.get();
             let fit = (self.obj().width() as f32 / width).min(1.0);
             let place = graphene::Rect::new(0.0, 0.0, width * fit, height * fit);
-            snapshot.append_texture(texture, &place);
+            append(snapshot, texture, &place, self.tint.get());
         }
     }
 
@@ -1371,7 +1452,9 @@ mod imp {
     // ── A line of text ─────────────────────────────────────────────────
 
     pub struct Drawn {
-        pub(super) formulas: Vec<Formula>,
+        pub(super) formulas: Vec<Inline>,
+        /// Of the text.
+        pub(super) colour: gdk::RGBA,
         /// Pixels a point in the formulas' pictures.
         pub(super) scale: f32,
         /// From and to which byte of the text.
@@ -1473,19 +1556,20 @@ mod imp {
                 }
             }
             self.parent_snapshot(snapshot);
-            for formula in &drawn.formulas {
+            for Inline { at, formula, .. } in &drawn.formulas {
                 for (line, x, baseline) in &lines {
                     let start = line.start_index() as usize;
-                    if !(start..start + line.length() as usize).contains(&formula.at) {
+                    if !(start..start + line.length() as usize).contains(at) {
                         continue;
                     }
                     let place = graphene::Rect::new(
-                        whole(x + points(line.index_to_x(formula.at as i32, false))),
+                        whole(x + points(line.index_to_x(*at as i32, false))),
                         whole(baseline - formula.baseline),
                         formula.width,
                         formula.height,
                     );
-                    snapshot.append_texture(&formula.texture, &place);
+                    let tint = formula.tint(drawn.colour);
+                    append(snapshot, &formula.texture, &place, tint);
                 }
             }
         }
@@ -1739,12 +1823,60 @@ mod tests {
     }
 
     #[gtk::test]
+    fn a_formula_is_set_once_whatever_follows_it_and_whatever_its_colour() {
+        let wear = |dark| {
+            let own = mphant_desk::palette::own(dark);
+            let palette = mphant_desk::palette::palette(&own);
+            theme::set(&palette, 1.0, &pango::FontDescription::new());
+        };
+        let picture = |view: &Markdown| {
+            let line = children(view)[0].clone().downcast::<Line>().unwrap();
+            let drawn = line.imp().drawn.get().unwrap();
+            drawn.formulas[0].formula.texture.clone()
+        };
+        wear(false);
+        let view = view();
+        view.set_source("So $x^2$");
+        let first = picture(&view);
+        view.set_source("So $x^2$ is $y$");
+        assert_eq!(picture(&view), first);
+        wear(true);
+        assert_eq!(picture(&view), first);
+        // What it says itself of its colours stands beside the text's.
+        view.set_source(r"So $\color{red}{x} + y$");
+        let dark = picture(&view);
+        wear(false);
+        assert_ne!(picture(&view), dark);
+    }
+
+    #[gtk::test]
+    fn a_tinted_picture_is_all_in_that_colour() {
+        let pixels = glib::Bytes::from_static(&[0, 0, 255, 255, 0, 0, 0, 0]);
+        let picture = gdk::MemoryTexture::new(2, 1, gdk::MemoryFormat::R8g8b8a8, &pixels, 8);
+        let whole = graphene::Rect::new(0.0, 0.0, 2.0, 1.0);
+        let snapshot = gtk::Snapshot::new();
+        let orange = gdk::RGBA::new(1.0, 0.6, 0.0, 1.0);
+        append(&snapshot, picture.upcast_ref(), &whole, Some(orange));
+        let renderer = gsk::CairoRenderer::new();
+        renderer.realize(None).unwrap();
+        let drawn = renderer.render_texture(snapshot.to_node().unwrap(), Some(&whole));
+        renderer.unrealize();
+        let mut download = gdk::TextureDownloader::new(&drawn);
+        download.set_format(gdk::MemoryFormat::R8g8b8a8);
+        assert_eq!(
+            download.download_bytes().0[..],
+            [255, 153, 0, 255, 0, 0, 0, 0]
+        );
+    }
+
+    #[gtk::test]
     fn copied_text_has_its_formulas_as_written() {
         let look = Look {
             theme: theme::now(),
             scale: 1.0,
             load: Rc::new(|_, _| ()),
             on_link: OnLink::default(),
+            formulas: Formulas::default(),
         };
         let line = Line::new(
             &Prose(only_prose("式 $x^2$ と $y$ です")),
