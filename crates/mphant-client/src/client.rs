@@ -810,7 +810,7 @@ async fn pump(
         control,
         next_channel,
     });
-    // The app's requests to follow a session, by id, until answered.
+    // The app's last request to follow each session, by id, until answered.
     let mut asked: HashMap<u64, String> = HashMap::new();
     let mut waiting: HashMap<u64, Answer> = HashMap::new();
     let mut uploads = Uploads::default();
@@ -1067,9 +1067,11 @@ async fn pump(
                     | Command::LeaveSessionChat { session } = &command
                     {
                         // The hub numbers the messages anew: a history that
-                        // is still on its way is out of date.
+                        // is still on its way is out of date, and so is a
+                        // refusal.
                         passed.remove(session);
                         resumed.retain(|_, resumed| resumed != session);
+                        asked.retain(|_, asked| asked != session);
                     }
                     match &command {
                         Command::SessionChat { session, limit } => {

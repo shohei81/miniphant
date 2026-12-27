@@ -303,6 +303,40 @@ async fn a_reconnect_has_a_followed_sessions_history_read_once() {
 }
 
 #[tokio::test]
+async fn a_late_refusal_of_an_earlier_request_does_not_end_the_later_one() {
+    let hub = Hub::start().await;
+    let (events, _seen) = mpsc::unbounded_channel();
+    let client = Client::start(hub.login.clone(), None, Arc::new(Recorder(events)));
+    let mut ws = hub.accept().await;
+    let mut earlier = Box::pin(client.call(follow()));
+    assert!((&mut earlier).now_or_never().is_none());
+    let (later, ()) = tokio::join!(client.call(follow()), async {
+        let refused = request(&mut ws).await;
+        let answered = request(&mut ws).await;
+        send(&mut ws, &history(answered.id, &[])).await;
+        let failed = ServerMessage::Failed {
+            id: refused.id,
+            message: "it could not be read".into(),
+        };
+        send(&mut ws, &failed).await;
+    });
+    assert_eq!(conversation(later.unwrap()), []);
+    let refused = earlier.await.unwrap();
+    assert!(
+        matches!(refused, ServerMessage::Failed { .. }),
+        "{refused:?}"
+    );
+
+    drop(ws);
+    client.reconnect();
+    let mut ws = hub.accept().await;
+    let mut fenced = Box::pin(client.call(fence()));
+    assert!((&mut fenced).now_or_never().is_none());
+    let next = request(&mut ws).await;
+    assert_eq!(next.command, follow(), "it is not followed any more");
+}
+
+#[tokio::test]
 async fn a_session_left_while_the_connection_is_down_is_not_followed_again() {
     let hub = Hub::start().await;
     let (events, mut seen) = mpsc::unbounded_channel();
