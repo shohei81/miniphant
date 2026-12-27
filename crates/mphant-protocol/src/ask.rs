@@ -40,6 +40,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::hex::bytes;
 use crate::{DeviceKind, Introduced};
 
 /// What a visible hub announces with DNS-SD. The instance is the first half
@@ -179,25 +180,6 @@ pub fn shown_name(name: &str) -> Option<String> {
         shown.truncate(end);
     }
     (!shown.is_empty()).then_some(shown)
-}
-
-/// 32 bytes as lowercase hex.
-mod bytes {
-    use serde::de::Error;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use crate::hex;
-
-    pub fn serialize<S: Serializer>(bytes: &[u8; 32], to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_str(&hex::encode(bytes))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 32], D::Error> {
-        let text = String::deserialize(from)?;
-        hex::decode(&text)
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| D::Error::custom("not 32 bytes in hex"))
-    }
 }
 
 #[cfg(test)]

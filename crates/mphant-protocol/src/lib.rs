@@ -48,6 +48,7 @@ pub const PROTOCOL_VERSION: u32 = 21;
 pub const OLDEST_HUB: u32 = 17;
 
 pub mod ask;
+pub mod circle;
 pub mod diagnostics;
 pub mod login;
 pub mod stream;
@@ -107,6 +108,23 @@ pub mod hex {
             .iter()
             .map(|&[high, low]| Some(digit(high)? << 4 | digit(low)?))
             .collect()
+    }
+
+    /// 32 bytes as text, for `#[serde(with = "hex::bytes")]`.
+    pub mod bytes {
+        use serde::de::Error;
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        pub fn serialize<S: Serializer>(bytes: &[u8; 32], to: S) -> Result<S::Ok, S::Error> {
+            to.serialize_str(&super::encode(bytes))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 32], D::Error> {
+            let text = String::deserialize(from)?;
+            super::decode(&text)
+                .and_then(|bytes| bytes.try_into().ok())
+                .ok_or_else(|| D::Error::custom("not 32 bytes in hex"))
+        }
     }
 }
 

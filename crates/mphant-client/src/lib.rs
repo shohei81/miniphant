@@ -2,6 +2,7 @@
 //! a hub. The CLI and the native apps all connect through this crate.
 
 pub mod check;
+pub mod circle;
 mod client;
 pub mod context;
 pub mod diagnostics;

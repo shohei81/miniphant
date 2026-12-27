@@ -15,12 +15,13 @@ ssh = ["dep:russh", "dep:rsa", "dep:ssh-key", "tokio/io-util"]
 openssh = ["dep:rustix", "rustix/process", "tokio/io-util", "tokio/process"]
 # Machines on the same network, for computers: found with mDNS, asked to let
 # this one in.
-nearby = ["dep:getrandom", "dep:mdns-sd", "dep:serde", "tokio/io-util"]
+nearby = ["dep:getrandom", "dep:mdns-sd", "tokio/io-util"]
 
 [dependencies]
 # rustls' own: seals what goes through a hub that is not to read it.
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23.1"
+serde.workspace = true
 serde_json.workspace = true
 mphant-protocol = { path = "../mphant-protocol" }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -32,7 +33,6 @@ sha2 = "0.11.3"
 bytes = "1.12.2"
 zeroize = "1.9"
 mdns-sd = { version = "0.23.1", default-features = false, features = ["async"], optional = true }
-serde = { workspace = true, optional = true }
 getrandom = { version = "0.4", optional = true }
 rustix = { version = "1.1.6", features = ["stdio", "termios"], optional = true }
 # Exact versions: what a release of these speaks and refuses is part of who is
