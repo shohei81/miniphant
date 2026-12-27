@@ -19,7 +19,7 @@ use crate::reader::Search;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
     Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
-    StripPart, Unsent, WindowId, fuzzy, icon,
+    Step, StripPart, Unsent, WindowId, fuzzy, icon,
 };
 
 /// How many messages are remembered for each session.
@@ -784,7 +784,7 @@ impl Desk {
     /// Stops the agent; false when it does not work.
     fn stop(&mut self, out: &mut Vec<Effect>) -> bool {
         let pane = self.pane();
-        if !self.works(pane) {
+        if !self.may_stop(pane) {
             return false;
         }
         if let Content::Session(session) = &pane.content {
@@ -1422,14 +1422,9 @@ impl Desk {
 
     // ── What is drawn ──────────────────────────────────────────────────
 
-    fn works(&self, pane: &Pane) -> bool {
-        self.said_activity(pane).is_some()
-            || self.is_chat(pane)
-                && pane
-                    .content
-                    .session()
-                    .and_then(|session| self.info(session))
-                    .is_some_and(|info| info.status == Status::Working)
+    fn may_stop(&self, pane: &Pane) -> bool {
+        let session = pane.content.session().filter(|_| self.is_chat(pane));
+        self.said_activity(pane).is_some() || session.is_some_and(|session| self.works(session))
     }
 
     fn chat_terminal(&self, pane: &Pane) -> Option<&super::Terminal> {
@@ -1544,9 +1539,7 @@ impl Desk {
                 let activity = agent.and_then(|agent| line(agent.activity.as_deref()?));
                 activity.or_else(|| {
                     let blocks = self.blocks.get(session).filter(|_| is_heard)?;
-                    let step = running(blocks)?;
-                    let target = step.target.as_deref().unwrap_or_default();
-                    Some(format!("{} {target}", step.title).trim_end().into())
+                    running(blocks).map(Step::said)
                 })
             }
             _ => None,
@@ -1631,7 +1624,7 @@ impl Desk {
             strip,
             context,
             about,
-            working: self.works(pane),
+            working: self.may_stop(pane),
             offers: draft
                 .offering
                 .as_ref()

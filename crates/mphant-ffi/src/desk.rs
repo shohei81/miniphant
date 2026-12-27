@@ -9,7 +9,7 @@ use mphant_protocol::ContextUse;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
     DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role,
-    SessionStatus, SetUpStep, StepKind, TerminalState, Typing,
+    SessionStatus, SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
 };
 
 use crate::palette::ColorPalette;
@@ -144,6 +144,9 @@ pub type DeskStepKind = mphant_desk::StepKind;
 same!(DeskStepKind, StepKind, {
     Run, Read, Edit, Search, Web, Agent, Plan, Ask, Compact, Tool
 });
+
+pub type DeskSubagentStatus = mphant_desk::SubagentStatus;
+same!(DeskSubagentStatus, SubagentStatus, { Working, Done, Failed, Unknown });
 
 pub type DeskSetUpStep = mphant_desk::SetUpStep;
 same!(DeskSetUpStep, SetUpStep, { Install, SignIn });
@@ -394,6 +397,11 @@ pub enum DeskView {
     /// [`crate::Hub::diagnose`] tells it, also of one that is not connected. The
     /// window asks for it anew every few seconds while it is on show.
     Diagnosis { machine: String },
+    /// The agents that a session's agent started, as a tree.
+    Subagents { session: DeskSessionRef },
+    /// The conversation of one of them, by its [`Subagent::id`]: to read, not
+    /// to write to. It is followed as the session `<session>/<id>`.
+    Subagent { session: DeskSessionRef, id: String },
 }
 
 /// What a key means depends on it; the status line names it.
@@ -509,7 +517,7 @@ pub struct DeskHarnessRow {
 
 /// The text of a window that shows [`DeskView::Files`], [`DeskView::File`],
 /// [`DeskView::Diff`] or a shell's frozen terminal. [`DeskView::Help`] and
-/// [`DeskView::Overview`] the desk writes itself.
+/// [`DeskView::Overview`] and [`DeskView::Subagents`] the desk writes itself.
 #[uniffi::remote(Record)]
 pub struct DeskText {
     pub lines: Vec<DeskTextLine>,
@@ -563,6 +571,10 @@ pub enum DeskTarget {
     Session {
         session: DeskSessionRef,
     },
+    /// One of the session's, by its [`Subagent::id`].
+    Subagent {
+        id: String,
+    },
 }
 
 /// A piece of a conversation the cursor stands on: a message, or the steps
@@ -608,6 +620,10 @@ pub struct DeskStep {
     pub took_ms: Option<u64>,
     pub failed: bool,
     pub running: bool,
+    /// The subagents it started, by their [`Subagent::id`], once the hub
+    /// tells: it has a button that leads to them, [`DeskClick::Follow`].
+    #[uniffi(default = [])]
+    pub subagents: Vec<String>,
 }
 
 /// A result of an [`DeskEffect::Find`].
@@ -670,6 +686,16 @@ pub enum DeskClick {
         window: u32,
         seq: u64,
         open: bool,
+    },
+    /// On the button of a step that started subagents: shows the conversation
+    /// of the one, or the list.
+    Follow {
+        window: u32,
+        seq: u64,
+    },
+    /// On [`DeskWindow::subagents`]: shows the list.
+    Subagents {
+        window: u32,
     },
     /// On a link in a conversation to a file of the session's working
     /// folder, `path` relative to it: opens it as `gf` does in a text.
@@ -991,6 +1017,9 @@ pub enum DeskEffect {
     /// Reads what went into a step and what came out, then
     /// [`Desk::set_step_detail`].
     LoadStep { session: DeskSessionRef, seq: u64 },
+    /// Asks for the subagents of a session ([`crate::Hub::subagents`]), then
+    /// [`Desk::set_subagents`].
+    AskSubagents(DeskSessionRef),
     /// Asks for the agent's commands, then [`Desk::set_agent_commands`].
     AskCommands(DeskSessionRef),
     /// Asks what the agent wants to know, then [`Desk::set_question`], with
@@ -1198,6 +1227,13 @@ pub struct DeskWindow {
     pub question: Option<DeskQuestionCard>,
     /// What the agent does, while it works.
     pub activity: Option<String>,
+    /// `3 subagents at work`, below that, on a button for
+    /// [`DeskClick::Subagents`]: in the conversation of their session while
+    /// there are any.
+    pub subagents: Option<String>,
+    /// The agent whose conversation or steps it shows is at work itself: its
+    /// last turn is not over.
+    pub works: bool,
     /// The agent's terminal over the conversation.
     pub popup: Option<DeskPopup>,
 }
@@ -1378,6 +1414,8 @@ pub struct DeskListed {
     /// Lines changed in its working tree; none when there are none.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// How many agents work for it that its agent started.
+    pub subagents: u32,
     /// The pinned ones of a machine come first.
     pub pinned: bool,
 }
@@ -2162,6 +2200,17 @@ impl Desk {
         self.desk().set_terminal(&session, info)
     }
 
+    /// Answers [`DeskEffect::AskSubagents`], with none when they could not be
+    /// read.
+    pub fn set_subagents(
+        &self,
+        session: DeskSessionRef,
+        subagents: Option<Vec<Subagent>>,
+    ) -> DeskResponse {
+        let subagents = subagents.map(|all| all.into_iter().map(subagent).collect());
+        self.desk().set_subagents(&session, subagents)
+    }
+
     /// Answers [`DeskEffect::AskCommands`].
     pub fn set_agent_commands(&self, session: DeskSessionRef, commands: Vec<DeskAgentCommand>) {
         self.desk().set_agent_commands(&session, commands);
@@ -2412,6 +2461,25 @@ impl Desk {
     /// Every command with its keys, for menus and settings.
     pub fn commands(&self) -> Vec<DeskCommand> {
         self.desk().commands()
+    }
+}
+
+fn subagent(one: Subagent) -> mphant_desk::Subagent {
+    mphant_desk::Subagent {
+        id: one.id,
+        title: one.title,
+        role: one.role,
+        status: DeskSubagentStatus::desk(one.status),
+        step: one.step.map(|step| DeskStep {
+            kind: DeskStepKind::desk(step.kind),
+            title: step.title,
+            target: step.target,
+            ..DeskStep::default()
+        }),
+        started_at: one.started_at,
+        ended_at: one.ended_at,
+        parent: one.parent,
+        chat: one.chat,
     }
 }
 

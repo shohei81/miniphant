@@ -85,29 +85,15 @@ impl App {
                 self.machines_changed();
             }
             Event::Machine(snapshot) => {
-                let before: Vec<_> = machine
-                    .chats
-                    .keys()
-                    .filter_map(|id| Some((id.clone(), machine.session(id)?.status)))
-                    .collect();
                 let changes = machine.apply(snapshot);
                 let is_renamed = machine.hub_name != called;
                 machine.hub_name = called;
-                // A conversation's last turn folds when the agent stops.
-                let turned: Vec<_> = before
-                    .into_iter()
-                    .filter(|(id, was)| machine.session(id).is_some_and(|s| s.status != *was))
-                    .map(|(id, _)| machine.session_ref(&id))
-                    .collect();
                 let name = machine.name();
                 drop(state);
                 if is_renamed {
                     self.save();
                 }
                 self.machines_changed();
-                for session in turned {
-                    self.chat_changed(&session);
-                }
                 self.announce(&id, &name, changes);
                 self.terminals_ended(&id);
             }

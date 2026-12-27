@@ -205,11 +205,16 @@ private struct WindowView: View {
                     text(path)
                 }
             case .diff: text(lang.t("Changes", "差分"))
-            case .execution(let session):
-                ExecutionWindow(model: model, window: window, session: session)
+            case .execution, .subagent:
+                if let session = window.view.conversation {
+                    ReadingWindow(
+                        model: model, window: window, session: session,
+                        execution: window.view.session == session)
+                }
             case .help: text(lang.t("Commands and keys", "コマンドとキー"))
             case .overview: text(lang.t("Overview", "一覧"))
             case .diagnosis: diagnosis
+            case .subagents: text(lang.t("Subagents", "サブエージェント"))
             }
         }
     }

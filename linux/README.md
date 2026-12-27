@@ -115,7 +115,7 @@ Without a Linux desktop, in a container:
 just linux-check                          # format, clippy, tests
 linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
-linux/test/container.sh test/talk.sh      # what waits beside a conversation
+linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/gallery.sh   # the desk's parts in every theme
 docker volume rm miniphant-linux-target; docker rmi miniphant-linux

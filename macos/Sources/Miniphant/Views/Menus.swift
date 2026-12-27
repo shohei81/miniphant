@@ -49,6 +49,7 @@ struct Menus: Commands {
             Divider()
             Item(model: model, name: "agent.chat", key: "e")
             Item(model: model, name: "agent.steps")
+            Item(model: model, name: "agent.subagents")
             Item(model: model, name: "diff.show", key: "g", [.command, .shift])
             Item(model: model, name: "file.tree")
             Divider()

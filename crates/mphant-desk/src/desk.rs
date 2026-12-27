@@ -15,8 +15,10 @@ mod read;
 mod run;
 mod show;
 mod start;
+mod subagents;
 mod talk;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -45,6 +47,7 @@ use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use start::Memory;
+use subagents::Crew;
 
 /// How long an error stays at least, however fast the user types on.
 const ERROR_STAYS: Duration = Duration::from_secs(4);
@@ -94,6 +97,8 @@ pub struct Desk {
     group: Option<Group>,
     /// When something may have changed that stands in the overview.
     changed: Option<Instant>,
+    /// The subagents of the sessions whose list was on show.
+    crews: HashMap<SessionRef, Crew>,
 
     /// Whether the user wants a session as a conversation.
     chats: HashMap<SessionRef, bool>,
@@ -177,7 +182,9 @@ impl Content {
                 View::Files { session, .. }
                 | View::File { session, .. }
                 | View::Diff { session, .. }
-                | View::Execution { session },
+                | View::Execution { session }
+                | View::Subagents { session }
+                | View::Subagent { session, .. },
             ) => Some(session),
             _ => None,
         }
@@ -191,9 +198,29 @@ impl Content {
         }
     }
 
+    /// The conversation it shows, or whose steps it shows.
+    fn conversation(&self) -> Option<Cow<'_, SessionRef>> {
+        match self {
+            Self::Session(session) | Self::Text(View::Execution { session }) => {
+                Some(Cow::Borrowed(session))
+            }
+            Self::Text(View::Subagent { session, id }) => Some(Cow::Owned(session.subagent(id))),
+            _ => None,
+        }
+    }
+
     /// The app hands in its lines, or the desk writes them.
     fn has_lines(&self) -> bool {
-        matches!(self, Self::Text(_)) && self.steps_of().is_none()
+        matches!(self, Self::Text(_)) && self.conversation().is_none()
+    }
+
+    /// The app hands them in.
+    fn is_loaded(&self) -> bool {
+        let is_own = matches!(
+            self,
+            Self::Text(View::Help | View::Overview | View::Subagents { .. })
+        );
+        self.has_lines() && !is_own
     }
 }
 
@@ -228,6 +255,9 @@ struct Pane {
     starting: Option<WindowId>,
     /// So is a text the app was asked for.
     awaits: bool,
+    /// What the conversation of a subagent was opened from, the last one last,
+    /// and where: closing it goes back there.
+    back: Vec<(View, Option<Land>)>,
     problem: Option<String>,
     /// The session that ended here, which `problem` offers to open again.
     was: Option<SessionRef>,
@@ -238,7 +268,8 @@ struct Pane {
     reading: bool,
     frozen: bool,
     text: Option<Reader>,
-    /// How many cells the list of keys or the overview was written for.
+    /// How many cells the list of keys, the overview or the subagents were
+    /// written for.
     cells: Option<usize>,
     /// When the overview was written.
     written: Option<Instant>,
@@ -520,6 +551,7 @@ impl Desk {
             find_since: None,
             group: None,
             changed: None,
+            crews: HashMap::new(),
             chats: saved.chats.into_iter().collect(),
             shells: saved.shells.into_iter().collect(),
             starts: Vec::new(),
@@ -695,7 +727,7 @@ impl Desk {
                 Some(machine) => {
                     machine.connected
                         && !self.fresh.contains(session)
-                        && machine.sessions.iter().all(|s| s.id != session.session)
+                        && machine.sessions.iter().all(|s| s.id != session.main())
                 }
                 // It was unpaired, if it was there at all.
                 None => before.iter().any(|m| m.id == session.machine),
@@ -704,6 +736,7 @@ impl Desk {
         self.terminals.retain(|session, _| !gone(session));
         self.blocks.retain(|session, _| !gone(session));
         self.details.retain(|session, _| !gone(session));
+        self.crews.retain(|session, _| !gone(session));
         self.chats.retain(|session, _| !gone(session));
         // A machine that is switched off here may come back.
         self.drafts.retain(|session, draft| {
@@ -759,7 +792,7 @@ impl Desk {
         let mut unread: Vec<_> = self
             .panes
             .iter()
-            .filter(|(_, pane)| pane.text.is_none() && pane.content.has_lines())
+            .filter(|(_, pane)| pane.text.is_none() && pane.content.is_loaded())
             .filter_map(
                 |(window, pane)| match (&pane.content, pane.content.session()) {
                     (Content::Text(view), Some(session))
@@ -783,6 +816,11 @@ impl Desk {
             // The answer was lost with the connection.
             if terminal.question.is_none() && connected.contains(&session.machine.as_str()) {
                 terminal.asked = false;
+            }
+        }
+        for (session, crew) in &mut self.crews {
+            if connected.contains(&session.machine.as_str()) {
+                crew.connected();
             }
         }
         self.drop_joining();
@@ -1049,7 +1087,7 @@ impl Desk {
         };
         let is_list = matches!(
             pane.content,
-            Content::Text(View::Files { .. } | View::Overview)
+            Content::Text(View::Files { .. } | View::Overview | View::Subagents { .. })
         );
         let icon = |target: &Target| match target {
             Target::Folder { .. } => Some(icon::FOLDER.into()),
@@ -1058,6 +1096,7 @@ impl Desk {
                 let info = self.info(session)?;
                 Some(icon::agent(info.agent.as_deref()))
             }
+            Target::Subagent { id } => self.subagent_icon(pane.content.session()?, id),
         };
         pane.text.as_ref().map_or_else(Vec::new, |text| {
             text.drawn(first, count, search, is_list, icon)
@@ -1140,6 +1179,7 @@ impl Desk {
     fn respond(&mut self, consumed: bool, mut effects: Vec<Effect>) -> Response {
         self.ask_questions(&mut effects);
         self.send_waiting(&mut effects);
+        self.ask_subagents(&mut effects);
         self.settle_posted();
         self.ask_diagnosis(&mut effects);
         for effect in &effects {
@@ -1202,6 +1242,7 @@ impl Desk {
         }
         self.fit_help();
         self.fit_overview();
+        self.fit_subagents();
         self.fit_diagnosis();
     }
 }

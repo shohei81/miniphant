@@ -305,6 +305,14 @@ private struct SessionRow: View {
                         Icon(.pin, size: Size.smallIcon)
                             .foregroundStyle(theme.tertiary)
                     }
+                    if row.subagents > 0 {
+                        HStack(spacing: Space.x2) {
+                            Icon(.bot, size: Size.smallIcon)
+                            Text("\(row.subagents)").text(.detail).monospacedDigit()
+                        }
+                        .foregroundStyle(theme.tertiary)
+                        .fixedSize()
+                    }
                     trailing
                         .frame(width: Size.rowSlot, alignment: .trailing)
                 }
@@ -336,7 +344,7 @@ private struct SessionRow: View {
         .accessibilityValue(
             [
                 row.pinned ? lang.t("pinned", "ピン留め") : "",
-                Mark(session.status).label(in: lang), row.note ?? "",
+                Mark(session.status).label(in: lang), crew, row.note ?? "",
             ].filter { !$0.isEmpty }
                 .joined(separator: ", ")
         )
@@ -352,6 +360,14 @@ private struct SessionRow: View {
     private var detail: String {
         let title = session.title.flatMap { $0 == session.name ? nil : $0 }
         return [row.mark, title].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var crew: String {
+        switch row.subagents {
+        case 0: ""
+        case 1: lang.t("1 subagent", "サブエージェント 1")
+        case let count: lang.t("\(count) subagents", "サブエージェント \(count)")
+        }
     }
 
     private var changes: String? {

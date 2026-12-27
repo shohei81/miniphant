@@ -338,14 +338,15 @@ a header per machine, 36 tall (12, tertiary, `laptop` or `server`), and its
 sessions, the pinned ones first. A row is 32 tall: the agent's mark, 16 in a
 slot of 20; 8; the name; quietly (12, tertiary) the session's title, led by its
 number when two rows would read the same; when it is pinned, `pin`, 14 and
-tertiary, at the end of the title's room; and one trailing slot, at least 28
-wide, with the mark or the age or, under the pointer, `x`, which ends the
-session. A second line (12 / 16, secondary) makes it 48, only for what matters
-now: what a waiting session asks, what a working one does. The session of the
-focused window has the fill and its mark `ink`; while the sidebar has the
-keyboard its cursor row has `pressed`. At the bottom, for each agent with
-limits, its mark and one bar for each of them, 3 tall, `secondary` on
-`pressed`, under its name and share; then Settings, a row too.
+tertiary, at the end of the title's room; while subagents work for it, `bot`,
+14, and how many, tertiary; and one trailing slot, at least 28 wide, with the
+mark or the age or, under the pointer, `x`, which ends the session. A second
+line (12 / 16, secondary) makes it 48, only for what matters now: what a waiting
+session asks, what a working one does. The session of the focused window has the
+fill and its mark `ink`; while the sidebar has the keyboard its cursor row has
+`pressed`. At the bottom, for each agent with limits, its mark and one bar for
+each of them, 3 tall, `secondary` on `pressed`, under its name and share; then
+Settings, a row too.
 
 `sidebar = "right"` mirrors it: the hairline at its left, the button that hides
 it at its inner end, the rows as they are. While no sidebar stands at the left,
@@ -469,6 +470,13 @@ instead.
 - **Activity**: while the agent works, the spinner and what it says it does,
   one
   line in secondary 13, under all that was written so far.
+- **Subagents**: while some are at work, a button below that, 28 tall, radius 8, in
+  secondary 13: `bot`, *3 subagents at work*, `chevron-right` (14). It opens their
+  list, a text: for each the icon of how it stands (`activity`, `check`, `circle-x`,
+  `circle-minus`), what it is to do, two cells further in below the one that started
+  it, the word for that (*working* in the accent, *failed* in danger), its kind, what it
+  does now, and at the right how long. A step that started some has `bot` at its end, a
+  button of 24 that leads to them. The conversation of one has no composer.
 
 **Execution.** Everything the agent ran in the session, in the conversation's
 column, newest last. It begins at the top, 20 from the edge, and opens at its

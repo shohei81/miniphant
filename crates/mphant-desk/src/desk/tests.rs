@@ -15,6 +15,7 @@ mod reading;
 mod said;
 mod settings;
 mod starting;
+mod subagents;
 mod trees;
 mod windows;
 
@@ -402,6 +403,8 @@ impl App {
                     View::Help => "help".into(),
                     View::Overview => "overview".into(),
                     View::Diagnosis { machine } => format!("diagnosis {machine}"),
+                    View::Subagents { .. } => "subagents".into(),
+                    View::Subagent { id, .. } => format!("subagent {id}"),
                 };
                 let star = if window.focused { "*" } else { "" };
                 format!("{view}{star}")

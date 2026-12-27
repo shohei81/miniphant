@@ -1,6 +1,7 @@
 #!/bin/sh
 # What a conversation tells beside what was said, in the container of
-# README.md: messages that wait for a machine that is away. Photographs in
+# README.md: messages that wait for a machine that is away, and the subagents
+# at work. Photographs in
 # linux/target/talk; `talk.sh dark` in the dark theme, `talk.sh ja` in
 # Japanese.
 set -eu
@@ -47,4 +48,33 @@ sleep 9
 expect "both go out in order once it is back" 'And commit it\x1b[201~\r'
 hides "nothing waits any more" "$waits"
 shot sent 6
+
+# Its agent rests, and those it started go on.
+say "agents"
+key Return
+shows "the foot says how many work" "$(either "2 subagents at work" "サブエージェント 2 件が作業中")"
+shot crew 5
+key Escape space a t
+shot crew-list 3
+hides "their list stands in the place of the conversation" "$(either "at work" "が作業中")"
+xdotool windowsize "$window" 1100 1300
+shot crew-list-narrow 1
+xdotool windowsize "$window" 2560 1640
+sleep 0.5
+key g g Return
+shot subagent 3
+key g d
+sleep 1
+key q q q
+sleep 0.5
+key ctrl+w k z R bracketleft bracketleft bracketleft bracketleft j ctrl+v
+shot beside 3
+key q
+key i
+say "end"
+key Return
+sleep 6
+hides "nobody works any more" "$(either "subagents at work" "が作業中")"
+key Escape space a t
+shot crew-done 3
 finish

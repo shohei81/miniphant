@@ -11,7 +11,7 @@ use gtk::{gdk, gio, glib, graphene, gsk, pango};
 use mphant_desk::{Click, Part, Window, WindowId};
 
 use super::composer::{Composer, Given};
-use super::icon::Icon;
+use super::icon::{self, Icon};
 use super::question::QuestionCard;
 use super::rows::{Kind, Rows};
 use super::{Callback, label};
@@ -54,6 +54,8 @@ pub struct Talk {
     question: Rc<QuestionCard>,
     offers: Rc<Rows>,
     activity: gtk::Label,
+    /// How many subagents are at work.
+    crew: gtk::Label,
     mark: Icon,
     title: gtk::Label,
     window: Cell<WindowId>,
@@ -73,6 +75,17 @@ impl Talk {
         let activity = label(&[], pango::EllipsizeMode::End);
         activity.set_accessible_role(gtk::AccessibleRole::Status);
         doing.append(&activity);
+
+        let crew_line = gtk::Button::new();
+        crew_line.add_css_class("desk-crew");
+        crew_line.set_focusable(false);
+        crew_line.set_halign(gtk::Align::Start);
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        content.append(&Icon::new("bot", icon::SMALL));
+        let crew = label(&[], pango::EllipsizeMode::End);
+        content.append(&crew);
+        content.append(&Icon::new("chevron-right", 14));
+        crew_line.set_child(Some(&content));
 
         let composer = Composer::new();
         let question = QuestionCard::new();
@@ -103,6 +116,7 @@ impl Talk {
         let parts = place::Parts {
             messages: messages.clone().upcast(),
             activity: doing.upcast(),
+            crew: crew_line.clone().upcast(),
             composer: composer.root.clone().upcast(),
             question: question.root.clone().upcast(),
             offers: offers.root.clone().upcast(),
@@ -122,6 +136,7 @@ impl Talk {
             question,
             offers,
             activity,
+            crew,
             mark,
             title,
             window: Cell::new(0),
@@ -129,6 +144,13 @@ impl Talk {
             on_written: RefCell::default(),
             on_files: RefCell::default(),
             on_image: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&talk);
+        crew_line.connect_clicked(move |_| {
+            if let Some(talk) = weak.upgrade() {
+                let window = talk.window.get();
+                talk.click(Click::Subagents { window });
+            }
         });
         talk.listen();
         talk
@@ -182,6 +204,12 @@ impl Talk {
         let doing = window.activity.as_deref();
         self.activity.set_text(doing.unwrap_or(""));
         parts.activity.set_visible(doing.is_some());
+        let crew = window.subagents.as_deref().unwrap_or("");
+        if self.crew.text() != crew {
+            self.crew.set_text(crew);
+            crate::widgets::name(&parts.crew, crew);
+        }
+        parts.crew.set_visible(window.subagents.is_some());
 
         if let Some(question) = &window.question {
             self.question.show(question);
@@ -388,6 +416,7 @@ mod place {
     pub struct Parts {
         pub messages: gtk::Widget,
         pub activity: gtk::Widget,
+        pub crew: gtk::Widget,
         pub composer: gtk::Widget,
         pub question: gtk::Widget,
         pub offers: gtk::Widget,
@@ -396,10 +425,11 @@ mod place {
 
     impl Parts {
         /// The last one on top.
-        pub fn all(&self) -> [&gtk::Widget; 6] {
+        pub fn all(&self) -> [&gtk::Widget; 7] {
             [
                 &self.messages,
                 &self.activity,
+                &self.crew,
                 &self.composer,
                 &self.question,
                 &self.offers,
@@ -463,7 +493,12 @@ mod place {
             // From the bottom up; the messages get what is left.
             let bottom = height - MARGIN;
             let mut top = bottom;
-            for part in [&parts.composer, &parts.question, &parts.activity] {
+            for part in [
+                &parts.composer,
+                &parts.question,
+                &parts.crew,
+                &parts.activity,
+            ] {
                 if part.should_layout() {
                     let tall = tall(part, wide);
                     put(part, x, top - tall, wide, tall);

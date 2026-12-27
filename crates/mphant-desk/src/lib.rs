@@ -103,6 +103,11 @@ pub enum View {
     /// tells it, also of one that is not connected. The window asks for it anew
     /// every few seconds while it is on show.
     Diagnosis { machine: String },
+    /// The agents that a session's agent started, as a tree.
+    Subagents { session: SessionRef },
+    /// The conversation of one of them, by its [`Subagent::id`]: to read, not
+    /// to write to. It is followed as [`SessionRef::subagent`].
+    Subagent { session: SessionRef, id: String },
 }
 
 /// What a key means depends on it; the status line names it.
@@ -493,7 +498,7 @@ pub struct NewWorktree {
 
 /// The text of a window that shows [`View::Files`], [`View::File`],
 /// [`View::Diff`] or a shell's frozen terminal. [`View::Help`] and
-/// [`View::Overview`] the desk writes itself.
+/// [`View::Overview`] and [`View::Subagents`] the desk writes itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Text {
     pub lines: Vec<TextLine>,
@@ -578,6 +583,10 @@ pub enum Target {
     Session {
         session: SessionRef,
     },
+    /// One of the session's, by its [`Subagent::id`].
+    Subagent {
+        id: String,
+    },
 }
 
 /// A piece of a conversation the cursor stands on: a message, or the steps
@@ -623,6 +632,41 @@ pub struct Step {
     pub took_ms: Option<u64>,
     pub failed: bool,
     pub running: bool,
+    /// The subagents it started, by their [`Subagent::id`], once the hub
+    /// tells: it has a button that leads to them, [`Click::Follow`].
+    pub subagents: Vec<String>,
+}
+
+/// An agent that a session's agent, or a subagent of its, started to work for
+/// it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Subagent {
+    pub id: String,
+    /// What it is to do; may be empty.
+    pub title: String,
+    /// What kind of agent it is, in its harness's word, e.g. `Explore`.
+    pub role: Option<String>,
+    pub status: SubagentStatus,
+    /// What it does now, or did last.
+    pub step: Option<Step>,
+    /// In seconds since the Unix epoch.
+    pub started_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    /// The subagent that started it, which the list may lack; none for the
+    /// session's own agent.
+    pub parent: Option<String>,
+    /// Whether its conversation can be shown.
+    pub chat: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SubagentStatus {
+    Working,
+    Done,
+    Failed,
+    /// It does not work any more, and nothing tells how it ended.
+    #[default]
+    Unknown,
 }
 
 /// Its icon is [`icon::step`].
@@ -747,6 +791,16 @@ pub enum Click {
         window: WindowId,
         seq: u64,
         open: bool,
+    },
+    /// On the button of a step that started subagents: shows the conversation
+    /// of the one, or the list.
+    Follow {
+        window: WindowId,
+        seq: u64,
+    },
+    /// On [`Window::subagents`]: shows the list.
+    Subagents {
+        window: WindowId,
     },
     /// On a link in a conversation to a file of the session's working
     /// folder, `path` relative to it: opens it as `gf` does in a text.
@@ -1058,6 +1112,8 @@ pub enum Effect {
     /// Reads what went into a step and what came out, then
     /// [`Desk::set_step_detail`].
     LoadStep { session: SessionRef, seq: u64 },
+    /// Asks for the subagents of a session, then [`Desk::set_subagents`].
+    AskSubagents(SessionRef),
     /// Asks for the agent's commands, then [`Desk::set_agent_commands`].
     AskCommands(SessionRef),
     /// Asks what the agent wants to know, then [`Desk::set_question`], with
@@ -1278,6 +1334,13 @@ pub struct Window {
     pub question: Option<QuestionCard>,
     /// What the agent does, while it works.
     pub activity: Option<String>,
+    /// `3 subagents at work`, below that, on a button for
+    /// [`Click::Subagents`]: in the conversation of their session while there
+    /// are any.
+    pub subagents: Option<String>,
+    /// The agent whose conversation or steps it shows is at work itself: its
+    /// last turn is not over. See [`Desk::works`].
+    pub works: bool,
     /// The agent's terminal over the conversation.
     pub popup: Option<Popup>,
 }
@@ -1469,6 +1532,8 @@ pub struct Listed {
     /// Lines changed in its working tree; none when there are none.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// How many agents work for it that its agent started.
+    pub subagents: u32,
     /// The pinned ones of a machine come first.
     pub pinned: bool,
 }

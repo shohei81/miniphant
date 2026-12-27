@@ -12,7 +12,7 @@ use mphant_desk::{
     AgentField, Click, Divider, InputArea, Part, Rect, SessionRef, Shown, TerminalInfo, View,
     Window, WindowId,
 };
-use mphant_protocol::{Command, ServerMessage, Session, SessionStatus};
+use mphant_protocol::{Command, ServerMessage, SessionStatus};
 
 use super::App;
 use crate::conversation::{Act, Conversation, Images, file_link};
@@ -40,8 +40,8 @@ pub(super) enum Pane {
     Empty(Rc<EmptyWindow>),
     /// An agent that starts: what is written waits for it.
     Starting(Rc<Talk>),
-    /// The steps of a session's conversation.
-    Steps(SessionRef, Rc<Conversation>),
+    /// A conversation to read, or, when true, its steps alone.
+    Steps(SessionRef, bool, Rc<Conversation>),
     /// A picture of a session's folder, or one that was sent.
     Picture(gtk::Widget, gtk::Picture),
 }
@@ -197,16 +197,20 @@ impl App {
                 View::Empty if window.composer.is_some() => self.show_starting(window),
                 View::Empty => self.show_empty(window, shown.picker.is_some()),
                 View::Execution { session } if window.problem.is_none() => {
-                    self.show_steps(window, session);
+                    self.show_steps(window, session, session, true);
                 }
-                View::Execution { .. } => self.show_empty(window, false),
+                View::Subagent { session, id } if window.problem.is_none() => {
+                    self.show_steps(window, session, &session.subagent(id), false);
+                }
+                View::Execution { .. } | View::Subagent { .. } => self.show_empty(window, false),
                 View::Diagnosis { .. } if window.problem.is_none() => self.show_diagnosis(window),
                 View::Diagnosis { .. } => self.show_empty(window, false),
                 View::Files { .. }
                 | View::File { .. }
                 | View::Diff { .. }
                 | View::Help
-                | View::Overview => {
+                | View::Overview
+                | View::Subagents { .. } => {
                     let picture =
                         matches!(&window.view, View::File { path, .. } if is_picture(path));
                     if window.problem.is_some() {
@@ -237,11 +241,8 @@ impl App {
     /// nor of a tab the user was in lately.
     fn leave_conversations(self: &Rc<Self>, shown: &Shown) {
         let held = shown.tabs.iter().flat_map(|tab| &tab.held);
-        let on_show = shown.windows.iter().filter_map(|w| match &w.view {
-            View::Session { session, .. } | View::Execution { session } => Some(session),
-            _ => None,
-        });
-        let kept: Vec<&SessionRef> = held.map(|held| &held.session).chain(on_show).collect();
+        let on_show: Vec<SessionRef> = shown.windows.iter().filter_map(conversation_of).collect();
+        let kept: Vec<&SessionRef> = held.map(|held| &held.session).chain(&on_show).collect();
         let mut left = Vec::new();
         for machine in &mut self.state.borrow_mut().machines {
             // One that is away hears of it once it is back.
@@ -274,23 +275,32 @@ impl App {
         head
     }
 
-    /// Everything the agent did in a session.
-    fn show_steps(self: &Rc<Self>, window: &Window, session: &SessionRef) {
-        self.follow(session);
+    /// A conversation of a session to read: the steps alone of its own, or that
+    /// of a subagent.
+    fn show_steps(
+        self: &Rc<Self>,
+        window: &Window,
+        session: &SessionRef,
+        conversation: &SessionRef,
+        only_steps: bool,
+    ) {
+        self.follow(conversation);
         let mut panes = self.panes.borrow_mut();
         let known = match panes.get(&window.id) {
-            Some(Pane::Steps(of, steps)) if of == session => Some(steps.clone()),
+            Some(Pane::Steps(of, all, steps)) if of == conversation && *all == only_steps => {
+                Some(steps.clone())
+            }
             _ => None,
         };
         let steps = known.unwrap_or_else(|| {
-            let steps = self.new_conversation(window.id, session, true);
+            let steps = self.new_conversation(window.id, session, only_steps);
             self.focuses(steps.root.upcast_ref(), window.id);
-            let pane = Pane::Steps(session.clone(), steps.clone());
+            let pane = Pane::Steps(conversation.clone(), only_steps, steps.clone());
             panes.insert(window.id, pane);
             steps
         });
         drop(panes);
-        self.show_log(&steps, session, window);
+        self.show_log(&steps, conversation, window);
     }
 
     fn show_empty(self: &Rc<Self>, window: &Window, picking: bool) {
@@ -780,7 +790,7 @@ impl App {
         let Some(log) = machine.chats.get(&session.session) else {
             return;
         };
-        let running = machine.session(&session.session).is_some_and(is_running);
+        let running = self.turn_runs(session);
         let reading = window.focused && window.part == Part::Reading;
         let desk = self.desk.borrow();
         let detail = |seq| desk.step_detail(session, seq);
@@ -843,6 +853,7 @@ impl App {
                 }),
                 Act::Link(link) => app.open_link(window, &of, link),
                 Act::File(path) => app.click(Click::Attachment { window, path }),
+                Act::Follow(seq) => app.click(Click::Follow { window, seq }),
                 Act::TakeBack(key) => app.click(Click::TakeBack { window, key }),
                 Act::Middle(seq) => {
                     app.desk.borrow_mut().scrolled(window, seq);
@@ -854,7 +865,7 @@ impl App {
 
     /// The conversation or the steps on show in a window.
     pub(super) fn conversation(&self, window: WindowId) -> Option<Rc<Conversation>> {
-        if let Some(Pane::Steps(_, steps)) = self.panes.borrow().get(&window) {
+        if let Some(Pane::Steps(_, _, steps)) = self.panes.borrow().get(&window) {
             return Some(steps.clone());
         }
         Some(self.session_pane(window)?.talk()?.1.clone())
@@ -981,15 +992,16 @@ impl App {
     pub(super) fn chat_changed(self: &Rc<Self>, session: &SessionRef) {
         let (same, blocks) = {
             let state = self.state.borrow();
-            let Some((machine, info)) = state.session(session) else {
+            let machine = state.machine(&session.machine);
+            let Some(log) = machine.and_then(|m| m.chats.get(&session.session)) else {
                 return;
             };
-            let Some(log) = machine.chats.get(&session.session) else {
-                return;
-            };
+            let running = self.turn_runs(session);
             let mut handed = self.handed.borrow_mut();
             let known = handed.entry(session.clone()).or_default();
-            let (same, blocks) = log.blocks_after(known, is_running(info));
+            known.running = running;
+            let known = &mut known.blocks;
+            let (same, blocks) = log.blocks_after(known, running);
             if blocks.is_empty() && same == known.len() {
                 drop((handed, state));
                 // That it was read, or could not be, is drawn all the same.
@@ -1001,6 +1013,38 @@ impl App {
         };
         let response = self.desk.borrow_mut().set_blocks(session, same, blocks);
         self.respond(response);
+    }
+
+    /// The last turn of a conversation goes on, a subagent's too: its agent
+    /// works, or waits for an answer.
+    fn turn_runs(&self, conversation: &SessionRef) -> bool {
+        let state = self.state.borrow();
+        let session = state.session(conversation).map(|(_, session)| session);
+        session.is_some_and(|session| session.status == SessionStatus::Blocked)
+            || self.desk.borrow().works(conversation)
+    }
+
+    /// A conversation's last turn folds when the agent stops, and opens when it
+    /// goes on: the desk hears of it.
+    pub(super) fn turns_over(self: &Rc<Self>, shown: &Shown) {
+        for window in &shown.windows {
+            let Some(session) = conversation_of(window) else {
+                continue;
+            };
+            let handed = self.handed.borrow();
+            let runs = self.turn_runs(&session);
+            let is_other = handed.get(&session).is_some_and(|h| h.running != runs);
+            drop(handed);
+            if is_other {
+                let weak = Rc::downgrade(self);
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.chat_changed(&session);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+        }
     }
 
     /// Where the windows and the lines between them stand, by their widgets.
@@ -1018,7 +1062,7 @@ impl App {
                     (None, Some(Pane::Diagnosis(all, _))) => all.clone().upcast(),
                     (None, Some(Pane::Empty(empty))) => empty.root.clone(),
                     (None, Some(Pane::Starting(talk))) => talk.root.clone(),
-                    (None, Some(Pane::Steps(_, steps))) => steps.root.clone().upcast(),
+                    (None, Some(Pane::Steps(_, _, steps))) => steps.root.clone().upcast(),
                     (None, Some(Pane::Picture(around, _))) => around.clone(),
                     (None, None) => return None,
                 };
@@ -1211,12 +1255,13 @@ fn session_of(window: &Window) -> Option<&SessionRef> {
     }
 }
 
-/// The last turn of its conversation goes on.
-fn is_running(session: &Session) -> bool {
-    matches!(
-        session.status,
-        SessionStatus::Working | SessionStatus::Blocked
-    )
+/// The conversation a window shows, or the steps of.
+fn conversation_of(window: &Window) -> Option<SessionRef> {
+    match &window.view {
+        View::Session { session, .. } | View::Execution { session } => Some(session.clone()),
+        View::Subagent { session, id } => Some(session.subagent(id)),
+        _ => None,
+    }
 }
 
 /// Where the pointer takes hold of a divider.

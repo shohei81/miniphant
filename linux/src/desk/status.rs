@@ -58,6 +58,7 @@ fn shows(view: &View) -> Option<&'static str> {
         View::Help => Some("keyboard"),
         View::Diagnosis { .. } => Some("info"),
         View::Overview => Some("list-tree"),
+        View::Subagents { .. } | View::Subagent { .. } => Some("bot"),
     }
 }
 

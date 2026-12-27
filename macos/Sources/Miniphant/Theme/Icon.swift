@@ -11,6 +11,7 @@ enum Glyph: String, CaseIterable {
     case bell
     case bellOff = "bell-off"
     case bellRing = "bell-ring"
+    case bot
     case check
     case chevronLeft = "chevron-left"
     case chevronDown = "chevron-down"

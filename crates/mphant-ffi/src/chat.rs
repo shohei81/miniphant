@@ -93,6 +93,7 @@ pub fn steps_summary(steps: Vec<ChatMessage>, took_ms: Option<u64>, japanese: bo
                 took_ms: step.took_ms,
                 failed: message.failed,
                 running: !message.done,
+                subagents: step.subagents,
             }
         })
         .collect();

@@ -23,9 +23,9 @@ const AGES: Duration = Duration::from_secs(30);
 
 /// What the apps draw before a line that has an icon takes more cells than
 /// they keep free at the sides.
-const ICON: usize = 2;
+pub(super) const ICON: usize = 2;
 /// The cells between two columns.
-const GAP: usize = 2;
+pub(super) const GAP: usize = 2;
 /// Columns make room until what a session does has so many cells.
 const NOTE: usize = 24;
 
@@ -457,7 +457,7 @@ fn line(row: Row, widths: &[Option<usize>; COLUMNS.len()], room: usize) -> TextL
 }
 
 /// A text in at most so many cells, with `…` where it goes on.
-fn cut(text: &str, cells: usize) -> String {
+pub(super) fn cut(text: &str, cells: usize) -> String {
     let text = text.replace(char::is_control, " ");
     if text.width() <= cells {
         return text;

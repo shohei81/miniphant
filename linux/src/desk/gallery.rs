@@ -133,6 +133,8 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         composer: None,
         question: None,
         activity: None,
+        subagents: None,
+        works: false,
         popup: None,
     }
 }
@@ -836,7 +838,10 @@ fn timeline() -> gtk::Widget {
         step(4, StepKind::Run, "Bash", "cargo test -p mphantd"),
         step(5, StepKind::Search, "Grep", "hang_up"),
         step(6, StepKind::Web, "WebFetch", "docs.rs/tungstenite"),
-        step(7, StepKind::Agent, "Task", "Find why it fails"),
+        Step {
+            subagents: vec!["a1".into()],
+            ..step(7, StepKind::Agent, "Task", "Find why it fails")
+        },
         step(8, StepKind::Tool, "github", "list_issues label:flaky"),
         step(9, StepKind::Plan, "TodoWrite", ""),
         Step {
@@ -859,7 +864,7 @@ fn timeline() -> gtk::Widget {
         ),
         cut: false,
     };
-    let timeline = Timeline::new(|_| ());
+    let timeline = Timeline::new(|_| (), |_| ());
     timeline.show(&steps);
     timeline.mark(Some(4), &[2, 4], &[], &|seq| match seq {
         2 => Some(&patch),

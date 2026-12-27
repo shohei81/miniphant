@@ -451,7 +451,7 @@ impl Machine {
                 .collect(),
         );
         self.chats
-            .retain(|id, _| self.sessions.iter().any(|s| s.id == *id));
+            .retain(|id, _| self.sessions.iter().any(|s| s.id == main(id)));
         let is_done = |s: &Session| s.status == SessionStatus::Done;
         self.seen
             .retain(|id| self.sessions.iter().any(|s| s.id == *id && is_done(s)));
@@ -554,8 +554,16 @@ pub fn remembers(machines: &[mphant_desk::Machine], session: &SessionRef) -> boo
     let machine = machines.iter().find(|m| m.id == session.machine);
     machine.is_some_and(|machine| {
         let mut sessions = machine.sessions.iter();
-        !machine.connected || sessions.any(|known| known.id == session.session)
+        !machine.connected || sessions.any(|known| known.id == main(&session.session))
     })
+}
+
+/// The number of the session a conversation belongs to, which may be that of a
+/// subagent ([`SessionRef::subagent`]).
+fn main(conversation: &str) -> &str {
+    conversation
+        .split_once('/')
+        .map_or(conversation, |(main, _)| main)
 }
 
 #[cfg(test)]

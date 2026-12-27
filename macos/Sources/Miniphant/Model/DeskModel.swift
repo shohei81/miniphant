@@ -247,7 +247,7 @@ final class DeskModel {
         // The desk forgets a session with its end, so its conversation goes
         // in anew when it is there again.
         handed = handed.filter {
-            app.machine(id: $0.key.machine)?.session(id: $0.key.session) != nil
+            app.machine(id: $0.key.machine)?.session(id: $0.key.main) != nil
         }
         let reached = Set(app.machines.filter { $0.state == .connected }.map(\.id))
         for id in reached.subtracting(connected) {
@@ -660,6 +660,8 @@ final class DeskModel {
             }
         case .loadStep(let session, let seq):
             loadStep(seq, of: session)
+        case .askSubagents(let session):
+            askSubagents(of: session)
         case .askCommands(let session):
             askCommands(of: session)
         case .askQuestion(let session):
@@ -847,6 +849,14 @@ final class DeskModel {
         carryOut(desk.returned(session: session.desk, keys: prompts.map(\.key), why: why))
     }
 
+    private func askSubagents(of session: DeskSessionRef) {
+        guard let machine = app.machine(id: session.machine) else { return }
+        Task {
+            let subagents = try? await machine.subagents(of: session.session)
+            carryOut(desk.setSubagents(session: session, subagents: subagents))
+        }
+    }
+
     private func askCommands(of session: DeskSessionRef) {
         guard let machine = app.machine(id: session.machine) else { return }
         Task {
@@ -959,7 +969,7 @@ final class DeskModel {
                         desk.failed(window: window, problem: problem)
                         return refresh()
                     }
-                case .empty, .session, .execution, .help, .overview:
+                case .empty, .session, .execution, .help, .overview, .subagents, .subagent:
                     return
                 }
             } catch {
@@ -1130,7 +1140,7 @@ final class DeskModel {
         let wanted = Set(
             shown.windows.compactMap { window -> SessionRef? in
                 guard let session = window.view.conversation, let ref = SessionRef(session),
-                    app.machine(id: ref.machine)?.session(id: ref.session)?.chat == true
+                    app.machine(id: ref.machine)?.session(id: ref.main)?.chat == true
                 else { return nil }
                 return ref
             })
@@ -1215,7 +1225,8 @@ extension DeskView {
     var session: DeskSessionRef? {
         switch self {
         case .session(let session, _), .files(let session, _), .file(let session, _),
-            .diff(let session, _), .execution(let session):
+            .diff(let session, _), .execution(let session), .subagents(let session),
+            .subagent(let session, _):
             session
         case .empty, .help, .overview, .diagnosis: nil
         }
@@ -1231,6 +1242,7 @@ extension DeskView {
         case .help: Glyph.keyboard.rawValue
         case .overview: "list-tree"
         case .diagnosis: Glyph.info.rawValue
+        case .subagents, .subagent: Glyph.bot.rawValue
         case .session, .empty: nil
         }
     }
@@ -1240,7 +1252,9 @@ extension DeskView {
         switch self {
         case .diagnosis: nil
         case .session(let session, true), .execution(let session): session
-        case .session, .files, .file, .diff, .empty, .help, .overview: nil
+        case .subagent(let session, let id):
+            DeskSessionRef(machine: session.machine, session: "\(session.session)/\(id)")
+        case .session, .files, .file, .diff, .empty, .help, .overview, .subagents: nil
         }
     }
 }
@@ -1261,4 +1275,8 @@ struct SessionRef: Hashable, Codable {
     }
 
     var desk: DeskSessionRef { DeskSessionRef(machine: machine.uuidString, session: session) }
+
+    /// The number of its session, where this is the conversation of one of its
+    /// subagents, `<session>/<id>`.
+    var main: String { String(session.prefix { $0 != "/" }) }
 }

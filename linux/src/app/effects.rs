@@ -9,8 +9,8 @@ use mphant_client::Client;
 use mphant_client::diagnostics::{Diagnosis, HubLink};
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
-    Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
-    Unsent, View, WindowId, palette,
+    Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
+    SubagentStatus, Text, TextLine, Unsent, View, WindowId, palette,
 };
 use mphant_protocol::{AgentAccount, Command, NewSession, NewWorktree, ServerMessage, Viewport};
 
@@ -239,6 +239,7 @@ impl App {
                 };
                 self.ask_question(session, command);
             }
+            Effect::AskSubagents(session) => self.ask_subagents(session),
             Effect::AskCommands(session) => self.ask_commands(session),
             Effect::Attach { window } => self.choose_files(window),
             Effect::Copy(text) => self.window.clipboard().set_text(&text),
@@ -491,6 +492,23 @@ impl App {
         });
     }
 
+    fn ask_subagents(self: &Rc<Self>, session: SessionRef) {
+        let command = Command::Subagents {
+            session: session.session.clone(),
+        };
+        let of = session.clone();
+        self.call(&session.machine, command, move |app, answer| {
+            let subagents = match answer {
+                Ok(ServerMessage::Subagents { subagents, .. }) => {
+                    Some(subagents.into_iter().map(subagent).collect())
+                }
+                _ => None,
+            };
+            let response = app.desk.borrow_mut().set_subagents(&of, subagents);
+            app.respond(response);
+        });
+    }
+
     fn ask_commands(self: &Rc<Self>, session: SessionRef) {
         let command = Command::AgentCommands {
             session: session.session.clone(),
@@ -654,7 +672,9 @@ impl App {
             | View::Session { .. }
             | View::Execution { .. }
             | View::Help
-            | View::Overview => return,
+            | View::Overview
+            | View::Subagents { .. }
+            | View::Subagent { .. } => return,
         };
         let turn = match &command {
             Command::Diff { turn, .. } => *turn,
@@ -1013,6 +1033,26 @@ fn harness(harness: mphant_protocol::Harness) -> Harness {
 }
 
 /// What an agent asks, as the desk takes it.
+fn subagent(one: mphant_protocol::Subagent) -> Subagent {
+    use mphant_protocol::SubagentStatus as Said;
+    Subagent {
+        id: one.id,
+        title: one.title,
+        role: one.role,
+        status: match one.status {
+            Said::Working => SubagentStatus::Working,
+            Said::Done => SubagentStatus::Done,
+            Said::Failed => SubagentStatus::Failed,
+            Said::Unknown => SubagentStatus::Unknown,
+        },
+        step: one.step.map(crate::conversation::step_of),
+        started_at: one.started_at,
+        ended_at: one.ended_at,
+        parent: one.parent,
+        chat: one.chat,
+    }
+}
+
 fn asked(question: mphant_protocol::Question) -> Question {
     use mphant_protocol::{ChoiceKind as Picks, QuestionKind as Asks};
     Question {

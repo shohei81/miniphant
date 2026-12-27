@@ -87,6 +87,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>af` | `agent.attach` | Choose files to send along |
 | `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
 | `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
+| `<leader>at` | `agent.subagents` | The subagents of this session, and what each does ([below](#subagents)) |
 | `<leader>ae` | `agent.take_back` | Put the last message that waits for its machine back into the composer |
 | `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
 | `<leader>az` | `agent.compact` | Write the command that shortens the agent's context ([below](#how-full-the-context-is)) |
@@ -211,6 +212,22 @@ it, `r` renames it, `p` pins it, `a` starts one.
 | `q` | Back to the session it was opened over |
 
 When it is open already, in whichever tab, `<leader>ao` goes there.
+
+### Subagents
+
+While agents work that a session's agent started, its row in the sidebar has their
+number, and a line at the end of the conversation says how many there are. Click that
+or press `<leader>at` for the list of all it started: each below the one that started
+it, those at work first, with what it is to do, how it stands, its kind, what it does
+now, and how long it has taken. It changes by itself, and is a text like the overview.
+
+`Enter` opens the conversation of the one under the cursor, to read: you cannot write to
+a subagent. In a conversation `gd` or the button at the end of the step leads to the one
+that the step started, or to the list when it started several. `q` goes back to where
+you came from.
+
+The agent may rest while they work. `<leader>as` stops only the agent, never them. The
+machine needs a Miniphant that tells of them; the status line says when it is too old.
 
 ### Another model or another agent
 
@@ -395,7 +412,8 @@ last; `q` goes back.
 | `c` | `read.quote` | Say something to the selection or the line, for the agent | The same to the message or the step |
 | `za` `zo` `zc`, `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | | A turn's steps, or a step's input and output; all steps |
 | `Enter`, `gf` | `read.open` | What the line names | The same as `za`; on a message with files, opens them beside it, with a number that one |
-| `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed |
+| `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed, or the subagents it started |
+| `gd` | `read.follow` | | The same in this window |
 | `-` | `read.parent` | The folder above | |
 | `f` | `read.group` | In the overview, the next group | |
 | `r` | `read.reload` | Load it again | |

@@ -235,6 +235,14 @@ struct Ui {
     settings: RefCell<Option<Rc<settings::Settings>>>,
 }
 
+/// A conversation as the desk was told of it last.
+#[derive(Default)]
+struct Handed {
+    blocks: Vec<Block>,
+    /// Its last turn went on.
+    running: bool,
+}
+
 pub struct App {
     pub app: adw::Application,
     pub window: adw::ApplicationWindow,
@@ -265,7 +273,7 @@ pub struct App {
     sessions: RefCell<Vec<Rc<SessionPane>>>,
     /// What the desk was told of each conversation last, for as long as it
     /// remembers that.
-    handed: RefCell<HashMap<SessionRef, Vec<Block>>>,
+    handed: RefCell<HashMap<SessionRef, Handed>>,
     /// The lines between the windows on show, by their number.
     dividers: RefCell<Vec<(u32, gtk::Widget)>>,
     /// The lines on top of them.
@@ -749,6 +757,7 @@ impl App {
         let ui = self.ui();
         let mut shown = self.desk.borrow().shown();
         self.show_windows(&shown);
+        self.turns_over(&shown);
         ui.area.set(self.places(&shown));
         let focused = shown.windows.iter().find(|w| w.focused);
         let session = focused.and_then(|w| match &w.view {
@@ -756,7 +765,9 @@ impl App {
             | View::Files { session, .. }
             | View::File { session, .. }
             | View::Diff { session, .. }
-            | View::Execution { session } => Some(session),
+            | View::Execution { session }
+            | View::Subagents { session }
+            | View::Subagent { session, .. } => Some(session),
             View::Empty | View::Help | View::Overview | View::Diagnosis { .. } => None,
         });
 

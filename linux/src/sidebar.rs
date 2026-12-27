@@ -137,6 +137,8 @@ struct Session {
     /// This computer may rename, pin and end it.
     control: bool,
     pinned: bool,
+    /// How many agents work for it that its agent started.
+    subagents: u32,
 }
 
 /// What draws a session, for as long as it is listed: its menu hangs from it,
@@ -151,6 +153,8 @@ struct Row {
     number: gtk::Label,
     name: gtk::Label,
     title: gtk::Label,
+    crew: gtk::Box,
+    crew_count: gtk::Label,
     spinner: Icon,
     dot: gtk::Box,
     age: gtk::Label,
@@ -187,6 +191,12 @@ impl Row {
             pin.set_valign(gtk::Align::Center);
             first.append(&pin);
         }
+        let crew = widgets::hbox(2);
+        crew.add_css_class("crew");
+        crew.append(&Icon::new("bot", 14));
+        let crew_count = widgets::label("", &["quiet"]);
+        crew.append(&crew_count);
+        first.append(&crew);
         let trailing = widgets::hbox(0);
         trailing.add_css_class("slot");
         trailing.set_valign(gtk::Align::Center);
@@ -245,6 +255,8 @@ impl Row {
             number,
             name,
             title,
+            crew,
+            crew_count,
             spinner,
             dot,
             age,
@@ -281,6 +293,16 @@ impl Row {
         self.dot.set_visible(has_dot);
         set_class(&self.dot, "unseen", item.status == Status::Done);
         desk::set_or_hide(&self.age, age);
+        self.crew.set_visible(item.subagents > 0);
+        self.crew_count.set_text(&item.subagents.to_string());
+        let crew = match item.subagents {
+            0 => String::new(),
+            1 => tr("1 subagent", "サブエージェント 1").into(),
+            count => tr(
+                format!("{count} subagents"),
+                format!("サブエージェント {count}"),
+            ),
+        };
         let note = item.note.as_deref().unwrap_or_default();
         desk::set_or_hide(&self.note, note);
         set_class(&self.button, "two", !note.is_empty());
@@ -293,7 +315,14 @@ impl Row {
         } else {
             ""
         };
-        let parts = [&item.name, icon::meaning(&item.icon), pinned, says, note];
+        let parts = [
+            &item.name,
+            icon::meaning(&item.icon),
+            pinned,
+            says,
+            &crew,
+            note,
+        ];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         widgets::name(&self.button, &parts.join(", "));
         self.ends.set(item.control && !item.offline);
@@ -919,6 +948,7 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 offline: !machine.connected(),
                 control: machine.control,
                 pinned: row.pinned,
+                subagents: row.subagents,
             }))
         }));
     }
@@ -946,6 +976,7 @@ mod tests {
             offline: false,
             control: true,
             pinned: false,
+            subagents: 0,
         }
     }
 

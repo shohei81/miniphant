@@ -99,6 +99,11 @@ impl Desk {
                     composer: self.composer(pane),
                     question: self.card(pane),
                     activity: self.activity(pane),
+                    subagents: self.crew_at_work(pane),
+                    works: pane
+                        .content
+                        .conversation()
+                        .is_some_and(|of| self.works(&of)),
                     popup: self.popup(pane),
                 }
             })
@@ -137,6 +142,7 @@ impl Desk {
                             note: self.note(&session, info, heard.contains(&&session)),
                             added,
                             removed,
+                            subagents: info.subagents,
                             pinned: info.pinned,
                             session,
                         }
@@ -279,9 +285,11 @@ impl Desk {
                     .into_iter()
                     .filter_map(|window| {
                         let pane = &self.panes[&window];
-                        // Steps stand over no session where their window was
-                        // split.
-                        let session = pane.terminal().or(pane.content.steps_of())?;
+                        // Steps, and what a subagent said, stand over no session
+                        // where their window was split.
+                        let is_talk = pane.content.conversation().is_some();
+                        let of = pane.content.session().filter(|_| is_talk);
+                        let session = pane.terminal().or(of)?;
                         Some(Held {
                             window,
                             session: session.clone(),
@@ -358,6 +366,10 @@ impl Desk {
             Content::Text(View::File { path, .. }) => pane.name.as_ref().unwrap_or(path).clone(),
             Content::Text(View::Diff { .. }) => self.tr("changes", "変更").into(),
             Content::Text(View::Execution { .. }) => self.tr("steps", "実行内容").into(),
+            Content::Text(View::Subagents { .. }) => {
+                self.tr("subagents", "サブエージェント").into()
+            }
+            Content::Text(View::Subagent { session, id }) => self.subagent_title(session, id),
         };
         let Some(session) = pane.content.session() else {
             return named("");

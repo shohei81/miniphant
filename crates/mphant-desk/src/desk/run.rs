@@ -104,6 +104,8 @@ impl Desk {
         | Click::Text { window, .. }
         | Click::Block { window, .. }
         | Click::Step { window, .. }
+        | Click::Follow { window, .. }
+        | Click::Subagents { window }
         | Click::File { window, .. }
         | Click::Attachment { window, .. }
         | Click::TakeBack { window, .. }
@@ -153,6 +155,8 @@ impl Desk {
             }
             Click::Block { seq, fold, .. } => self.click_block(seq, fold, &mut out),
             Click::Step { seq, open, .. } => self.click_step(seq, open, &mut out),
+            Click::Follow { seq, .. } => self.click_follow(seq, &mut out),
+            Click::Subagents { .. } => self.show_subagents(&mut out),
             Click::File { path, line, .. } => {
                 if let Some(session) = self.pane().content.session().cloned() {
                     let view = View::File { session, path };
@@ -270,6 +274,13 @@ impl Desk {
             "agent.chat" => self.flip_chat(),
             "agent.stop" => {
                 if let Some(session) = self.some_session() {
+                    if self.rests_among_subagents(&session) {
+                        let text = self.tr(
+                            "The agent rests, and its subagents go on",
+                            "エージェントは休止中です。サブエージェントは作業を続けます",
+                        );
+                        return self.say(text, false);
+                    }
                     out.push(Effect::Stop(session));
                 }
             }
@@ -277,6 +288,7 @@ impl Desk {
             "agent.attach" => self.attach(out),
             "agent.dialog" => self.open_dialog(),
             "agent.steps" => self.show_steps(out),
+            "agent.subagents" => self.show_subagents(out),
             "agent.take_back" => self.take_back(None, out),
             "agent.model" => self.pick_change(StripPart::Model, out),
             "agent.compact" => self.write_compact(),
@@ -483,7 +495,7 @@ impl Desk {
             return;
         };
         if let Some((view, text, name)) = copy {
-            if text.is_none() && !matches!(view, View::Execution { .. }) {
+            if text.is_none() && Content::Text(view.clone()).is_loaded() {
                 out.push(Effect::Load {
                     window,
                     view: view.clone(),
@@ -585,7 +597,7 @@ impl Desk {
         let pane = self.pane_mut();
         pane.under = under;
         pane.land = land;
-        if pane.content.has_lines() && view != View::Overview {
+        if pane.content.is_loaded() {
             out.push(Effect::Load { window, view });
         }
     }

@@ -12,13 +12,15 @@ use super::icon::{self, Icon};
 use super::{Counts, label, set_class, theme};
 use crate::l10n::{japanese, tr};
 
-/// Told of a click on a step.
+/// Told of a click on a step: on its row, and on its way to the subagents it
+/// started.
 type Pressed = Rc<dyn Fn(u64)>;
 
 pub struct Timeline {
     pub root: gtk::Box,
     rows: RefCell<Vec<Row>>,
     pressed: Pressed,
+    followed: Pressed,
 }
 
 struct Row {
@@ -30,6 +32,8 @@ struct Row {
     target: gtk::Label,
     counts: Counts,
     took: gtk::Label,
+    /// Leads to the subagents it started.
+    lead: gtk::Button,
     detail: gtk::Box,
     step: Step,
     /// The number of `step`, for a click.
@@ -48,8 +52,9 @@ enum Below {
 }
 
 impl Timeline {
-    /// `pressed` gets the number of a step that was clicked.
-    pub fn new(pressed: impl Fn(u64) + 'static) -> Self {
+    /// `pressed` gets the number of a step that was clicked, `followed` that of
+    /// one whose subagents are wanted.
+    pub fn new(pressed: impl Fn(u64) + 'static, followed: impl Fn(u64) + 'static) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("desk-steps");
         root.set_accessible_role(gtk::AccessibleRole::List);
@@ -57,6 +62,7 @@ impl Timeline {
             root,
             rows: RefCell::default(),
             pressed: Rc::new(pressed),
+            followed: Rc::new(followed),
         }
     }
 
@@ -69,7 +75,7 @@ impl Timeline {
         }
         for (at, step) in steps.iter().enumerate() {
             if at == rows.len() {
-                let row = Row::new(self.pressed.clone(), step);
+                let row = Row::new(self.pressed.clone(), self.followed.clone(), step);
                 self.root.append(&row.root);
                 rows.push(row);
             }
@@ -109,7 +115,7 @@ impl Timeline {
 }
 
 impl Row {
-    fn new(pressed: Pressed, step: &Step) -> Self {
+    fn new(pressed: Pressed, followed: Pressed, step: &Step) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("desk-step-row");
         root.set_accessible_role(gtk::AccessibleRole::ListItem);
@@ -129,6 +135,13 @@ impl Row {
         line.append(&counts.root);
         let took = label(&["desk-step-took"], pango::EllipsizeMode::None);
         line.append(&took);
+        let lead = icon::button("bot", 14, "");
+        for class in ["icon", "small"] {
+            lead.add_css_class(class);
+        }
+        lead.set_focusable(false);
+        lead.set_valign(gtk::Align::Center);
+        line.append(&lead);
         root.append(&line);
         let detail = gtk::Box::new(gtk::Orientation::Vertical, 8);
         detail.add_css_class("desk-step-detail");
@@ -144,6 +157,8 @@ impl Row {
             pressed(clicked.get());
         });
         line.add_controller(click);
+        let clicked = seq.clone();
+        lead.connect_clicked(move |_| followed(clicked.get()));
         let row = Self {
             root,
             line,
@@ -153,6 +168,7 @@ impl Row {
             target,
             counts,
             took,
+            lead,
             detail,
             step: step.clone(),
             seq,
@@ -183,6 +199,15 @@ impl Row {
             _ => String::new(),
         };
         super::set_or_hide(&self.took, &took);
+        self.lead.set_visible(!step.subagents.is_empty());
+        let words = match step.subagents.len() {
+            0 | 1 => tr(
+                "Open the subagent's conversation",
+                "サブエージェントの会話を開く",
+            ),
+            _ => tr("Show the subagents", "サブエージェントを表示"),
+        };
+        icon::set_button(&self.lead, "bot", words);
         set_class(&self.line, "failed", step.failed);
         let state = if step.running {
             tr("working", "作業中")
@@ -357,17 +382,12 @@ mod tests {
     fn a_click_is_on_the_step_the_row_shows_now() {
         let pressed: Rc<RefCell<Vec<u64>>> = Rc::default();
         let told = pressed.clone();
-        let timeline = Timeline::new(move |seq| told.borrow_mut().push(seq));
+        let timeline = Timeline::new(move |seq| told.borrow_mut().push(seq), |_| ());
         let step = |seq| Step {
             seq,
             kind: StepKind::Run,
             title: format!("Step {seq}"),
-            target: None,
-            added: None,
-            removed: None,
-            took_ms: None,
-            failed: false,
-            running: false,
+            ..Step::default()
         };
         let click_all = || {
             for row in timeline.rows.borrow().iter() {

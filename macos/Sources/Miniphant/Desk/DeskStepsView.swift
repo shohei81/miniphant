@@ -13,6 +13,8 @@ struct DeskStepsView<Detail: View>: View {
     let opened: [UInt64]
     /// A click on a step; `open` when it shows or hides what is in it.
     let onClick: (_ step: UInt64, _ open: Bool) -> Void
+    /// A click on the way to the subagents a step started.
+    let onFollow: (_ step: UInt64) -> Void
     /// Where the row of a step is in the conversation; nowhere once it is
     /// gone.
     let onPlace: (_ step: UInt64, _ frame: CGRect?) -> Void
@@ -24,6 +26,12 @@ struct DeskStepsView<Detail: View>: View {
                 let open = opened.contains(step.seq)
                 StepRow(step: step, here: step.seq == here, open: open) {
                     onClick(step.seq, $0)
+                }
+                .overlay(alignment: .trailing) {
+                    if !step.subagents.isEmpty {
+                        LeadButton(several: step.subagents.count > 1) { onFollow(step.seq) }
+                            .frame(width: StepRow.lead)
+                    }
                 }
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(conversationDocument))
@@ -69,6 +77,8 @@ private struct StepRow: View {
     static let height: CGFloat = 28
     /// Where its words begin.
     static let words = Space.x8 + Size.icon + Space.x10
+    /// What the way to its subagents takes at its end.
+    static let lead: CGFloat = 32
 
     var body: some View {
         Button {
@@ -99,7 +109,8 @@ private struct StepRow: View {
                     .help(step.target ?? "")
                 trailing
             }
-            .padding(.horizontal, Space.x8)
+            .padding(.leading, Space.x8)
+            .padding(.trailing, step.subagents.isEmpty ? Space.x8 : Self.lead)
             .frame(height: Self.height)
             .background(
                 here ? theme.pressed : hovered ? theme.fill : .clear,
@@ -145,6 +156,24 @@ private struct StepRow: View {
         if let took = step.tookMs { parts.append(durationText(ms: took, japanese: lang == .ja)) }
         parts.append(open ? lang.t("open", "展開") : lang.t("folded", "折りたたみ"))
         return parts.joined(separator: ", ")
+    }
+}
+
+/// At the end of a step: leads to the agents it started.
+private struct LeadButton: View {
+    let several: Bool
+    let action: () -> Void
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        IconButton(
+            icon: .bot,
+            label: several
+                ? lang.t("Show the subagents", "サブエージェントを表示")
+                : lang.t("Open the subagent's conversation", "サブエージェントの会話を開く"),
+            action: action
+        )
+        .focusable(false)
     }
 }
 

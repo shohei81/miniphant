@@ -111,11 +111,14 @@ private struct NoTerminalView: View {
     }
 }
 
-/// Everything the agent of a session did, as far as its transcript goes.
-struct ExecutionWindow: View {
+/// A conversation to read: everything the agent of a session did, as far as its
+/// transcript goes, or what one of its subagents said and did.
+struct ReadingWindow: View {
     let model: AppModel
     let window: DeskWindow
     let session: DeskSessionRef
+    /// The steps alone.
+    let execution: Bool
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
@@ -126,7 +129,8 @@ struct ExecutionWindow: View {
                 ConnectingView(model: model, machine: machine)
             } else {
                 ConversationView(
-                    model: model, machine: machine, window: window, ref: ref, execution: true)
+                    model: model, machine: machine, window: window, ref: ref,
+                    execution: execution, alone: true)
             }
         } else {
             EmptyNote(lang.t("This machine was removed", "このマシンは削除されました"))
@@ -151,6 +155,9 @@ private struct WithComposer<Messages: View>: View {
             messages
             VStack(alignment: .leading, spacing: Space.x12) {
                 if let activity = window.activity { DeskActivityLine(text: activity) }
+                if let crew = window.subagents {
+                    DeskCrewLine(text: crew) { model.desk.click(.subagents(window: window.id)) }
+                }
                 field
             }
             .frame(width: column)

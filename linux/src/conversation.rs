@@ -303,10 +303,18 @@ impl Entry<'_> {
 }
 
 fn step(message: &ChatMessage, running: bool) -> Step {
-    use mphant_protocol::StepKind as Kind;
-    let step = message.step.clone().unwrap_or_default();
     Step {
         seq: message.seq,
+        failed: message.failed,
+        running: running && !message.done,
+        ..step_of(message.step.clone().unwrap_or_default())
+    }
+}
+
+/// What a step is, apart from where it stands and how it went.
+pub fn step_of(step: mphant_protocol::Step) -> Step {
+    use mphant_protocol::StepKind as Kind;
+    Step {
         kind: match step.kind {
             Kind::Run => StepKind::Run,
             Kind::Read => StepKind::Read,
@@ -324,8 +332,8 @@ fn step(message: &ChatMessage, running: bool) -> Step {
         added: step.added,
         removed: step.removed,
         took_ms: step.took_ms,
-        failed: message.failed,
-        running: running && !message.done,
+        subagents: step.subagents,
+        ..Step::default()
     }
 }
 
@@ -450,6 +458,8 @@ pub enum Act<'a> {
     Block { seq: u64, fold: bool },
     /// Clicked on a step.
     Step(u64),
+    /// Clicked on its way to the subagents it started.
+    Follow(u64),
     /// Clicked on a link, as it is written.
     Link(&'a str),
     /// Clicked on a file that was sent, by its path.
@@ -1127,7 +1137,11 @@ impl Folding {
         line.connect_clicked(move |_| press(Act::Block { seq, fold: true }));
         root.append(&line);
         let press = acts.clone();
-        let timeline = Timeline::new(move |step| press(Act::Step(step)));
+        let follow = acts.clone();
+        let timeline = Timeline::new(
+            move |step| press(Act::Step(step)),
+            move |step| follow(Act::Follow(step)),
+        );
         root.append(&timeline.root);
         Self {
             root,

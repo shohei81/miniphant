@@ -559,8 +559,10 @@ mod imp {
                     }
                     // In a list the cursor is a whole line.
                     LineKind::Plain
-                        if matches!(window.view, View::Files { .. } | View::Overview)
-                            && window.cursor.is_some_and(|at| at.line == row.number) =>
+                        if matches!(
+                            window.view,
+                            View::Files { .. } | View::Overview | View::Subagents { .. }
+                        ) && window.cursor.is_some_and(|at| at.line == row.number) =>
                     {
                         snapshot.append_color(&theme.fill, &whole)
                     }

@@ -72,7 +72,35 @@ private final class StartingHub: Hub, @unchecked Sendable {
 
     override func followSession(
         session: String, limit: UInt32, listener: SessionChatListener
-    ) async throws -> [ChatMessage] { [] }
+    ) async throws -> [ChatMessage] {
+        followed.withLock { $0.append(session) }
+        return said(in: session)
+    }
+
+    let followed = Guarded<[String]>([])
+    let left = Guarded<[String]>([])
+    let crew = Guarded<[Subagent]>([])
+
+    override func subagents(session: String) async throws -> [Subagent] { crew.withLock { $0 } }
+
+    /// Session `8` has started the subagent `a`, which says what it found.
+    private func said(in session: String) -> [ChatMessage] {
+        func says(_ seq: UInt64, _ role: ChatRole, _ text: String, _ step: Step? = nil)
+            -> ChatMessage
+        {
+            ChatMessage(
+                seq: seq, at: 1, role: role, text: text, done: true, failed: false, step: step)
+        }
+        let start = Step(
+            kind: .agent, title: "Agent", target: "Find the cause", added: nil, removed: nil,
+            tookMs: nil, subagents: ["a"])
+        return switch session {
+        case "8":
+            [says(1, .user, "Why?"), says(2, .action, "", start), says(3, .agent, "It looks.")]
+        case "8/a": [says(1, .user, "Find the cause."), says(2, .agent, "It is the cache.")]
+        default: []
+        }
+    }
 
     override func stepDetail(session: String, seq: UInt64) async throws -> StepDetail {
         let read = steps.withLock {
@@ -106,7 +134,9 @@ private final class StartingHub: Hub, @unchecked Sendable {
     }
 
     override func agentCommands(session: String) async throws -> [AgentCommand] { [] }
-    override func leaveSession(session: String) async throws {}
+    override func leaveSession(session: String) async throws {
+        left.withLock { $0.append(session) }
+    }
     override func seen(session: String) async throws {}
     override func route() -> Route? { nil }
     override func devices() async throws -> [DeviceInfo] { [] }
@@ -244,6 +274,45 @@ private func agent(_ id: String) -> Session {
     #expect(picker.rows.map(\.text) == ["Why the popup?"])
     #expect(picker.rows.first?.detail.hasPrefix("You · Tidy up") == true)
     #expect(picker.footnote == "There may be more.")
+}
+
+@MainActor
+@Test func aSubagentsConversationIsReadAndLeftAgain() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    var session = agent("8")
+    session.subagents = 1
+    app.hub.crew.withLock {
+        $0 = [
+            Subagent(
+                id: "a", title: "Find the cause", role: "Explore", status: .working, step: nil,
+                startedAt: 1, endedAt: nil, parent: nil, chat: true)
+        ]
+    }
+    app.tell(sessions: [session], protocol: 21)
+    try await wait { app.machine.session(id: "8") != nil && app.machine.hubProtocol == 21 }
+    desk.open(SessionRef(machine: app.machine.id, session: "8"))
+    func window() throws -> DeskWindow { try #require(desk.shown.windows.first) }
+    #expect(try window().subagents == "1 subagent at work")
+    try await wait { app.machine.sessionChat(for: "8").loaded }
+
+    desk.click(.subagents(window: try window().id))
+    try await wait { (try? window().cursor) != nil }
+    desk.run("read.open")
+    let main = DeskSessionRef(machine: app.machine.id.uuidString, session: "8")
+    #expect(try window().view == .subagent(session: main, id: "a"))
+    #expect(try window().works)
+    let chat = app.machine.sessionChat(for: "8/a")
+    try await wait { chat.messages.count == 2 }
+    #expect(app.hub.followed.withLock { $0 } == ["8", "8/a"])
+
+    #expect(chat.messages.count == 2)
+    desk.run("read.close")
+    desk.run("read.close")
+    #expect(try window().view == .session(session: main, chat: true))
+    try await wait { app.hub.left.withLock { $0.count } == 2 }
+    #expect(app.hub.left.withLock { $0 } == ["8", "8/a"])
 }
 
 @MainActor

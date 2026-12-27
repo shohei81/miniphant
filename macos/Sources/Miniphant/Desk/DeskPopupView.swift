@@ -60,6 +60,36 @@ struct DeskPopupView<Terminal: View>: View {
     }
 }
 
+/// How many subagents are at work, which leads to them.
+struct DeskCrewLine: View {
+    let text: String
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.x8) {
+                Icon(.bot)
+                Text(text).text(.step).lineLimit(1)
+                Icon(.chevronRight, size: Size.smallIcon)
+            }
+            .foregroundStyle(theme.secondary)
+            .padding(.horizontal, Space.x8)
+            .frame(height: 28)
+            .background(hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovered = $0 }
+        // Its icon stands under that of the activity.
+        .padding(.leading, -Space.x8)
+        .padding(.vertical, -Space.x4)
+        .accessibilityLabel(text)
+    }
+}
+
 /// What the agent says it does, while it does it.
 struct DeskActivityLine: View {
     let text: String

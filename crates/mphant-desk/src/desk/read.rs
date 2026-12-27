@@ -95,8 +95,14 @@ impl Desk {
     }
 
     /// `q`: back to the session it stands over, if there is one.
-    pub(super) fn close_text(&mut self) {
+    pub(super) fn close_text(&mut self, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
+        if let Some((view, land)) = self.pane_mut().back.pop() {
+            let back = std::mem::take(&mut self.pane_mut().back);
+            self.open_view(view, land, Where::Here, out);
+            self.pane_mut().back = back;
+            return;
+        }
         match self.pane_mut().under.take() {
             Some(session) => {
                 self.show(window, Content::Session(session));
@@ -121,11 +127,14 @@ impl Desk {
                 return;
             }
             "read.close" if is_frozen => return self.thaw(),
-            "read.close" => return self.close_text(),
+            "read.close" => return self.close_text(out),
             "read.reload" if is_frozen => return out.push(Effect::Freeze { window }),
             "read.reload" => {
-                if let Content::Text(view) = &pane.content
-                    && !matches!(view, View::Help | View::Overview)
+                if let Content::Text(View::Subagents { session }) = &pane.content {
+                    let session = session.clone();
+                    self.reload_subagents(&session);
+                } else if let Content::Text(view) = &pane.content
+                    && pane.content.is_loaded()
                 {
                     let view = view.clone();
                     out.push(Effect::Load { window, view });
@@ -227,6 +236,7 @@ impl Desk {
             .and_then(|text| text.line()?.target.clone());
         let (view, land) = match (target, pane.content.session().cloned()) {
             (Some(Target::Session { session }), _) => return self.go_to_session(session, place),
+            (Some(Target::Subagent { id }), _) => return self.open_subagent(id, place, out),
             (Some(Target::Folder { path }), Some(session)) => (View::Files { session, path }, None),
             (Some(Target::File { path, line }), Some(session)) => {
                 (View::File { session, path }, line.map(Land::at))
@@ -385,7 +395,7 @@ impl Desk {
                 let paths = lines.iter().filter_map(|line| match line.target.as_ref()? {
                     Target::Folder { path } => Some(format!("`{path}/`")),
                     Target::File { path, .. } => Some(format!("`{path}`")),
-                    Target::Session { .. } => None,
+                    Target::Session { .. } | Target::Subagent { .. } => None,
                 });
                 Some(paths.collect::<Vec<_>>().join("\n"))
             }
@@ -582,14 +592,15 @@ impl Desk {
 
     // ── The keys ───────────────────────────────────────────────────────
 
-    /// Writes [`View::Help`], and the overview, into the windows that show
-    /// them.
+    /// Writes [`View::Help`], the overview and the subagents into the windows
+    /// that show them.
     pub(super) fn write_help(&mut self) {
         for pane in self.panes.values_mut() {
             pane.cells = None;
         }
         self.fit_help();
         self.fit_overview();
+        self.fit_subagents();
     }
 
     /// Writes it anew where the window has got another width since.

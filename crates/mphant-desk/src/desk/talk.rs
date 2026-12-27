@@ -1,10 +1,11 @@
 //! The cursor in a conversation, and in the steps of an agent alone.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Instant;
 
 use super::run::Where;
-use super::{Desk, Pane};
+use super::{Content, Desk, Pane};
 use crate::reader::Search;
 use crate::{Block, Effect, Scroll, SessionRef, Step, StepDetail, StepKind, View, WindowId};
 
@@ -33,14 +34,16 @@ impl Spot {
 impl Desk {
     /// Whether the window shows a conversation, or the steps of one.
     pub(super) fn talks(&self, pane: &Pane) -> bool {
-        self.is_chat(pane) || pane.content.steps_of().is_some()
+        self.is_chat(pane)
+            || matches!(pane.content, Content::Text(_)) && pane.content.conversation().is_some()
     }
 
     pub(super) fn talk_blocks(&self, pane: &Pane) -> Option<&[Block]> {
         if !self.talks(pane) {
             return None;
         }
-        self.blocks.get(pane.content.session()?).map(Vec::as_slice)
+        let blocks = self.blocks.get(&*pane.content.conversation()?);
+        blocks.map(Vec::as_slice)
     }
 
     /// Where the cursor can be, from the top to the bottom.
@@ -174,7 +177,7 @@ impl Desk {
         let mut shown: Vec<u64> = self
             .panes
             .values()
-            .filter(|pane| pane.content.session() == Some(session))
+            .filter(|pane| pane.content.conversation().as_deref() == Some(session))
             .flat_map(|pane| pane.opened.iter().copied())
             .collect();
         shown.sort_unstable();
@@ -213,7 +216,7 @@ impl Desk {
             details.remove(&seq);
         }
         for pane in self.panes.values_mut() {
-            if pane.content.session() == Some(session) {
+            if pane.content.conversation().as_deref() == Some(session) {
                 pane.opened.retain(|opened| *opened != seq);
                 pane.whole.retain(|whole| *whole != seq);
             }
@@ -243,8 +246,8 @@ impl Desk {
         let window = self.layout.focus();
         match command {
             "read.type" if self.is_chat(self.pane()) => return self.write_here(),
-            "read.type" | "read.close" if self.pane().content.steps_of().is_some() => {
-                return self.close_text();
+            "read.type" | "read.close" if !self.is_chat(self.pane()) => {
+                return self.close_text(out);
             }
             _ => {}
         }
@@ -324,9 +327,10 @@ impl Desk {
                 pane.opened.clear();
                 pane.whole.clear();
             }
-            "read.open_right" => self.open_file(here, Where::Right, out),
-            "read.open_below" => self.open_file(here, Where::Below, out),
-            "read.open_tab" => self.open_file(here, Where::Tab, out),
+            "read.follow" => self.lead_on(here, Where::Here, out),
+            "read.open_right" => self.lead_on(here, Where::Right, out),
+            "read.open_below" => self.lead_on(here, Where::Below, out),
+            "read.open_tab" => self.lead_on(here, Where::Tab, out),
             _ => {}
         }
     }
@@ -376,7 +380,7 @@ impl Desk {
     }
 
     fn detail_here(&self, seq: u64) -> Option<&StepDetail> {
-        self.step_detail(self.pane().content.session()?, seq)
+        self.step_detail(&*self.pane().content.conversation()?, seq)
     }
 
     /// The text of what the cursor is on.
@@ -444,15 +448,18 @@ impl Desk {
         Some(block.files[(number - 1).min(last)].path.clone())
     }
 
-    /// The file a step read or changed.
-    fn open_file(&mut self, spot: Spot, place: Where, out: &mut Vec<Effect>) {
+    /// To the subagents a step started, or the file it read or changed.
+    fn lead_on(&mut self, spot: Spot, place: Where, out: &mut Vec<Effect>) {
         let session = self.pane().content.session().cloned();
-        let path = match self.block_and_step(spot) {
-            Some((_, Some(step))) if matches!(step.kind, StepKind::Read | StepKind::Edit) => {
-                step.target.clone()
-            }
-            _ => None,
+        let Some(step) = self.block_and_step(spot).and_then(|(_, step)| step) else {
+            return;
         };
+        let has_file = matches!(step.kind, StepKind::Read | StepKind::Edit);
+        let path = step.target.clone().filter(|_| has_file);
+        let subagents = step.subagents.clone();
+        if self.follow_step(&subagents, place, out) {
+            return;
+        }
         if let (Some(session), Some(path)) = (session, path) {
             self.open_view(View::File { session, path }, None, place, out);
         }
@@ -505,7 +512,7 @@ impl Desk {
     }
 
     fn open_step(&mut self, seq: u64, out: &mut Vec<Effect>) {
-        let Some(session) = self.pane().content.session().cloned() else {
+        let Some(session) = self.pane().content.conversation().map(Cow::into_owned) else {
             return;
         };
         self.pane_mut().opened.push(seq);
@@ -539,6 +546,11 @@ impl Desk {
                 self.fold(None, out);
             }
         }
+    }
+
+    pub(super) fn click_follow(&mut self, seq: u64, out: &mut Vec<Effect>) {
+        self.click_step(seq, false, out);
+        self.read_talk("read.follow", None, out);
     }
 
     pub(super) fn show_steps(&mut self, out: &mut Vec<Effect>) {

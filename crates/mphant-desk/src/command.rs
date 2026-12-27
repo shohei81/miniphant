@@ -20,6 +20,7 @@
 //! | `agent.stop` `agent.commands` | `<leader>as` `<leader>a/` |
 //! | `agent.attach` `agent.dialog`: its own screen | `<leader>af` `<leader>ap` |
 //! | `agent.steps`: all it did | `<leader>ax` |
+//! | `agent.subagents`: those it started, as a tree | `<leader>at` |
 //! | `agent.take_back`: a message that waits for its machine | `<leader>ae` |
 //! | `agent.model`: another model, effort or agent | `<leader>am` |
 //! | `agent.compact`: writes the command that shortens its context | `<leader>az` |
@@ -197,6 +198,7 @@ impl Spec {
             "agent.attach" => "paperclip",
             "agent.dialog" => "app-window",
             "agent.steps" => "activity",
+            "agent.subagents" => "bot",
             "agent.take_back" => "undo-2",
             "agent.model" => "bot",
             "agent.compact" => "gauge",
@@ -317,6 +319,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.attach", &["<leader>af"], "Attach files", "ファイルを添付"),
     spec("agent.dialog", &["<leader>ap"], "Agent's own screen", "エージェントの画面を開く"),
     spec("agent.steps", &["<leader>ax"], "Everything the agent did", "エージェントの実行内容"),
+    spec("agent.subagents", &["<leader>at"], "Subagents", "サブエージェント"),
     spec("agent.take_back", &["<leader>ae"], "Put a message that waits back to edit it", "送信待ちのメッセージを入力欄に戻す"),
     spec("agent.model", &["<leader>am"], "Change model, effort or agent", "モデル・エフォート・エージェントを変える"),
     spec("agent.compact", &["<leader>az"], "Shorten the agent's context", "エージェントのコンテキストを短くする"),
@@ -423,6 +426,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.unfold_all", &["zR"], "Unfold all", "すべて開く"),
     spec("read.fold_all", &["zM"], "Fold all", "すべて折りたたむ"),
     spec("read.open", &["<CR>", "gf"], "Open", "開く"),
+    spec("read.follow", &["gd"], "Go to the subagent or the file of a step", "ステップのサブエージェント・ファイルへ"),
     spec("read.open_right", &["<C-v>"], "Open to the right", "右に開く"),
     spec("read.open_below", &["<C-x>"], "Open below", "下に開く"),
     spec("read.open_tab", &["<C-t>"], "Open in a new tab", "新しいタブで開く"),

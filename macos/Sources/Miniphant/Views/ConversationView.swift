@@ -12,13 +12,15 @@ struct ConversationView: View {
     let ref: SessionRef
     /// Only what the agent did.
     var execution = false
+    /// Nothing stands below it.
+    var alone = false
 
     @Environment(\.appLanguage) private var lang
     @ViewState private var known = KnownEntries()
 
     var body: some View {
         let chat = machine.sessionChat(for: ref.session)
-        let running = machine.session(id: ref.session)?.status == .working
+        let running = window.works
         let entries = known.entries(of: chat.messages, running: running)
         let shown = execution ? entries.filter { !$0.block.steps.isEmpty } : entries
         Group {
@@ -39,7 +41,7 @@ struct ConversationView: View {
                     entries: shown, sent: window.outgoing,
                     turns: execution ? Turn.starting(in: entries) : [:],
                     cursor: ConversationCursor(window), move: model.desk.moves[window.id],
-                    execution: execution, actions: actions
+                    execution: execution, alone: alone, actions: actions
                 )
                 .of(ref)
             }
@@ -62,7 +64,7 @@ struct ConversationView: View {
             click: { model.desk.click($0) },
             scrolled: { model.desk.scrolled(window.id, to: $0) },
             detail: { model.desk.detail(of: $0, in: ref) },
-            picture: { [machine, session = ref.session] path in
+            picture: { [machine, session = ref.main] path in
                 try? await machine.download(session: session, path: path)
             })
     }
@@ -76,7 +78,7 @@ struct ConversationView: View {
             return .handled
         }
         let name = url.isFileURL ? url.path : url.relativeString.removingPercentEncoding ?? ""
-        let folder = machine.session(id: ref.session)?.cwd.map { $0 + "/" } ?? ""
+        let folder = machine.session(id: ref.main)?.cwd.map { $0 + "/" } ?? ""
         let parts = name.split(separator: ":", omittingEmptySubsequences: false)
         let line = parts.count > 1 ? parts.dropFirst().first.flatMap { UInt32($0) } : nil
         var path = line == nil ? name : String(parts[0])
@@ -156,6 +158,7 @@ struct ConversationColumn: View, Equatable {
     let cursor: ConversationCursor
     var move: DeskModel.ConversationMove?
     var execution = false
+    var alone = false
     let actions: ConversationActions
 
     @ViewState private var scroll = ConversationScroll()
@@ -208,7 +211,7 @@ struct ConversationColumn: View, Equatable {
                     }
                     .readingColumn(centre: pane.size.width)
                     .padding(.top, execution ? Space.x20 : Space.x14)
-                    .padding(.bottom, execution ? Space.x16 : 0)
+                    .padding(.bottom, alone ? Space.x16 : 0)
                     Color.clear.frame(height: Size.line)
                 }
                 // A short conversation rests on the composer.
@@ -462,7 +465,8 @@ extension DeskStep {
         self.init(
             seq: message.seq, kind: step?.kind ?? .tool, title: step?.title ?? message.text,
             target: step?.target, added: step?.added, removed: step?.removed,
-            tookMs: step?.tookMs, failed: message.failed, running: running && !message.done)
+            tookMs: step?.tookMs, failed: message.failed, running: running && !message.done,
+            subagents: step?.subagents ?? [])
     }
 }
 
@@ -540,7 +544,7 @@ private struct EntryView: View, Equatable {
             steps: steps, unbroken: execution, here: step, opened: opened,
             onClick: { seq, open in
                 actions.click(.step(window: window, seq: seq, open: open))
-            }, onPlace: onPlace
+            }, onFollow: { actions.click(.follow(window: window, seq: $0)) }, onPlace: onPlace
         ) { step in
             DetailOfStep(
                 step: step, whole: whole.contains(step.seq), detail: actions.detail

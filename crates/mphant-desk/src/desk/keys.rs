@@ -139,6 +139,8 @@ enum Timer {
     Diagnosis,
     /// An agent has not written down a message it took.
     Posted,
+    /// Subagents have gone on with their work.
+    Subagents,
 }
 
 impl Desk {
@@ -640,6 +642,9 @@ impl Desk {
         if let Some(at) = self.posted_until() {
             timers.push((at, Timer::Posted));
         }
+        if let Some(at) = self.crews_until() {
+            timers.push((at, Timer::Subagents));
+        }
         if let Some((_, since)) = &self.confirm {
             timers.push((*since + CONFIRM, Timer::Confirm));
         }
@@ -697,6 +702,8 @@ impl Desk {
             Timer::Overview => self.renew_overview(),
             Timer::Diagnosis => self.renew_diagnosis(),
             Timer::Posted => self.lose_patience(),
+            // They are asked for with whatever happens then.
+            Timer::Subagents => {}
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.assumed = None;

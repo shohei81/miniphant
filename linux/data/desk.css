@@ -419,6 +419,21 @@ button.desk-answer.danger .desk-row-text {
   color: var(--secondary);
 }
 
+button.desk-crew {
+  min-height: 28px;
+  padding: 0 8px;
+  margin: -4px 0 -4px -6px;
+  background: none;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary);
+}
+
+button.desk-crew:hover {
+  background: var(--fill);
+}
+
 .desk-popup {
   background: var(--bg);
   padding: 0 12px 12px 12px;

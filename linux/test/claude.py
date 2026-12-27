@@ -11,6 +11,8 @@ transcript. It answers by itself:
                  words of one's own
     long         answers with many lines
     full         says that its context is nearly full
+    agents       starts subagents, which go on after its answer; `end` ends
+                 them
     /model       opens a picker in place, /config one on the whole screen
 
 Asked about itself, as the hub does, it names a version, an account and its
@@ -91,6 +93,20 @@ PICKER = ["Default (recommended) ✔  Opus 5.6", "Opus                     For c
           "Sonnet                   For simpler tasks", "Haiku                    For quick answers"]
 
 
+# Subagents: who started it, its kind, what it is to do, how long ago it began,
+# what it was told, its steps, and its answer once there is one.
+CREW = {
+    "a3": (None, "Explore", "Look for other callers", 95, "Who else calls clean.sh?",
+           [("Grep", {"pattern": "clean.sh"})], "Only `just clean` does."),
+    "a1": (None, "Explore", "Find why the build is stale", 88, "Find why the build is stale. Change nothing.",
+           [("Read", {"file_path": "scripts/clean.sh"}), ("Agent", {"description": "Read the log"}),
+            ("Bash", {"command": "cargo test --workspace"})], None),
+    "a2": ("a1", "general-purpose", "Read the log", 70, "Read the log of the last build.",
+           [("Read", {"file_path": "build.log"})], "Nothing in it."),
+    "a4": (None, "general-purpose", "テストを書く", 40, "空白を含むパスのテストを書いてください。",
+           [("Read", {"file_path": "README.md"}), ("Edit", {"file_path": "tests/clean.rs"})], None),
+    "a5": (None, "general-purpose", "Ask upstream", 30, "Ask whether it is known.", [], "API Error: overloaded"),
+}
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODELS = [
     {"value": "default", "displayName": "Default"},
@@ -155,14 +171,60 @@ class Agent:
     def title(self, text):
         sys.stdout.write(f"\x1b]0;{text}\x07")
 
-    def note(self, kind, content, **more):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        entry = {"type": kind, "uuid": str(uuid.uuid4()), "parentUuid": self.last, "isSidechain": False,
+    def note(self, kind, content, path=None, ago=0, **more):
+        """Writes into its transcript, or that of a subagent at `path`."""
+        now = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=ago)
+        entry = {"type": kind, "uuid": str(uuid.uuid4()), "parentUuid": self.last, "isSidechain": bool(path),
                  "sessionId": self.id, "cwd": os.getcwd(), "message": {"role": kind, "content": content},
                  "timestamp": now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03}Z", **more}
-        self.last = entry["uuid"]
-        with open(self.path, "a") as file:
+        if not path:
+            self.last = entry["uuid"]
+        with open(path or self.path, "a") as file:
             file.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    def subagent(self, name, end=None):
+        """What stands beside its transcript: whose it is, and how it ended."""
+        parent, kind, what, *_ = CREW[name]
+        about = {"agentType": kind, "description": what, **({"parentAgentId": parent} if parent else {}), **(end or {})}
+        folder = self.path.removesuffix(".jsonl") + "/subagents"
+        os.makedirs(folder, exist_ok=True)
+        with open(f"{folder}/agent-{name}.meta.json", "w") as file:
+            json.dump(about, file)
+        return f"{folder}/agent-{name}.jsonl"
+
+    def start_crew(self):
+        for name, (parent, kind, what, ago, told, steps, said) in CREW.items():
+            path = self.subagent(name)
+            self.note("user", told, path, ago)
+            for i, (tool, given) in enumerate(steps):
+                call = {"type": "tool_use", "id": f"{name}-{i}", "name": tool, "input": given}
+                self.note("assistant", [call], path, ago - 4 * i - 2)
+                started = {"toolUseResult": {"agentId": "a2"}} if tool == "Agent" else {}
+                if said or i + 1 < len(steps):
+                    done = {"type": "tool_result", "tool_use_id": f"{name}-{i}", "content": "ok"}
+                    self.note("user", [done], path, ago - 4 * i - 5, **started)
+            if said:
+                failed = {"isApiErrorMessage": True} if said.startswith("API Error") else {}
+                self.note("assistant", [{"type": "text", "text": said}], path, 3, stop_reason="end_turn", **failed)
+                self.subagent(name, {} if failed else {"finished": True})
+            if parent:
+                continue
+            call = f"toolu_{uuid.uuid4().hex[:16]}"
+            given = {"description": what, "prompt": told, "subagent_type": kind}
+            self.note("assistant", [{"type": "tool_use", "id": call, "name": "Agent", "input": given}])
+            self.note("user", [{"type": "tool_result", "tool_use_id": call, "content": "It works in the background."}],
+                      toolUseResult={"agentId": name, "status": "async_launched"})
+        self.note("assistant", [{"type": "text", "text": "They are at it. I go on once they are done."}])
+        self.lines += ["They are at it.", ""]
+
+    def end_crew(self):
+        for name, (*_, said) in CREW.items():
+            if not said:
+                path = self.subagent(name)
+                self.note("assistant", [{"type": "text", "text": "Done: it was `target/`."}], path)
+                self.subagent(name, {"finished": True})
+        self.note("assistant", [{"type": "text", "text": "All of them are done."}])
+        self.lines += ["All of them are done.", ""]
 
     def draw(self, status=""):
         cols, height = os.get_terminal_size()
@@ -254,6 +316,9 @@ class Agent:
             return
         if text == "choose":
             self.choosing, self.words = 0, ""
+            return
+        if text in ("agents", "end"):
+            self.start_crew() if text == "agents" else self.end_crew()
             return
         if text == "full":
             said = {"role": "assistant", "model": "opus", "content": [{"type": "text", "text": "So much."}],
