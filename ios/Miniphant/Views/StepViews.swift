@@ -317,7 +317,9 @@ struct ExecutionPage: View {
             detail: "\(session.name) · \(stepCount(chat.messages))")
         .sheet(item: $opened) { opened in
             if let step = chat.messages.first(where: { $0.seq == opened.id }) {
-                StepSheet(machine: machine, session: session.id, step: step)
+                StepSheet(
+                    model: model, session: session, open: open, conversation: session.id, step: step
+                )
             }
         }
     }
