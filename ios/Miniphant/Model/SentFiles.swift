@@ -34,14 +34,15 @@ final class SentFiles {
 
     private let folder: URL
     /// The tiles; one that had to go is made again of its file.
-    private let pictures = Kept<Key, UIImage>(bytes: 32 * 1024 * 1024)
+    private let pictures: Kept<Key, UIImage>
     private var fetches: [Key: Task<URL, any Error>] = [:]
     /// Ends with the last fetch asked for: they go one after the other, so
     /// that they do not hold up what the conversation needs.
     private var lastFetch: Task<Void, Never>?
 
-    init(in folder: URL) {
+    init(in folder: URL, tiles: Kept<Key, UIImage>.Cache = .init()) {
         self.folder = folder
+        pictures = Kept(bytes: 32 * 1024 * 1024, in: tiles)
         Task.detached(priority: .background) { Self.tidy(folder) }
     }
 

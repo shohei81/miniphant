@@ -4,6 +4,7 @@ import QuickLook
 import SwiftUI
 
 /// Where the files of a conversation are: the session they were sent to.
+@MainActor
 struct SessionFiles {
     let machine: HubSession
     let session: String
@@ -12,33 +13,31 @@ struct SessionFiles {
     var message: Int64?
     /// Where the text on show is, which names pictures from there.
     var folder = ""
+    /// What was shown before, in any session.
+    var pictures = shown
 
-    private struct Named: Hashable {
+    struct Named: Hashable {
         let machine: UUID
         let session: String
         let message: Int64
         let source: String
     }
 
-    @MainActor private static let pictures = Kept<Named, NamedPicture>(bytes: 64 * 1024 * 1024)
+    private static let shown = Kept<Named, NamedPicture>(bytes: 64 * 1024 * 1024)
 
-    @MainActor
     private func named(_ source: String) -> Named? {
         message.map { Named(machine: machine.id, session: session, message: $0, source: source) }
     }
 
     /// The picture a message names, when it was shown before.
-    @MainActor
-    func known(_ source: String) -> NamedPicture? { named(source).flatMap { Self.pictures[$0] } }
+    func known(_ source: String) -> NamedPicture? { named(source).flatMap { pictures[$0] } }
 
-    @MainActor
     func keep(_ picture: NamedPicture, for source: String) {
         guard let named = named(source) else { return }
-        Self.pictures.keep(picture, for: named, bytes: picture.bytes)
+        pictures.keep(picture, for: named, bytes: picture.bytes)
     }
 
     /// The bytes of a picture a text names by its path.
-    @MainActor
     func read(_ source: String) async throws -> Data {
         try await download(path(of: source))()
     }
@@ -51,13 +50,11 @@ struct SessionFiles {
         return path.hasPrefix("/") || folder.isEmpty ? path : "\(folder)/\(path)"
     }
 
-    @MainActor
     func key(_ file: MessageFile) -> SentFiles.Key? {
         file.size.map { SentFiles.Key(machine: machine.id, path: file.path, size: $0) }
     }
 
     /// The bytes of a file on the machine.
-    @MainActor
     func download(_ path: String) -> @MainActor () async throws -> Data {
         { try await machine.download(session: session, path: path) }
     }

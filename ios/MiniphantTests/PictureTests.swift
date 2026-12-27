@@ -13,24 +13,45 @@ private func image(_ width: CGFloat, _ height: CGFloat) -> UIImage {
         .image { $0.fill(CGRect(x: 0, y: 0, width: 9, height: 9)) }
 }
 
+/// Drops the oldest beyond its limit, and nothing else: the system empties one
+/// of its own whenever memory runs low.
+private final class SteadyCache: NSCache<NSObject, AnyObject>, @unchecked Sendable {
+    private var kept: [(key: NSObject, object: AnyObject, cost: Int)] = []
+
+    override func object(forKey key: NSObject) -> AnyObject? {
+        kept.first { $0.key == key }?.object
+    }
+
+    override func setObject(_ object: AnyObject, forKey key: NSObject, cost: Int) {
+        kept.removeAll { $0.key == key }
+        kept.append((key, object, cost))
+        while kept.reduce(0, { $0 + $1.cost }) > totalCostLimit { kept.removeFirst() }
+    }
+}
+
 @MainActor
 struct KeptPicturesTests {
-    @Test func tilesOfPicturesTakeOnlySoMuchMemory() {
-        let files = SentFiles(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    @Test(arguments: [true, false])
+    func tilesOfPicturesTakeOnlySoMuchMemory(steady: Bool) {
+        let files = SentFiles(
+            in: URL.temporaryDirectory.appending(path: UUID().uuidString),
+            tiles: steady ? SteadyCache() : NSCache())
         let machine = UUID()
         let tile = image(480, 480)
         let keys = (0..<200).map { SentFiles.Key(machine: machine, path: "/u/\($0).png", size: 9) }
         for key in keys { files.keep(Data(), picture: tile, for: key) }
         let kept = keys.count { files.picture($0) != nil }
         #expect(kept * tile.bytes <= 32 * 1024 * 1024)
-        #expect(files.picture(keys[199]) != nil)
+        if steady { #expect(files.picture(keys[199]) != nil) }
     }
 
     @Test func aPictureIsKeptForTheMessageThatNamesIt() throws {
         let machine = HubSession(
             id: UUID(), customName: nil, login: nil, device: try Device(key: generateDeviceKey()),
             delegate: PhoneSession())
-        var files = SessionFiles(machine: machine, session: "1", message: 10)
+        var files = SessionFiles(
+            machine: machine, session: "1", message: 10,
+            pictures: Kept(bytes: 100, in: SteadyCache()))
         files.keep(.svg("<svg/>"), for: "chart.svg")
         #expect(files.known("chart.svg") != nil)
         #expect(files.known("other.svg") == nil)

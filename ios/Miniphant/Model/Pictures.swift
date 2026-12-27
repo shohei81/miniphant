@@ -17,11 +17,17 @@ final class Kept<Key: Hashable, Value> {
         init(_ value: Value) { self.value = value }
     }
 
-    private let cache = NSCache<Name, Entry>()
+    /// The system empties it when memory runs low.
+    typealias Cache = NSCache<NSObject, AnyObject>
 
-    init(bytes: Int) { cache.totalCostLimit = bytes }
+    private let cache: Cache
 
-    subscript(key: Key) -> Value? { cache.object(forKey: Name(key))?.value }
+    init(bytes: Int, in cache: Cache = Cache()) {
+        self.cache = cache
+        cache.totalCostLimit = bytes
+    }
+
+    subscript(key: Key) -> Value? { (cache.object(forKey: Name(key)) as? Entry)?.value }
 
     func keep(_ value: Value, for key: Key, bytes: Int) {
         cache.setObject(Entry(value), forKey: Name(key), cost: bytes)

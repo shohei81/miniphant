@@ -81,25 +81,32 @@ struct DraftTests {
         #expect(draft.isReady)
     }
 
-    @Test func aFileTakenOutWhileItIsSentIsNotKept() async {
+    @Test(.timeLimit(.minutes(1)))
+    func aFileTakenOutWhileItIsSentIsNotKept() async throws {
         let draft = Draft()
         let machine = UUID()
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in }
+        let data = try #require(picture.pngData())
         func attach(_ name: String, meanwhile: @escaping @MainActor () -> Void) {
-            let file = PickedFile(name: name, data: Data("picture".utf8), picture: UIImage())
+            let file = PickedFile(name: name, data: data, picture: picture)
             draft.attach(file, to: machine) { name, _ in
                 meanwhile()
                 return "/u/\(name)"
             }
         }
-        func kept(_ path: String) -> UIImage? {
-            SentFiles.shared.picture(SentFiles.Key(machine: machine, path: path, size: 7))
+        struct Gone: Error {}
+        // Without its machine: the tile, or one made of the file once that is
+        // written.
+        func kept(_ path: String) async -> UIImage? {
+            let key = SentFiles.Key(machine: machine, path: path, size: UInt64(data.count))
+            return try? await SentFiles.shared.makePicture(key) { throw Gone() }
         }
         attach("out.png") { draft.remove(draft.attachments[0]) }
         attach("stays.png") {}
         while !draft.isReady { await Task.yield() }
         #expect(draft.paths == ["/u/stays.png"])
-        #expect(kept("/u/stays.png") != nil)
-        #expect(kept("/u/out.png") == nil)
+        while await kept("/u/stays.png") == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await kept("/u/out.png") == nil)
     }
 
     @Test func aFileTakenOutIsNotSentToItsEnd() async {
