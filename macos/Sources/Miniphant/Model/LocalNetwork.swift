@@ -2,7 +2,9 @@ import AppKit
 
 /// What this Mac's own network says.
 enum LocalNetwork {
-    /// Opens the page where the user allows apps the local network.
+    /// Opens Privacy & Security in System Settings, where the user allows apps
+    /// the local network. That page has no address of its own: on macOS 26 and
+    /// 27 this one leads to the list it is in.
     @MainActor static func openSettings() {
         NSWorkspace.shared.open(
             URL(
