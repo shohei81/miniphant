@@ -16,8 +16,8 @@ use crate::desk::icon::{self, Icon};
 use crate::desk::theme::{self, Theme, bytes};
 use crate::l10n::tr;
 
-/// Fetches an image by its path or address as written, and answers now or
-/// later, with none when there is no such image.
+/// Fetches an image by its path as written, and answers now or later, with
+/// none when there is no such image.
 pub type LoadImage = Rc<dyn Fn(&str, Box<dyn FnOnce(Option<gdk::Texture>)>)>;
 
 // ── Reading ────────────────────────────────────────────────────────────
@@ -341,17 +341,26 @@ impl Reader {
                 let Some((address, description)) = self.image.take() else {
                     return;
                 };
-                if !self.within_line() {
+                // The network hears of a message only when the user wants it to.
+                let is_far = address.starts_with("http://") || address.starts_with("https://");
+                if !self.within_line() && !is_far {
                     self.flush();
                     self.block(Content::Image {
                         address,
                         description,
                     });
-                } else if self.open.iter().any(|s| matches!(s, Style::Link(_))) {
-                    self.text(&description);
+                    return;
+                }
+                let says = if description.is_empty() {
+                    address.clone()
+                } else {
+                    description
+                };
+                if self.open.iter().any(|s| matches!(s, Style::Link(_))) {
+                    self.text(&says);
                 } else {
                     self.style(Style::Link(address));
-                    self.text(&description);
+                    self.text(&says);
                     self.end(TagEnd::Link);
                 }
             }
@@ -929,31 +938,8 @@ fn image(address: &str, description: &str, look: &Look) -> gtk::Widget {
     note.set_wrap(true);
     note.add_css_class("md-note");
     place.append(&note);
-    if address.starts_with("http://") || address.starts_with("https://") {
-        // The network hears of a message only when the user wants it to.
-        let load = gtk::Button::with_label(tr("Load picture", "画像を読み込む"));
-        load.add_css_class("md-load");
-        load.set_halign(gtk::Align::Start);
-        load.set_tooltip_text(Some(address));
-        let (fetch, says) = (look.load.clone(), says.to_owned());
-        let (weak, address) = (place.downgrade(), address.to_owned());
-        load.connect_clicked(move |button| {
-            button.set_sensitive(false);
-            if let Some(place) = weak.upgrade() {
-                fetch_into(&place, &fetch, &address, &says);
-            }
-        });
-        place.append(&load);
-    } else {
-        fetch_into(&place, &look.load, address, says);
-    }
-    place.upcast()
-}
-
-/// Puts an image in place of what stands there, once it is here.
-fn fetch_into(place: &gtk::Box, load: &LoadImage, address: &str, says: &str) {
     let (weak, says) = (place.downgrade(), says.to_owned());
-    load(
+    (look.load)(
         address,
         Box::new(move |texture| {
             if let (Some(place), Some(texture)) = (weak.upgrade(), texture) {
@@ -970,6 +956,7 @@ fn fetch_into(place: &gtk::Box, load: &LoadImage, address: &str, says: &str) {
             }
         }),
     );
+    place.upcast()
 }
 
 glib::wrapper! {
@@ -1667,6 +1654,27 @@ mod tests {
             panic!("no table");
         };
         assert_eq!(rows[1][0].0[0], Span::Open(Style::Link("p.png".into())));
+    }
+
+    #[test]
+    fn an_image_from_the_network_is_a_link() {
+        let link = |address: &str, says: &str| {
+            let style = Style::Link(address.into());
+            [
+                Span::Open(style.clone()),
+                Span::Text(says.into()),
+                Span::Close(style),
+            ]
+        };
+        let (plot, ci) = ("https://a.example/plot.png", "https://ci.example");
+        assert_eq!(
+            only_prose(&format!("![a plot]({plot})")),
+            link(plot, "a plot")
+        );
+        // Without a description there is something to click on, too.
+        assert_eq!(only_prose(&format!("![]({plot})")), link(plot, plot));
+        // One that is a link already leads where that does.
+        assert_eq!(only_prose(&format!("[![]({plot})]({ci})")), link(ci, plot));
     }
 
     #[test]

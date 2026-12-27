@@ -444,7 +444,8 @@ Markdown is drawn by the apps; formulas and SVG by `mphant-render`, the same
 in all of them: `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` blocks, never
 inside code, and SVG without scripts or anything from outside. What cannot be
 set shows as its source. Pictures a message names are fetched from the hub
-(`Command::Download`).
+(`Command::Download`). One from the network is loaded only when asked for; on
+Linux it is a link, which opens in the browser.
 
 ## Privacy and bounds
 

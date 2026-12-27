@@ -443,7 +443,8 @@ instead.
   with the language in tertiary and a copy button. A table is a hairline card,
   its header on the fill; columns wrap before they scroll. Formulas stand on
   the baseline and SVG as pictures, in the theme's colours; a click copies the
-  source. A picture from the network is loaded only when asked for.
+  source. A picture from the network is loaded only when asked for; on Linux it
+  is a link.
 - **Steps** that are done and follow each other are one line in secondary 13
   that says it in words, and a chevron: `Read 4 files, edited 2 files · 1 min
   12 s ›`. On the phones, where the words may need more than one line, it then

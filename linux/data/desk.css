@@ -1006,18 +1006,3 @@ button.md-copy {
 button.md-copy:hover {
   color: var(--ink);
 }
-
-button.md-load {
-  margin-top: 4px;
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: var(--fill);
-  box-shadow: none;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-button.md-load:hover {
-  background: var(--fill-pressed);
-}
