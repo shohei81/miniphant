@@ -493,7 +493,7 @@ fn a_thief_cannot_make_the_book_too_big_to_tell_of_its_removal() {
         mac.book.take(&hub.entries(), NOW);
         for book in [&hub, &mac.book] {
             assert!(
-                book.entries().len() < MAX_BATCH / 2,
+                book.entries().len() < MAX_BATCH / 4,
                 "{}",
                 book.entries().len()
             );
@@ -574,21 +574,21 @@ fn padded(me: &Signer, what: What) -> Entry {
     }
 }
 
-/// As full as a thief can make it, and as long: the removal gets through.
-#[test]
-fn the_fullest_book_can_be_sent_and_still_hears_of_a_removal() {
-    let (mut mac, _, mut thief, mut hub) = stolen();
+/// A hub that a thief filled as far as it goes, with what `say` makes of each
+/// word. `leave` of those that helped have left. With the Mac, and the thief.
+fn filled(say: fn(&Signer, What) -> Entry, name: &str, leave: usize) -> (Dev, Dev, Book) {
+    let (mac, phone, mut thief, mut hub) = stolen();
     let mut seen: Vec<(Id, LoginKey)> = Vec::new();
     // Many that were there and are out, of whom something is kept.
     for _ in 0..9 {
         let mut puppet = Dev::new("puppet");
         thief.invites(&mut puppet);
-        let mut said = vec![padded(&thief.me, puppet.is_member())];
-        said.push(padded(&puppet.me, puppet.card()));
+        let mut said = vec![say(&thief.me, puppet.is_member())];
+        said.push(say(&puppet.me, puppet.card()));
         for _ in 0..25 {
             let one = Dev::new("one");
-            said.push(padded(&puppet.me, one.is_member()));
-            said.push(padded(&one.me, one.card()));
+            said.push(say(&puppet.me, one.is_member()));
+            said.push(say(&one.me, one.card()));
             seen.push((one.id(), one.login()));
         }
         seen.push((puppet.id(), puppet.login()));
@@ -607,13 +607,10 @@ fn the_fullest_book_can_be_sent_and_still_hears_of_a_removal() {
     }
     // As many as fit, each with all it may say; some leave, and others come.
     let mut last = Vec::new();
-    for n in 0..60_u8 {
+    for n in 0..leave + 50 {
         let one = Dev::new("last");
         hub.take(
-            &[
-                padded(&thief.me, one.is_member()),
-                padded(&one.me, one.card()),
-            ],
+            &[say(&thief.me, one.is_member()), say(&one.me, one.card())],
             NOW,
         );
         let mut said = Vec::new();
@@ -621,25 +618,59 @@ fn the_fullest_book_can_be_sent_and_still_hears_of_a_removal() {
             let login = Some(login);
             said.push(match at % 2 {
                 0 => one.me.say(NOW, What::Gone { id, login }),
-                _ => padded(&one.me, What::Gone { id, login }),
+                _ => say(&one.me, What::Gone { id, login }),
             });
         }
         hub.take(&said, NOW);
-        if n < 10 {
+        if n < leave {
             let (id, login) = (one.id(), Some(one.login()));
             hub.take(&[one.me.say(NOW, What::Gone { id, login })], NOW);
         }
         last.push(one);
     }
     assert_eq!(hub.members().count(), MAX_MEMBERS);
+    // The first two have removed some, too, and the Mac can say so of one more.
+    for (one, many) in [(&mac, MAX_GONE_BY_ONE - 1), (&phone, MAX_GONE_BY_ONE)] {
+        let gone = seen.iter().take(many).map(|&(id, login)| {
+            let login = Some(login);
+            one.me.say(NOW, What::Gone { id, login })
+        });
+        hub.take(&gone.collect::<Vec<_>>(), NOW);
+    }
     for one in &last {
         let machines = (0..20).map(|hub| {
             let hub = Fingerprint([hub; 32]);
-            let (name, address) = ("\"".repeat(60), None);
-            padded(&one.me, What::Machine { hub, name, address })
+            let (name, address) = (name.to_owned(), None);
+            say(&one.me, What::Machine { hub, name, address })
         });
         hub.take(&machines.collect::<Vec<_>>(), NOW);
     }
+    (mac, thief, hub)
+}
+
+/// More than it was thought to have: a device takes it all, and the thief's
+/// removal gets through.
+#[test]
+fn the_book_with_the_most_entries_is_taken_in_whole() {
+    let (mut mac, thief, mut hub) = filled(|me, what| me.say(NOW, what), "m", 85);
+    let entries = hub.entries();
+    println!("{} entries", entries.len());
+    assert!(
+        entries.len() > 2048 && entries.len() <= MAX_BATCH,
+        "{}",
+        entries.len()
+    );
+    assert!(mac.book.take(&entries, NOW).changed);
+    assert_eq!(mac.book.members().count(), MAX_MEMBERS);
+    mac.removes(thief.id(), &[]);
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac", "phone"]);
+}
+
+/// As full as a thief can make it, and as long: the removal gets through.
+#[test]
+fn the_fullest_book_can_be_sent_and_still_hears_of_a_removal() {
+    let (mut mac, thief, mut hub) = filled(padded, &"\"".repeat(60), 10);
     let entries = hub.entries();
     let size = serde_json::to_string(&entries).unwrap().len();
     println!("{} entries, {size} bytes", entries.len());

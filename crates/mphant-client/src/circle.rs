@@ -64,7 +64,7 @@ const MAX_ANEW: usize = 16;
 const MAX_OUT: usize = 1024;
 /// The most that is looked at of what somebody hands over at once: more than
 /// a book has.
-pub const MAX_BATCH: usize = 2048;
+pub const MAX_BATCH: usize = 4096;
 
 /// The room for what else is in a letter.
 const BESIDE: usize = 4 * 1024;
@@ -669,6 +669,7 @@ impl Book {
         let with_it = self.goes_with(me, id);
         let mut out = self.ids(id);
         out.remove(&me.id());
+        let itself = out.clone();
         for id in with_it {
             if keep.contains(&id) {
                 self.vouch(me, id, now);
@@ -680,7 +681,10 @@ impl Book {
             .into_iter()
             .filter_map(|id| {
                 let login = self.login(&id);
-                Kept::read(&me.say(now, What::Gone { id, login }))
+                // Itself first: when there is no room for all, the others go
+                // with it anyway.
+                let at = now + u64::from(!itself.contains(&id));
+                Kept::read(&me.say(at, What::Gone { id, login }))
             })
             .collect();
         // What stands by nobody then goes on under this device's name, dated as
