@@ -277,6 +277,24 @@ fn the_answer_that_changes_nothing_is_the_chosen_one() {
 }
 
 #[test]
+fn escape_on_a_card_says_normal_for_what_comes_after_it() {
+    for escape in ["<Esc>", "<C-c>"] {
+        let mut app = App::writing();
+        app.writes("half a");
+        app.terminal(&mac("1"), info(input(20, 28, true)));
+        app.desk.set_question(&mac("1"), Some(question("a")));
+        // Also right after a letter.
+        assert_eq!(app.keys(escape), []);
+        pauses(&mut app);
+        assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+        app.desk.set_question(&mac("1"), None);
+        app.terminal(&mac("1"), info(input(26, 28, false)));
+        assert_eq!(app.field(), "half a");
+        assert_eq!(app.mode(), Mode::Normal, "{escape}");
+    }
+}
+
+#[test]
 fn control_d_in_a_picker_scrolls() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("help.commands");

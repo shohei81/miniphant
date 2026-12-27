@@ -1451,6 +1451,15 @@ impl Desk {
         event: u64,
         out: &mut Vec<Effect>,
     ) {
+        let does = self.keymap.look(Scope::Card, &[key]).command();
+        if does == Some("card.leave") {
+            // Whatever comes after the answer, one is in Normal mode now.
+            if self.config.options.vim
+                && let Some(draft) = self.drafts.get_mut(session)
+            {
+                draft.editor.end_insert();
+            }
+        }
         // The rest of a sentence is no answer.
         if let Some(at) = self.typed_at
             && at.elapsed() < TYPING
@@ -1461,7 +1470,6 @@ impl Desk {
         if self.is_mistyped() {
             return;
         }
-        let does = self.keymap.look(Scope::Card, &[key]).command();
         match does.filter(|name| name.starts_with("card.")) {
             Some(command) => {
                 if !self.does_on_card(session, command, out) {
