@@ -256,7 +256,12 @@ fn osc<'a>(vt: &Vt, sequence: &'a [u8], answer: &mut Vec<u8>) -> Cow<'a, [u8]> {
         b"99" if body.windows(3).any(|part| part == b"p=?") => return Cow::Borrowed(&[]),
         _ if !body.contains(&b'?') => return Cow::Borrowed(sequence),
         b"4" | b"5" => {
-            while let (Some(index), Some(value)) = (parts.next(), parts.next()) {
+            // A pair for each colour there is. Each comes out longer than it
+            // was, so an endless list must not be followed.
+            for _ in 0..256 {
+                let (Some(index), Some(value)) = (parts.next(), parts.next()) else {
+                    break;
+                };
                 let number = number(Some(index));
                 if value != b"?" {
                     keep(code, &[index, value].join(&b';'));
@@ -266,8 +271,8 @@ fn osc<'a>(vt: &Vt, sequence: &'a [u8], answer: &mut Vec<u8>) -> Cow<'a, [u8]> {
             }
         }
         b"10" | b"11" | b"12" | b"13" | b"14" | b"15" | b"16" | b"17" | b"18" | b"19" => {
-            // Each further value is for the next colour.
-            for (code, value) in (number(Some(code))..).zip(parts) {
+            // Each further value is for the next colour, up to the last one.
+            for (code, value) in (number(Some(code))..=19).zip(parts) {
                 if value != b"?" {
                     keep(code.to_string().as_bytes(), value);
                 } else if code <= 12 {

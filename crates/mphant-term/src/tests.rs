@@ -509,6 +509,59 @@ fn what_is_no_query_is_shown_as_it_is() {
 }
 
 #[test]
+fn each_further_colour_is_for_the_next_code() {
+    let fed = split_everywhere(b"\x1b]10;#010203;?;#040506\x07\x1b]10;?;?;?\x1b\\");
+    assert_eq!(fed.shown, b"\x1b]10;#010203\x07\x1b]12;#040506\x07");
+    assert_eq!(
+        fed.answer.escape_ascii().to_string(),
+        b"\x1b]11;rgb:1515/1515/1717\x07\x1b]10;rgb:0101/0202/0303\x1b\\\
+          \x1b]11;rgb:1515/1515/1717\x1b\\\x1b]12;rgb:0404/0505/0606\x1b\\"
+            .escape_ascii()
+            .to_string()
+    );
+    // 19 is the last one: 20 and on are no colours.
+    let fed = split_everywhere(b"\x1b]18;?;#010203;#040506;?;?x\x07");
+    assert_eq!(fed.shown, b"\x1b]19;#010203\x07");
+    assert_eq!(fed.answer, b"");
+}
+
+#[test]
+fn a_long_list_of_colours_does_not_grow() {
+    let feed = |start: &str, repeated: &str, end: &str| {
+        let list = format!("{start}{}{end}", repeated.repeat(70_000));
+        let mut screen = Screen::new(SIZE, 100, true);
+        let fed = screen.feed(list.as_bytes());
+        // It goes on as if nothing had been.
+        assert_eq!(screen.feed(b"\x1b[5n").answer, b"\x1b[0n");
+        fed
+    };
+    let fed = feed("\x1b]10;", "?;", "?\x07");
+    assert_eq!(fed.shown, b"");
+    assert_eq!(fed.answer, screen("").feed(b"\x1b]10;?;?;?\x07").answer);
+    let fed = feed("\x1b]10;", ";", "?\x07");
+    let empty: String = (10..=19).map(|code| format!("\x1b]{code};\x07")).collect();
+    assert_eq!(fed.shown, empty.as_bytes());
+    assert_eq!(fed.answer, b"");
+
+    // As many as there are colours, and no more.
+    let all: String = (0..256).map(|index| format!(";{index};?")).collect();
+    let answer = screen("")
+        .feed(format!("\x1b]4{all}\x07").as_bytes())
+        .answer;
+    assert_eq!(answer.iter().filter(|byte| **byte == 0x07).count(), 256);
+    let fed = feed("\x1b]4", ";255;?", "\x07");
+    assert_eq!(fed.answer, b"\x1b]4;255;rgb:eeee/eeee/eeee\x07".repeat(256));
+    for code in ["4", "5"] {
+        let fed = feed(&format!("\x1b]{code};"), ";", "?\x07");
+        assert_eq!(
+            fed.shown,
+            format!("\x1b]{code};;\x07").repeat(256).as_bytes()
+        );
+        assert_eq!(fed.answer, b"");
+    }
+}
+
+#[test]
 fn a_program_that_wants_to_is_told_of_the_dark() {
     let mut screen = screen("");
     assert_eq!(screen.set_dark(false), b"");
