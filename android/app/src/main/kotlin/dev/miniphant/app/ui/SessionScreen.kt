@@ -1,5 +1,6 @@
 package dev.miniphant.app.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -7,8 +8,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -20,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -193,7 +197,7 @@ private fun rememberGoOn(
                 NewSession(
                     known.cwd ?: "~",
                     known.agent,
-                    viewport = viewport(),
+                    viewport = viewport(known.agent),
                     vim = habits.vim.value,
                     resume = conversation,
                     was = key.sessionId.takeIf { conversation != null },
@@ -362,6 +366,9 @@ private const val COVERED_MILLIS = 1_000L
 /** How long an agent at rest may take until the conversation has what was sent to it. */
 private const val LANDS_MILLIS = 3_000L
 
+/** What an agent opens so soon after something was said to it here is what the user asked it for. */
+private const val ASKED_FOR_MILLIS = 5_000L
+
 /** The number of the user's last message, -1 without one. */
 private fun List<ChatMessage>.lastSaid(): Long = findLast { it.role == ChatRole.USER }?.seq?.toLong() ?: -1
 
@@ -475,6 +482,7 @@ private fun ConversationScreen(
 
     var over by remember { mutableStateOf<Over?>(null) }
     var sends by remember(key) { mutableIntStateOf(0) }
+    var saidAt by remember(key) { mutableLongStateOf(-ASKED_FOR_MILLIS) }
     val draft = drafts.of(key)
     val agentTitle = session.known?.runs(resources) ?: machine.name
     val used = session.known?.context
@@ -499,9 +507,21 @@ private fun ConversationScreen(
     val keyboard = LocalSoftwareKeyboardController.current
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Looking claims nothing; saying something or touching the sheet gives the terminal this phone's size.
+        // Only the sheet shows the terminal. Asked for or touched here, it gives it this phone's size.
         val size = with(density) {
             TerminalView.sizeIn(context, (maxWidth - Theme.space.x32).roundToPx(), (maxHeight * TERMINAL_SHARE).roundToPx(), null)
+        }
+        val ime = WindowInsets.ime
+        val covers = sheet != null
+        val covered = remember { Ref<Boolean>() }
+        LaunchedEffect(covers) {
+            if (covers && (wanted == true || SystemClock.elapsedRealtime() - saidAt < ASKED_FOR_MILLIS)) terminal?.fit(size)
+            if (!covers && covered.value == true) {
+                terminal?.unseen()
+                // The keyboard that wrote into the sheet is the field's again.
+                if (!blocked && ime.getBottom(density) > 0) focus.requestFocus()
+            }
+            covered.value = covers
         }
         val asksFirst = stringResource(R.string.session_asks_first)
         val late = stringResource(R.string.unsent_late)
@@ -543,7 +563,8 @@ private fun ConversationScreen(
         fun send(prompt: String, sent: () -> Unit = {}) {
             if (commands.busy) return
             commands.send {
-                terminal?.claim(size)
+                terminal?.unseen()
+                saidAt = SystemClock.elapsedRealtime()
                 try {
                     hubs.prompt(key, prompt)
                 } catch (e: HubException) {
@@ -674,7 +695,8 @@ private fun ConversationScreen(
                                 returnSends = returnSends,
                                 onSend = {
                                     commands.send {
-                                        terminal?.claim(size)
+                                        terminal?.unseen()
+                                        saidAt = SystemClock.elapsedRealtime()
                                         drafts.send(key, after = messages?.takeIf { machine.connected }?.lastSaid())
                                         sends++
                                     }
@@ -727,7 +749,7 @@ private fun ConversationScreen(
                     sheet.area,
                     session.usable,
                     commands,
-                    onTouch = { terminal.claim(size) },
+                    onTouch = { terminal.fit(size) },
                     onHide = { wanted = false },
                 )
             }

@@ -651,6 +651,10 @@ any time.
 On the desktop the terminal has the size of the panel it would open in while
 the conversation is on show, so nothing is cut when it does.
 
+On Android nobody sees the terminal behind a conversation. It is made larger where
+the hub could not read the agent in it, and has the phone's size only while a sheet
+shows it for something the user asked for or touched.
+
 **Execution** is the same conversation with the steps alone, under the message
 each turn began with: `<leader>ax` on the desktop, the newest last; on the
 phone in the session's menu, the newest first, with a filter by kind. It goes

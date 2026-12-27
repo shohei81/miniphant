@@ -21,6 +21,7 @@ import uniffi.mphant_ffi.SshTarget
 import uniffi.mphant_ffi.TerminalColors
 import uniffi.mphant_ffi.TerminalState
 import uniffi.mphant_ffi.sshTerminal
+import uniffi.mphant_ffi.unseenSize
 
 /**
  * A terminal while a screen shows it: a session's, or a shell's on a machine
@@ -121,8 +122,12 @@ class Terminal private constructor(/** Whether the hub says what stands in it; o
     /** Whether this phone gave it a size, which another device may have taken over since. */
     val fitted: Boolean get() = asked != null
 
-    /** Takes the size back that this phone gave it, or gives it [first] when there was none. */
-    fun claim(first: ScreenSize) = fit(asked ?: first)
+    /** Nobody sees it behind its conversation: it keeps the size it has, unless the hub could not read the agent's screen in that. */
+    fun unseen() {
+        val has = state?.let { ScreenSize(it.cols, it.rows) } ?: return
+        val size = unseenSize(has)
+        if (size != has) fit(size)
+    }
 
     /** What is on screen now, as text. */
     fun shown(): String {

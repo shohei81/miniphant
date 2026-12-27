@@ -61,6 +61,7 @@ import uniffi.mphant_ffi.SetUpStep
 import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Viewport
 import uniffi.mphant_ffi.effortTitle
+import uniffi.mphant_ffi.unseenSize
 
 /** How many of the machine's folders are listed before anything is looked for. */
 private const val FOLDERS_SHOWN = 6
@@ -164,7 +165,7 @@ fun NewSessionScreen(
                     start.agent.ifEmpty { null },
                     start.model,
                     start.effort,
-                    viewport = viewport(),
+                    viewport = viewport(start.agent.ifEmpty { null }),
                     vim = habits.vim.value,
                     worktree = if (repo && ownTree) NewWorktree(branch.trim().ifEmpty { null }) else null,
                 ),
@@ -248,7 +249,7 @@ fun NewSessionScreen(
                 onClick = {
                     lacking = null
                     commands.send {
-                        val opened = hubs.setUpAgent(id, harness.name, step, viewport())
+                        val opened = hubs.setUpAgent(id, harness.name, step, viewport(null))
                         // It is what the user is after once it can be used.
                         picked = Picked(harness.name)
                         onSetUp(SessionKey(id, opened))
@@ -263,13 +264,13 @@ fun NewSessionScreen(
 
 /** Says how large the terminal of a session opened here is to be: that of an agent, which stands behind its conversation, as large as the hub needs it. */
 @Composable
-fun rememberViewport(): () -> Viewport {
+fun rememberViewport(): (agent: String?) -> Viewport {
     val context = LocalContext.current
     val window = LocalWindowInfo.current.containerSize
     val dark = Theme.colors.dark
     return remember(context, window, dark) {
-        {
-            val size = TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null)
+        { agent ->
+            val size = if (agent == null) TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null) else unseenSize(null)
             Viewport(size.cols, size.rows, dark)
         }
     }

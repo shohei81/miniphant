@@ -130,6 +130,7 @@ class TerminalView(context: Context) : View(context) {
     private var side = 0f
     private var lastTotal = 0
     private var widest = 0
+    private var widestOf = 0
 
     /** The lines last read, with what they were read for. */
     private var lines = emptyList<List<ScreenRun>>()
@@ -215,9 +216,12 @@ class TerminalView(context: Context) : View(context) {
     /**
      * How far the rows of [part] have reached to the right so far: the terminal
      * of a desktop is mostly empty there, and would make their text too small.
-     * It never gets less, so that the text does not grow and shrink with each line.
+     * It gets less only with the terminal, so that the text does not grow and shrink with each line.
      */
     private fun columnsUsed(): Int {
+        val columns = terminal?.state?.cols?.toInt() ?: 0
+        if (columns != widestOf) widest = 0
+        widestOf = columns
         val shown = rowsShown
         if (!shown.isEmpty()) {
             for (line in read(shown.first, shown.count())) {

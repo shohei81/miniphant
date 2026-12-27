@@ -115,7 +115,7 @@ fun EarlierScreen(
         commands.send {
             val opened = hubs.newSession(
                 one.machineId,
-                NewSession(conversation.cwd, conversation.agent, viewport = viewport(), vim = habits.vim.value, resume = conversation.id),
+                NewSession(conversation.cwd, conversation.agent, viewport = viewport(conversation.agent), vim = habits.vim.value, resume = conversation.id),
             )
             onOpened(SessionKey(one.machineId, opened))
         }
