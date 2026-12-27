@@ -23,7 +23,7 @@ enum Tool {
 
     /// The program runs with the app's environment and `environment` over
     /// it, and with nothing to read. One that is still running after `timeout`
-    /// seconds is ended.
+    /// seconds is ended. What it leaves running itself is not waited for.
     static func run(
         _ executable: URL, _ arguments: [String], environment: [String: String] = [:],
         timeout: TimeInterval? = nil
@@ -47,33 +47,57 @@ enum Tool {
         process.arguments = arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         process.standardInput = FileHandle.nullDevice
-        let (out, err) = (Pipe(), Pipe())
-        process.standardOutput = out
-        process.standardError = err
+        let (out, err) = (Drain(), Drain())
+        process.standardOutput = out.pipe
+        process.standardError = err.pipe
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         try process.run()
 
-        let pid = process.processIdentifier
-        let deadline = timeout.map { seconds in
-            let item = DispatchWorkItem { kill(pid, SIGKILL) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: item)
-            return item
+        let deadline = timeout.map { DispatchTime.now() + $0 } ?? .distantFuture
+        if ended.wait(timeout: deadline) == .timedOut {
+            kill(process.processIdentifier, SIGKILL)
+            ended.wait()
         }
-        // Both pipes are drained at once: a program that fills one while
-        // this side waits on the other would never end.
-        let errors = Guarded(Data())
-        let drained = DispatchGroup()
-        let errorHandle = err.fileHandleForReading
-        DispatchQueue.global().async(group: drained) {
-            let data = errorHandle.readDataToEndOfFile()
-            errors.withLock { $0 = data }
-        }
-        let output = out.fileHandleForReading.readDataToEndOfFile()
-        drained.wait()
-        process.waitUntilExit()
-        deadline?.cancel()
         return Output(
-            status: process.terminationStatus,
-            stdout: String(decoding: output, as: UTF8.self),
-            stderr: String(decoding: errors.withLock { $0 }, as: UTF8.self))
+            status: process.terminationStatus, stdout: out.written(), stderr: err.written())
+    }
+
+    /// Takes what a program writes out of its pipe as it comes: one that fills
+    /// the pipe would never end.
+    private final class Drain: Sendable {
+        let pipe = Pipe()
+        private let taken = Guarded(Data())
+        /// As much as a pipe holds.
+        private static let most = 64 * 1024
+
+        init() {
+            let end = pipe.fileHandleForReading
+            _ = fcntl(end.fileDescriptor, F_SETFL, O_NONBLOCK)
+            end.readabilityHandler = { [taken] end in
+                if Self.take(from: end, into: taken) == 0 { end.readabilityHandler = nil }
+            }
+        }
+
+        /// All that was written until now. The end of the pipe may be long in
+        /// coming: whatever the program started has it open too.
+        func written() -> String {
+            let end = pipe.fileHandleForReading
+            end.readabilityHandler = nil
+            Self.take(from: end, into: taken)
+            return String(decoding: taken.withLock { $0 }, as: UTF8.self)
+        }
+
+        /// How much there was: 0 at the end of the pipe, less while it is
+        /// empty.
+        @discardableResult
+        private static func take(from end: FileHandle, into taken: Guarded<Data>) -> Int {
+            taken.withLock { taken in
+                var piece = [UInt8](repeating: 0, count: most)
+                let count = read(end.fileDescriptor, &piece, most)
+                if count > 0 { taken.append(contentsOf: piece[..<count]) }
+                return count
+            }
+        }
     }
 }
