@@ -80,6 +80,49 @@ enum ChatEntry: Identifiable {
     }
 }
 
+/// Groups a conversation as it goes on, anew only when that can come out
+/// another way. An answer grows several times a second, and says nothing new
+/// about the steps.
+@MainActor
+final class Grouping {
+    private let group: ([ChatMessage], Bool) -> [ChatEntry]
+    private var messages: [ChatMessage] = []
+    private var running = false
+    private var entries: [ChatEntry] = []
+
+    init(by group: @escaping ([ChatMessage], Bool) -> [ChatEntry] = ChatEntry.grouping) {
+        self.group = group
+    }
+
+    func entries(_ now: [ChatMessage], running: Bool) -> [ChatEntry] {
+        if running == self.running, let grown = Self.grown(messages, now) {
+            for message in grown {
+                // Whatever is no step has an entry of its own.
+                let at = entries.lastIndex { $0.id == .message(message.seq) }!
+                entries[at] = .message(message)
+            }
+        } else {
+            entries = group(now, running)
+        }
+        (messages, self.running) = (now, running)
+        return entries
+    }
+
+    /// The messages of `now` that say something else than in `before`; `nil`
+    /// when more than words changed, or a step, which its fold sums up.
+    private static func grown(_ before: [ChatMessage], _ now: [ChatMessage]) -> [ChatMessage]? {
+        guard before.count == now.count else { return nil }
+        var grown: [ChatMessage] = []
+        for (one, other) in zip(before, now) where one != other {
+            guard one.role != .action, one.role == other.role, one.seq == other.seq,
+                one.done == other.done, one.failed == other.failed, one.at == other.at
+            else { return nil }
+            grown.append(other)
+        }
+        return grown
+    }
+}
+
 /// Looking for words in a conversation: which messages have them, and which
 /// of those is shown now.
 @MainActor
@@ -126,10 +169,11 @@ struct ConversationView: View {
     let openStep: (ChatMessage) -> Void
     /// The folded steps that are not as `opensSteps` has them.
     @ViewState private var turned: Set<ChatEntry.ID> = []
+    @ViewState private var grouping = Grouping()
 
     var body: some View {
         let entries = ChatEntry.with(
-            answers, in: ChatEntry.grouping(chat.messages, running: session.status == .working))
+            answers, in: grouping.entries(chat.messages, running: session.status == .working))
         let joined = ChatEntry.joined(entries)
         let matches = search.matches(in: chat.messages)
         let current = search.current(among: matches)

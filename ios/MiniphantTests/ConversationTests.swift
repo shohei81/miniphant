@@ -44,6 +44,72 @@ struct ExecutionTurnTests {
     }
 }
 
+@MainActor
+struct GroupingTests {
+    /// Turns with a question, steps and an answer each, the last answer still
+    /// being written.
+    private var messages: [ChatMessage] {
+        var messages = (0..<1000).map { index in
+            let seq = UInt64(index)
+            return switch index % 5 {
+            case 0: said(seq, "go on")
+            case 4: said(seq, "Done.", by: .agent)
+            default: step(seq, .run)
+            }
+        }
+        messages[999].done = false
+        return messages
+    }
+
+    private func shown(_ entries: [ChatEntry]) -> [String] {
+        entries.map { entry in
+            let texts = entry.messages.map(\.text).joined(separator: "|")
+            return if case .folded(_, let summary) = entry { "\(summary): \(texts)" } else { texts }
+        }
+    }
+
+    @Test func aGrowingAnswerGroupsNothingAnew() {
+        var (messages, looked) = (messages, 0)
+        let grouping = Grouping { messages, running in
+            looked += messages.count
+            return ChatEntry.grouping(messages, running: running)
+        }
+        for word in 0..<200 {
+            messages[999].text += " word \(word)"
+            let entries = grouping.entries(messages, running: true)
+            #expect(entries.last?.messages == [messages[999]])
+        }
+        #expect(looked == 1000)
+        #expect(
+            shown(grouping.entries(messages, running: true))
+                == shown(ChatEntry.grouping(messages, running: true)))
+    }
+
+    @Test func anythingElseDoes() {
+        var messages = messages
+        let grouping = Grouping()
+        func isRight(running: Bool = true) -> Bool {
+            shown(grouping.entries(messages, running: running))
+                == shown(ChatEntry.grouping(messages, running: running))
+        }
+        #expect(isRight())
+        messages[999].done = true
+        #expect(isRight())
+        #expect(isRight(running: false))
+        messages[997].step?.kind = .read
+        #expect(isRight(running: false))
+        messages[996].at -= 60
+        #expect(isRight(running: false))
+        messages.append(said(1000, "thanks"))
+        #expect(isRight(running: false))
+        messages.removeSubrange(0..<500)
+        #expect(isRight(running: false))
+        // As many, but others.
+        messages = messages.map { said($0.seq + 1, $0.text) }
+        #expect(isRight(running: false))
+    }
+}
+
 struct AnswersInConversationTests {
     @Test func anAnswerStandsBeforeWhatCameAfterIt() {
         let yes = Choice(label: "Yes", detail: nil, kind: .allow, keys: ["1"], writes: false)
