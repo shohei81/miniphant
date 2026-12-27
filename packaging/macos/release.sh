@@ -49,18 +49,10 @@ if [ -n "$notary" ] && [ -z "$identity" ]; then
     exit 1
 fi
 
-# A keychain named for codesign and notarytool to search, besides the default ones.
-keychain_flags() {
-    if [ -n "${MPH_KEYCHAIN:-}" ]; then
-        printf '%s\n' --keychain "$MPH_KEYCHAIN"
-    fi
-}
-
 if [ -n "$identity" ]; then
     # Before a build of several minutes, not after it. One of our own is
     # listed too, though macOS does not call it valid.
-    # shellcheck disable=SC2046
-    if ! security find-identity -p codesigning $(keychain_flags | tail -n 1) | grep -qF "\"$identity\""; then
+    if ! security find-identity -p codesigning ${MPH_KEYCHAIN:+"$MPH_KEYCHAIN"} | grep -qF "\"$identity\""; then
         echo "release.sh: no code signing identity \"$identity\" in the keychain${MPH_KEYCHAIN:+ $MPH_KEYCHAIN}." >&2
         exit 1
     fi
@@ -85,8 +77,7 @@ notarize() {
     name=$(basename "$1")
     echo "Notarizing $name..."
     if [ "$notary" = profile ]; then
-        # shellcheck disable=SC2046
-        set -- "$1" --keychain-profile "$profile" $(keychain_flags)
+        set -- "$1" --keychain-profile "$profile" ${MPH_KEYCHAIN:+--keychain "$MPH_KEYCHAIN"}
     else
         set -- "$1" --apple-id "$MPH_NOTARY_APPLE_ID" --team-id "$MPH_NOTARY_TEAM_ID" \
             --password "$MPH_NOTARY_PASSWORD"
@@ -128,8 +119,7 @@ hdiutil create -quiet -volname Miniphant -srcfolder "$work/image" -fs HFS+ \
     -format UDZO -ov "$dmg"
 
 if [ -n "$identity" ]; then
-    # shellcheck disable=SC2046
-    codesign --force --sign "$identity" --timestamp $(keychain_flags) "$dmg"
+    codesign --force --sign "$identity" --timestamp ${MPH_KEYCHAIN:+--keychain "$MPH_KEYCHAIN"} "$dmg"
     if [ -n "$notary" ]; then
         notarize "$dmg"
         xcrun stapler staple "$dmg"

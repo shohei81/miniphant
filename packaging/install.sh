@@ -65,6 +65,11 @@ xml() {
     printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'
 }
 
+# unit <text>: the text as it stands in double quotes in a systemd unit.
+unit() {
+    printf '%s' "$1" | sed 's/[\\"]/\\&/g; s/%/%%/g'
+}
+
 while [ $# -gt 0 ]; do
     case $1 in
     --version | --app-dir | --bin)
@@ -325,13 +330,11 @@ else
 [Unit]
 Description=Miniphant hub
 Documentation=$repo
-After=network-online.target
-Wants=network-online.target
 
 [Service]
-ExecStart=$bin/mphd
+ExecStart="$(unit "$bin/mphd")"
 # The hub starts git and the coding agents, which it finds on this PATH.
-Environment="PATH=$(printf '%s' "$bin:$PATH" | sed 's/%/%%/g')"
+Environment="PATH=$(unit "$bin:$PATH")"
 # Only the hub is stopped or restarted: the process that holds the terminals,
 # which the hub started, goes on, and the sessions in it.
 KillMode=process
