@@ -326,7 +326,9 @@ private struct MessageView: View {
             if message.text.isEmpty, !message.done {
                 Spinner()
             } else {
-                MarkdownView(source: message.text, grows: !message.done).contextMenu { copy }
+                MarkdownView(source: message.text, grows: !message.done)
+                    .transformEnvironment(\.sessionFiles) { $0?.message = message.at }
+                    .contextMenu { copy }
             }
         case .action:
             Timeline(steps: [message], open: openStep)

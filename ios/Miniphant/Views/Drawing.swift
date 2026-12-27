@@ -33,36 +33,20 @@ struct Drawing: Hashable, Sendable {
     /// The widest an SVG is drawn: a phone's column of text.
     private static let widest: Float = 360
 
-    private final class Entry: Sendable {
-        /// `nil` for what cannot be drawn.
-        let picture: Picture?
-        init(_ picture: Picture?) { self.picture = picture }
-    }
-
-    private final class Key: NSObject {
-        let drawing: Drawing
-        init(_ drawing: Drawing) { self.drawing = drawing }
-        override var hash: Int { drawing.hashValue }
-        override func isEqual(_ other: Any?) -> Bool { (other as? Key)?.drawing == drawing }
-    }
-
-    @MainActor private static let cache: NSCache<Key, Entry> = {
-        let cache = NSCache<Key, Entry>()
-        cache.countLimit = 400
-        return cache
-    }()
+    /// `nil` for what cannot be drawn.
+    @MainActor private static let kept = Kept<Drawing, Picture?>(bytes: 64 * 1024 * 1024)
 
     /// The picture, if it was drawn before.
-    @MainActor var picture: Picture? { Self.cache.object(forKey: Key(self))?.picture }
+    @MainActor var picture: Picture? { Self.kept[self] ?? nil }
 
-    /// Draws it away from the main thread unless that was done before; says
-    /// whether there is a picture now that was not.
-    @MainActor func draw() async -> Bool {
-        let key = Key(self)
-        guard Self.cache.object(forKey: key) == nil else { return false }
+    /// The picture, drawn away from the main thread unless that was done
+    /// before; `nil` when it cannot be.
+    @MainActor func draw() async -> Picture? {
+        if let known = Self.kept[self] { return known }
         let picture = await Task.detached(priority: .userInitiated) { render() }.value
-        Self.cache.setObject(Entry(picture), forKey: key)
-        return picture != nil
+        Self.kept.keep(
+            picture, for: self, bytes: source.utf8.count + (picture?.image.bytes ?? 0))
+        return picture
     }
 
     private func render() -> Picture? {

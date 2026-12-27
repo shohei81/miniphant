@@ -180,7 +180,7 @@ private struct FileView: View {
         do {
             if isPicture {
                 let data = try await machine.download(session: session.id, path: path)
-                picture = await UIImage(data: data)?.byPreparingThumbnail(fitting: 2400)
+                picture = await NamedPicture.image(data, side: 2400)
                 if picture == nil { failure = String(localized: "Image could not be loaded") }
             } else {
                 file = try await machine.file(path, session: session.id)
@@ -192,13 +192,12 @@ private struct FileView: View {
 }
 
 /// What a file says, or why that cannot be shown. The pictures of a Markdown
-/// file are read as those of a message (`readsFile`).
+/// file are read as those of a message (`sessionFiles`).
 struct FileTextView: View {
     let file: FileText
     /// On the machine: relative to the session's folder, or absolute.
     let path: String
     var line: UInt32?
-    @Environment(\.readsFile) private var readsFile
     @ViewState private var showsSource = false
     private let lines: [String]
 
@@ -244,18 +243,12 @@ struct FileTextView: View {
                         .padding(Space.x16)
                 }
                 // Pictures in it are named from where the file is.
-                .environment(\.readsFile, readsFile.map(beside))
+                .transformEnvironment(\.sessionFiles) {
+                    $0?.folder = (path as NSString).deletingLastPathComponent
+                }
             } else {
                 source
             }
-        }
-    }
-
-    private func beside(_ reads: @escaping FileReader) -> FileReader {
-        let folder = (path as NSString).deletingLastPathComponent
-        return { source in
-            try await reads(
-                source.hasPrefix("/") || folder.isEmpty ? source : "\(folder)/\(source)")
         }
     }
 

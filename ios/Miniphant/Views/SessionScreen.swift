@@ -44,9 +44,6 @@ struct SessionPage: View {
                 Color.clear
             }
         }
-        .environment(\.readsFile) { path in
-            try await machine.download(session: session.id, path: path)
-        }
         .environment(\.sessionFiles, SessionFiles(machine: machine, session: session.id))
         .environment(\.agentWaits, session.status == .blocked)
         .onAppear { if open == nil { open = model.open(ref, on: machine) } }

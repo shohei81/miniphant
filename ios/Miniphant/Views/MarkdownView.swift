@@ -2,21 +2,6 @@ import MphantFFI
 import SwiftUI
 import UIKit
 
-typealias FileReader = @MainActor @Sendable (String) async throws -> Data
-
-private struct FileReaderKey: EnvironmentKey {
-    static let defaultValue: FileReader? = nil
-}
-
-extension EnvironmentValues {
-    /// Reads a picture a message names by its path on the machine; `nil`
-    /// where there is no session to read it from.
-    var readsFile: FileReader? {
-        get { self[FileReaderKey.self] }
-        set { self[FileReaderKey.self] = newValue }
-    }
-}
-
 /// What an agent wrote, with its headings, lists, tables, code, mathematics
 /// and pictures.
 struct MarkdownView: View {
@@ -106,7 +91,8 @@ private struct BlockView: View {
         case .svg(let source):
             SvgBlock(source: source)
         case .image(let alt, let source):
-            ImageBlock(alt: alt, source: source)
+            // Another picture in its place starts anew.
+            ImageBlock(alt: alt, source: source).id(source)
         case .math(let latex):
             MathBlock(latex: latex)
         case .list(let first, let items, let done):
@@ -168,8 +154,8 @@ private struct InlineText: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .task(id: Request(formulas: formulas, ground: ground, size: size)) {
-                for latex in formulas {
-                    if await formula(latex).draw() { drawn += 1 }
+                for formula in formulas.map(formula) where formula.picture == nil {
+                    if await formula.draw() != nil { drawn += 1 }
                 }
             }
     }
@@ -367,10 +353,12 @@ private struct DrawnBlock<Fallback: View>: View {
     var opens = false
     @ViewBuilder let fallback: Fallback
     @ViewState private var tried: Drawing?
+    /// What came of `tried`, also when there is no room to keep it any more.
+    @ViewState private var made: Drawing.Picture?
 
     var body: some View {
         Group {
-            if let picture = drawing.picture {
+            if let picture = tried == drawing ? made : drawing.picture {
                 if opens {
                     TappablePicture(image: picture.image)
                 } else {
@@ -385,7 +373,7 @@ private struct DrawnBlock<Fallback: View>: View {
             }
         }
         .task(id: drawing) {
-            _ = await drawing.draw()
+            made = await drawing.draw()
             tried = drawing
         }
     }
@@ -397,79 +385,75 @@ private struct DrawnBlock<Fallback: View>: View {
 private struct ImageBlock: View {
     let alt: String
     let source: String
-    @Environment(\.readsFile) private var readsFile
-    @ViewState private var image: UIImage?
+    @Environment(\.sessionFiles) private var files
+    @Environment(\.ground) private var ground
+    @Environment(\.displayScale) private var scale
+    @ViewState private var picture: NamedPicture?
     @ViewState private var failed = false
     @ViewState private var wanted = false
 
-    private var web: URL? {
-        guard let url = URL(string: source), url.scheme == "https" || url.scheme == "http" else {
-            return nil
-        }
-        return url
-    }
+    private var web: URL? { NamedPicture.web(source) }
 
     var body: some View {
         Group {
-            if let image {
+            switch picture ?? files?.known(source) {
+            case .image(let image):
                 TappablePicture(image: image).accessibilityLabel(Text(verbatim: alt))
-            } else if failed {
-                VStack(alignment: .leading, spacing: Space.x2) {
-                    Text("Image could not be loaded")
-                    Text(verbatim: alt.isEmpty ? source : alt).lineLimit(2)
+            case .svg(let svg):
+                DrawnBlock(drawing: .svg(svg, ground: ground, scale: scale), opens: true) {
+                    missing
                 }
-                .type(.caption)
-                .foregroundStyle(Theme.secondary)
-            } else if let host = web?.host(), !wanted {
-                Button("Load the picture from \(host)") { wanted = true }.buttonStyle(.pill)
-            } else {
-                HStack(spacing: Space.x8) {
-                    Spinner()
-                    Text("Loading image…").type(.caption).foregroundStyle(Theme.secondary)
+                .accessibilityLabel(Text(verbatim: alt))
+            case nil:
+                if failed {
+                    missing
+                } else if let host = web?.host(), !wanted {
+                    Button("Load the picture from \(host)") { wanted = true }.buttonStyle(.pill)
+                } else {
+                    HStack(spacing: Space.x8) {
+                        Spinner()
+                        Text("Loading image…").type(.caption).foregroundStyle(Theme.secondary)
+                    }
                 }
             }
         }
         .task(id: wanted) { await load() }
     }
 
+    private var missing: some View {
+        VStack(alignment: .leading, spacing: Space.x2) {
+            Text("Image could not be loaded")
+            Text(verbatim: alt.isEmpty ? source : alt).lineLimit(2)
+        }
+        .type(.caption)
+        .foregroundStyle(Theme.secondary)
+    }
+
     private func load() async {
-        guard image == nil, web == nil || wanted else { return }
+        guard picture == nil else { return }
+        if let known = files?.known(source) {
+            picture = known
+            return
+        }
+        guard web == nil || wanted else { return }
         do {
-            let data: Data
-            if let web {
-                data = try await URLSession.shared.data(from: web).0
-            } else if source.hasPrefix("data:") {
-                guard let comma = source.firstIndex(of: ","),
-                    let decoded = Data(base64Encoded: String(source[source.index(after: comma)...]))
-                else {
-                    failed = true
-                    return
+            let data: Data? =
+                if let web {
+                    try await NamedPicture.fetch(web)
+                } else if source.prefix(5).lowercased() == "data:" {
+                    NamedPicture.inline(source)
+                } else {
+                    try await files?.read(source)
                 }
-                data = decoded
-            } else if let readsFile {
-                let path = source.hasPrefix("file://") ? String(source.dropFirst(7)) : source
-                data = try await readsFile(path.removingPercentEncoding ?? path)
-            } else {
-                failed = true
-                return
-            }
-            // Decoded away from the main thread, no larger than a screen shows.
-            image = await UIImage(data: data)?.byPreparingThumbnail(fitting: 1600)
-            failed = image == nil
-        } catch is CancellationError {
-            // Out of sight; asked again when it comes back.
+            var read: NamedPicture?
+            if let data { read = await NamedPicture.of(data) }
+            if let read { files?.keep(read, for: source) }
+            // Out of sight by now, it is only kept.
+            if !Task.isCancelled { (picture, failed) = (read, read == nil) }
         } catch {
+            // Out of sight; asked again when it comes back.
             failed = !Task.isCancelled
         }
-    }
-}
-
-extension UIImage {
-    /// The image decoded, its longest side at most `side` points.
-    func byPreparingThumbnail(fitting side: CGFloat) async -> UIImage? {
-        let factor = min(side / max(size.width, size.height, 1), 1)
-        return await byPreparingThumbnail(
-            ofSize: CGSize(width: size.width * factor, height: size.height * factor))
     }
 }
 

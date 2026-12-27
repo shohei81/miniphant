@@ -33,7 +33,8 @@ final class SentFiles {
     private nonisolated static let most = 200 * 1024 * 1024
 
     private let folder: URL
-    private var pictures: [Key: UIImage] = [:]
+    /// The tiles; one that had to go is made again of its file.
+    private let pictures = Kept<Key, UIImage>(bytes: 32 * 1024 * 1024)
     private var fetches: [Key: Task<URL, any Error>] = [:]
     /// Ends with the last fetch asked for: they go one after the other, so
     /// that they do not hold up what the conversation needs.
@@ -49,7 +50,7 @@ final class SentFiles {
 
     /// Keeps a file that was just put on a machine.
     func keep(_ data: Data, picture: UIImage?, for key: Key) {
-        pictures[key] = picture
+        if let picture { pictures.keep(picture, for: key, bytes: picture.bytes) }
         let url = url(key)
         Task.detached { try? Self.write(data, to: url) }
     }
@@ -62,7 +63,7 @@ final class SentFiles {
         if let known = pictures[key] { return known }
         let url = try await file(key, download: download)
         let made = await Task.detached { Self.picture(at: url, side: Self.tileSide) }.value
-        pictures[key] = made
+        if let made { pictures.keep(made, for: key, bytes: made.bytes) }
         return made
     }
 
@@ -88,7 +89,7 @@ final class SentFiles {
 
     /// Drops what came from a machine that is removed.
     func forget(_ machine: UUID) {
-        pictures = pictures.filter { $0.key.machine != machine }
+        pictures.removeAll()
         let folder = folder.appending(path: machine.uuidString)
         Task.detached { try? FileManager.default.removeItem(at: folder) }
     }

@@ -66,8 +66,9 @@ It has the pages, the order and the words of the Android app. One icon family
   SVG and pictures; what the agent did as a timeline, one line when the turn
   is over, each step with its input and output on a sheet; a search. A
   picture on the web is only loaded when asked for, so that a message cannot
-  tell anyone that it was read. Its menu has the terminal, *Execution*,
-  files, changes, a new shell in the folder, Rename, Stop and Close.
+  tell anyone that it was read, and only up to 32 MB. Its menu has the
+  terminal, *Execution*, files, changes, a new shell in the folder, Rename,
+  Stop and Close.
 - **Execution**: every step of the conversation by turn, the newest first and
   what runs now on top, narrowed to commands, edits, reads and other kinds.
 - **The composer**: a field, the agent's model and mode as a chip that opens

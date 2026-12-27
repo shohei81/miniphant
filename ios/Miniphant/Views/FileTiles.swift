@@ -7,6 +7,49 @@ import SwiftUI
 struct SessionFiles {
     let machine: HubSession
     let session: String
+    /// When the message on show was written. The pictures it names are kept
+    /// for it alone: a later one may name the same file, drawn anew.
+    var message: Int64?
+    /// Where the text on show is, which names pictures from there.
+    var folder = ""
+
+    private struct Named: Hashable {
+        let machine: UUID
+        let session: String
+        let message: Int64
+        let source: String
+    }
+
+    @MainActor private static let pictures = Kept<Named, NamedPicture>(bytes: 64 * 1024 * 1024)
+
+    @MainActor
+    private func named(_ source: String) -> Named? {
+        message.map { Named(machine: machine.id, session: session, message: $0, source: source) }
+    }
+
+    /// The picture a message names, when it was shown before.
+    @MainActor
+    func known(_ source: String) -> NamedPicture? { named(source).flatMap { Self.pictures[$0] } }
+
+    @MainActor
+    func keep(_ picture: NamedPicture, for source: String) {
+        guard let named = named(source) else { return }
+        Self.pictures.keep(picture, for: named, bytes: picture.bytes)
+    }
+
+    /// The bytes of a picture a text names by its path.
+    @MainActor
+    func read(_ source: String) async throws -> Data {
+        try await download(path(of: source))()
+    }
+
+    /// Where on the machine a file is that a text names: relative to the
+    /// session's folder, or absolute.
+    func path(of source: String) -> String {
+        let named = source.hasPrefix("file://") ? String(source.dropFirst(7)) : source
+        let path = named.removingPercentEncoding ?? named
+        return path.hasPrefix("/") || folder.isEmpty ? path : "\(folder)/\(path)"
+    }
 
     @MainActor
     func key(_ file: MessageFile) -> SentFiles.Key? {
@@ -145,7 +188,7 @@ struct MessageFiles: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: Space.x6) {
             TileRows(trailing: true) {
-                ForEach(files, id: \.path) { MessageFileTile(file: $0, opener: opener) }
+                ForEach(files, id: \.self) { MessageFileTile(file: $0, opener: opener) }
             }
             if let failure = opener.failure { ErrorLine(text: failure) }
         }
