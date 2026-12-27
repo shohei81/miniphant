@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -407,7 +406,7 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = 
     val spoken = remember(inlines) { Markdown.plain(inlines) }
     Text(
         highlighted(text, highlight),
-        if (spoken == text.text) modifier else modifier.semantics { contentDescription = spoken },
+        if (spoken == text.text) modifier else modifier.readAs(spoken),
         style = style,
         inlineContent = drawn,
     )

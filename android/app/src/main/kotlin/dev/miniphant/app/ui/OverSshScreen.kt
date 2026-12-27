@@ -414,7 +414,7 @@ private fun HostKeySheet(asked: SshForm.HostKey, host: String, onTrust: () -> Un
             Well(asked.key.substringBefore(' ').removePrefix("ssh-").uppercase() + "\n" + asked.fingerprint, wraps = true, command = false)
             Column {
                 Text(stringResource(R.string.host_key_where), style = Theme.type.label, color = Theme.colors.secondary)
-                Text(breaking(command), style = Theme.type.terminal)
+                Text(breaking(command), Modifier.readAs(command), style = Theme.type.terminal)
             }
             if (changed) {
                 PillButton(stringResource(R.string.cancel), onDismiss, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
@@ -435,7 +435,7 @@ fun InstallLine() {
         Modifier.fillMaxWidth().clip(Control).background(Theme.colors.code).padding(start = Theme.space.x12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(breaking(INSTALL_LINE), Modifier.weight(1f).padding(vertical = Theme.space.x10), style = Theme.type.code)
+        Text(breaking(INSTALL_LINE), Modifier.readAs(INSTALL_LINE).weight(1f).padding(vertical = Theme.space.x10), style = Theme.type.code)
         CopyAction(stringResource(R.string.copy)) { context.copy("Miniphant", INSTALL_LINE) }
     }
 }

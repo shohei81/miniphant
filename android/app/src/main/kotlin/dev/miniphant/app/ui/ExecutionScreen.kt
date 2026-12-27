@@ -174,7 +174,7 @@ private fun RunsNow(message: ChatMessage, onOpen: () -> Unit) {
             message.step?.target?.let {
                 Text(
                     breaking(it),
-                    Modifier.padding(start = Theme.size.spinner + Theme.space.x10),
+                    Modifier.readAs(it).padding(start = Theme.size.spinner + Theme.space.x10),
                     style = Theme.type.code,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,

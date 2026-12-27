@@ -5,9 +5,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** Keeps what stands on both sides of it on one line. */
 private const val JOINER = '\u2060'
@@ -41,6 +44,9 @@ fun breaking(command: String): String {
 /** The same for code within a sentence, where a short one is not broken at all. */
 fun breakingInText(code: String): String =
     if (code.length > SHORT) breaking(code) else code.replace("-", "-$JOINER").replace("/", "/$JOINER").replace(" ", " $JOINER")
+
+/** Has a screen reader read the text as it is written, without the marks of [breaking]. */
+fun Modifier.readAs(text: String): Modifier = semantics { contentDescription = text }
 
 /** Text that can be selected, and copied without the marks of [breaking]. */
 @Composable

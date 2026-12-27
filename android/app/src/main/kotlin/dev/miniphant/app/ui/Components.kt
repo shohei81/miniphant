@@ -1282,8 +1282,7 @@ fun Well(
             Text(
                 highlighted(AnnotatedString(if (breaks) breaking(text) else text), highlight),
                 Modifier
-                    // Read without the marks that say where a line may end.
-                    .then(if (breaks) Modifier.semantics { contentDescription = text } else Modifier)
+                    .then(if (breaks) Modifier.readAs(text) else Modifier)
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .then(if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                     .padding(horizontal = Theme.space.x12, vertical = Theme.space.x10),
