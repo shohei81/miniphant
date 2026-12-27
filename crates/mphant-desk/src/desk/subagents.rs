@@ -261,17 +261,7 @@ impl Desk {
             );
             return self.say(text, false);
         }
-        let mut back = Vec::new();
-        if place == Where::Here
-            && let Content::Text(view) = &self.pane().content
-        {
-            let view = view.clone();
-            back = std::mem::take(&mut self.pane_mut().back);
-            let land = Land::On(Target::Subagent { id: id.clone() });
-            back.push((view, Some(land)));
-        }
         self.open_view(View::Subagent { session, id }, None, place, out);
-        self.pane_mut().back = back;
     }
 
     /// To these subagents, which a step started: the one, or the list with the first of

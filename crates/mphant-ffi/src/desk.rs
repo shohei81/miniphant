@@ -38,6 +38,7 @@ pub type DeskEffect = mphant_desk::Effect;
 pub type DeskFound = mphant_desk::Found;
 pub type DeskHarnessRow = mphant_desk::HarnessRow;
 pub type DeskHead = mphant_desk::Head;
+pub type DeskWayBack = mphant_desk::WayBack;
 pub type DeskHeld = mphant_desk::Held;
 pub type DeskHint = mphant_desk::Hint;
 pub type DeskInviteQuestion = mphant_desk::InviteQuestion;
@@ -777,6 +778,10 @@ pub enum DeskClick {
     Split {
         window: u32,
     },
+    /// On [`DeskHead::back`].
+    Back {
+        window: u32,
+    },
     Tab {
         index: u32,
     },
@@ -1342,6 +1347,18 @@ pub struct DeskHead {
     /// Quieter: its title, or which file or view of it this is.
     pub detail: String,
     pub branch: Option<String>,
+    /// The way back from what one went to, a button at the very left:
+    /// [`DeskClick::Back`]. Never cut.
+    pub back: Option<DeskWayBack>,
+}
+
+/// Where `q` leads.
+#[uniffi::remote(Record)]
+pub struct DeskWayBack {
+    /// `1 miniphant`, `changes`: to draw after a `‹`.
+    pub text: String,
+    /// The key that does it, in symbols; empty for none.
+    pub key: String,
 }
 
 /// The app's own text field for an agent. Offsets count Unicode scalar

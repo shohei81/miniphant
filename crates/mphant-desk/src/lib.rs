@@ -573,7 +573,7 @@ pub enum LineKind {
 }
 
 /// Paths are relative to the session's working folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Folder {
         path: String,
@@ -930,6 +930,10 @@ pub enum Click {
     },
     /// On the button in a window's head: splits it, side by side.
     Split {
+        window: WindowId,
+    },
+    /// On [`Head::back`].
+    Back {
         window: WindowId,
     },
     Tab {
@@ -1403,7 +1407,8 @@ pub struct Window {
     pub id: WindowId,
     /// Of what it shows, without its head.
     pub frame: Rect,
-    /// The line on top of it, when its tab has two windows or more.
+    /// The line on top of it, when its tab has two windows or more, or when it
+    /// shows something one went to from a session.
     pub head: Option<Head>,
     pub view: View,
     /// It has the keyboard, unless the sidebar, the prompt or the picker
@@ -1484,6 +1489,18 @@ pub struct Head {
     /// Quieter: its title, or which file or view of it this is.
     pub detail: String,
     pub branch: Option<String>,
+    /// The way back from what one went to, a button at the very left:
+    /// [`Click::Back`]. Never cut.
+    pub back: Option<WayBack>,
+}
+
+/// Where `q` leads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WayBack {
+    /// `1 miniphant`, `changes`: to draw after a `‹`.
+    pub text: String,
+    /// The key that does it, in symbols; empty for none.
+    pub key: String,
 }
 
 /// The app's own text field for an agent. Offsets count Unicode scalar
@@ -1598,7 +1615,7 @@ pub struct Popup {
 
 /// A place in a text: a line, and a column in characters (grapheme
 /// clusters), both from 0.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Position {
     pub line: u32,
     pub column: u32,

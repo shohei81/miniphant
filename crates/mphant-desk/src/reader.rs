@@ -310,6 +310,13 @@ impl Reader {
         self.lines.iter().position(is).map(|line| line as u32)
     }
 
+    /// The line that opens this, the nearest one of several.
+    pub fn nearest(&self, line: u32, target: &Target) -> Option<u32> {
+        let lines = (0u32..).zip(&self.lines);
+        let same = lines.filter(|(_, line)| line.target.as_ref() == Some(target));
+        same.map(|(at, _)| at).min_by_key(|at| at.abs_diff(line))
+    }
+
     fn last_top(&self) -> u32 {
         self.count().saturating_sub(self.rows)
     }

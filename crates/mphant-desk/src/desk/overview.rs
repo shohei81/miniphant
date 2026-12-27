@@ -137,14 +137,11 @@ impl Desk {
     /// Goes to the overview that is open, in whichever tab, or opens it here
     /// with the cursor on the session the user comes from.
     pub(super) fn show_overview(&mut self, out: &mut Vec<Effect>) {
-        let current = self.layout.current();
-        let tabs = (0..self.layout.tab_count()).filter(|tab| *tab != current);
-        let open = std::iter::once(current)
-            .chain(tabs)
-            .flat_map(|tab| self.layout.windows_of(tab))
+        let open = self
+            .windows_from_here()
             .find(|window| is_overview(&self.panes[window]));
         if let Some(open) = open {
-            return self.focus(open);
+            return self.jump_to(open);
         }
         let from = self.session_here();
         self.group = None;

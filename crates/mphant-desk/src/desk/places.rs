@@ -1,0 +1,571 @@
+//! Where one was, and the way back there. Every window keeps the places it
+//! showed, as Vim's jump list does with `jumpoptions=stack`: going somewhere
+//! new drops what was ahead. A command that leads to another window is a place
+//! in its list, too.
+
+use serde::{Deserialize, Serialize};
+
+use super::run::Where;
+use super::{Content, Desk, Land, Pane, Place};
+use crate::{Effect, Position, SessionRef, Target, View, WindowId};
+
+/// How many places a window keeps, as many as in Vim.
+const KEPT: usize = 100;
+
+/// What a window showed, and where its cursor was.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Spot {
+    pub content: Content,
+    /// What a file of a message is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<InText>,
+    /// In a conversation.
+    #[serde(default)]
+    talk: Place,
+    /// Its messages had the keyboard.
+    #[serde(default)]
+    reading: bool,
+}
+
+/// Where the cursor of a text was.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct InText {
+    pub cursor: Position,
+    pub top: u32,
+    /// What its line opened: it may stand elsewhere by the time one is back.
+    pub on: Option<Target>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum Jump {
+    Here(Box<Spot>),
+    /// One came from there.
+    Window(WindowId),
+}
+
+/// The places a window showed before, and those one went back from, each with
+/// the nearest last.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Jumps {
+    back: Vec<Jump>,
+    ahead: Vec<Jump>,
+    /// The session that was here before the one that is.
+    pub before: Option<SessionRef>,
+}
+
+impl Jumps {
+    /// Of a text that stood over this session, as older versions kept it.
+    pub fn over(session: SessionRef) -> Self {
+        let mut jumps = Self::default();
+        jumps.keep(Jump::Here(Spot::of(Content::Session(session)).into()));
+        jumps
+    }
+
+    fn keep(&mut self, jump: Jump) {
+        self.turn_off();
+        self.back.push(jump);
+        if self.back.len() > KEPT {
+            self.back.remove(0);
+        }
+    }
+
+    /// One goes on from here somewhere else.
+    pub fn turn_off(&mut self) {
+        self.ahead.clear();
+    }
+
+    /// The nearest first.
+    fn spots(&self) -> impl Iterator<Item = &Spot> {
+        self.back.iter().rev().filter_map(Jump::spot)
+    }
+
+    /// The place shown before this one in the same window.
+    pub fn last(&self) -> Option<&Content> {
+        self.spots().next().map(|spot| &spot.content)
+    }
+
+    pub fn renumber(&mut self, window: WindowId, new: WindowId) {
+        for jump in self.back.iter_mut().chain(&mut self.ahead) {
+            if *jump == Jump::Window(window) {
+                *jump = Jump::Window(new);
+            }
+        }
+    }
+
+    pub fn rename(&mut self, session: &SessionRef, new: &SessionRef) {
+        let jumps = self.back.iter_mut().chain(&mut self.ahead);
+        for jump in jumps {
+            if let Jump::Here(spot) = jump {
+                spot.content.rename(session, new);
+            }
+        }
+        if self.before.as_ref() == Some(session) {
+            self.before = Some(new.clone());
+        }
+    }
+
+    pub fn retain(&mut self, stays: impl Fn(&SessionRef) -> bool) {
+        let stays = |jump: &Jump| {
+            let session = jump.spot().and_then(|spot| spot.content.session());
+            session.is_none_or(&stays)
+        };
+        self.back.retain(stays);
+        self.ahead.retain(stays);
+    }
+}
+
+impl Jump {
+    fn spot(&self) -> Option<&Spot> {
+        match self {
+            Self::Here(spot) => Some(spot),
+            Self::Window(_) => None,
+        }
+    }
+}
+
+impl Spot {
+    pub fn of(content: Content) -> Self {
+        Self {
+            content,
+            ..Self::default()
+        }
+    }
+
+    pub fn land(self) -> Option<Land> {
+        self.text.map(Land::Back)
+    }
+}
+
+impl Pane {
+    pub fn spot(&self) -> Spot {
+        let text = match (&self.content, &self.text, &self.land) {
+            (Content::Text(_), Some(text), _) => text.cursor().map(|cursor| InText {
+                cursor,
+                top: text.top(),
+                on: text.line().and_then(|line| line.target.clone()),
+            }),
+            // It has not come yet.
+            (Content::Text(_), None, Some(land)) => Some(match land {
+                Land::Back(place) => place.clone(),
+                Land::Line(line) => InText {
+                    cursor: Position {
+                        line: *line,
+                        column: 0,
+                    },
+                    top: *line,
+                    on: None,
+                },
+                Land::On(target) => InText {
+                    on: Some(target.clone()),
+                    ..InText::default()
+                },
+            }),
+            _ => None,
+        };
+        Spot {
+            content: self.content.clone(),
+            name: self.name.clone(),
+            text,
+            talk: self.place(),
+            reading: self.reading,
+        }
+    }
+
+    /// Something new comes here: this place is one to go back to. An empty
+    /// window is none while it has just been split, nor when it only says why
+    /// there is nothing.
+    pub fn leave(&mut self) {
+        let is_none = self.content == Content::Empty
+            && (self.split || self.starting.is_some() || self.problem.is_some());
+        if is_none {
+            self.jumps.turn_off();
+        } else {
+            let spot = self.spot();
+            self.jumps.keep(Jump::Here(spot.into()));
+        }
+    }
+
+    /// The empty place a start began from is here again.
+    pub fn stay(&mut self) {
+        let is_empty = |jump: &mut Jump| *jump == Jump::Here(Box::default());
+        self.jumps.back.pop_if(is_empty);
+    }
+
+    pub fn came_from(&mut self, window: WindowId) {
+        self.jumps.keep(Jump::Window(window));
+    }
+}
+
+impl Desk {
+    /// Shows something else in a window, with a way back to what it shows now.
+    /// Returns its number from now on.
+    pub(super) fn go_in(&mut self, window: WindowId, content: Content) -> WindowId {
+        if let Some(pane) = self.panes.get_mut(&window)
+            && pane.content != content
+        {
+            pane.leave();
+        }
+        self.show(window, content)
+    }
+
+    /// A command leads to another window: the way back is there.
+    pub(super) fn jump_to(&mut self, window: WindowId) {
+        let from = self.layout.focus();
+        if from != window {
+            self.pane_mut().jumps.turn_off();
+            if let Some(pane) = self.panes.get_mut(&window) {
+                pane.came_from(from);
+            }
+        }
+        self.focus(window);
+    }
+
+    /// The hub of its machine has it no more.
+    pub(super) fn is_gone(&self, session: &SessionRef) -> bool {
+        match self.machine(&session.machine) {
+            Some(machine) => {
+                machine.connected
+                    && !self.fresh.contains(session)
+                    && machine
+                        .sessions
+                        .iter()
+                        .all(|info| info.id != session.main())
+            }
+            None => !self.machines.is_empty(),
+        }
+    }
+
+    fn is_there(&self, spot: &Spot) -> bool {
+        spot.content.session().is_none_or(|of| !self.is_gone(of))
+    }
+
+    /// The window of this tab, other than this one, that shows the session
+    /// itself: it cannot stand in two.
+    fn beside(&self, window: WindowId, content: &Content) -> Option<WindowId> {
+        if !matches!(content, Content::Session(_)) {
+            return None;
+        }
+        let tab = self.layout.tab_of(window)?;
+        let mut windows = self.layout.windows_of(tab).into_iter();
+        windows.find(|other| *other != window && self.panes[other].content == *content)
+    }
+
+    /// `<C-o>` and `<C-i>`.
+    pub(super) fn walk(&mut self, forward: bool, times: u32, out: &mut Vec<Effect>) {
+        self.sidebar.focused = false;
+        for step in 0..times {
+            if self.step(forward, out) {
+                continue;
+            }
+            if step == 0 {
+                let text = if forward {
+                    self.tr("There is nothing ahead", "この先の場所はありません")
+                } else {
+                    self.tr(
+                        "There is nothing before this",
+                        "これより前の場所はありません",
+                    )
+                };
+                self.say(text, false);
+            }
+            return;
+        }
+    }
+
+    fn step(&mut self, forward: bool, out: &mut Vec<Effect>) -> bool {
+        let window = self.layout.focus();
+        loop {
+            let pane = self.pane_mut();
+            let list = if forward {
+                &mut pane.jumps.ahead
+            } else {
+                &mut pane.jumps.back
+            };
+            let Some(jump) = list.pop() else {
+                return false;
+            };
+            let to = match jump {
+                Jump::Window(to) => to,
+                Jump::Here(spot)
+                    if !self.is_there(&spot) || spot.content == self.pane().content =>
+                {
+                    continue;
+                }
+                Jump::Here(spot) => {
+                    if let Some(other) = self.beside(window, &spot.content) {
+                        self.give_up(other, out);
+                    }
+                    let pane = self.pane_mut();
+                    // What only says why there is nothing is no place.
+                    if pane.problem.is_none() && pane.starting.is_none() {
+                        let here = Jump::Here(pane.spot().into());
+                        pane.jumps.other(forward).push(here);
+                    }
+                    self.restore(window, *spot, out);
+                    return true;
+                }
+            };
+            if let Some(pane) = self.panes.get_mut(&to)
+                && to != window
+            {
+                pane.jumps.other(forward).push(Jump::Window(window));
+                self.focus(to);
+                return true;
+            }
+        }
+    }
+
+    /// The session of a window goes to another one: here comes what was here
+    /// before, or the window closes when there was nothing.
+    pub(super) fn give_up(&mut self, window: WindowId, out: &mut Vec<Effect>) {
+        if !self.step_back(window, out) {
+            self.close_window(window);
+        }
+    }
+
+    /// Shows a place as it was left.
+    pub(super) fn restore(&mut self, window: WindowId, spot: Spot, out: &mut Vec<Effect>) {
+        let window = self.show(window, spot.content.clone());
+        let Some(pane) = self.panes.get_mut(&window) else {
+            return;
+        };
+        pane.name = spot.name.clone();
+        pane.reading = spot.reading;
+        pane.go_back_to(spot.talk.clone());
+        if let Some(seq) = pane.step.or(pane.block) {
+            out.push(Effect::Reveal { window, seq });
+        }
+        pane.land = spot.land();
+        if let Content::Text(view) = &pane.content
+            && pane.content.is_loaded()
+        {
+            let view = view.clone();
+            out.push(Effect::Load { window, view });
+        }
+    }
+
+    /// The place `q` leads to in this window, by its index in the list.
+    fn below(&self, window: WindowId) -> Option<usize> {
+        let pane = &self.panes[&window];
+        pane.jumps.back.iter().rposition(|jump| {
+            jump.spot().is_some_and(|spot| {
+                spot.content != pane.content
+                    && self.is_there(spot)
+                    && self.beside(window, &spot.content).is_none()
+            })
+        })
+    }
+
+    /// Goes back to the last place of this window. False when it had none.
+    pub(super) fn step_back(&mut self, window: WindowId, out: &mut Vec<Effect>) -> bool {
+        let Some(at) = self.below(window) else {
+            return false;
+        };
+        let Some(pane) = self.panes.get_mut(&window) else {
+            return false;
+        };
+        let spot = pane.jumps.back.drain(at..).next();
+        if let Some(Jump::Here(spot)) = spot {
+            self.restore(window, *spot, out);
+        }
+        true
+    }
+
+    /// `q`: one step back from what one went to, or its window closes. The only
+    /// one of all has the session the user was in last.
+    pub(super) fn close_text(&mut self, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let here = Jump::Here(self.pane().spot().into());
+        if self.step_back(window, out) {
+            self.pane_mut().jumps.ahead.push(here);
+            return;
+        }
+        let from = self.came_from(window);
+        if self.panes.len() > 1 {
+            self.close_window(window);
+            if let Some(from) = from {
+                self.focus(from);
+            }
+            return;
+        }
+        let mut recent = self.recent.iter();
+        let last = recent.find(|session| !self.is_gone(session));
+        let last = last.map_or(Content::Empty, |last| Content::Session(last.clone()));
+        self.show(window, last);
+        self.pane_mut().jumps.ahead.push(here);
+    }
+
+    fn came_from(&self, window: WindowId) -> Option<WindowId> {
+        let back = self.panes[&window].jumps.back.iter().rev();
+        let mut windows = back.filter_map(|jump| match jump {
+            Jump::Window(from) => Some(*from),
+            Jump::Here(_) => None,
+        });
+        windows.find(|from| self.panes.contains_key(from))
+    }
+
+    /// What `q` leads to from a window with something one went to.
+    pub(super) fn way_back(&self, window: WindowId) -> Option<Content> {
+        let pane = &self.panes[&window];
+        if !matches!(pane.content, Content::Text(_)) {
+            return None;
+        }
+        if let Some(at) = self.below(window) {
+            return Some(pane.jumps.back[at].spot()?.content.clone());
+        }
+        let from = self.came_from(window).filter(|from| *from != window)?;
+        Some(self.panes[&from].content.clone())
+    }
+
+    /// The session a text stands over, whose terminal goes on below it.
+    pub(super) fn under<'a>(&'a self, pane: &'a Pane) -> Option<&'a SessionRef> {
+        if !matches!(pane.content, Content::Text(_)) {
+            return None;
+        }
+        pane.jumps.spots().find_map(|spot| match &spot.content {
+            Content::Session(session) if !self.is_gone(session) => Some(session),
+            _ => None,
+        })
+    }
+
+    /// The session whose terminal is here, or goes on below the text: only once
+    /// in a tab, and where it is to be seen if it is.
+    pub(super) fn terminal_of(&self, window: WindowId) -> Option<&SessionRef> {
+        let pane = &self.panes[&window];
+        if let Content::Session(session) = &pane.content {
+            return Some(session);
+        }
+        let session = self.under(pane)?;
+        let windows = self.layout.windows_of(self.layout.tab_of(window)?);
+        let at = windows.iter().position(|other| *other == window)?;
+        let is_elsewhere = windows.iter().enumerate().any(|(other, id)| {
+            let pane = &self.panes[id];
+            match &pane.content {
+                Content::Session(shown) => shown == session,
+                _ => other < at && self.under(pane) == Some(session),
+            }
+        });
+        (!is_elsewhere).then_some(session)
+    }
+
+    /// The session that was in this window before the one that is, else the one
+    /// the user was in last.
+    pub(super) fn session_before(&self) -> Option<SessionRef> {
+        let pane = self.pane();
+        let here = pane.content.session();
+        let before = pane.jumps.before.iter().chain(&self.recent);
+        let mut before = before.filter(|session| Some(*session) != here);
+        before.find(|of| self.info(of).is_some()).cloned()
+    }
+
+    /// `<C-^>`: to the session that was here before, at the place it was left.
+    pub(super) fn alternate(&mut self, out: &mut Vec<Effect>) {
+        self.sidebar.focused = false;
+        let Some(session) = self.session_before() else {
+            let text = self.tr(
+                "No other session was here",
+                "ほかのセッションはまだ開いていません",
+            );
+            return self.say(text, false);
+        };
+        let window = self.layout.focus();
+        let jumps = &self.pane().jumps;
+        let is_its = |spot: &&Spot| spot.content.session() == Some(&session);
+        let spot = jumps.spots().find(is_its).cloned();
+        match spot {
+            Some(spot) if self.shows(&session).is_none() => {
+                self.pane_mut().leave();
+                self.restore(window, spot, out);
+            }
+            _ => self.go_to_session(session, Where::Here, out),
+        }
+    }
+
+    /// The window that shows the session itself, in this tab if one there does.
+    pub(super) fn shows(&self, session: &SessionRef) -> Option<WindowId> {
+        self.windows_from_here().find(
+            |window| matches!(&self.panes[window].content, Content::Session(shown) if shown == session),
+        )
+    }
+
+    /// The windows of this tab, then those of the others.
+    pub(super) fn windows_from_here(&self) -> impl Iterator<Item = WindowId> {
+        let current = self.layout.current();
+        let tabs = (0..self.layout.tab_count()).filter(move |tab| *tab != current);
+        std::iter::once(current)
+            .chain(tabs)
+            .flat_map(|tab| self.layout.windows_of(tab))
+    }
+
+    // ── Marks ──────────────────────────────────────────────────────────
+
+    /// `m` and a letter: names the place here.
+    pub(super) fn set_mark(&mut self, name: char) {
+        let pane = self.pane();
+        if self.sidebar.focused || pane.content.session().is_none() || !name.is_alphabetic() {
+            let text = self.tr(
+                "There is nothing to mark here",
+                "ここには印を付けられません",
+            );
+            return self.say(text, false);
+        }
+        self.places.insert(name, pane.spot());
+        let text = self.tr("Marked. '{} goes here", "印を付けました。'{} で戻れます");
+        self.say(&text.replace("{}", &name.to_string()), false);
+    }
+
+    /// `'` and its letter: goes there again.
+    pub(super) fn go_to_mark(&mut self, name: char, out: &mut Vec<Effect>) {
+        let spot = self.places.get(&name).filter(|spot| self.is_there(spot));
+        let Some(spot) = spot.cloned() else {
+            let text = self.tr("There is no mark “{}”", "「{}」という印はありません");
+            return self.say(&text.replace("{}", &name.to_string()), true);
+        };
+        let mut windows = self.windows_from_here();
+        match windows.find(|window| self.panes[window].content == spot.content) {
+            Some(window) => {
+                drop(windows);
+                self.jump_to(window);
+                self.restore(window, spot, out);
+            }
+            None => {
+                drop(windows);
+                self.sidebar.focused = false;
+                self.pane_mut().leave();
+                self.restore(self.layout.focus(), spot, out);
+            }
+        }
+    }
+}
+
+impl Jumps {
+    /// Where the place goes that is left by a step in this direction.
+    fn other(&mut self, forward: bool) -> &mut Vec<Jump> {
+        if forward {
+            &mut self.back
+        } else {
+            &mut self.ahead
+        }
+    }
+}
+
+impl Content {
+    /// The session is known by another number now.
+    pub(super) fn rename(&mut self, session: &SessionRef, new: &SessionRef) {
+        if let Self::Session(of)
+        | Self::Text(
+            View::Files { session: of, .. }
+            | View::File { session: of, .. }
+            | View::Diff { session: of, .. }
+            | View::Execution { session: of }
+            | View::Subagents { session: of }
+            | View::Subagent { session: of, .. },
+        ) = self
+            && of == session
+        {
+            *of = new.clone();
+        }
+    }
+}

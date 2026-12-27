@@ -22,7 +22,7 @@ const PAGE: i64 = 20;
 impl Desk {
     pub(super) fn read(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         if self.sidebar.focused {
-            self.read_sidebar(command, count);
+            self.read_sidebar(command, count, out);
         } else if command == "read.quote" {
             self.quote();
         } else if self.reads_text() {
@@ -94,23 +94,6 @@ impl Desk {
         if pane.frozen {
             pane.frozen = false;
             pane.text = None;
-        }
-    }
-
-    /// `q`: back to the session it stands over, if there is one.
-    pub(super) fn close_text(&mut self, out: &mut Vec<Effect>) {
-        let window = self.layout.focus();
-        if let Some((view, land)) = self.pane_mut().back.pop() {
-            let back = std::mem::take(&mut self.pane_mut().back);
-            self.open_view(view, land, Where::Here, out);
-            self.pane_mut().back = back;
-            return;
-        }
-        match self.pane_mut().under.take() {
-            Some(session) => {
-                self.show(window, Content::Session(session));
-            }
-            None => self.close_window(window),
         }
     }
 
@@ -241,7 +224,9 @@ impl Desk {
             .as_ref()
             .and_then(|text| text.line()?.target.clone());
         let (view, land) = match (target, pane.content.session().cloned()) {
-            (Some(Target::Session { session }), _) => return self.go_to_session(session, place),
+            (Some(Target::Session { session }), _) => {
+                return self.go_to_session(session, place, out);
+            }
             (Some(Target::Subagent { id }), _) => return self.open_subagent(id, place, out),
             (Some(Target::Folder { path }), Some(session)) => (View::Files { session, path }, None),
             (Some(Target::File { path, line }), Some(session)) => {
@@ -278,6 +263,11 @@ impl Desk {
             session,
             path: above.into(),
         };
+        if let Content::Text(last) = self.pane().jumps.last().unwrap_or(&Content::Empty)
+            && *last == view
+        {
+            return self.close_text(out);
+        }
         self.open_view(view, Some(Land::On(target)), Where::Here, out);
     }
 
@@ -549,7 +539,7 @@ impl Desk {
         }
     }
 
-    fn read_sidebar(&mut self, command: &str, count: Option<u32>) {
+    fn read_sidebar(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         let times = i64::from(count.unwrap_or(1));
         let place = match command {
             "read.down" => return self.move_sidebar(times),
@@ -582,7 +572,7 @@ impl Desk {
             _ => return,
         };
         if let Some(session) = self.sidebar.cursor.clone() {
-            self.go_to_session(session, place);
+            self.go_to_session(session, place, out);
         }
     }
 

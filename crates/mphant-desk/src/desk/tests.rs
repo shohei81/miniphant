@@ -12,6 +12,7 @@ mod outbox;
 mod overview;
 mod past;
 mod pickers;
+mod places;
 mod reading;
 mod reflexes;
 mod said;

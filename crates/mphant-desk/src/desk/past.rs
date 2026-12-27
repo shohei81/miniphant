@@ -46,6 +46,10 @@ pub(super) struct Ended {
 }
 
 impl Ended {
+    pub fn is(&self, session: &SessionRef) -> bool {
+        self.session == *session
+    }
+
     fn of(session: SessionRef, info: &SessionInfo) -> Self {
         Self {
             session,
@@ -65,10 +69,10 @@ impl Desk {
     /// The agents with a window or a draft, and those not heard of since the
     /// app was opened: they may end while it is closed.
     pub(super) fn known(&self) -> Vec<Ended> {
-        let shown = self.panes.values().filter_map(|pane| {
-            let content = pane.content.session();
-            content.or(pane.under.as_ref())
-        });
+        let shown = self
+            .panes
+            .values()
+            .filter_map(|pane| pane.content.session().or_else(|| self.under(pane)));
         let mut all: Vec<&SessionRef> = shown.chain(self.drafts.keys()).collect();
         all.sort_unstable_by_key(|session| (&session.machine, &session.session));
         all.dedup();
@@ -443,7 +447,7 @@ impl Desk {
         let open = self.machine(&machine);
         if let Some(info) = open.and_then(|open| open_in(open, &agent, &id)) {
             let session = info.id.clone();
-            return self.go_to_session(SessionRef { machine, session }, place);
+            return self.go_to_session(SessionRef { machine, session }, place, out);
         }
         let harness = self.harness_of(&machine, &agent);
         if let Some(harness) = harness.filter(|one| one.state != HarnessState::Ready) {

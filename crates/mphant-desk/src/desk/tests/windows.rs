@@ -152,12 +152,14 @@ fn a_session_opens_where_it_is_shown_already() {
     let response = app.desk.open(mac("3"));
     assert_eq!(response.effects, []);
     assert_eq!(app.views(), ["3*"]);
-    // One that a text stands over comes back.
+    // One that a text stands over opens where one is, and leaves the text.
     app.runs("diff.show");
     assert_eq!(app.views(), ["diff*"]);
     app.runs("tab.next");
     app.desk.open(mac("3"));
     assert_eq!(app.views(), ["3*"]);
+    app.runs("tab.next");
+    assert_eq!(app.views(), ["diff*"]);
 }
 
 #[test]

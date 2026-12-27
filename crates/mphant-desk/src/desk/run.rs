@@ -65,7 +65,7 @@ impl Desk {
     pub fn open(&mut self, session: SessionRef) -> Response {
         let mut out = Vec::new();
         self.interrupt(&mut out);
-        self.go_to_session(session, Where::Here);
+        self.go_to_session(session, Where::Here, &mut out);
         self.respond(true, out)
     }
 
@@ -114,6 +114,7 @@ impl Desk {
         | Click::Attachment { window, .. }
         | Click::TakeBack { window, .. }
         | Click::Split { window }
+        | Click::Back { window }
         | Click::Run { window, .. }
         | Click::Compact { window }
         | Click::Compose { window, .. }
@@ -171,10 +172,12 @@ impl Desk {
             Click::TakeBack { key, .. } => self.take_back(Some(key), &mut out),
             Click::CloseWindow { window } => self.close_window(window),
             Click::Split { .. } => self.split_view(Where::Right, &mut out),
+            Click::Back { .. } => self.close_text(&mut out),
             Click::Tab { index } => self.select_tab(index as usize),
             Click::CloseTab { index } => self.close_tab(index as usize),
             Click::Session { session, split } => {
-                self.go_to_session(session, if split { Where::Right } else { Where::Here });
+                let place = if split { Where::Right } else { Where::Here };
+                self.go_to_session(session, place, &mut out);
             }
             Click::End { session } => self.end(session, &mut out),
             Click::Pin { session } => self.pin(session, &mut out),
@@ -252,7 +255,8 @@ impl Desk {
             | "window.new" => {}
             "tab.first" | "tab.last" | "tab.only" | "tab.rename" | "tab.move" => {}
             "session.close_tree" | "session.close_others" => {}
-            "jump.back" | "jump.forward" | "mark.set" | "mark.go" => {}
+            "jump.back" | "jump.forward" => self.walk(command == "jump.forward", times, out),
+            "mark.set" | "mark.go" => {}
             "window.wider" => self.layout.grow(true, f64::from(times)),
             "window.narrower" => self.layout.grow(true, -f64::from(times)),
             "window.taller" => self.layout.grow(false, f64::from(times)),
@@ -261,9 +265,8 @@ impl Desk {
             "window.zoom" => self.layout.zoom(),
             "window.to_tab" => self.layout.move_to_tab(),
             "tab.new" => {
-                let window = self.layout.new_tab();
-                self.panes.insert(window, Pane::default());
-                self.sidebar.focused = false;
+                self.window_for(Where::Tab);
+                self.pane_mut().split = false;
             }
             "tab.close" => self.close_tab(self.layout.current()),
             "tab.next" | "tab.previous" => {
@@ -279,7 +282,7 @@ impl Desk {
             "waiting.next" | "waiting.previous" => {
                 let by = if command == "waiting.next" { 1 } else { -1 };
                 match self.session_beside(by, |info| info.status == Status::Blocked) {
-                    Some(session) => self.go_to_session(session, Where::Here),
+                    Some(session) => self.go_to_session(session, Where::Here, out),
                     None => {
                         let text = self.tr(
                             "No session waits for you",
@@ -314,20 +317,11 @@ impl Desk {
             "session.find" => self.pick_session(out),
             "session.resume" => self.pick_past(out),
             "session.reopen" => self.reopen(out),
-            "session.alternate" => {
-                let current = self.pane().content.session();
-                let last = self
-                    .recent
-                    .iter()
-                    .find(|session| Some(*session) != current && self.info(session).is_some());
-                if let Some(last) = last.cloned() {
-                    self.go_to_session(last, Where::Here);
-                }
-            }
+            "session.alternate" => self.alternate(out),
             "session.next" | "session.previous" => {
                 let by = if command == "session.next" { 1 } else { -1 };
                 if let Some(session) = self.session_beside(by, |_| true) {
-                    self.go_to_session(session, Where::Here);
+                    self.go_to_session(session, Where::Here, out);
                 }
             }
             "session.rename" => {
@@ -478,19 +472,29 @@ impl Desk {
     /// A window for something new. None when there is no room for it.
     pub(super) fn window_for(&mut self, place: Where) -> Option<WindowId> {
         self.sidebar.focused = false;
+        let from = self.layout.focus();
         let window = match place {
-            Where::Here => return Some(self.layout.focus()),
+            Where::Here => return Some(from),
             Where::Right => self.layout.split(Side::Right, None),
             Where::Below => self.layout.split(Side::Down, None),
             Where::Tab => Some(self.layout.new_tab()),
         };
-        self.new_window(window)
+        self.new_window(window, from)
     }
 
-    fn new_window(&mut self, window: Option<WindowId>) -> Option<WindowId> {
+    /// The way back from a new window is to the one it came from.
+    fn new_window(&mut self, window: Option<WindowId>, from: WindowId) -> Option<WindowId> {
         match window {
             Some(window) => {
-                self.panes.insert(window, Pane::default());
+                let mut pane = Pane {
+                    split: true,
+                    ..Pane::default()
+                };
+                pane.came_from(from);
+                self.panes.insert(window, pane);
+                if let Some(from) = self.panes.get_mut(&from) {
+                    from.jumps.turn_off();
+                }
             }
             None => {
                 let text = self.tr(
@@ -520,12 +524,10 @@ impl Desk {
                     view: view.clone(),
                 });
             }
-            let pane = Pane {
-                text,
-                name,
-                ..Pane::showing(Content::Text(view))
-            };
-            self.panes.insert(window, pane);
+            let pane = self.pane_mut();
+            pane.text = text;
+            pane.name = name;
+            pane.content = Content::Text(view);
         }
     }
 
@@ -544,6 +546,7 @@ impl Desk {
         *pane = Pane {
             rows: pane.rows,
             awaits: pane.awaits,
+            jumps: std::mem::take(&mut pane.jumps),
             ..Pane::default()
         };
     }
@@ -561,6 +564,9 @@ impl Desk {
         if let Some(pane) = self.panes.remove(&window) {
             let awaits = false;
             self.panes.insert(new, Pane { awaits, ..pane });
+        }
+        for pane in self.panes.values_mut() {
+            pane.jumps.renumber(window, new);
         }
         new
     }
@@ -586,16 +592,21 @@ impl Desk {
             Content::Text(_) => self.renewed(window),
             _ => window,
         };
+        let was = self.panes.get(&window);
+        let was = was.and_then(|pane| pane.content.session()).cloned();
         self.clear(window);
         if let Some(pane) = self.panes.get_mut(&window) {
+            if was.is_some() && was.as_ref() != content.session() {
+                pane.jumps.before = was;
+            }
             pane.content = content;
         }
         window
     }
-
     // ── Texts ──────────────────────────────────────────────────────────
 
-    /// Opens a text. Over a session it can be closed again.
+    /// Opens a text, with the way back to what is here now. What is on show
+    /// already is read anew.
     pub(super) fn open_view(
         &mut self,
         view: View,
@@ -606,16 +617,12 @@ impl Desk {
         let Some(window) = self.window_for(place) else {
             return;
         };
+        let content = Content::Text(view.clone());
         let pane = self.pane();
-        let under = match &pane.content {
-            Content::Session(session) => Some(session.clone()),
-            Content::Text(_) => pane.under.clone(),
-            Content::Empty => None,
-        };
-        let window = self.show(window, Content::Text(view.clone()));
+        let again = (pane.content == content).then(|| pane.spot().land());
+        let window = self.go_in(window, content);
         let pane = self.pane_mut();
-        pane.under = under;
-        pane.land = land;
+        pane.land = land.or(again.flatten());
         if pane.content.is_loaded() {
             out.push(Effect::Load { window, view });
         }
@@ -640,7 +647,7 @@ impl Desk {
             });
         let place = match open {
             Some(window) => {
-                self.focus(window);
+                self.jump_to(window);
                 Where::Here
             }
             None => Where::Right,
@@ -659,7 +666,7 @@ impl Desk {
         let windows = self.layout.windows_of(self.layout.current());
         let help = Content::Text(View::Help);
         if let Some(open) = windows.iter().find(|id| self.panes[*id].content == help) {
-            return self.focus(*open);
+            return self.jump_to(*open);
         }
         let place = if self.pane().content == Content::Empty {
             Where::Here
@@ -667,7 +674,7 @@ impl Desk {
             Where::Right
         };
         if let Some(window) = self.window_for(place) {
-            self.show(window, help);
+            self.go_in(window, help);
             self.write_help();
         }
     }
@@ -725,26 +732,28 @@ impl Desk {
 
     /// Goes to the window that shows the session, or shows it. Never starts
     /// one.
-    pub(super) fn go_to_session(&mut self, session: SessionRef, place: Where) {
+    pub(super) fn go_to_session(
+        &mut self,
+        session: SessionRef,
+        place: Where,
+        _out: &mut Vec<Effect>,
+    ) {
         self.sidebar.focused = false;
-        let current = self.layout.current();
-        let tabs = (0..self.layout.tab_count()).filter(|tab| *tab != current);
-        let windows: Vec<WindowId> = std::iter::once(current)
+        let content = Content::Session(session);
+        let shows = |window: &WindowId| self.panes[window].content == content;
+        let open = match place {
+            Where::Here => self.windows_from_here().find(shows),
             // Beside this one is not in another tab.
-            .chain(tabs.filter(|_| place == Where::Here))
-            .flat_map(|tab| self.layout.windows_of(tab))
-            .filter(|_| place != Where::Tab)
-            .collect();
-        let shows =
-            |window: &&WindowId| self.panes[*window].content == Content::Session(session.clone());
-        let covers = |window: &&WindowId| self.panes[*window].under.as_ref() == Some(&session);
-        if let Some(window) = windows.iter().find(shows) {
-            self.focus(*window);
-        } else if let Some(window) = windows.iter().find(covers).copied() {
-            self.show(window, Content::Session(session));
-            self.focus(window);
+            Where::Right | Where::Below => {
+                let windows = self.layout.windows_of(self.layout.current());
+                windows.into_iter().find(shows)
+            }
+            Where::Tab => None,
+        };
+        if let Some(window) = open {
+            self.jump_to(window);
         } else if let Some(window) = self.window_for(place) {
-            self.show(window, Content::Session(session));
+            self.go_in(window, content);
         }
     }
 
@@ -793,7 +802,11 @@ impl Desk {
         mut draft: Option<Draft>,
     ) -> &mut Start {
         let window = self.renewed(window);
-        let old = self.panes.remove(&window).unwrap_or_default();
+        let mut old = self.panes.remove(&window).unwrap_or_default();
+        let kept = old.jumps.clone();
+        old.leave();
+        let mut jumps = std::mem::replace(&mut old.jumps, kept);
+        jumps.before = old.content.session().cloned().or(jumps.before);
         if title.is_some() && draft.is_none() {
             // What is written to another one on its way here is for this one
             // now, unless it was sent.
@@ -811,6 +824,7 @@ impl Desk {
             starting: Some(window),
             rows: old.rows,
             harness: title,
+            jumps,
             before: if old.starting.is_some() {
                 old.before
             } else {
@@ -923,7 +937,7 @@ impl Desk {
                     self.focus(window);
                 }
                 None => {
-                    self.show(focus, Content::Session(parent));
+                    self.go_in(focus, Content::Session(parent));
                 }
             }
             return;
@@ -959,8 +973,9 @@ impl Desk {
 
     fn window_below(&mut self) -> Option<WindowId> {
         self.sidebar.focused = false;
+        let from = self.layout.focus();
         let window = self.layout.split(Side::Down, Some(SHELL_SHARE));
-        self.new_window(window)
+        self.new_window(window, from)
     }
 
     /// Says so when nothing can be started where this session is.

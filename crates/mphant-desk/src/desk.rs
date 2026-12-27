@@ -12,6 +12,7 @@ mod outbox;
 mod overview;
 mod past;
 mod pick;
+mod places;
 mod read;
 mod run;
 mod show;
@@ -48,6 +49,7 @@ use options::{Preview, Written};
 use outbox::Posted;
 use overview::Group;
 use past::Ended;
+use places::{InText, Jumps, Spot};
 use start::Memory;
 use subagents::Crew;
 
@@ -112,6 +114,8 @@ pub struct Desk {
     recent: Vec<SessionRef>,
     /// The windows the user was in, the last one first.
     visited: Vec<WindowId>,
+    /// What the user has marked, by the letter.
+    places: BTreeMap<char, Spot>,
     /// How many tabs there is room for, and the first one on show.
     tabs_room: Option<usize>,
     first_tab: usize,
@@ -249,12 +253,34 @@ enum Land {
     Line(u32),
     /// On the line that opens this: where the user came from.
     On(Target),
+    /// Where it was when the user left.
+    Back(InText),
 }
 
 impl Land {
     /// On a line as people number them.
     fn at(number: u32) -> Self {
         Self::Line(number.saturating_sub(1))
+    }
+
+    /// Puts the cursor there in a text that has just come.
+    fn put(self, text: &mut Reader, rows: u32) {
+        let (line, column) = match self {
+            Self::Line(line) => (line, 0),
+            Self::On(target) => {
+                match text.find_line(|line| line.target.as_ref() == Some(&target)) {
+                    Some(line) => (line, 0),
+                    None => return,
+                }
+            }
+            Self::Back(InText { cursor, top, on }) => {
+                let same = on.and_then(|target| text.nearest(cursor.line, &target));
+                let line = same.unwrap_or(cursor.line);
+                text.set_view((top + line).saturating_sub(cursor.line), rows);
+                (line, cursor.column)
+            }
+        };
+        text.go_to(Position { line, column });
     }
 }
 
@@ -264,8 +290,9 @@ struct Pane {
     content: Content,
     /// What a file of a message is called, whose path says nothing.
     name: Option<String>,
-    /// The session a text stands over: closing the text goes back to it.
-    under: Option<SessionRef>,
+    jumps: Jumps,
+    /// It was just split off, for something that is still to be chosen.
+    split: bool,
     /// What the session was called while an agent ran in it, to say what
     /// has ended.
     agent: Option<String>,
@@ -273,9 +300,6 @@ struct Pane {
     starting: Option<WindowId>,
     /// So is a text the app was asked for.
     awaits: bool,
-    /// What the conversation of a subagent was opened from, the last one last,
-    /// and where: closing it goes back there.
-    back: Vec<(View, Option<Land>)>,
     problem: Option<String>,
     /// The session that ended here, which `problem` offers to open again.
     was: Option<SessionRef>,
@@ -330,7 +354,7 @@ struct Pane {
 }
 
 /// Where the cursor is in a conversation, and what is unfolded there.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Place {
     block: Option<u64>,
     step: Option<u64>,
@@ -350,14 +374,6 @@ impl Pane {
         self.block = place.block;
         self.step = place.step;
         self.unfolded = place.unfolded;
-    }
-
-    /// The session whose terminal is here, or below the text.
-    fn terminal(&self) -> Option<&SessionRef> {
-        match &self.content {
-            Content::Session(session) => Some(session),
-            _ => self.under.as_ref(),
-        }
     }
 
     fn showing(content: Content) -> Self {
@@ -484,6 +500,8 @@ struct Saved {
     ended: VecDeque<Ended>,
     #[serde(default)]
     known: Vec<Ended>,
+    #[serde(default)]
+    places: BTreeMap<char, Spot>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -491,8 +509,16 @@ struct SavedPane {
     content: Content,
     #[serde(default)]
     name: Option<String>,
+    /// The session a text stood over, which was all the way back there was
+    /// before there were `jumps`.
+    #[serde(default, skip_serializing)]
     under: Option<SessionRef>,
     agent: Option<String>,
+    #[serde(default)]
+    jumps: Option<Jumps>,
+    /// Where it is on show now.
+    #[serde(default)]
+    place: Option<Spot>,
 }
 
 const SAVED_VERSION: u32 = 1;
@@ -517,6 +543,7 @@ impl Desk {
                 drafts: Vec::new(),
                 ended: VecDeque::new(),
                 known: Vec::new(),
+                places: BTreeMap::new(),
             });
         let Saved {
             layout, mut panes, ..
@@ -525,10 +552,12 @@ impl Desk {
             .flat_map(|tab| layout.windows_of(tab))
             .map(|window| {
                 let saved = panes.remove(&window).unwrap_or_default();
+                let over = || saved.under.map(Jumps::over).unwrap_or_default();
                 let pane = Pane {
                     content: saved.content,
                     name: saved.name,
-                    under: saved.under,
+                    jumps: saved.jumps.unwrap_or_else(over),
+                    land: saved.place.and_then(Spot::land),
                     agent: saved.agent,
                     ..Pane::default()
                 };
@@ -575,6 +604,7 @@ impl Desk {
             starts: Vec::new(),
             recent: saved.recent,
             visited: Vec::new(),
+            places: saved.places,
             tabs_room: None,
             first_tab: 0,
             conversations: HashMap::new(),
@@ -627,8 +657,10 @@ impl Desk {
             let saved = SavedPane {
                 content: pane.content.clone(),
                 name: pane.name.clone(),
-                under: pane.under.clone(),
+                under: None,
                 agent: info.map_or_else(|| pane.agent.clone(), agent_label),
+                jumps: Some(pane.jumps.clone()),
+                place: pane.content.has_lines().then(|| pane.spot()),
             };
             (*window, saved)
         });
@@ -665,6 +697,7 @@ impl Desk {
             drafts: drafts.collect(),
             ended: self.ended.clone(),
             known: self.known(),
+            places: self.places.clone(),
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
@@ -775,18 +808,23 @@ impl Desk {
         self.recent.retain(|session| !gone(session));
         self.confirm.take_if(|(session, _)| gone(session));
 
+        // What can be opened again is waited for.
+        let stays = |session: &SessionRef| {
+            !gone(session) || self.ended.iter().any(|ended| ended.is(session))
+        };
+        for pane in self.panes.values_mut() {
+            pane.jumps.retain(stays);
+        }
+        self.places
+            .retain(|_, spot| spot.content.session().is_none_or(stays));
+
         let mut ended = Vec::new();
         let closed: HashSet<SessionRef> =
             self.closing.keys().filter(|s| gone(s)).cloned().collect();
         self.closing.retain(|session, _| !closed.contains(session));
         for (window, pane) in &mut self.panes {
-            pane.under.take_if(|session| gone(session));
-            if let Some(before) = &mut pane.before {
-                before.under.take_if(|session| gone(session));
-                if before.content.session().is_some_and(gone) {
-                    pane.before = None;
-                }
-            }
+            pane.before
+                .take_if(|before| before.content.session().is_some_and(gone));
             // A text that was read before its session ended stays.
             let Some(session) = pane.content.session().filter(|session| gone(session)) else {
                 continue;
@@ -904,6 +942,7 @@ impl Desk {
                 was,
                 rows: pane.rows,
                 awaits: pane.awaits,
+                jumps: std::mem::take(&mut pane.jumps),
                 ..Pane::default()
             };
         } else {
@@ -980,19 +1019,14 @@ impl Desk {
             Content::Session(_) if pane.frozen => pane.text = Some(Reader::at_end(text, rows)),
             content if content.has_lines() => {
                 let mut reader = Reader::new(text, rows);
-                let line = match pane.land.take() {
-                    Some(Land::Line(line)) => Some(Position { line, column: 0 }),
-                    Some(Land::On(target)) => reader
-                        .find_line(|line| line.target.as_ref() == Some(&target))
-                        .map(|line| Position { line, column: 0 }),
+                if let Some(land) = pane.land.take() {
+                    land.put(&mut reader, rows);
+                } else if let Some(old) = &pane.text
+                    && let Some(cursor) = old.cursor()
+                {
                     // It was loaded again: the user stays where he was.
-                    None => pane.text.as_ref().and_then(Reader::cursor),
-                };
-                if let Some(line) = line {
-                    if let Some(old) = &pane.text {
-                        reader.set_view(old.top(), rows);
-                    }
-                    reader.go_to(line);
+                    reader.set_view(old.top(), rows);
+                    reader.go_to(cursor);
                 }
                 pane.text = Some(reader);
                 pane.problem = None;
@@ -1060,6 +1094,7 @@ impl Desk {
             *pane = Pane {
                 rows: pane.rows,
                 harness: pane.harness.take(),
+                jumps: std::mem::take(&mut pane.jumps),
                 ..Pane::showing(Content::Session(session))
             };
         }
@@ -1086,6 +1121,7 @@ impl Desk {
             } else if pane.starting.is_some() || pane.text.is_none() && pane.content.has_lines() {
                 pane.starting = None;
                 pane.problem = Some(problem.into());
+                pane.stay();
                 return;
             }
         }
@@ -1186,11 +1222,7 @@ impl Desk {
     fn rows(&self, window: WindowId) -> u32 {
         let by_frame = || {
             let frame = self.layout.frame(window).height;
-            let head = if self.layout.has_heads(window) {
-                HEAD
-            } else {
-                0.0
-            };
+            let head = if self.is_headed(window) { HEAD } else { 0.0 };
             ((frame - head) / self.layout.space().cell_height) as u32
         };
         self.panes

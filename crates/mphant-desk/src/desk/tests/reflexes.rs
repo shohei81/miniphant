@@ -86,7 +86,8 @@ fn control_keys_without_a_meaning_never_reach_the_agent() {
     app.keys("<Esc>");
     for key in ('a'..='z')
         .map(Key::ctrl)
-        .filter(|key| *key != Key::ctrl('w'))
+        // `<C-o>` goes back.
+        .filter(|key| ![Key::ctrl('w'), Key::ctrl('o')].contains(key))
     {
         app.press(key);
         assert_eq!(

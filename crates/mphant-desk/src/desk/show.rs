@@ -12,7 +12,7 @@ use crate::picker::Kind;
 use crate::{
     ConnectState, Head, Held, Hint, Listed, Machine, Mode, MoreTabs, Part, Picker, Prompt, Rect,
     SessionInfo, SessionRef, Shown, Sidebar, Status, StatusLine, StripPart, Tab, Typing, View,
-    Window, icon,
+    WayBack, Window, WindowId, icon,
 };
 
 /// How many tabs keep their terminals: the one here and those the user was in
@@ -63,7 +63,7 @@ impl Desk {
                 let pane = &self.panes[&id];
                 let text = pane.text.as_ref();
                 let (block, step) = self.cursor_in_talk(pane);
-                let is_headed = self.layout.has_heads(id);
+                let is_headed = self.is_headed(id);
                 let height = if is_headed {
                     HEAD.min(whole.height)
                 } else {
@@ -78,6 +78,7 @@ impl Desk {
                     },
                     head: is_headed.then(|| Head {
                         frame: Rect { height, ..whole },
+                        back: self.back_shown(id),
                         ..self.head(pane)
                     }),
                     view: self.view(pane),
@@ -157,6 +158,28 @@ impl Desk {
             asks: self.question_card(),
             hints: self.hints(),
         }
+    }
+
+    /// A window has a line on top when it is not alone, or when there is a way
+    /// back from what it shows.
+    pub(super) fn is_headed(&self, window: WindowId) -> bool {
+        let is_text = |pane: &Pane| matches!(pane.content, Content::Text(_));
+        self.layout.has_heads(window) || self.panes.get(&window).is_some_and(is_text)
+    }
+
+    fn back_shown(&self, window: WindowId) -> Option<WayBack> {
+        let content = self.way_back(window)?;
+        let head = self.head(&Pane::showing(content.clone()));
+        let text = match &content {
+            Content::Session(session) => format!("{} {}", session.session, head.name),
+            Content::Text(View::Overview) => head.name,
+            _ if head.detail.is_empty() => head.name,
+            _ => head.detail,
+        };
+        Some(WayBack {
+            text,
+            key: self.keys_of("read.close").unwrap_or_default(),
+        })
     }
 
     pub(super) fn alike(&self) -> Alike<'_> {
@@ -261,7 +284,7 @@ impl Desk {
     pub(super) fn heard(&self) -> impl Iterator<Item = &SessionRef> {
         let tabs = self.tabs_used().into_iter();
         let windows = tabs.flat_map(|tab| self.layout.windows_of(tab));
-        windows.filter_map(|window| self.panes[&window].terminal())
+        windows.filter_map(|window| self.terminal_of(window))
     }
 
     pub(super) fn is_heard(&self, session: &SessionRef) -> bool {
@@ -290,7 +313,7 @@ impl Desk {
                         // where their window was split.
                         let is_talk = pane.content.conversation().is_some();
                         let of = pane.content.session().filter(|_| is_talk);
-                        let session = pane.terminal().or(of)?;
+                        let session = self.terminal_of(window).or(of)?;
                         Some(Held {
                             window,
                             session: session.clone(),

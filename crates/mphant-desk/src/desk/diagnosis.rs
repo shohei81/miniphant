@@ -53,7 +53,7 @@ impl Desk {
         let windows = self.layout.windows_of(self.layout.current());
         let shows = |window: &&WindowId| machine_of(&self.panes[*window]) == Some(&machine);
         if let Some(open) = windows.iter().find(shows) {
-            return self.focus(*open);
+            return self.jump_to(*open);
         }
         let place = if self.pane().content == Content::Empty {
             Where::Here
@@ -153,7 +153,13 @@ impl Desk {
             let lines = fitted(&pane.told, cells);
             match &mut pane.text {
                 Some(reader) => reader.rewrite(lines),
-                none => *none = Some(Reader::new(Text { lines, line: 0 }, rows)),
+                none => {
+                    let mut reader = Reader::new(Text { lines, line: 0 }, rows);
+                    if let Some(land) = pane.land.take() {
+                        land.put(&mut reader, rows);
+                    }
+                    *none = Some(reader);
+                }
             }
         }
     }

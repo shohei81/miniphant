@@ -725,7 +725,7 @@ impl Desk {
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
             (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),
-            (Go::Session(session), _) => self.go_to_session(session, place),
+            (Go::Session(session), _) => self.go_to_session(session, place, out),
             (Go::Conversation(machine, conversation), _) => {
                 self.resume(picker, machine, conversation, place, out);
             }
@@ -766,7 +766,7 @@ impl Desk {
                 Target::Session { session } => Some(session.clone()),
                 _ => None,
             },
-            content => content.session().or(pane.under.as_ref()).cloned(),
+            content => content.session().or_else(|| self.under(pane)).cloned(),
         }
     }
 }

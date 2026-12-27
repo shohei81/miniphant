@@ -99,9 +99,9 @@ fn the_view_follows_the_cursor_and_the_wheel_takes_it_along() {
     let lines: Vec<String> = (0..200).map(|n| n.to_string()).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut app = App::reading(&lines);
-    // 601 points and 20 a line, until the app says otherwise.
+    // 573 points below the head and 20 a line, until the app says otherwise.
     app.keys("30j");
-    assert_eq!(app.window().top, 4);
+    assert_eq!(app.window().top, 6);
     let window = app.focus();
     app.desk.set_view(window, 4, 20);
     assert_eq!(app.window().top, 14, "the cursor stays where it is");
