@@ -47,10 +47,18 @@ class NotificationRoomTest {
     fun an_answer_whose_label_would_be_cut_is_left_to_the_app() {
         val short = choice("Always", ChoiceKind.ALLOW_MORE)
         val long = choice("Yes, and don't ask again for rm -rf in this folder", ChoiceKind.ALLOW_MORE)
-        assertEquals(listOf(yes, short, no), room().answers(asks(yes, short, no)))
-        assertEquals(listOf(yes, no), room().answers(asks(yes, long, no)))
-        assertEquals(emptyList<Choice>(), room().answers(asks(choice("x".repeat(60), ChoiceKind.ALLOW), no)))
+        fun labels(vararg choices: Choice, kind: QuestionKind = QuestionKind.APPROVAL) = room().answers(asks(*choices, kind = kind)).map { it.second }
+        assertEquals(listOf("Yes", "Always", "No"), labels(yes, short, no))
+        assertEquals(listOf("Yes", "No"), labels(yes, long, no))
+        assertEquals(emptyList<String>(), labels(choice("x".repeat(60), ChoiceKind.ALLOW), no))
         val picks = List(3) { choice("$it".repeat(30), ChoiceKind.PICK) }.toTypedArray()
-        assertEquals(emptyList<Choice>(), room().answers(asks(*picks, kind = QuestionKind.QUESTION)))
+        assertEquals(emptyList<String>(), labels(*picks, kind = QuestionKind.QUESTION))
+
+        // As Codex asks: refusing is offered beside allowing, in as many of its words as there is room for.
+        val refusal = choice("No, and tell Codex what to do differently", ChoiceKind.DENY)
+        assertEquals(listOf("Yes", "No"), labels(yes, long, refusal))
+        assertEquals(listOf("Yes", "Always", "No"), labels(yes, short, refusal))
+        assertEquals(refusal, room().answers(asks(yes, long, refusal)).last().first)
+        assertEquals(listOf("Yes", "No, stop"), labels(yes, choice("No, stop", ChoiceKind.DENY)))
     }
 }

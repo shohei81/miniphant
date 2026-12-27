@@ -860,6 +860,7 @@ the notification alike.
   the answers stay on show. Where the hub has only a part, *Show all of it?* stands above
   the command, and its button *Show all* opens the agent's screen. The notification has
   answers where all of the command and of their labels shows, and *Show all* where not.
+  Of a long refusal, `No, and tell Codex what to do differently`, its button says `No`.
 - The iPhone does the same in 85 % of the room over the keyboard, three quarters of
   the list on the first page. What the hub could not read whole is offered first of
   all: *Show all of it?*, 16 semibold, and *Show all*, a small button that opens the

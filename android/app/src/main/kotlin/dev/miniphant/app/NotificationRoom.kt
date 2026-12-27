@@ -40,16 +40,20 @@ class NotificationRoom(
     fun holds(title: String, text: String): Boolean =
         folds(title) && (1 + lines(text, TEXT * scale, width)) * LINE * scale <= HEIGHT
 
-    /** The answers to offer below [question], none of whose labels is cut: without room for all, those that allow more stay out. */
-    fun answers(question: Question): List<Choice> {
-        val shown = answersShown(question)
-        if (fit(shown)) return shown
-        val once = shown.filter { it.kind != ChoiceKind.ALLOW_MORE }
-        return if (question.kind == QuestionKind.APPROVAL && fit(once)) once else emptyList()
+    /**
+     * The answers to offer below [question] with what their buttons say, which Android does not cut. Without room for
+     * all, a refusal says no more than that, `No` of `No, and tell Codex what to do differently`, and then those that
+     * allow more stay out.
+     */
+    fun answers(question: Question): List<Pair<Choice, String>> {
+        val shown = answersShown(question).map { it to it.labelled().label }
+        if (question.kind != QuestionKind.APPROVAL) return shown.takeIf(::fit).orEmpty()
+        val brief = shown.map { (choice, label) -> choice to if (choice.kind == ChoiceKind.DENY) label.substringBefore(',') else label }
+        return listOf(shown, brief, brief.filter { (choice) -> choice.kind != ChoiceKind.ALLOW_MORE }).firstOrNull(::fit).orEmpty()
     }
 
-    private fun fit(choices: List<Choice>): Boolean =
-        choices.sumOf { (measure(it.labelled().label, TEXT * scale) + BUTTON_SIDES).toDouble() } <= width
+    private fun fit(answers: List<Pair<Choice, String>>): Boolean =
+        answers.sumOf { (_, label) -> (measure(label, TEXT * scale) + BUTTON_SIDES).toDouble() } <= width
 
     companion object {
         /** What the notification has beside its text, in dp, and the widest it is taken for: on a tablet it does not fill the screen. */

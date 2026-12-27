@@ -448,18 +448,21 @@ class Notifier(
             .setAutoCancel(true)
         // A read-only phone can see what is asked but not answer it; with the
         // app locked, answers are given behind its lock.
-        // Where not all of what is asked has room, that is offered in their place.
-        if (!whole) builder.addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.show_all), opens).build())
-        if (said != null && whole && machine.snapshot?.control == true && !habits.locks.value) {
-            for (choice in room.answers(said)) builder.addAction(answer(key, said, choice))
+        val answers = said?.takeIf { whole && machine.snapshot?.control == true && !habits.locks.value }?.let { question ->
+            room.answers(question).map { (choice, label) -> answer(key, question, choice, label) }
+        }
+        answers?.forEach { builder.addAction(it) }
+        // Where what is asked or its answers have no room, all of it is offered in their place.
+        if (!whole || answers?.isEmpty() == true) {
+            builder.addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.show_all), opens).build())
         }
         show(key.tag, WAITING_ID, builder.build())
     }
 
-    /** The button that gives [choice]; one that takes own words opens a field for them. */
-    private fun answer(key: SessionKey, question: Question, choice: Choice): NotificationCompat.Action {
+    /** The button that gives [choice] and says [label]; one that takes own words opens a field for them. */
+    private fun answer(key: SessionKey, question: Question, choice: Choice, label: String): NotificationCompat.Action {
         val intent = AnswerReceiver.intent(context, key, question.seen, choice)
-        val action = NotificationCompat.Action.Builder(null, choice.labelled().label, broadcast(intent, filledIn = choice.writes))
+        val action = NotificationCompat.Action.Builder(null, label, broadcast(intent, filledIn = choice.writes))
             // An answer can let an agent run a command, so a locked phone asks who is holding it.
             .setAuthenticationRequired(true)
         if (choice.writes) {
