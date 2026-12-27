@@ -174,10 +174,12 @@ fn mistakes_are_counted_and_the_first_is_opened_where_it_stands() {
     let Some(Effect::Send { text, .. }) = sent.first() else {
         panic!("{sent:?}")
     };
-    assert_eq!(
-        text,
-        "sh -c '${VISUAL:-${EDITOR:-vi}} +4 \"$0\"' '/Users/me/.config/it'\\''s/config.toml'"
+    let ends = "' '/Users/me/.config/it'\\''s/config.toml' 4";
+    assert!(
+        text.starts_with("sh -c '") && text.ends_with(ends),
+        "{text}"
     );
+    assert!(!text.contains('\n'));
     // Without a mistake, or a shell here, the app opens it.
     app.desk.configure("");
     assert_eq!(app.runs("app.config"), [Effect::OpenConfig]);
@@ -290,4 +292,64 @@ fn colours_are_tried_out_before_they_are_kept() {
         "[agents]\nvim = false\n\n[appearance]\ncolors = \"Dracula\"\n"
     );
     assert_eq!(app.desk.options().colors, Colors::Family("Dracula".into()));
+}
+
+/// What `:Config` types in the shell runs the editor with the line as it takes it.
+#[cfg(unix)]
+#[test]
+fn every_editor_opens_the_file_at_the_mistake() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = std::env::temp_dir().join(format!("mphant-editors-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in [
+        "code", "cursor", "windsurf", "zed", "subl", "mate", "idea", "nano",
+    ] {
+        let path = bin.join(name);
+        std::fs::write(&path, "#!/bin/sh\necho \"${0##*/} $*\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // `sh` itself has to be found, and no editor of this machine.
+    std::os::unix::fs::symlink("/bin/sh", bin.join("sh")).unwrap();
+    let mut app = App::new();
+    app.desk.set_config_file("/my files/config.toml");
+    app.desk.configure("\n[text]\nwrap = 3\n");
+    let started = app.runs("app.config").to_vec();
+    let [Effect::Start { window, .. }] = started[..] else {
+        panic!("{started:?}")
+    };
+    app.desk.opened(window, mac("9"));
+    let mut all = machines();
+    let shell = SessionInfo {
+        id: "9".into(),
+        ..all[0].sessions[1].clone()
+    };
+    all[0].sessions.push(shell);
+    let sent = app.machines(all).to_vec();
+    let [Effect::Send { text, .. }] = &sent[..] else {
+        panic!("{sent:?}")
+    };
+    let whole = bin.join("cursor").display().to_string();
+    for (visual, editor, ran) in [
+        (
+            "code --wait",
+            "vi",
+            "code --wait --goto /my files/config.toml:3",
+        ),
+        (&*whole, "", "cursor --goto /my files/config.toml:3"),
+        ("", "windsurf", "windsurf --goto /my files/config.toml:3"),
+        ("", "zed --wait", "zed --wait /my files/config.toml:3"),
+        ("subl -w", "", "subl -w /my files/config.toml:3"),
+        ("mate -w", "", "mate -w --line 3 /my files/config.toml"),
+        ("idea", "", "idea --line 3 /my files/config.toml"),
+        // None is named: the first of those there are.
+        ("", "", "nano +3 /my files/config.toml"),
+    ] {
+        let mut sh = std::process::Command::new("/bin/sh");
+        sh.args(["-c", text]).env_clear();
+        sh.envs([("VISUAL", visual), ("EDITOR", editor)]);
+        let output = sh.env("PATH", &bin).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(said.trim_end(), ran, "{output:?}");
+    }
+    std::fs::remove_dir_all(&bin).unwrap();
 }

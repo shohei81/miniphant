@@ -25,6 +25,19 @@ pub(super) struct Preview {
     options: Options,
 }
 
+/// Opens the file `$0` at the line `$1` in the user's editor, or in one there is,
+/// each with the line as it takes it. For `sh`, without a quote of its own kind.
+const EDIT: &str = r#"e=${VISUAL:-$EDITOR};
+[ "$e" ] || for e in nvim vim vi nano code zed subl "open -t" xdg-open; do
+command -v ${e%% *} >/dev/null && break; done;
+p=${e%% *};
+case ${p##*/} in
+code*|codium|cursor|windsurf) $e --goto "$0:$1";;
+zed*|subl|hx|helix) $e "$0:$1";;
+mate|idea|*storm|rustrover|goland|clion) $e --line "$1" "$0";;
+open|xdg-open) $e "$0";;
+*) $e "+$1" "$0";; esac"#;
+
 impl Desk {
     /// Takes the user's configuration file and says, a sentence each, what
     /// in it is wrong; that keeps its default, the rest counts. A file that
@@ -97,8 +110,8 @@ impl Desk {
             return out.push(Effect::OpenConfig);
         };
         let file = self.config_file.replace('\'', r"'\''");
-        // Not every shell of a user's reads `${…}`.
-        let edits = format!("sh -c '${{VISUAL:-${{EDITOR:-vi}}}} +{line} \"$0\"' '{file}'");
+        // Not every shell of a user's reads this.
+        let edits = format!("sh -c '{}' '{file}' {line}", EDIT.replace('\n', " "));
         self.run_in_shell_on(machine, edits, out);
     }
 

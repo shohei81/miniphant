@@ -745,7 +745,9 @@ nothing is written.
 
 What is wrong in the file stays as it was before, and the rest counts. The status line
 has the first mistake, its line and how many more there are; a click on it, or `:Config`,
-opens the file there in your `$VISUAL` or `$EDITOR`, in a shell on this computer.
+opens the file there in your `$VISUAL` or `$EDITOR`, in a shell on this computer; without
+either, in the first editor there is. `code`, `cursor`, `windsurf`, `zed`, `subl`, `mate` and
+`idea` get the line in their own way.
 
 ```toml
 leader = "space"          # any key, or a chord such as "ctrl+a"
