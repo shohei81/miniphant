@@ -213,7 +213,7 @@ struct ComposerView: View {
         switch result {
         case .success(let file):
             failure = nil
-            draft.attach(file, to: machine)
+            draft.attach(file, to: machine.id, upload: machine.upload)
         case .failure(.unreadable):
             failure = String(localized: "\(name) could not be read.")
         case .failure(.tooLarge):

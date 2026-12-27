@@ -1,5 +1,4 @@
 import Foundation
-import HubSession
 import ImageIO
 import Observation
 import UIKit
@@ -39,6 +38,9 @@ final class Attachment: Identifiable {
 @MainActor
 @Observable
 final class Draft {
+    /// Puts a file on the machine and returns its path there.
+    typealias Upload = @MainActor (_ name: String, _ data: Data) async throws -> String
+
     var text = ""
     private(set) var attachments: [Attachment] = []
 
@@ -61,22 +63,24 @@ final class Draft {
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    func attach(_ file: PickedFile, to machine: HubSession) {
+    func attach(_ file: PickedFile, to machine: UUID, upload: @escaping Upload) {
         let attachment = Attachment(name: file.name, data: file.data, picture: file.picture)
         attachments.append(attachment)
-        send(attachment, to: machine)
+        send(attachment, to: machine, upload: upload)
     }
 
     /// Sends the file's bytes to the machine, again after a failure.
-    func send(_ attachment: Attachment, to machine: HubSession) {
+    func send(_ attachment: Attachment, to machine: UUID, upload: @escaping Upload) {
         guard let data = attachment.data else { return }
         attachment.state = .sending
         Task {
             do {
-                let path = try await machine.upload(name: attachment.name, data: data)
+                let path = try await upload(attachment.name, data)
+                // Taken out meanwhile, nobody will ask for it.
+                guard attachments.contains(where: { $0 === attachment }) else { return }
                 SentFiles.shared.keep(
                     data, picture: attachment.picture,
-                    for: SentFiles.Key(machine: machine.id, path: path, size: attachment.size))
+                    for: SentFiles.Key(machine: machine, path: path, size: attachment.size))
                 attachment.state = .sent(path)
                 attachment.data = nil
             } catch {

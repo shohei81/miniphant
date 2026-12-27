@@ -87,6 +87,27 @@ struct DraftTests {
         #expect(draft.text.isEmpty)
     }
 
+    @Test func aFileTakenOutWhileItIsSentIsNotKept() async {
+        let draft = Draft()
+        let machine = UUID()
+        func attach(_ name: String, meanwhile: @escaping @MainActor () -> Void) {
+            let file = PickedFile(name: name, data: Data("picture".utf8), picture: UIImage())
+            draft.attach(file, to: machine) { name, _ in
+                meanwhile()
+                return "/u/\(name)"
+            }
+        }
+        func kept(_ path: String) -> UIImage? {
+            SentFiles.shared.picture(SentFiles.Key(machine: machine, path: path, size: 7))
+        }
+        attach("out.png") { draft.remove(draft.attachments[0]) }
+        attach("stays.png") {}
+        while !draft.isReady { await Task.yield() }
+        #expect(draft.paths == ["/u/stays.png"])
+        #expect(kept("/u/stays.png") != nil)
+        #expect(kept("/u/out.png") == nil)
+    }
+
     @Test func aPhotoIsMadeSmallEnoughForAgents() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

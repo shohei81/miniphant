@@ -209,7 +209,7 @@ struct AttachmentTiles: View {
                     AttachmentTile(attachment: attachment) {
                         switch attachment.state {
                         case .sending: break
-                        case .failed: draft.send(attachment, to: machine)
+                        case .failed: draft.send(attachment, to: machine.id, upload: machine.upload)
                         case .sent(let path):
                             guard let files else { break }
                             opener.open(
