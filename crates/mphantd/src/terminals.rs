@@ -984,21 +984,40 @@ impl Terminals {
         }
     }
 
+    /// The session as the list has it. Whoever changes anything of it calls
+    /// [`Self::publish`] after that, or [`Self::publish_one`] where it may be
+    /// what it was, or has the terminal read again.
+    fn session(&self, terminal: &Terminal, places: &HashMap<String, Place>) -> Session {
+        let live = terminal.live();
+        let changes = live.cwd.as_ref().and_then(|cwd| self.0.tallies.get(cwd));
+        Session {
+            changes,
+            ..live.session(terminal.id, &self.0.user, places)
+        }
+    }
+
+    /// Tells every device the sessions, if this one is not on the list as it
+    /// is now. The others are not looked at for that.
+    fn publish_one(&self, terminal: &Terminal) {
+        let listed = {
+            // A list that is just being made may still have it as it was.
+            let places = self.0.places.lock().expect("places lock");
+            let now = self.session(terminal, &places);
+            self.0.list.borrow().contains(&now)
+        };
+        if !listed {
+            self.publish();
+        }
+    }
+
     /// Tells every device the sessions, if they changed.
     fn publish(&self) {
-        let terminals = self.all();
         // Held to the end, so that two calls cannot tell them out of order.
         let places = self.0.places.lock().expect("places lock");
-        let list: Vec<Session> = terminals
+        let list: Vec<Session> = self
+            .all()
             .iter()
-            .map(|terminal| {
-                let live = terminal.live();
-                let changes = live.cwd.as_ref().and_then(|cwd| self.0.tallies.get(cwd));
-                Session {
-                    changes,
-                    ..live.session(terminal.id, &self.0.user, &places)
-                }
-            })
+            .map(|terminal| self.session(terminal, &places))
             .collect();
         self.0.list.send_if_modified(|told| {
             let changed = **told != *list;
@@ -1154,6 +1173,8 @@ impl Terminals {
                     match key.as_str() {
                         CONVERSATION => {
                             live.hooked(value);
+                            drop(live);
+                            self.publish_one(&terminal);
                             self.stir();
                         }
                         SAYS => {
@@ -1268,7 +1289,7 @@ impl Terminals {
         if stirs {
             self.stir();
         }
-        self.publish();
+        self.publish_one(&terminal);
         [settles, again].into_iter().flatten().min()
     }
 
@@ -2011,6 +2032,47 @@ mod tests {
         };
         timeout(Duration::from_secs(5), program).await.unwrap();
         terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_prints_waits_for_no_other_until_the_list_changes() {
+        let (terminals, home) = sessions("apart").await;
+        let quiet = open(&terminals, &home, viewport(80, 24)).await;
+        let loud = open(&terminals, &home, viewport(80, 24)).await;
+        let mut view = terminals.attach(&loud, viewport(80, 24), true).unwrap();
+        // The keeper looks at every session. Until it has nothing to do.
+        let long_ago = Instant::now().checked_sub(STIRRED * 2).unwrap();
+        *terminals.0.stirred.lock().unwrap() = long_ago;
+        sleep(KEEP * 3).await;
+
+        let busy = terminals.terminal(&quiet).unwrap();
+        let (is, held) = oneshot::channel();
+        let (over, ends) = std::sync::mpsc::channel::<()>();
+        let holds = spawn_blocking(move || {
+            let _live = busy.live();
+            is.send(()).unwrap();
+            let _ = ends.recv_timeout(Duration::from_secs(5));
+        });
+        held.await.unwrap();
+        for word in ["one", "two"] {
+            let line = format!("echo {word}-$((1+1))\n");
+            view.write(line.as_bytes()).unwrap();
+            until(&mut view, &format!("{word}-2")).await;
+            // It is read by then.
+            sleep(UNSETTLED * 3).await;
+        }
+        assert!(!holds.is_finished(), "it waited for the other one");
+        drop(over);
+        holds.await.unwrap();
+
+        view.write(b"printf '\\033]2;mine\\007'\n").unwrap();
+        let named = listed(&terminals, |s| s.title.as_deref() == Some("mine")).await;
+        assert_eq!(named.id, loud);
+        for id in [quiet, loud] {
+            terminals.close(&id).await.unwrap();
+        }
+        assert!(terminals.sessions().borrow().is_empty());
         std::fs::remove_dir_all(home).unwrap();
     }
 

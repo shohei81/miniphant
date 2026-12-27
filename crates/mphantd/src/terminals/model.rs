@@ -177,6 +177,7 @@ impl Terminals {
                 agent.using = was;
             }
         }
+        self.publish_one(terminal);
         told
     }
 
