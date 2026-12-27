@@ -85,9 +85,9 @@ key Return
 expect "typing goes on in the field" 'ask\x1b[201~\r'
 shot question 2
 # A hidden sidebar still says that somebody waits.
-key space b
+key space u b
 shot sidebar-hidden-waits 1
-key space b
+key space u b
 sleep 0.5
 key 2
 expect "a digit answers" "2"
@@ -159,8 +159,7 @@ key Escape
 expect "the leader is the app's" "xx"
 key ctrl+w v
 shot split 1
-key ctrl+w h
-key ctrl+w l
+key Escape
 key space f b
 shot find-session
 key Escape
@@ -172,18 +171,16 @@ shot said 2
 shows "what an agent said finds the conversation" "In what was said"
 key Escape
 
-# The conversation again, beside what follows.
-key ctrl+w h
+# The conversation again, and beside it files and changes.
 key space a c
 sleep 0.7
-
-# Files and changes beside it.
-key ctrl+w l
-key space f b
-sleep 0.5
-key Return
-sleep 1
 key space g d
+sleep 0.7
+key ctrl+w v
+sleep 0.5
+key ctrl+w h
+key q
+key ctrl+w l
 shot diff 1.5
 key bracketright c bracketright c j j shift+v j j
 shot diff-selected
@@ -221,7 +218,7 @@ key Return
 shot twins 4
 key Escape
 sleep 0.5
-key space a P
+key space b p
 shows "a pinned session says so" "pinned"
 shot pinned 1
 # One in a working tree of its own, which goes with it once all is committed.
@@ -242,7 +239,7 @@ shot tree-session 4
 touch "$tree/draft" && told 0 "it has a folder beside the repository"
 key Escape
 sleep 0.5
-key space a k
+key space b d
 shot ending 1
 shows "it is asked what becomes of the tree" "End and remove it"
 key 2
@@ -250,7 +247,7 @@ sleep 1.5
 shows "the hub says what keeps the tree" "Not everything is committed"
 shot ending-refused
 rm "$tree/draft"
-key space a k
+key space b d
 sleep 0.5
 key j Return
 sleep 2

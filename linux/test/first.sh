@@ -144,15 +144,13 @@ hides "Escape closes the settings" "$(either "Close settings" 設定を閉じる
 # The sidebar at the other side, and hidden.
 key space f c
 sleep 0.7
-say "other side"
-[ "${1:-}" != ja ] || key ctrl+u
-[ "${1:-}" != ja ] || say "sidebar.side"
+say "$(either "other side" sidebar.side)"
 sleep 0.5
 key Return
 shot sidebar-right 1
-key space b
+key space u b
 shot sidebar-hidden-right 1
-key space b
+key space u b
 sleep 0.5
 key space question
 shot keys 1
@@ -169,5 +167,5 @@ sleep 3
 shot joined-again 1
 hides "the windows are as they were" "$(either "has ended" 終了しました)"
 hides "nobody is asked" "$(either "Connect it again" もう一度接続)"
-is "there is a login" "$(ls "$XDG_DATA_HOME/miniphant/logins" | wc -l)" 2
+is "there is a login" "$(ls "$XDG_DATA_HOME/miniphant/logins" | grep -cv "^device-")" 1
 finish

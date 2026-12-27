@@ -41,8 +41,12 @@ tried is at the end.
 - **Windows**: a session's terminal, its conversation, its steps alone
   (Execution), a folder, a file, the changes, the keys. Lines between them
   can be dragged. With several windows each has a head that names what it
-  shows; the one with the keyboard has a line in the accent colour. Above
-  them the tabs, or with one tab what the window with the keyboard shows.
+  shows; the one with the keyboard has a line in the accent colour. What one
+  goes to from a session has a head in any case, which begins with the way
+  back: a click there does what `q` does, and the back and forward buttons of
+  a mouse what `Ctrl-o` and `Ctrl-i` do. A window that was just split off has
+  the picker in it. Above them the tabs, or with one tab what the window with
+  the keyboard shows.
   Tabs there is no room for are counted at the bar's ends: a click goes to
   the nearest one, a right click lists them.
 - **First start**: one page in place of the empty window, until a machine is
@@ -54,9 +58,9 @@ tried is at the end.
 - **New session**: a folder is chosen, and under the list stands what will
   run in it: agent, model, effort and, with several, the machine, each with
   its key.
-- **Conversation**: messages are marked only while the user goes through them
-  with keys. Under the text field stand the agent, its model and its effort;
-  a click on one lists its others. Attached files are tiles, in the text field
+- **Conversation**: the text field, or the message under the cursor, has a
+  frame in the accent colour while it has the keyboard. Under the text field
+  stand the agent, its model and its effort; a click on one lists its others. Attached files are tiles, in the text field
   and in the message that was sent; Return or a click on one opens it in a
   window beside.
 - **Steps**: a line for each, with its icon, what it worked on, the lines it
@@ -65,8 +69,10 @@ tried is at the end.
 - **Questions**: an agent's question or approval is a card over the text
   field, answered with a digit, Return or a click, or in your own words.
 - **Status line**: the mode on its own colour, the session, what is shown or
-  the branch with its changes, keys typed so far, how many sessions wait,
-  and the place in a text.
+  the branch with its changes, keys typed so far, the keys that count now,
+  each of which can be clicked, the place in a text, and how many sessions
+  wait, with the key that leads to the next. The way out of a program stands
+  beside its mode.
 - **Settings**: General, Agents, Appearance, Keys, Notifications, Devices,
   Permissions, About, with `j` `k` between rows, `h` `l` to change a value,
   `l` or Return to go into a page, a row or its list, `h` to go back,
@@ -120,6 +126,7 @@ just linux-check                          # format, clippy, tests
 linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
 linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
+linux/test/container.sh test/flow.sh      # what one types by habit, and the ways back
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/devices.sh   # three computers whose apps know each other
 linux/test/container.sh test/gallery.sh   # the desk's parts in every theme

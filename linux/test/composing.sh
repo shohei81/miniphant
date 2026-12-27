@@ -32,7 +32,7 @@ key Escape
 sleep 0.5
 shows "Escape leaves the word, not the picker" "PICK"
 key ctrl+space
-key ctrl+u
+key BackSpace BackSpace
 say "mini"
 key Return
 sleep 4

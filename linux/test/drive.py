@@ -4,7 +4,9 @@ screen reader would: `drive.py click <name> [role]` presses the first
 control with that accessible name, `drive.py has <text>` succeeds once
 something on show has the text in its name, `drive.py named <name>` once
 that is the whole of it, `drive.py focus` prints the name of what has the
-keyboard, `drive.py tree` what the app exposes."""
+keyboard, `drive.py place` what the status line says and how many windows have
+a head, `drive.py written` what stands in the fields, and `drive.py tree` what
+the app exposes."""
 import sys
 import time
 
@@ -26,6 +28,10 @@ def walk(node, depth=0):
     for child in node:
         if child is not None:
             yield from walk(child, depth + 1)
+
+
+def on_show():
+    return (node for node, _ in walk(app()) if node.getState().contains(pyatspi.STATE_SHOWING))
 
 
 def actionable(node):
@@ -54,9 +60,8 @@ def find(name, role=None):
 
 def has(text, whole=False):
     for _ in range(25):
-        for node, _ in walk(app()):
-            if (text == node.name if whole else text in node.name) and node.getState().contains(pyatspi.STATE_SHOWING):
-                return True
+        if any(text == node.name if whole else text in node.name for node in on_show()):
+            return True
         time.sleep(0.2)
     return False
 
@@ -66,6 +71,18 @@ def main():
     if command == "tree":
         for node, depth in walk(app()):
             print("  " * depth + f"{node.getRoleName()} {node.name!r}")
+    elif command == "written":
+        for node in on_show():
+            if node.getRoleName() in ("text", "entry"):
+                print(node.queryText().getText(0, -1))
+    elif command == "place":
+        # Of what has several names the outermost says all.
+        nodes = list(on_show())
+        said = [node.name for node in nodes]
+        modes = ("NORMAL", "INSERT", "VISUAL", "VISUAL LINE", "PROGRAM", "PICK", "COMMAND", "SEARCH")
+        at = max(i for i, name in enumerate(said) if name in modes)
+        heads = sum(node.getRoleName() == "tool bar" for node in nodes)
+        print(" ".join(name for name in said[at:] if name), f"in {heads}")
     elif command == "has":
         sys.exit(not has(*args))
     elif command == "named":
