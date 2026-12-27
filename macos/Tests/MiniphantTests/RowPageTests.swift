@@ -1,4 +1,6 @@
+import AppKit
 import MphantFFI
+import SwiftUI
 import Testing
 
 @testable import Miniphant
@@ -101,4 +103,31 @@ private func key(_ code: DeskCode, ctrl: Bool = false) -> DeskKey {
     #expect(page.open == nil && page.here == "colours")
     press(.enter, .char("j"), .enter)
     #expect(settings.colours == "nord" && page.open == nil)
+}
+
+@MainActor
+@Test func aPageIsReadNoMoreOftenForManyRowsThanForFew() {
+    func reads(rows: Int) -> Int {
+        var reads = 0
+        let page = RowPage {
+            reads += 1
+            return [
+                RowSection(
+                    id: "one",
+                    rows: (0..<rows).map {
+                        PageRow(id: "\($0)", icon: "", title: "", control: .toggle(false) { _ in })
+                    })
+            ]
+        }
+        let host = NSHostingView(rootView: RowPageView(page: page, active: true))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless,
+            backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return reads
+    }
+    let few = reads(rows: 2)
+    #expect(few > 0)
+    #expect(reads(rows: 40) == few)
 }

@@ -116,10 +116,7 @@ final class Connector {
     /// Without this Mac, and the machines the app has.
     private func showFound() {
         let known = Set(
-            app.machines.compactMap(\.visibleAs)
-                + app.machines.compactMap {
-                    SecretStore.own.access(to: $0.id).flatMap { storedMachineId(login: $0.login) }
-                })
+            app.machines.compactMap(\.visibleAs) + app.machines.compactMap(\.machineId))
         desk.setNearby(nearby: found.filter { !known.contains($0.peer) })
     }
 

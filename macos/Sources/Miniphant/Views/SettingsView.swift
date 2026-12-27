@@ -57,7 +57,10 @@ struct SettingsView: View {
         }
         // Whatever had the keyboard under the settings lets go of it.
         .onAppear { MiniphantApp.window?.makeFirstResponder(model.desk.keyboard) }
-        .task(id: "\(page) \(String(describing: model.settingsDetail))") {
+        .onChange(of: page, initial: true) {
+            if page == .agents { model.machines.forEach(model.agents.load) }
+        }
+        .task(id: "\(page) \(String(describing: model.settingsDetail)) \(model.windowShown)") {
             await model.watchSettings(page)
         }
         .onReceive(
@@ -204,15 +207,14 @@ extension AppModel {
         }
     }
 
-    /// Looks again and again at what changes without the app, for as long as a
-    /// page that shows it is open.
+    /// Looks at what changes without the app when a page that shows it is seen,
+    /// and again and again while it is the one with the hub and the devices.
     func watchSettings(_ page: SettingsPage) async {
-        guard page == .devices || page == .permissions || page == .general || page == .agents
+        guard windowShown, page == .devices || page == .permissions || page == .general
         else { return }
-        if page == .agents { machines.forEach(agents.load) }
         await refreshNotificationPermission()
         var rounds = 0
-        while !Task.isCancelled {
+        repeat {
             await localHub.poll()
             if page == .devices {
                 await localHub.loadReach()
@@ -220,7 +222,7 @@ extension AppModel {
             }
             rounds += 1
             try? await Task.sleep(for: .seconds(3))
-        }
+        } while page == .devices && !Task.isCancelled
     }
 
     func closeSetUp() {

@@ -152,6 +152,8 @@ final class AppModel {
         let id: UUID
         var customName: String?
         var hubName: String?
+        /// Which machine it is, by its login.
+        let machineId: String?
         var name: String { customName ?? hubName ?? "Machine" }
     }
 
@@ -231,9 +233,11 @@ final class AppModel {
             hosts[record.id] = record.host
             answeredAt[record.id] = record.answeredAt
             if record.rests == true {
+                let login = SecretStore.own.access(to: record.id)?.login
                 resting.append(
                     RestingMachine(
-                        id: record.id, customName: record.name, hubName: record.hubName))
+                        id: record.id, customName: record.name, hubName: record.hubName,
+                        machineId: login.flatMap(storedMachineId)))
             } else {
                 machines.append(session(record.id, named: record.name, hub: record.hubName))
             }
@@ -521,7 +525,8 @@ final class AppModel {
         } else if let machine = machine(id: id) {
             resting.append(
                 RestingMachine(
-                    id: id, customName: machine.customName, hubName: machine.hubName))
+                    id: id, customName: machine.customName, hubName: machine.hubName,
+                    machineId: machine.machineId))
             takeOut(machine)
         }
     }
@@ -529,13 +534,9 @@ final class AppModel {
     /// Joining a machine anew that rests here takes its place, not another.
     private func wake(machineOf login: String) {
         guard let identity = try? loginMachineId(login: login),
-            let known = resting.first(where: { self.identity(of: $0) == identity })
+            let known = resting.first(where: { $0.machineId == identity })
         else { return }
         setShows(known.id, true)
-    }
-
-    private func identity(of machine: RestingMachine) -> String? {
-        SecretStore.own.access(to: machine.id).flatMap { storedMachineId(login: $0.login) }
     }
 
     private func takeOut(_ machine: HubSession) {
@@ -619,7 +620,7 @@ final class AppModel {
                 isHere: isThisMac(machine))
         }
         let rest = resting.map {
-            DeviceMachine(id: $0.id, name: $0.name, identity: identity(of: $0))
+            DeviceMachine(id: $0.id, name: $0.name, identity: $0.machineId)
         }
         return KnownDevice.all(
             machines: own + rest,

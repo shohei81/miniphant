@@ -135,7 +135,12 @@ final class RowPage {
 
     var sections: [RowSection] { read() }
 
-    private var rows: [PageRow] { sections.flatMap(\.rows).filter { !$0.off } }
+    private var rows: [PageRow] { Self.rows(of: sections) }
+
+    /// Those that can be used.
+    private static func rows(of sections: [RowSection]) -> [PageRow] {
+        sections.flatMap(\.rows).filter { !$0.off }
+    }
 
     /// The list that is open, as it is now.
     var list: RowList? {
@@ -149,8 +154,11 @@ final class RowPage {
     private func row(_ id: String) -> PageRow? { rows.first { $0.id == id } }
 
     /// Where the keyboard is: the row it was left on, else the first.
-    var here: String? {
-        let rows = rows
+    var here: String? { here(in: sections) }
+
+    /// The same on the page as it was read already.
+    func here(in sections: [RowSection]) -> String? {
+        let rows = Self.rows(of: sections)
         return cursor.flatMap { at in rows.contains { $0.id == at } ? at : nil } ?? rows.first?.id
     }
 
@@ -311,10 +319,12 @@ struct RowPageView: View {
     private static let space = "rows"
 
     var body: some View {
+        // Read once: a page gathers what its rows say from the whole app.
         let sections = page.sections
+        let here = page.here(in: sections)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(sections) { section($0, first: $0.id == sections.first?.id) }
+                ForEach(sections) { section($0, first: $0.id == sections.first?.id, here: here) }
             }
             .coordinateSpace(.named(Self.space))
             .padding(.bottom, Space.x24)
@@ -324,7 +334,7 @@ struct RowPageView: View {
         .scrollIndicators(.never)
         .clipped()
         .onChange(of: page.moves) {
-            guard let here = page.here, let frame = places.frames[here] else { return }
+            guard let here, let frame = places.frames[here] else { return }
             // The first row brings the page's head with it, each other one what
             // it stands under.
             let first = sections.flatMap(\.rows).first { !$0.off }?.id == here
@@ -357,7 +367,7 @@ struct RowPageView: View {
     }
 
     @ViewBuilder
-    private func section(_ section: RowSection, first: Bool) -> some View {
+    private func section(_ section: RowSection, first: Bool, here: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let intro = section.intro {
                 Intro(text: intro)
@@ -378,7 +388,7 @@ struct RowPageView: View {
                 ThemeTiles(choice: Binding(get: { theme }, set: set))
                     .disabled(row.off)
                     .padding(Space.x6)
-                    .background { TilesGround(shown: active && page.here == row.id) }
+                    .background { TilesGround(shown: active && here == row.id) }
                     .padding(-Space.x6)
                     .placed(in: Self.space) { places.frames[row.id] = $0 }
             } else if !section.rows.isEmpty {
@@ -386,7 +396,7 @@ struct RowPageView: View {
                     ForEach(section.rows) { row in
                         RowView(
                             row: row,
-                            here: active && page.open == nil && page.here == row.id
+                            here: active && page.open == nil && here == row.id
                                 || page.open?.row == row.id,
                             awaiting: page.awaiting == row.id
                         ) { page.act(row) }

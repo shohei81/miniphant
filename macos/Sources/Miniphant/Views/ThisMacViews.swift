@@ -15,6 +15,8 @@ struct WelcomeView: View {
 
     var body: some View {
         let ready = model.machines.contains { $0.state == .connected && $0.control }
+        // Under the settings nobody looks at it.
+        let seen = model.windowShown && model.settings == nil
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.x12) {
@@ -65,7 +67,7 @@ struct WelcomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .task { await watch() }
+        .task(id: seen) { if seen { await watch() } }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in
