@@ -23,11 +23,15 @@ final class Notifier: NSObject {
         var quiet = false
         /// What it can be answered to, with the agent's own answers.
         var question: Question?
+        /// It has not all of what is asked, and offers to show that.
+        var offersAll = false
     }
 
     enum Response: Equatable {
         /// Tapped: what it is about comes up.
         case open
+        /// All of what is asked comes up.
+        case showAll
         /// One of the answers on a waiting session, by its place among the
         /// question's, with the user's own words where it takes some.
         case answer(index: Int, words: String?)
@@ -71,6 +75,10 @@ final class Notifier: NSObject {
             categories[note.id] = Self.category(note.id, question)
             content.categoryIdentifier = note.id
             center.setNotificationCategories(Set(categories.values))
+        } else if note.offersAll {
+            categories[Action.showAll] = Self.showAll
+            content.categoryIdentifier = Action.showAll
+            center.setNotificationCategories(Set(categories.values))
         }
         center.add(UNNotificationRequest(identifier: note.id, content: content, trigger: nil))
     }
@@ -104,7 +112,16 @@ final class Notifier: NSObject {
         return UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [])
     }
 
+    /// One button, which opens the app.
+    static var showAll: UNNotificationCategory {
+        let show = UNNotificationAction(
+            identifier: Action.showAll, title: String(localized: "Show all"), options: .foreground)
+        return UNNotificationCategory(
+            identifier: Action.showAll, actions: [show], intentIdentifiers: [])
+    }
+
     private enum Action {
+        static let showAll = "show-all"
         /// Followed by the answer's place.
         static let answer = "answer."
     }
@@ -131,6 +148,7 @@ final class Notifier: NSObject {
 
     nonisolated static func response(to action: String, words: String?) -> Response? {
         if action == UNNotificationDefaultActionIdentifier { return .open }
+        if action == Action.showAll { return .showAll }
         guard action.hasPrefix(Action.answer), let index = Int(action.dropFirst(Action.answer.count))
         else { return nil }
         return .answer(index: index, words: words)

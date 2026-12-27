@@ -187,6 +187,12 @@ struct NotificationAnswerTests {
         #expect(!cut.notice.text.hasPrefix("rm"))
     }
 
+    @Test func whatANotificationHasNoRoomForIsOneTapAway() throws {
+        let show = try #require(Notifier.showAll.actions.first)
+        #expect(Notifier.response(to: show.identifier, words: nil) == .showAll)
+        #expect(show.options.contains(.foreground))
+    }
+
     /// Whoever holds the phone could answer past the app's own lock.
     @Test func withTheAppLockThereIsNothingToAnswerWith() throws {
         let name = "NotificationAnswerTests"

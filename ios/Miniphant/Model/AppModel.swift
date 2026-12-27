@@ -1041,6 +1041,7 @@ final class AppModel {
                 note.title =
                     question.heading.split(separator: "\n").first.map(String.init) ?? note.title
                 note.question = Self.answerable(question, planned.actions, preferences)
+                note.offersAll = !question.notice.isWhole
             }
         }
         if preferences.hidesContent {
@@ -1091,10 +1092,13 @@ final class AppModel {
         to id: String, about target: NotificationTarget?, with response: Notifier.Response
     ) {
         switch response {
-        case .open:
+        case .open, .showAll:
             plan { $0.opened(id) }
             guard case .session(let machine, let session) = target else { return }
-            path = [.session(SessionRef(machine: machine, session: session))]
+            let ref = SessionRef(machine: machine, session: session)
+            path = [.session(ref)]
+            // Then only the agent's own screen has it.
+            if response == .showAll, asked[ref]?.cut == true { path.append(.terminal(ref)) }
         case .answer(let index, let words):
             guard case .session(let id, let session) = target, let machine = machine(id: id),
                 // The answer is to what the notification showed, not to

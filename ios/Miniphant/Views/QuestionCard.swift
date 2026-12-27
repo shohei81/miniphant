@@ -52,7 +52,8 @@ struct QuestionCard: View {
     /// All there is to know before an answer.
     private func asked(_ question: Question) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
-            if question.cut { cut(question) }
+            // Without answers the button under it leads there already.
+            if question.cut, !question.choices.isEmpty { showsAll }
             heading(question)
             if writing == nil {
                 if let explanation = question.explanation {
@@ -99,17 +100,19 @@ struct QuestionCard: View {
         }
     }
 
-    /// The hub could not make out all of what is asked.
-    private func cut(_ question: Question) -> some View {
-        VStack(alignment: .leading, spacing: Space.x10) {
-            HStack(alignment: .top, spacing: Space.x8) {
-                Icon(.shieldAlert).foregroundStyle(Theme.danger)
-                Text("Not all of it is shown: look at the agent’s own screen")
-                    .type(.contentStrong).foregroundStyle(Theme.ink).neverCut()
+    /// The hub could not make out all of what is asked: the agent's own screen
+    /// has it.
+    private var showsAll: some View {
+        let offer = Text("Show all of it?").type(.contentStrong).foregroundStyle(Theme.ink)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.x12) {
+                offer
+                Spacer(minLength: 0)
+                Button("Show all", action: showsScreen).buttonStyle(.smallPill)
             }
-            // Else that is the answer's own button.
-            if !question.choices.isEmpty {
-                Button("Agent’s screen", action: showsScreen)
+            VStack(alignment: .leading, spacing: Space.x10) {
+                offer.neverCut()
+                Button("Show all", action: showsScreen)
                     .buttonStyle(.pill(.standard, height: height))
             }
         }

@@ -51,7 +51,7 @@ extension Question {
             Self.rows($0.name) == 1 && (kind == .question || $0.explanation == nil)
         }
         if fits { return (lines.joined(separator: "\n"), isSaid) }
-        // One row says that there is more.
+        // One row offers the rest.
         var (shown, room) = ([String](), Self.noticeRows - 1)
         for line in lines where room > 0 {
             var part = line
@@ -60,11 +60,8 @@ extension Question {
             room -= Self.rows(part)
             if part != line { break }
         }
-        let sign =
-            cut
-            ? String(localized: "Not all of it is shown: look at the agent’s own screen")
-            : String(localized: "Open Miniphant to see all of it")
-        return ((cut ? [sign] + shown : shown + [sign]).joined(separator: "\n"), false)
+        let offer = String(localized: "Show all of it?")
+        return ((cut ? [offer] + shown : shown + [offer]).joined(separator: "\n"), false)
     }
 
     private static let noticeRows = 6

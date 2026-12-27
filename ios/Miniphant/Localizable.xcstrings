@@ -3305,16 +3305,6 @@
         }
       }
     },
-    "Open Miniphant to see all of it" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Miniphantを開くと全体を確認できます"
-          }
-        }
-      }
-    },
     "Open Miniphant to see it" : {
       "localizations" : {
         "ja" : {
@@ -4041,6 +4031,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "接続したら送信"
+          }
+        }
+      }
+    },
+    "Show all" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全体を表示"
+          }
+        }
+      }
+    },
+    "Show all of it?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全体を表示しますか？"
           }
         }
       }

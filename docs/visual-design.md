@@ -856,9 +856,11 @@ the notification alike.
   the command, and its button *Show all* opens the agent's screen. The notification has
   answers where all of the command and of their labels shows, and *Show all* where not.
 - The iPhone does the same in 85 % of the room over the keyboard, three quarters of
-  the list on the first page. What the hub could not read whole says so first of all,
-  with `shield-alert` in danger. Answers that are long themselves scroll, too, in at
-  least two fifths of the card.
+  the list on the first page. What the hub could not read whole is offered first of
+  all: *Show all of it?*, 16 semibold, and *Show all*, a small button that opens the
+  agent's own screen. A notification without room for all has the same words and that
+  button. Answers that are long themselves scroll, too, in at least two fifths of the
+  card.
 - A question: `message-circle-question`, the question, and the answers as
   rows with a radio mark and their explanation. A tap chooses; the one the
   agent recommends is chosen from the start. *Answer*, filled, below them
