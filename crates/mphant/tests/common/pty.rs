@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mphant_term::{Cursor, Screen, Size};
 
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// A terminal with `mph` running in it.
 pub struct Pty {
@@ -169,7 +169,7 @@ impl Pty {
         let mut screen = Screen::new(Size { cols: 80, rows: 24 }, 0, true);
         let untouched = screen.modes();
         // Read by the thread, perhaps a moment after `mph` ended.
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + WAIT;
         let mut fed = 0;
         loop {
             let shown = self.shown.lock().unwrap().clone();

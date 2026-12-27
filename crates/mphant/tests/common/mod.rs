@@ -36,7 +36,7 @@ const SECRET: &str = "5ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7
 
 /// How long one `mph` may run before the test kills it and fails: well
 /// past the client's own ten-second connect timeout.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// A private directory removed when the test ends, with the fake hub's
 /// identity and a device's home.

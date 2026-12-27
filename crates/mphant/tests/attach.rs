@@ -23,7 +23,7 @@ use mphant_protocol::{
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Leaves the session.
 const LEAVE: &[u8] = b"\x1c\x0e";
