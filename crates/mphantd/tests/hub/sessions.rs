@@ -13,7 +13,7 @@ use mphant_protocol::stream::{Frame, WINDOW};
 use mphant_protocol::{
     AgentAccount, Changes, ChatMessage, Command, FileBody, Harness, MAX_TRANSFER_BYTES,
     MessageFile, NewSession, QuestionKind, Role, ServerMessage, Session, SessionStatus, SetUpStep,
-    StepKind, TerminalState, Viewport,
+    StepKind, TerminalState, UsageSpent, UsageSum, Viewport,
 };
 use mphant_term::{Screen, Size};
 use serde_json::json;
@@ -1390,6 +1390,39 @@ async fn usage_is_read_from_what_the_engines_recorded() {
         panic!("no usage");
     };
     assert_eq!(engines[1].windows[0].used_percent, 42);
+}
+
+#[tokio::test]
+async fn what_a_key_paid_is_told_for_the_day_of_the_device() {
+    let home = Home::new("spent");
+    let pi = home.user().join(".pi/agent");
+    std::fs::create_dir_all(pi.join("sessions")).unwrap();
+    let auth = json!({ "openrouter": { "type": "api_key", "key": "x" } });
+    std::fs::write(pi.join("auth.json"), auth.to_string()).unwrap();
+    let answer = json!({
+        "type": "message", "id": "a1", "timestamp": jiff::Timestamp::now().to_string(),
+        "message": { "role": "assistant", "provider": "openrouter",
+            "usage": { "input": 4, "output": 6, "cost": { "total": 0.25 } } }
+    });
+    std::fs::write(pi.join("sessions/a.jsonl"), format!("{answer}\n")).unwrap();
+    let hub = Hub::start(&home).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let zone = Some("Asia/Tokyo".into());
+    let ServerMessage::Usage { spent, .. } = tablet.ask(Command::Usage { zone }).await else {
+        panic!("no usage");
+    };
+    let sum = UsageSum {
+        cost: Some(250_000),
+        tokens: 10,
+        unpriced: 0,
+    };
+    let paid = UsageSpent {
+        harness: "pi".into(),
+        provider: "openrouter".into(),
+        today: sum,
+        month: sum,
+    };
+    assert_eq!(spent, [paid]);
 }
 
 /// One entry of the stand-in's transcript, the `n`th.

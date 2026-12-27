@@ -14,13 +14,14 @@ use rusqlite::{Connection, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::spent::Logins;
 use super::{id, in_order, lenient, millionths, plan, window};
 use crate::transcript::open;
 
 /// No window is longer, so nothing older says anything of now.
 const HISTORY_SECS: u64 = 31 * 24 * 60 * 60;
 /// How long omp may keep the file to itself before it is left alone.
-const PATIENCE: Duration = Duration::from_millis(200);
+pub(super) const PATIENCE: Duration = Duration::from_millis(200);
 
 pub(super) fn omp(db: &Path, now: u64) -> Vec<UsageReading> {
     if !db.exists() {
@@ -59,6 +60,21 @@ pub(super) fn provider(omp: &str) -> &str {
         "openai-codex" => "openai",
         other => other,
     }
+}
+
+/// Which of omp's logins are keys: their numbers, providers and kinds, never
+/// the column with the key.
+pub(super) fn logins(db: &Path) -> Option<Logins> {
+    if !db.exists() {
+        return None;
+    }
+    let db = open(db).ok()?;
+    db.busy_timeout(PATIENCE).ok()?;
+    let mut rows = db
+        .prepare("SELECT id, provider, credential_type FROM auth_credentials")
+        .ok()?;
+    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+    Logins::new(rows.ok()?.collect::<Result<_, _>>().ok()?, "api_key")
 }
 
 /// One limit as `usage_history` has it.

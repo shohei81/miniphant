@@ -1674,6 +1674,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         events: broadcast::Sender::new(EVENT_BACKLOG),
         notices: Mutex::new(seen::Notices::new()),
         followers: Mutex::new(HashMap::new()),
+        spending: Arc::default(),
         asks: Asks::new(),
         wanted: Wanted::new(),
         let_back: broadcast::Sender::new(16),

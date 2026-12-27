@@ -1204,10 +1204,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<u32>,
     },
-    /// Reads how much of each engine's usage windows is used, from what the
-    /// engines recorded on the hub's machine. Answered with
-    /// [`ServerMessage::Usage`]; nothing is asked of the engines to learn
-    /// it, so the numbers are as old as their last turn.
+    /// Reads how much of each account's limits is used, and what is paid by
+    /// use, from what the harnesses recorded on the hub's machine. Answered with
+    /// [`ServerMessage::Usage`]; nothing is asked of a harness or a provider to
+    /// learn it, so the numbers are as old as the harnesses' last turn.
     Usage {
         /// The device's time zone, e.g. `Asia/Tokyo`, by which *today* and this
         /// month began; the hub's own without it.

@@ -3,16 +3,20 @@
 //! carried out where it is served ([`crate::serve`]).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
-use mphant_protocol::{Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage};
+use mphant_protocol::{Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage, UsageSpent};
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 use crate::devices::Device;
 use crate::worktree::Reader;
 use crate::{Hub, files, transcript, usage, worktree};
 
 const MAX_READ_LINES: u32 = 2000;
+/// How long an answer waits for what is paid by use.
+const COUNTING: Duration = Duration::from_secs(3);
 
 /// Whether the device may send the command at all. A device paired
 /// read-only looks at what sessions show; it changes nothing, types
@@ -265,10 +269,12 @@ impl Hub {
                 let (files, turns) = terminals.diff(&session, turn).await?;
                 return Ok(ServerMessage::Diff { id, files, turns });
             }
-            Command::Usage { .. } => {
+            Command::Usage { zone } => {
                 let roots = self.config.transcripts.clone();
                 let now = jiff::Timestamp::now().as_second().try_into().unwrap_or(0);
-                let mut readings = spawn_blocking(move || usage::read(&roots, now)).await?;
+                let readings = spawn_blocking(move || usage::read(&roots, now));
+                let (readings, spent) = tokio::join!(readings, self.spent(now, zone));
+                let mut readings = readings?;
                 if !reader.control() {
                     usage::leave_out_names(&mut readings);
                 }
@@ -276,7 +282,7 @@ impl Hub {
                     id,
                     engines: usage::engines(&readings),
                     readings,
-                    spent: Vec::new(),
+                    spent: spent?,
                 });
             }
             Command::Diagnostics => {
@@ -314,5 +320,20 @@ impl Hub {
             | Command::AnswerAsk { .. } => unreachable!("carried out by the connection"),
         }
         Ok(ServerMessage::Done { id, notice })
+    }
+
+    /// What the harnesses used by key. The first time a month of conversations
+    /// may have to be read for it: that goes on when the answer does not wait
+    /// for it any longer, and a later one has it.
+    async fn spent(&self, now: u64, zone: Option<String>) -> Result<Vec<UsageSpent>> {
+        let roots = self.config.transcripts.clone();
+        let read = async {
+            let mut spending = self.spending.clone().lock_owned().await;
+            spawn_blocking(move || spending.read(&roots, now, zone.as_deref())).await
+        };
+        match timeout(COUNTING, read).await {
+            Ok(spent) => Ok(spent?),
+            Err(_) => Ok(Vec::new()),
+        }
     }
 }

@@ -12,8 +12,13 @@
 //! Only these numbers and whose they are is read out of the files. Devices get
 //! hashes of the ids, by which they know the same account on two machines, and
 //! names only with control access.
+//!
+//! What is paid by use is in [`spent`].
 
 mod omp;
+mod spent;
+
+pub(crate) use spent::Spending;
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};

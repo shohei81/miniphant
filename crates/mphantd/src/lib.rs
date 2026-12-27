@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
 use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 
@@ -117,6 +117,8 @@ struct Hub {
     /// Ways to machines that were let in both ways, each for the app with
     /// this digest.
     let_back: broadcast::Sender<(String, mphant_protocol::Introduced)>,
+    /// What was counted of what the harnesses use by key.
+    spending: Arc<AsyncMutex<usage::Spending>>,
     /// Changes in followed sessions' conversations.
     session_events: broadcast::Sender<follow::SessionEvent>,
 }
