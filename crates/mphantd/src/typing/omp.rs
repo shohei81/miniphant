@@ -284,17 +284,32 @@ pub(super) fn read(look: &Look) -> Field {
     };
     let row = |at: usize| look.row(at);
     let closes = |at: usize| row(at).starts_with('╰') && row(at).ends_with('╯');
+    let boxed = |bottom: usize| {
+        let top = (0..bottom).rev().find(|&at| row(at).starts_with('╭'))?;
+        titled(row(top)).then_some(top)
+    };
     let asks = look.title.starts_with("π !");
     if asks {
-        let asked = (0..=end).rev().filter(|&at| closes(at)).find_map(|bottom| {
-            let top = (0..bottom).rev().find(|&at| row(at).starts_with('╭'))?;
-            titled(row(top)).then_some(top)
-        });
-        if let Some(top) = asked {
+        let mut boxes = (0..=end).rev().filter(|&at| closes(at));
+        if let Some(top) = boxes.find_map(boxed) {
             return Field::dialog(top, end);
         }
     }
     let cursor = look.cursor;
+    if !cursor.visible {
+        // What goes back in the conversation has all of the screen, its keys
+        // over a rule at the end.
+        if end > 0 && rule(row(end)) && row(end - 1).contains("  ↑/↓ step  ") {
+            return Field::dialog(0, end);
+        }
+        // A list ends the main screen, and a field may be left above it.
+        if !look.alternate
+            && closes(end)
+            && let Some(top) = boxed(end)
+        {
+            return Field::dialog(top, end);
+        }
+    }
     let field = match cursor.visible {
         true => framed(look, cursor.row.min(end), end),
         // Something else has the keyboard, such as a list of its agents.

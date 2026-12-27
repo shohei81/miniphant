@@ -82,9 +82,24 @@ STATES = {
         "type slow\nstill 200\nkey enter\nuntil word word word\n"
         "type draft\nuntil draft\nkey esc\nuntil NORMAL\nstill 20\n",
     ),
+    "resume": (
+        "the list of conversations",
+        "type hello\nstill 200\nkey enter\nuntil three\nstill 700\n"
+        "type /resume\nstill 300\nkey enter\nuntil select\nstill 300\n",
+    ),
+    "switch": (
+        "the models for this session",
+        "type /switch\nstill 300\nkey enter\nuntil quick role\nstill 300\n",
+    ),
+    "rewind": (
+        "the messages to go back to",
+        "type hello\nstill 200\nkey enter\nuntil three\nstill 700\n"
+        "type /branch\nstill 300\nkey enter\nuntil step\nstill 300\n",
+    ),
 }
 EACH = ["insert", "lines", "menu", "working-normal"]
 ASKS = ["permission", "question", "working"]
+LISTS = ["resume", "switch", "rewind"]
 
 
 def shape(name):
@@ -123,6 +138,7 @@ LOOKS = {
     ),
     # On a screen of its own, as only its settings are else.
     "fullscreen": (shape("band") + "tui: { screen: fullscreen }\n", EACH + ASKS),
+    "band": (shape("band"), LISTS),
     # The lower edge has a row of its own.
     "ime": (shape("box") + "tui: { imeSafeCursor: true }\n", ["insert", "lines"]),
     "drawn-cursor": (shape("band") + "showHardwareCursor: false\n", ["insert", "lines"]),

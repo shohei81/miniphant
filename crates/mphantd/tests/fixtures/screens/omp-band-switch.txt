@@ -1,0 +1,37 @@
+# omp 19.8.14, band: the models for this session
+reads Plain, input 16-29 dialog
+holds [null,null]
+cursor 29 0 bar hidden
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Start your prompt with `!` to run it as bash — `!!` runs it without
+                                    adding the output to context
+
+
+ π > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶──6%────────────────────────╎──┃─────200K─
+╰─                                                                      ⇧⇥ to change thinking effort
+
+
+
+╭─ Switch Model ───────────────────────────────────────────────────────────────────────────────────╮
+│  Session-only switch — role models stay unchanged · no thinking                                  │
+│  🔍 >                                                                                            │
+│                                                                                                  │
+│ ❯ Scripted  Local models ●                                            0.0s 705t/s  200k ◫  free  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│   local/scripted · 200k ctx · 8.2k out · free per M · ~705t/s · 0.0s ttft                        │
+│   ● current · ● default ◒ · ○ smol · ○ slow · ○ tiny · ○ memory · ○ widget · ○ judge             │
+│ ↑/↓ models · ⏎ use for this session · ⇥ provider · ←/→ thinking · type to search · @ quick role… │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

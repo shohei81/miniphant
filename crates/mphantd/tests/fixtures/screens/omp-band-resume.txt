@@ -1,0 +1,37 @@
+# omp 19.8.14, band: the list of conversations
+reads Plain, input 0-29 dialog
+holds [null,null]
+cursor 29 0 bar hidden
+alternate true
+title π > work
+---
+╭─ Resume Session (current folder) ────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ >                                                                                                │
+│                                                                                                  │
+│ ❯ hello current                                                      now  52.0KB  local/scripted │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│ [⌫/⌦ delete · F2 rename · ⌥K pin · ⏎ select · ⇥ all projects · ⎋ cancel]                         │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
