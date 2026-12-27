@@ -60,13 +60,16 @@ func picture(width: Int, height: Int, _ color: NSColor = .red) throws -> Data {
     // Nothing is drawn before it was laid out in a window.
     _ = try await first()
     // The first is taken out of the message, and another one put in.
+    let parts = [\NSColor.redComponent, \.greenComponent, \.blueComponent]
     for (files, shown) in [
-        ([red, blue], NSColor.red), ([blue], .blue), ([green, blue], .green), ([red], .red),
+        ([red, blue], \NSColor.redComponent), ([blue], \.blueComponent),
+        ([green, blue], \.greenComponent), ([red], \.redComponent),
     ] {
         host.rootView = tiles(files)
         let color = try #require(try await first().usingColorSpace(.sRGB))
-        for part in [\NSColor.redComponent, \.greenComponent, \.blueComponent] {
-            #expect(abs(color[keyPath: part] - shown[keyPath: part]) < 0.35, "\(color), not \(shown)")
+        // Each display draws a shade of its own.
+        for part in parts where part != shown {
+            #expect(color[keyPath: shown] - color[keyPath: part] > 0.3, "\(color)")
         }
     }
 }
