@@ -1740,6 +1740,7 @@ impl Desk {
             title: question.title.clone(),
             text: question.text.clone(),
             code: question.code.clone(),
+            cut: question.cut,
             choices: question
                 .choices
                 .iter()

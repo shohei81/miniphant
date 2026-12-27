@@ -911,6 +911,7 @@ fn the_sidebar_tells_what_matters_now() {
         title: Some("Bash command".into()),
         text: "Do you want to proceed?".into(),
         code: Some("cargo test\n--all".into()),
+        cut: false,
         choices: Vec::new(),
         seen: "q".into(),
     };

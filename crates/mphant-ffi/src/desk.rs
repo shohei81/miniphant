@@ -318,6 +318,7 @@ impl Same<Question> for DeskQuestion {
             title: self.title,
             text: self.text,
             code: self.code,
+            cut: self.cut,
             choices: self.choices.into_iter().map(choice).collect(),
             seen: self.seen,
         }
@@ -336,6 +337,7 @@ impl Same<Question> for DeskQuestion {
             title: question.title,
             text: question.text,
             code: question.code,
+            cut: question.cut,
             choices: question.choices.into_iter().map(choice).collect(),
             seen: question.seen,
         }
@@ -1450,6 +1452,10 @@ pub struct DeskQuestionCard {
     pub title: Option<String>,
     pub text: String,
     pub code: Option<String>,
+    /// Not all of what it would do is here: the card says to look at the
+    /// agent's own screen.
+    #[uniffi(default = false)]
+    pub cut: bool,
     pub choices: Vec<DeskCardChoice>,
     pub chosen: u32,
     /// The user writes his own words for the chosen answer:
@@ -2972,6 +2978,7 @@ mod tests {
             title: Some("Bash command".into()),
             text: "Run this command?".into(),
             code: Some("rm -r build".into()),
+            cut: true,
             choices: vec![
                 Choice {
                     label: "Yes, always".into(),

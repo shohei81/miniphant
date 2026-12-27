@@ -1835,6 +1835,10 @@ pub struct Question {
     /// The command it would run, or the change it would make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Not all of what it would do is here: the agent's screen does not show
+    /// it, and its transcript does not tell for certain. A device says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     /// The answers the screen offers, in order; empty when it shows none
     /// the hub makes out.
     pub choices: Vec<Choice>,

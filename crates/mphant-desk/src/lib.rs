@@ -213,6 +213,8 @@ pub struct Question {
     pub text: String,
     /// The command or change it is about.
     pub code: Option<String>,
+    /// Not all of what it would do is here.
+    pub cut: bool,
     /// Empty when the hub makes out none: the agent's own dialog is shown.
     pub choices: Vec<Choice>,
     /// Stands for this question, for [`Effect::Answer`].
@@ -1606,6 +1608,9 @@ pub struct QuestionCard {
     pub title: Option<String>,
     pub text: String,
     pub code: Option<String>,
+    /// Not all of what it would do is here: the card says to look at the
+    /// agent's own screen.
+    pub cut: bool,
     pub choices: Vec<CardChoice>,
     pub chosen: u32,
     /// The user writes his own words for the chosen answer:

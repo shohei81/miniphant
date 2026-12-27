@@ -90,6 +90,7 @@ fn asks(text: String, choices: Vec<Choice>) -> Question {
         title: None,
         text,
         code: None,
+        cut: false,
         choices,
         seen: String::new(),
     }

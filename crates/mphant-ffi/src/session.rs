@@ -444,6 +444,10 @@ pub struct Question {
     pub text: String,
     /// The command or change it is about.
     pub code: Option<String>,
+    /// Not all of what it would do is here: the card says to look at the
+    /// agent's own screen.
+    #[uniffi(default = false)]
+    pub cut: bool,
     /// The answers the screen offers, in order; empty when the hub makes
     /// out none.
     pub choices: Vec<Choice>,
