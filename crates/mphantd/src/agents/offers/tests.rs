@@ -21,6 +21,7 @@ fn harness(name: &str, account: AgentAccount) -> Harness {
         default_model: Some("big".into()),
         default_effort: None,
         detail: None,
+        why: None,
         steps: Vec::new(),
         resumes: false,
         switches: false,
@@ -40,23 +41,41 @@ fn only_what_is_listed_is_taken_and_a_refusal_says_what_is() {
     assert_eq!(refused(Some("big"), Some("high")), None);
     assert_eq!(refused(None, Some("low")), None);
     assert_eq!(
-        refused(Some("huge"), None).as_deref(),
-        Some("Take one of the models of Claude Code, not `huge`. It has big, small.")
+        refused(Some("huge"), None),
+        Some(Refused(
+            Why::NoSuchModel {
+                agent: "Claude Code".into(),
+                has: vec!["big".into(), "small".into()]
+            },
+            "Take one of the models of Claude Code, not `huge`. It has big, small.".into()
+        ))
     );
     assert_eq!(
-        refused(None, Some("max")).as_deref(),
-        Some("Take one of the efforts of BIG, not `max`. It has low, high.")
+        refused(None, Some("max")),
+        Some(Refused(
+            Why::NoSuchEffort {
+                model: "BIG".into(),
+                has: vec!["low".into(), "high".into()]
+            },
+            "Take one of the efforts of BIG, not `max`. It has low, high.".into()
+        ))
     );
     assert_eq!(
-        refused(Some("small"), Some("low")).as_deref(),
-        Some("Leave the effort out: SMALL takes none.")
+        refused(Some("small"), Some("low")),
+        Some(Refused(
+            Why::NoSuchEffort {
+                model: "SMALL".into(),
+                has: Vec::new()
+            },
+            "Leave the effort out: SMALL takes none.".into()
+        ))
     );
     let unknown = Harness {
         default_model: None,
         ..claude.clone()
     };
     let why = refusal(&unknown, None, Some("low")).unwrap();
-    assert!(why.starts_with("Choose a model"), "{why}");
+    assert!(matches!(why.0, Why::ModelToo { .. }), "{why}");
     let many = (0..20).map(|n| n.to_string()).collect::<Vec<_>>();
     assert!(has(many.iter().map(String::as_str)).ends_with("11 and 8 more."));
 }
@@ -65,12 +84,16 @@ fn only_what_is_listed_is_taken_and_a_refusal_says_what_is() {
 fn grok_is_started_only_when_it_is_surely_signed_in() {
     let refused = |account| refusal(&harness("grok", account), None, None);
     assert_eq!(refused(signed_in()), None);
-    assert!(
-        refused(AgentAccount::SignedOut)
-            .unwrap()
-            .starts_with("Sign in to Grok")
+    let why = |account| refused(account).unwrap().0;
+    let agent = || named("grok").unwrap().title.to_owned();
+    assert_eq!(
+        why(AgentAccount::SignedOut),
+        Why::SignedOut { agent: agent() }
     );
-    assert!(refused(AgentAccount::Unknown).is_some());
+    assert_eq!(
+        why(AgentAccount::Unknown),
+        Why::MaybeSignedOut { agent: agent() }
+    );
     let codex = harness("codex", AgentAccount::SignedOut);
     assert_eq!(refusal(&codex, None, None), None);
 }

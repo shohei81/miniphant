@@ -3,19 +3,19 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mphant_client::{StartOptions, StepDetail, WaitingPrompt, WantsIn};
+use mphant_client::{StepDetail, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, Choice, ChoiceKind, Conversation, DeviceKind,
-    FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role, SessionStatus,
-    SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
+    FolderEntry, InputArea, NewWorktree, Question, QuestionKind, Role, SessionStatus, SetUpStep,
+    StepKind, Subagent, SubagentStatus, TerminalState, Typing,
 };
 
 use crate::circle::{Circle, CircleDevice, Joining, Newcomer};
 use crate::palette::ColorPalette;
 use crate::prompts::Unsent;
-use crate::session::WorkingChanges;
+use crate::session::{Harness, StartOptions, WorkingChanges};
 use crate::words;
 
 pub type DeskAccept = mphant_desk::Accept;

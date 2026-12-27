@@ -140,7 +140,7 @@ pub fn explain(trouble: Trouble, said: impl fmt::Display) -> String {
     if !said.trim().is_empty() {
         eprintln!("miniphant: {}", said.trim());
     }
-    trouble::explain(trouble, &said, tr(false, true))
+    trouble::explain(&trouble, &said, tr(false, true))
 }
 
 /// A connection's failure.
@@ -149,7 +149,7 @@ pub fn message(error: &mphant_client::Error) -> String {
 }
 
 pub fn refused(refusal: &Refusal) -> String {
-    explain(Trouble::Refused(refusal.why), refusal)
+    explain(Trouble::Refused(refusal.why.clone()), refusal)
 }
 
 /// The same for what a program said.

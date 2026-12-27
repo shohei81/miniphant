@@ -114,6 +114,7 @@ final class AppModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        speak(japanese: speaksJapanese)
         preferences = Preferences(defaults)
         planner = NotificationPlanner(
             enabled: preferences.notified, words: speaksJapanese ? .japanese : .english)

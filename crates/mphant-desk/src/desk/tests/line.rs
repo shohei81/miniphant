@@ -584,7 +584,7 @@ fn a_file_that_is_not_there_leads_to_those_named_like_it() {
     };
     let said = "`src/lib.rx` is not there: No such file or directory (os error 2)";
     let missing = Trouble::Refused(Some(Why::Missing));
-    let problem = trouble::explain(missing, said, true);
+    let problem = trouble::explain(&missing, said, true);
     let found = app.desk.failed(window, &problem).effects;
     assert!(
         matches!(&found[..], [Effect::Find { query, .. }] if query == "lib"),

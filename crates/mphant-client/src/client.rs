@@ -929,7 +929,7 @@ impl Downloads {
                 self.end(channel, Ok(Err(refusal)));
             }
             ServerMessage::Failed { message, why, .. } => {
-                let (message, why) = (message.clone(), *why);
+                let (message, why) = (message.clone(), why.clone());
                 self.end(channel, Ok(Err(Refusal { message, why })));
             }
             other => {
@@ -1275,7 +1275,7 @@ async fn pump(
                             following.remove(&session);
                         }
                         if let ServerMessage::Failed { message, why, .. } = &reply {
-                            let (message, why) = (message.clone(), *why);
+                            let (message, why) = (message.clone(), why.clone());
                             terminals.refused(id, Refusal { message, why });
                         }
                         if let Some((channel, answer)) = uploads.0.remove(&id) {

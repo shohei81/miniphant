@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use super::said::{Asked, Env, Models, Said, opencode_effort};
 use super::uses::Listed;
 use super::{KNOWN, Known, isolate, plain, set_up_command};
-use crate::refusal::refuse;
+use crate::refusal::Refused;
 use crate::{files, transcript};
 
 /// How long an answer waits for what is being asked.
@@ -124,6 +124,7 @@ impl Offers {
                 default_model: None,
                 default_effort: None,
                 detail: None,
+                why: None,
                 steps: Vec::new(),
                 resumes: transcript::AGENTS.contains(&known.name),
                 switches: switches(known),
@@ -269,6 +270,7 @@ impl Offers {
                     default,
                     default_effort,
                     detail,
+                    why,
                     names,
                     windows,
                 } = models;
@@ -279,6 +281,7 @@ impl Offers {
                 harness.default_model = default;
                 harness.default_effort = default_effort;
                 harness.detail = detail;
+                harness.why = why;
             }
         });
     }
@@ -300,8 +303,8 @@ impl Offers {
             self.ask_one(harness).await;
         }
         let about = self.of(harness);
-        if let Some(why) = refusal(&about, model, effort) {
-            refuse!(Why::Model, "{why}");
+        if let Some(refused) = refusal(&about, model, effort) {
+            return Err(refused.into());
         }
         // Its effort belongs to a model it is told as well.
         let needs_model = harness.name == "opencode" && effort.is_some();
@@ -436,6 +439,9 @@ fn find(harnesses: &mut [Harness], env: &Env, installed: &HashSet<&'static str>)
             harness.models = Vec::new();
             harness.default_model = None;
             harness.default_effort = None;
+            harness.why = missed.then(|| Why::NotOnPath {
+                program: known.program.to_owned(),
+            });
             harness.detail = missed.then(|| {
                 format!(
                     "Put the folder of `{}` on your PATH, so that a new shell finds it.",
@@ -443,7 +449,7 @@ fn find(harnesses: &mut [Harness], env: &Env, installed: &HashSet<&'static str>)
                 )
             });
         } else if !harness.installed {
-            harness.detail = None;
+            (harness.detail, harness.why) = (None, None);
         }
         harness.installed = there;
         let step = if there {
@@ -457,20 +463,23 @@ fn find(harnesses: &mut [Harness], env: &Env, installed: &HashSet<&'static str>)
 }
 
 /// Why a harness cannot be started so, in a sentence to show.
-fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Option<String> {
+fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Option<Refused> {
     let title = &harness.title;
+    let agent = || title.clone();
     if harness.name == "grok" {
         match harness.account {
             AgentAccount::SignedIn { .. } => {}
             AgentAccount::SignedOut => {
-                return Some(format!(
+                let said = format!(
                     "Sign in to {title} first: starting it signed out would open a browser."
-                ));
+                );
+                return Some(Refused(Why::SignedOut { agent: agent() }, said));
             }
             AgentAccount::Unknown => {
-                return Some(format!(
+                let said = format!(
                     "Try again, or start {title} in a shell: it did not say whether it is signed in, and signed out it would open a browser."
-                ));
+                );
+                return Some(Refused(Why::MaybeSignedOut { agent: agent() }, said));
             }
         }
     }
@@ -479,27 +488,41 @@ fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Opti
         && find(id).is_none()
     {
         if harness.models.is_empty() {
-            let why = harness.detail.as_deref();
-            let why = why.unwrap_or("It did not say which models it has.");
-            return Some(format!("Start {title} without a model. {why}"));
+            let detail = harness.detail.as_deref();
+            let detail = detail.unwrap_or("It did not say which models it has.");
+            let why = harness.why.clone().unwrap_or_else(|| Why::NoModels {
+                agent: agent(),
+                version: None,
+                lists: None,
+            });
+            let said = format!("Start {title} without a model. {detail}");
+            return Some(Refused(why, said));
         }
         let ids = harness.models.iter().map(|model| model.id.as_str());
-        return Some(format!(
+        let why = Why::NoSuchModel {
+            agent: agent(),
+            has: named(ids.clone()),
+        };
+        let said = format!(
             "Take one of the models of {title}, not `{id}`. {}",
             has(ids)
-        ));
+        );
+        return Some(Refused(why, said));
     }
     let effort = effort?;
     let Some(used) = model.or(harness.default_model.as_deref()).and_then(find) else {
-        return Some(format!(
-            "Choose a model of {title} too: which efforts there are depends on it."
-        ));
+        let said = format!("Choose a model of {title} too: which efforts there are depends on it.");
+        return Some(Refused(Why::ModelToo { agent: agent() }, said));
     };
     let AgentModel { title, efforts, .. } = used;
     if efforts.iter().any(|known| known == effort) {
         return None;
     }
-    Some(if efforts.is_empty() {
+    let why = Why::NoSuchEffort {
+        model: title.clone(),
+        has: named(efforts.iter().map(String::as_str)),
+    };
+    let said = if efforts.is_empty() {
         format!("Leave the effort out: {title} takes none.")
     } else {
         let efforts = efforts.iter().map(String::as_str);
@@ -507,7 +530,12 @@ fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Opti
             "Take one of the efforts of {title}, not `{effort}`. {}",
             has(efforts)
         )
-    })
+    };
+    Some(Refused(why, said))
+}
+
+fn named<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    names.take(NAMED).map(str::to_owned).collect()
 }
 
 fn has<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {

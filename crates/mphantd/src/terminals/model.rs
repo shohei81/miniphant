@@ -137,7 +137,9 @@ impl Terminals {
         let title = known.title;
         if !switches(known) {
             refuse!(
-                Why::Model,
+                Why::ModelAtStart {
+                    agent: title.to_owned()
+                },
                 "Choose the model when you start {title}: it takes no other while it runs."
             );
         }
@@ -148,7 +150,12 @@ impl Terminals {
                 let too = format!(
                     "Choose a model of {title} too: which efforts there are depends on it."
                 );
-                Refused(Why::Model, too)
+                Refused(
+                    Why::ModelToo {
+                        agent: title.to_owned(),
+                    },
+                    too,
+                )
             })?;
         offers.check(known, Some(id), effort).await?;
         // Where a model is named without an effort, some begin with the

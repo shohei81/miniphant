@@ -1,87 +1,80 @@
-//! What an app shows when something went wrong. The macOS app gets a sentence in
-//! its language, made in one place with the one on Linux; the phones what the hub
-//! said.
+//! What an app shows when something went wrong: a sentence in its language, made
+//! in one place for all apps, that says what helps. Where no kind is known, a
+//! phone shows what the hub said; the macOS app keeps that for `:messages`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mphant_client::{Error, Refusal};
+use mphant_protocol::trouble::{Trouble, Why};
 
 use crate::hub::HubError;
 
-#[cfg(feature = "desktop")]
-mod desktop {
-    use std::sync::atomic::{AtomicBool, Ordering};
+static JAPANESE: AtomicBool = AtomicBool::new(false);
 
-    use mphant_desk::trouble::{Trouble, explain};
-
-    use crate::hub::HubError;
-
-    static JAPANESE: AtomicBool = AtomicBool::new(false);
-
-    /// The app's language: [`crate::Desk::set_japanese`].
-    pub fn speak(japanese: bool) {
-        JAPANESE.store(japanese, Ordering::Relaxed);
-    }
-
-    pub fn of(trouble: Trouble, said: &str) -> String {
-        explain(trouble, said, JAPANESE.load(Ordering::Relaxed))
-    }
-
-    pub fn of_failure(error: &HubError) -> String {
-        let trouble = match error {
-            HubError::Unreachable { .. } | HubError::Closed { .. } => Trouble::Away,
-            HubError::Untrusted { .. } => Trouble::Untrusted,
-            HubError::Rejected | HubError::InvalidLogin { .. } => Trouble::Rejected,
-            HubError::Outdated => Trouble::Outdated,
-            HubError::Protocol { .. } => Trouble::Other,
-            HubError::Refused(refusal) => Trouble::Refused(refusal.why),
-        };
-        of(trouble, &error.said())
-    }
-
-    /// The sentence for what the system or a program said, which is kept for
-    /// `:messages`.
-    #[uniffi::export]
-    pub fn explain_failure(said: String) -> String {
-        of(Trouble::Other, &said)
-    }
+/// The language of every sentence that says why something did not happen:
+/// English, or Japanese. Say it as the app starts, and when it changes.
+#[uniffi::export]
+pub fn speak(japanese: bool) {
+    JAPANESE.store(japanese, Ordering::Relaxed);
 }
 
-#[cfg(feature = "desktop")]
-pub(crate) use desktop::speak;
+fn of(trouble: &Trouble, said: String) -> String {
+    let japanese = JAPANESE.load(Ordering::Relaxed);
+    #[cfg(feature = "desktop")]
+    return mphant_desk::trouble::explain(trouble, &said, japanese);
+    #[cfg(not(feature = "desktop"))]
+    trouble.sentence(japanese).unwrap_or(said)
+}
 
 pub(crate) fn error(error: &Error) -> String {
+    of(&error.trouble(), error.to_string())
+}
+
+pub(crate) fn failure(error: &HubError) -> String {
+    let trouble = match error {
+        HubError::Unreachable { .. } | HubError::Closed { .. } => Trouble::Away,
+        HubError::Untrusted { .. } => Trouble::Untrusted,
+        HubError::Rejected | HubError::InvalidLogin { .. } => Trouble::Rejected,
+        HubError::Outdated => Trouble::Outdated,
+        HubError::Protocol { .. } => Trouble::Other,
+        HubError::Refused(refusal) => Trouble::Refused(refusal.why.clone()),
+    };
+    of(&trouble, error.said())
+}
+
+pub(crate) fn refusal(refusal: &Refusal) -> String {
+    of(
+        &Trouble::Refused(refusal.why.clone()),
+        refusal.message.clone(),
+    )
+}
+
+/// Why there is no connection: beside what the app says of it itself, so on a
+/// phone as it was said.
+pub(crate) fn status(error: &Error) -> String {
     #[cfg(feature = "desktop")]
-    return desktop::of(error.trouble(), &error.to_string());
+    return self::error(error);
     #[cfg(not(feature = "desktop"))]
     error.to_string()
 }
 
-pub(crate) fn failure(error: &HubError) -> String {
-    #[cfg(feature = "desktop")]
-    return desktop::of_failure(error);
-    #[cfg(not(feature = "desktop"))]
-    error.said()
+/// What the hub says of an agent.
+pub(crate) fn note(why: Option<Why>, said: Option<String>) -> Option<String> {
+    let said = said?;
+    let sentence = why.and_then(|why| why.sentence(JAPANESE.load(Ordering::Relaxed)));
+    Some(sentence.unwrap_or(said))
 }
 
-pub(crate) fn refusal(refusal: &Refusal) -> String {
-    #[cfg(feature = "desktop")]
-    return desktop::of(
-        mphant_desk::trouble::Trouble::Refused(refusal.why),
-        &refusal.message,
-    );
-    #[cfg(not(feature = "desktop"))]
-    refusal.message.clone()
-}
-
-/// Of anything else that was said.
+/// The sentence for what the system or a program said, which is kept for
+/// `:messages`.
 #[cfg(feature = "desktop")]
-pub(crate) fn other(said: String) -> String {
-    refusal(&said.into())
+#[uniffi::export]
+pub fn explain_failure(said: String) -> String {
+    of(&Trouble::Other, said)
 }
 
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
-    use mphant_desk::trouble::Why;
-
     use super::*;
 
     #[test]
@@ -94,7 +87,7 @@ mod tests {
             shown(Error::Protocol("what?".into())),
             shown(Error::Outdated),
             shown(Error::Rejected),
-            desktop::explain_failure("Error: it burns".into()),
+            explain_failure("Error: it burns".into()),
         ];
         let message = "`lib.rx` is not there: No such file or directory (os error 2)";
         for why in [None, Some(Why::Missing), Some(Why::Uncommitted)] {

@@ -69,7 +69,7 @@ impl From<hosts::HostError> for HostError {
             E::HubStopped => Self::HubStopped,
             E::ForwardingOff => Self::ForwardingOff,
             E::Failed(said) => Self::Failed {
-                reason: words::other(said),
+                reason: words::explain_failure(said),
             },
             E::Unreachable(said) => Self::Unreachable {
                 reason: words::error(&mphant_client::Error::Unreachable(said)),

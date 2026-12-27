@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use mphant_protocol::{AgentAccount, AgentModel};
+use mphant_protocol::{AgentAccount, AgentModel, Why};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -53,6 +53,8 @@ pub(crate) struct Models {
     pub default_effort: Option<String>,
     /// Why there are none to choose from.
     pub detail: Option<String>,
+    /// The kind of that.
+    pub why: Option<Why>,
     /// Other names it has for them ([`super::Listed::names`]).
     pub names: Vec<(String, String)>,
     /// How many tokens each takes ([`super::Listed::windows`]), as far as it
@@ -323,6 +325,11 @@ impl Asked<'_> {
             return Said {
                 models: version.is_some().then(|| Models {
                     detail: Some(detail.to_owned()),
+                    why: Some(Why::NoModels {
+                        agent: "opencode".to_owned(),
+                        version: version.clone(),
+                        lists: Some("1".to_owned()),
+                    }),
                     ..Models::default()
                 }),
                 version,

@@ -6,13 +6,12 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 
-use mphant_client::{Answered, Folders, FoundConversations, Opened, StartOptions, StepDetail};
+use mphant_client::{Answered, Folders, FoundConversations, Opened, StepDetail};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
-    ContextUse, Conversation, EngineUsage, FolderEntry, FoundConversation, Harness, InputArea,
-    KnownFolder, MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus,
-    SetUpStep, Step, StepKind, Subagent, SubagentStatus, TerminalState, Typing, UsageWindow,
-    Viewport,
+    ContextUse, Conversation, EngineUsage, FolderEntry, FoundConversation, InputArea, KnownFolder,
+    MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step,
+    StepKind, Subagent, SubagentStatus, TerminalState, Typing, UsageWindow, Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -209,7 +208,7 @@ pub struct InputArea {
 }
 
 /// What sessions can be started with on a machine.
-#[uniffi::remote(Record)]
+#[derive(uniffi::Record)]
 pub struct StartOptions {
     /// The home folder there, which `~` stands for.
     pub home: String,
@@ -224,7 +223,7 @@ pub struct StartOptions {
 }
 
 /// A coding agent the hub can start.
-#[uniffi::remote(Record)]
+#[derive(uniffi::Record)]
 pub struct Harness {
     /// What [`Hub::new_session`] and [`Session::agent`] call it, e.g.
     /// `claude`.
@@ -257,6 +256,36 @@ pub struct Harness {
     pub resumes: bool,
     #[uniffi(default = false)]
     pub switches: bool,
+}
+
+impl From<mphant_client::StartOptions> for StartOptions {
+    fn from(options: mphant_client::StartOptions) -> Self {
+        Self {
+            home: options.home,
+            harnesses: options.harnesses.into_iter().map(Into::into).collect(),
+            folders: options.folders,
+            more: options.more,
+        }
+    }
+}
+
+impl From<mphant_protocol::Harness> for Harness {
+    fn from(harness: mphant_protocol::Harness) -> Self {
+        Self {
+            name: harness.name,
+            title: harness.title,
+            installed: harness.installed,
+            version: harness.version,
+            account: harness.account,
+            models: harness.models,
+            default_model: harness.default_model,
+            default_effort: harness.default_effort,
+            detail: words::note(harness.why, harness.detail),
+            steps: harness.steps,
+            resumes: harness.resumes,
+            switches: harness.switches,
+        }
+    }
 }
 
 /// Whether the user is signed in to a harness.
@@ -679,7 +708,7 @@ pub trait SessionChatListener: Send + Sync {
 impl Hub {
     /// What sessions can be started with on the machine.
     pub async fn start_options(&self) -> Result<StartOptions, HubError> {
-        reply(self.client.start_options().await)
+        reply(self.client.start_options().await).map(Into::into)
     }
 
     /// The folders in `path`, an absolute folder of the machine or `~`.

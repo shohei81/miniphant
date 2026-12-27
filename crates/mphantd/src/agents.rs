@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use mphant_protocol::SetUpStep;
+use mphant_protocol::{SetUpStep, Why};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use crate::refusal::Refused;
 use crate::store;
 
 mod offers;
@@ -573,7 +574,10 @@ fn settings(agent: &Known, choice: &Choice) -> Result<Option<(&'static str, Stri
                 .ok()
                 .filter(Value::is_object)
                 .with_context(|| {
-                    format!("`{name}` is set and no JSON, so no choice can be added to it.")
+                    let said =
+                        format!("`{name}` is set and no JSON, so no choice can be added to it.");
+                    let variable = name.to_owned();
+                    Refused(Why::BadSettings { variable }, said)
                 })?;
             merge(&mut own, made);
             own
@@ -647,10 +651,12 @@ pub(crate) fn set_up(agent: &Known, step: SetUpStep, shell: &str) -> Result<Star
             SetUpStep::Install => "install",
             SetUpStep::SignIn => "sign in to",
         };
-        format!("Miniphant does not know how to {what} {}", agent.title)
+        let said = format!("Miniphant does not know how to {what} {}", agent.title);
+        let agent = agent.title.to_owned();
+        Refused(Why::SetUpByHand { agent }, said)
     })?;
     let script = format!(
-        "{command}\n[ $? = 0 ] || {{ printf '\\n%s\\n' 'That did not work. Enter closes this.'; read -r _; }}\n"
+        "{command}\n[ $? = 0 ] || {{ printf '\\n%s\\n' 'Enter closes this, then try again.'; read -r _; }}\n"
     );
     let runs = if plain(shell) { shell } else { "/bin/sh" };
     let argv = [runs, "-l", "-i", "-c", "exec /bin/sh -c \"$MPHANT_SET_UP\""];
@@ -1578,7 +1584,7 @@ exit
                 .contains("codex login --device-auth")
         );
         assert_eq!(runs("echo in"), "in\n");
-        assert_eq!(runs("false"), "\nThat did not work. Enter closes this.\n");
+        assert_eq!(runs("false"), "\nEnter closes this, then try again.\n");
         assert!(set_up(named("amp").unwrap(), SetUpStep::Install, "/bin/sh").is_err());
     }
 }

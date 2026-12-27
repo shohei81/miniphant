@@ -1,6 +1,7 @@
 package dev.miniphant.app
 
 import android.app.Application
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import uniffi.mphant_ffi.speak
 
 /**
  * Owns the hub connections. They belong to the process rather than to a
@@ -54,6 +56,7 @@ class MiniphantApp : Application() {
         super.onCreate()
         appearance = Appearance(this)
         speaking = Speaking(this, appearance.language)
+        sayLanguage()
         habits = Habits(this)
         lock = Lock(this, habits)
         sshKeys = SshKeys(this)
@@ -73,7 +76,12 @@ class MiniphantApp : Application() {
                 updates.machinesChanged(machines)
             }
         }
-        scope.launch { appearance.language.flow.drop(1).collect { notifier.languageChanged() } }
+        scope.launch {
+            appearance.language.flow.drop(1).collect {
+                sayLanguage()
+                notifier.languageChanged()
+            }
+        }
         scope.launch { questions.asked.collect(notifier::questionsChanged) }
         scope.launch { hubs.asks.collect(notifier::asksChanged) }
         scope.launch { hubs.yours.state.collect { notifier.joiningChanged(it.joining) } }
@@ -101,4 +109,12 @@ class MiniphantApp : Application() {
             },
         )
     }
+
+    override fun onConfigurationChanged(now: Configuration) {
+        super.onConfigurationChanged(now)
+        sayLanguage()
+    }
+
+    /** For the sentences that come from the core, of what a hub refuses. */
+    private fun sayLanguage() = speak(speaking.resources.language.language == "ja")
 }

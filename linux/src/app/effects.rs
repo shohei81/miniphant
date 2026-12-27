@@ -1185,7 +1185,10 @@ fn harness(harness: mphant_protocol::Harness) -> Harness {
             .collect(),
         model: harness.default_model,
         effort: harness.default_effort,
-        detail: harness.detail,
+        detail: harness
+            .why
+            .and_then(|why| why.sentence(tr(false, true)))
+            .or(harness.detail),
         set_up: harness.steps.iter().find_map(|step| match step {
             mphant_protocol::SetUpStep::Install if state == HarnessState::NotInstalled => {
                 Some(SetUpStep::Install)

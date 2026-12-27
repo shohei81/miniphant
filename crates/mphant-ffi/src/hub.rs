@@ -220,12 +220,12 @@ impl From<mphant_client::Status> for Status {
             S::Stopped(E::Host(_)) => Self::HostRefused,
             S::Retrying(E::Outdated) => Self::Outdated,
             S::Retrying(e) => Self::Retrying {
-                reason: words::error(&e),
+                reason: words::status(&e),
                 trouble: e.trouble().into(),
             },
             S::Stopped(E::Rejected) => Self::Rejected,
             S::Stopped(e) => Self::Untrusted {
-                reason: words::error(&e),
+                reason: words::status(&e),
             },
         }
     }

@@ -38,7 +38,7 @@ pub(crate) fn no_git() -> Refused {
 /// The kind of an error; what the system said counts where nobody named one.
 pub(crate) fn why(error: &anyhow::Error) -> Option<Why> {
     if let Some(Refused(why, _)) = error.downcast_ref() {
-        return Some(*why);
+        return Some(why.clone());
     }
     let error = error.chain().find_map(|e| e.downcast_ref::<io::Error>())?;
     match error.kind() {

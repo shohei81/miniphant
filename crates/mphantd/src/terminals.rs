@@ -432,7 +432,9 @@ impl Terminals {
             Some(agent) => {
                 if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
                     refuse!(
-                        Why::Model,
+                        Why::EffortLater {
+                            agent: agent.title.to_owned()
+                        },
                         "Leave the effort out and change it there: Grok Build goes on with the one the conversation had."
                     );
                 }
@@ -611,7 +613,12 @@ impl Terminals {
         let agent = agent.context("A shell has no conversation to go on with.")?;
         let title = agent.title;
         if !transcript::AGENTS.contains(&agent.name) {
-            bail!("Miniphant does not know how {title} goes on with a conversation.");
+            refuse!(
+                Why::ResumeThere {
+                    agent: title.to_owned()
+                },
+                "Miniphant does not know how {title} goes on with a conversation."
+            );
         }
         let has =
             |terminal: &Arc<Terminal>| terminal.live().conversation() == Some((agent.name, id));
@@ -646,7 +653,9 @@ impl Terminals {
             && files::program(env.path(), agent.program).is_none()
         {
             refuse!(
-                Why::NotInstalled,
+                Why::NotInstalled {
+                    agent: agent.title.to_owned()
+                },
                 "Install {} on this machine first.",
                 agent.title
             );

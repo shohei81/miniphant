@@ -256,7 +256,7 @@ impl Prompts {
         if let ServerMessage::Failed { message, why, .. } = reply {
             let reason = Refusal {
                 message: message.clone(),
-                why: *why,
+                why: why.clone(),
             };
             queue.give_back(0, Unsent::Refused { reason });
         } else {

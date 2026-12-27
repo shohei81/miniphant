@@ -290,6 +290,7 @@ mod tests {
             default_model: None,
             default_effort: None,
             detail: None,
+            why: None,
             steps: Vec::new(),
             resumes: false,
             switches: true,

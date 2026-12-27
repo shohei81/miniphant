@@ -153,7 +153,7 @@ impl Hub {
                 return Ok(ServerMessage::SessionOpened {
                     id,
                     session,
-                    unsent_why: unsent.as_ref().map(|refused| refused.0),
+                    unsent_why: unsent.as_ref().map(|refused| refused.0.clone()),
                     unsent: unsent.map(|refused| refused.1),
                 });
             }
