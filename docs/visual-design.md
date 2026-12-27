@@ -449,8 +449,8 @@ model, `⌃e` the effort where the model has some, `⌃r` the machine where ther
 are several. A key turns the list into the choices: the title says of what, the
 item has the fill, and the one in force a `check` in a slot of 24 at the right.
 Agents have their mark and how one is signed in as detail; models and efforts no
-icon, and *Default* first with what that is. An agent that cannot be used is in
-tertiary, why beside its name, *Sign in* or *Install* at the right, and `⏎` in
+icon, and *Default* first with what that is. An agent that has to be signed in or
+installed first is in tertiary, *Sign in* or *Install* at the right, and `⏎` in
 the slot when it is chosen.
 
 **Texts** (files, changes, folders, help, a shell's output). On a grid of
@@ -624,7 +624,7 @@ has a row *Add a phone* over Settings.
 Elsewhere. A group's name is 12 in tertiary, 12 above it and 4 below. A
 spinner takes the icon's place in the row that connects. What follows stands
 in the same panel under its title: the six digits; *gpu-01 wants you to sign
-in*, or *There is no Miniphant on gpu-02*, with what `ssh` said or the line
+in*, or *Install Miniphant on gpu-02?*, with what `ssh` said or the line
 that installs it on `code`, and two answers with numbers.
 
 **The six digits** are 44 semibold (phones 52), in two groups of three,
@@ -650,12 +650,14 @@ lines as it needs, what it means in secondary, and the answers with numbers; too
 for the window, it scrolls as a question card does, and so does a request to come in.
 *Join your devices with those of MacBook Air?* names every device and machine
 of both sides, and has no answer chosen; *Give studio to your other devices
-too?* has the first one. *This device was removed by MacBook Air* and *studio
-no longer lets this computer in* say what to do and have *OK*. The card stands
+too?* has the first one. *This device was removed by MacBook Air* and *Add studio
+again?*, when studio lets it in no more, have *Add a machine* and *Not now*; when it is
+the hub of this computer itself, *Start over*. The card stands
 over a scrim and over the settings, and has no *Cancel*: a click beside it does
 nothing. It waits until a picker or a sheet is closed, and takes a key only
 after a pause in typing. What came by itself is one line in the status line:
-*studio and mini were added by MacBook Air*.
+*studio and mini were added by MacBook Air*. A line there that names a key also does
+on a click what the key does.
 
 **Settings** is a sheet, 840 × 660, over a scrim: at the left, 208 wide and
 before a hairline, the pages as rows with icons: General, Agents, Appearance,
@@ -899,6 +901,16 @@ whole app at once. Agents has the folder a new session begins with.
 slashes, never inside a word at its hyphen; a short one in a sentence does not
 break at all.
 
-**Empty and loading.** An empty list is one short sentence, with one button if
+**What a sentence says.** What can be done, not what is not. In this order: the app
+does it, and says nothing or what it does (*Reconnecting…*); it offers it, as a
+question or a verb with the button and the key that do it (*Start Miniphant on
+gpu-02?*, *Show all*); it names the way, the step first and the reason after it and
+shorter (*Sign in to Codex first*); and where nothing can be done, the fact in the
+fewest words (*No changes*, *No matches*). A button or a line does what it says. What
+may do harm is said plainly and first: that something ends, that work is not
+committed, that a machine is not known.
+
+**Empty and loading.** An empty list is one short line, with one button if
 there is something to do. Loading is a spinner before the line it belongs to.
-An error is one sentence in danger under the thing that failed.
+An error is one sentence in danger under the thing that failed, and what can be done
+about it stands in it or beside it.
