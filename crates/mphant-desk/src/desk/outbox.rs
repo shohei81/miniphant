@@ -45,6 +45,12 @@ impl Posted {
     fn is_taken(&self) -> bool {
         matches!(self.progress, Progress::Taken(_))
     }
+
+    /// It waits when its machine is away, whether or not the app has heard so
+    /// yet.
+    fn waits_away(&self) -> bool {
+        matches!(self.progress, Progress::New | Progress::Waits)
+    }
 }
 
 pub(super) fn is_command(text: &str) -> bool {
@@ -294,9 +300,10 @@ impl Desk {
         let Some(session) = self.some_session() else {
             return;
         };
+        let is_reached = self.is_reached(&session);
         let posted = self.posted.get(&session).into_iter().flatten();
         let mut waiting = posted
-            .filter(|one| one.progress == Progress::Waits)
+            .filter(|one| one.progress == Progress::Waits || !is_reached && one.waits_away())
             .filter_map(|one| one.key);
         let last = waiting.rfind(|one| key.is_none_or(|key| *one == key));
         let Some(key) = last else {
@@ -329,7 +336,7 @@ impl Desk {
                 key: one.key.unwrap_or_default(),
                 text: one.text.clone(),
                 files: one.files.clone(),
-                waits: !is_reached && matches!(one.progress, Progress::New | Progress::Waits),
+                waits: !is_reached && one.waits_away(),
             })
             .collect()
     }

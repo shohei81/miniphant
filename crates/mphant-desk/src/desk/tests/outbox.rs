@@ -239,6 +239,23 @@ fn a_message_that_waits_is_taken_back_by_key_and_by_mouse() {
 }
 
 #[test]
+fn a_message_is_taken_back_before_the_app_has_heard_that_it_waits() {
+    let mut app = away();
+    app.sends("one", 11);
+    assert_eq!(app.ends_with(), ["one*"]);
+    let (window, key) = (app.focus(), 11);
+    let asks = Effect::TakeBack {
+        session: mac("1"),
+        key,
+    };
+    assert_eq!(app.clicks(Click::TakeBack { window, key }), [asks]);
+    app.prompts(&[(11, false)]);
+    app.prompts(&[]);
+    assert_eq!(app.field(), "one");
+    assert_eq!(app.outgoing(), []);
+}
+
+#[test]
 fn what_waits_is_in_the_composer_after_the_app_was_closed() {
     let mut app = away();
     app.sends("one", 11);
