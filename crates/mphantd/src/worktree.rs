@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
+use std::fs::{File, Metadata};
 use std::io::{Read, Write};
 use std::iter;
 use std::os::unix::ffi::OsStrExt;
@@ -464,7 +465,7 @@ pub fn snapshot(cwd: &str) -> Result<String> {
     // interrupted run left may be empty: either way start from none.
     if let Ok(meta) = std::fs::metadata(&index)
         && meta.len() > 0
-        && std::fs::copy(&index, &copy).is_err()
+        && copy_index(Path::new(&index), &copy, &meta).is_err()
     {
         let _ = std::fs::remove_file(&copy);
     }
@@ -476,6 +477,15 @@ pub fn snapshot(cwd: &str) -> Result<String> {
             .with_context(|| format!("could not read the working tree of `{cwd}`"))?;
     }
     git(cwd, Some(&copy), &["write-tree"])
+}
+
+/// With the time it was written at: git tells a changed file by its size and
+/// its time, and looks into those as young as the index, which may have changed
+/// again in the same second. A younger copy would hide that change for good.
+fn copy_index(index: &Path, copy: &Path, meta: &Metadata) -> std::io::Result<()> {
+    std::fs::copy(index, copy)?;
+    let copy = File::options().write(true).open(copy)?;
+    copy.set_modified(meta.modified()?)
 }
 
 /// How many files under `cwd` differ between two trees.
@@ -745,6 +755,8 @@ impl Turns {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
     use super::*;
 
     /// A device with control, on a machine whose hub is elsewhere.
@@ -793,6 +805,28 @@ mod tests {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    /// By size and time alone git tells no two changes of one moment apart.
+    #[test]
+    fn a_change_of_the_moment_the_index_was_written_in_is_seen() {
+        let dir = repo("moment");
+        let cwd = dir.to_str().unwrap();
+        // This time cannot be set, and gives the second one away.
+        git(cwd, None, &["config", "core.trustctime", "false"]).unwrap();
+        let moment = SystemTime::now() - Duration::from_secs(60);
+        let then = |path: &str| {
+            let file = File::options().write(true).open(dir.join(path));
+            file.unwrap().set_modified(moment).unwrap();
+        };
+        write(&dir, "a.txt", "one\n");
+        then("a.txt");
+        git(cwd, None, &["add", "."]).unwrap();
+        then(".git/index");
+        let before = snapshot(cwd).unwrap();
+        write(&dir, "a.txt", "two\n");
+        then("a.txt");
+        assert_ne!(snapshot(cwd).unwrap(), before);
     }
 
     #[test]
