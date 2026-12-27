@@ -261,7 +261,11 @@ mine** only of what is.
 connections end, and no machine that has heard of it lets it in again. One that is
 off hears of it as soon as one of your devices connects to it. If it let others in
 since, they are listed with the date: turn off those you do not know. What it did
-in a terminal before, such as adding an SSH key, is not undone by that.
+in a terminal before, such as adding an SSH key, is not undone by that, and
+whoever can sign in to a machine over SSH still can: take its key out of
+`~/.ssh/authorized_keys` there. With a computer you can remove **Its machine, too**.
+That takes the machine from all your devices; the hub on it forgets them only once
+its own app hears of it.
 
 **A machine** is taken off one device with **Remove from this computer** (**Remove
 from this Mac** there), and does not come back there by itself, or off all with
@@ -270,7 +274,10 @@ from this Mac** there), and does not come back there by itself, or off all with
 
 *studio no longer lets this computer in* says that somebody removed this one there,
 and your other devices know nothing of it. Run `mphd distrust` on studio, which
-forgets all of your devices there, and add it again.
+forgets all of your devices there, and add it again. An app of yours that is open on
+studio, or connected to it over SSH, brings your devices back by itself right after.
+So `mphd distrust` is no way to keep one out: `mphd revoke` is, and **Remove from
+all my devices** takes the machine from all.
 
 ### The devices you let in
 
@@ -278,7 +285,11 @@ Settings › Devices lists them, yours and others, with the machines whose sessi
 you see. Each has a page of its own, where you rename it, take away its access to
 one machine, or remove it. On the machine itself, `mphd devices` lists them and
 when each was last connected, `mphd rename <name> <new-name>` renames one and `mphd
-revoke <name>` removes it. Its connections end at once.
+revoke <name>` removes it. Its connections end at once, with those of the devices
+that only it had let in, which the command names. One of your own devices removed
+that way stays out of this machine, and keeps the others, until you let it in there
+with a new code; **Remove from everywhere** is for a lost one. Taken away by an app
+on another device, the login of one of your own devices there comes back by itself.
 
 ### When a device does not get through
 
@@ -409,6 +420,10 @@ checks GitHub once a day and offers newer releases, and an Android phone follows
 the machines it is connected to ([above](#on-android)). Sessions go on while the
 hub is replaced. Update the hub and the apps together: when their protocols
 differ, the app says which side is too old.
+
+If you go back to 0.1.12 and remove a device there, remove it once more after
+the next update: 0.1.12 knows nothing of [your devices](#your-devices), and one of
+them would come back by itself.
 
 **Before removing**, end your sessions: they run in a process of their own and
 would go on without Miniphant.

@@ -219,7 +219,8 @@ From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
 - **A port of its own.** For other machines the hub has port 4748, or a free
   one when that is taken. It keeps the one it had, so that devices find it again
   after a restart. The port is open only with a reason: a device of another
-  machine is paired, a code is open, or an app wants the machine seen nearby.
+  machine is paired or is one of the user's, a code is open, or an app wants the
+  machine seen nearby.
   For its own machine the hub listens on loopback only, whatever
   `MPHANT_LISTEN` says, which picks that port.
 - **Every network, not the internet.** The port listens on all networks of the
@@ -233,7 +234,8 @@ From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
   The hub lets it in only when secret and key belong to the same device, so a
   copied login is worth nothing without the key.
 - **Who gets in.** Only a paired device, one with the ticket of an open code,
-  or, while the machine is visible, one that asks: eight of those at a time.
+  one of the user's devices ([below](#the-users-devices)), or, while the machine
+  is visible, one that asks: eight of each of the last two at a time.
   Anybody else on the network can go through TLS and is then refused. Each has
   ten seconds for TLS and ten for the upgrade.
 - **Limits.** One address, of IPv6 one network, has at most eight connections
@@ -275,15 +277,16 @@ that one would see it. Over SSH it cannot know who watches the terminal, so it
 says that first and waits for Enter.
 
 **All machines with one code.** An app that shows a code adds a random key to
-it, which no hub gets to see. Once the user saw which device came and wants it
-to have the other machines too, the app asks those for invitations, seals them
-with that key (ChaCha20-Poly1305), and has the hub hand them to the device that
-used the ticket, whatever it is called by then. A device takes only what opens
-with the key it scanned, from the hub it scanned it for, for ten minutes, and
-only a key it scanned: one in a link another machine wrote is thrown away. So
-the hub in between can neither use these invitations nor add any: only a code
-shown by the user's own app can bring machines. The links of
-`mphd pair` have no such key: they bring one machine.
+it, which no hub gets to see. The device that scans it says who it is, with a MAC
+by that key over its word, the hub and its login key. So the app knows without
+the hub that this is the device with the code, and what it is called, and asks
+*Is it yours?* If it is, the app seals what it knows of the user's devices with
+that key (ChaCha20-Poly1305) and has the hub hand it over. A device takes only
+what opens with the key it scanned, from the hub it scanned it for, once, for ten
+minutes, and only a key it scanned: one in a link another machine wrote is thrown
+away. So the hub in between can add neither a device nor a machine. The links of
+`mphd pair` have no such key: they bring one machine. A device or a hub from before
+protocol 22 is given an invitation for each machine instead, sealed the same way.
 
 **When a connection breaks.** When a hub ends, also when it is killed, the system
 of its machine closes its connections, and devices know at once. A way that falls
@@ -337,6 +340,56 @@ asked about again. By default the firewall lets signed programs through unasked,
 so this concerns builds without a developer certificate, and Macs where that is
 turned off.
 
+### The user's devices
+
+A device or a machine is added once, on any of the user's devices, and is there on
+all; removed once, it is gone from all. No server is behind that. Each device and
+each hub keeps a book of signed entries (`crates/mphant-client/src/circle.rs`), and
+they hand each other what is new whenever they are connected. The apps' half is
+`circle/keeper.rs`, the hub's `crates/mphantd/src/circle.rs`.
+
+- **An id for each device**, an Ed25519 key only for this. With it a device signs
+  its *card* (its name, its login key, and the login key's signature of the id),
+  whom it lets in, who is gone, and which machines there are and where. A hub
+  signs nothing: it can keep back an entry and cannot make one.
+- **Who is trusted** is counted anew from the entries, never stored. A device
+  trusts itself, a hub whom somebody at the machine brought: its own app, one that
+  came over SSH, or the first device of `mphd pair`. From there on, whoever is
+  vouched for by one that is trusted is, too. One that joins vouches for the one
+  whose code it was and for nobody else.
+- **Removing is for good.** An id that a trusted device said is gone never comes
+  back. With it goes whoever stands by its word alone. The app shows these first,
+  and vouches anew for those the user keeps. Someone removed who comes back does so
+  with a new code and a new id. Two that remove each other before either is heard
+  are both out. One that stood by the removed one's word alone cannot take its
+  place, unless nobody else removed it. A device that leaves takes nobody along.
+- **No date decides** who is trusted: clocks are wrong, and a thief dates as he
+  likes. Dates only tell the latest of several names or addresses.
+- **What a thief left.** With a stolen device's keys somebody can let in devices of
+  his own at a hub that nobody else is connected to, and have these remove the first.
+  The device that signed the removal says of each it finds there afterwards that it
+  is gone, too, if it came through the removed one alone. Only that device does it.
+- **At the hub** such a device comes to `/member` without a code, with its login key
+  proven by TLS and with the entries that vouch for it, and gets a login. Whoever is
+  no such device hears only that, and by whom it was removed if it was. When a book
+  rules somebody out, the hub ends the pairing and the open connections, and those of
+  the guests that only it had let in. It writes `circle.json` before `devices.json`
+  and sets right at its start what lay between.
+- **Whoever is only a guest**, let in for one machine, never sees the book and cannot
+  change it. The hub's own word goes further than the book: `mphd revoke`, or its own
+  app, shuts a login key out until a new code of that machine, whatever the others
+  say. `mphd distrust` forgets the book.
+- **Limits.** 32 devices, 64 machines, 512 bytes for an entry, 128 entries of one
+  device. Of the removed ones what they vouched for is kept, up to 256 entries, as a
+  hub that was off for long needs it to see why the others are trusted. A whole book
+  fits into one message.
+- **What it cannot do.** A machine that is off hears of a removal when one of the
+  user's devices next connects to it; until then it lets the removed one in. A device
+  let in by another shortly before that one was removed, and not known to the remover
+  yet, falls with it and needs a code again. A hub that a thief brought in first takes
+  the machine's own word to put right. Whoever has a shell on a machine can change
+  everything there, and whoever can sign in to it over SSH still can after a removal.
+
 ### Machines nearby
 
 A computer can be let in without a code when both are on one network
@@ -355,7 +408,12 @@ A computer can be let in without a code when both are on one network
    sides show the same digits, but for one chance in a million.
 3. **Answering.** Every app connected to the asked machine shows who asks:
    *Allow*, *Allow both ways* or *Refuse*. Allowing gives an invitation, the
-   same as in a QR code.
+   same as in a QR code. The app on that machine offers *It is mine*, too: then it
+   is a code of that app, with which the other can become
+   [one of the user's devices](#the-users-devices). The other side is asked the
+   same, and the digits stand for the camera. Unlike there, the asked hub sees the
+   key: it could name a device that is not there, on a machine where it can do
+   anything anyway.
 4. **Confirming.** The asking side uses it only after its user said that the
    digits are the same there. Else anybody could announce themselves under a
    known name and allow whoever asks.
@@ -494,7 +552,8 @@ the project runs none.
 | | |
 | --- | --- |
 | `identity.json` | the hub's certificate and key |
-| `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the key it comes with |
+| `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the key it comes with, who let it in |
+| `circle.json` | what the hub knows of [the user's devices](#the-users-devices), and whom this machine shut out |
 | `peer-port` | the TCP port for other machines |
 | `hub-login` | what `mphd pair` signs in to the running hub with; good on this machine only and for as long as that hub runs |
 | `terminals/` | the host's socket and log, and the next session's number |
@@ -526,3 +585,6 @@ deleted; [upgrading.md](upgrading.md) says which.
   device reaches the machine on its own network only.
 - **A device with control is a shell** on the hub's machine. Its login is to
   be kept like an SSH key, and a code while it is open.
+- **Each of the user's devices opens all their machines** and can add and remove
+  others. A stolen one that is unlocked does so until it is removed, and what it did
+  in a shell before stays.
