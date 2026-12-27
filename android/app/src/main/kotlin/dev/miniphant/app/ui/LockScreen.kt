@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -33,6 +35,7 @@ fun LockScreen(lock: Lock) {
     val activity = LocalActivity.current ?: return
     val title = stringResource(R.string.unlock)
     fun ask() = lock.ask(activity, title, lock::opened)
+    val density = LocalDensity.current
     Dialog(
         onDismissRequest = { activity.moveTaskToBack(true) },
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -47,14 +50,16 @@ fun LockScreen(lock: Lock) {
             if (lock.locked.value) ask()
             onPauseOrDispose {}
         }
-        Column(
-            Modifier.fillMaxSize().background(Theme.colors.background).padding(Theme.space.x32),
-            verticalArrangement = Arrangement.spacedBy(Theme.space.x16, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(painterResource(R.drawable.ic_miniphant), null, Modifier.size(Theme.size.brand), tint = Theme.colors.ink)
-            Text(stringResource(R.string.locked), style = Theme.type.pageTitle)
-            PillButton(title, ::ask, kind = ButtonKind.Primary, icon = R.drawable.ic_fingerprint)
+        CompositionLocalProvider(LocalDensity provides density) {
+            Column(
+                Modifier.fillMaxSize().background(Theme.colors.background).padding(Theme.space.x32),
+                verticalArrangement = Arrangement.spacedBy(Theme.space.x16, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(painterResource(R.drawable.ic_miniphant), null, Modifier.size(Theme.size.brand), tint = Theme.colors.ink)
+                Text(stringResource(R.string.locked), style = Theme.type.pageTitle)
+                PillButton(title, ::ask, kind = ButtonKind.Primary, icon = R.drawable.ic_fingerprint)
+            }
         }
     }
 }

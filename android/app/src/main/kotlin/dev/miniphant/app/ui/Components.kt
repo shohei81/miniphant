@@ -79,6 +79,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -812,6 +813,8 @@ fun Menu(
     offset: DpOffset = DpOffset.Zero,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // A window of its own begins with Android's text size; the app's comes along.
+    val density = LocalDensity.current
     DropdownMenu(
         expanded = expanded && !LocalLocked.current,
         onDismissRequest = onDismiss,
@@ -822,7 +825,7 @@ fun Menu(
         tonalElevation = Theme.size.none,
         shadowElevation = Theme.size.menuShadow,
         border = BorderStroke(Theme.size.line, Theme.colors.line),
-        content = content,
+        content = { CompositionLocalProvider(LocalDensity provides density) { content() } },
     )
 }
 
@@ -1393,6 +1396,7 @@ fun ChoiceRow(
 @Composable
 fun LowerSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     if (LocalLocked.current) return
+    val density = LocalDensity.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -1408,7 +1412,7 @@ fun LowerSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
                     .background(Theme.colors.fillPressed, Round),
             )
         },
-        content = content,
+        content = { CompositionLocalProvider(LocalDensity provides density) { content() } },
     )
 }
 
@@ -1443,24 +1447,27 @@ fun Sheet(
     content: (@Composable () -> Unit)? = null,
 ) {
     if (LocalLocked.current) return
+    val density = LocalDensity.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = !flush)) {
-        val shape = RoundedCornerShape(Theme.radius.panel)
-        val sides = Modifier.padding(horizontal = Theme.space.x20)
-        Column(
-            Modifier
-                .then(if (flush) Modifier.padding(horizontal = Theme.space.x16) else Modifier)
-                .widthIn(max = Theme.size.sheet)
-                .clip(shape)
-                .background(Theme.colors.raised)
-                .border(Theme.size.line, Theme.colors.line, shape)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = Theme.space.x20),
-            verticalArrangement = Arrangement.spacedBy(Theme.space.x16),
-        ) {
-            Text(title, sides.semantics { heading() }, style = Theme.type.barTitle)
-            if (text != null) Text(text, sides, style = Theme.type.second, color = Theme.colors.secondary)
-            if (content != null) Box(if (flush) Modifier else sides) { content() }
-            Row(sides, horizontalArrangement = Arrangement.spacedBy(Theme.space.x8), content = buttons)
+        CompositionLocalProvider(LocalDensity provides density) {
+            val shape = RoundedCornerShape(Theme.radius.panel)
+            val sides = Modifier.padding(horizontal = Theme.space.x20)
+            Column(
+                Modifier
+                    .then(if (flush) Modifier.padding(horizontal = Theme.space.x16) else Modifier)
+                    .widthIn(max = Theme.size.sheet)
+                    .clip(shape)
+                    .background(Theme.colors.raised)
+                    .border(Theme.size.line, Theme.colors.line, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = Theme.space.x20),
+                verticalArrangement = Arrangement.spacedBy(Theme.space.x16),
+            ) {
+                Text(title, sides.semantics { heading() }, style = Theme.type.barTitle)
+                if (text != null) Text(text, sides, style = Theme.type.second, color = Theme.colors.secondary)
+                if (content != null) Box(if (flush) Modifier else sides) { content() }
+                Row(sides, horizontalArrangement = Arrangement.spacedBy(Theme.space.x8), content = buttons)
+            }
         }
     }
 }

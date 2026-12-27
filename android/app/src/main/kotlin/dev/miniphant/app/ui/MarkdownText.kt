@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -640,6 +641,7 @@ private fun InputStream.readUpTo(max: Int): ByteArray? {
 @Composable
 fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     if (LocalLocked.current) return
+    val density = LocalDensity.current
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         val dark = Theme.colors.dark
@@ -649,7 +651,9 @@ fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             bars.isAppearanceLightStatusBars = !dark
             bars.isAppearanceLightNavigationBars = !dark
         }
-        Box(Modifier.fillMaxSize().background(Theme.colors.background)) { content() }
+        CompositionLocalProvider(LocalDensity provides density) {
+            Box(Modifier.fillMaxSize().background(Theme.colors.background)) { content() }
+        }
     }
 }
 
