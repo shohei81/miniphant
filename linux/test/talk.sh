@@ -52,7 +52,7 @@ shot sent 6
 # A command longer than the window is read to its end before it is answered.
 say "ask long"
 key Return
-shows "it asks" "$(either "May the agent do this?" 実行してよいですか)"
+shows "it asks, by the title its screen has" "Bash command"
 shot asks-long 1
 xdotool windowsize "$window" 1100 1300
 sleep 2
