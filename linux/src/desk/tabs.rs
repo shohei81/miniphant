@@ -248,6 +248,20 @@ impl TabBar {
         }
     }
 
+    /// Closes the tab at a place. It goes with it: not while a button is still
+    /// down on it, or GTK would lose the next click.
+    fn close_soon(self: &Rc<Self>, at: usize) {
+        let weak = Rc::downgrade(self);
+        let index = self.first.get() + at as u32;
+        gtk::glib::idle_add_local_once(move || {
+            if let Some(bar) = weak.upgrade()
+                && let Some(close) = &*bar.on_close.borrow()
+            {
+                close(index);
+            }
+        });
+    }
+
     /// The tab at a place among those on show.
     fn item(self: &Rc<Self>, at: usize) -> Item {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -278,10 +292,8 @@ impl TabBar {
 
         let weak = Rc::downgrade(self);
         close.connect_clicked(move |_| {
-            if let Some(bar) = weak.upgrade()
-                && let Some(close) = &*bar.on_close.borrow()
-            {
-                close(bar.first.get() + at as u32);
+            if let Some(bar) = weak.upgrade() {
+                bar.close_soon(at);
             }
         });
         // The close button takes the dot's place under the pointer.
@@ -305,13 +317,16 @@ impl TabBar {
             let Some(bar) = weak.upgrade() else {
                 return;
             };
-            let action = match gesture.current_button() {
-                gtk::gdk::BUTTON_PRIMARY => &bar.on_tab,
-                gtk::gdk::BUTTON_MIDDLE => &bar.on_close,
-                _ => return,
-            };
-            if let Some(action) = &*action.borrow() {
-                action(bar.first.get() + at as u32);
+            if gesture.current_button() == gtk::gdk::BUTTON_PRIMARY {
+                bar.go(bar.first.get() + at as u32);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |gesture, _, _, _| {
+            if gesture.current_button() == gtk::gdk::BUTTON_MIDDLE
+                && let Some(bar) = weak.upgrade()
+            {
+                bar.close_soon(at);
             }
         });
         root.add_controller(click);

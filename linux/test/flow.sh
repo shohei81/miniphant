@@ -154,9 +154,9 @@ at "the back button of a mouse leads back" "NORMAL*$changes*"
 xdotool click 9
 sleep 0.8
 at "and the one beside it forward" "NORMAL*lib.rs*"
-python3 test/drive.py click "$(either "Back to $changes" "${changes}に戻る")"
-sleep 0.8
-at "a click on the way back goes it" "NORMAL*$changes* 11,*"
+press "$(either "Back to $changes" "${changes}に戻る")" button
+sleep 0.4
+at "a click on the way back, the first after those, goes it" "NORMAL*$changes* 11,*"
 key Return
 sleep 0.8
 key q

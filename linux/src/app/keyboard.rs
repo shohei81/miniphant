@@ -1,6 +1,7 @@
 //! Every key press comes here first, before the widget with the keyboard:
 //! the desk says whether it is the app's.
 
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -94,22 +95,64 @@ impl App {
             }
         });
         self.window.add_controller(keys);
-        let mouse = gtk::GestureClick::new();
-        mouse.set_button(0);
+        let mouse = gtk::EventControllerLegacy::new();
         mouse.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        mouse.connect_pressed(move |gesture, _, x, y| {
-            let command = match gesture.current_button() {
+        // The last press and release of another button.
+        let last: RefCell<[Option<gdk::Event>; 2]> = RefCell::default();
+        // There was none yet when one was needed.
+        let (lost, first) = (Cell::new(false), RefCell::new(None));
+        mouse.connect_event(move |_, event| {
+            use glib::Propagation::{Proceed, Stop};
+            let Some(button) = event.downcast_ref::<gdk::ButtonEvent>() else {
+                return Proceed;
+            };
+            let is_release = event.event_type() == gdk::EventType::ButtonRelease;
+            let command = match button.button() {
                 BACK => "jump.back",
                 FORWARD => "jump.forward",
-                _ => return,
+                // The first of all: it ends that, and is done once more.
+                _ if lost.get() => {
+                    if let Some(press) = first.replace(Some(event.clone()))
+                        && is_release
+                    {
+                        lost.set(false);
+                        put_again([&press, event]);
+                    }
+                    return Stop;
+                }
+                _ => {
+                    let kept = &mut last.borrow_mut()[usize::from(is_release)];
+                    let before = kept.replace(event.clone());
+                    let again = before.is_some_and(|before| before.as_ptr() == event.as_ptr());
+                    return if again { Stop } else { Proceed };
+                }
             };
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            if let Some(app) = weak.upgrade()
-                && !app.is_covered()
-            {
-                app.jump(command, x, y);
+            if !is_release {
+                return Stop;
             }
+            // GTK takes no notice when these two are let go: all that the pointer
+            // does goes on to what they were pressed on, and the next click and
+            // the wheel are lost. A click of another button, which comes no
+            // further than here, ends that.
+            match &*last.borrow() {
+                [Some(press), Some(release)] => put_again([press, release]),
+                _ => lost.set(true),
+            }
+            if let Some((x, y)) = event.position() {
+                let weak = weak.clone();
+                // What is under the pointer may go with it: not while GTK is
+                // still at it.
+                glib::idle_add_local_once(move || {
+                    if let Some(app) = weak.upgrade()
+                        && !app.is_covered()
+                    {
+                        let (left, top) = app.window.surface_transform();
+                        app.jump(command, x - left, y - top);
+                    }
+                });
+            }
+            Stop
         });
         self.window.add_controller(mouse);
     }
@@ -351,6 +394,16 @@ impl App {
         let mut held = self.held.borrow_mut();
         for number in events {
             held.take(*number);
+        }
+    }
+}
+
+/// Has events go the whole way again.
+fn put_again(events: [&gdk::Event; 2]) {
+    for event in events {
+        #[allow(deprecated)]
+        if let Some(display) = event.display() {
+            display.put_event(event);
         }
     }
 }
