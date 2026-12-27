@@ -1161,6 +1161,13 @@ pub enum Effect {
     /// Scrolls the conversation of a window; the place of every other text
     /// is in [`Window::top`].
     Scroll { window: WindowId, by: Scroll },
+    /// Scrolls what [`Window::question`] is about, where it is too long to be
+    /// on show at once; without a window that of the card in the middle, of
+    /// [`Shown::request`], [`Shown::asks`] or [`Sheet::End`].
+    ScrollCard {
+        window: Option<WindowId>,
+        by: Scroll,
+    },
     /// Brings a block of the conversation into view.
     Reveal { window: WindowId, seq: u64 },
     /// Lists the folders in `path` of the machine, then
@@ -1604,6 +1611,15 @@ pub struct QuestionCard {
     /// The user writes his own words for the chosen answer:
     /// [`Window::composer`] is the field for them, below it.
     pub writing: bool,
+    pub scroll_keys: ScrollKeys,
+}
+
+/// The keys that lead through a card too long to be on show at once
+/// ([`Effect::ScrollCard`]), in symbols; empty for none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScrollKeys {
+    pub down: String,
+    pub up: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1899,6 +1915,7 @@ pub struct AskCard {
     pub choices: Vec<CardChoice>,
     /// The one `<CR>` takes; none until the user has chosen one.
     pub chosen: Option<u32>,
+    pub scroll_keys: ScrollKeys,
 }
 
 /// A code to scan. What its buttons do: [`SheetAction`].
@@ -1988,6 +2005,7 @@ pub struct RequestCard {
     pub machine: String,
     /// How many more wait behind it.
     pub more: u32,
+    pub scroll_keys: ScrollKeys,
 }
 
 /// What the user can do to a machine or a device for all of their devices.

@@ -76,6 +76,7 @@ pub type DeskRequestCard = mphant_desk::RequestCard;
 pub type DeskResponse = mphant_desk::Response;
 pub type DeskRows = mphant_desk::Rows;
 pub type DeskScroll = mphant_desk::Scroll;
+pub type DeskScrollKeys = mphant_desk::ScrollKeys;
 pub type DeskSession = mphant_desk::SessionInfo;
 pub type DeskSessionRef = mphant_desk::SessionRef;
 pub type DeskSetting = mphant_desk::Setting;
@@ -1036,6 +1037,10 @@ pub enum DeskEffect {
     /// Scrolls the conversation of a window; the place of every other text
     /// is in [`DeskWindow::top`].
     Scroll { window: u32, by: DeskScroll },
+    /// Scrolls what [`DeskWindow::question`] is about, where it is too long to
+    /// be on show at once; without a window that of the card in the middle, of
+    /// [`DeskShown::request`], [`DeskShown::asks`] or [`DeskSheet::End`].
+    ScrollCard { window: Option<u32>, by: DeskScroll },
     /// Brings a block of the conversation into view.
     Reveal { window: u32, seq: u64 },
     /// Lists the folders in `path` of the machine, then
@@ -1450,6 +1455,15 @@ pub struct DeskQuestionCard {
     /// The user writes his own words for the chosen answer:
     /// [`DeskWindow::composer`] is the field for them, below it.
     pub writing: bool,
+    pub scroll_keys: DeskScrollKeys,
+}
+
+/// The keys that lead through a card too long to be on show at once
+/// ([`DeskEffect::ScrollCard`]), in symbols; empty for none.
+#[uniffi::remote(Record)]
+pub struct DeskScrollKeys {
+    pub down: String,
+    pub up: String,
 }
 
 #[uniffi::remote(Record)]
@@ -1715,6 +1729,7 @@ pub struct DeskAskCard {
     pub choices: Vec<DeskCardChoice>,
     /// The one `<CR>` takes; none until the user has chosen one.
     pub chosen: Option<u32>,
+    pub scroll_keys: DeskScrollKeys,
 }
 
 /// A code to scan. What its buttons do: [`DeskSheetAction`].
@@ -1803,6 +1818,7 @@ pub struct DeskRequestCard {
     pub machine: String,
     /// How many more wait behind it.
     pub more: u32,
+    pub scroll_keys: DeskScrollKeys,
 }
 
 /// What the user can do to a machine or a device for all of their devices.

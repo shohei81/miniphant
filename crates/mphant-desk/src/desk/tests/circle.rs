@@ -6,7 +6,7 @@ use super::*;
 use crate::desk::connect::PAUSE;
 use crate::{
     AskCard, CircleAct, CircleConfirm, CircleDevice, CircleMachine, DeviceKind, JoinRequest,
-    Joining, Offer,
+    Joining, Offer, Scroll,
 };
 
 fn device(name: &str, this: bool) -> CircleDevice {
@@ -267,6 +267,19 @@ fn a_key_in_the_settings_is_for_the_card_only_after_a_pause() {
     let response = app.desk.card_key(give).expect("it is for the card");
     assert_eq!(response.effects, [share()]);
     assert_eq!(app.desk.card_key(give), None, "there is none any more");
+}
+
+#[test]
+fn a_long_list_of_devices_is_read_before_it_is_answered() {
+    let mut app = added(false);
+    pauses(&mut app);
+    let scroll = |by| Effect::ScrollCard {
+        window: None,
+        by: Scroll::HalfPages(by),
+    };
+    assert_eq!(app.keys("<C-d>"), [scroll(1)]);
+    assert_eq!(app.keys("<C-u>"), [scroll(-1)]);
+    assert_eq!(app.keys("1"), [share()]);
 }
 
 #[test]

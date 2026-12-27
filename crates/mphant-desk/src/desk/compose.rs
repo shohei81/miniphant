@@ -19,9 +19,18 @@ use crate::picker::short;
 use crate::reader::Search;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
-    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
-    Step, StripPart, Unsent, WindowId, fuzzy, icon,
+    Popup, Question, QuestionCard, QuestionKind, Response, Rows, Scroll, ScrollKeys, SessionInfo,
+    SessionRef, Status, Step, StripPart, Unsent, WindowId, fuzzy, icon,
 };
+
+/// What `card.half_down` or `card.half_up` does to a card.
+pub(super) fn half_a_page(window: Option<WindowId>, command: &str) -> Effect {
+    let by = if command == "card.half_down" { 1 } else { -1 };
+    Effect::ScrollCard {
+        window,
+        by: Scroll::HalfPages(by),
+    }
+}
 
 /// How many messages are remembered for each session.
 const SENT: usize = 50;
@@ -1443,6 +1452,10 @@ impl Desk {
                 self.answer(chosen, out);
             }
             "card.dialog" => self.pane_mut().by_hand = true,
+            "card.half_down" | "card.half_up" => {
+                let window = Some(self.layout.focus());
+                out.push(half_a_page(window, command));
+            }
             command => {
                 let number = command
                     .strip_prefix("card.")
@@ -1454,6 +1467,17 @@ impl Desk {
             }
         }
         true
+    }
+
+    pub(super) fn scroll_keys(&self) -> ScrollKeys {
+        let shown = |command| {
+            let keys = self.keymap.key_of(Scope::Card, command);
+            keys.map_or(String::new(), |keys| symbols(keys, self.mac))
+        };
+        ScrollKeys {
+            down: shown("card.half_down"),
+            up: shown("card.half_up"),
+        }
     }
 
     /// The answer whose number this key is, from 0.
@@ -1728,6 +1752,7 @@ impl Desk {
                 .collect(),
             chosen: chosen.min(question.choices.len() as u32 - 1),
             writing: self.writes_own(pane),
+            scroll_keys: self.scroll_keys(),
         })
     }
 

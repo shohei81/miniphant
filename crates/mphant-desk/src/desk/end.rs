@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use super::compose::half_a_page;
 use super::{CONFIRM, Desk, Over, label};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
@@ -259,11 +260,21 @@ impl Desk {
             return true;
         }
         let has_trees = self.has_trees(&ending);
-        let among = ["card.next", "card.previous", "card.answer", "card.leave"];
+        let among = [
+            "card.next",
+            "card.previous",
+            "card.half_down",
+            "card.half_up",
+            "card.answer",
+            "card.leave",
+        ];
         let command = self.keymap.means(Scope::Card, key, &among);
         match command {
             Some("card.next") => ending.removes = has_trees,
             Some("card.previous") => ending.removes = false,
+            Some(command @ ("card.half_down" | "card.half_up")) => {
+                out.push(half_a_page(None, command));
+            }
             _ => {}
         }
         let action = match (self.answer_of(key), command) {
@@ -278,7 +289,7 @@ impl Desk {
         self.over = Some(Over::End(ending));
         if let Some(action) = action {
             self.answer_ending(action, out);
-        } else if !matches!(command, Some("card.next" | "card.previous")) {
+        } else if command.is_none() {
             self.mistyped = Some(Instant::now());
         }
         true
@@ -408,6 +419,7 @@ impl Desk {
             text: (!text.is_empty()).then(|| text.join("\n")),
             choices,
             chosen: Some(ending.removes.into()),
+            scroll_keys: self.scroll_keys(),
         }))
     }
 }

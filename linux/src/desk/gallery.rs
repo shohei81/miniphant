@@ -16,8 +16,8 @@ use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
     AskCard, Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, ContextShown, Head, Hint,
     Line, LineKind, Message, Mode, MomentKey, MoreTabs, Offers, Part, PickerRow, Popup, Position,
-    Prompt, QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
-    StripItem, StripPart, Tab, View, WayBack, Window,
+    Prompt, QuestionCard, QuestionKind, ScrollKeys, SessionRef, Status, StatusLine, Step,
+    StepDetail, StepKind, StripItem, StripPart, Tab, View, WayBack, Window,
 };
 
 use super::steps::Timeline;
@@ -540,7 +540,15 @@ fn ending_card() -> gtk::Widget {
             ),
         ],
         chosen: Some(0),
+        scroll_keys: scroll_keys(),
     })
+}
+
+fn scroll_keys() -> ScrollKeys {
+    ScrollKeys {
+        down: "^d".into(),
+        up: "^u".into(),
+    }
 }
 
 /// What stands over everything without a way beside its answers.
@@ -554,6 +562,7 @@ fn joining_card() -> gtk::Widget {
             choice("studioだけ", "", ChoiceKind::Pick),
         ],
         chosen: None,
+        scroll_keys: scroll_keys(),
     })
 }
 
@@ -1217,6 +1226,7 @@ fn gallery() {
                 ],
                 chosen: 0,
                 writing: false,
+                scroll_keys: scroll_keys(),
             });
         }),
         ("own-words", |window| {
@@ -1243,6 +1253,7 @@ fn gallery() {
                 ],
                 chosen: 2,
                 writing: true,
+                scroll_keys: scroll_keys(),
             });
         }),
     ];

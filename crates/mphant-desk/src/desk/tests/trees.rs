@@ -1,7 +1,7 @@
 //! Sessions in working trees of their own.
 
 use super::*;
-use crate::{NewWorktree, Sheet, SheetAction, StripItem};
+use crate::{NewWorktree, Scroll, Sheet, SheetAction, StripItem};
 
 /// `~/repo/site` is known to be a repository. The session here, `1`, works in
 /// a folder of which nothing is said.
@@ -274,6 +274,19 @@ fn the_tree_is_kept_or_removed() {
     app.runs("session.close");
     assert_eq!(app.clicks(Click::Away), []);
     assert_eq!(app.shown().sheet, None);
+}
+
+#[test]
+fn a_long_list_of_what_ends_is_read_before_it_is_answered() {
+    let mut app = in_tree();
+    app.runs("session.close");
+    let scroll = |by| Effect::ScrollCard {
+        window: None,
+        by: Scroll::HalfPages(by),
+    };
+    assert_eq!(app.keys("<C-d>"), [scroll(1)]);
+    assert_eq!(app.keys("<C-u>"), [scroll(-1)]);
+    assert_eq!(app.keys("1"), [Effect::Close(mac("1"))]);
 }
 
 #[test]

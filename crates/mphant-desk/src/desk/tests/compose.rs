@@ -939,6 +939,28 @@ fn a_question_is_answered_from_its_card() {
 }
 
 #[test]
+fn a_long_question_is_read_to_its_end_before_it_is_answered() {
+    let scroll = |by| Effect::ScrollCard {
+        window: Some(1),
+        by: Scroll::HalfPages(by),
+    };
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    let keys = app.window().question.unwrap().scroll_keys;
+    assert_eq!((keys.down.as_str(), keys.up.as_str()), ("^d", "^u"));
+    for (key, by) in [
+        ("<C-d>", 1),
+        ("<PageDown>", 1),
+        ("<C-u>", -1),
+        ("<PageUp>", -1),
+    ] {
+        assert_eq!(app.keys(key), [scroll(by)], "{key}");
+    }
+    // They leave the card armed.
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+}
+
+#[test]
 fn a_click_in_a_window_that_is_gone_does_nothing_in_another() {
     // A message with a file, and an offer over it.
     let offering = || {

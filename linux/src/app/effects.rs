@@ -189,6 +189,7 @@ impl App {
                     conversation.scroll(by);
                 }
             }
+            Effect::ScrollCard { .. } => {}
             Effect::Reveal { window, seq } => {
                 if let Some(conversation) = self.conversation(window) {
                     conversation.reveal(seq);

@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::compose::half_a_page;
 use super::run::Where;
 use super::{Desk, Over};
 use crate::key::{Code, Key};
@@ -920,8 +921,18 @@ impl Desk {
             (false, true) => &[JoinAnswer::Allow, JoinAnswer::AllowBoth, JoinAnswer::Refuse],
             (false, false) => &[JoinAnswer::Allow, JoinAnswer::Refuse],
         };
-        let among = ["card.yes", "card.no", "card.both", "card.own"];
+        let among = [
+            "card.yes",
+            "card.no",
+            "card.both",
+            "card.own",
+            "card.half_down",
+            "card.half_up",
+        ];
         let answer = match self.keymap.means(Scope::Card, key, &among) {
+            Some(command @ ("card.half_down" | "card.half_up")) => {
+                return out.push(half_a_page(None, command));
+            }
             Some("card.own") => Some(JoinAnswer::Own),
             Some("card.yes") => Some(JoinAnswer::Allow),
             Some("card.both") => Some(JoinAnswer::AllowBoth),
@@ -971,6 +982,7 @@ impl Desk {
             joins: request.joins,
             machine: machine.map_or_else(String::new, |machine| machine.name.clone()),
             more: self.joining.len() as u32 - 1,
+            scroll_keys: self.scroll_keys(),
         })
     }
 }

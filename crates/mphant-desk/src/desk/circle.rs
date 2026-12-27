@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use super::Desk;
+use super::compose::half_a_page;
 use super::connect::PAUSE;
 use crate::key::Key;
 use crate::keymap::Scope;
@@ -225,12 +226,17 @@ impl Desk {
         let among = [
             "card.next",
             "card.previous",
+            "card.half_down",
+            "card.half_up",
             "card.answer",
             "card.yes",
             "card.no",
             "card.leave",
         ];
         let command = self.keymap.means(Scope::Card, key, &among);
+        if let Some(command @ ("card.half_down" | "card.half_up")) = command {
+            return out.push(half_a_page(None, command));
+        }
         let to = if command == Some("card.next") {
             chosen.map_or(0, |at| (at + 1).min(last))
         } else if command == Some("card.previous") {
@@ -296,6 +302,7 @@ impl Desk {
             text,
             choices,
             chosen: asked.chosen.or(chosen),
+            scroll_keys: self.scroll_keys(),
         };
         Some(match &asked.question {
             Question::Join(join) => card(

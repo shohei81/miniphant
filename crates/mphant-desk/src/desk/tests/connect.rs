@@ -8,7 +8,7 @@ use crate::{
     Accept, Connect, ConnectAnswer, ConnectState, DeviceKind, InviteQuestion, InviteSheet,
     InviteState,
     InvitedState::{self, Added, Coming, Missed},
-    JoinAnswer, JoinRequest, Nearby, Newcomer, Sheet, SheetAction, SshHost,
+    JoinAnswer, JoinRequest, Nearby, Newcomer, Scroll, Sheet, SheetAction, SshHost,
 };
 
 fn sheet(app: &App) -> InviteSheet {
@@ -807,6 +807,20 @@ fn answer(id: u64, answer: JoinAnswer) -> Effect {
         id,
         answer,
     }
+}
+
+#[test]
+fn a_device_with_a_long_name_is_read_before_it_is_answered() {
+    let mut app = App::on(mac("1"), Typing::Insert);
+    asks(&mut app, 5, &"studio ".repeat(200));
+    pauses(&mut app);
+    let scroll = |by| Effect::ScrollCard {
+        window: None,
+        by: Scroll::HalfPages(by),
+    };
+    assert_eq!(app.keys("<C-d>"), [scroll(1)]);
+    assert_eq!(app.keys("<C-u>"), [scroll(-1)]);
+    assert_eq!(app.keys("n"), [answer(5, JoinAnswer::Refuse)]);
 }
 
 #[test]

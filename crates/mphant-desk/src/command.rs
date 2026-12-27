@@ -666,6 +666,8 @@ pub(crate) const ALL: &[Spec] = &[
     spec("card.9", &["9"], "Answer 9", "回答9"),
     spec("card.next", &["j", "<Down>", "<C-n>"], "Next answer", "次の回答"),
     spec("card.previous", &["k", "<Up>", "<C-p>"], "Previous answer", "前の回答"),
+    spec("card.half_down", &["<C-d>", "<PageDown>"], "Half a page down, in a long one", "長い内容を半ページ下へ"),
+    spec("card.half_up", &["<C-u>", "<PageUp>"], "Half a page up, in a long one", "長い内容を半ページ上へ"),
     spec("card.answer", &["<CR>"], "Give the chosen answer", "選んだ回答を送る"),
     spec("card.dialog", &["<Tab>"], "The agent's own dialog", "エージェントの画面で答える"),
     spec("card.yes", &["y"], "Yes, to what concerns your devices", "はい（デバイスについての質問）"),

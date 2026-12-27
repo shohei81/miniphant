@@ -459,6 +459,7 @@ card shows the command or the change, and the refusal is red.
 | --- | --- | --- |
 | `1` `2` `3` `4` `5` `6` `7` `8` `9` | `card.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` | Give that answer |
 | `j` `<Down>` `<C-n>` `k` `<Up>` `<C-p>` | `card.next` `.previous` | Choose one |
+| `<C-d>` `<PageDown>` `<C-u>` `<PageUp>` | `card.half_down` `.half_up` | Half a page down or up, where the command or the text is too long to be on show at once |
 | `<CR>` | `card.answer` | Give the one chosen |
 | `<Tab>` | `card.dialog` | The agent's own dialog instead |
 | `y` `n` | `card.yes` `.no` | Where it is about your devices |
