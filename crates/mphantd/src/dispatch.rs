@@ -174,7 +174,7 @@ impl Hub {
             Command::RenameSession { session, name } => terminals.rename(&session, name)?,
             Command::PinSession { session, on } => terminals.pin(&session, on)?,
             Command::Seen { session } => self.seen(&session)?,
-            Command::Prompt { session, text } => terminals.prompt(&session, &text).await?,
+            Command::Prompt { session, text, .. } => terminals.prompt(&session, &text).await?,
             Command::Stop { session } => terminals.stop(&session)?,
             Command::Keys { session, keys } => terminals.keys(&session, &keys)?,
             Command::Question { session } => {

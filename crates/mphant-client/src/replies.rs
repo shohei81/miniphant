@@ -238,7 +238,12 @@ impl Client {
 
     /// Submits a prompt to the agent, or a command line to a shell.
     pub async fn prompt(&self, session: String, text: String) -> Reply<()> {
-        done(self.call(Command::Prompt { session, text }).await?)
+        let command = Command::Prompt {
+            session,
+            text,
+            key: None,
+        };
+        done(self.call(command).await?)
     }
 
     /// Presses keys in the terminal, e.g. `enter`, `shift+tab`, `1`.

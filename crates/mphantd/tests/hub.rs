@@ -5,5 +5,7 @@ mod common;
 
 #[path = "hub/pairing.rs"]
 mod pairing;
+#[path = "hub/prompts.rs"]
+mod prompts;
 #[path = "hub/sessions.rs"]
 mod sessions;

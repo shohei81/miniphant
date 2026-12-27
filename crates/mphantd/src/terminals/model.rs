@@ -206,7 +206,7 @@ impl Terminals {
     /// Sends the commands, each once the one before it was taken.
     async fn tell(&self, terminal: &Terminal, commands: &[String], wanted: &Uses) -> Result<()> {
         for (at, command) in commands.iter().enumerate() {
-            self.submit_now(terminal, command).await?;
+            self.submit_now(terminal, command, None).await?;
             let last = at + 1 == commands.len();
             let part = Uses {
                 effort: wanted.effort.clone().filter(|_| last),
@@ -271,7 +271,7 @@ impl Terminals {
                 listed.model(id).map(|model| model.title.clone())
             });
             let title = title.context(NOT_TAKEN)?;
-            self.submit_now(terminal, "/models").await?;
+            self.submit_now(terminal, "/models", None).await?;
             let fits = |picked: &str, beside: &str| {
                 let ambiguous = |listed: Listed, _| listed.is_ambiguous(id, &title, beside);
                 picked == title && !self.0.offers.listed(known, ambiguous)
@@ -286,7 +286,7 @@ impl Terminals {
         match &wanted.effort {
             Some(effort) if asked || !terminal.live().uses(wanted) => {
                 if !asked {
-                    self.submit_now(terminal, "/variants").await?;
+                    self.submit_now(terminal, "/variants", None).await?;
                 }
                 let fits = |picked: &str, _: &str| picked == effort;
                 self.choose(terminal, opens(EFFORTS), effort, fits).await?;

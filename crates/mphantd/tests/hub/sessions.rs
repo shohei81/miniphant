@@ -246,6 +246,7 @@ fn prompt(session: &str, text: &str) -> Command {
     Command::Prompt {
         session: session.into(),
         text: text.into(),
+        key: None,
     }
 }
 

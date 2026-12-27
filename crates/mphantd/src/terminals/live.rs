@@ -27,15 +27,19 @@ use crate::written;
 
 /// The labels a terminal has for a later hub: the name the user gave it,
 /// that they pinned it, the harness it was started with, until that runs, and
-/// the id that was told to use, that it is shown dark on light, its status, and
-/// the agent in it.
+/// the id that was told to use, that it is shown dark on light, its status, the
+/// prompts that were typed into it last, and the agent in it.
 pub(super) const NAME: &str = "name";
 pub(super) const PINNED: &str = "pinned";
 pub(super) const GIVEN: &str = "given";
 pub(super) const LIGHT: &str = "light";
 pub(super) const TOLD: &str = "told";
+pub(super) const PROMPTED: &str = "prompted";
 const AGENT: &str = "agent";
 
+/// How many prompts a terminal remembers by their marks. Only those a device
+/// may still ask for count, which has one under way for each session.
+const PROMPTS: usize = 16;
 /// Output after which the host is given a new checkpoint.
 const CHECKPOINT: u64 = 1 << 20;
 /// How long an agent is looked for again after a program came to the
@@ -78,6 +82,9 @@ pub(super) struct Live {
     pub writes: Writes,
     /// It is shown dark on light.
     pub light: bool,
+    /// The marks of the prompts typed into it last ([`super::once`]), the
+    /// latest first.
+    prompted: Vec<String>,
     /// Its first program: the shell, also one a harness was started from.
     first: u32,
     /// Who leads the group in the foreground, and since when.
@@ -355,6 +362,9 @@ impl Live {
             holds: false,
             writes: Writes::default(),
             light,
+            prompted: label(PROMPTED)
+                .map(|marks| marks.split(' ').map(str::to_owned).collect())
+                .unwrap_or_default(),
             first: held.pid,
             front: held.pid,
             fronted: now,
@@ -938,6 +948,18 @@ impl Live {
             }
         }
         changed
+    }
+
+    /// Notes the prompt with this mark, and returns the label that says so.
+    pub fn went_out(&mut self, mark: &str) -> String {
+        self.prompted.truncate(PROMPTS - 1);
+        self.prompted.insert(0, mark.to_owned());
+        self.prompted.join(" ")
+    }
+
+    /// Whether the prompt with this mark was typed into it.
+    pub fn had(&self, mark: &str) -> bool {
+        self.prompted.iter().any(|one| one == mark)
     }
 
     pub fn told_label(&self) -> String {

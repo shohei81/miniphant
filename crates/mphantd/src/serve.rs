@@ -705,6 +705,23 @@ impl Connection {
                     })
                 });
             }
+            // One with a key does not end with the connection: its device asks
+            // for it again on the next one.
+            Command::Prompt {
+                session,
+                text,
+                key: Some(key),
+            } => {
+                let terminals = self.hub.terminals.clone();
+                let device = self.device.token_sha256.clone();
+                self.spawn(async move {
+                    let typed = terminals.prompt_once(session, text, &device, key).await;
+                    Finished::Reply(match typed {
+                        Ok(()) => ServerMessage::Done { id, notice: None },
+                        Err(e) => failed(id, &e),
+                    })
+                });
+            }
             // In the order they came, and at once.
             Command::Keys { .. }
             | Command::Stop { .. }

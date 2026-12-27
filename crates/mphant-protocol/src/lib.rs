@@ -3,6 +3,7 @@
 //! Messages are JSON text frames over a TLS WebSocket.
 
 use std::fmt;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   handed to another harness ([`Command::WriteConversation`]).
 /// - 20: a session can be pinned ([`Session::pinned`],
 ///   [`Command::PinSession`]).
-pub const PROTOCOL_VERSION: u32 = 20;
+/// - 21: a prompt can have a key, by which it is typed once however often it
+///   is sent ([`Command::Prompt`]).
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -64,6 +67,11 @@ pub const MAX_WRITTEN_BYTES: usize = 200 * 1024;
 /// The most entries [`ServerMessage::FoundFiles`] and
 /// [`ServerMessage::FoundText`] name, whatever the device asked for.
 pub const MAX_FOUND: u32 = 500;
+
+/// How long the key of a [`Command::Prompt`] stands for it: a device sends
+/// neither the prompt nor its key again later than this after it made the
+/// key.
+pub const PROMPT_KEY_LASTS: Duration = Duration::from_secs(60 * 60);
 
 pub mod hex {
     pub fn encode(bytes: &[u8]) -> String {
@@ -733,7 +741,17 @@ pub enum Command {
     /// reaches the agent as the command it is. Refused while the agent asks
     /// something ([`SessionStatus::Blocked`]) or has a dialog open
     /// ([`InputArea::dialog`]).
-    Prompt { session: String, text: String },
+    Prompt {
+        session: String,
+        text: String,
+        /// A number the device makes up at random for this prompt, so that it
+        /// can send it again when the connection broke before the answer. The
+        /// hub submits one key of a device once, also when that connection is
+        /// gone, and answers the second as the first. It knows the key for
+        /// [`PROMPT_KEY_LASTS`] at least; one before protocol 21 ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<u64>,
+    },
     /// Has the session's agent go on with another model, an
     /// [`AgentModel::id`] of its harness, or another effort of the model it
     /// then has; what is absent stays. Only for a harness that

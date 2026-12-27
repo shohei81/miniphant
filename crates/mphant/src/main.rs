@@ -368,7 +368,13 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["read", ref rest @ ..] => read(rest).await?,
         ["prompt", id, ref words @ ..] if !words.is_empty() => {
             let text = words.join(" ");
-            run(id, |session| Command::Prompt { session, text }).await?;
+            // It is sent once, so it needs no key.
+            let prompt = |session| Command::Prompt {
+                session,
+                text,
+                key: None,
+            };
+            run(id, prompt).await?;
         }
         ["keys", id, ref keys @ ..] if !keys.is_empty() => {
             let keys = keys.iter().map(|k| (*k).to_owned()).collect();

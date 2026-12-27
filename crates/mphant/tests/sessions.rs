@@ -410,6 +410,7 @@ async fn commands_name_the_session_they_are_for() {
             Command::Prompt {
                 session: session(),
                 text: "run the tests".into(),
+                key: None,
             },
         ),
         (

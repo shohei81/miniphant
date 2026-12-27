@@ -379,6 +379,7 @@ impl App {
         let command = Command::Prompt {
             session: session.session.clone(),
             text: text.clone(),
+            key: None,
         };
         let of = session.clone();
         self.call(&session.machine, command, move |app, answer| {

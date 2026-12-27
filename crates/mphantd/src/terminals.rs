@@ -11,6 +11,7 @@
 mod commands;
 mod live;
 mod model;
+mod once;
 mod shape;
 mod using;
 mod window;
@@ -138,6 +139,8 @@ struct Inner {
     /// Held while a session goes on with a conversation, until it is listed: so
     /// that none is opened twice.
     resuming: tokio::sync::Mutex<()>,
+    /// The prompts that came with a key.
+    prompted: once::Prompted,
 }
 
 /// The connection to the host, or why there is none.
@@ -225,6 +228,7 @@ impl Terminals {
         let inner = Inner {
             past: Past::new(setup.transcripts.clone()),
             resuming: tokio::sync::Mutex::default(),
+            prompted: once::Prompted::default(),
             setup,
             user,
             host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
@@ -412,22 +416,21 @@ impl Terminals {
         // answer names it either way: asked again, the client would open a
         // second one.
         let text = new.text.filter(|text| !text.trim().is_empty());
-        let unsent =
-            match text {
-                None => None,
-                Some(_) if agent.is_some() && ready && !runs => {
-                    Some("It did not start; its terminal says why.".to_owned())
+        let unsent = match text {
+            None => None,
+            Some(_) if agent.is_some() && ready && !runs => {
+                Some("It did not start; its terminal says why.".to_owned())
+            }
+            Some(_) if agent.is_some() && !ready => {
+                Some("It did not start in time. Send it once it takes input.".to_owned())
+            }
+            Some(text) => self.submit(&terminal, &text, None).await.err().map(|e| {
+                match e.downcast_ref::<Asks>() {
+                    Some(_) => ASKS_FIRST.to_owned(),
+                    None => format!("{e:#}"),
                 }
-                Some(_) if agent.is_some() && !ready => {
-                    Some("It did not start in time. Send it once it takes input.".to_owned())
-                }
-                Some(text) => self.submit(&terminal, &text).await.err().map(|e| {
-                    match e.downcast_ref::<Asks>() {
-                        Some(_) => ASKS_FIRST.to_owned(),
-                        None => format!("{e:#}"),
-                    }
-                }),
-            };
+            }),
+        };
         Ok((session, unsent))
     }
 
@@ -521,21 +524,29 @@ impl Terminals {
     /// field, or as a command line to the shell.
     pub async fn prompt(&self, session: &str, text: &str) -> Result<()> {
         let terminal = self.terminal(session)?;
-        self.submit(&terminal, text).await
+        self.submit(&terminal, text, None).await
     }
 
-    async fn submit(&self, terminal: &Terminal, text: &str) -> Result<()> {
+    /// Submits `text`, and with a `mark` ([`once`]) notes it on the terminal
+    /// as it goes out.
+    async fn submit(&self, terminal: &Terminal, text: &str, mark: Option<&str>) -> Result<()> {
         terminal.live().interrupt_reading();
         let _turn = terminal.submitting.lock().await;
-        self.submit_now(terminal, text).await
+        self.submit_now(terminal, text, mark).await
     }
 
     /// The same for one who holds [`Terminal::submitting`].
-    async fn submit_now(&self, terminal: &Terminal, text: &str) -> Result<()> {
+    async fn submit_now(&self, terminal: &Terminal, text: &str, mark: Option<&str>) -> Result<()> {
         let host = self.host()?;
         // What was typed just now may not show yet, and would stay.
         terminal.echoes().await;
         let write = |bytes: Vec<u8>| terminal.types(&host, bytes);
+        let goes_out = || {
+            if let Some(mark) = mark {
+                let label = terminal.live().went_out(mark);
+                host.label(terminal.id, live::PROMPTED, Some(&label));
+            }
+        };
         // Before it takes input there is nobody to read it: some throw away
         // what was typed until then, and a shell would run it.
         let starting = terminal.live().starts();
@@ -578,6 +589,7 @@ impl Terminals {
         }
         if !agent {
             let modes = terminal.live().screen.modes();
+            goes_out();
             write(keys::paste(text, modes));
             write(terminal.key("enter"));
             return Ok(());
@@ -608,6 +620,7 @@ impl Terminals {
         if asks() {
             return Err(anyhow!(Asks));
         }
+        goes_out();
         write(terminal.key("enter"));
         // Without a field to read there is no telling.
         if !terminal.live().shows_field() {
