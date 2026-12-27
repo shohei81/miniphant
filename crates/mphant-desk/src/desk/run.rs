@@ -4,11 +4,12 @@ use super::compose::Draft;
 use super::end::End;
 use super::help::Listing;
 use super::past::Ended;
-use super::{Asks, Content, Desk, Land, Pane, Start, label};
+use super::{Asks, Content, Desk, Land, Over, Pane, Start, label};
 use crate::command::Table;
 use crate::key;
 use crate::layout::{Layout, Side};
-use crate::picker::Run;
+use crate::picker::{Kind, Picker, Run};
+use crate::trouble;
 use crate::{
     Click, Effect, Machine, NewWorktree, Part, Position, Response, SessionInfo, SessionRef,
     SettingValue, Status, StripPart, View, WindowId, command,
@@ -830,6 +831,7 @@ impl Desk {
     pub(super) fn give_back(&mut self, window: WindowId, tried: Tried, problem: &str) {
         let from = self.came_from(window);
         let is_here = self.layout.focus() == window;
+        let session = self.session_near();
         if let Some(pane) = self.panes.get_mut(&window)
             && let Some(before) = pane.before.take()
         {
@@ -842,6 +844,25 @@ impl Desk {
             if let Some(from) = from.filter(|_| is_here) {
                 self.focus(from);
             }
+        }
+        // The files whose names are like it.
+        if is_here
+            && trouble::is_missing(problem)
+            && let Some(session) = session
+        {
+            let name = tried.wanted.trim_end_matches('/');
+            let name = name.rsplit('/').next().unwrap_or(name);
+            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+            let query = if stem.is_empty() { name } else { stem };
+            // It searches with the next tick, as for what is typed.
+            let mut picker = Picker::new(Kind::Files(session));
+            self.query(&mut picker, query.into(), &mut Vec::new());
+            self.over = Some(Over::Picker(Box::new(picker)));
+            let text = self.tr(
+                "These are named like “{}”",
+                "「{}」に近い名前のファイルです",
+            );
+            return self.say(&text.replace("{}", name), false);
         }
         let text = self.tr("“{}”: ", "「{}」：").replace("{}", &tried.wanted);
         let near = self.similar(&tried.wanted, tried.near.into_iter());
@@ -1286,7 +1307,7 @@ impl Desk {
 
     /// The user wants something of a machine that is away, or that only lets
     /// this device watch.
-    fn want(&mut self, id: &str) {
+    pub(super) fn want(&mut self, id: &str) {
         let Some(machine) = self.machine(id) else {
             return;
         };

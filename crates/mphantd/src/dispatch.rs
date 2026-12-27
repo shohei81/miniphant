@@ -5,12 +5,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
-use mphant_protocol::{Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage, UsageSpent};
+use anyhow::Result;
+use mphant_protocol::{
+    Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, ServerMessage, UsageSpent, Why,
+};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::devices::Device;
+use crate::refusal::{self, refuse};
 use crate::worktree::Reader;
 use crate::{Hub, files, transcript, usage, worktree};
 
@@ -76,7 +79,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::AnswerAsk { .. } => false,
     };
     if !device.control && !looks {
-        bail!("this device is paired read-only");
+        refuse!(Why::WatchOnly, "this device is paired read-only");
     }
     Ok(())
 }
@@ -85,6 +88,7 @@ pub(crate) fn failed(id: u64, error: &anyhow::Error) -> ServerMessage {
     ServerMessage::Failed {
         id,
         message: format!("{error:#}"),
+        why: refusal::why(error),
     }
 }
 
@@ -96,6 +100,7 @@ pub(crate) fn serialize(reply: &ServerMessage) -> String {
         Some(id) if json.len() > MAX_MESSAGE_BYTES => serialize(&ServerMessage::Failed {
             id,
             message: "the answer is too large to send".to_owned(),
+            why: Some(Why::TooLarge),
         }),
         _ => json,
     }
@@ -148,7 +153,8 @@ impl Hub {
                 return Ok(ServerMessage::SessionOpened {
                     id,
                     session,
-                    unsent,
+                    unsent_why: unsent.as_ref().map(|refused| refused.0),
+                    unsent: unsent.map(|refused| refused.1),
                 });
             }
             Command::SetUpAgent {
@@ -161,6 +167,7 @@ impl Hub {
                     id,
                     session,
                     unsent: None,
+                    unsent_why: None,
                 });
             }
             Command::Conversations { limit } => {

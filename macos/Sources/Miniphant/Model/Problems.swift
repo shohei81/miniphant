@@ -2,6 +2,19 @@ import Foundation
 import HubSession
 import MphantFFI
 
+extension Error {
+    /// The sentence to show, in the app's language. What the system or a program
+    /// says of it stands under `:messages`.
+    var told: String {
+        switch self {
+        case let error as HubError: error.message
+        case let error as LocalHub.Problem: error.message
+        case let error as EarlierKeychain.Failure: error.localizedDescription
+        default: explainFailure(said: localizedDescription)
+        }
+    }
+}
+
 /// Whether a machine did not answer at all, for which macOS may be the reason.
 func isUnreached(_ error: any Error) -> Bool {
     switch error {
@@ -88,7 +101,7 @@ func connectProblem(_ error: any Error, name: String?) -> String {
         case .Failed(let reason), .Unreachable(let reason): "\(it): \(reason)"
         }
     default:
-        return error.userMessage
+        return error.told
     }
 }
 

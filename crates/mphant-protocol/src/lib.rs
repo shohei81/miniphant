@@ -1562,6 +1562,9 @@ pub enum ServerMessage {
         session: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unsent: Option<String>,
+        /// The kind of that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unsent_why: Option<Why>,
     },
     /// Answers [`Command::Question`] and an [`Command::Answer`] that did
     /// not press its keys: what the session asks now. `None` when it waits
@@ -1699,11 +1702,92 @@ pub enum ServerMessage {
         id: u64,
         text: String,
     },
-    /// The command was refused or failed; why, in a sentence to show.
+    /// The command was refused or failed; why, in a sentence.
     Failed {
         id: u64,
         message: String,
+        /// Its kind, for an app that says it in its own language.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<Why>,
     },
+}
+
+/// Why the hub did not do what it was told, by what helps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The file, the folder or the conversation is not there.
+    Missing,
+    /// The system lets the hub not read or write it.
+    Denied,
+    /// The machine's disk is full.
+    Full,
+    /// It is not in the folder of the session.
+    Outside,
+    /// The device may only watch.
+    WatchOnly,
+    /// The session has ended.
+    NoSession,
+    /// The agent asks something first.
+    Asks,
+    /// Something in the agent's own screen has to be done by hand.
+    Screen,
+    /// It is about to be possible.
+    Soon,
+    /// The agent is not on the machine.
+    NotInstalled,
+    /// The agent has no such model or effort, or takes none now.
+    Model,
+    /// The conversation is open in another session.
+    Open,
+    /// git is not on the machine.
+    NoGit,
+    NoRepository,
+    /// The repository has no commit to begin with.
+    NoCommit,
+    /// The branch cannot have this name, or is in use.
+    Branch,
+    /// Not everything in the working tree is committed on a branch.
+    Uncommitted,
+    /// Another session works in the working tree.
+    Shared,
+    /// The working tree is one to remove by hand.
+    Kept,
+    TooLarge,
+    /// The hub is too old for it.
+    Outdated,
+    /// Of a newer hub.
+    #[serde(other)]
+    Other,
+}
+
+/// What went wrong between an app and a machine, by what helps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// The hub refused, for a reason it names or not.
+    Refused(Option<Why>),
+    /// The machine or its hub is silent, or the connection broke.
+    Away,
+    /// The hub does not know this computer any more.
+    Rejected,
+    /// The hub is not the one this computer was added to.
+    Untrusted,
+    /// The invitation was used, or is out of date.
+    Used,
+    /// The hub is too old for this app.
+    Outdated,
+    /// `ssh` has something to ask.
+    SignIn,
+    /// The machine shows another SSH key than before.
+    HostKey,
+    /// Not the name of a host.
+    NoHost,
+    NoHub,
+    HubStopped,
+    /// The machine's SSH server forwards no connections.
+    ForwardingOff,
+    /// Anything else, of the system or of a program.
+    Other,
 }
 
 /// What an entry of a folder is.

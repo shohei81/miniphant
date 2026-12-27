@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use mphant_client::Client;
 use mphant_client::diagnostics::{Diagnosis, HubLink};
 use mphant_client::usage::MachineUsage;
+use mphant_client::{Client, Refusal};
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
@@ -97,10 +97,12 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let answer = match task.await {
-                Ok(Ok(ServerMessage::Failed { message, .. })) => Err(hub::sentence(&message)),
+                Ok(Ok(ServerMessage::Failed { message, why, .. })) => {
+                    Err(hub::refused(&Refusal { message, why }))
+                }
                 Ok(Ok(answer)) => Ok(answer),
                 Ok(Err(e)) => Err(hub::message(&e)),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(hub::other(e)),
             };
             if let Some(app) = weak.upgrade() {
                 done(&app, answer);
@@ -305,11 +307,12 @@ impl App {
                 let done = config::write(&text);
                 self.written.replace(done.is_ok().then_some(text));
                 if let Err(e) = done {
+                    hub::system(&e);
                     let why = tr(
-                        format!("Make the configuration file writable, and set it again: {e}"),
-                        format!("設定ファイルを書き込み可能にして、もう一度設定してください: {e}"),
+                        "Make config.toml writable, and set it again",
+                        "config.toml を書き込み可能にして、もう一度設定してください",
                     );
-                    self.say(&why, true);
+                    self.say(why, true);
                 }
             }
             Effect::Welcome => self.show_welcome(),
@@ -698,9 +701,9 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let uploaded = match task.await {
-                Ok(Ok(uploaded)) => uploaded.map_err(|why| hub::sentence(&why)),
+                Ok(Ok(uploaded)) => uploaded.map_err(|why| hub::refused(&why)),
                 Ok(Err(e)) => Err(hub::message(&e)),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(hub::other(e)),
             };
             let Some(app) = weak.upgrade() else { return };
             match uploaded {
@@ -733,13 +736,13 @@ impl App {
         let task = self.rt.spawn(async move {
             match client.download(session, path).await {
                 Ok(Ok(bytes)) => read(bytes),
-                Ok(Err(why)) => Err(hub::sentence(&why)),
+                Ok(Err(why)) => Err(hub::refused(&why)),
                 Err(e) => Err(hub::message(&e)),
             }
         });
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let read = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let read = task.await.unwrap_or_else(|e| Err(hub::other(e)));
             if let Some(app) = weak.upgrade() {
                 done(&app, read);
             }
@@ -772,7 +775,7 @@ impl App {
     fn save_file(self: &Rc<Self>, session: SessionRef, path: String) {
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         let of = name.clone();
-        let write = move |bytes: Vec<u8>| save(&of, &bytes).map_err(|e| e.to_string());
+        let write = move |bytes: Vec<u8>| save(&of, &bytes).map_err(|e| hub::system(&e));
         self.download(&session, path, write, move |app, saved| match saved {
             Ok(path) => {
                 let text = tr(
@@ -1104,11 +1107,12 @@ impl App {
         let path = match config::ensure() {
             Ok(path) => path,
             Err(e) => {
+                hub::system(&e);
                 let why = tr(
-                    format!("Make the folder of the configuration file writable: {e}"),
-                    format!("設定ファイルのフォルダを書き込み可能にしてください: {e}"),
+                    "Make the folder of config.toml writable",
+                    "config.toml のフォルダを書き込み可能にしてください",
                 );
-                self.say(&why, true);
+                self.say(why, true);
                 return;
             }
         };

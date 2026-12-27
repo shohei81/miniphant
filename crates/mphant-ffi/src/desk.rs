@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mphant_client::{StartOptions, StepDetail, Unsent, WaitingPrompt, WantsIn};
+use mphant_client::{StartOptions, StepDetail, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
@@ -14,7 +14,9 @@ use mphant_protocol::{
 
 use crate::circle::{Circle, CircleDevice, Joining, Newcomer};
 use crate::palette::ColorPalette;
+use crate::prompts::Unsent;
 use crate::session::WorkingChanges;
+use crate::words;
 
 pub type DeskAccept = mphant_desk::Accept;
 pub type DeskAskCard = mphant_desk::AskCard;
@@ -2430,6 +2432,7 @@ impl Desk {
 
     /// Titles and messages in Japanese rather than English.
     pub fn set_japanese(&self, japanese: bool) {
+        words::speak(japanese);
         self.desk().set_japanese(japanese);
     }
 

@@ -54,7 +54,7 @@ final class Connector {
                         ask: ask, machine: machine, ticket: invited.ticket, link: invited.link,
                         until: invited.until))
             } catch {
-                desk.inviteFailed(ask: ask, problem: error.userMessage)
+                desk.inviteFailed(ask: ask, problem: error.told)
                 tell(nil)
             }
         }
@@ -91,7 +91,7 @@ final class Connector {
             do {
                 try await session.joins(circle, with: ticket)
             } catch {
-                problem = error.userMessage
+                problem = error.told
             }
             desk.joined(machine: machine, ticket: ticket, problem: problem)
             tell(nil)
@@ -106,7 +106,7 @@ final class Connector {
                 has = try await session.introduce(
                     ticket: ticket, control: control, to: others.compactMap(app.machine(id:)))
             } catch {
-                desk.say(text: error.userMessage, error: true)
+                desk.say(text: error.told, error: true)
             }
             desk.introduced(
                 machine: machine, ticket: ticket, machines: has.map(\.id.uuidString))
@@ -329,8 +329,8 @@ final class Connector {
                 desk.opened(window: window, session: session.desk)
                 tell(nil)
             } catch {
-                desk.failed(window: window, problem: error.userMessage)
-                failed(ask, error.userMessage)
+                desk.failed(window: window, problem: error.told)
+                failed(ask, error.told)
             }
         }
     }
@@ -384,7 +384,7 @@ final class Connector {
                 }
                 tell(desk.open(session: session.desk))
             } catch {
-                desk.say(text: error.userMessage, error: true)
+                desk.say(text: error.told, error: true)
                 tell(nil)
             }
         }
@@ -443,7 +443,7 @@ final class Connector {
                     try await machine.letIn(ask: id, to: circle)
                 }
             } catch {
-                desk.say(text: error.userMessage, error: true)
+                desk.say(text: error.told, error: true)
                 tell(nil)
             }
         }

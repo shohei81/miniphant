@@ -25,7 +25,7 @@ use std::process::Stdio;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use mphant_protocol::DeviceKind;
+use mphant_protocol::{self as protocol, DeviceKind};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -106,6 +106,24 @@ impl fmt::Display for HostError {
 }
 
 impl std::error::Error for HostError {}
+
+impl HostError {
+    /// As [`crate::Error::trouble`].
+    pub fn trouble(&self) -> protocol::Trouble {
+        use protocol::Trouble;
+        match self {
+            Self::Invalid => Trouble::NoHost,
+            Self::NeedsPerson { .. } => Trouble::SignIn,
+            Self::HostKeyChanged => Trouble::HostKey,
+            Self::NoHub { .. } => Trouble::NoHub,
+            Self::HubTooOld => Trouble::Outdated,
+            Self::HubStopped => Trouble::HubStopped,
+            Self::ForwardingOff => Trouble::ForwardingOff,
+            Self::Failed(_) => Trouble::Other,
+            Self::Unreachable(_) => Trouble::Away,
+        }
+    }
+}
 
 impl From<HostError> for crate::Error {
     fn from(error: HostError) -> Self {

@@ -26,7 +26,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::{Client, Terminal, TerminalSink};
+use crate::{Client, Refusal, Terminal, TerminalSink};
 
 /// The longest path a Unix socket can have on macOS, its end mark aside.
 const LONGEST_PATH: usize = 103;
@@ -64,7 +64,7 @@ pub trait SurfaceSink: Send + Sync + 'static {
     fn state(&self, state: TerminalState);
     /// The session ended, or `reason` says why it is not shown. The last
     /// call.
-    fn detached(&self, reason: Option<String>);
+    fn detached(&self, reason: Option<Refusal>);
 }
 
 /// A session's terminal, served at [`path`](Self::path) until this is
@@ -359,7 +359,7 @@ impl TerminalSink for Pane {
         self.served.sink.state(state);
     }
 
-    fn detached(&self, reason: Option<String>) {
+    fn detached(&self, reason: Option<Refusal>) {
         self.served.inner().ended = true;
         // The command ends as its socket does.
         *self.to.lock().expect("pane lock") = None;

@@ -15,7 +15,7 @@ use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
     AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, PROMPT_KEY_LASTS,
-    ServerMessage, Session, Viewport,
+    ServerMessage, Session, Viewport, Why,
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -28,7 +28,7 @@ use crate::introduce::Handed;
 use crate::outbox::Outbox;
 use crate::peer::{Device, Pulse};
 use crate::prompts::{self, New, PromptSink, Prompts};
-use crate::replies::{HubBook, Reply};
+use crate::replies::{HubBook, Refusal, Reply};
 #[cfg(feature = "ssh")]
 use crate::ssh;
 use crate::terminals::{self, Line, Terminal, TerminalSink, Terminals, What, number};
@@ -532,10 +532,9 @@ impl Client {
     /// file back: no more of it is sent, and the hub deletes what it has.
     pub async fn upload(&self, name: String, data: Vec<u8>) -> Reply<String> {
         if data.len() as u64 > MAX_TRANSFER_BYTES {
-            return Ok(Err(format!(
-                "{name} is larger than {} MB",
-                MAX_TRANSFER_BYTES >> 20
-            )));
+            let message = format!("{name} is larger than {} MB", MAX_TRANSFER_BYTES >> 20);
+            let why = Some(Why::TooLarge);
+            return Ok(Err(Refusal { message, why }));
         }
         let answer = self.ask(|answer| Ask::Upload { name, data, answer });
         crate::replies::uploaded(answer.await?)
@@ -923,9 +922,16 @@ impl Downloads {
             }
             ServerMessage::Download { .. } => {
                 out.request(Command::Detach { channel });
-                self.end(channel, Ok(Err("the file is too large".into())));
+                let refusal = Refusal {
+                    message: "the file is too large".into(),
+                    why: Some(Why::TooLarge),
+                };
+                self.end(channel, Ok(Err(refusal)));
             }
-            ServerMessage::Failed { message, .. } => self.end(channel, Ok(Err(message.clone()))),
+            ServerMessage::Failed { message, why, .. } => {
+                let (message, why) = (message.clone(), *why);
+                self.end(channel, Ok(Err(Refusal { message, why })));
+            }
             other => {
                 let error = Error::Protocol(format!("a download answered with {other:?}"));
                 self.end(channel, Err(error));
@@ -1162,7 +1168,7 @@ async fn pump(
                     ServerMessage::Detached { channel, reason } => {
                         if downloads.0.contains_key(&channel) {
                             let reason = reason.unwrap_or_else(|| "the file broke off".into());
-                            downloads.end(channel, Ok(Err(reason)));
+                            downloads.end(channel, Ok(Err(reason.into())));
                         } else {
                             terminals.detached(channel, reason);
                         }
@@ -1268,8 +1274,9 @@ async fn pump(
                         {
                             following.remove(&session);
                         }
-                        if let ServerMessage::Failed { message, .. } = &reply {
-                            terminals.refused(id, message);
+                        if let ServerMessage::Failed { message, why, .. } = &reply {
+                            let (message, why) = (message.clone(), *why);
+                            terminals.refused(id, Refusal { message, why });
                         }
                         if let Some((channel, answer)) = uploads.0.remove(&id) {
                             // Answered before all of it went: refused.

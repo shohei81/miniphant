@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use mphant_protocol::hex;
+use mphant_protocol::{Why, hex};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -24,6 +24,7 @@ use tokio::time::timeout;
 
 use crate::agents::{Env, isolate};
 use crate::git::repository;
+use crate::refusal::{self, Refused, refuse};
 use crate::store;
 use crate::worktree::{git_in, is_git};
 
@@ -114,7 +115,7 @@ impl Git {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         isolate(&mut git);
-        let mut child = git.spawn().context("git cannot run")?;
+        let mut child = git.spawn().with_context(refusal::no_git)?;
         let mut stdout = child.stdout.take().context("git's output")?;
         let mut stderr = child.stderr.take().context("git's output")?;
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -169,13 +170,17 @@ pub async fn make(
             "--show-prefix",
         ])
         .await
-        .context("Choose a folder in a git repository for a working tree")?;
+        .with_context(|| {
+            let said = "Choose a folder in a git repository for a working tree";
+            Refused(Why::NoRepository, said.into())
+        })?;
     let mut lines = read.lines();
     let common = PathBuf::from(lines.next().unwrap_or_default());
     let prefix = lines.next().unwrap_or_default();
     let inside = common.parent().into_iter().flatten().any(is_git);
     if inside {
-        bail!(
+        refuse!(
+            Why::NoRepository,
             "Choose a folder of the main repository: a submodule has no room beside it for a working tree."
         );
     }
@@ -223,7 +228,8 @@ pub async fn make_again(folder: &Path, home: &Path, env: Arc<Env>) -> Result<Tre
     let mut known = Removed::all(home).into_iter();
     let removed = known.find(|removed| folder.starts_with(&removed.top));
     let Some(removed) = removed else {
-        bail!(
+        refuse!(
+            Why::Missing,
             "Make {} again yourself, then try again: Miniphant did not make it.",
             folder.display()
         );
@@ -233,7 +239,11 @@ pub async fn make_again(folder: &Path, home: &Path, env: Arc<Env>) -> Result<Tre
         dir: removed.main,
     };
     if !git.dir.is_dir() {
-        bail!("Put the repository {} back first.", git.dir.display());
+        refuse!(
+            Why::Missing,
+            "Put the repository {} back first.",
+            git.dir.display()
+        );
     }
     if removed.top.exists() {
         bail!(
@@ -320,7 +330,10 @@ impl Known {
         // It also takes `@{-1}`, for another name.
         let named = git.run(&["check-ref-format", "--branch", name]).await;
         if !named.is_ok_and(|named| named == name) {
-            bail!("Take another name for the branch: git refuses `{name}`.");
+            refuse!(
+                Why::Branch,
+                "Take another name for the branch: git refuses `{name}`."
+            );
         }
         if let Some((_, folder)) = self.branches.iter().find(|(branch, _)| branch == name) {
             let gone = if folder.is_dir() {
@@ -328,7 +341,8 @@ impl Known {
             } else {
                 " Or run `git worktree prune`: that folder is gone."
             };
-            bail!(
+            refuse!(
+                Why::Branch,
                 "Take another branch: `{name}` is checked out in {}.{gone}",
                 folder.display()
             );
@@ -351,7 +365,8 @@ impl Known {
             _ => {
                 let names = remotes.iter().map(|name| &name["refs/remotes/".len()..]);
                 let names: Vec<&str> = names.collect();
-                bail!(
+                refuse!(
+                    Why::Branch,
                     "Make one of these branches yours first: {}.",
                     names.join(", ")
                 )
@@ -368,9 +383,11 @@ impl Start {
             Self::Remote(remote) => ("--track", remote),
             Self::Head => (
                 "--no-track",
-                head.context(
-                    "Make a first commit in this repository, for a working tree to begin with.",
-                )?,
+                head.with_context(|| {
+                    let said =
+                        "Make a first commit in this repository, for a working tree to begin with.";
+                    Refused(Why::NoCommit, said.into())
+                })?,
             ),
         };
         git.run(&["branch", "-q", track, name, &from]).await?;
@@ -492,7 +509,10 @@ impl Tree {
             bail!("There is no working tree here to remove.");
         };
         if !is_ours(git_dir, common) {
-            bail!("Miniphant did not make this working tree, so it leaves it alone.");
+            refuse!(
+                Why::Kept,
+                "Miniphant did not make this working tree, so it leaves it alone."
+            );
         }
         let (main, _) = repository(common).context("this repository has no folder")?;
         git.dir = main.to_owned();
@@ -513,7 +533,8 @@ impl Tree {
         let known = git_dir.join(known.trim_end());
         let known = known.parent().unwrap_or(git_dir);
         if known.canonicalize().ok() != self.top.canonicalize().ok() {
-            bail!(
+            refuse!(
+                Why::Kept,
                 "This working tree was moved here from {}, so it stays.",
                 known.display()
             );
@@ -523,7 +544,7 @@ impl Tree {
                 "" => String::new(),
                 why => format!(" ({why})"),
             };
-            bail!("This working tree is locked{why}, so it stays.");
+            refuse!(Why::Kept, "This working tree is locked{why}, so it stays.");
         }
         let changed = self
             .git
@@ -547,7 +568,10 @@ impl Tree {
                 0 => String::new(),
                 n => format!(" and {n} more"),
             };
-            bail!("Not everything is committed in this working tree: {named}{more}.");
+            refuse!(
+                Why::Uncommitted,
+                "Not everything is committed in this working tree: {named}{more}."
+            );
         }
         let nowhere = [
             "rev-list",
@@ -559,10 +583,14 @@ impl Tree {
             "--remotes",
         ];
         if !self.git.run_in(&self.top, &nowhere).await?.is_empty() {
-            bail!("This working tree has commits that are on no branch.");
+            refuse!(
+                Why::Uncommitted,
+                "This working tree has commits that are on no branch."
+            );
         }
         if git_dir.join("modules").is_dir() {
-            bail!(
+            refuse!(
+                Why::Kept,
                 "Submodules are checked out in this working tree, and git does not remove one that has any."
             );
         }

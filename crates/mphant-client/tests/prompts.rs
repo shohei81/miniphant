@@ -296,6 +296,7 @@ async fn a_refused_prompt_comes_back_with_those_behind_it() {
     let no = ServerMessage::Failed {
         id,
         message: "it is asking something".into(),
+        why: None,
     };
     send(&mut ws, &no).await;
     asks.hears(returned(

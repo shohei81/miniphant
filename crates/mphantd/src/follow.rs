@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use mphant_protocol::diagnostics::TroubleKind;
-use mphant_protocol::{ChatMessage, MAX_MESSAGE_BYTES, ServerMessage};
+use mphant_protocol::{ChatMessage, MAX_MESSAGE_BYTES, ServerMessage, Why};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout_at};
 
 use crate::Hub;
+use crate::refusal::Refused;
 use crate::terminals::{Terminals, Text, parts};
 use crate::transcript::{self, Follower};
 use crate::transfer;
@@ -31,7 +32,10 @@ const QUIET: Duration = Duration::from_millis(2500);
 
 /// Why a shell's conversation is not there, nor that of an agent the hub has
 /// no reader for.
-const UNREADABLE: &str = "this session's conversation cannot be read; read its terminal instead";
+fn unreadable() -> Refused {
+    let said = "this session's conversation cannot be read; read its terminal instead";
+    Refused(Why::Screen, said.into())
+}
 
 /// What one look at a followed session's conversation found changed, for the
 /// connections that follow it.
@@ -137,7 +141,8 @@ impl Hub {
     /// A session's transcript, which is read from now on if no connection
     /// follows it yet, until none holds it.
     fn followed(self: &Arc<Self>, session: &str) -> Result<Arc<Followed>> {
-        self.terminals.transcript(session)?.context(UNREADABLE)?;
+        let transcript = self.terminals.transcript(session)?;
+        transcript.with_context(unreadable)?;
         let mut followers = self.followers.lock().expect("followers lock");
         if let Some(followed) = followers.get(session).and_then(Weak::upgrade) {
             return Ok(followed);
@@ -267,7 +272,8 @@ impl Hub {
     /// ([`mphant_protocol::Command::WriteConversation`]). Returns its path.
     pub(crate) async fn write_conversation(&self, session: &str) -> Result<String> {
         const NONE: &str = "There is no conversation in this session yet.";
-        let (reference, title) = self.terminals.conversation(session)?.context(UNREADABLE)?;
+        let conversation = self.terminals.conversation(session)?;
+        let (reference, title) = conversation.with_context(unreadable)?;
         let (home, roots) = (self.config.home.clone(), self.config.transcripts.clone());
         tokio::task::spawn_blocking(move || {
             let text = transcript::markdown(&reference, &roots, title)?.context(NONE)?;

@@ -1,5 +1,6 @@
 import Foundation
 import HubSession
+import MphantFFI
 import Observation
 import SystemConfiguration
 
@@ -237,7 +238,7 @@ final class LocalHub {
             await refresh()
             return true
         } catch {
-            failure = error.userMessage
+            failure = error.told
             await refresh()
             return false
         }
@@ -324,7 +325,7 @@ final class LocalHub {
         let output = try await run(["join", "--name", HubInstall.device, "--kind", "computer"])
         let answer = try? JSONDecoder().decode(Answer.self, from: Data(output.stdout.utf8))
         guard let login = answer?.login else {
-            let complaint = Self.sentence(answer?.problem ?? output.complaint)
+            let complaint = explainFailure(said: answer?.problem ?? output.complaint)
             throw Problem(complaint, complaint)
         }
         return login
@@ -340,7 +341,7 @@ final class LocalHub {
     private func hub(_ arguments: [String]) async throws -> String {
         let output = try await run(arguments)
         guard output.succeeded else {
-            let complaint = Self.sentence(output.complaint)
+            let complaint = explainFailure(said: output.complaint)
             throw Problem(complaint, complaint)
         }
         return output.stdout
@@ -354,11 +355,6 @@ final class LocalHub {
         }
         return try await Tool.run(
             bundled.appending(path: "mphd"), arguments, environment: extraEnvironment)
-    }
-
-    private static func sentence(_ complaint: String) -> String {
-        complaint.prefix(1).uppercased() + complaint.dropFirst()
-            + (complaint.hasSuffix(".") ? "" : ".")
     }
 
     // MARK: - Command line
@@ -553,9 +549,10 @@ final class LocalHub {
         let agent = startsAtLogin ? HubInstall.loginAgent : HubInstall.manualAgent
         let output = try await launchctl("bootstrap", HubInstall.domain, agent.path)
         guard output.succeeded else {
+            _ = explainFailure(said: output.complaint)
             throw Problem(
-                "Switch Miniphant on under System Settings › General › Login Items, then try again: macOS did not start the hub (\(output.complaint)).",
-                "「システム設定」›「一般」›「ログイン項目」でMiniphantをオンにして、もう一度試してください。macOSがハブを起動しませんでした（\(output.complaint)）。"
+                "Switch Miniphant on under System Settings › General › Login Items, then try again: macOS did not start the hub.",
+                "「システム設定」›「一般」›「ログイン項目」でMiniphantをオンにして、もう一度試してください。macOSがハブを起動しませんでした。"
             )
         }
     }

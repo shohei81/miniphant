@@ -73,9 +73,9 @@ async fn a_reply_to_request_zero_fails() {
 /// A hub that does not know a command takes it for a broken connection.
 #[tokio::test]
 async fn a_hub_is_not_sent_what_it_is_too_old_for() {
-    let old = |answer: Result<(), String>| {
+    let old = |answer: Result<(), mphant_client::Refusal>| {
         let why = answer.unwrap_err();
-        assert!(why.contains("update Miniphant on"), "{why}");
+        assert!(why.message.contains("update Miniphant on"), "{why}");
     };
     let hub = Hub::start().await;
     let client = Client::start(hub.login.clone(), None, Arc::new(Deaf));

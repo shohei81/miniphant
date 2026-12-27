@@ -536,6 +536,7 @@ wrong and what is called nearly so.
 | `:cope[n]` `:cn[ext]` `:cp[revious]` `:cN[ext]` | The sessions that wait: all, the next, the one before |
 | `:h[elp]` | All keys; `:h split` at that word, `:h :q` at that name of the line |
 | `:marks` `:ju[mps]` `:his[tory]` `:reg[isters]` | Your marks, the places this window showed, the lines you ran, what you copied last |
+| `:mes[sages]` | What the machines said when something went wrong, in their words |
 | `:noh[lsearch]` | Take the marks of the search away |
 | `:se[t]` | `:se` lists the settings, `:se theme=dark` changes one, `:se wrap`, `:se nowrap`, `:se wrap!` switch, `:se theme?` tells |
 | `:colo[rscheme]` | `:colo nord`: the app's colours |

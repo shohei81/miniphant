@@ -14,6 +14,7 @@ use mphant_protocol::login::{InvalidLink, Login, Reach};
 use mphant_protocol::{Command, ServerMessage};
 
 use super::App;
+use super::adding::too_new;
 use crate::hub::{self, Forward};
 use crate::l10n::tr;
 use crate::model::{ConnState, Machine, MachineId};
@@ -78,7 +79,7 @@ impl App {
             machine.fingerprint = Some(hub);
         }
         let login = text.parse::<Login>().map_err(|e| match e {
-            InvalidLink::Newer => because(hub::sentence(&e.to_string())),
+            InvalidLink::Newer => because(too_new()),
             // An earlier version's, which leads nowhere now.
             _ => ConnState::NoLogin(None),
         })?;
@@ -101,7 +102,7 @@ impl App {
         let task = self.rt.spawn_blocking(move || localhub::join(&name));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let joined = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let joined = task.await.unwrap_or_else(|e| Err(hub::other(e)));
             let Some(app) = weak.upgrade() else { return };
             let kept = joined.and_then(|(login, machine)| {
                 let is_it = {
@@ -155,7 +156,7 @@ impl App {
         let _inside = self.rt.enter();
         let client = match (&machine.ssh, &login.reach) {
             (Some(host), _) => {
-                let host = Host::new(host).map_err(|e| hub::sentence(&e.to_string()))?;
+                let host = Host::new(host).map_err(|e| hub::explain(e.trouble(), e))?;
                 let (login, host) = (login.clone(), Arc::new(host));
                 Client::start_host(login, host, device, forward, KeepAlive::default())
             }
@@ -230,10 +231,10 @@ impl App {
                 name: used.name.clone(),
             };
             self.change_devices(&used.machine, command, move |app, done| {
-                if let Err(why) = done {
+                if done.is_err() {
                     let said = tr(
-                        format!("{device} may still use {machine}, remove it once more: {why}"),
-                        format!("{device}は今も{machine}を使えます。もう一度外してください: {why}"),
+                        format!("{device} may still use {machine}: remove it once more."),
+                        format!("{device}は今も{machine}を使えます。もう一度外してください。"),
                     );
                     app.say(&said, true);
                 }

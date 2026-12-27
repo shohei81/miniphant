@@ -15,8 +15,8 @@ use mphant_client::{DeviceKey, Error, LinkFrom, entry};
 use mphant_protocol::login::{Address, InvalidLink, Invitation, Login, Reach};
 use mphant_protocol::{DeviceKind, Introduced, hex};
 
-use crate::background;
 use crate::hub::HubError;
+use crate::{background, words};
 
 /// A stored login, read.
 pub(crate) fn login(login: &str) -> Result<Login, HubError> {
@@ -203,7 +203,7 @@ impl From<Error> for EnrollError {
             Error::Outdated => Self::HubTooOld,
             Error::Unreachable(reason) | Error::Closed(reason) => Self::Unreachable { reason },
             other => Self::Failed {
-                reason: other.to_string(),
+                reason: words::error(&other),
             },
         }
     }

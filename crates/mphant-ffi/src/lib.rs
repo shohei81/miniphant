@@ -36,6 +36,7 @@ mod size;
 #[cfg(feature = "mobile")]
 mod ssh;
 mod usage;
+mod words;
 
 pub use chat::{
     ChatBlock, StepLine, agent_icon, chat_blocks, duration_text, file_icon, step_icon, step_lines,
@@ -70,7 +71,7 @@ pub use palette::{ThemeSource, ghostty_colors};
 pub use palette::{color_palette, own_colors};
 #[cfg(feature = "desktop")]
 pub use pipe::{TerminalPipe, TerminalPipeListener};
-pub use prompts::PromptListener;
+pub use prompts::{PromptListener, Unsent};
 pub use render::{MarkdownPiece, RenderPalette, markdown_pieces, render_math, render_svg};
 #[cfg(feature = "mobile")]
 pub use screen::{

@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use mphant_client::{PromptSink, Unsent, WaitingPrompt};
+use mphant_client::{PromptSink, WaitingPrompt};
 
 use crate::hub::Hub;
+use crate::words;
 
 /// A prompt the hub has not answered yet: [`Hub::send_prompt`].
 #[uniffi::remote(Record)]
@@ -19,7 +20,7 @@ pub struct WaitingPrompt {
 }
 
 /// Why a prompt came back: [`PromptListener::returned`].
-#[uniffi::remote(Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum Unsent {
     /// The hub refused it, e.g. because the agent asks something or the
     /// session has ended; or the hub does not let this device in any more.
@@ -31,6 +32,19 @@ pub enum Unsent {
     /// have it or not, so the user has to look. Only with a hub older than
     /// protocol 21, or one that did not come back in time.
     Unknown,
+}
+
+impl From<mphant_client::Unsent> for Unsent {
+    fn from(why: mphant_client::Unsent) -> Self {
+        use mphant_client::Unsent as U;
+        match why {
+            U::Refused { reason } => Self::Refused {
+                reason: words::refusal(&reason),
+            },
+            U::Late => Self::Late,
+            U::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// Implemented by the app for the prompts to one session, passed to
@@ -57,8 +71,8 @@ impl PromptSink for Heard {
         self.0.waiting(prompts);
     }
 
-    fn returned(&self, prompts: Vec<WaitingPrompt>, why: Unsent) {
-        self.0.returned(prompts, why);
+    fn returned(&self, prompts: Vec<WaitingPrompt>, why: mphant_client::Unsent) {
+        self.0.returned(prompts, why.into());
     }
 }
 

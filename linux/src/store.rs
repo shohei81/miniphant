@@ -166,10 +166,11 @@ impl Logins {
     }
 
     fn failed(&self, e: &io::Error) -> String {
+        crate::hub::system(e);
         let folder = self.folder.display();
         crate::l10n::tr(
-            format!("Make {folder} readable and writable, it has the logins: {e}"),
-            format!("ログインを保存する{folder}を読み書きできるようにしてください: {e}"),
+            format!("Make {folder} readable and writable: it has the logins."),
+            format!("ログインを保存する{folder}を読み書きできるようにしてください。"),
         )
     }
 }

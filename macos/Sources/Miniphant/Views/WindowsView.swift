@@ -341,7 +341,7 @@ struct StoppedMachineView: View {
 
     var body: some View {
         switch machine.state {
-        case .untrusted(let reason):
+        case .untrusted:
             // No button here on purpose: connecting again without checking
             // the hub would accept whatever answered in its place.
             VStack(spacing: Space.x8) {
@@ -351,8 +351,8 @@ struct StoppedMachineView: View {
                         "「\(machine.name)」は追加したマシンと異なります"))
                 Text(
                     lang.t(
-                        "It shows another certificate than when it was added: its identity was reset, or something sits between this Mac and it. Check Miniphant on that machine first. Only if you reset it yourself, add it again.\n\n\(reason)",
-                        "追加したときと証明書が異なります。識別情報がリセットされたか、通信が傍受されている可能性があります。まず接続先でMiniphantを確認してください。ご自身でリセットした場合のみ、もう一度追加してください。\n\n\(reason)"
+                        "It shows another certificate than when it was added: its identity was reset, or something sits between this Mac and it. Check Miniphant on that machine first. Only if you reset it yourself, add it again.",
+                        "追加したときと証明書が異なります。識別情報がリセットされたか、通信が傍受されている可能性があります。まず接続先でMiniphantを確認してください。ご自身でリセットした場合のみ、もう一度追加してください。"
                     )
                 )
                 .text(.body)

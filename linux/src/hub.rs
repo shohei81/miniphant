@@ -2,13 +2,18 @@
 //! and the app, which lives on GTK's: events go through a channel and are
 //! applied in order on the main loop.
 
+use std::fmt;
+use std::io::{self, ErrorKind};
+
 use mphant_client::{
-    DeviceAdded, Machine, Notice, Observer, PromptSink, Route, Status, Unsent, WaitingPrompt,
-    WantsIn,
+    DeviceAdded, Machine, Notice, Observer, PromptSink, Refusal, Route, Status, Unsent,
+    WaitingPrompt, WantsIn,
 };
+use mphant_desk::trouble::{self, Trouble, Why};
 use mphant_protocol::login::Login;
 use mphant_protocol::{ChatMessage, Introduced};
 
+use crate::l10n::tr;
 use crate::model::MachineId;
 
 pub enum Event {
@@ -128,20 +133,37 @@ impl PromptSink for Prompts {
     }
 }
 
-/// A hub's answer or failure, worded for the user.
-pub fn message(error: &mphant_client::Error) -> String {
-    sentence(&error.to_string())
+/// The app's sentence for what went wrong. What was `said` of it is for
+/// `:messages` and the log.
+pub fn explain(trouble: Trouble, said: impl fmt::Display) -> String {
+    let said = said.to_string();
+    if !said.trim().is_empty() {
+        eprintln!("miniphant: {}", said.trim());
+    }
+    trouble::explain(trouble, &said, tr(false, true))
 }
 
-/// Starts with a capital and ends with a full stop, as the app's sentences do.
-pub fn sentence(text: &str) -> String {
-    let mut chars = text.trim().chars();
-    let mut out: String = match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => return String::new(),
+/// A connection's failure.
+pub fn message(error: &mphant_client::Error) -> String {
+    explain(error.trouble(), error)
+}
+
+pub fn refused(refusal: &Refusal) -> String {
+    explain(Trouble::Refused(refusal.why), refusal)
+}
+
+/// The same for what a program said.
+pub fn other(said: impl fmt::Display) -> String {
+    explain(Trouble::Other, said)
+}
+
+/// The same for a file of this computer that could not be read or written.
+pub fn system(error: &io::Error) -> String {
+    let why = match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Why::Denied,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Why::Full,
+        ErrorKind::NotFound => Why::Missing,
+        _ => return other(error),
     };
-    if !out.ends_with(['.', '!', '?', '。']) {
-        out.push('.');
-    }
-    out
+    explain(Trouble::Refused(Some(why)), error)
 }

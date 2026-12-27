@@ -49,8 +49,24 @@ pub fn sections(reach: Option<&Result<Reach, String>>) -> Vec<Section> {
     };
     let mut sections = Vec::new();
     if let Some(warning) = &reach.warning {
-        let (problem, hint) = (&warning.problem, &warning.hint);
-        sections.push(wrong(&hub::sentence(problem), &hub::sentence(hint)));
+        let alone = reach.ips.is_empty() && reach.tailscale.is_none();
+        let title = if alone {
+            tr(
+                "Connect to a network, or turn Tailscale on",
+                "ネットワークに接続するか、Tailscaleをオンにしてください",
+            )
+        } else {
+            tr(
+                "Let mphd through the firewall",
+                "ファイアウォールでmphdの受信を許可してください",
+            )
+        };
+        hub::other(format!("{}: {}", warning.problem, warning.hint));
+        let why = tr(
+            "Other machines do not reach this one",
+            "ほかのマシンから接続できません",
+        );
+        sections.push(wrong(title, why));
     }
     if !reach.ips.is_empty() {
         let rows = reach.ips.iter().enumerate().map(|(index, ip)| {
@@ -137,7 +153,7 @@ mod tests {
             }),
             ..reach()
         });
-        assert_eq!(nowhere[0].0, "This machine is on no network.");
+        assert_eq!(nowhere[0].0, "Connect to a network, or turn Tailscale on");
         assert_eq!(nowhere[1].0, "Off here");
         assert_eq!(nowhere.len(), 2);
     }

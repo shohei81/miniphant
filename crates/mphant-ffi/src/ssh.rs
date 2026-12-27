@@ -375,7 +375,7 @@ impl ShellSink for Shown {
     }
 
     fn ended(&self, reason: Option<String>) {
-        self.0.detached(reason);
+        self.0.detached(reason.map(Into::into));
     }
 }
 

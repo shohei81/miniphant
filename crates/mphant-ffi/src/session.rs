@@ -16,6 +16,7 @@ use mphant_protocol::{
 };
 
 use crate::hub::{Hub, HubError, reply};
+use crate::words;
 
 /// A terminal the hub keeps on its machine: a coding agent's, or a shell's.
 #[uniffi::remote(Record)]
@@ -428,15 +429,22 @@ pub struct FolderEntry {
     pub repo: bool,
 }
 
-pub type OpenedSession = Opened;
-
 /// A session [`Hub::new_session`] opened.
-#[uniffi::remote(Record)]
+#[derive(uniffi::Record)]
 pub struct OpenedSession {
     pub session: String,
     /// Why the first message was not sent, when it was not; e.g. the
     /// harness asks something first.
     pub unsent: Option<String>,
+}
+
+impl From<Opened> for OpenedSession {
+    fn from(opened: Opened) -> Self {
+        Self {
+            session: opened.session,
+            unsent: opened.unsent.map(|refusal| words::refusal(&refusal)),
+        }
+    }
 }
 
 /// What a blocked session asks, as its terminal shows it.
@@ -685,7 +693,7 @@ impl Hub {
     /// harness does not list, and for a harness whose start would sign the
     /// user in.
     pub async fn new_session(&self, new: NewSession) -> Result<OpenedSession, HubError> {
-        reply(self.client.new_session(new).await)
+        reply(self.client.new_session(new).await).map(Into::into)
     }
 
     /// Opens a session in which the harness's own command installs it or
@@ -697,7 +705,7 @@ impl Hub {
         step: SetUpStep,
         viewport: Option<Viewport>,
     ) -> Result<OpenedSession, HubError> {
-        reply(self.client.set_up_agent(harness, step, viewport).await)
+        reply(self.client.set_up_agent(harness, step, viewport).await).map(Into::into)
     }
 
     /// What the harnesses on the machine kept of earlier conversations and can

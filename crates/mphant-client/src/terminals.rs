@@ -15,6 +15,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::client::Ask;
 use crate::outbox::Outbox;
+use crate::replies::Refusal;
 
 /// Where a terminal is shown. Called in order on a thread of the terminal's
 /// own, so a call may block, and only this terminal waits: the hub is
@@ -31,7 +32,7 @@ pub trait TerminalSink: Send + Sync + 'static {
     fn state(&self, state: TerminalState);
     /// The session ended, or `reason` says why it is not shown. The last
     /// call. A lost connection is no reason: the client attaches again.
-    fn detached(&self, reason: Option<String>);
+    fn detached(&self, reason: Option<Refusal>);
 }
 
 /// A session's terminal, shown and typed into. Dropping it stops showing
@@ -88,7 +89,7 @@ pub(crate) enum What {
 enum Event {
     Output { channel: u32, bytes: Vec<u8> },
     State(TerminalState),
-    Detached(Option<String>),
+    Detached(Option<Refusal>),
 }
 
 pub(crate) struct Shown {
@@ -283,22 +284,22 @@ impl Terminals {
 
     pub fn detached(&mut self, channel: u32, reason: Option<String>) {
         if let Some((&key, _)) = self.on(channel) {
-            self.end(key, reason);
+            self.end(key, reason.map(Into::into));
         }
     }
 
     /// The hub refused the request `id`: a terminal it was to show is not
     /// shown.
-    pub fn refused(&mut self, id: u64, message: &str) {
+    pub fn refused(&mut self, id: u64, refusal: Refusal) {
         let key = self.0.iter().find_map(|(&key, shown)| {
             (shown.attached.is_some_and(|(_, request)| request == id)).then_some(key)
         });
         if let Some(key) = key {
-            self.end(key, Some(message.to_owned()));
+            self.end(key, Some(refusal));
         }
     }
 
-    fn end(&mut self, key: u64, reason: Option<String>) {
+    fn end(&mut self, key: u64, reason: Option<Refusal>) {
         if let Some(shown) = self.0.remove(&key) {
             let _ = shown.events.send(Event::Detached(reason));
         }

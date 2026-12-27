@@ -35,7 +35,7 @@ pub use peer::{Device, DeviceKey, Enrolled, LinkFrom};
 pub use prompts::{PromptSink, Unsent, WaitingPrompt};
 pub use replies::{
     Answered, Changes, FileText, Folder, Folders, FoundConversations, FoundFiles, FoundText,
-    Invited, Opened, StartOptions, StepDetail,
+    Invited, Opened, Refusal, StartOptions, StepDetail,
 };
 pub use terminals::{Terminal, TerminalSink};
 
@@ -52,7 +52,7 @@ use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::diagnostics::user_agent;
 use mphant_protocol::login::{Address, Login, Reach, is_tailscales};
 use mphant_protocol::stream::Frame;
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage};
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage, Trouble};
 use rustls::client::WantsClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -132,6 +132,20 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
+    /// Its kind, for an app that says it in its own language.
+    pub fn trouble(&self) -> Trouble {
+        match self {
+            Self::Unreachable(_) | Self::Closed(_) => Trouble::Away,
+            Self::Untrusted(_) => Trouble::Untrusted,
+            Self::Rejected => Trouble::Rejected,
+            Self::Used => Trouble::Used,
+            Self::Outdated => Trouble::Outdated,
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(e) => e.trouble(),
+            _ => Trouble::Other,
+        }
+    }
+
     /// Whether trying again cannot help: the device has to be paired anew,
     /// or over SSH, its user has to look into it.
     fn is_final(&self) -> bool {

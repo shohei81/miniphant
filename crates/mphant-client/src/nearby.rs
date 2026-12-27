@@ -348,7 +348,8 @@ impl Asking {
 
     async fn give_back(&mut self, own: Option<&Client>) -> Result<(), String> {
         let own = own.ok_or("this computer has no hub")?;
-        let invited = own.invite_plain(true).await.map_err(|e| e.to_string())??;
+        let invited = own.invite_plain(true).await.map_err(|e| e.to_string())?;
+        let invited = invited.map_err(|refusal| refusal.message)?;
         let back = Introduced {
             machine: self.name.clone(),
             link: invited.link,

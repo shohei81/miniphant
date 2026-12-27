@@ -169,7 +169,7 @@ impl Client {
             let (_, answer) = tokio::join!(self.ping(), self.call(Command::Diagnostics));
             replies::diagnostics(answer?)
         };
-        let late = || Ok(Err("it did not answer within five seconds".to_owned()));
+        let late = || Ok(Err("it did not answer within five seconds".into()));
         let answer = timeout(ANSWER, asked).await.unwrap_or_else(|_| late());
         let link = HubLink {
             now: unix_now(),
@@ -184,7 +184,7 @@ impl Diagnosis {
     pub fn new(link: HubLink, answer: Reply<Diagnostics>) -> Self {
         let (hub, refused) = match answer {
             Ok(Ok(report)) => (Some(report), None),
-            Ok(Err(refusal)) => (None, Some(refusal)),
+            Ok(Err(refusal)) => (None, Some(refusal.message)),
             Err(error) => (None, Some(reason(&error))),
         };
         Self { link, hub, refused }

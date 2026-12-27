@@ -17,8 +17,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::surface::Frame;
 use crate::{
-    Client, Device, DeviceAdded, Error, Machine, Notice, Observer, Route, Status, TerminalSink,
-    WantsIn,
+    Client, Device, DeviceAdded, Error, Machine, Notice, Observer, Refusal, Route, Status,
+    TerminalSink, WantsIn,
 };
 
 /// Undoes what a session may have set: the kitty keyboard flags on both
@@ -420,8 +420,8 @@ impl TerminalSink for Drawn {
     // Another device's size is not this terminal's to take.
     fn state(&self, _: TerminalState) {}
 
-    fn detached(&self, reason: Option<String>) {
-        let _ = self.ended.send(reason);
+    fn detached(&self, reason: Option<Refusal>) {
+        let _ = self.ended.send(reason.map(|refusal| refusal.message));
     }
 }
 

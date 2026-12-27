@@ -81,8 +81,10 @@ impl TerminalSink for Recorder {
     fn state(&self, state: TerminalState) {
         let _ = self.heard.send(Heard::State(state.cols, state.rows));
     }
-    fn detached(&self, reason: Option<String>) {
-        let _ = self.heard.send(Heard::Detached(reason));
+    fn detached(&self, reason: Option<mphant_client::Refusal>) {
+        let _ = self
+            .heard
+            .send(Heard::Detached(reason.map(|refusal| refusal.message)));
     }
 }
 
@@ -202,6 +204,7 @@ async fn a_session_that_ends_or_is_refused_says_why_once() {
     let refusal = ServerMessage::Failed {
         id: asked.id,
         message: "no session 9".into(),
+        why: None,
     };
     send(&mut ws, &refusal).await;
     assert_eq!(
@@ -327,6 +330,7 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
     let fail = |id| ServerMessage::Failed {
         id,
         message: "the disk is full".into(),
+        why: None,
     };
 
     // More than the sockets between the two hold.

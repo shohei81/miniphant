@@ -76,7 +76,15 @@ async fn added(ws: &mut Ws, ticket: u64) {
 
 async fn refuse(ws: &mut Ws, id: u64) {
     let message = "no".into();
-    send(ws, &ServerMessage::Failed { id, message }).await;
+    send(
+        ws,
+        &ServerMessage::Failed {
+            id,
+            message,
+            why: None,
+        },
+    )
+    .await;
 }
 
 fn named<'a>(clients: &[(&str, &'a Client)]) -> Vec<(String, &'a Client)> {
@@ -138,7 +146,7 @@ async fn invitations_nobody_can_be_told_of_are_taken_back() {
         send(&mut studio.ws, &done(closed.id)).await;
     };
     let (came, ()) = tokio::join!(introduce(&laptop.client, 3, false, &others), hubs);
-    assert_eq!(came.unwrap(), Err("no".to_owned()));
+    assert_eq!(came.unwrap(), Err("no".into()));
 }
 
 #[tokio::test]

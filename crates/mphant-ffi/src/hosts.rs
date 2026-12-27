@@ -20,7 +20,7 @@ use crate::desk::DeskSshHost;
 use crate::device::Device;
 use crate::hub::{Hub, HubError, HubObserver};
 use crate::join::{SshJoinListener, SshJoined, steps};
-use crate::{background, device};
+use crate::{background, device, words};
 
 /// Why a machine, or the hub on it, was not reached through `ssh`. Branch on
 /// the variant; the `Display` text is English.
@@ -68,8 +68,12 @@ impl From<hosts::HostError> for HostError {
             E::HubTooOld => Self::HubTooOld,
             E::HubStopped => Self::HubStopped,
             E::ForwardingOff => Self::ForwardingOff,
-            E::Failed(reason) => Self::Failed { reason },
-            E::Unreachable(reason) => Self::Unreachable { reason },
+            E::Failed(said) => Self::Failed {
+                reason: words::other(said),
+            },
+            E::Unreachable(said) => Self::Unreachable {
+                reason: words::error(&mphant_client::Error::Unreachable(said)),
+            },
         }
     }
 }
@@ -82,7 +86,7 @@ impl From<mphant_client::Error> for HostError {
             E::Outdated => Self::HubTooOld,
             E::Rejected | E::Untrusted(_) => Self::JoinAgain,
             other => Self::Unreachable {
-                reason: other.to_string(),
+                reason: words::error(&other),
             },
         }
     }
@@ -190,9 +194,7 @@ impl Hub {
         observer: Arc<dyn HubObserver>,
     ) -> Result<Arc<Self>, HubError> {
         let login = device::login(&login)?;
-        let host = Host::new(&host).map_err(|e| HubError::Refused {
-            message: e.to_string(),
-        })?;
+        let host = Host::new(&host).map_err(|e| HubError::Refused(e.to_string().into()))?;
         let (host, device) = (Arc::new(host), device.0.clone());
         Ok(Self::start(observer, |observer| {
             Client::start_host(login, host, Some(device), observer, KeepAlive::default())

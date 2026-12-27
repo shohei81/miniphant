@@ -652,6 +652,7 @@ async fn a_hub_that_could_not_trust_the_others_is_asked_again() {
     let failed = ServerMessage::Failed {
         id: asked.id,
         message: "too many open files".into(),
+        why: None,
     };
     send(&mut app.ws, &failed).await;
     until(&mut app.ws, is_trust).await;

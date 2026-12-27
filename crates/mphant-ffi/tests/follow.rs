@@ -128,6 +128,7 @@ async fn a_follow_that_fails_takes_nothing_from_the_one_after_it() {
     let no = ServerMessage::Failed {
         id: refused,
         message: "no".into(),
+        why: None,
     };
     send(&mut ws, &no).await;
     older.await.unwrap().unwrap_err();

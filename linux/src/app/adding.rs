@@ -16,6 +16,7 @@ use mphant_client::hosts::{self, HostError};
 use mphant_client::introduce::{enroll_with_all, introduce};
 use mphant_client::nearby::{self, AskError, Found, Nearby, NearbyListener, Reach};
 use mphant_client::{Client, Device, Enrolled, Error, LinkFrom};
+use mphant_desk::trouble::Trouble;
 use mphant_desk::{
     Accept, ConnectState, DeviceKind, JoinAnswer, JoinRequest, Newcomer, SessionRef, SshHost,
     WindowId,
@@ -115,9 +116,9 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let invited = match task.await {
-                Ok(Ok(invited)) => invited.map_err(|why| hub::sentence(&why)),
+                Ok(Ok(invited)) => invited.map_err(|why| hub::refused(&why)),
                 Ok(Err(e)) => Err(hub::message(&e)),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(hub::other(&e)),
             };
             let Some(app) = weak.upgrade() else { return };
             match invited {
@@ -289,7 +290,7 @@ impl App {
         };
         match looking {
             Ok(looking) => drop(self.nearby.replace(Some(looking))),
-            Err(why) => return self.say(&hub::sentence(&why), true),
+            Err(why) => return self.say(&hub::other(why), true),
         }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -516,7 +517,7 @@ impl App {
                         command: install,
                         install: true,
                     }),
-                    Err(e) => Err(Step::Failed(hub::sentence(&e.to_string()))),
+                    Err(e) => Err(Step::Failed(hub::explain(e.trouble(), e))),
                 }
             }
         });
@@ -716,8 +717,19 @@ fn no_invitation(error: InvalidLink) -> String {
             "相手のマシンで「スマートフォンやパソコンを追加」か「mphd pair」のリンクをコピーしてください。",
         )
         .to_owned(),
-        e => hub::sentence(&e.to_string()),
+        InvalidLink::Newer => too_new(),
+        InvalidLink::Old => hub::explain(Trouble::Outdated, error),
+        InvalidLink::Invitation | InvalidLink::Login => hub::explain(Trouble::Used, error),
     }
+}
+
+/// A link is of a newer Miniphant than this one.
+pub(super) fn too_new() -> String {
+    tr(
+        "Update Miniphant on this computer first: the link is of a newer one.",
+        "先にこのパソコンのMiniphantを更新してください。新しいMiniphantのリンクです。",
+    )
+    .to_owned()
 }
 
 /// Enrolls with what a link names.
@@ -765,7 +777,16 @@ fn asking(error: &AskError, name: &str) -> String {
             "マシンの電源とネットワークを確認して、もう一度試してください。応答がありません。",
         )
         .to_owned(),
-        e => hub::sentence(&e.to_string()),
+        AskError::Busy => tr(
+            format!("Try again in a minute: {name} answers another machine."),
+            format!("1分ほど待ってから試してください。{name}は別のマシンに応答中です。"),
+        ),
+        AskError::Untrusted => tr(
+            format!("Check {name}: what answered is not it for certain, and got nothing."),
+            format!(
+                "{name}を確認してください。応答した相手が本物か確認できず、何も送信していません。"
+            ),
+        ),
     }
 }
 

@@ -316,7 +316,7 @@ impl TerminalSink for Screen {
         self.add(&bytes);
     }
     fn state(&self, _: TerminalState) {}
-    fn detached(&self, _: Option<String>) {}
+    fn detached(&self, _: Option<mphant_client::Refusal>) {}
 }
 
 impl ShellSink for Screen {

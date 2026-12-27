@@ -29,11 +29,12 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::{
     Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, NewSession,
     Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
+    Why,
 };
 use mphant_term::{Host, HostEvent, Incompatible, Modes, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -43,6 +44,7 @@ use tokio::time::{sleep, timeout};
 use crate::agents::{Choice, Offers, Uses};
 use crate::diagnostics::Troubles;
 use crate::git::{Place, Places, Tallies};
+use crate::refusal::{Refused, refuse};
 use crate::status::Doing;
 use crate::transcript::Past;
 use crate::trees::Tree;
@@ -363,7 +365,7 @@ impl Terminals {
 
     /// Opens a terminal as [`mphant_protocol::Command::NewSession`] says.
     /// Returns its session, and why the text was not sent when it was not.
-    pub async fn open(&self, new: NewSession) -> Result<(String, Option<String>)> {
+    pub async fn open(&self, new: NewSession) -> Result<(String, Option<Refused>)> {
         let Some(tree) = &new.worktree else {
             return self.open_now(new).await;
         };
@@ -380,7 +382,7 @@ impl Terminals {
     }
 
     /// The same in the tree that went with the session `new` goes on from.
-    async fn open_again(&self, new: NewSession) -> Result<(String, Option<String>)> {
+    async fn open_again(&self, new: NewSession) -> Result<(String, Option<Refused>)> {
         let cwd = Path::new(&new.cwd);
         let tree = if cwd.is_dir() {
             None
@@ -400,7 +402,7 @@ impl Terminals {
         opened
     }
 
-    async fn open_now(&self, new: NewSession) -> Result<(String, Option<String>)> {
+    async fn open_now(&self, new: NewSession) -> Result<(String, Option<Refused>)> {
         let agent = match &new.harness {
             Some(name) => {
                 Some(agents::named(name).with_context(|| format!("no harness named `{name}`"))?)
@@ -414,7 +416,9 @@ impl Terminals {
                 resuming = Some(self.0.resuming.lock().await);
                 let folder = self.resumable(agent, id).await?;
                 files::folder(&folder, &self.0.user).map_err(|_| {
-                    anyhow!("Make the folder {folder} again to go on with this conversation.")
+                    let said =
+                        format!("Make the folder {folder} again to go on with this conversation.");
+                    Refused(Why::Missing, said)
                 })?
             }
             None => files::folder(&new.cwd, &self.0.user)?,
@@ -427,7 +431,8 @@ impl Terminals {
         let start = match agent {
             Some(agent) => {
                 if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
-                    bail!(
+                    refuse!(
+                        Why::Model,
                         "Leave the effort out and change it there: Grok Build goes on with the one the conversation had."
                     );
                 }
@@ -499,28 +504,31 @@ impl Terminals {
         if told_later && ready && runs && (model.is_some() || effort.is_some()) {
             // What is said first is meant for the model that was chosen.
             if let Err(e) = self.set_model(&session, model, effort).await {
-                return Ok((session, Some(format!("{e:#}"))));
+                return Ok((session, Some(e.into())));
             }
         }
         // The session is open whatever becomes of the first message, so the
         // answer names it either way: asked again, the client would open a
         // second one.
         let text = new.text.filter(|text| !text.trim().is_empty());
-        let unsent = match text {
-            None => None,
-            Some(_) if agent.is_some() && ready && !runs => {
-                Some("Its terminal says why it did not start.".to_owned())
-            }
-            Some(_) if agent.is_some() && !ready => {
-                Some("Send it once it takes input: it is slow to start.".to_owned())
-            }
-            Some(text) => self.submit(&terminal, &text, None).await.err().map(|e| {
-                match e.downcast_ref::<Asks>() {
-                    Some(_) => ASKS_FIRST.to_owned(),
-                    None => format!("{e:#}"),
+        let unsent =
+            match text {
+                None => None,
+                Some(_) if agent.is_some() && ready && !runs => {
+                    let said = "Its terminal says why it did not start.";
+                    Some(Refused(Why::Screen, said.into()))
                 }
-            }),
-        };
+                Some(_) if agent.is_some() && !ready => {
+                    let said = "Send it once it takes input: it is slow to start.";
+                    Some(Refused(Why::Soon, said.into()))
+                }
+                Some(text) => self.submit(&terminal, &text, None).await.err().map(|e| {
+                    match Refused::from(e) {
+                        Refused(Why::Asks, _) => Refused(Why::Asks, ASKS_FIRST.into()),
+                        refused => refused,
+                    }
+                }),
+            };
         Ok((session, unsent))
     }
 
@@ -608,11 +616,18 @@ impl Terminals {
         let has =
             |terminal: &Arc<Terminal>| terminal.live().conversation() == Some((agent.name, id));
         if let Some(open) = self.all().iter().find(|terminal| has(terminal)) {
-            bail!("Go to session {}: it has this conversation open.", open.id);
+            refuse!(
+                Why::Open,
+                "Go to session {}: it has this conversation open.",
+                open.id
+            );
         }
         let (this, wanted) = (self.clone(), id.to_owned());
         let kept = spawn_blocking(move || this.0.past.find(agent.name, &wanted)).await?;
-        let kept = kept.with_context(|| format!("{title} has no conversation `{id}`."))?;
+        let kept = kept.with_context(|| {
+            let said = format!("{title} has no conversation `{id}`.");
+            Refused(Why::Missing, said)
+        })?;
         Ok(kept.cwd)
     }
 
@@ -630,7 +645,11 @@ impl Terminals {
         if let Some(agent) = agent
             && files::program(env.path(), agent.program).is_none()
         {
-            bail!("Install {} on this machine first.", agent.title);
+            refuse!(
+                Why::NotInstalled,
+                "Install {} on this machine first.",
+                agent.title
+            );
         }
         let who = agent.map_or("shell", |agent| agent.name);
         trees::make(folder, branch, who, env).await
@@ -661,7 +680,11 @@ impl Terminals {
             let live = other.live();
             let there = live.cwd.as_ref().map(Path::new);
             if there.is_some_and(|cwd| cwd.starts_with(tree.top())) {
-                bail!("Session {} works in this working tree too.", other.id);
+                refuse!(
+                    Why::Shared,
+                    "Session {} works in this working tree too.",
+                    other.id
+                );
             }
         }
         self.close(session).await?;
@@ -753,13 +776,16 @@ impl Terminals {
         // what was typed until then, and a shell would run it.
         let starting = terminal.live().starts();
         if starting && !terminal.shows(STARTUP, |live| !live.starts()).await {
-            bail!("Send it once it takes input: it is starting.");
+            refuse!(Why::Soon, "Send it once it takes input: it is starting.");
         }
         if starting && terminal.live().agent.is_none() {
-            bail!("Its terminal says why it did not start.");
+            refuse!(Why::Screen, "Its terminal says why it did not start.");
         }
         if terminal.live().just_ended() {
-            bail!("Start it again first: it has just ended, and the shell would run this.");
+            refuse!(
+                Why::NoSession,
+                "Start it again first: it has just ended, and the shell would run this."
+            );
         }
         // The status follows the screen only after a moment: one who sends
         // right after answering a question would hear that it is still open.
@@ -772,22 +798,22 @@ impl Terminals {
         // draft that nobody sees would go out with the text.
         let there = |live: &Live| live.field.text().is_some() || !live.shows_field();
         if blocked && !terminal.shows(TAKES, there).await {
-            return Err(anyhow!(Asks));
+            return Err(asks_first());
         }
         let agent = {
             let live = terminal.live();
             if live.asks() {
-                return Err(anyhow!(Asks));
+                return Err(asks_first());
             }
             if live.agent.is_some() && live.field.has_dialog() {
-                bail!("Close the menu that is open in it, then send.");
+                refuse!(Why::Screen, "Close the menu that is open in it, then send.");
             }
             live.agent.is_some()
         };
         let first = agent && !terminal.live().was_told();
         let text = text.trim_end_matches(['\n', '\r']);
         if agent && !terminal.shows(TAKES, there).await {
-            bail!("Send it once its text field shows.");
+            refuse!(Why::Screen, "Send it once its text field shows.");
         }
         if !agent {
             let modes = terminal.live().screen.modes();
@@ -813,14 +839,14 @@ impl Terminals {
             live.field.has_dialog() || live.asks()
         };
         if asks() {
-            return Err(anyhow!(Asks));
+            return Err(asks_first());
         }
         fill(terminal, text, &write).await?;
         if command(text) == Some(text) {
             choose(terminal, text, &write);
         }
         if asks() {
-            return Err(anyhow!(Asks));
+            return Err(asks_first());
         }
         goes_out();
         write(terminal.key("enter"));
@@ -845,7 +871,10 @@ impl Terminals {
             write(terminal.key("enter"));
         }
         if !terminal.shows(SENDS, sent).await {
-            bail!("Press Enter in its terminal: the text stands in its text field.");
+            refuse!(
+                Why::Screen,
+                "Press Enter in its terminal: the text stands in its text field."
+            );
         }
         // An agent that is still drawing its first screens may have emptied
         // the field itself, or cover it with a question.
@@ -855,9 +884,12 @@ impl Terminals {
         }
         if !terminal.shows(SENDS, begins).await {
             if asks() {
-                return Err(anyhow!(Asks));
+                return Err(asks_first());
             }
-            bail!("Send it again: it lost the text while it started.");
+            refuse!(
+                Why::Soon,
+                "Send it again: it lost the text while it started."
+            );
         }
         terminal.live().took_prompt();
         Ok(())
@@ -977,7 +1009,10 @@ impl Terminals {
         let _turn = terminal.submitting.lock().await;
         press(&host, &terminal, names)?;
         if !terminal.shows(TAKES, Live::takes_words).await {
-            bail!("Write the answer in its terminal: it did not take the words.");
+            refuse!(
+                Why::Screen,
+                "Write the answer in its terminal: it did not take the words."
+            );
         }
         let write = |bytes: Vec<u8>| {
             let mut live = terminal.live();
@@ -1186,7 +1221,8 @@ impl Terminals {
 
     fn terminal(&self, session: &str) -> Result<Arc<Terminal>> {
         let id = session.parse().ok();
-        id.and_then(|id| self.by_id(id)).context("no such session")
+        id.and_then(|id| self.by_id(id))
+            .with_context(|| Refused(Why::NoSession, "no such session".into()))
     }
 
     fn by_id(&self, id: u64) -> Option<Arc<Terminal>> {
@@ -1623,16 +1659,9 @@ impl Terminals {
 }
 
 /// The agent asks something, which has to be answered first.
-#[derive(Debug)]
-struct Asks;
-
-impl std::fmt::Display for Asks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Answer what it asks first.")
-    }
+fn asks_first() -> anyhow::Error {
+    Refused(Why::Asks, "Answer what it asks first.".into()).into()
 }
-
-impl std::error::Error for Asks {}
 
 /// The slash command `text` begins with. The path of a file, which a message
 /// with one begins with, is none.
@@ -1650,7 +1679,10 @@ async fn insert(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
     write(terminal.key("i"));
     let inserts = |live: &Live| live.field.typing == Typing::Insert;
     if !terminal.shows(TAKES, inserts).await {
-        bail!("Click into its text field, then send: it did not take the keyboard.");
+        refuse!(
+            Why::Screen,
+            "Click into its text field, then send: it did not take the keyboard."
+        );
     }
     Ok(())
 }
@@ -1707,7 +1739,10 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
             }
         }
     }
-    bail!("Look at its terminal, then send: its text field did not take the text.")
+    refuse!(
+        Why::Screen,
+        "Look at its terminal, then send: its text field did not take the text."
+    )
 }
 
 /// Empties the agent's text field, where the hub can read it, also while the
@@ -1744,7 +1779,7 @@ async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
             return Ok(());
         }
     }
-    bail!("Empty its text field, then send.")
+    refuse!(Why::Screen, "Empty its text field, then send.")
 }
 
 /// Moves the mark in the agent's menu to the command `name`, if it stands
@@ -2167,7 +2202,7 @@ pub(crate) mod tests {
         };
         let (id, unsent) = terminals.open(new).await.unwrap();
         let why = "Its terminal says why it did not start.";
-        assert_eq!(unsent.as_deref(), Some(why));
+        assert_eq!(unsent, Some(Refused(Why::Screen, why.into())));
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
         view.write(b"/bin/sleep 9\n").unwrap();
         let terminal = terminals.terminal(&id).unwrap();

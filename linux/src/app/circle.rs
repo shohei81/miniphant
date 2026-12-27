@@ -239,9 +239,9 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let answer = match task.await {
-                Ok(Ok(answer)) => answer.map_err(|why| hub::sentence(&why)),
+                Ok(Ok(answer)) => answer.map_err(|why| hub::refused(&why)),
                 Ok(Err(e)) => Err(hub::message(&e)),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(hub::other(e)),
             };
             if let Some(app) = weak.upgrade() {
                 done(&app, answer);
@@ -356,7 +356,7 @@ impl App {
                 let keep: Vec<Id> = keep.iter().filter_map(|id| id.parse().ok()).collect();
                 if let Ok(id) = id.parse() {
                     let removed = circle.remove_device(id, &keep, its_machine);
-                    self.says_problem(removed.map_err(|why| hub::sentence(&why)));
+                    self.says_problem(removed.map_err(hub::other));
                 }
             }
             CircleAct::Leave => {

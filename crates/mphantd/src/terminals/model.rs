@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::Typing;
+use mphant_protocol::{Typing, Why};
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
@@ -13,11 +13,15 @@ use tokio::time::sleep;
 use super::live::{Agent, Live};
 use super::{PASTE, SETTLES, TAKES, Terminal, Terminals, fill, insert, unix_millis};
 use crate::agents::{self, Listed, Uses, switches};
+use crate::refusal::{Refused, refuse};
 use crate::transcript::Reference;
 use crate::typing;
 
 /// What the hub says when an agent did not do as it was told.
-const NOT_TAKEN: &str = "Its terminal says why it did not take that.";
+fn not_taken() -> Refused {
+    let said = "Its terminal says why it did not take that.";
+    Refused(Why::Screen, said.into())
+}
 /// How long the user may take to answer what an agent asks back, for what stood
 /// in its text field to be put back after that.
 const ANSWERS: Duration = Duration::from_secs(600);
@@ -32,7 +36,8 @@ impl Before {
     fn of(live: &Live) -> Result<Self> {
         let text = live.field.text().unwrap_or_default().to_owned();
         if !typing::is_whole(&text, live.screen.size()) {
-            bail!(
+            refuse!(
+                Why::Screen,
                 "Send what stands in its text field or take it out first: it could not be put back after that."
             );
         }
@@ -131,13 +136,19 @@ impl Terminals {
         let offers = &self.0.offers;
         let title = known.title;
         if !switches(known) {
-            bail!("Choose the model when you start {title}: it takes no other while it runs.");
+            refuse!(
+                Why::Model,
+                "Choose the model when you start {title}: it takes no other while it runs."
+            );
         }
         let listed = |id: &&str| offers.listed(known, |listed, _| listed.model(id).is_some());
         let id = model
             .or(now.model.as_deref().filter(listed))
             .with_context(|| {
-                format!("Choose a model of {title} too: which efforts there are depends on it.")
+                let too = format!(
+                    "Choose a model of {title} too: which efforts there are depends on it."
+                );
+                Refused(Why::Model, too)
             })?;
         offers.check(known, Some(id), effort).await?;
         // Where a model is named without an effort, some begin with the
@@ -226,14 +237,18 @@ impl Terminals {
             if asks(&terminal.live()) {
                 if runs_in(terminal, "pi") {
                     // The user's settings leave only some to choose from.
-                    bail!(
+                    refuse!(
+                        Why::Screen,
                         "Choose one in its list, which is open: its settings leave that model out."
                     );
                 }
                 if last {
                     return Ok(());
                 }
-                bail!("Answer what it asks about the model, then choose the effort.");
+                refuse!(
+                    Why::Asks,
+                    "Answer what it asks about the model, then choose the effort."
+                );
             }
         }
         Ok(())
@@ -243,11 +258,11 @@ impl Terminals {
     /// that is something else, it did not do so.
     fn takes(&self, terminal: &Terminal, wanted: &Uses) -> Result<()> {
         let mut live = terminal.live();
-        let agent = live.agent.as_mut().context(NOT_TAKEN)?;
+        let agent = live.agent.as_mut().with_context(not_taken)?;
         agent.using.takes(wanted, unix_millis());
         self.learn(agent);
         if !agent.using.has(wanted) {
-            bail!(NOT_TAKEN);
+            bail!(not_taken());
         }
         drop(live);
         self.publish();
@@ -272,7 +287,7 @@ impl Terminals {
             let title = self.0.offers.listed(known, |listed, _| {
                 listed.model(id).map(|model| model.title.clone())
             });
-            let title = title.context(NOT_TAKEN)?;
+            let title = title.with_context(not_taken)?;
             self.submit_now(terminal, "/models", None).await?;
             let fits = |picked: &str, beside: &str| {
                 let ambiguous = |listed: Listed, _| listed.is_ambiguous(id, &title, beside);
@@ -280,7 +295,7 @@ impl Terminals {
             };
             self.choose(terminal, opens(MODELS), &title, fits).await?;
             if !terminal.shows(TAKES, either).await {
-                bail!(NOT_TAKEN);
+                bail!(not_taken());
             }
         }
         // It asks for the effort of a model that was not used before.
@@ -298,7 +313,7 @@ impl Terminals {
         }
         let done = |live: &Live| field(live) && live.uses(wanted);
         if !terminal.shows(TAKES * 2, done).await {
-            bail!(NOT_TAKEN);
+            bail!(not_taken());
         }
         Ok(())
     }
@@ -314,7 +329,7 @@ impl Terminals {
         fits: impl Fn(&str, &str) -> bool,
     ) -> Result<()> {
         if !terminal.shows(TAKES, &opens).await {
-            bail!("Its terminal says why its list did not open.");
+            refuse!(Why::Screen, "Its terminal says why its list did not open.");
         }
         self.type_into(terminal, name.as_bytes().to_vec())?;
         let marked = |live: &Live| {
@@ -329,7 +344,7 @@ impl Terminals {
                 return self.type_into(terminal, terminal.key("enter"));
             }
         }
-        bail!("Pick `{name}` in its list, which is open.")
+        refuse!(Why::Screen, "Pick `{name}` in its list, which is open.")
     }
 
     fn type_into(&self, terminal: &Terminal, bytes: Vec<u8>) -> Result<()> {

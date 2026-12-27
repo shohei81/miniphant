@@ -10,9 +10,11 @@ use std::mem;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, ServerMessage};
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, ServerMessage, Why};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
+
+use crate::replies::Refusal;
 
 /// The most a request holds beside the text of its prompt.
 const AROUND: usize = 1024;
@@ -56,7 +58,7 @@ pub enum Unsent {
     /// The hub refused it, e.g. because the agent asks something or the session
     /// has ended; or the hub does not let this device in any more. `reason`
     /// says it in words.
-    Refused { reason: String },
+    Refused { reason: Refusal },
     /// It waited for [`mphant_protocol::PROMPT_KEY_LASTS`].
     Late,
     /// It went out, and the connection broke before the answer: the agent may
@@ -165,7 +167,10 @@ impl Prompts {
         let last = queue.prompts.len() - 1;
         let json = serde_json::to_string(&queue.prompts[last].text).expect("text is JSON");
         if json.len() + AROUND > MAX_MESSAGE_BYTES {
-            let reason = "Put it into a file: it is too long to send.".into();
+            let reason = Refusal {
+                message: "Put it into a file: it is too long to send.".into(),
+                why: Some(Why::TooLarge),
+            };
             queue.give_back(last, Unsent::Refused { reason });
         }
     }
@@ -248,8 +253,11 @@ impl Prompts {
         let Some(queue) = self.queues.values_mut().find(asked) else {
             return false;
         };
-        if let ServerMessage::Failed { message, .. } = reply {
-            let reason = message.clone();
+        if let ServerMessage::Failed { message, why, .. } = reply {
+            let reason = Refusal {
+                message: message.clone(),
+                why: *why,
+            };
             queue.give_back(0, Unsent::Refused { reason });
         } else {
             queue.prompts.pop_front();
@@ -262,7 +270,7 @@ impl Prompts {
     /// more.
     pub fn give_up(&mut self, reason: &str) {
         for queue in self.queues.values_mut().filter(|q| !q.prompts.is_empty()) {
-            let reason = reason.to_owned();
+            let reason = reason.into();
             queue.give_back(0, Unsent::Refused { reason });
         }
     }

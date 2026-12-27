@@ -76,9 +76,8 @@ impl App {
             }
             Event::Status(Status::Stopped(e)) => {
                 let gone = machine.stop(match e {
-                    Error::Untrusted(why) => ConnState::Untrusted(why),
-                    // Its host shows another key.
-                    Error::Host(_) => ConnState::Untrusted(hub::message(&e)),
+                    // Or its host shows another key.
+                    Error::Untrusted(_) | Error::Host(_) => ConnState::Untrusted(hub::message(&e)),
                     _ => ConnState::Rejected,
                 });
                 drop(state);
@@ -134,7 +133,7 @@ impl App {
                 let keys: Vec<_> = prompts.iter().map(|one| one.key).collect();
                 let why = match why {
                     mphant_client::Unsent::Refused { reason } => Unsent::Refused {
-                        reason: hub::sentence(&reason),
+                        reason: hub::refused(&reason),
                     },
                     mphant_client::Unsent::Late => Unsent::Late,
                     mphant_client::Unsent::Unknown => Unsent::Unknown,

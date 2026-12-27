@@ -3,6 +3,7 @@
 use super::compose::{info, input, question};
 use super::*;
 use crate::config::Hints;
+use crate::trouble::{self, Trouble, Why};
 
 /// Every place where the app has the keys, and what it is.
 fn places() -> Vec<(&'static str, App)> {
@@ -568,6 +569,49 @@ fn what_a_line_names_has_to_be_there() {
         );
         assert_eq!(app.message(), "“nosuch”: No such file");
     }
+}
+
+#[test]
+fn a_file_that_is_not_there_leads_to_those_named_like_it() {
+    let mut app = App::reading(&["one", "two"]);
+    app.desk.set_japanese(true);
+    let before = app.views();
+    app.keys(":");
+    app.types("e src/lib.rx");
+    let effects = app.keys("<CR>").to_vec();
+    let [Effect::Load { window, .. }] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    let said = "`src/lib.rx` is not there: No such file or directory (os error 2)";
+    let missing = Trouble::Refused(Some(Why::Missing));
+    let problem = trouble::explain(missing, said, true);
+    app.desk.failed(window, &problem);
+    assert_eq!(app.views(), before);
+    assert_eq!(app.message(), "「lib.rx」に近い名前のファイルです");
+    let picker = app.picker();
+    assert_eq!(
+        (&*picker.query, &*picker.title),
+        ("lib", "miniphantのファイルを探す")
+    );
+    assert!(picker.busy);
+    // What the machine said is behind one line.
+    app.keys("<Esc>:");
+    app.types("messages");
+    app.keys("<CR>");
+    let lines = app.desk.lines(app.focus(), 0, 100);
+    assert!(lines.iter().any(|line| line.text.contains("os error 2")));
+}
+
+#[test]
+fn files_of_a_machine_that_is_away_wait_for_it() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let mut away = machines();
+    away[0].connected = false;
+    app.machines(away);
+    app.desk.set_japanese(true);
+    app.runs("file.find");
+    assert!(app.shown().picker.is_none());
+    assert!(app.message().contains("接続し"), "{}", app.message());
 }
 
 /// What agents there are, one with models.

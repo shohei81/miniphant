@@ -96,7 +96,7 @@ final class Agents {
                 setUp?.session = session
                 setUp?.terminal = terminal
             } catch {
-                if setUp?.id == begun.id { setUp?.problem = error.userMessage }
+                if setUp?.id == begun.id { setUp?.problem = error.told }
             }
         }
     }

@@ -29,8 +29,10 @@ impl SurfaceSink for Listener {
     fn state(&self, state: TerminalState) {
         let _ = self.0.send(Heard::Size(state.cols, state.rows));
     }
-    fn detached(&self, reason: Option<String>) {
-        let _ = self.0.send(Heard::Detached(reason));
+    fn detached(&self, reason: Option<mphant_client::Refusal>) {
+        let _ = self
+            .0
+            .send(Heard::Detached(reason.map(|refusal| refusal.message)));
     }
 }
 

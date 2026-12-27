@@ -6,9 +6,9 @@ mod common;
 use std::sync::Arc;
 
 use common::{WAIT, done, request, send};
-use mphant_client::{Unsent, WaitingPrompt, WantsIn};
+use mphant_client::{WaitingPrompt, WantsIn};
 use mphant_ffi::{
-    Device, DeviceAdded, Hub, HubObserver, Machine, Notice, PromptListener, Route, Status,
+    Device, DeviceAdded, Hub, HubObserver, Machine, Notice, PromptListener, Route, Status, Unsent,
     generate_device_key,
 };
 use mphant_protocol::{Command, Introduced, ServerMessage};
@@ -88,9 +88,10 @@ async fn an_app_hears_of_its_prompts_until_each_is_sent_or_back() {
     let no = |id| ServerMessage::Failed {
         id,
         message: "no".into(),
+        why: None,
     };
     assert_eq!(next(no).await, command("refused", refused));
-    let reason = "no".into();
+    let reason = ":messages has what the machine said.".into();
     hears(Heard::Returned(vec![refused], Unsent::Refused { reason })).await;
     hears(Heard::Waiting(vec![])).await;
 }

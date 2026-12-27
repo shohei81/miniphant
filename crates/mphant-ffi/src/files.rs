@@ -126,9 +126,7 @@ impl Hub {
         };
         tokio::select! {
             uploaded = self.client.upload(name, data) => reply(uploaded),
-            () = cancelled => Err(HubError::Refused {
-                message: "the upload was cancelled".into(),
-            }),
+            () = cancelled => Err(HubError::Refused("the upload was cancelled".into())),
         }
     }
 }

@@ -67,7 +67,7 @@ final class SessionTerminal {
             pipe = try open(listener)
             start()
         } catch {
-            problem = error.userMessage
+            problem = error.told
         }
     }
 

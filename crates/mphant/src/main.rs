@@ -354,7 +354,8 @@ async fn inbox(as_json: bool) -> Result<()> {
         };
         // One that cannot be read, as it just ended, leaves the others.
         let screen = replies::said(hub.call(read).await?)?;
-        screens.push((s, screen.map(|text| text.trim_end().to_owned())));
+        let screen = screen.map(|text| text.trim_end().to_owned());
+        screens.push((s, screen.map_err(|refusal| refusal.message)));
     }
     if as_json {
         println!("{}", status::inbox_json(&machine, &screens));

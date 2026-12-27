@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MphantFFI
 import Security
 
 /// What gives access to a machine: the logins there, equivalent to a shell on
@@ -109,11 +110,11 @@ enum EarlierKeychain {
                     "Connect to this machine again: its login is gone from the Keychain.",
                     "このマシンにもう一度接続してください。ログイン情報がキーチェーンから失われています。")
             }
-            let reason =
-                SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"
+            let said = SecCopyErrorMessageString(status, nil) as String?
+            _ = explainFailure(said: said ?? "OSStatus \(status)")
             return L10n.now.t(
-                "The Keychain could not be used: \(reason)",
-                "キーチェーンを使えませんでした: \(reason)")
+                "Unlock the Keychain and allow Miniphant there, then try again.",
+                "キーチェーンのロックを解除してMiniphantに許可してから、もう一度試してください。")
         }
     }
 

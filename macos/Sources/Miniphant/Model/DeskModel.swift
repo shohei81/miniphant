@@ -820,7 +820,7 @@ final class DeskModel {
             do {
                 try config.write(text)
             } catch {
-                say(error.userMessage, error: true)
+                say(error.told, error: true)
                 configure(config.read())
             }
         case .settings:
@@ -878,7 +878,7 @@ final class DeskModel {
         do {
             try config.open()
         } catch {
-            say(error.userMessage, error: true)
+            say(error.told, error: true)
         }
     }
 
@@ -937,7 +937,7 @@ final class DeskModel {
                 desk.opened(window: window, session: ref.desk)
                 machinesChanged()
             } catch {
-                desk.failed(window: window, problem: error.userMessage)
+                desk.failed(window: window, problem: error.told)
             }
             refresh()
         }
@@ -950,7 +950,7 @@ final class DeskModel {
                 try await machine.close(
                     session: session.session, removingWorktree: removingWorktree)
             } catch {
-                desk.notEnded(session: session, problem: error.userMessage)
+                desk.notEnded(session: session, problem: error.told)
                 refresh()
             }
         }
@@ -986,7 +986,7 @@ final class DeskModel {
             do {
                 try await run(machine)
             } catch {
-                say(error.userMessage, error: true)
+                say(error.told, error: true)
             }
         }
     }
@@ -999,7 +999,7 @@ final class DeskModel {
             do {
                 try await run(machine)
             } catch {
-                self?.desk.agentRefused(session: session, problem: error.userMessage)
+                self?.desk.agentRefused(session: session, problem: error.told)
                 self?.refresh()
             }
         }
@@ -1106,7 +1106,7 @@ final class DeskModel {
                     desk.attached(
                         draft: draft, name: name, path: path, size: UInt64(data.count))
                 } catch {
-                    desk.say(text: "\(name): \(error.userMessage)", error: true)
+                    desk.say(text: "\(name): \(error.told)", error: true)
                 }
                 slow.cancel()
                 refresh()
@@ -1160,7 +1160,7 @@ final class DeskModel {
                     return
                 }
             } catch {
-                desk.failed(window: window, problem: error.userMessage)
+                desk.failed(window: window, problem: error.told)
                 refresh()
                 return
             }
@@ -1184,7 +1184,7 @@ final class DeskModel {
                         "“\(name)” is in your downloads", "「\(name)」をダウンロードに保存しました"))
                 NSWorkspace.shared.activateFileViewerSelecting([file])
             } catch {
-                say("\(name): \(error.userMessage)", error: true)
+                say("\(name): \(error.told)", error: true)
             }
         }
     }
@@ -1199,7 +1199,7 @@ final class DeskModel {
             do {
                 detail = try await machine.stepDetail(session: session.session, seq: seq)
             } catch {
-                desk.say(text: error.userMessage, error: true)
+                desk.say(text: error.told, error: true)
             }
             desk.setStepDetail(session: session, seq: seq, detail: detail)
             stepsRead += 1
@@ -1259,7 +1259,7 @@ final class DeskModel {
                 desk.setFound(ask: ask, found: found)
             } catch {
                 desk.setFound(ask: ask, found: [])
-                desk.say(text: error.userMessage, error: true)
+                desk.say(text: error.told, error: true)
             }
             refresh()
         }

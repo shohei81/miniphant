@@ -52,6 +52,7 @@ pub mod reader;
 mod settings;
 pub mod steps;
 mod themes;
+pub mod trouble;
 
 pub use command::CommandInfo;
 pub use config::Options;

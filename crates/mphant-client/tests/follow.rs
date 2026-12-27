@@ -317,6 +317,7 @@ async fn a_late_refusal_of_an_earlier_request_does_not_end_the_later_one() {
         let failed = ServerMessage::Failed {
             id: refused.id,
             message: "it could not be read".into(),
+            why: None,
         };
         send(&mut ws, &failed).await;
     });

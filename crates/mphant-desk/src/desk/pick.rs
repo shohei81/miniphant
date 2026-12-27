@@ -412,6 +412,10 @@ impl Desk {
     }
 
     pub(super) fn pick_file(&mut self, session: SessionRef, text: bool, out: &mut Vec<Effect>) {
+        let machine = self.machine(&session.machine);
+        if machine.is_some_and(|machine| !machine.connected) {
+            return self.want(&session.machine);
+        }
         let kind = if text {
             Kind::Text(session)
         } else {

@@ -42,6 +42,7 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
     let failed = |message: &str| ServerMessage::Failed {
         id,
         message: message.into(),
+        why: None,
     };
     let answer = match command {
         Command::Read { session, .. } if session == "3" => ServerMessage::Text {
@@ -53,6 +54,7 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             id,
             session: "5".into(),
             unsent: text.map(|_| "it asks something first".into()),
+            unsent_why: None,
         },
         Command::Conversations { .. } => ServerMessage::Conversations {
             id,

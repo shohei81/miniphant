@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use mphant_client::{Terminal, TerminalSink};
+use mphant_client::{Refusal, Terminal, TerminalSink};
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_protocol::{TerminalState, Viewport};
 use mphant_term::{Color, Modes, Mouse, Run, Screen, Size, keys};
@@ -11,9 +11,9 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::RUNTIME;
 use crate::hub::Hub;
 use crate::size::ScreenSize;
+use crate::{RUNTIME, words};
 
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 5000;
@@ -144,8 +144,9 @@ impl TerminalSink for Sink {
         self.changed.notify_one();
     }
 
-    fn detached(&self, reason: Option<String>) {
-        self.listener.detached(reason);
+    fn detached(&self, reason: Option<Refusal>) {
+        self.listener
+            .detached(reason.map(|refusal| words::refusal(&refusal)));
     }
 }
 

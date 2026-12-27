@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use mphant_client::{Client, DeviceAdded, Observer, WantsIn};
+use mphant_client::{Client, DeviceAdded, Observer, Refusal, WantsIn};
 use mphant_protocol::login::Login;
 use mphant_protocol::{Introduced, Session};
 
@@ -12,6 +12,7 @@ use crate::RUNTIME;
 use crate::check::Route;
 use crate::device::{self, Device};
 use crate::session::SessionChatListener;
+use crate::words;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Machine {
@@ -60,27 +61,35 @@ pub enum HubError {
     /// [`crate::login_machine_id`] tells why.
     InvalidLogin { message: String },
     /// The hub received the command and refused it; `message` says why.
-    Refused { message: String },
+    Refused(Refusal),
 }
 
 /// What the client read from the hub's answer, or the hub's refusal.
 pub(crate) fn reply<T>(answer: mphant_client::replies::Reply<T>) -> Result<T, HubError> {
-    answer?.map_err(|message| HubError::Refused { message })
+    answer?.map_err(HubError::Refused)
+}
+
+impl HubError {
+    /// What was said of it, in English.
+    pub(crate) fn said(&self) -> String {
+        match self {
+            Self::Unreachable { message } => format!("cannot reach the hub: {message}"),
+            Self::Untrusted { message } => {
+                format!("the hub's certificate does not match: {message}")
+            }
+            Self::Rejected => "pair this device again: the hub does not know it".into(),
+            Self::Outdated => mphant_client::Error::Outdated.to_string(),
+            Self::Closed { message } => format!("the connection was lost: {message}"),
+            Self::Protocol { message } => format!("unexpected data from the hub: {message}"),
+            Self::InvalidLogin { message } => message.clone(),
+            Self::Refused(refusal) => refusal.message.clone(),
+        }
+    }
 }
 
 impl fmt::Display for HubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unreachable { message } => write!(f, "cannot reach the hub: {message}"),
-            Self::Untrusted { message } => {
-                write!(f, "the hub's certificate does not match: {message}")
-            }
-            Self::Rejected => f.write_str("pair this device again: the hub does not know it"),
-            Self::Outdated => mphant_client::Error::Outdated.fmt(f),
-            Self::Closed { message } => write!(f, "the connection was lost: {message}"),
-            Self::Protocol { message } => write!(f, "unexpected data from the hub: {message}"),
-            Self::InvalidLogin { message } | Self::Refused { message } => f.write_str(message),
-        }
+        f.write_str(&words::failure(self))
     }
 }
 
@@ -103,9 +112,7 @@ impl From<mphant_client::Error> for HubError {
                 message: error.to_string(),
             },
             // Only said to an invitation, which no command is.
-            Error::Used => Self::Refused {
-                message: Error::Used.to_string(),
-            },
+            Error::Used => Self::Refused(Error::Used.to_string().into()),
         }
     }
 }
@@ -187,11 +194,11 @@ impl From<mphant_client::Status> for Status {
             S::Stopped(E::Host(_)) => Self::HostRefused,
             S::Retrying(E::Outdated) => Self::Outdated,
             S::Retrying(e) => Self::Retrying {
-                reason: e.to_string(),
+                reason: words::error(&e),
             },
             S::Stopped(E::Rejected) => Self::Rejected,
             S::Stopped(e) => Self::Untrusted {
-                reason: e.to_string(),
+                reason: words::error(&e),
             },
         }
     }

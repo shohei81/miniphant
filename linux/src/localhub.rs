@@ -58,18 +58,13 @@ fn run(args: &[&str]) -> Result<(String, Result<(), String>), String> {
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| {
-            tr(
-                format!("Cannot run mphd: {e}"),
-                format!("mphdを実行できません: {e}"),
-            )
-        })?;
+        .map_err(|e| hub::system(&e))?;
     let said = String::from_utf8_lossy(&output.stderr);
     let done = output
         .status
         .success()
         .then_some(())
-        .ok_or_else(|| hub::sentence(said.trim().trim_start_matches("Error: ")));
+        .ok_or_else(|| hub::other(said.trim().trim_start_matches("Error: ")));
     Ok((String::from_utf8_lossy(&output.stdout).into_owned(), done))
 }
 
@@ -95,7 +90,7 @@ pub fn join(name: &str) -> Result<(Login, String), String> {
         return Err(done.err().unwrap_or_else(unknown));
     };
     if let Some(problem) = joined.problem {
-        return Err(hub::sentence(&problem));
+        return Err(hub::other(problem));
     }
     let login = joined.login.and_then(|login| login.parse().ok());
     Ok((login.ok_or_else(unknown)?, joined.machine))
@@ -113,15 +108,16 @@ pub fn set_up(name: &str) -> Result<(Login, String), String> {
             .args(["-c", INSTALL])
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| hub::sentence(&e.to_string()))?;
+            .map_err(hub::other)?;
         if !output.status.success() {
             let said = String::from_utf8_lossy(&output.stderr);
             let last = said.lines().rfind(|line| !line.trim().is_empty());
-            let why = last.unwrap_or_default().trim_start_matches("install.sh: ");
+            hub::other(last.unwrap_or_default());
             return Err(tr(
-                format!("Turn it on again to install the hub once more: {why}"),
-                format!("もう一度オンにすると、ハブのインストールをやり直します: {why}"),
-            ));
+                "Turn it on again to install the hub once more. :messages has what went wrong.",
+                "もう一度オンにすると、ハブのインストールをやり直します。原因は :messages で確認できます。",
+            )
+            .to_owned());
         }
     } else if at_login() == Some(false) {
         start_at_login(true)?;
@@ -169,7 +165,7 @@ pub fn stop() -> Result<(), String> {
 fn told(output: Option<Output>) -> Result<(), String> {
     match output {
         Some(output) if output.status.success() => Ok(()),
-        Some(output) => Err(hub::sentence(&String::from_utf8_lossy(&output.stderr))),
+        Some(output) => Err(hub::other(String::from_utf8_lossy(&output.stderr))),
         None => Err(tr(
             "systemctl could not be run.",
             "systemctlを実行できませんでした。",

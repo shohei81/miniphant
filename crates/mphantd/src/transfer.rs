@@ -15,12 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use mphant_protocol::ask::shown_name;
 use mphant_protocol::stream::{MAX_DATA, WINDOW};
-use mphant_protocol::{MAX_TRANSFER_BYTES, hex};
+use mphant_protocol::{MAX_TRANSFER_BYTES, Why, hex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::refusal::refuse;
 use crate::store;
 use crate::worktree::Reader;
 
@@ -50,7 +51,11 @@ pub(crate) struct Upload {
 impl Upload {
     pub(crate) fn start(home: &Path, id: u64, name: &str, size: u64) -> Result<Self> {
         if size > MAX_TRANSFER_BYTES {
-            bail!("a file has at most {} MiB", MAX_TRANSFER_BYTES >> 20);
+            refuse!(
+                Why::TooLarge,
+                "a file has at most {} MiB",
+                MAX_TRANSFER_BYTES >> 20
+            );
         }
         let folder = folder(home);
         store::create_private_dir(&folder)?;
@@ -264,14 +269,18 @@ pub(crate) fn read(reader: &Reader, cwd: &str, path: &str) -> Result<Vec<u8>> {
     };
     let meta = fs::metadata(&file).with_context(|| format!("cannot read `{path}`"))?;
     if !meta.is_file() {
-        bail!("`{path}` is not a file");
+        refuse!(Why::Missing, "`{path}` is not a file");
     }
     let mut bytes = Vec::with_capacity(meta.len().min(MAX_TRANSFER_BYTES) as usize);
     File::open(&file)
         .and_then(|file| file.take(MAX_TRANSFER_BYTES + 1).read_to_end(&mut bytes))
         .with_context(|| format!("cannot read `{path}`"))?;
     if bytes.len() as u64 > MAX_TRANSFER_BYTES {
-        bail!("`{path}` is larger than {} MiB", MAX_TRANSFER_BYTES >> 20);
+        refuse!(
+            Why::TooLarge,
+            "`{path}` is larger than {} MiB",
+            MAX_TRANSFER_BYTES >> 20
+        );
     }
     Ok(bytes)
 }

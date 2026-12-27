@@ -345,7 +345,7 @@ impl Circle {
             Ok(id) => self.0.remove_device(id, &keep, its_machine),
             Err(()) => Err("this is no device".into()),
         };
-        removed.map_err(|message| HubError::Refused { message })
+        removed.map_err(|said| HubError::Refused(said.into()))
     }
 
     /// Takes the machine from all of the user's devices.

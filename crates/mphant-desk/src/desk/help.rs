@@ -9,6 +9,7 @@ use super::{Content, Desk};
 use crate::command::{self, Does, Table};
 use crate::key::{Key, written};
 use crate::keymap::{Bind, Origin, Scope, title};
+use crate::trouble;
 use crate::{LineKind, Paint, Text, TextLine, View, WindowId};
 
 /// What a list of keys is of.
@@ -29,6 +30,8 @@ pub(super) enum Listing {
     Jumps(Vec<(String, String)>),
     /// The lines of before, the last one last.
     History,
+    /// What the machines and the system said when something went wrong.
+    Messages,
 }
 
 impl Listing {
@@ -42,6 +45,7 @@ impl Listing {
             Self::Marks => ("Marks", "印"),
             Self::Jumps(_) => ("Jumps", "表示した場所"),
             Self::History => ("Lines of before", "以前に実行したコマンド"),
+            Self::Messages => ("Messages", "メッセージ"),
         };
         if japanese { title } else { english }
     }
@@ -185,6 +189,20 @@ impl Desk {
                     "y でコピーしたものがここに並びます",
                 ),
                 self.registers(),
+            ),
+            Listing::Messages => self.told(
+                self.tr(
+                    "What the machines said, the last first",
+                    "マシンからの応答（新しい順）",
+                ),
+                self.tr(
+                    "What went wrong is told here",
+                    "うまくいかなかったことの詳細がここに並びます",
+                ),
+                (1..)
+                    .map(|number: usize| number.to_string())
+                    .zip(trouble::said())
+                    .collect(),
             ),
             Listing::Marks => self.told(
                 self.tr(

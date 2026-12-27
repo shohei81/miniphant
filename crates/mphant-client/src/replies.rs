@@ -6,13 +6,15 @@
 //! caller that sends through a [`crate::Connection`]: each takes an
 //! answer of another kind for [`Error::Protocol`].
 
+use std::fmt;
+
 use mphant_protocol::circle::{self, Entry, Id};
 use mphant_protocol::diagnostics::Diagnostics;
 use mphant_protocol::login::Address;
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, FileBody, FileDiff,
     FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession, Question,
-    ServerMessage, SetUpStep, Subagent, TextMatch, Viewport,
+    ServerMessage, SetUpStep, Subagent, TextMatch, Viewport, Why,
 };
 
 use crate::usage::UsageAnswer;
@@ -48,7 +50,7 @@ pub struct Folders {
 pub struct Opened {
     pub session: String,
     /// Why the first message was not sent, when it was not.
-    pub unsent: Option<String>,
+    pub unsent: Option<Refusal>,
 }
 
 /// What became of [`Client::answer`].
@@ -187,10 +189,37 @@ impl HubBook {
     }
 }
 
-/// What the hub answered: the reading, or its refusal in its words; the
+/// Why something was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// In a sentence in English.
+    pub message: String,
+    /// Its kind, from a hub that names it.
+    pub why: Option<Why>,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self { message, why: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+/// What the hub answered: the reading, or its refusal; the
 /// error outside is the connection's, or [`Error::Protocol`] for an answer
 /// of another kind.
-pub type Reply<T> = Result<std::result::Result<T, String>>;
+pub type Reply<T> = Result<std::result::Result<T, Refusal>>;
 
 /// The answer to a command that a hub of this `protocol` does not know yet,
 /// in its place: it would take the command for a broken connection and end it.
@@ -218,6 +247,7 @@ pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage>
     (protocol < since).then(|| ServerMessage::Failed {
         id: 0,
         message: Error::Outdated.to_string(),
+        why: Some(Why::Outdated),
     })
 }
 
@@ -554,7 +584,7 @@ fn read<T>(
     match take(answer) {
         Ok(value) => Ok(Ok(value)),
         Err(other) => match *other {
-            ServerMessage::Failed { message, .. } => Ok(Err(message)),
+            ServerMessage::Failed { message, why, .. } => Ok(Err(Refusal { message, why })),
             other => Err(Error::Protocol(format!(
                 "{command} answered with {other:?}"
             ))),
@@ -662,8 +692,14 @@ pub fn folders(answer: ServerMessage) -> Reply<Folders> {
 pub fn opened(answer: ServerMessage) -> Reply<Opened> {
     read(answer, "a new session", |answer| match answer {
         ServerMessage::SessionOpened {
-            session, unsent, ..
-        } => Ok(Opened { session, unsent }),
+            session,
+            unsent,
+            unsent_why: why,
+            ..
+        } => Ok(Opened {
+            session,
+            unsent: unsent.map(|message| Refusal { message, why }),
+        }),
         other => Err(Box::new(other)),
     })
 }
@@ -839,6 +875,7 @@ mod tests {
         let refusal = ServerMessage::Failed {
             id: 3,
             message: "no such session".into(),
+            why: None,
         };
         assert_eq!(
             said(refusal.clone()).unwrap(),

@@ -14,10 +14,11 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use crate::refusal::{self, Refused, refuse};
 use anyhow::{Context, Result, bail};
 use mphant_protocol::{
     Changes, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, Hunk, MAX_FILE_BYTES,
-    MAX_FOLDER_ENTRIES, hex,
+    MAX_FOLDER_ENTRIES, Why, hex,
 };
 
 /// How much of a diff is read; the files past it read as too large.
@@ -41,7 +42,10 @@ const KEPT_TURNS: usize = 20;
 pub fn inside(cwd: &str, path: &str) -> Result<PathBuf> {
     let cwd = cwd.trim_end();
     let path = path.trim_end();
-    let outside = || anyhow::anyhow!("`{path}` is not inside the session's folder");
+    let outside = || {
+        let said = format!("`{path}` is not inside the session's folder");
+        anyhow::Error::new(Refused(Why::Outside, said))
+    };
     let relative = Path::new(path);
     if relative
         .components()
@@ -110,7 +114,8 @@ impl Reader {
             return Ok(root);
         }
         if self.user.starts_with(&root) || self.hub.starts_with(&root) {
-            bail!(
+            refuse!(
+                Why::WatchOnly,
                 "this device may only watch: it sees no files of a session that works in the home folder"
             );
         }
@@ -124,12 +129,16 @@ impl Reader {
             first.starts_with(b".") || library
         });
         if hidden || self.system.iter().any(|folder| root.starts_with(folder)) {
-            bail!(
+            refuse!(
+                Why::WatchOnly,
                 "this device may only watch: it sees no files of a session that works in a folder for settings"
             );
         }
         if in_git(&root) {
-            bail!("this device may only watch: it sees nothing of git's own files");
+            refuse!(
+                Why::WatchOnly,
+                "this device may only watch: it sees nothing of git's own files"
+            );
         }
         Ok(root)
     }
@@ -142,10 +151,16 @@ impl Reader {
         if !self.control {
             // As they are left out where files are listed.
             if in_git(&target) {
-                bail!("this device may only watch: it sees nothing of git's own files");
+                refuse!(
+                    Why::WatchOnly,
+                    "this device may only watch: it sees nothing of git's own files"
+                );
             }
             if !ignored_below(&root, iter::once(target.as_path())).is_empty() {
-                bail!("this device may only watch: it sees no files that git ignores");
+                refuse!(
+                    Why::WatchOnly,
+                    "this device may only watch: it sees no files that git ignores"
+                );
             }
         }
         Ok(target)
@@ -169,7 +184,10 @@ impl Reader {
     /// The file at the absolute `path`, for a device that may read any.
     pub fn anywhere(&self, path: &str) -> Result<PathBuf> {
         if !self.control {
-            bail!("this device is paired read-only; it reads only files in the session's folder");
+            refuse!(
+                Why::WatchOnly,
+                "this device is paired read-only; it reads only files in the session's folder"
+            );
         }
         let target = Path::new(path)
             .canonicalize()
@@ -183,7 +201,7 @@ impl Reader {
 
     fn not_the_hubs(&self, path: &Path) -> Result<()> {
         if self.is_hubs(path) {
-            bail!("the hub's own folder is read by nobody");
+            refuse!(Why::Outside, "the hub's own folder is read by nobody");
         }
         Ok(())
     }
@@ -260,7 +278,7 @@ pub fn list(reader: &Reader, cwd: &str, path: &str) -> Result<(Vec<FileEntry>, b
     let root = reader.root(cwd)?;
     let folder = reader.path(cwd, path)?;
     if !folder.is_dir() {
-        bail!("`{path}` is not a folder");
+        refuse!(Why::Missing, "`{path}` is not a folder");
     }
     let mut entries = Vec::new();
     let mut more = false;
@@ -359,7 +377,7 @@ pub fn read(reader: &Reader, cwd: &str, path: &str) -> Result<(u64, FileBody)> {
     let file = reader.path(cwd, path)?;
     let size = std::fs::metadata(&file)?.len();
     if !file.is_file() {
-        bail!("`{path}` is not a file");
+        refuse!(Why::Missing, "`{path}` is not a file");
     }
     if size > MAX_FILE_BYTES {
         return Ok((size, FileBody::TooLarge));
@@ -426,11 +444,14 @@ fn git(cwd: &str, index: Option<&Path>, args: &[&str]) -> Result<String> {
         .args(args)
         .stderr(Stdio::piped())
         .output()
-        .context("git cannot run")?;
+        .with_context(refusal::no_git)?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         if said.contains("not a git repository") {
-            bail!("the session's folder is not in a git repository");
+            refuse!(
+                Why::NoRepository,
+                "the session's folder is not in a git repository"
+            );
         }
         bail!("git {}: {}", args[0], said.trim());
     }

@@ -8,8 +8,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
-use mphant_protocol::{AgentAccount, AgentModel, Harness, SetUpStep};
+use anyhow::Result;
+use mphant_protocol::{AgentAccount, AgentModel, Harness, SetUpStep, Why};
 use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -18,6 +18,7 @@ use tokio::time::timeout;
 use super::said::{Asked, Env, Models, Said, opencode_effort};
 use super::uses::Listed;
 use super::{KNOWN, Known, isolate, plain, set_up_command};
+use crate::refusal::refuse;
 use crate::{files, transcript};
 
 /// How long an answer waits for what is being asked.
@@ -300,7 +301,7 @@ impl Offers {
         }
         let about = self.of(harness);
         if let Some(why) = refusal(&about, model, effort) {
-            bail!(why);
+            refuse!(Why::Model, "{why}");
         }
         // Its effort belongs to a model it is told as well.
         let needs_model = harness.name == "opencode" && effort.is_some();

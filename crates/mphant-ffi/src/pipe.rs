@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
+use mphant_client::Refusal;
 use mphant_client::surface::{Surface, SurfaceSink};
 use mphant_protocol::TerminalState;
 
-use crate::RUNTIME;
 use crate::hub::{Hub, HubError};
+use crate::{RUNTIME, words};
 
 /// Implemented by the app for one terminal, passed to
 /// [`Hub::terminal_pipe`]. Called in order, on a background thread.
@@ -26,8 +27,9 @@ impl SurfaceSink for Listener {
         self.0.state(state);
     }
 
-    fn detached(&self, reason: Option<String>) {
-        self.0.detached(reason);
+    fn detached(&self, reason: Option<Refusal>) {
+        self.0
+            .detached(reason.map(|refusal| words::refusal(&refusal)));
     }
 }
 

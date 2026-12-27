@@ -180,6 +180,7 @@ async fn serve(
                             id,
                             session: "3".into(),
                             unsent: None,
+                            unsent_why: None,
                         }));
                     }
                     Command::Attach {
@@ -363,8 +364,8 @@ struct App(mpsc::UnboundedSender<Option<String>>);
 
 impl SurfaceSink for App {
     fn state(&self, _: TerminalState) {}
-    fn detached(&self, reason: Option<String>) {
-        let _ = self.0.send(reason);
+    fn detached(&self, reason: Option<mphant_client::Refusal>) {
+        let _ = self.0.send(reason.map(|refusal| refusal.message));
     }
 }
 

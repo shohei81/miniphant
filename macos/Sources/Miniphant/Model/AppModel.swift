@@ -166,7 +166,7 @@ final class AppModel {
         var name: String { customName ?? hubName ?? "Machine" }
     }
 
-    /// A hub's refusal or failure, in its own words.
+    /// A hub's refusal or failure, in a sentence.
     struct Failure: Identifiable {
         let message: String
         let id = UUID()
@@ -855,7 +855,7 @@ final class AppModel {
                 let machine = try connect(login: enrolled.login, called: enrolled.machine)
                 if isNew { desk.came(machine.name, by: by) }
             } catch {
-                desk.say(error.userMessage, error: true)
+                desk.say(error.told, error: true)
             }
         case .gone(let ids):
             let gone =
@@ -868,7 +868,7 @@ final class AppModel {
         case .removed(let by): desk.removed(by: by)
         case .shutOut(let machineId, let by): desk.shutOut(machineId, by: by)
         case .asksToJoin(let join): desk.asksToJoin(join)
-        case .unsaved(let error): desk.say(error.userMessage, error: true)
+        case .unsaved(let error): desk.say(error.told, error: true)
         }
     }
 
@@ -906,7 +906,7 @@ final class AppModel {
             do {
                 try circle.removeDevice(deviceId: id, keep: keep, itsMachine: itsMachine)
             } catch {
-                return desk.say(error.userMessage, error: true)
+                return desk.say(error.told, error: true)
             }
         case .leave: Task { await circle.leave() }
         }
@@ -928,7 +928,7 @@ final class AppModel {
     /// Why it did not work is said in the status line.
     private func orSay(_ work: @escaping () async throws -> Void) {
         Task {
-            do { try await work() } catch { desk.say(error.userMessage, error: true) }
+            do { try await work() } catch { desk.say(error.told, error: true) }
         }
     }
 
@@ -1024,15 +1024,15 @@ final class AppModel {
         }
     }
 
-    /// Runs a hub command; a refusal or failure is shown as the hub worded
-    /// it. Returns whether the command went through.
+    /// Runs a hub command; a refusal or failure is shown. Returns whether the
+    /// command went through.
     @discardableResult
     private func report(_ command: () async throws -> Void) async -> Bool {
         do {
             try await command()
             return true
         } catch {
-            failure = Failure(message: error.userMessage)
+            failure = Failure(message: error.told)
             return false
         }
     }
@@ -1231,7 +1231,7 @@ final class AppModel {
                             "It asks something else now", "現在は別の質問が表示されています"))
                 }
             } catch {
-                plan { $0.unanswered(session: session, machine: id, problem: error.userMessage) }
+                plan { $0.unanswered(session: session, machine: id, problem: error.told) }
             }
         }
     }

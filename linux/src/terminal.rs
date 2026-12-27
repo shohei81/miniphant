@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
-use mphant_client::{Client, TerminalSink};
+use mphant_client::{Client, Refusal, TerminalSink};
 use mphant_desk::{SessionRef, TerminalColors, palette};
 use mphant_protocol::{TerminalState, Viewport};
 use mphant_term::{Modes, Screen, Size, keys};
 use vte::prelude::*;
 
+use crate::hub;
 use crate::l10n::tr;
 
 /// Rows above the visible ones, about as many as the hub remembers.
@@ -47,8 +48,10 @@ impl TerminalSink for Sink {
         self.pass(Heard::State(state));
     }
 
-    fn detached(&self, reason: Option<String>) {
-        self.pass(Heard::Detached(reason));
+    fn detached(&self, reason: Option<Refusal>) {
+        self.pass(Heard::Detached(
+            reason.map(|refusal| hub::refused(&refusal)),
+        ));
     }
 }
 

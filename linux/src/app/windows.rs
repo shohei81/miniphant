@@ -22,7 +22,6 @@ use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
 use crate::desk::talk::{self, Talk};
 use crate::desk::text::TextView;
-use crate::hub;
 use crate::l10n::tr;
 use crate::markdown::LoadImage;
 use crate::model::ConnState;
@@ -1023,7 +1022,7 @@ impl App {
                         log.finish_loading(messages);
                     }
                     Ok(_) => log.finish_loading(Vec::new()),
-                    Err(why) => log.fail_loading(hub::sentence(&why)),
+                    Err(why) => log.fail_loading(why),
                 }
             }
             app.chat_changed(&of);

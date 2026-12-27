@@ -9,11 +9,12 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::{FolderEntry, KnownFolder, MAX_FOLDER_ENTRIES};
+use mphant_protocol::{FolderEntry, KnownFolder, MAX_FOLDER_ENTRIES, Why};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::time::timeout;
 
+use crate::refusal::refuse;
 use crate::store;
 use crate::worktree::in_repository;
 
@@ -45,7 +46,11 @@ pub fn expand(path: &str, home: &Path) -> Result<PathBuf> {
 pub fn folder(path: &str, home: &Path) -> Result<PathBuf> {
     let expanded = expand(path, home)?;
     if !expanded.is_dir() {
-        bail!("`{}` is not a folder on this machine", path.trim());
+        refuse!(
+            Why::Missing,
+            "`{}` is not a folder on this machine",
+            path.trim()
+        );
     }
     let dotted = expanded
         .components()
