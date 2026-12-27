@@ -32,15 +32,16 @@ class QuestionsTest {
     private val yes = Choice("Yes", null, ChoiceKind.ALLOW, listOf("1"), false)
     private val question = Question(QuestionKind.APPROVAL, "", "", "npm install", listOf(yes), "first")
 
-    /** How often the machine was asked, and whether it can answer. */
+    /** How often the machine was asked, whether it can answer, and what its session asks now. */
     private var reads = 0
     private var there = true
+    private var asks = question
 
     private val questions = Questions(
         ask = {
             reads++
             if (!there) throw HubException.Closed("not connected")
-            question
+            asks
         },
         press = { _, _, _, _ -> Answered.Pressed },
         CoroutineScope(clock),
@@ -76,6 +77,17 @@ class QuestionsTest {
         CoroutineScope(clock).launch { questions.look { awaitCancellation() } }
         clock.pass(10_000)
         assertTrue("read $reads times", reads >= 5)
+    }
+
+    @Test
+    fun what_a_session_asks_after_an_answer_is_read_with_nobody_looking() {
+        report(Status.Connected)
+        clock.pass(HOUR)
+        runBlocking { questions.answer(key, "first", yes) }
+        asks = question.copy(code = "npm test", seen = "second")
+        clock.pass(HOUR)
+        assertEquals("second", questions.asked.value[key]?.question?.seen)
+        assertEquals(2, reads)
     }
 
     @Test

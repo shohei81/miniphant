@@ -18,8 +18,7 @@ import uniffi.mphant_ffi.Status
  * Answers a waiting session from its notification's buttons, without opening
  * the app. The hub presses the keys only if the session still asks the
  * question the notification shows. The answer travels over the connection
- * [HubService] keeps up; the notification goes away when the hub reports the
- * session no longer waiting.
+ * [HubService] keeps up; the notification goes away once it arrived.
  */
 class AnswerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -54,7 +53,7 @@ class AnswerReceiver : BroadcastReceiver() {
             } catch (_: TimeoutCancellationException) {
                 context.getString(R.string.answer_unsent)
             }
-            if (problem != null) app.notifier.unanswered(session, problem)
+            if (problem != null) app.notifier.unanswered(session, problem) else app.notifier.answered(session)
             pending.finish()
         }
     }

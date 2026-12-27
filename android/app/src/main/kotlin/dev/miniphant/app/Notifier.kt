@@ -248,6 +248,10 @@ class Notifier(
     @Synchronized
     fun unanswered(key: SessionKey, problem: String) = postAgain(key, problem)
 
+    /** Withdraws the waiting session's notification, whose answer arrived: what it asks next is news again. */
+    @Synchronized
+    fun answered(key: SessionKey) = manager.cancel(key.tag, WAITING_ID)
+
     /** What the waiting sessions ask was read, or is another question now: their notifications say it. */
     @Synchronized
     fun questionsChanged(asked: Map<SessionKey, Asked>) {

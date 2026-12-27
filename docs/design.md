@@ -405,7 +405,10 @@ windows, which can be hours apart. A phone whose battery use the user, or the
 maker, set to restricted hears nothing until the app is opened. An exemption
 from battery optimisation changed nothing measurable, so the app does not ask
 for one. Service and job are there only while the phone has a machine to connect
-to: not when each is left out in the app or has to be paired again.
+to: not when each is left out in the app or has to be paired again. The hub says
+that a session waits, not that it asks something else now, so the app reads the
+terminal again after each answer given on the phone, and all the while a screen
+shows the question.
 
 **iOS** notifies only while the app runs. There is no push for either: only a
 server that holds this project's keys at Apple and Google could send one, and

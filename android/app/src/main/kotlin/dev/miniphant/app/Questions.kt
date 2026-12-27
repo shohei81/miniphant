@@ -20,6 +20,9 @@ import uniffi.mphant_ffi.SessionStatus
 /** How often what a waiting session asks is read again while someone looks. */
 private const val POLL_MILLIS = 2_000L
 
+/** How long after an answer the terminal is read again, which may first have to draw what comes next. */
+private const val REDRAWN_MILLIS = 1_000L
+
 /** How long the terminal may take to show that an answer arrived; until then its question is not asked again. */
 private const val SETTLE_MILLIS = 4_000L
 
@@ -48,7 +51,9 @@ private const val ANSWERS_KEPT = 50
 /**
  * What the waiting sessions ask, in one place for the cards on Home, in the
  * session and in the notification: each is read when its session starts
- * waiting, and again and again while a screen shows it.
+ * waiting, after each answer given here, and again and again while a screen
+ * shows it. The hub says only that a session waits, not that it asks
+ * something else now.
  */
 class Questions(
     private val ask: suspend (SessionKey) -> Question?,
@@ -151,6 +156,14 @@ class Questions(
         given.update { it + (key to (it[key].orEmpty() + answer).takeLast(ANSWERS_KEPT)) }
         open.update { it - key }
         settling[key] = question
+        // It may ask the next thing without a pause, which is read whether or not someone looks.
+        readers[key]?.let { before ->
+            before.cancel()
+            readers[key] = scope.launch {
+                delay(REDRAWN_MILLIS)
+                follow(key)
+            }
+        }
         scope.launch {
             delay(SETTLE_MILLIS)
             synchronized(this@Questions) { settling.remove(key, question) }
