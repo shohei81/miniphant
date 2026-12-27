@@ -1,5 +1,6 @@
 //! The state both apps draw, and what changes it.
 
+mod away;
 mod circle;
 mod compose;
 mod connect;
@@ -44,6 +45,7 @@ use crate::{
     SessionRef, SshHost, StartOptions, Status, StepDetail, Target, TerminalInfo, Text, Typing,
     View, WindowId, icon,
 };
+use away::Wanted;
 use circle::{Asked, Came, Card};
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
@@ -55,7 +57,7 @@ use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use places::{InText, Jumps, Spot};
-use run::{Tried, Wanted};
+use run::Tried;
 use start::Memory;
 use subagents::Crew;
 
@@ -106,8 +108,12 @@ pub struct Desk {
     /// What was searched is marked until `<Esc>`.
     marks: bool,
     message: Option<(Message, Instant)>,
-    /// A machine the user wants something of while it is away.
-    wanted: Option<Wanted>,
+    /// What the user wants of machines that are away.
+    wanted: Vec<Wanted>,
+    /// The command that is carried out now, and how often.
+    running: Option<(&'static str, Option<u32>)>,
+    /// What was to open again in a window, and did not.
+    lost: Option<(SessionRef, WindowId, Instant)>,
     /// A command that would end work waits to be given again.
     confirm: Option<(SessionRef, Instant)>,
     /// What the keys were about went away by itself, and something else came
@@ -658,7 +664,9 @@ impl Desk {
             search: None,
             marks: false,
             message: None,
-            wanted: None,
+            wanted: Vec::new(),
+            running: None,
+            lost: None,
             confirm: None,
             came_up: None,
             asks: 0,
@@ -838,7 +846,6 @@ impl Desk {
         }
         self.remember_ended(&before);
         self.changed = Some(Instant::now());
-        self.wanted_is_there();
         let all = |machines: &[Machine]| {
             let sessions = machines.iter().flat_map(|machine| {
                 let sessions = machine.sessions.iter();
@@ -971,6 +978,13 @@ impl Desk {
                 },
             )
             .collect();
+        for effect in &unread {
+            if let Effect::Load { window, .. } = effect
+                && let Some(pane) = self.panes.get_mut(window)
+            {
+                pane.problem = None;
+            }
+        }
         unread.sort_by_key(|effect| match effect {
             Effect::Load { window, .. } => *window,
             _ => 0,
@@ -1007,6 +1021,7 @@ impl Desk {
         if self.undoes && !self.is_ending() {
             self.reopen(&mut out);
         }
+        self.settle_lost();
         self.respond(true, out)
     }
 
@@ -1232,8 +1247,15 @@ impl Desk {
                 worktree,
                 ..
             } = self.starts.remove(at);
+            let was = ended.as_ref().map(|ended| ended.session().clone());
             self.keep_unsent(draft, ended);
             self.refused = worktree;
+            if let Some(was) = was {
+                if let Some(pane) = self.panes.get_mut(&window) {
+                    pane.was = Some(was.clone());
+                }
+                self.retry_later(was, window);
+            }
         }
         if let Some(tried) = self
             .panes
@@ -1401,6 +1423,7 @@ impl Desk {
         self.ask_subagents(&mut effects);
         self.settle_posted();
         self.ask_diagnosis(&mut effects);
+        self.do_wanted(&mut effects);
         self.reach_wanted(&mut effects);
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect

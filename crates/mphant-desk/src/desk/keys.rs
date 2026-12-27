@@ -187,6 +187,9 @@ impl Desk {
         } else {
             0
         };
+        if self.escapes > 0 && self.over.is_none() {
+            self.drops_wanted();
+        }
         let fate = self.route(key.canonical(), event, &mut out);
         self.respond(fate != Fate::Pass, out)
     }

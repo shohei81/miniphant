@@ -98,9 +98,10 @@ fn a_machine_that_is_away_is_not_offered() {
     };
     assert_eq!(app.keys("<Space>an"), [reconnects]);
     assert_eq!(app.mode(), Mode::Normal);
-    assert_eq!(app.message(), "Connecting to mac…");
+    assert_eq!(app.message(), "“New session” waits for mac. esc drops it");
     app.machines(machines());
-    assert_eq!(app.message(), "Connected to mac");
+    assert_eq!(app.mode(), Mode::Pick, "what was wanted is done");
+    app.keys("<Esc>");
 
     // One that waits for the user says what for, and is left alone.
     let mut needs = machines();

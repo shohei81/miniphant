@@ -256,6 +256,12 @@ impl Desk {
             self.came_up = None;
         }
         self.forget_error();
+        let before = self.running.replace((command, count));
+        self.carry_out(command, count, out);
+        self.running = before;
+    }
+
+    fn carry_out(&mut self, command: &'static str, count: Option<u32>, out: &mut Vec<Effect>) {
         if command.starts_with("window.") || command == "terminal.leave" {
             self.vim_moves = true;
         }
@@ -931,7 +937,8 @@ impl Desk {
         let window = self.go_in(window, content);
         let pane = self.pane_mut();
         pane.land = land.or(again.flatten());
-        if pane.content.is_loaded() {
+        // What is away loads once it is there.
+        if pane.content.is_loaded() && !self.reaches_for(&view) {
             out.push(Effect::Load { window, view });
         }
     }
@@ -1325,45 +1332,9 @@ impl Desk {
                 )
                 .replace("{}", &machine.name),
             Some(needs) => needs.clone(),
-            None => {
-                let text = self.tr("Connecting to {}…", "{}に接続しています…");
-                let text = text.replace("{}", &machine.name);
-                self.say(&text, false);
-                self.wanted = Some(Wanted {
-                    machine: id.into(),
-                    text,
-                    asked: false,
-                });
-                return;
-            }
+            None => return self.wait_for(id),
         };
         self.say(&text, true);
-    }
-
-    pub(super) fn reach_wanted(&mut self, out: &mut Vec<Effect>) {
-        if let Some(wanted) = &mut self.wanted
-            && !std::mem::replace(&mut wanted.asked, true)
-        {
-            let machine = wanted.machine.clone();
-            out.push(Effect::Reconnect { machine });
-        }
-    }
-
-    /// Says so once the machine is there, if that is still what is on show.
-    pub(super) fn wanted_is_there(&mut self) {
-        let is_there = |wanted: &mut Wanted| {
-            let mut machines = self.machines.iter();
-            machines.any(|machine| machine.id == wanted.machine && machine.connected)
-        };
-        let Some(wanted) = self.wanted.take_if(is_there) else {
-            return;
-        };
-        let said = self.message.as_ref().map(|(message, _)| &message.text);
-        if said == Some(&wanted.text) {
-            let name = self.machine(&wanted.machine).map(|one| one.name.clone());
-            let text = self.tr("Connected to {}", "{}に接続しました");
-            self.say(&text.replace("{}", &name.unwrap_or_default()), false);
-        }
     }
 
     /// Something starts on some machine, and none can be used now: the one that
@@ -1376,14 +1347,4 @@ impl Desk {
             None => self.pick_machine(out),
         }
     }
-}
-
-/// A machine that is being connected as the user wants something there.
-#[derive(Debug)]
-pub(super) struct Wanted {
-    machine: String,
-    /// What was said of it.
-    text: String,
-    /// [`Effect::Reconnect`] went out.
-    asked: bool,
 }

@@ -50,7 +50,9 @@ impl Desk {
                 let pane = &self.panes[&id];
                 let text = pane.text.as_ref();
                 let (block, step) = self.cursor_in_talk(pane);
-                let problem = pane.problem.as_deref().map(uncapped);
+                let waits = self.waits_here(id);
+                let problem = waits.as_deref().or(pane.problem.as_deref());
+                let problem = problem.map(uncapped);
                 let is_headed = self.is_headed(id);
                 let height = if is_headed {
                     HEAD.min(whole.height)
@@ -498,7 +500,10 @@ impl Desk {
             waiting: waiting.count() as u32,
             waiting_key: self.keys_of("waiting.next").unwrap_or_default(),
             moment: self.moment(),
-            message: self.message.as_ref().map(|(message, _)| message.clone()),
+            message: match &self.message {
+                Some((message, _)) => Some(message.clone()),
+                None => self.wanted_said(),
+            },
         }
     }
 

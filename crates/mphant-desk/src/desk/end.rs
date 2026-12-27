@@ -109,7 +109,9 @@ impl Desk {
         let came = self.came_up.take().filter(|at| at.elapsed() < CONFIRM);
         // Pressed twice: it is on its way.
         sessions.retain(|session| !self.closing.contains_key(session));
-        if sessions.iter().any(|session| self.machine_problem(session)) {
+        if self.ends_later(&sessions, how)
+            || sessions.iter().any(|session| self.machine_problem(session))
+        {
             return;
         }
         let has_tree = sessions.iter().any(|session| self.may_remove_tree(session));

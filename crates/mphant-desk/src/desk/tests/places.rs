@@ -935,3 +935,103 @@ fn closing_the_window_of_a_text_says_how_its_session_comes_back() {
         assert_eq!(app.views(), ["2*"]);
     }
 }
+
+fn connected(app: &mut App, connected: bool) -> Vec<Effect> {
+    let mut machines = app.desk.machines.clone();
+    machines[0].connected = connected;
+    let effects = app.machines(machines).iter();
+    let effects = effects.filter(|effect| !matches!(effect, Effect::AskQuestion(_)));
+    effects.cloned().collect()
+}
+
+#[test]
+fn a_list_is_about_the_session_one_came_from() {
+    for list in ["help.keys", "help.here", "machine.doctor"] {
+        let mut app = beside();
+        app.does(list);
+        assert!(app.back().unwrap().starts_with("2 "));
+        app.runs("agent.model");
+        assert_ne!(app.message(), "Choose a session first: ␣fb");
+        app.does("diff.show");
+        assert_eq!(app.views()[2], "diff*", "{list}: {}", app.message());
+    }
+}
+
+#[test]
+fn an_undo_goes_on_when_the_connection_is_back() {
+    // The start fails before the machine is known to be away, or after.
+    for told_first in [false, true] {
+        let mut app = App::on(mac("1"), Typing::Normal);
+        app.runs("session.close");
+        obeys(&mut app, "", "");
+        app.runs("session.reopen");
+        let [Effect::Start { window, .. }] = app.effects[..] else {
+            panic!("it starts: {:?}", app.effects);
+        };
+        if told_first {
+            connected(&mut app, false);
+        }
+        app.desk.failed(window, "The connection was lost.");
+        if !told_first {
+            connected(&mut app, false);
+        }
+        assert_eq!(
+            app.window().problem.as_deref(),
+            Some("Your session opens again as soon as mac is connected. esc drops that")
+        );
+        let effects = connected(&mut app, true);
+        assert!(
+            matches!(&effects[..], [Effect::Start { was: Some(was), .. }] if was == "1"),
+            "{effects:?}"
+        );
+        assert!(app.window().starting);
+    }
+}
+
+#[test]
+fn changes_load_when_the_machine_is_back() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    connected(&mut app, false);
+    app.runs("diff.show");
+    let reconnects = Effect::Reconnect {
+        machine: "m1".into(),
+    };
+    assert_eq!(app.effects, [reconnects]);
+    let waits = Some("This loads as soon as mac is connected");
+    assert_eq!(app.window().problem.as_deref(), waits);
+    let effects = connected(&mut app, true);
+    assert!(matches!(effects[..], [Effect::Load { .. }]), "{effects:?}");
+    assert_eq!(app.window().problem, None);
+
+    // One that was on its way when the connection went.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    app.desk.failed(1, "The hub closed the connection.");
+    connected(&mut app, false);
+    assert_eq!(app.window().problem.as_deref(), waits);
+    let effects = connected(&mut app, true);
+    assert!(matches!(effects[..], [Effect::Load { .. }]), "{effects:?}");
+}
+
+#[test]
+fn a_command_waits_for_the_machine_and_for_the_user() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.machines({
+        let mut machines = super::machines();
+        machines.truncate(1);
+        machines
+    });
+    connected(&mut app, false);
+    app.keys("<Space>tn");
+    assert_eq!(app.message(), "“New terminal” waits for mac. esc drops it");
+    // Somewhere else it does not come up.
+    app.runs("tab.new");
+    assert_eq!(connected(&mut app, true), []);
+    app.runs("tab.1");
+    assert!(
+        matches!(app.effects[..], [Effect::Start { harness: None, .. }]),
+        "{:?}",
+        app.effects
+    );
+    assert_eq!(app.message(), "");
+}

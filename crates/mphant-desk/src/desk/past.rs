@@ -12,7 +12,7 @@ use super::compose::{Draft, SavedDraft};
 use super::end::End;
 use super::keys::FIND_PAUSE;
 use super::run::{New, Where};
-use super::{Desk, Over, Pane, label};
+use super::{Content, Desk, Over, Pane, label};
 use crate::layout::Berth;
 use crate::picker::{Go, Kind, Picker, Row, Run, Said, age, now, short};
 use crate::reader::Search;
@@ -345,6 +345,13 @@ impl Desk {
         let mut here = self.ended.iter();
         let here = here.position(|ended| Some(&ended.session) == was && may_start(ended));
         let Some(at) = here.or_else(|| self.ended.iter().position(may_start)) else {
+            let away = self.ended.iter().find_map(|ended| {
+                let machine = self.machine(&ended.session.machine)?;
+                (!machine.connected && machine.control).then(|| machine.id.clone())
+            });
+            if let Some(machine) = away {
+                return self.want(&machine);
+            }
             let text = self.tr(
                 "{keys} lists earlier conversations",
                 "{keys} で以前の会話を開けます",
@@ -373,6 +380,25 @@ impl Desk {
                 None if in_list => self.layout.number(),
                 None => self.layout.focus(),
             };
+            self.open_again(window, ended, out);
+        }
+    }
+
+    /// Opens again what did not when the connection was lost. The hub may have
+    /// it already.
+    pub(super) fn reopen_in(
+        &mut self,
+        session: &SessionRef,
+        window: WindowId,
+        out: &mut Vec<Effect>,
+    ) {
+        let at = self.ended.iter().position(|ended| ended.is(session));
+        let ended = at.and_then(|at| self.ended.remove(at));
+        if !self.panes.contains_key(&window) {
+            self.ended.extend(ended);
+        } else if self.info(session).is_some() {
+            self.show(window, Content::Session(session.clone()));
+        } else if let Some(ended) = ended {
             self.open_again(window, ended, out);
         }
     }

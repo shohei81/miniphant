@@ -388,10 +388,12 @@ fn a_session_comes_back_when_its_machine_does() {
     let mut away = app.desk.machines.clone();
     away[1].connected = false;
     app.machines(away.clone());
-    assert_eq!(app.runs("session.reopen"), []);
+    let reconnects = Effect::Reconnect {
+        machine: "m2".into(),
+    };
+    assert_eq!(app.runs("session.reopen"), [reconnects]);
     away[1].connected = true;
     app.machines(away);
-    app.runs("session.reopen");
     assert_eq!(started(&app).2.as_deref(), Some("codex"));
 }
 
@@ -519,7 +521,7 @@ fn only_the_chosen_session_is_ended_from_the_list() {
 }
 
 #[test]
-fn a_session_whose_machine_is_away_is_not_ended() {
+fn a_session_whose_machine_is_away_ends_when_it_is_back() {
     let mut app = App::on(lab("7"), Typing::Normal);
     app.status_of(&lab("7"), Status::Idle);
     let mut machines = app.desk.machines.clone();
@@ -529,9 +531,25 @@ fn a_session_whose_machine_is_away_is_not_ended() {
         machine: "m2".into(),
     };
     assert_eq!(app.runs("session.close"), [reconnects]);
-    assert_eq!(app.message(), "Connecting to lab…");
+    let waits = "“End session” waits for lab. esc drops it";
+    assert_eq!(app.message(), waits);
+    // It goes on being said, and pressing twice wants it once.
+    assert_eq!(app.runs("session.close"), []);
+    app.keys("<C-w>w");
+    assert_eq!(app.message(), waits);
     machines[1].connected = true;
-    app.machines(machines);
+    assert_eq!(app.machines(machines.clone()), [Effect::Close(lab("7"))]);
+
+    // Dropped, it does not.
+    let mut app = App::on(lab("7"), Typing::Normal);
+    app.status_of(&lab("7"), Status::Idle);
+    machines[1].connected = false;
+    app.machines(machines.clone());
+    app.runs("session.close");
+    app.keys("<Esc>");
+    assert_eq!(app.message(), "");
+    machines[1].connected = true;
+    assert_eq!(app.machines(machines), []);
     // Later it ends by itself, and its window says so.
     app.session(&lab("7"), |_| false);
     assert!(app.window().problem.is_some());
