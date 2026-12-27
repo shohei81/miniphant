@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ import uniffi.mphant_ffi.InputArea
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
+import uniffi.mphant_ffi.Unsent
 
 /** Where the menu of a session leads. */
 class SessionWays(
@@ -83,6 +85,9 @@ class SessionOf(val machine: MachineState, val key: SessionKey, val current: Ses
     val name: String get() = known?.name ?: machine.name
     val agent: String? get() = known?.agent
     val usable: Boolean get() = current != null && machine.controllable
+
+    /** Something can be said to it, now or once the machine is there again. */
+    val writable: Boolean get() = current != null && !machine.readOnly
 }
 
 /** The session [key], for a page about it; null once its machine is gone, when [onBack] is called. */
@@ -286,6 +291,12 @@ fun CloseSession(name: String, worktree: Boolean, onDismiss: () -> Unit, onClose
 /** How long an agent's field has to be out of sight before what covers it counts as a dialog. */
 private const val COVERED_MILLIS = 1_000L
 
+/** How long an agent at rest may take until the conversation has what was sent to it. */
+private const val LANDS_MILLIS = 3_000L
+
+/** The number of the user's last message, -1 without one. */
+private fun List<ChatMessage>.lastSaid(): Long = findLast { it.role == ChatRole.USER }?.seq?.toLong() ?: -1
+
 /** Whether [terminal]'s agent shows something of its own over its text field, and where; the whole screen without an area. */
 private class Dialog(val area: InputArea?)
 
@@ -418,6 +429,32 @@ private fun ConversationScreen(
             TerminalView.sizeIn(context, (maxWidth - Theme.space.x32).roundToPx(), (maxHeight * TERMINAL_SHARE).roundToPx(), null)
         }
         val asksFirst = stringResource(R.string.session_asks_first)
+        val late = stringResource(R.string.unsent_late)
+        val unknown = stringResource(R.string.unsent_unknown)
+        val returned = draft.returned
+        LaunchedEffect(returned) {
+            if (returned == null) return@LaunchedEffect
+            commands.report(
+                when (returned) {
+                    // A harness may ask something before its first message, such as whether to trust the folder.
+                    is Unsent.Refused -> if (blocked) asksFirst else returned.reason
+                    Unsent.Late -> late
+                    Unsent.Unknown -> unknown
+                },
+            )
+            draft.returned = null
+            drafts.keep()
+        }
+        val onTheWay = draft.missing(messages.orEmpty())
+        LaunchedEffect(draft.landing, onTheWay, working) {
+            if (draft.landing.isEmpty()) return@LaunchedEffect
+            if (onTheWay.isNotEmpty()) {
+                if (working || draft.waiting.isNotEmpty()) return@LaunchedEffect
+                delay(LANDS_MILLIS)
+            }
+            draft.landed()
+        }
+        DisposableEffect(draft, machine.connected) { onDispose(draft::unfollowed) }
         fun send(prompt: String, sent: () -> Unit = {}) {
             if (commands.busy) return
             commands.send {
@@ -425,7 +462,6 @@ private fun ConversationScreen(
                 try {
                     hubs.prompt(key, prompt)
                 } catch (e: HubException) {
-                    // A harness may ask something before its first message, such as whether to trust the folder.
                     if (!blocked) throw e
                     commands.report(asksFirst)
                     return@send
@@ -480,7 +516,7 @@ private fun ConversationScreen(
                             list,
                             empty = stringResource(R.string.session_chat_empty),
                             Modifier.weight(1f),
-                            below = if (working) 1 else 0,
+                            below = onTheWay.size + if (working) 1 else 0,
                             moved = status to answered[key]?.size,
                             sent = sends,
                             running = working || blocked,
@@ -489,6 +525,10 @@ private fun ConversationScreen(
                             answered = answered[key].orEmpty(),
                             onStep = { over = Over.Step(it) },
                             newest = {
+                                items(onTheWay.asReversed(), key = { "sent/${it.key}" }) { sent ->
+                                    val waits = !sent.sent && !machine.connected
+                                    OnItsWay(sent, onTakeBack = { commands.send { drafts.takeBack(key, sent) } }.takeIf { waits })
+                                }
                                 if (!working) return@Conversation
                                 item(key = "working") {
                                     Loading(
@@ -535,23 +575,23 @@ private fun ConversationScreen(
                             placeholder = stringResource(R.string.prompt_hint, agentTitle),
                             returnSends = returnSends,
                             onSend = {
-                                val attached = draft.attachments.toList()
-                                val text = draft.text
-                                send(draft.prompt) {
-                                    if (draft.text == text) draft.text = ""
-                                    draft.attachments -= attached.toSet()
+                                commands.send {
+                                    terminal?.claim(size)
+                                    drafts.send(key, after = messages?.takeIf { machine.connected }?.lastSaid())
+                                    sends++
                                 }
                             },
                             onRemove = { drafts.remove(draft, it) },
                             onRetry = { drafts.retry(draft, it, machine.id, commands::report) },
                             // A dialog that was put away stands in the way of anything else said to the agent.
                             onAgent = { if (opened) wanted = true else over = Over.Agent },
-                            enabled = session.usable,
-                            onStop = { commands.send { hubs.stop(key) } }.takeIf { working },
+                            enabled = session.writable,
+                            there = session.usable,
+                            onStop = { commands.send { hubs.stop(key) } }.takeIf { working && session.usable },
                             about = about.joinToString(" · "),
                             focus = focus,
                         ) { close ->
-                            AttachItems(picker, close)
+                            AttachItems(picker, session.usable, close)
                             Line(Modifier.padding(horizontal = Theme.space.x18, vertical = Theme.space.x6))
                             MenuItem(
                                 stringResource(R.string.commands),
@@ -559,6 +599,7 @@ private fun ConversationScreen(
                                     close()
                                     over = Over.Commands
                                 },
+                                enabled = session.usable,
                                 icon = R.drawable.ic_square_slash,
                             )
                             MenuItem(

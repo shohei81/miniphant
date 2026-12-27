@@ -136,6 +136,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return
+        // From here on Android may end the app at any time.
+        (application as MiniphantApp).drafts.keep()
         val lock = (application as MiniphantApp).lock
         lock.left()
         // At once, as nothing is drawn any more until the user is back.

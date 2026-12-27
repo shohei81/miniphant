@@ -195,6 +195,10 @@
     <string name="waiting_for_answer">回答を待っています</string>
     <string name="session_asks_first">先に質問が出ています。答えてから送信してください。</string>
     <string name="chat_stopped">ここで止めました</string>
+    <string name="sends_once_connected">接続したら送信</string>
+    <string name="take_back">入力欄に戻す</string>
+    <string name="unsent_late">1時間待ったので送信しませんでした。</string>
+    <string name="unsent_unknown">応答の前に接続が切れました。エージェントに届いているか確かめてください。</string>
     <string name="commands_write">%1$sを入力欄に書く</string>
 
     <!-- Composer -->

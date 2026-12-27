@@ -72,6 +72,7 @@ class MiniphantApp : Application() {
                 when (event) {
                     is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
                     is HubEvent.NoticesSeen -> notifier.noticesSeen(event.machineId, event.notices)
+                    is HubEvent.LetGo -> drafts.letGo(event.machineId)
                 }
             }
         }

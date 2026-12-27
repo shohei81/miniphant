@@ -48,8 +48,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import dev.miniphant.app.Answer
+import dev.miniphant.app.Attachment
 import dev.miniphant.app.Markdown.Block
+import dev.miniphant.app.Outgoing
 import dev.miniphant.app.R
+import dev.miniphant.app.isPicture
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlinx.coroutines.flow.drop
@@ -58,6 +61,7 @@ import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.ChatBlock
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
+import uniffi.mphant_ffi.MessageFile
 import uniffi.mphant_ffi.StepLine
 import uniffi.mphant_ffi.chatBlocks
 import uniffi.mphant_ffi.stepsSummary
@@ -375,16 +379,44 @@ private fun Said(message: ChatMessage, modifier: Modifier = Modifier, highlight:
         horizontalAlignment = Alignment.End,
     ) {
         if (message.files.isNotEmpty()) SentTiles(message.files, Modifier.fillMaxWidth())
-        if (message.text.isEmpty()) return@Column
-        Box(
-            Modifier
-                .fillMaxWidth(Theme.BUBBLE_SHARE)
-                .wrapContentWidth(Alignment.End)
-                .clip(RoundedCornerShape(Theme.radius.panel))
-                .background(Theme.colors.bubble)
-                .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
-        ) {
-            SelectionContainer { Text(highlighted(AnnotatedString(message.text), highlight), style = Theme.type.body) }
+        if (message.text.isNotEmpty()) Bubble(highlighted(AnnotatedString(message.text), highlight))
+    }
+}
+
+@Composable
+private fun Bubble(text: AnnotatedString) {
+    Box(
+        Modifier
+            .fillMaxWidth(Theme.BUBBLE_SHARE)
+            .wrapContentWidth(Alignment.End)
+            .clip(RoundedCornerShape(Theme.radius.panel))
+            .background(Theme.colors.bubble)
+            .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
+    ) {
+        SelectionContainer { Text(text, style = Theme.type.body) }
+    }
+}
+
+/** Something the user sent that the conversation does not have yet. While it waits for the machine it says so, and [onTakeBack] puts it back into the field. */
+@Composable
+fun OnItsWay(sent: Outgoing, onTakeBack: (() -> Unit)?) {
+    val files = remember(sent.files) {
+        sent.files.mapNotNull { file ->
+            (file.state as? Attachment.State.There)?.let { MessageFile(file.name, it.path, isPicture(file.name), file.size?.toULong()) }
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = Theme.space.x14),
+        verticalArrangement = Arrangement.spacedBy(Theme.space.x6),
+        horizontalAlignment = Alignment.End,
+    ) {
+        if (files.isNotEmpty()) SentTiles(files, Modifier.fillMaxWidth())
+        if (sent.text.isNotEmpty()) Bubble(AnnotatedString(sent.text))
+        if (onTakeBack == null) return@Column
+        Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x4), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_clock), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
+            Text(stringResource(R.string.sends_once_connected), style = Theme.type.label, color = Theme.colors.secondary)
+            IconAction(R.drawable.ic_undo_2, stringResource(R.string.take_back), onTakeBack, tint = Theme.colors.secondary, small = true)
         }
     }
 }

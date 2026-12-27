@@ -200,6 +200,10 @@
     <string name="waiting_for_answer">Waiting for your answer</string>
     <string name="session_asks_first">It is asking something first. Answer it, then send.</string>
     <string name="chat_stopped">You stopped it here</string>
+    <string name="sends_once_connected">Sends once connected</string>
+    <string name="take_back">Put back into the message</string>
+    <string name="unsent_late">It waited for an hour, so it was not sent.</string>
+    <string name="unsent_unknown">The connection broke before the answer. Look whether the agent has it.</string>
     <string name="commands_write">Write out %1$s</string>
 
     <!-- Composer -->

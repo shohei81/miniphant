@@ -40,6 +40,7 @@ import uniffi.mphant_ffi.LiveScreenListener
 import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Notice
+import uniffi.mphant_ffi.PromptListener
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Route
 import uniffi.mphant_ffi.ScreenSize
@@ -109,6 +110,9 @@ sealed interface HubEvent {
 
     /** The notices with these ids, from [machineId], were seen on some device. */
     class NoticesSeen(val machineId: String, val notices: List<ULong>) : HubEvent
+
+    /** The connection to [machineId] was given up for another or for none, and with it the prompts that waited there. */
+    class LetGo(val machineId: String) : HubEvent
 }
 
 /** A machine that asks to be let in to [machineId]. */
@@ -237,7 +241,7 @@ class HubRepository(
                 snapshot = null,
                 ssh = ssh?.address,
             )
-            connections.remove(machine.id)?.close()
+            connections.remove(machine.id)?.close(machine.id)
             forget(machine.id)
             state.value =
                 if (existing == null) {
@@ -305,7 +309,7 @@ class HubRepository(
             val machine = state.value.find { it.id == id } ?: return
             val connection = connections[id] ?: return
             if (machine.on == on) return
-            connection.close()
+            connection.close(id)
             forget(id)
             update(id) { it.copy(on = on, status = Status.Connecting, route = null, snapshot = null) }
             connect(id, connection.login, connection.ssh, on)
@@ -349,7 +353,7 @@ class HubRepository(
 
     fun remove(id: String) {
         synchronized(lock) {
-            connections.remove(id)?.close()
+            connections.remove(id)?.close(id)
             forget(id)
             state.value = state.value.filterNot { it.id == id }
             persist()
@@ -370,6 +374,19 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun prompt(session: SessionKey, text: String) =
         hub(session.machineId).prompt(session.sessionId, text)
+
+    /**
+     * Sends [text] as [prompt] does, now or once the machine is there again,
+     * and returns the key that names it. [listener] hears of all prompts to
+     * [session] from now on, until [HubEvent.LetGo].
+     */
+    @Throws(HubException::class)
+    fun sendPrompt(session: SessionKey, text: String, listener: PromptListener): ULong =
+        hub(session.machineId).sendPrompt(session.sessionId, text, listener)
+
+    /** Takes back the prompt [key] of [machineId]; false once it went out. */
+    @Throws(HubException::class)
+    suspend fun cancelPrompt(machineId: String, key: ULong): Boolean = hub(machineId).cancelPrompt(key)
 
     /** What sessions can be started with on the machine, and the folders it proposes. While that says there is `more`, it is worth asking again. */
     @Throws(HubException::class)
@@ -597,9 +614,10 @@ class HubRepository(
         }
     }
 
-    private fun Connection.close() {
+    private fun Connection.close(machineId: String) {
         observer?.active = false
         hub?.destroy()
+        incoming.tryEmit(HubEvent.LetGo(machineId))
     }
 
     /** What was heard from the machine and holds no longer. */

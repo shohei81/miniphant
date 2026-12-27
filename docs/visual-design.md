@@ -691,8 +691,9 @@ Rename, Stop, Close. *Terminal* is a shell in the session's folder, over the
 conversation: the same one each time, as long as it runs. *Agent's screen* is
 what the agent draws itself. The menu of a shell has *New shell here* in place of
 the first three. Steps as on the desktop, 36 a row; a tap opens one as a sheet.
-What is sent along are the desktop's
-tiles, in the message and in the composer. The composer is a panel of two rows,
+What is sent along are the desktop's tiles, in the message and in the composer. What
+is sent while the machine is away stands last, with `clock`, *Sends once connected* and
+`undo-2`, which puts it back into the composer. The composer is a panel of two rows,
 under them if there are any: the text; `plus`, the agent's chip (its
 mark and what it says of itself), and send or stop, 36 and round. The menu of
 `plus` has Camera, Photos, Files, Commands, Quick prompts. A text that begins

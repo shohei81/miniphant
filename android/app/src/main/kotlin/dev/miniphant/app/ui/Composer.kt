@@ -112,9 +112,9 @@ fun rememberPicker(drafts: Drafts, onProblem: (String) -> Unit, onPicked: (List<
     )
 }
 
-/** The ways to attach something, as items of a menu. */
+/** The ways to attach something, as items of a menu; [enabled] while the machine can take it. */
 @Composable
-fun AttachItems(picker: Picker, close: () -> Unit) {
+fun AttachItems(picker: Picker, enabled: Boolean = true, close: () -> Unit) {
     val context = LocalContext.current
     if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
         MenuItem(
@@ -123,6 +123,7 @@ fun AttachItems(picker: Picker, close: () -> Unit) {
                 close()
                 picker.camera()
             },
+            enabled = enabled,
             icon = R.drawable.ic_camera,
         )
     }
@@ -132,6 +133,7 @@ fun AttachItems(picker: Picker, close: () -> Unit) {
             close()
             picker.photos()
         },
+        enabled = enabled,
         icon = R.drawable.ic_image,
     )
     MenuItem(
@@ -140,6 +142,7 @@ fun AttachItems(picker: Picker, close: () -> Unit) {
             close()
             picker.files()
         },
+        enabled = enabled,
         icon = R.drawable.ic_paperclip,
     )
 }
@@ -150,7 +153,8 @@ fun AttachItems(picker: Picker, close: () -> Unit) {
  * what it says of itself ([about]), which leads to its modes and model
  * ([onAgent]), and the round button. It sends; while a turn runs and there is
  * nothing to send, [onStop] is given and it stops the turn instead, in the
- * same place and size.
+ * same place and size. What is written while the machine is not [there]
+ * waits for it; the agent's own dialogs do not.
  */
 @Composable
 fun Composer(
@@ -164,6 +168,7 @@ fun Composer(
     onAgent: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    there: Boolean = true,
     onStop: (() -> Unit)? = null,
     about: String = "",
     focus: FocusRequester = remember { FocusRequester() },
@@ -232,7 +237,7 @@ fun Composer(
                             .heightIn(min = Theme.size.chip)
                             .clip(Round)
                             .background(colors.fill)
-                            .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.agent_open), onClick = onAgent)
+                            .clickable(enabled = enabled && there, role = Role.Button, onClickLabel = stringResource(R.string.agent_open), onClick = onAgent)
                             .padding(start = Theme.space.x10, end = Theme.space.x12, top = Theme.space.x4, bottom = Theme.space.x4),
                         horizontalArrangement = Arrangement.spacedBy(Theme.space.x6),
                         verticalAlignment = Alignment.CenterVertically,

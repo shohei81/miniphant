@@ -18,7 +18,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.PromptListener
+import uniffi.mphant_ffi.Unsent
+import uniffi.mphant_ffi.WaitingPrompt
 
 /** The largest file a hub takes, as the protocol has it. */
 private const val MAX_BYTES = 32 * 1024 * 1024
@@ -46,14 +52,41 @@ class Attachment(val id: Long, val uri: Uri, val name: String) {
     internal var job: Job? = null
 }
 
-/** What the user is about to send to one session. */
+/** What was sent to a session, until its conversation has it. */
+data class Outgoing(
+    val key: ULong,
+    /** As the agent gets it. */
+    val prompt: String,
+    /** The user's own words of it, and the files that went with them. */
+    val text: String = prompt,
+    val files: List<Attachment> = emptyList(),
+    /** The number of the user's last message before it, -1 without one. Null when nothing will tell that the conversation has it. */
+    val after: Long? = null,
+    /** The client core has told of it. */
+    val told: Boolean = false,
+    /** It went out, so the agent may have it. */
+    val sent: Boolean = false,
+)
+
+/** What is kept of a draft over the end of the app: the text, and why it came back if the user was not told yet. */
+data class Kept(val text: String, val why: Unsent? = null)
+
+/** What the user is about to send to one session, and what they sent that the hub has not answered yet. */
 @Stable
-class Draft {
-    var text by mutableStateOf("")
+class Draft(kept: Kept = Kept("")) {
+    var text by mutableStateOf(kept.text)
     val attachments = mutableStateListOf<Attachment>()
 
-    /** Why the session's first message still waits here, in the hub's words. */
-    var unsent by mutableStateOf<String?>(null)
+    /** What was sent and the hub has not answered yet, in order. */
+    var waiting by mutableStateOf(emptyList<Outgoing>())
+        private set
+
+    /** What the agent has, and the conversation may not show yet: that takes a moment, and longer while the agent works. */
+    var landing by mutableStateOf(emptyList<Outgoing>())
+        private set
+
+    /** Why something came back from there, until the user was told. */
+    var returned by mutableStateOf(kept.why)
 
     /** Every attached file is on the machine. */
     val complete: Boolean get() = attachments.all { it.state is Attachment.State.There }
@@ -63,6 +96,73 @@ class Draft {
     /** What goes to the agent. */
     val prompt: String
         get() = promptOf(attachments.mapNotNull { (it.state as? Attachment.State.There)?.path }, text)
+
+    /** It was sent as [key], after the user's message [after] of the conversation. */
+    fun sent(key: ULong, after: Long?) {
+        // An agent's command and a command of the shell are no messages.
+        val lands = !text.startsWith('/') && !text.startsWith('!')
+        waiting += Outgoing(key, prompt, text.trim(), attachments.toList(), after.takeIf { lands })
+        text = ""
+        attachments.clear()
+    }
+
+    /** These are all that have no answer now. */
+    fun heard(prompts: List<WaitingPrompt>) {
+        val before = waiting
+        val gone = before.filter { one -> prompts.none { it.key == one.key } }
+        waiting = prompts.map { known(it).copy(told = true, sent = it.sent) } + gone.filter { !it.told }
+        landing += gone.filter { it.sent && it.after != null }
+    }
+
+    /** These are not sent any more. */
+    fun returned(prompts: List<WaitingPrompt>, why: Unsent) = giveBack(prompts.map(::known), why)
+
+    /** Puts [prompts] above what is written, and says [why] if it was not the user who took them back. */
+    fun giveBack(prompts: List<Outgoing>, why: Unsent?) {
+        waiting = waiting.filter { one -> prompts.none { it.key == one.key } }
+        text = joined(prompts.map { it.text } + text)
+        attachments.addAll(0, prompts.flatMap { it.files })
+        returned = why ?: returned
+    }
+
+    /** Nothing sends what waits any more. Of what went out nobody will know whether it arrived. */
+    fun giveUp() = giveBack(waiting, if (waiting.any { it.sent }) Unsent.Unknown else null)
+
+    /** What the draft is when the app starts again now. */
+    fun kept() = Kept(joined(waiting.map { it.prompt } + prompt), if (waiting.any { it.sent }) Unsent.Unknown else returned)
+
+    /**
+     * What was sent and is not in the conversation [messages], in order: each
+     * message of the user newer than the last one before the first stands for
+     * one of them.
+     */
+    fun missing(messages: List<ChatMessage>): List<Outgoing> {
+        val lands = landing + waiting.filter { it.sent && it.after != null }
+        val after = lands.firstOrNull()?.after ?: return waiting
+        val arrived = messages.count { it.role == ChatRole.USER && it.seq.toLong() > after }
+        return landing + waiting - lands.take(arrived).toSet()
+    }
+
+    /** The conversation has what landed, or never will. */
+    fun landed() {
+        landing = emptyList()
+    }
+
+    /** The conversation is not followed any more, and counts its messages anew when it is. */
+    fun unfollowed() {
+        landing = emptyList()
+        waiting = waiting.map { it.copy(after = null) }
+    }
+
+    private fun known(prompt: WaitingPrompt) = waiting.find { it.key == prompt.key } ?: Outgoing(prompt.key, prompt.text)
+
+    private fun joined(texts: List<String>) = texts.filter { it.isNotBlank() }.joinToString("\n\n")
+}
+
+/** Whether [session] is still there, as far as its machine has told. */
+fun List<MachineState>.mayHave(session: SessionKey): Boolean {
+    val machine = find { it.id == session.machineId } ?: return false
+    return machine.snapshot == null || machine.sessions.any { it.id == session.sessionId }
 }
 
 /** A prompt with the files it is about in front, a path a line. */
@@ -71,7 +171,9 @@ fun promptOf(paths: List<String>, text: String): String =
 
 /**
  * The drafts of all sessions. They belong to the process: leaving a session
- * keeps what was typed, and a file goes on to its machine meanwhile.
+ * keeps what was typed, and a file goes on to its machine meanwhile. Their
+ * text, and what waits for a machine that is away, is on the disk as well, as
+ * Android ends the app without a word. Used on the main thread alone.
  */
 class Drafts(
     private val context: Context,
@@ -79,10 +181,64 @@ class Drafts(
     private val sent: SentFiles,
     private val scope: CoroutineScope,
 ) {
-    private val drafts = HashMap<SessionKey, Draft>()
+    private val saved = Setting(
+        context.getSharedPreferences("drafts", Context.MODE_PRIVATE),
+        { getString(DRAFTS, null)?.let(::decode).orEmpty() },
+        { putString(DRAFTS, encode(it)) },
+    )
+    private val drafts = saved.value.mapValuesTo(HashMap()) { (_, kept) -> Draft(kept) }
+    private val listeners = HashMap<SessionKey, Listener>()
     private val ids = AtomicLong()
 
     fun of(session: SessionKey): Draft = drafts.getOrPut(session) { Draft() }
+
+    /** Sends [session]'s draft, now or once its machine is there again; [after] as in [Outgoing.after]. */
+    @Throws(HubException::class)
+    fun send(session: SessionKey, after: Long?) {
+        val draft = of(session)
+        draft.sent(hubs.sendPrompt(session, draft.prompt, listeners.getOrPut(session) { Listener(session) }), after)
+        keep()
+    }
+
+    /** Puts [prompt] back into [session]'s composer, unless it went out meanwhile. */
+    @Throws(HubException::class)
+    suspend fun takeBack(session: SessionKey, prompt: Outgoing) {
+        if (!hubs.cancelPrompt(session.machineId, prompt.key)) return
+        of(session).giveBack(listOf(prompt), why = null)
+        keep()
+    }
+
+    /** The connection that was to send what waits for [machineId] is gone. */
+    fun letGo(machineId: String) {
+        scope.launch(Dispatchers.Main) {
+            listeners.keys.removeAll { it.machineId == machineId }
+            for ((session, draft) in drafts) if (session.machineId == machineId) draft.giveUp()
+            keep()
+        }
+    }
+
+    /** Has on the disk what is written and what waits now. */
+    fun keep() {
+        val machines = hubs.machines.value
+        val kept = drafts.mapValues { it.value.kept() }.filter { (session, kept) -> kept.text.isNotBlank() && machines.mayHave(session) }
+        if (kept != saved.value) saved.value = kept
+    }
+
+    /** Hears what becomes of the prompts to [session]. Called on the client core's threads. */
+    private inner class Listener(private val session: SessionKey) : PromptListener {
+        override fun waiting(prompts: List<WaitingPrompt>) = hear { heard(prompts) }
+
+        override fun returned(prompts: List<WaitingPrompt>, why: Unsent) = hear { returned(prompts, why) }
+
+        private fun hear(change: Draft.() -> Unit) {
+            scope.launch(Dispatchers.Main) {
+                // What waited on a connection that was let go is back already.
+                if (listeners[session] !== this@Listener) return@launch
+                of(session).change()
+                keep()
+            }
+        }
+    }
 
     /** Attaches the file [uri] to [draft] and sends it to the machine. [refused] hears why it cannot be. */
     fun attach(draft: Draft, machineId: String, uri: Uri, refused: (String) -> Unit) {
@@ -181,5 +337,34 @@ class Drafts(
 
     private companion object {
         const val DAY_MILLIS = 24 * 60 * 60 * 1000L
+        const val DRAFTS = "drafts"
+        const val LATE = "late"
+        const val UNKNOWN = "unknown"
+        const val REFUSED = "refused"
+
+        fun encode(drafts: Map<SessionKey, Kept>): String = JSONArray(
+            drafts.map { (session, kept) ->
+                val why = when (val why = kept.why) {
+                    null -> emptyList()
+                    Unsent.Late -> listOf(LATE)
+                    Unsent.Unknown -> listOf(UNKNOWN)
+                    is Unsent.Refused -> listOf(REFUSED, why.reason)
+                }
+                JSONArray(listOf(session.machineId, session.sessionId, kept.text) + why)
+            },
+        ).toString()
+
+        fun decode(text: String): Map<SessionKey, Kept> {
+            val saved = JSONArray(text)
+            return List(saved.length(), saved::getJSONArray).associate {
+                val why = when (it.optString(3)) {
+                    LATE -> Unsent.Late
+                    UNKNOWN -> Unsent.Unknown
+                    REFUSED -> Unsent.Refused(it.getString(4))
+                    else -> null
+                }
+                SessionKey(it.getString(0), it.getString(1)) to Kept(it.getString(2), why)
+            }
+        }
     }
 }
