@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, UNIX_EPOCH};
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -13,7 +13,11 @@ use serde_json::Value;
 
 use super::find::{codex_newer, locate};
 use super::messages::millis;
-use super::{FIRST_READ, Format, Reference, Roots, Source, agy, open_read_only};
+use super::{FIRST_READ, Format, LOOK_AGAIN, Reference, Roots, Source, agy, open_read_only};
+
+/// Beside Grok Build's store: the model, and the model with its effort in a
+/// second line.
+const GROK: [&str; 2] = ["grok-session-model", "grok-session-effort"];
 
 /// What was said last of each, in the agent's words, and when, in
 /// milliseconds since the Unix epoch. An empty effort is none.
@@ -27,9 +31,26 @@ pub(crate) struct Wrote {
 pub(crate) struct Watch {
     pub reference: Reference,
     source: Option<Source>,
+    /// The files it was read from last, as they were then.
+    read: Stamps,
     /// Up to where its lines were read.
     at: u64,
+    /// When a newer Codex rollout was last looked for.
+    looked: Instant,
     pub wrote: Wrote,
+}
+
+type Stamps = [Option<agy::Stamp>; 2];
+
+/// The files that change when `source` says something new, as they are now.
+fn stamps(source: &Source) -> Stamps {
+    match source {
+        Source::File(_, path) => [agy::stamp(path), None],
+        Source::Opencode { db, .. } | Source::Agy { db } => {
+            [agy::stamp(db), agy::stamp(&agy::log(db))]
+        }
+        Source::Grok { db } => GROK.map(|name| agy::stamp(&db.with_file_name(name))),
+    }
 }
 
 impl Watch {
@@ -37,7 +58,9 @@ impl Watch {
         Self {
             reference,
             source: None,
+            read: Stamps::default(),
             at: 0,
+            looked: Instant::now(),
             wrote: Wrote::default(),
         }
     }
@@ -50,23 +73,39 @@ impl Watch {
             let cwd = self.reference.cwd.as_deref();
             self.source = session.and_then(|session| locate(roots, session, cwd));
         }
-        // After a rewind Codex goes on in another file.
-        if let Some(Source::File(Format::Codex, path)) = &mut self.source
-            && let Some(newer) = codex_newer(path)
-        {
+        let Some(source) = &mut self.source else {
+            return;
+        };
+        // Before it is read: what is written meanwhile is read the next time.
+        let mut now = stamps(source);
+        if now == self.read {
+            // After a rewind Codex goes on in another file, and this one stays
+            // as it is.
+            let Source::File(Format::Codex, path) = source else {
+                return;
+            };
+            if self.looked.elapsed() < LOOK_AGAIN {
+                return;
+            }
+            self.looked = Instant::now();
+            let Some(newer) = codex_newer(path) else {
+                return;
+            };
             *path = newer;
             self.at = 0;
+            now = stamps(source);
         }
-        let read = match &self.source {
-            None => return,
-            Some(Source::File(format, path)) => lines(*format, path, &mut self.at, &mut self.wrote),
-            Some(Source::Opencode { db, session }) => opencode(db, session, &mut self.wrote),
-            Some(Source::Grok { db }) => grok(db, &mut self.wrote),
-            Some(Source::Agy { db }) => agy::uses(db, &mut self.wrote),
+        self.read = now;
+        let read = match source {
+            Source::File(format, path) => lines(*format, path, &mut self.at, &mut self.wrote),
+            Source::Opencode { db, session } => opencode(db, session, &mut self.wrote),
+            Source::Grok { db } => grok(db, &mut self.wrote),
+            Source::Agy { db } => agy::uses(db, &mut self.wrote),
         };
         if read.is_err() {
             // It is looked for anew.
             self.source = None;
+            self.read = Stamps::default();
         }
     }
 }
@@ -259,8 +298,7 @@ fn opencode(db: &Path, session: &str, wrote: &mut Wrote) -> Result<()> {
     Ok(())
 }
 
-/// Grok Build: two small files beside the store, written with each change:
-/// the model, and the model with its effort in a second line.
+/// Grok Build: two small files beside the store, written with each change.
 fn grok(db: &Path, wrote: &mut Wrote) -> Result<()> {
     let read = |name: &str| -> Result<Option<(String, u64)>> {
         let path: PathBuf = db.with_file_name(name);
@@ -273,10 +311,11 @@ fn grok(db: &Path, wrote: &mut Wrote) -> Result<()> {
             .duration_since(UNIX_EPOCH)?;
         Ok(Some((text, written.as_millis() as u64)))
     };
-    if let Some((text, at)) = read("grok-session-model")? {
+    let [model, effort] = GROK;
+    if let Some((text, at)) = read(model)? {
         wrote.model(Some(text.trim()).filter(|model| !model.is_empty()), at);
     }
-    if let Some((text, at)) = read("grok-session-effort")? {
+    if let Some((text, at)) = read(effort)? {
         wrote.effort(Some(text.lines().nth(1).unwrap_or("").trim()), at);
     }
     Ok(())
@@ -438,6 +477,73 @@ mod tests {
         assert_eq!(read("grok", "g1"), wrote("thinker", "low"));
         fs::write(session.join("grok-session-effort"), "scripted\n").unwrap();
         assert_eq!(read("grok", "g1").1.as_deref(), Some(""));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_a_database_says_next_is_read_while_its_harness_has_it_open() {
+        let home = scratch("uses-goes-on");
+        let roots = Roots {
+            opencode: home.join("opencode.db"),
+            ..Roots::of(&home)
+        };
+        let db = Connection::open(&roots.opencode).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+            CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);",
+        )
+        .unwrap();
+        let mut watch = Watch::new(Reference {
+            session: Some(reference("opencode", "id", "s1")),
+            cwd: None,
+        });
+        for model in ["x", "y", "z"] {
+            db.execute(
+                r#"INSERT INTO message SELECT 'm', 's1', count(*),
+                '{"role":"user","model":{"providerID":"a","modelID":"' || ?1 || '"}}' FROM message"#,
+                [model],
+            )
+            .unwrap();
+            for _ in 0..2 {
+                watch.read(&roots);
+                assert_eq!(said(&watch.wrote), wrote(&format!("a/{model}"), ""));
+            }
+        }
+        drop(db);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn codex_is_followed_into_the_rollout_it_goes_on_in() {
+        let home = scratch("uses-rewind");
+        let roots = Roots {
+            codex: home.join("sessions"),
+            ..Roots::of(&home)
+        };
+        let day = roots.codex.join("2026/12/26");
+        fs::create_dir_all(&day).unwrap();
+        let id = "00000000-0000-0000-0000-000000000001";
+        let write = |time: &str, end: &str, model: &str| {
+            let line = format!(
+                r#"{{"timestamp":"2026-12-26T{time}Z","type":"turn_context","payload":{{"model":"{model}","effort":"low"}}}}"#
+            );
+            let name = format!(
+                "rollout-2026-12-26T{}-{id}{end}.jsonl",
+                time.replace(':', "-")
+            );
+            fs::write(day.join(name), line + "\n").unwrap();
+        };
+        write("10:00:00", "", "gpt-6-luna");
+        let mut watch = Watch::new(Reference {
+            session: Some(reference("codex", "id", id)),
+            cwd: None,
+        });
+        watch.read(&roots);
+        assert_eq!(said(&watch.wrote), wrote("gpt-6-luna", "low"));
+        write("10:01:00", "_part", "gpt-6-sol");
+        watch.looked -= LOOK_AGAIN;
+        watch.read(&roots);
+        assert_eq!(said(&watch.wrote), wrote("gpt-6-sol", "low"));
         fs::remove_dir_all(home).unwrap();
     }
 }

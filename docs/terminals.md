@@ -249,8 +249,9 @@ source that changed what it says last is right:
 
 A name is matched to the harness's list, so `Opus 5.6` is told as `opus`. What
 several providers call the same is told by that name until a file says which it
-is. The files are read about once a second, and only when the session printed
-something since. Where omp chooses the effort itself (`auto`), none is told.
+is. The files are looked at about once a second, and only when the session printed
+something since; they are read when they changed. Where omp chooses the effort
+itself (`auto`), none is told.
 
 **Another model** (`Command::SetModel`, `mph model`) is told to the agent as a
 person would, also while it works:

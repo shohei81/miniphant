@@ -346,17 +346,22 @@ fn from_uri(uri: &str) -> String {
 
 // ── Following a conversation ───────────────────────────────────────────
 
-/// Whether another program has the database at `path` open, or left it so.
-fn is_open(path: &Path) -> bool {
+/// Where what is new in the database at `path` is written first.
+pub(super) fn log(path: &Path) -> PathBuf {
     let mut log = path.as_os_str().to_owned();
     log.push("-wal");
-    Path::new(&log).exists()
+    log.into()
+}
+
+/// Whether another program has the database at `path` open, or left it so.
+fn is_open(path: &Path) -> bool {
+    log(path).exists()
 }
 
 /// When a file was written, and its size.
-type Stamp = (SystemTime, u64);
+pub(super) type Stamp = (SystemTime, u64);
 
-fn stamp(path: &Path) -> Option<Stamp> {
+pub(super) fn stamp(path: &Path) -> Option<Stamp> {
     let meta = fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
