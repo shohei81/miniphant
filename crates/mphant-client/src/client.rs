@@ -143,7 +143,8 @@ pub trait Observer: Send + Sync + 'static {
     /// read it anew on a new connection: forget its messages; the ones
     /// that follow are the conversation. The client follows its sessions
     /// again on each new connection itself; an app that asks for one again
-    /// there gets the conversation without the hub reading it twice.
+    /// there soon after gets the conversation without the hub reading it
+    /// twice.
     fn session_chat_cleared(&self, session: String);
     /// These notices were seen on some device: clear their notifications.
     fn notices_seen(&self, notices: Vec<u64>);
@@ -753,7 +754,8 @@ async fn pump(
     // The conversations passed on that way, as they have gone on since,
     // with the number of messages asked for, until the app asks for the
     // session on this connection too: what it is answered with instead of
-    // a second history from the hub (#59).
+    // a second history from the hub (#59). Kept only until the connection is
+    // next checked, as not every app asks.
     let mut passed: HashMap<String, (u32, Vec<ChatMessage>)> = HashMap::new();
     for (session, &limit) in following.iter() {
         let id = out.request(Command::SessionChat {
@@ -783,6 +785,8 @@ async fn pump(
         tokio::select! {
             error = out.drive() => return error,
             () = &mut check => {
+                // An app that asks for its sessions again has done so by now.
+                passed.clear();
                 let heard = incoming.heard.last();
                 // Anything at all from the hub since the ping answers it.
                 if pinged.is_some_and(|at| heard >= at) {
@@ -919,19 +923,15 @@ async fn pump(
                         if let Some(session) = resumed.remove(&id)
                             && !asked.contains_key(&id)
                         {
-                            match (reply, following.get(&session).copied()) {
-                                // Unless the app left it meanwhile.
-                                (ServerMessage::SessionHistory { messages, .. }, Some(limit)) => {
-                                    observer.session_chat_cleared(session.clone());
-                                    for message in &messages {
-                                        observer.session_chat_message(session.clone(), message.clone());
-                                    }
-                                    passed.insert(session, (limit, messages));
+                            if let ServerMessage::SessionHistory { messages, .. } = reply {
+                                observer.session_chat_cleared(session.clone());
+                                for message in &messages {
+                                    observer.session_chat_message(session.clone(), message.clone());
                                 }
-                                (ServerMessage::SessionHistory { .. }, None) => {}
-                                _ => {
-                                    following.remove(&session);
-                                }
+                                let limit = following[&session];
+                                passed.insert(session, (limit, messages));
+                            } else {
+                                following.remove(&session);
                             }
                             continue;
                         }
@@ -1018,15 +1018,21 @@ async fn pump(
                         continue;
                     }
                     let mut follows = None;
+                    if let Command::SessionChat { session, .. }
+                    | Command::LeaveSessionChat { session } = &command
+                    {
+                        // The hub numbers the messages anew: a history that
+                        // is still on its way is out of date.
+                        passed.remove(session);
+                        resumed.retain(|_, resumed| resumed != session);
+                    }
                     match &command {
                         Command::SessionChat { session, limit } => {
                             following.insert(session.clone(), *limit);
-                            passed.remove(session);
                             follows = Some(session.clone());
                         }
                         Command::LeaveSessionChat { session } => {
                             following.remove(session);
-                            passed.remove(session);
                         }
                         _ => {}
                     }

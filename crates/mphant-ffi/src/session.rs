@@ -665,7 +665,7 @@ impl Hub {
     /// changes, until [`leave_session`](Self::leave_session). On each new
     /// connection the client follows it again by itself: `listener` hears
     /// `cleared` and the conversation anew, or, when this is called again
-    /// there first, the call returns it; a call after that returns the
+    /// there first, the call returns it; a call soon after returns the
     /// conversation as it stands, read once either way. Replace the messages
     /// with what it returns (numbers start over with each call). A message
     /// that is not `done` is a step still running, or one waiting for the

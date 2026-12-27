@@ -6,9 +6,11 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::{Hub, WAIT, done, request, send};
-use mphant_client::{Client, DeviceAdded, Machine, Notice, Observer, Route, Status};
+use futures_util::FutureExt;
+use mphant_client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Route, Status};
 use mphant_protocol::login::Login;
 use mphant_protocol::{ChatMessage, Command, Introduced, Role, ServerMessage};
 use tokio::sync::mpsc;
@@ -121,6 +123,89 @@ fn heard(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<Seen> {
     std::iter::from_fn(|| seen.try_recv().ok())
         .filter(|s| !matches!(s, Seen::Connected | Seen::Down))
         .collect()
+}
+
+#[tokio::test]
+async fn a_conversation_nobody_asks_for_again_is_not_kept() {
+    let hub = Hub::start().await;
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let after = Duration::from_secs(1);
+    let keep_alive = KeepAlive {
+        after,
+        ..KeepAlive::default()
+    };
+    let observer = Arc::new(Recorder(events));
+    let client = Client::start_with(hub.login.clone(), None, observer, keep_alive);
+    let mut ws = hub.accept().await;
+    let messages = [message(1, "one", true)];
+    let (answer, ()) = tokio::join!(client.call(follow()), async {
+        let asked = request(&mut ws).await;
+        send(&mut ws, &history(asked.id, &messages)).await;
+    });
+    answer.unwrap();
+
+    // The app takes the conversation from what it observes, and does not ask
+    // on the new connection.
+    drop(ws);
+    client.reconnect();
+    let mut ws = hub.accept().await;
+    let resumed = request(&mut ws).await;
+    send(&mut ws, &history(resumed.id, &messages)).await;
+    timeout(WAIT, async {
+        while seen.recv().await != Some(Seen::Message(messages[0].clone())) {}
+    })
+    .await
+    .expect("the conversation was not passed on");
+    tokio::time::sleep(after * 3 / 2).await;
+
+    // When it asks after all, the hub reads it.
+    let read = [message(1, "one", true), message(2, "two", true)];
+    let (answer, ()) = tokio::join!(client.call(follow()), async {
+        let asked = request(&mut ws).await;
+        assert_eq!(asked.command, follow());
+        send(&mut ws, &history(asked.id, &read)).await;
+    });
+    assert_eq!(conversation(answer.unwrap()), read);
+}
+
+#[tokio::test]
+async fn a_session_left_and_followed_again_has_the_later_history() {
+    let hub = Hub::start().await;
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(hub.login.clone(), None, Arc::new(Recorder(events)));
+    let mut ws = hub.accept().await;
+    let (answer, ()) = tokio::join!(client.call(follow()), async {
+        let asked = request(&mut ws).await;
+        send(&mut ws, &history(asked.id, &[])).await;
+    });
+    answer.unwrap();
+    drop(ws);
+    client.reconnect();
+    let mut ws = hub.accept().await;
+    reconnected(&mut seen).await;
+    let resumed = request(&mut ws).await;
+
+    // Before the hub has answered the client, the app leaves the session and
+    // comes back to it: the hub numbers its messages anew.
+    let leave = Command::LeaveSessionChat {
+        session: SESSION.into(),
+    };
+    let mut left = Box::pin(client.call(leave.clone()));
+    assert!((&mut left).now_or_never().is_none());
+    let mut again = Box::pin(client.call(follow()));
+    assert!((&mut again).now_or_never().is_none());
+    let earlier = [message(1, "one", true), message(2, "two", true)];
+    send(&mut ws, &history(resumed.id, &earlier)).await;
+    let asked = request(&mut ws).await;
+    assert_eq!(asked.command, leave);
+    send(&mut ws, &done(asked.id)).await;
+    let asked = request(&mut ws).await;
+    assert_eq!(asked.command, follow());
+    let later = [message(1, "two", true)];
+    send(&mut ws, &history(asked.id, &later)).await;
+    left.await.unwrap();
+    assert_eq!(conversation(again.await.unwrap()), later);
+    assert_eq!(heard(&mut seen), []);
 }
 
 #[tokio::test]
