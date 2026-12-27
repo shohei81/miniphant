@@ -199,6 +199,11 @@ struct MachinePage: View {
                         }
                     ) { Leads() }
                 }
+                Button {
+                    model.path.append(.diagnostics(machine.id))
+                } label: {
+                    CardRow(symbol: .info, title: String(localized: "Diagnostics")) { Leads() }
+                }
                 reached
                 Button(action: openShell) {
                     CardRow(
@@ -363,6 +368,58 @@ struct MachinePage: View {
                 failure = error.userMessage
             }
             busy = false
+        }
+    }
+}
+
+/// What this phone and the machine know of what may be wrong between them and
+/// in its sessions, as one text to send along.
+struct DiagnosticsPage: View {
+    let model: AppModel
+    let machine: HubSession
+    @ViewState private var text: String?
+
+    private struct InSight: Equatable {
+        let active: Bool
+        let state: HubSession.State
+    }
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if let text {
+                    Text(verbatim: text).type(.mono).foregroundStyle(Theme.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if model.isOff(machine) {
+                    Text(verbatim: model.stateText(of: machine)).type(.control)
+                        .foregroundStyle(Theme.secondary)
+                } else if machine.isStopped {
+                    ErrorLine(text: machine.trouble ?? model.stateText(of: machine))
+                } else {
+                    LoadingLine(text: "Asking the machine…")
+                }
+            }
+            .padding(Space.x16)
+        }
+        .page(String(localized: "Diagnostics"), detail: model.name(of: machine))
+        .toolbar {
+            HeaderItem(.topBarTrailing) {
+                Capsules {
+                    CopyIcon(text: text ?? "").frame(
+                        width: Size.iconButton, height: Size.iconButton)
+                }
+                .opacity(text == nil ? 0 : 1)
+            }
+        }
+        .task(id: InSight(active: model.active, state: machine.state)) {
+            while model.active, !Task.isCancelled {
+                let diagnosis = await machine.diagnose()
+                guard !Task.isCancelled else { return }
+                text = diagnosis.map { diagnosisText(diagnosis: $0, japanese: speaksJapanese) }
+                guard text != nil else { return }
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 }

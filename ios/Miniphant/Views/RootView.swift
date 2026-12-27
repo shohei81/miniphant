@@ -137,6 +137,10 @@ private struct ScreenView: View {
             if let machine = model.machine(id: id) { MachinePage(model: model, machine: machine) }
         case .check(let id):
             if let machine = model.machine(id: id) { CheckView(model: model, machine: machine) }
+        case .diagnostics(let id):
+            if let machine = model.machine(id: id) {
+                DiagnosticsPage(model: model, machine: machine)
+            }
         case .addMachine(let id):
             AddMachineView(model: model, replaces: id.flatMap(model.machine(id:)))
         case .connectOverSsh(let id):

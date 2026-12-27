@@ -1445,6 +1445,16 @@
         }
       }
     },
+    "Diagnostics" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "診断"
+          }
+        }
+      }
+    },
     "Down" : {
       "localizations" : {
         "ja" : {

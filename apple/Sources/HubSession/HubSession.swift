@@ -566,6 +566,12 @@ public final class HubSession: Identifiable {
 
     // MARK: - The machine
 
+    /// What this device and the hub know of what may be wrong, also while
+    /// there is no connection: `diagnosisText` makes a text of it. `nil` once
+    /// nothing more is tried. It pings the hub, so ask for it only while it is
+    /// on show.
+    public func diagnose() async -> Diagnosis? { await hub?.diagnose() }
+
     /// Asks the hub again how much of each engine's usage windows is used.
     /// Keeps what it said last when it cannot answer now.
     public func refreshUsage() async {

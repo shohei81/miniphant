@@ -81,6 +81,7 @@ enum Screen: Hashable {
     case earlier(query: String)
     case machine(UUID)
     case check(UUID)
+    case diagnostics(UUID)
     /// A new one, or connecting this one again.
     case addMachine(UUID?)
     /// The same by signing in to it.
@@ -111,7 +112,7 @@ enum Screen: Hashable {
     var machine: UUID? {
         switch self {
         case .newSession(let machine, _): machine
-        case .machine(let machine), .check(let machine): machine
+        case .machine(let machine), .check(let machine), .diagnostics(let machine): machine
         case .addMachine(let machine), .connectOverSsh(let machine): machine
         case .connected(let machine, _): machine
         default: session?.machine

@@ -39,7 +39,9 @@ It has the pages, the order and the words of the Android app. One icon family
 - **Machines**: each with its state, its agents' usage and a switch that
   leaves it out. Its page checks the connection, says how the machine is
   reached (on the same network, over Tailscale, over SSH), opens a shell, begins a
-  session in a folder used last, renames and removes.
+  session in a folder used last, renames and removes. *Diagnostics* there is one
+  text of what the phone and the machine know of what may be wrong, to copy into
+  a report.
 - **Adding a machine**: one scan, without a name or an address to type.
   - *The code* a computer shows (*Add a phone*, or `mphd pair`), read with the
     app, whose camera starts with *Scan* and only then asks whether it may;
@@ -133,6 +135,7 @@ from the hub by themselves. Only this has to be asked for:
 | What a waiting session asks | its card in *Needs you*, open or folded, and its conversation | every 2 seconds, once for all who show it |
 | How much of the agents' usage windows is used | Machines | every minute |
 | What the subagents of a session do | their list, their conversations and the step that started them | every 2 seconds while one is at work, else once and when their number changes |
+| What may be wrong with a machine | its *Diagnostics* | 5 seconds after each answer |
 | What a session can be started with | New session | every second until the machine has heard from all its agents |
 
 Each is asked for only while it is on show, and at once when it comes back: not
