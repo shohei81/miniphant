@@ -259,6 +259,8 @@ pub struct Machine {
     /// What may reach it, once it has said so.
     pub devices: Option<Vec<DeviceInfo>>,
     pub control: bool,
+    /// The protocol its hub speaks, as it said last; 0 until then.
+    protocol: u32,
     pub sessions: Vec<Session>,
     /// The agents its hub knows, once it has said so.
     pub agents: Option<Vec<Harness>>,
@@ -294,6 +296,7 @@ impl Machine {
             answered: None,
             devices: None,
             control: true,
+            protocol: 0,
             sessions: Vec::new(),
             agents: None,
             usage: Vec::new(),
@@ -411,6 +414,7 @@ impl Machine {
 
     pub fn apply(&mut self, machine: mphant_client::Machine) -> Changes {
         self.control = machine.control;
+        self.protocol = machine.protocol;
         self.sessions = machine.sessions;
         let mut changes = Changes::default();
         // The first update is the baseline: what waited before shows in the
@@ -496,6 +500,7 @@ impl Machine {
             // Only once it has told its sessions: before, those of the windows
             // would count as ended.
             connected: self.connected() && self.known.is_some(),
+            protocol: self.protocol,
             control: self.control,
             here: self.is_local(),
             has_phone: self.has_phone(),

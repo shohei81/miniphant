@@ -293,6 +293,7 @@ final class DeskModel {
             // Its sessions come a moment after the connection; before that
             // it would look as if all of them had ended.
             connected: machine.state == .connected && machine.knowsSessions,
+            protocol: machine.hubProtocol,
             control: machine.control, here: app.isThisMac(machine),
             hasPhone: machine.devices.map { $0.contains { $0.kind != .computer } },
             sessions: machine.sessions.map { session in

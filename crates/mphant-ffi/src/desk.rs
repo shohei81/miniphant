@@ -396,6 +396,8 @@ pub struct DeskMachine {
     pub name: String,
     /// Its hub answers, and `sessions` is what it has now.
     pub connected: bool,
+    /// The version of the protocol its hub speaks; 0 until it has said so.
+    pub protocol: u32,
     /// Whether this device may type and start sessions there.
     pub control: bool,
     /// It is the computer the app runs on.
@@ -1166,7 +1168,7 @@ pub struct DeskComposer {
     pub offers: Option<DeskOffers>,
 }
 
-/// The agent's commands, or files, over the composer.
+/// The agent's commands, or sessions and files, over the composer.
 #[uniffi::remote(Record)]
 pub struct DeskOffers {
     pub rows: Vec<DeskPickerRow>,

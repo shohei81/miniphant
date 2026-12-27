@@ -56,6 +56,7 @@ fn machines() -> Vec<Machine> {
         id: id.into(),
         name: name.into(),
         connected: true,
+        protocol: 21,
         control: true,
         here: id == "m1",
         has_phone: None,

@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use super::past::Ended;
 use super::talk::running;
-use super::{Content, Desk, Pane};
+use super::{Content, Desk, Pane, label};
 use crate::editor::{Did, Editor};
 use crate::key::{Code, Key, symbols};
 use crate::keymap::Scope;
 use crate::motion::length;
+use crate::picker::short;
+use crate::reader::Search;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
     Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
@@ -23,6 +25,13 @@ use crate::{
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
 const TYPING: Duration = Duration::from_millis(500);
+
+/// What names another session in a message, after `@` and before its number.
+const SESSION: &str = "session:";
+/// The hubs that know what to make of that, by their protocol.
+const MENTIONS: u32 = 21;
+/// How many sessions are offered before the files, unless one is asked for.
+const SESSIONS: usize = 6;
 
 /// What is written to an agent.
 #[derive(Debug, Clone)]
@@ -51,8 +60,17 @@ pub(super) struct Draft {
 struct Offering {
     /// The word before the cursor that is completed.
     word: String,
-    rows: Vec<PickerRow>,
+    rows: Vec<Offer>,
     chosen: usize,
+}
+
+#[derive(Debug, Clone)]
+struct Offer {
+    row: PickerRow,
+    /// What is written in place of the word.
+    text: String,
+    /// Another session, which is known at once; files are looked for.
+    is_session: bool,
 }
 
 /// None is given twice.
@@ -999,19 +1017,24 @@ impl Desk {
             return;
         }
         let Some(session) = session else { return };
-        let old = draft.offering.take();
-        if old.as_ref().is_some_and(|old| old.word == word) {
-            draft.offering = old;
+        if draft.offering.as_ref().is_some_and(|old| old.word == word) {
             return;
         }
+        let old = draft.offering.take();
+        let sessions = word.strip_prefix('@');
+        let sessions = sessions.map(|query| self.sessions_for(&session, query));
+        let Some(draft) = self.draft_mut(window) else {
+            return;
+        };
         let is_new = old
             .as_ref()
             .is_none_or(|old| old.word.starts_with('/') != is_command);
-        let rows = old.filter(|_| !is_new).map(|old| old.rows);
+        // The files there were, until the others come.
+        let old = old.filter(|_| !is_new).map(|old| old.rows);
+        let old = old.into_iter().flatten().filter(|offer| !offer.is_session);
         draft.offering = Some(Offering {
             word,
-            // Until the others come.
-            rows: rows.unwrap_or_default(),
+            rows: sessions.into_iter().flatten().chain(old).collect(),
             chosen: 0,
         });
         if !is_command {
@@ -1044,26 +1067,30 @@ impl Desk {
         let chosen = offering.rows.get(offering.chosen);
         let chosen = chosen
             .filter(|_| offering.chosen > 0)
-            .map(|row| row.text.clone());
+            .map(|offer| offer.text.clone());
         let mut rows: Vec<_> = commands
             .into_iter()
             .filter_map(|AgentCommand { name, detail }| {
                 let found = fuzzy::find(query, name.strip_prefix('/').unwrap_or(&name))?;
                 let shift = u32::from(name.starts_with('/'));
                 let order = (name != offering.word, -found.score);
-                let row = PickerRow {
-                    text: name,
-                    detail,
-                    matched: found.at.into_iter().map(|at| at + shift).collect(),
-                    ..PickerRow::default()
+                let offer = Offer {
+                    text: name.clone(),
+                    row: PickerRow {
+                        text: name,
+                        detail,
+                        matched: found.at.into_iter().map(|at| at + shift).collect(),
+                        ..PickerRow::default()
+                    },
+                    is_session: false,
                 };
-                Some((order, row))
+                Some((order, offer))
             })
             .collect();
         rows.sort_by_key(|(order, _)| *order);
         offering.rows = rows.into_iter().map(|(_, row)| row).collect();
         offering.chosen = chosen
-            .and_then(|name| offering.rows.iter().position(|row| row.text == name))
+            .and_then(|name| offering.rows.iter().position(|offer| offer.text == name))
             .unwrap_or(0);
     }
 
@@ -1095,18 +1122,77 @@ impl Desk {
         let Some(query) = offering.word.strip_prefix('@') else {
             return;
         };
-        offering.rows = found
-            .into_iter()
-            .map(|Found { path, .. }| PickerRow {
+        let files = found.into_iter().map(|Found { path, .. }| Offer {
+            text: format!("@{path}"),
+            row: PickerRow {
                 icon: Some(icon::file(&path).into()),
                 matched: fuzzy::find(query, &path)
                     .map(|found| found.at)
                     .unwrap_or_default(),
                 text: path,
                 ..PickerRow::default()
+            },
+            is_session: false,
+        });
+        let files: Vec<_> = files.collect();
+        offering.rows.retain(|offer| offer.is_session);
+        // One of the sessions may have been chosen meanwhile.
+        if offering.chosen >= offering.rows.len() {
+            offering.chosen = 0;
+        }
+        offering.rows.extend(files);
+    }
+
+    /// The other sessions of the machine that `query` may stand for: the one of
+    /// that number first, then in the order of the sidebar.
+    fn sessions_for(&self, here: &SessionRef, query: &str) -> Vec<Offer> {
+        let sessions = self.sessions().filter(|(machine, info)| {
+            machine.id == here.machine && machine.protocol >= MENTIONS && info.id != here.session
+        });
+        // What it is written as finds them, too.
+        let word = query.strip_prefix(SESSION);
+        let is_begun = query.len() > 2 && SESSION.starts_with(query);
+        let query = word.unwrap_or(if is_begun { "" } else { query });
+        let search = Search::new(query.into(), false, false);
+        let mut offers: Vec<_> = sessions
+            .filter_map(|(machine, info)| {
+                let mut text = format!("{}  {}", info.id, label(info));
+                if let Some(title) = info.title.as_ref().filter(|title| **title != info.name) {
+                    text = format!("{text}  {title}");
+                }
+                let found = search.in_line(&text).flat_map(|(from, to)| from..to);
+                let matched: Vec<u32> = found.collect();
+                if matched.is_empty() && !query.is_empty() {
+                    return None;
+                }
+                let folder = info.cwd.as_deref();
+                let folder = folder.map(|cwd| short(cwd, self.home(&machine.id)));
+                let offer = Offer {
+                    text: format!("@{SESSION}{}", info.id),
+                    row: PickerRow {
+                        text,
+                        detail: folder.unwrap_or_default(),
+                        matched,
+                        status: Some(info.status),
+                        icon: Some(icon::agent(info.agent.as_deref())),
+                        ..PickerRow::default()
+                    },
+                    is_session: true,
+                };
+                Some((info.id != query, offer))
             })
             .collect();
-        offering.chosen = 0;
+        offers.sort_by_key(|(is_other, _)| *is_other);
+        let most = if word.is_some() || is_begun {
+            usize::MAX
+        } else {
+            SESSIONS
+        };
+        offers
+            .into_iter()
+            .map(|(_, offer)| offer)
+            .take(most)
+            .collect()
     }
 
     /// Writes out the chosen offer, or this one; `run` sends a command at
@@ -1119,23 +1205,18 @@ impl Desk {
             return;
         };
         let chosen = index.map_or(offering.chosen, |index| index as usize);
-        let Some(row) = offering.rows.get(chosen) else {
+        let Some(offer) = offering.rows.get(chosen) else {
             draft.offering = Some(offering);
             return;
         };
         draft.editor.insert_here();
         let count = length(&offering.word);
-        if offering.word.starts_with('@') {
-            draft
-                .editor
-                .replace_before(count, &format!("@{} ", row.text));
-        } else if run {
-            draft.editor.replace_before(count, &row.text);
+        if run && offering.word.starts_with('/') {
+            draft.editor.replace_before(count, &offer.text);
             self.send(out);
         } else {
-            draft
-                .editor
-                .replace_before(count, &format!("{} ", row.text));
+            let text = format!("{} ", offer.text);
+            draft.editor.replace_before(count, &text);
         }
     }
 
@@ -1551,7 +1632,11 @@ impl Desk {
                 .as_ref()
                 .filter(|offering| !offering.rows.is_empty())
                 .map(|offering| Offers {
-                    rows: offering.rows.clone(),
+                    rows: offering
+                        .rows
+                        .iter()
+                        .map(|offer| offer.row.clone())
+                        .collect(),
                     chosen: offering.chosen as u32,
                 }),
         })

@@ -243,6 +243,8 @@ pub struct Machine {
     pub name: String,
     /// Its hub answers, and `sessions` is what it has now.
     pub connected: bool,
+    /// The version of the protocol its hub speaks; 0 until it has said so.
+    pub protocol: u32,
     /// Whether this device may type and start sessions there.
     pub control: bool,
     /// It is the computer the app runs on.
@@ -1235,7 +1237,7 @@ pub struct Attachment {
     pub size: Option<u64>,
 }
 
-/// The agent's commands, or files, over the composer.
+/// The agent's commands, or sessions and files, over the composer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offers {
     pub rows: Vec<PickerRow>,

@@ -432,6 +432,67 @@ fn an_at_sign_offers_files() {
 }
 
 #[test]
+fn an_at_sign_offers_the_other_sessions_first() {
+    let mut app = App::writing();
+    app.session(&mac("3"), |info| {
+        info.title = Some("Fix the build".into());
+        true
+    });
+    app.writes("Review @");
+    let all = ["2  shell  dotfiles", "3  claude  site  Fix the build"];
+    assert_eq!(app.offers(), all, "none of another machine, nor this one");
+    let row = app.composer().offers.unwrap().rows[1].clone();
+    assert_eq!(row.icon.as_deref(), Some("agent-claude"));
+    assert_eq!(
+        (row.status, row.detail.as_str()),
+        (Some(Status::Blocked), "~/repo/site")
+    );
+    // The files come after a moment, and leave the chosen one chosen.
+    app.keys("<Down>");
+    app.waits();
+    let file = |path: &str| Found {
+        path: path.into(),
+        line: None,
+        text: String::new(),
+    };
+    app.desk.set_found(1, vec![file("build.rs")]);
+    assert_eq!(app.offers(), [all[0], all[1], "build.rs"]);
+    assert_eq!(app.keys("<CR>"), [], "nothing is sent");
+    assert_eq!(app.field(), "Review @session:3 ");
+
+    // By number, name, agent or title, or by what is written in the end.
+    for (typed, offered) in [
+        ("3", &all[1..]),
+        ("dotf", &all[..1]),
+        ("CLAUDE", &[]),
+        ("claude", &all[1..]),
+        ("build", &all[1..]),
+        ("ses", &all[..]),
+        ("session:", &all[..]),
+        ("session:2", &all[..1]),
+        ("session:9", &[]),
+    ] {
+        app.keys("<C-u>");
+        app.writes(&format!("@{typed}"));
+        assert_eq!(app.offers(), offered, "{typed}");
+    }
+    app.keys("<C-u>");
+    app.writes("@session:2");
+    app.keys("<Tab>");
+    assert_eq!(app.field(), "@session:2 ");
+}
+
+#[test]
+fn a_hub_that_does_not_know_other_sessions_is_offered_none() {
+    let mut app = App::writing();
+    let mut machines = machines();
+    machines[0].protocol = 20;
+    app.machines(machines);
+    app.writes("@");
+    assert_eq!(app.offers(), Vec::<String>::new());
+}
+
+#[test]
 fn an_offer_replaces_its_word_and_nothing_before_it() {
     // As a Mac writes names, and an emoji of several.
     for word in ["@か\u{3099}か\u{3099}", "@👨\u{200d}👩\u{200d}👧"] {

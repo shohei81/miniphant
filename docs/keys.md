@@ -227,11 +227,17 @@ the message waits in the composer of the next one, for you to send.
 | `Shift-Tab`, and `Ctrl` and `Alt` with letters a text field does not use, such as `Ctrl-o`, `Ctrl-t` and `Ctrl-r` | Go to the agent, for its own shortcuts |
 
 **Offers.** `/` in the empty field lists the agent's own commands, yours and
-those of its skills included; `@` finds a file of the session's folder.
+those of its skills included; `@` finds another session of the same machine, by its
+number, name, agent or title, or a file of the session's folder.
 `Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p` and the arrows choose, `Tab` writes the
-chosen one out, `Enter` runs a command or writes a file's name. The hub reads
+chosen one out, `Enter` runs a command or writes the other out. The hub reads
 the commands from the agent's menu while it is at rest, so the first time there
 may be none while it works; type the command and send it as always.
+
+**Another session.** `@session:3` in a message has the agent read what session 3 of
+that machine has changed since the last commit, and what was said in it: to review
+it, or to go on from it. It works in commands such as `/review @session:3` and in
+the first message of a new session, too; between backticks it is only a word.
 
 **Files.** Paste or drop one, or `<leader>af`: it is brought to the session's
 machine and sent with the message. `Backspace` in the empty field takes the last
