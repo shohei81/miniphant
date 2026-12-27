@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: the sessions to resume
+reads Plain, input 0-28 dialog
+holds [null,null]
+cursor 27 72 default hidden
+alternate true
+title w1
+---
+ Resume a previous session
+
+ Filter:  Cwd  All    Status:  Active  Archived    Sort:  Updated  Created
+
+ Type to search
+
+  › 16m ago     hello
+    36m ago     hello beta
+    36m ago     hello alpha
+    45m ago     hello omega
+    45m ago     /theme
+    47m ago     please have a careful look at every single file of this who…
+    52m ago     hello delta
+    1h ago      hello delta
+    1h ago      hello delta
+    1h ago      hello alpha
+    1h ago      hello beta
+    1h ago      hello gamma
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────── 1 / 12 · 100% ─
+ enter resume   ⌃a archive   esc exit   ⌃c exit   tab focus   ←/→ option
+ ⌃o comfy   ⌃t preview   ⌃e exp   ↑/↓ browse
+

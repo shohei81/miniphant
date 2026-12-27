@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: what it says of itself
+reads Plain, input 17-28 dialog
+holds [null,null]
+cursor 29 99 default hidden
+alternate true
+title w1
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     ~/w1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  >_ Session status                                                                       v0.178.0
+
+   Overview   Configuration   Session
+
+  Server:              Local background server
+  Model:               scripted (reasoning none)
+  Token usage:         0 total  (0 input + 0 output)
+  Limits:              data not available yet
+
+
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close
+

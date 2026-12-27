@@ -467,7 +467,8 @@ fn codex(look: &Look, vim: bool) -> Field {
         return Field::unknown();
     };
     let cursor = look.cursor;
-    if !cursor.visible {
+    // A name is written like a prompt, but below it stand other keys.
+    if !cursor.visible || look.row(end).starts_with("  enter submit") {
         return codex_dialog(look, end);
     }
     let Some(first) = (0..=cursor.row).rev().find(|&row| {
@@ -581,8 +582,27 @@ fn codex_dialog(look: &Look, end: usize) -> Field {
         .map(|last| look.first(last, |row| !row.is_empty()));
     match choices.filter(numbered) {
         Some(_) if alone => Field::dialog(top, end),
-        _ => Field::unknown(),
+        _ => codex_page(look, end).map_or(Field::unknown(), |top| Field::dialog(top, end)),
     }
+}
+
+/// Where a page of Codex's own begins that the user opened, such as `/hooks`:
+/// below two blank rows, and with the key that leaves it in one of the last
+/// rows. The sessions to resume have all of the screen.
+fn codex_page(look: &Look, end: usize) -> Option<usize> {
+    let leaves = |row: &usize| {
+        let row = look.row(*row);
+        row.contains("esc ") && !row.contains(" to interrupt")
+    };
+    let keys = (end.saturating_sub(1)..=end).find(leaves)?;
+    let whole = |row: &String| row.ends_with(" a previous session");
+    if let Some(top) = look.rows.iter().position(whole) {
+        return Some(top);
+    }
+    // Rows may be free above the keys, too.
+    let last = (0..keys).rev().find(|&row| !look.row(row).is_empty())?;
+    let gap = |row: usize| look.row(row).is_empty() && look.row(row + 1).is_empty();
+    (0..last).rev().find(|&row| gap(row)).map(|row| row + 2)
 }
 
 /// The rows down to `bottom` with a bar at the same place.

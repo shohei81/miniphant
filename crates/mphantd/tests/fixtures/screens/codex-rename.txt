@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: the name of the session
+reads Plain, input 25-29 dialog
+holds [null,null]
+cursor 27 2 default faint
+alternate true
+title w1
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     ~/w1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Name thread
+
+› Type a name and press Enter
+
+  enter submit · esc back
