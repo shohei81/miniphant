@@ -300,15 +300,15 @@ table: the one of the screen counts.
 | For a server you sign in to | サインインできるサーバー向け |
 | Scan the code | コードを読み取る |
 | The code of Add a phone or computer, or of mphd pair | 「スマートフォンやパソコンを追加」か mphd pair のコード |
-| This code is out of date | このコードは期限切れです |
-| Each one works once, for 10 minutes. Choose New code on the computer and scan again. | コードは10分間、1回だけ使えます。パソコンで「新しいコード」を選び、もう一度読み取ってください。 |
+| Scan a new code | 新しいコードを読み取る |
+| Choose New code on the computer. Each one works once, for 10 minutes. | パソコンで「新しいコード」を選んでください。コードは10分間、1回だけ使えます。 |
 | Scan again | もう一度読み取る |
-| The machine cannot be reached | マシンにつながりません |
-| Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again. | マシンの電源が入っていて、このスマートフォンと同じネットワークにあるか、両方でTailscaleがオンになっていることを確認して、もう一度試してください。 |
-| This is not a code of Miniphant | Miniphantのコードではありません |
-| Miniphant on {name} is too old | {name}のMiniphantが古すぎます |
-| Update it there, then scan again. | そのマシンで更新してから、もう一度読み取ってください。 |
-| Miniphant may not use the camera | カメラを使えません |
+| Check the machine and the network | マシンとネットワークを確認 |
+| It has to be on, and both on the same network or on Tailscale. The same code still works. | マシンの電源を入れ、両方を同じネットワークかTailscaleにつないでください。同じコードをそのまま使えます。 |
+| Scan a code of Miniphant, or paste a link | Miniphantのコードを読み取るか、リンクを貼り付ける |
+| Update Miniphant there | Miniphantを更新してください |
+| Run this line on it, then scan again. | マシンで次の行を実行してから、もう一度読み取ってください。 |
+| Allow the camera | カメラを許可 |
 | Allow it in the system's settings, or paste a link. | システムの設定で許可するか、リンクを貼り付けてください。 |
 | Connected to {name} | {name}に接続しました |
 | The other machines of {name} came along. | {name}に登録されたほかのマシンも追加しました。 |
@@ -320,7 +320,7 @@ table: the one of the screen counts.
 | On the same network | 同じネットワーク |
 | Over Tailscale | Tailscale経由 |
 | Away from its network, turn Tailscale on there and here. | 別のネットワークからは、両方でTailscaleをオンにしてください。 |
-| It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network. | 今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。 |
+| That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network. | このスマートフォンが同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにして、同じネットワークで一度つないでください。 |
 | Open a shell | シェルを開く |
 | Folders used last | 最近使ったフォルダ |
 | This machine | このマシン |

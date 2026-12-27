@@ -66,8 +66,10 @@ It has the pages, the order and the words of the Android app. One icon family
   - *SSH*, without a code: host, port, user, and a key or a password. The machine's own key
     is shown before the first connection and has to be trusted; one that
     changed stops everything. With a password, the phone can put its own key
-    there and forget the password. A machine without Miniphant gives the line
-    that installs it, and a plain terminal over SSH meanwhile.
+    there and forget the password. On a machine without Miniphant, *Install*
+    runs the line that installs it in a terminal, and the phone connects once
+    that has run; there is a plain terminal over SSH, too. Such a shell goes on
+    when its page is left.
 - **Your devices**, in Settings: who they are, who added each and when it was
   last seen. Removing one takes it off every machine, with those it let in, but
   for the ones the user keeps, and with a computer's own machine. *Leave* takes
@@ -83,16 +85,17 @@ It has the pages, the order and the words of the Android app. One icon family
   is filled in with what ran in that folder last, else with what was started
   last; each agent keeps its own model and effort. In a repository the session
   can have a working tree of its own; when it is closed, that is kept or
-  removed. An agent that is not signed in or not installed says so in the menu;
-  choosing it opens a terminal with the vendor's own command for that, and leads
-  back when it is done.
+  removed. An agent that has to be signed in or installed first says so in the
+  menu; choosing it opens a terminal with the vendor's own command for that, and
+  leads back when it is done.
 - **A session** is its conversation: Markdown with tables, code, mathematics,
   SVG and pictures; what the agent did as a timeline, one line when the turn
   is over, each step with its input and output on a sheet; a search. A
   picture on the web is only loaded when asked for, so that a message cannot
   tell anyone that it was read, and only up to 32 MB. Its menu has the
   terminal, *Execution*, files, changes, a new shell in the folder, Rename,
-  Stop and Close.
+  Stop and Close. One that has ended has *Go on*, which goes on with its
+  conversation under the same number.
 - **Subagents**: how many are at work stands with the session in the list and at
   the foot of its conversation, which leads to them as a tree, those at work
   first, also from its menu. Each one's conversation is there to read; a step
@@ -109,7 +112,8 @@ It has the pages, the order and the words of the Android app. One icon family
 - **Without a connection** a message can be sent all the same: it stands at the
   end of the conversation, *Sends once connected*, and goes out by itself, or
   back into the field when that is asked for. One that waited for an hour or was
-  refused comes back into the field too, and the reason stands over it.
+  refused comes back into the field too, and the reason stands over it. When its
+  session has ended meanwhile, a card on Sessions offers it to another one.
 - **Attachments** are tiles, in the composer and with the message that was
   sent: pictures small, other files with name and size. A tap opens a picture
   on the whole screen, to zoom and to share, a text on a sheet, and any other
@@ -131,8 +135,9 @@ It has the pages, the order and the words of the Android app. One icon family
   and orders in Settings; attached keyboards with their modifiers; Japanese
   composed at the cursor; a pinch for the text size; a long press for Copy
   and Paste. In Vim's Normal mode the keyboard is one of Latin letters.
-- **Files** to browse, search and read; **Changes** of the working tree or of
-  one turn.
+- **Files** to browse, search and read, a large one after a tap, and to open in
+  another app where they are no text; **Changes** of the working tree or of one
+  turn.
 - **Settings**: Appearance (automatic, light or dark, in Miniphant's own
   colours on White, Paper, Graphite, Midnight or Black, or in those of a theme
   such as Tokyo Night, terminals included; the text's size), Agents,

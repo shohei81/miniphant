@@ -790,17 +790,18 @@ computer, and *Scan*, filled: the camera opens after that tap, not before.
 Under it, *Without a code*: Paste a link, Connect over SSH. The camera fills
 the screen, with a frame and one sentence. Then *Connected to mac-mini*: a
 check, that machine in a card, and *Show sessions*. The others join the card
-when they are given on the computer, and a sentence says so then. A code that is
-out of date or cannot be used is a page that says so in a sentence, with *Scan
-again*. Another machine that asks is a sheet over any screen, with the six digits
+when they are given on the computer, and a sentence says so then. A code that was used
+or belongs to something else is a page that says what to do, *Scan a new code* or
+*Update Miniphant there*, with *Scan again*. Another machine that asks is a sheet over any screen, with the six digits
 and three buttons; on the iPhone the questions about the user's devices have the same
 sheet, with `monitor-smartphone` in the tile and two buttons.
 
 **Over SSH.** The server and the sign-in as cards of fields with their names
 above them. A host key seen for the first time is a sheet with `shield-alert`,
 the fingerprint, how to see it on the machine, and *Trust and connect*. No hub
-there: a page that says so, with the line that installs it, *Try again*, and a
-terminal over SSH.
+there: *Install Miniphant on studio?*, with the line that does it, *Install*, filled,
+which runs it in a terminal, a terminal over SSH, and *Try again*. When the line has
+run, the phone connects by itself.
 
 **New session.** The folders in a card, the ones used last first, with a search
 and a row that browses; under them a card with Agent, Model, Effort and, when
@@ -808,7 +809,8 @@ there are several, Machine: the value and `chevrons-up-down`, which opens a menu
 300 wide, the one in force with `check`. For a folder in a repository there is a
 switch before Machine, *Working tree of its own* (`git-branch`); on, it has a field
 for the branch under it, and what stays behind is said under the card. An agent that
-is not signed in or not installed is in tertiary and says so; a tap on it opens a
+has to be signed in or installed first is in tertiary, with *Sign in* or *Install*
+under its name; a tap on it opens a
 sheet, *Sign in to Grok* or *Install opencode*, that says on which machine the agent's
 own command runs, with *Cancel* and the filled button that starts it. More than twelve
 models open as a sheet with a search instead of the menu. The button says where it
