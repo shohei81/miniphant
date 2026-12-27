@@ -12,6 +12,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -46,14 +47,14 @@ class HubService : Service() {
         }
         scope.launch {
             val manager = NotificationManagerCompat.from(this@HubService)
-            var shown: Standing? = null
-            app.hubs.machines.collect { machines ->
-                val standing = machines.standing
+            var shown: Pair<Standing, LanguageChoice>? = null
+            app.hubs.machines.combine(app.appearance.language.flow, ::Pair).collect { (machines, language) ->
+                val now = machines.standing to language
                 if (machines.none { it.active }) {
                     stopSelf()
-                } else if (standing != shown && manager.areNotificationsEnabled()) {
-                    manager.notify(NOTIFICATION_ID, app.notifier.connection(standing))
-                    shown = standing
+                } else if (now != shown && manager.areNotificationsEnabled()) {
+                    manager.notify(NOTIFICATION_ID, app.notifier.connection(machines.standing))
+                    shown = now
                 }
             }
         }

@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val speaking = Speaking(this).apply { speak(app.appearance.language.value.tag) }
+        val speaking = Speaking(this, app.appearance.language)
         val view = ComposeView(speaking)
         setContentView(view)
         view.setContent {
@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
             val locked by app.lock.locked.collectAsStateWithLifecycle()
             val dark = theme.isDark()
             // Before anything below opens a window, which asks for it.
-            val spoken = speaking.speak(language.tag)
+            val spoken = remember(language) { speaking.spoken }
             val colors = remember(family, dark, lightGround, darkGround) {
                 themes.find { it.name == family }?.colors(dark) ?: (if (dark) darkGround else lightGround).colors
             }
