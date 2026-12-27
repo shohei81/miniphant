@@ -52,6 +52,16 @@ struct QuestionTests {
     }
 }
 
+struct AskedLayoutTests {
+    @Test func theAnswersStayOnShowUnderACommandOfAnyLength() {
+        #expect(AskedLayout.heights(asked: 100, answers: 160, room: 500) == (100, 160))
+        #expect(AskedLayout.heights(asked: 9000, answers: 160, room: 500) == (340, 160))
+        // Answers that are long themselves leave the command its place.
+        #expect(AskedLayout.heights(asked: 9000, answers: 900, room: 500) == (300, 200))
+        #expect(AskedLayout.heights(asked: 100, answers: 900, room: 500) == (100, 400))
+    }
+}
+
 @MainActor
 struct QuestionReaderTests {
     @Test func oneAsksForAllWhoLook() async throws {
@@ -137,6 +147,44 @@ struct NotificationAnswerTests {
             kind: .question, title: nil, text: "Which?", code: nil,
             choices: (1...6).map { choice("\($0)") }, seen: "x")
         #expect(Notifier.category("c", many).actions.map(\.title) == ["1", "2", "3", "4"])
+    }
+
+    @Test func aNotificationThatDoesNotShowAllHasNoAnswers() throws {
+        let name = "NotificationWholeTests"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let preferences = Preferences(defaults)
+        func answers(_ question: Question) -> Bool {
+            AppModel.answerable(question, .answer, preferences) != nil
+        }
+        let yes = choice("Yes", .allow)
+        #expect(answers(approval(code: "rm -rf target/", [yes])))
+        let long = [
+            String(repeating: "a", count: 300), String(repeating: "消す", count: 60),
+            (1...7).map { "rm \($0)" }.joined(separator: "\n"),
+        ]
+        for code in long { #expect(!answers(approval(code: code, [yes])), "\(code)") }
+        #expect(!answers(approval(code: "ls", [choice(long[0], .allowMore)])))
+        #expect(!answers(approval(code: "ls", [choice("Always", .allowMore, detail: "rm")])))
+        var cut = approval(code: "ls", [yes])
+        cut.cut = true
+        #expect(!answers(cut))
+    }
+
+    /// Its beginning, never its end alone, and a word that there is more.
+    @Test func aNotificationBeginsWhereTheCommandDoes() {
+        let command = "rm -rf target/ && " + String(repeating: "x", count: 500)
+        let lines = approval(code: command).notice.text.split(separator: "\n").map(String.init)
+        #expect(command.hasPrefix(lines[0]) && lines.count == 2)
+        #expect(lines[0].count == 5 * 36)
+        #expect(approval(code: "ls\n\npwd").notice.text == "ls\npwd")
+        // The planner keeps the last six lines: more would lose the first.
+        let many = approval(code: (1...40).map { "step \($0)" }.joined(separator: "\n")).notice.text
+        #expect(many.hasPrefix("step 1\n") && many.split(separator: "\n").count == 6)
+        var cut = approval(code: command)
+        cut.cut = true
+        #expect(cut.notice.text.split(separator: "\n").count == 2)
+        #expect(!cut.notice.text.hasPrefix("rm"))
     }
 
     /// Whoever holds the phone could answer past the app's own lock.

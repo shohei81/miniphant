@@ -13,6 +13,8 @@ struct HomeView: View {
     /// The waiting session whose card is open; the first until another is.
     @ViewState private var opened: SessionRef?
     @ViewState private var dialogs = SessionDialogs()
+    /// The height of the list.
+    @ViewState private var room: CGFloat = 0
 
     private var machines: [HubSession] {
         model.shown.filter { only == nil || $0.id == only }
@@ -82,6 +84,11 @@ struct HomeView: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollDismissesKeyboard(.immediately)
         .refreshable { model.reconnectAll() }
+        .background {
+            GeometryReader { list in
+                Color.clear.onChange(of: list.size.height, initial: true) { room = $1 }
+            }
+        }
         .sessionDialogs(dialogs)
     }
 
@@ -146,6 +153,7 @@ struct HomeView: View {
                     WaitingCard(
                         model: model, machine: machine, session: session,
                         reader: model.reader(for: ref), isOpen: ref == first,
+                        room: room * 0.75,
                         unfold: { opened = ref }
                     )
                     .padding(.bottom, Space.x8)
@@ -365,6 +373,8 @@ private struct WaitingCard: View {
     let session: Session
     let reader: QuestionReader
     let isOpen: Bool
+    /// How high its question and answers may get.
+    let room: CGFloat
     let unfold: () -> Void
 
     private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
@@ -403,7 +413,7 @@ private struct WaitingCard: View {
             .accessibilityHint("Opens the session")
             QuestionCard(
                 machine: machine, session: session, reader: reader, compact: true,
-                showsScreen: { model.path.append(.session(ref)) })
+                room: room, showsScreen: { model.path += [.session(ref), .terminal(ref)] })
         }
         .padding(.horizontal, Space.x16)
         .padding(.vertical, Space.x14)

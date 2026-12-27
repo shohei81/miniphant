@@ -372,21 +372,18 @@ private struct ConversationPage: View {
     }
 
     private var card: some View {
-        ScrollView {
-            QuestionCard(
-                machine: machine, session: session, reader: reader,
-                showsScreen: {
-                    if dialog == nil {
-                        model.path.append(.terminal(ref))
-                    } else {
-                        open.wantsDialog = true
-                    }
+        QuestionCard(
+            machine: machine, session: session, reader: reader,
+            room: room.height * 0.85 - 2 * Space.x16,
+            showsScreen: {
+                if dialog == nil {
+                    model.path.append(.terminal(ref))
+                } else {
+                    open.wantsDialog = true
                 }
-            )
-            .padding(Space.x16)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: room.height * 0.65)
+            }
+        )
+        .padding(Space.x16)
         .fixedSize(horizontal: false, vertical: true)
         .panel()
         .padding(.horizontal, Space.x16)

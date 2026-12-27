@@ -11,6 +11,8 @@ struct QuestionCard: View {
     let reader: QuestionReader
     /// Lower buttons, where several cards share a page.
     var compact = false
+    /// How high it may get. What has no room then scrolls inside it.
+    let room: CGFloat
     /// Shows the agent's own screen, for what cannot be answered here.
     let showsScreen: () -> Void
     @ViewState private var chosen: Choice?
@@ -21,17 +23,50 @@ struct QuestionCard: View {
 
     private var height: CGFloat { compact ? Size.field : Size.button }
 
+    private var spacing: CGFloat { compact ? Space.x10 : Space.x12 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? Space.x10 : Space.x12) {
+        Group {
             if let question = reader.question {
-                heading(question)
-                if writing == nil {
-                    if let explanation = question.explanation {
-                        Text(verbatim: explanation).type(.detail).foregroundStyle(Theme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let code = question.code { CodeExcerpt(code: code) }
+                AskedLayout(room: room, spacing: spacing) {
+                    Whole { asked(question) }
+                        // Another question begins at its top.
+                        .id([question.text, question.code])
+                    Whole { answers(question) }
                 }
+            } else {
+                VStack(alignment: .leading, spacing: spacing) {
+                    if reader.failure == nil { LoadingLine(text: "Reading the question…") }
+                    outcome
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: reader.question, initial: true) { _, question in
+            chosen = question?.choices.first { $0.isRecommended && !$0.writes }
+            writing = nil
+            words = ""
+        }
+    }
+
+    /// All there is to know before an answer.
+    private func asked(_ question: Question) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            if question.cut { cut(question) }
+            heading(question)
+            if writing == nil {
+                if let explanation = question.explanation {
+                    Text(verbatim: explanation).type(.detail).foregroundStyle(Theme.secondary).neverCut()
+                }
+                if let code = question.code { CodeExcerpt(code: code) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func answers(_ question: Question) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            Group {
                 if !machine.control {
                     Text("This phone is connected read-only.").type(.caption)
                         .foregroundStyle(Theme.secondary)
@@ -45,21 +80,35 @@ struct QuestionCard: View {
                 } else {
                     rows(question)
                 }
-            } else if reader.failure == nil {
-                LoadingLine(text: "Reading the question…")
             }
-            if let failure = reader.failure {
-                ErrorLine(text: failure)
-            } else if let note = reader.note {
-                Text(verbatim: note).type(.caption).foregroundStyle(Theme.secondary)
-            }
+            .disabled(reader.busy || machine.state != .connected)
+            outcome
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(reader.busy || machine.state != .connected)
-        .onChange(of: reader.question, initial: true) { _, question in
-            chosen = question?.choices.first { $0.isRecommended && !$0.writes }
-            writing = nil
-            words = ""
+    }
+
+    @ViewBuilder
+    private var outcome: some View {
+        if let failure = reader.failure {
+            ErrorLine(text: failure)
+        } else if let note = reader.note {
+            Text(verbatim: note).type(.caption).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    /// The hub could not make out all of what is asked.
+    private func cut(_ question: Question) -> some View {
+        VStack(alignment: .leading, spacing: Space.x10) {
+            HStack(alignment: .top, spacing: Space.x8) {
+                Icon(.shieldAlert).foregroundStyle(Theme.danger)
+                Text("Not all of it is shown: look at the agent’s own screen")
+                    .type(.contentStrong).foregroundStyle(Theme.ink).neverCut()
+            }
+            // Else that is the answer's own button.
+            if !question.choices.isEmpty {
+                Button("Agent’s screen", action: showsScreen)
+                    .buttonStyle(.pill(.standard, height: height))
+            }
         }
     }
 
@@ -69,7 +118,7 @@ struct QuestionCard: View {
                 .foregroundStyle(question.kind == .approval ? Theme.attention : Theme.secondary)
                 .alignmentGuide(.firstTextBaseline) { $0.height * 0.78 }
             Text(verbatim: question.heading).type(.title).foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
+                .neverCut()
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -82,7 +131,7 @@ struct QuestionCard: View {
                 Button {
                     if choice.writes { write(choice) } else { answer(choice) }
                 } label: {
-                    Text(verbatim: choice.name)
+                    Text(verbatim: choice.name).neverCut()
                 }
                 .buttonStyle(.pill(kind(choice, first: index == 0), height: height))
             }
@@ -132,17 +181,25 @@ struct QuestionCard: View {
                     .padding(.top, 1)
             }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Space.x8) {
-                    Text(verbatim: choice.writes ? String(localized: "Other…") : choice.name)
-                        .type(.content).foregroundStyle(Theme.ink)
-                    if choice.isRecommended {
-                        Text("Recommended").type(.caption).foregroundStyle(Theme.secondary)
-                            .padding(.horizontal, Space.x6)
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.small))
+                let name = Text(verbatim: choice.writes ? String(localized: "Other…") : choice.name)
+                    .type(.content).foregroundStyle(Theme.ink).neverCut()
+                if choice.isRecommended {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.x8) {
+                            name
+                            recommended
+                        }
+                        VStack(alignment: .leading, spacing: Space.x4) {
+                            name
+                            recommended
+                        }
                     }
+                } else {
+                    name
                 }
                 if let explanation = choice.explanation {
                     Text(verbatim: explanation).type(.control).foregroundStyle(Theme.secondary)
+                        .neverCut()
                 }
             }
             .multilineTextAlignment(.leading)
@@ -150,6 +207,12 @@ struct QuestionCard: View {
         }
         .padding(.vertical, compact ? Space.x10 : Space.x12)
         .contentShape(Rectangle())
+    }
+
+    private var recommended: some View {
+        Text("Recommended").type(.caption).foregroundStyle(Theme.secondary)
+            .padding(.horizontal, Space.x6)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.small))
     }
 
     private var ownWords: some View {
@@ -164,22 +227,35 @@ struct QuestionCard: View {
             .padding(.horizontal, Space.x12)
             .padding(.vertical, Space.x10)
             .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
-            HStack(spacing: Space.x8) {
-                Button("Back to the answers") {
-                    writing = nil
-                    focused = false
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.x8) {
+                    back
+                    submit.frame(minWidth: 104).fixedSize(horizontal: true, vertical: false)
                 }
-                .buttonStyle(.pill(.standard, height: height))
-                Button("Answer") {
-                    guard let writing else { return }
-                    let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-                    answer(writing, own: words.isEmpty ? nil : words)
+                VStack(spacing: Space.x8) {
+                    submit
+                    back
                 }
-                .buttonStyle(.pill(.primary, height: height))
-                .frame(width: 104)
-                .disabled(!canSend)
             }
         }
+    }
+
+    private var back: some View {
+        Button("Back to the answers") {
+            writing = nil
+            focused = false
+        }
+        .buttonStyle(.pill(.standard, height: height))
+    }
+
+    private var submit: some View {
+        Button("Answer") {
+            guard let writing else { return }
+            let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            answer(writing, own: words.isEmpty ? nil : words)
+        }
+        .buttonStyle(.pill(.primary, height: height))
+        .disabled(!canSend)
     }
 
     /// A refusal needs no reason.
@@ -211,31 +287,124 @@ struct AnswerLine: View {
     }
 }
 
-/// The command or the change a question is about: six lines, all of it when
-/// asked for.
-struct CodeExcerpt: View {
-    let code: String
-    @ViewState private var whole = false
+extension View {
+    /// All lines of a text, where it would get an ellipsis for want of room.
+    fileprivate func neverCut() -> some View { fixedSize(horizontal: false, vertical: true) }
+}
 
-    private static let shown = 6
+/// What is asked over the answers, no higher than `room`. The answers keep
+/// their height as long as they leave the other enough of it.
+struct AskedLayout: Layout {
+    let room: CGFloat
+    let spacing: CGFloat
+
+    private func heights(_ views: Subviews, _ width: CGFloat?) -> (asked: CGFloat, answers: CGFloat) {
+        let whole = views.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        return Self.heights(asked: whole[0], answers: whole[1], room: room - spacing)
+    }
+
+    /// Of `room`, all but the space between the two.
+    static func heights(asked: CGFloat, answers: CGFloat, room: CGFloat) -> (
+        asked: CGFloat, answers: CGFloat
+    ) {
+        guard asked + answers > room else { return (asked, answers) }
+        let answers = min(answers, max(room - asked, room * 0.4))
+        return (max(room - answers, 0), answers)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (asked, answers) = heights(subviews, proposal.width)
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return CGSize(width: width, height: asked + spacing + answers)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let (asked, answers) = heights(subviews, bounds.width)
+        subviews[0].place(
+            at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: asked))
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + asked + spacing),
+            proposal: ProposedViewSize(width: bounds.width, height: answers))
+    }
+}
+
+/// Shows all of its content, or scrolls and says that there is more.
+private struct Whole<Content: View>: View {
+    @ViewBuilder let content: Content
+    /// How much of it is there, how much fits, and where it ends now.
+    @ViewState private var height: CGFloat = 0
+    @ViewState private var shown: CGFloat = 0
+    @ViewState private var end: CGFloat = 0
+
+    private static var tolerance: CGFloat { 2 }
 
     var body: some View {
-        let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
-        VStack(alignment: .leading, spacing: 0) {
-            CodeLines(
-                lines: (whole ? lines : Array(lines.prefix(Self.shown))).map(String.init),
-                selectable: false)
-            if lines.count > Self.shown {
-                Button(whole ? "Show less" : "Show all") { whole.toggle() }
+        let scrolls = shown > 0 && height > shown + Self.tolerance
+        let hasMore = end > shown + Self.tolerance
+        ScrollViewReader { place in
+            VStack(spacing: 0) {
+                ScrollView {
+                    content
+                        .background { measure(\.size.height, $height) }
+                        .background {
+                            GeometryReader { room in
+                                let end = room.frame(in: .named("whole")).maxY
+                                Color.clear.onChange(of: end, initial: true) { self.end = end }
+                            }
+                        }
+                    Color.clear.frame(height: 0).id("end")
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .coordinateSpace(.named("whole"))
+                .background { measure(\.size.height, $shown) }
+                if scrolls {
+                    Button {
+                        withAnimation { place.scrollTo("end", anchor: .bottom) }
+                    } label: {
+                        HStack(spacing: Space.x6) {
+                            Icon(.chevronDown, size: 16)
+                            Text("More below").type(.captionStrong)
+                        }
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: Size.control)
+                        .contentShape(Rectangle())
+                    }
                     .buttonStyle(.plain)
-                    .type(.caption)
-                    .foregroundStyle(Theme.secondary)
-                    .frame(minHeight: Size.control)
-                    .padding(.horizontal, Space.x12)
+                    .overlay(alignment: .top) { Hairline() }
+                    // Its place stays, or the last lines would move.
+                    .opacity(hasMore ? 1 : 0)
+                    .disabled(!hasMore)
+                    .accessibilityHidden(!hasMore)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func measure(_ side: KeyPath<GeometryProxy, CGFloat>, _ into: Binding<CGFloat>)
+        -> some View
+    {
+        GeometryReader { room in
+            let side = room[keyPath: side]
+            Color.clear.onChange(of: side, initial: true) { into.wrappedValue = side }
+        }
+    }
+}
+
+/// The command or the change a question is about, all of it.
+struct CodeExcerpt: View {
+    let code: String
+
+    var body: some View {
+        CodeLines(
+            lines: code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init),
+            selectable: false
+        )
         .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
+        // As one and as it is, also what is not in sight.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: code))
     }
 }
 
@@ -248,24 +417,34 @@ struct CodeLines: View {
     var selectable = true
 
     var body: some View {
-        let patch = Question.isPatch(lines.joined(separator: "\n"))
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                let sign = patch ? Self.sign(of: line) : nil
-                let text = Text(verbatim: line.isEmpty ? " " : selectable ? line : unbroken(line))
-                Group {
-                    if selectable { text.textSelection(.enabled) } else { text }
-                }
-                    .type(.mono)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, Space.x12)
-                    .padding(.vertical, 1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        sign == "+" ? Theme.addedLine : sign == "-" ? Theme.removedLine : Theme.clear)
+        Group {
+            if selectable || lines.count > 400 {
+                LazyVStack(alignment: .leading, spacing: 0) { rows }
+            } else {
+                // Knows how high it is before it is on show.
+                VStack(alignment: .leading, spacing: 0) { rows }
             }
         }
         .padding(.vertical, Space.x8)
+    }
+
+    private var rows: some View {
+        let patch = Question.isPatch(lines.joined(separator: "\n"))
+        return ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+            let sign = patch ? Self.sign(of: line) : nil
+            let text = Text(verbatim: line.isEmpty ? " " : selectable ? line : unbroken(line))
+            Group {
+                if selectable { text.textSelection(.enabled) } else { text }
+            }
+            .type(.mono)
+            .foregroundStyle(Theme.ink)
+            .neverCut()
+            .padding(.horizontal, Space.x12)
+            .padding(.vertical, 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                sign == "+" ? Theme.addedLine : sign == "-" ? Theme.removedLine : Theme.clear)
+        }
     }
 
     /// Whether a line of a change was added or removed; line numbers may

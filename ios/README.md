@@ -122,7 +122,9 @@ It has the pages, the order and the words of the Android app. One icon family
   you* and as the buttons of a notification: an approval with its command and
   its answers as buttons, a question with its answers to choose from, or in
   own words. The hub looks at the screen once more before it presses
-  anything. A dialog the card cannot show comes as a sheet with its live
+  anything. The card shows all of a command, however long: it scrolls, and the
+  answers stay under it. A notification without room for all of it, or for its
+  answers, has none to press. A dialog the card cannot show comes as a sheet with its live
   terminal and a row of keys.
 - **The terminal**, full screen: live, drawn with CoreText from the client
   core's `LiveScreen`, with its scrollback; a row of keys the user chooses

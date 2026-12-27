@@ -39,6 +39,45 @@ extension Question {
         return changed > 0 && lines.allSatisfy { $0.contains(/^\s*(\d+\s|[+\-]|\d+$|\.\.\.|…)/) }
     }
 
+    /// What its notification says, at most six lines of it, from its beginning;
+    /// and whether that and its buttons are all there is to know. Else it cannot
+    /// be answered there.
+    var notice: (text: String, isWhole: Bool) {
+        let whole = [explanation, code].compactMap { $0 }
+        let lines = (whole.isEmpty ? text : whole.joined(separator: "\n")).split(separator: "\n")
+            .map { String($0.replacing(/\s+$/, with: "")) }.filter { !$0.isEmpty }
+        let fits = !cut && lines.reduce(0) { $0 + Self.rows($1) } <= Self.noticeRows
+        let isSaid = buttons.allSatisfy {
+            Self.rows($0.name) == 1 && (kind == .question || $0.explanation == nil)
+        }
+        if fits { return (lines.joined(separator: "\n"), isSaid) }
+        // One row says that there is more.
+        var (shown, room) = ([String](), Self.noticeRows - 1)
+        for line in lines where room > 0 {
+            var part = line
+            while Self.rows(part) > room { part.removeLast(max(1, part.count - room * Self.columns)) }
+            shown.append(part)
+            room -= Self.rows(part)
+            if part != line { break }
+        }
+        let sign =
+            cut
+            ? String(localized: "Not all of it is shown: look at the agent’s own screen")
+            : String(localized: "Open Miniphant to see all of it")
+        return ((cut ? [sign] + shown : shown + [sign]).joined(separator: "\n"), false)
+    }
+
+    private static let noticeRows = 6
+    /// What a line of a notification holds on the narrowest phone.
+    private static let columns = 36
+
+    /// How many lines a line takes in a notification; a Japanese character is
+    /// as wide as two others.
+    private static func rows(_ line: String) -> Int {
+        let width = line.unicodeScalars.reduce(0) { $0 + ($1.value < 0x1100 ? 1 : 2) }
+        return max(1, (width + columns - 1) / columns)
+    }
+
     /// The answers in the order of an approval's buttons: what allows once,
     /// what allows more, what else there is, the refusal.
     var buttons: [Choice] {

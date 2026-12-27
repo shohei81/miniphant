@@ -2665,6 +2665,16 @@
         }
       }
     },
+    "More below" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下に続きがあります"
+          }
+        }
+      }
+    },
     "More files than can be listed here" : {
       "localizations" : {
         "ja" : {
@@ -2961,6 +2971,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "どのデバイスからもセッションを開けなくなります。セッションはマシンで続きます。"
+          }
+        }
+      }
+    },
+    "Not all of it is shown: look at the agent’s own screen" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全体は表示されていません。エージェントの画面で確認してください"
           }
         }
       }
@@ -3301,6 +3321,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回答するには Miniphant を開いてください"
+          }
+        }
+      }
+    },
+    "Open Miniphant to see all of it" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Miniphantを開くと全体を確認できます"
           }
         }
       }
@@ -4261,26 +4291,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@を表示"
-          }
-        }
-      }
-    },
-    "Show all" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "すべて表示"
-          }
-        }
-      }
-    },
-    "Show less" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "折りたたむ"
           }
         }
       }

@@ -847,9 +847,18 @@ the notification alike.
 
 - An approval: `shield` in attention and a question in plain words, 17
   semibold, `Run this command?`; what the agent says about it, 15 in
-  secondary; the command on `code`, up to 6 lines, a tap shows all; then the
-  answers as buttons in the agent's words: the one that allows once filled,
-  those that allow more on the fill, the refusal in danger.
+  secondary; the command on `code`; then the answers as buttons in the agent's
+  words: the one that allows once filled, those that allow more on the fill, the
+  refusal in danger.
+- On Android nothing of it is cut: every text wraps, and what has no room in 60 % of
+  the window scrolls, with *More below* and `chevron-down` in accent at its foot, while
+  the answers stay on show. What the hub could not read whole says so in danger above
+  the command, with *Agent's screen*. The notification has answers only where all of
+  the command and of their labels shows; else it says to open the app.
+- The iPhone does the same in 85 % of the room over the keyboard, three quarters of
+  the list on the first page. What the hub could not read whole says so first of all,
+  with `shield-alert` in danger. Answers that are long themselves scroll, too, in at
+  least two fifths of the card.
 - A question: `message-circle-question`, the question, and the answers as
   rows with a radio mark and their explanation. A tap chooses; the one the
   agent recommends is chosen from the start. *Answer*, filled, below them

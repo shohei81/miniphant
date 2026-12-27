@@ -1035,11 +1035,14 @@ final class AppModel {
     }
 
     /// The question a notification can be answered to. Not with the app lock
-    /// on: whoever holds the phone could answer past it.
+    /// on: whoever holds the phone could answer past it. Nor when it does not
+    /// show all that would be allowed.
     static func answerable(
         _ question: Question, _ actions: NotificationActions, _ preferences: Preferences
     ) -> Question? {
-        guard case .answer = actions, !preferences.locksApp else { return nil }
+        guard case .answer = actions, !preferences.locksApp, question.notice.isWhole else {
+            return nil
+        }
         return question
     }
 
@@ -1048,12 +1051,7 @@ final class AppModel {
         Task {
             guard let question = try? await machine.question(session: session) else { return }
             asked[SessionRef(machine: id, session: session)] = question
-            let text = [question.explanation, question.code].compactMap { $0 }
-            plan {
-                $0.question(
-                    text.isEmpty ? question.text : text.joined(separator: "\n"), session: session,
-                    machine: id)
-            }
+            plan { $0.question(question.notice.text, session: session, machine: id) }
         }
     }
 
@@ -1089,7 +1087,7 @@ final class AppModel {
                 question.choices.indices.contains(index)
             else { return }
             // One that was there before the lock was put on still has its answers.
-            guard !preferences.locksApp else {
+            guard Self.answerable(question, .answer, preferences) != nil else {
                 return plan {
                     $0.unanswered(
                         session: session, machine: id,
