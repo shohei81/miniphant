@@ -105,6 +105,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID)
         # Phone first: iPhone only; an iPad runs it as an iPhone app.
         TARGETED_DEVICE_FAMILY: "1"
+        # It has no icon yet, and Xcode 26 builds nothing that names a missing
+        # one, as XcodeGen does by default.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
   MiniphantTests:
     type: bundle.unit-test
     platform: iOS
