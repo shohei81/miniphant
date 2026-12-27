@@ -960,7 +960,7 @@ impl Desk {
             (false, _, false) => format!("{name} is not connected"),
             (false, _, true) => format!("{name}に接続していません"),
             (true, false, false) => format!("This device may only watch {name}"),
-            (true, false, true) => format!("この端末は{name}を見ることしかできません"),
+            (true, false, true) => format!("このデバイスは{name}を見ることしかできません"),
         };
         self.say(&problem, true);
         true

@@ -113,7 +113,7 @@ impl Desk {
         let machines = self.and(&names);
         let text = match by {
             Some(by) if self.japanese => format!("{by}が{machines}を追加しました"),
-            None if self.japanese => format!("ほかの端末が{machines}を追加しました"),
+            None if self.japanese => format!("ほかのデバイスが{machines}を追加しました"),
             _ => format!(
                 "{machines} {} added by {}",
                 if names.len() == 1 { "was" } else { "were" },
@@ -134,7 +134,7 @@ impl Desk {
         let machines = self.and(names);
         let text = match (names.len(), self.japanese) {
             (0, _) => return,
-            (_, true) => format!("{machines}はこの端末から外れました"),
+            (_, true) => format!("{machines}はこのデバイスから外れました"),
             (1, false) => format!("{machines} was taken off this device"),
             (_, false) => format!("{machines} were taken off this device"),
         };
@@ -292,7 +292,7 @@ impl Desk {
                 "link",
                 self.tr(
                     "Join your devices with those of {}?",
-                    "{}の端末と一緒に使いますか？",
+                    "{}のデバイスと一緒に使いますか？",
                 )
                 .replace("{}", &join.from),
                 Some(self.joining_means(join)),
@@ -315,7 +315,7 @@ impl Desk {
                         )),
                     ),
                     (true, true) => (
-                        "これらは自分の端末ですか？".into(),
+                        "これらは自分のデバイスですか？".into(),
                         Some(format!(
                             "{machine}のセッションを開けるようになります: {others}"
                         )),
@@ -325,13 +325,13 @@ impl Desk {
                         Some(others),
                     ),
                     (false, true) => (
-                        format!("{machine}をほかの端末（{others}）でも使えるようにしますか？"),
+                        format!("{machine}をほかのデバイス（{others}）でも使えるようにしますか？"),
                         None,
                     ),
                 };
                 let choices = vec![
                     choice(self.tr("Give", "使えるようにする")),
-                    choice(self.tr("Only here", "この端末だけ")),
+                    choice(self.tr("Only here", "このデバイスだけ")),
                 ];
                 card("server", title, text, choices, (!first).then_some(0))
             }
@@ -341,17 +341,17 @@ impl Desk {
                     Some(by) => self
                         .tr(
                             "This device was removed by {}",
-                            "この端末は{}から外されました",
+                            "このデバイスは{}から外されました",
                         )
                         .replace("{}", by),
                     None => self
-                        .tr("This device was removed", "この端末は外されました")
+                        .tr("This device was removed", "このデバイスは外されました")
                         .into(),
                 },
                 Some(
                     self.tr(
                         "The machines it had through your other devices are gone here. To have them again, add this device with a code.",
-                        "ほかの端末から届いたマシンは、ここから外れました。もう一度使うには、コードでこの端末を追加してください。",
+                        "ほかのデバイスから届いたマシンは、ここから外れました。もう一度使うには、コードでこのデバイスを追加してください。",
                     )
                     .into(),
                 ),
@@ -361,7 +361,7 @@ impl Desk {
             Question::ShutOut { machine_id, by } => {
                 let machine = self.called(machine_id);
                 let who = by.clone().unwrap_or_else(|| {
-                    self.tr("another of your devices", "ほかの端末").into()
+                    self.tr("another of your devices", "ほかのデバイス").into()
                 });
                 let title = self
                     .tr(
@@ -372,7 +372,7 @@ impl Desk {
                 let (text, choices) = if self.is_here(machine_id) {
                     let text = self.tr(
                         "It was removed there, by {who}. Its hub can start over: it then trusts this computer and your other devices, and nobody else.",
-                        "{who}が外しました。ハブを最初からやり直すと、このパソコンとほかの自分の端末だけを受け付けるようになります。",
+                        "{who}が外しました。ハブを最初からやり直すと、このパソコンとほかの自分のデバイスだけを受け付けるようになります。",
                     );
                     let choices = vec![
                         choice(self.tr("Start over", "最初からやり直す")),
@@ -405,7 +405,7 @@ impl Desk {
                 format!("{who} then {open} the sessions of {ours}, and you those of {machines}.")
             }
             (false, false, true) => format!(
-                "{who}から{ours}のセッションを開けるようになり、この端末からは{machines}を開けるようになります。"
+                "{who}から{ours}のセッションを開けるようになり、このデバイスからは{machines}を開けるようになります。"
             ),
             (false, true, false) => format!("{who} then {open} the sessions of {ours}."),
             (false, true, true) => {
@@ -415,7 +415,7 @@ impl Desk {
                 "You then open the sessions of {machines}, and {who} {open} those of the machines you add."
             ),
             (true, false, true) => format!(
-                "この端末から{machines}のセッションを開けるようになり、今後追加するマシンは{who}からも開けるようになります。"
+                "このデバイスから{machines}のセッションを開けるようになり、今後追加するマシンは{who}からも開けるようになります。"
             ),
             (true, true, false) => {
                 format!("{who} then {open} the sessions of the machines you add.")
@@ -459,7 +459,7 @@ impl Desk {
                     "send",
                     self.tr(
                         "Give it to your other devices",
-                        "ほかの端末でも使えるようにする",
+                        "ほかのデバイスでも使えるようにする",
                     ),
                     others.clone(),
                     self.tr("Give", "使えるようにする"),
@@ -471,10 +471,10 @@ impl Desk {
                         machine_id: machine_id.into(),
                     },
                     "unplug",
-                    self.tr("Remove from all my devices", "すべての端末から外す"),
+                    self.tr("Remove from all my devices", "すべてのデバイスから外す"),
                     self.tr(
                         "Its sessions show on none of them any more",
-                        "どの端末にもセッションが表示されなくなります",
+                        "どのデバイスにもセッションが表示されなくなります",
                     )
                     .into(),
                     remove,
@@ -500,7 +500,7 @@ impl Desk {
             row(
                 CircleAct::Leave,
                 "log-out",
-                self.tr("Leave your other devices", "自分の端末から抜ける"),
+                self.tr("Leave your other devices", "自分のデバイスから抜ける"),
                 others,
                 self.tr("Leave", "抜ける"),
             );
@@ -530,12 +530,12 @@ impl Desk {
             CircleAct::RemoveMachine { machine_id } => confirm(
                 self.tr(
                     "Remove “{}” from all your devices?",
-                    "「{}」をすべての端末から外しますか？",
+                    "「{}」をすべてのデバイスから外しますか？",
                 ),
                 &self.called(machine_id),
                 self.tr(
                     "Its sessions show on none of your devices any more. What runs on it goes on.",
-                    "どの端末にもセッションが表示されなくなります。実行中のセッションは続きます。",
+                    "どのデバイスにもセッションが表示されなくなります。実行中のセッションは続きます。",
                 )
                 .into(),
                 remove,
@@ -544,7 +544,7 @@ impl Desk {
                 let device = self.other_device(id)?;
                 let text = self.tr(
                     "{} loses access to all your machines at once. One that is off hears of it as soon as one of your devices connects to it.",
-                    "{}はすべてのマシンに接続できなくなります。電源が入っていないマシンには、あなたの端末のどれかが次に接続したときに伝わります。",
+                    "{}はすべてのマシンに接続できなくなります。電源が入っていないマシンには、あなたのデバイスのどれかが次に接続したときに伝わります。",
                 );
                 let mut asked = confirm(
                     self.tr(
@@ -559,7 +559,7 @@ impl Desk {
                     asked.let_in_title = self
                         .tr(
                             "It let these in. Keep those you know:",
-                            "この端末が追加した端末です。知っているものだけ残してください:",
+                            "このデバイスが追加したデバイスです。知っているものだけ残してください:",
                         )
                         .into();
                 }
@@ -586,16 +586,16 @@ impl Desk {
                 let text = if self.machines.iter().any(is_here) {
                     self.tr(
                         "This computer loses the machines it has through them, and they no longer open its sessions.",
-                        "ほかの端末から届いたマシンはこのパソコンから外れ、ほかの端末からはこのパソコンのセッションを開けなくなります。",
+                        "ほかのデバイスから届いたマシンはこのパソコンから外れ、ほかのデバイスからはこのパソコンのセッションを開けなくなります。",
                     )
                 } else {
                     self.tr(
                         "This computer loses the machines it has through them.",
-                        "ほかの端末から届いたマシンは、このパソコンから外れます。",
+                        "ほかのデバイスから届いたマシンは、このパソコンから外れます。",
                     )
                 };
                 confirm(
-                    self.tr("Leave your other devices?", "自分の端末から抜けますか？"),
+                    self.tr("Leave your other devices?", "自分のデバイスから抜けますか？"),
                     "",
                     text.into(),
                     self.tr("Leave", "抜ける"),

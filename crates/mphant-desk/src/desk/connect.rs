@@ -277,13 +277,13 @@ impl Desk {
         };
         Some(match invite.asks.as_ref()? {
             Asks::Own(machines) => question(
-                self.tr("Is it yours?", "自分の端末ですか？"),
+                self.tr("Is it yours?", "自分のデバイスですか？"),
                 self.tr(
                     "It then gets all your machines, now and later: {}.",
                     "すべてのマシン（{}）が使えるようになり、今後追加したマシンも自動で届きます。",
                 )
                 .replace("{}", &machines.join(self.tr(", ", "、"))),
-                self.tr("It is mine", "自分の端末です"),
+                self.tr("It is mine", "自分のデバイスです"),
                 self.only(&invite.name),
             ),
             Asks::Others => {

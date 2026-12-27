@@ -206,11 +206,11 @@ fn joining_in_japanese() {
     let mut app = asks_to_join(joining());
     app.desk.set_japanese(true);
     let asked = card(&app);
-    assert_eq!(asked.title, "MacBook Airの端末と一緒に使いますか？");
+    assert_eq!(asked.title, "MacBook Airのデバイスと一緒に使いますか？");
     assert_eq!(
         asked.text.as_deref(),
         Some(
-            "iPhoneとMacBook Airからhomeのセッションを開けるようになり、この端末からはlabとminiを開けるようになります。"
+            "iPhoneとMacBook Airからhomeのセッションを開けるようになり、このデバイスからはlabとminiを開けるようになります。"
         )
     );
     assert_eq!(answers(&asked), ["一緒に使う", "labだけ"]);
