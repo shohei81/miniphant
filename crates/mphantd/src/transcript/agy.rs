@@ -32,6 +32,8 @@ pub(super) const PROMPT: i64 = 14;
 pub(super) const ANSWER: i64 = 15;
 const ERROR: i64 = 17;
 const CHECKPOINT: i64 = 23;
+const MESSAGE: i64 = 101;
+const TOOL_CALL: i64 = 132;
 
 /// `CortexStepStatus`: of what goes on, and of what did not go well.
 const GOES_ON: &[i64] = &[
@@ -64,6 +66,8 @@ const ARGUMENTS: &[u64] = &[METADATA, 4, 3];
 /// own, `exa.cortex.core.tools.RunCommand` or `FileEdit`.
 const RESULT: &[u64] = &[140, 2];
 const OWN: &[u64] = &[6, 2];
+/// What one agent tells another, in a message.
+const TOLD: &[u64] = &[114, 2, 10, 1];
 /// `error`: in short, and what the user is told.
 const FAILURE: u64 = 31;
 
@@ -242,6 +246,10 @@ pub(super) fn events(
         let failed = FAILED.contains(&status) || is("RunCommand") && badly();
         let began = millis(metadata, STARTED);
         let mut call = Call::new(tool, &input, began);
+        if is("InvokeSubagent") {
+            let started = wire::each(own, 2).filter_map(|one| wire::text(one, &[1]));
+            call = call.starting(started.map(str::to_owned).collect());
+        }
         if done {
             let took = millis(metadata, ENDED).zip(began);
             let took = took.and_then(|(end, begin)| u64::try_from(end - begin).ok());
@@ -298,6 +306,11 @@ pub(super) fn events(
                 call: None,
                 spot: None,
             });
+        }
+        // What a subagent is to do.
+        MESSAGE if wire::text(step, &[114, 2, 1]) == Some("Message from Parent Agent") => {
+            let said = wire::text(step, TOLD).unwrap_or_default();
+            events.push(put(key, at, Role::User, said.to_owned()));
         }
         // Some it only keeps for itself, before it tries again.
         ERROR if wire::int(step, &[24, 5]) == Some(1) => {
@@ -656,6 +669,72 @@ pub(super) fn uses(path: &Path, wrote: &mut Wrote) -> Result<()> {
         wrote.effort = Some((effort.to_owned(), at));
     }
     Ok(())
+}
+
+// ── A subagent ─────────────────────────────────────────────────────────
+
+/// When the conversation in `db` was begun and what for, if an agent began it:
+/// its first step names the conversation and the step of it that did.
+pub(super) fn task(root: &Path, db: &Connection) -> Result<Option<(Option<i64>, String)>> {
+    const BEGUN_BY: u64 = 40;
+    let step = |db: &Connection, idx: i64| -> Result<Option<Vec<u8>>> {
+        let row = db.query_row(
+            "SELECT step_payload FROM steps WHERE idx = ?1",
+            [idx],
+            |row| row.get::<_, Option<Vec<u8>>>(0),
+        );
+        Ok(row.optional()?.flatten())
+    };
+    let Some(first) = step(db, 0)? else {
+        return Ok(None);
+    };
+    let metadata = wire::bytes(&first, &[METADATA]).unwrap_or_default();
+    let parent = wire::text(metadata, &[BEGUN_BY, 1]).filter(|id| plain_id(id));
+    let path = parent.map(|parent| place(root, parent));
+    let call = match path.filter(|path| path.is_file()) {
+        Some(path) => {
+            let idx = wire::int(metadata, &[BEGUN_BY, 2]).unwrap_or(0);
+            step(&open(&path)?, i64::try_from(idx).unwrap_or(-1))?
+        }
+        None => None,
+    };
+    let given = call.as_deref().and_then(|call| {
+        let given = arguments(tool(call)?, wire::text(call, ARGUMENTS));
+        step::text(&given, &["role"]).map(str::to_owned)
+    });
+    let told = || wire::text(&first, TOLD).map(str::to_owned);
+    let task = given.or_else(told).unwrap_or_default();
+    Ok(Some((millis(metadata, MADE), task)))
+}
+
+/// The latest step of the conversation in `db` that is a tool's, and whether the
+/// conversation ends with an error.
+pub(super) fn doing(db: &Connection) -> Result<(Vec<Event>, bool)> {
+    let last = db.query_row(
+        "SELECT step_type FROM steps ORDER BY idx DESC LIMIT 1",
+        [],
+        |row| row.get::<_, i64>(0),
+    );
+    let failed = last.optional()? == Some(ERROR);
+    let mut said = Vec::new();
+    db.query_row(
+        "SELECT idx, status, step_payload FROM steps WHERE step_type = ?1
+         ORDER BY idx DESC LIMIT 1",
+        [TOOL_CALL],
+        |row| {
+            let step = row.get_ref(2)?.as_blob_or_null()?.unwrap_or_default();
+            events(
+                row.get(0)?,
+                (TOOL_CALL, row.get(1)?),
+                step,
+                &mut false,
+                &mut said,
+            );
+            Ok(())
+        },
+    )
+    .optional()?;
+    Ok((said, failed))
 }
 
 // ── Finding one ────────────────────────────────────────────────────────

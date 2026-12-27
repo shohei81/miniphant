@@ -63,6 +63,7 @@ fn session(s: &Session) -> Value {
         "repo": s.repo,
         "branch": s.branch,
         "worktree": s.worktree,
+        "subagents": s.subagents,
     })
 }
 
@@ -145,6 +146,7 @@ mod tests {
                     "repo": null,
                     "branch": "main",
                     "worktree": false,
+                    "subagents": 0,
                 }],
             })
         );

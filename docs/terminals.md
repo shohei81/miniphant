@@ -246,7 +246,7 @@ at rest when it is older than a minute.
 
 | Status | |
 | --- | --- |
-| `working` | the agent works on a turn, or the shell runs a command |
+| `working` | the agent works on a turn, or one that it started still works for it, or the shell runs a command |
 | `blocked` | the agent asks something; `Command::Question` has the choices |
 | `done` | it stopped working and nobody has looked since |
 | `idle` | it waits to be told what to do |
@@ -255,6 +255,17 @@ A change must hold for a moment before it counts, so a redraw does not make
 the list flicker. A new version of an agent may draw differently: then a
 status or an input area may be wrong until the hub learns it, but the
 terminal itself always works.
+
+An agent whose turn is over may have left others at work, which most say on
+their screen in passing, and which the hub reads from what they write down
+([session-view.md](session-view.md#subagents)), once a second. The session stays
+`working` until they are done, and only then is `done`, though it has taken
+prompts all the while; `Session.subagents` says how many there are. What one of
+them asks stands on the same screen, so the session is `blocked`. When a turn
+ends, it is told a moment later than the screen has it, once the hub has looked
+for them, and after the last of them ended the hub waits a second and a half, as
+the agent mostly goes on then with what it was brought. `Command::Stop` stops
+the agent's own turn and none of them.
 
 pi asks nothing before it runs a tool. What it asks is whether to trust a folder
 that brings settings or extensions for pi, before it starts, and what

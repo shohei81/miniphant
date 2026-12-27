@@ -54,6 +54,8 @@ pub(super) enum Event {
         lines: Option<Lines>,
         spot: Option<Spot>,
     },
+    /// The step `key` started these subagents.
+    Started { key: String, subagents: Vec<String> },
     /// Pictures of the user's latest message, which its text only has marks
     /// for. `key` stands for this entry, which may be read more than once.
     Attach { key: String, paths: Vec<String> },
@@ -108,6 +110,16 @@ pub(super) fn ended(
         lines,
         spot: None,
     }
+}
+
+/// The step `key` started the subagents `ids`, as far as those are any.
+pub(super) fn started<'a>(key: &str, ids: impl IntoIterator<Item = &'a Value>) -> Option<Event> {
+    let ids = ids.into_iter().filter_map(Value::as_str);
+    let subagents: Vec<String> = ids.map(str::to_owned).collect();
+    (!subagents.is_empty()).then(|| Event::Started {
+        key: key.to_owned(),
+        subagents,
+    })
 }
 
 /// Notes where the entry is that made `events`.
@@ -385,6 +397,17 @@ impl Transcript {
                 }
                 kept.place.result = spot;
                 Some(Change::Message(message.clone()))
+            }
+            Event::Started { key, subagents } => {
+                let message = &mut self.find(&key)?.message;
+                let step = message.step.as_mut()?;
+                let before = step.subagents.len();
+                for id in subagents {
+                    if !step.subagents.contains(&id) {
+                        step.subagents.push(id);
+                    }
+                }
+                (step.subagents.len() > before).then(|| Change::Message(message.clone()))
             }
             Event::Attach { key, paths } => {
                 if self

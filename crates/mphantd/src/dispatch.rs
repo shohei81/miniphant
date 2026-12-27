@@ -29,6 +29,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::SessionChat { .. }
         | Command::LeaveSessionChat { .. }
         | Command::StepDetail { .. }
+        | Command::Subagents { .. }
         | Command::Files { .. }
         | Command::ReadFile { .. }
         | Command::FindFiles { .. }
@@ -220,6 +221,14 @@ impl Hub {
                     input,
                     output,
                     cut,
+                });
+            }
+            Command::Subagents { session } => {
+                let subagents = terminals.subagents(&session).await?;
+                return Ok(ServerMessage::Subagents {
+                    id,
+                    session,
+                    subagents,
                 });
             }
             Command::Files { session, path } => {

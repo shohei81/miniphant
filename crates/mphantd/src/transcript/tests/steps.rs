@@ -106,6 +106,7 @@ fn step(kind: StepKind, title: &str, target: &str, took_ms: Option<u64>) -> Step
         added: None,
         removed: None,
         took_ms,
+        subagents: Vec::new(),
     }
 }
 

@@ -9,7 +9,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use super::messages::{
-    Changes, Event, Place, Spot, Transcript, acted, ended, failure, now, place, put, stopped,
+    Changes, Event, Place, Spot, Transcript, acted, ended, failure, now, place, put, started,
+    stopped,
 };
 use super::reader::Read;
 use super::step::{self, Lines, Record, text};
@@ -236,6 +237,9 @@ pub(super) fn message_events(key: &str, at: i64, message: &Value, events: &mut V
                 if let Some(call) = part["toolCallId"].as_str() {
                     let lines = changed(message).1;
                     events.push(ended(call, None, failed, took(message), lines));
+                    let (_, outcome) = outcome(message);
+                    let ids = ["success", "error"].map(|how| &outcome[how]["agentId"]);
+                    events.extend(started(call, ids));
                 }
             }
         }

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::CHAIN_KEPT;
 use super::messages::{
-    Event, Spot, acted, compacted, ended, failure, is_narration, place, put, stopped, time,
+    Event, Spot, acted, compacted, ended, failure, is_narration, place, put, started, stopped, time,
 };
 use super::patch::{self, FilePatch};
 use super::step::{self, Record, text};
@@ -34,6 +34,9 @@ struct Entry {
     #[serde(default)]
     is_compact_summary: bool,
     subtype: Option<String>,
+    /// Who said it, where that is not the user.
+    #[serde(default)]
+    origin: Value,
     #[serde(default)]
     compact_metadata: Value,
     #[serde(default)]
@@ -91,9 +94,18 @@ pub(super) struct Chain {
     /// Oldest first, to forget the oldest.
     order: VecDeque<String>,
     latest: Option<String>,
+    /// It is a subagent's, whose entries are sidechains all.
+    subagent: bool,
 }
 
 impl Chain {
+    pub(super) fn of_subagent() -> Self {
+        Self {
+            subagent: true,
+            ..Self::default()
+        }
+    }
+
     /// Adds an entry, and returns the keys of the messages it leaves
     /// behind when it goes on from an earlier entry than the latest.
     fn add(&mut self, uuid: String, link: Link, compaction: bool) -> Option<Vec<String>> {
@@ -178,7 +190,7 @@ pub(super) fn parse(line: &[u8], spot: &Spot, events: &mut Vec<Event>, chain: &m
     let Ok(entry) = serde_json::from_slice::<Entry>(line) else {
         return;
     };
-    if entry.is_sidechain {
+    if entry.is_sidechain != chain.subagent {
         return;
     }
     let start = events.len();
@@ -228,6 +240,13 @@ fn pictures(content: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What is between the words Claude Code puts around it.
+fn coordinated(message: &str) -> Option<&str> {
+    let (_, told) = message.split_once(":\n")?;
+    let own = told.rsplit_once("\n\nAddress this before ");
+    Some(own.map_or(told, |(told, _)| told).trim())
+}
+
 /// The messages one Claude Code entry makes.
 fn messages(entry: &Entry, events: &mut Vec<Event>) {
     if entry.is_meta {
@@ -236,6 +255,13 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
         if !paths.is_empty() {
             let key = entry.uuid.clone();
             events.push(Event::Attach { key, paths });
+        }
+        // What a subagent is told to do next.
+        let told = entry.message["content"].as_str();
+        let told = told.filter(|_| entry.origin["kind"] == "coordinator");
+        if let Some(told) = told.and_then(coordinated) {
+            let at = time(entry.timestamp.as_deref());
+            events.push(put(entry.uuid.clone(), at, Role::User, told.to_owned()));
         }
         return;
     }
@@ -278,6 +304,7 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                             let lines = patch::count(&changed(&entry.tool_use_result));
                             let stamp = entry.timestamp.as_deref();
                             events.push(ended(call, stamp, failed, None, lines));
+                            events.extend(started(call, [&entry.tool_use_result["agentId"]]));
                         }
                     }
                     _ => {}

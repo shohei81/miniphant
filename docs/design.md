@@ -163,6 +163,10 @@ writes down itself, and its terminal is always one key away.
   lag behind an editor.
 - **Steps**: what an agent did, from its transcript, and the input and output
   of one when asked ([session-view.md](session-view.md#steps)).
+- **Subagents**: the agents that a session's agent started, what each is to do and
+  does now, and their conversations. While one is at work the session is, too
+  ([session-view.md](session-view.md#subagents)). A device that only looks may
+  ask.
 - **Usage**: how much of an account's limits is used, as the agents recorded
   it on that machine. Nothing is asked of their services.
 - **Diagnostics** (`Diagnostics`, `mph doctor`): what the hub knows of itself, its

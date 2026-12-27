@@ -32,7 +32,7 @@ pub struct Device {
     /// What the emulator of each channel shows, and its state.
     screens: HashMap<u32, (Screen, TerminalState)>,
     detached: Vec<(u32, Option<String>)>,
-    chat: Vec<ChatMessage>,
+    pub chat: Vec<ChatMessage>,
     files: HashMap<u32, Vec<u8>>,
     /// Whether it reads terminals, or leaves the hub without room.
     reads: bool,

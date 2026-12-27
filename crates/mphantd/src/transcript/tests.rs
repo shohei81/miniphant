@@ -1,4 +1,4 @@
-mod agy;
+pub(super) mod agy;
 mod attached;
 mod claude;
 mod codex;

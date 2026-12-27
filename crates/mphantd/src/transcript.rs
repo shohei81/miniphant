@@ -28,6 +28,7 @@ mod patch;
 mod reader;
 mod search;
 mod step;
+mod subagents;
 #[cfg(test)]
 mod tests;
 mod uses;
@@ -50,6 +51,7 @@ use messages::Transcript;
 pub(crate) use past::Past;
 use reader::{Follow, Read};
 pub(crate) use step::Detail;
+pub(crate) use subagents::Subagents;
 pub(crate) use uses::{Watch, Wrote};
 
 /// Messages of one session the hub keeps; older ones are dropped.

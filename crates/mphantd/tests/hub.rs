@@ -11,5 +11,7 @@ mod pairing;
 mod prompts;
 #[path = "hub/sessions.rs"]
 mod sessions;
+#[path = "hub/subagents.rs"]
+mod subagents;
 #[path = "hub/worktrees.rs"]
 mod worktrees;

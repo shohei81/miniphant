@@ -66,6 +66,7 @@ impl Call {
                 added: lines.map(|(added, _)| added),
                 removed: lines.map(|(_, removed)| removed),
                 took_ms: None,
+                subagents: Vec::new(),
             },
             paths,
             began,
@@ -94,6 +95,12 @@ impl Call {
             step.target = line(&paths.join(", "));
         }
         step
+    }
+
+    /// Of a call that started the subagents `ids`.
+    pub(super) fn starting(mut self, ids: Vec<String>) -> Self {
+        self.step.subagents = ids;
+        self
     }
 
     /// Of a call whose transcript already says how it ended.
@@ -470,7 +477,7 @@ fn argument(input: &Value) -> Option<String> {
 }
 
 /// The first line of `text` that says something, cut when long.
-fn line(text: &str) -> Option<String> {
+pub(super) fn line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     Some(shorten(&visible(line), MAX_TITLE))
 }

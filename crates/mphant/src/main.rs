@@ -9,6 +9,7 @@ mod login;
 mod model;
 mod open;
 mod status;
+mod subagents;
 mod windows;
 
 use std::path::Path;
@@ -68,6 +69,11 @@ const USAGE: &str = "usage: mph <command>
   prompt <session> <text>    send a prompt, or a command line to a shell
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   stop <session>             stop what the agent does now
+  subagents <session> [--json]
+                             list the agents its agent started in this conversation,
+                             the latest first: how long ago each ended, or began if
+                             it goes on, its id, what it is to do, its kind, and what
+                             it does now or did last
   commands <session> [--json]
                              list the commands the agent offers under `/`, each
                              with what it does
@@ -104,6 +110,9 @@ history    {conversations: [{agent, id, title, cwd, used_at, session}]}, session
            messages}, and beside them `truncated`
 inbox      {machine, waiting: [screen]}
 read       screen
+subagents  {subagents: [{id, title, role, status, step: {kind, title, target},
+           started_at, ended_at, parent}]}, status working, done, failed or
+           unknown, and parent the id of the subagent that started it, or null
 commands   {commands: [{name, detail}]}
 model      {session, model, effort}, null what is not known
 files      {path, truncated, entries: [{name, kind, size}]}, or for a file
@@ -117,8 +126,9 @@ doctor     {device: {version, protocol, system, now, way, address, ping_us}, hub
 usage      {usage: [{agent, as_of, windows: [{minutes, models, used_percent,
            resets_at}]}]}
 where a session is {session, agent, name, title, status, cwd, repo, branch,
-worktree}, its agent null for a shell and worktree whether it has a working tree
-of its own, a screen the session with {screen, error}, and a notice
+worktree, subagents}, its agent null for a shell, worktree whether it has a
+working tree of its own and subagents how many of them are at work, a screen
+the session with {screen, error}, and a notice
 {id, session, title, body}";
 
 /// Lines of terminal shown per waiting session in `inbox`.
@@ -412,6 +422,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             run(id, |session| Command::Keys { session, keys }).await?;
         }
         ["stop", id] => run(id, |session| Command::Stop { session }).await?,
+        ["subagents", ref rest @ ..] => subagents::run(rest).await?,
         ["commands", ref rest @ ..] => commands::run(rest).await?,
         ["model", ref rest @ ..] => model::run(rest).await?,
         ["files", ref rest @ ..] => files::files(rest).await?,

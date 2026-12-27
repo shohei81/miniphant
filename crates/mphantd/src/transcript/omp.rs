@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::messages::{
-    Event, Spot, acted, compacted, ended, failure, is_narration, place, present, put, stopped,
-    summarized, text_of, time,
+    Event, Spot, acted, compacted, ended, failure, is_narration, place, present, put, started,
+    stopped, summarized, text_of, time,
 };
 use super::step::{self, Call, Record, text};
 use super::{CHAIN_KEPT, MAX_TEXT, patch};
@@ -417,6 +417,12 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
                 let took_ms = took.or(message["durationMs"].as_f64()).map(|ms| ms as u64);
                 let lines = patch::count(&patch::of_details(details, Some("")));
                 events.push(ended(call, stamp, failed, took_ms, lines));
+                if message["toolName"] == "task" {
+                    // Those that go on, and those it waited for.
+                    let of = |list: &'static str| details[list].as_array().into_iter().flatten();
+                    let ids = of("progress").chain(of("results")).map(|one| &one["id"]);
+                    events.extend(started(call, ids));
+                }
             }
         }
         _ => {}

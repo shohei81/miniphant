@@ -246,6 +246,7 @@ mod tests {
                 added: edits.then_some(7),
                 removed: edits.then_some(4),
                 took_ms: Some(9),
+                subagents: Vec::new(),
             }),
             ..message(Role::Action, "tool: something")
         }

@@ -30,13 +30,16 @@ pub(super) fn plain_id(id: &str) -> bool {
 pub(super) fn readable(session: &AgentSession) -> bool {
     match (session.agent.as_str(), session.kind.as_str()) {
         ("claude" | "codex" | "opencode" | "grok" | "pi" | "agy", "id") => plain_id(&session.value),
-        ("omp", "path") => session.value.starts_with('/') && session.value.ends_with(".jsonl"),
+        // A subagent's.
+        ("claude", "path") | ("omp", "path") => {
+            session.value.starts_with('/') && session.value.ends_with(".jsonl")
+        }
         _ => false,
     }
 }
 
 /// `path` resolved, if it is a file inside `root`.
-fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
+pub(super) fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
     let root = root.canonicalize().ok()?;
     let path = path.canonicalize().ok()?;
     (path.starts_with(&root) && path.is_file()).then_some(path)
@@ -194,7 +197,11 @@ pub(super) fn locate(roots: &Roots, session: &AgentSession, cwd: Option<&str>) -
     match session.agent.as_str() {
         "omp" => inside(&roots.omp, Path::new(value)).map(|path| Source::File(Format::Omp, path)),
         "claude" => {
-            claude_path(&roots.claude, value, cwd).map(|path| Source::File(Format::Claude, path))
+            let path = match session.kind.as_str() {
+                "path" => inside(&roots.claude, Path::new(value)),
+                _ => claude_path(&roots.claude, value, cwd),
+            };
+            path.map(|path| Source::File(Format::Claude, path))
         }
         "codex" => codex_path(&roots.codex, value).map(|path| Source::File(Format::Codex, path)),
         "pi" => pi_path(&roots.pi, value).map(|path| Source::File(Format::Omp, path)),

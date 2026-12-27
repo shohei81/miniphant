@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::KEPT;
 use super::messages::{
-    Event, Spot, acted, compacted, ended, failure, place, put, stopped, text_of, time,
+    Event, Spot, acted, compacted, ended, failure, place, put, started, stopped, text_of, time,
 };
 use super::step::{self, Record};
 
@@ -19,6 +19,8 @@ struct CodexLine {
     kind: String,
     #[serde(default)]
     payload: Value,
+    #[serde(default)]
+    metadata: Value,
 }
 
 /// Whether a Codex tool output reports a command that failed.
@@ -59,6 +61,10 @@ fn messages(line: &[u8], events: &mut Vec<Event>, turns: &mut Turns) {
     let Ok(entry) = serde_json::from_slice::<CodexLine>(line) else {
         return;
     };
+    // What a subagent was given of the conversation it comes from.
+    if entry.metadata["inherited_user_message"] == true {
+        return;
+    }
     let stamp = entry.timestamp.as_deref();
     let at = time(stamp);
     let payload = &entry.payload;
@@ -80,6 +86,13 @@ fn messages(line: &[u8], events: &mut Vec<Event>, turns: &mut Turns) {
                 }
                 Some("AgentMessage") => Role::Agent,
                 Some("ContextCompaction") => return events.push(compacted(key, at, None)),
+                Some("SubAgentActivity") if item["kind"] == "started" => {
+                    return events.extend(started(&key, [&item["agent_thread_id"]]));
+                }
+                Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => {
+                    let ids = item["receiver_thread_ids"].as_array();
+                    return events.extend(started(&key, ids.into_iter().flatten()));
+                }
                 _ => return,
             };
             let text = text_of(&item["content"], &["text", "Text"]);

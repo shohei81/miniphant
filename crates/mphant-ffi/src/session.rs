@@ -11,7 +11,7 @@ use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
     Conversation, EngineUsage, FolderEntry, FoundConversation, Harness, InputArea, KnownFolder,
     MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step,
-    StepKind, TerminalState, Typing, UsageWindow, Viewport,
+    StepKind, Subagent, SubagentStatus, TerminalState, Typing, UsageWindow, Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -59,6 +59,11 @@ pub struct Session {
     /// [`Hub::close_session`] can take it away again.
     #[uniffi(default = false)]
     pub worktree: bool,
+    /// How many agents work for this one now that it started itself, also when
+    /// its own turn is over: the session counts as working then. It takes
+    /// prompts as ever, and [`Hub::stop`] does not stop them.
+    #[uniffi(default = 0)]
+    pub subagents: u32,
 }
 
 pub type WorkingChanges = mphant_protocol::Changes;
@@ -507,6 +512,43 @@ pub struct Step {
     pub added: Option<u32>,
     pub removed: Option<u32>,
     pub took_ms: Option<u64>,
+    /// The subagents it started ([`Subagent::id`]), once the harness tells.
+    #[uniffi(default = [])]
+    pub subagents: Vec<String>,
+}
+
+/// An agent that a session's agent, or a subagent of its, started to work for
+/// it: [`Hub::subagents`].
+#[uniffi::remote(Record)]
+pub struct Subagent {
+    /// Names it within its session: its conversation is followed as
+    /// `<session>/<id>`, by [`Hub::follow_session`] and [`Hub::step_detail`].
+    pub id: String,
+    /// What it is to do, in a line; empty when that is not known.
+    pub title: String,
+    /// What kind of agent it is, in its harness's word, e.g. `Explore`.
+    pub role: Option<String>,
+    pub status: SubagentStatus,
+    /// What it does now, or did last.
+    pub step: Option<Step>,
+    /// In seconds since the Unix epoch.
+    pub started_at: Option<u64>,
+    /// None while it works, and when nothing tells how it ended.
+    pub ended_at: Option<u64>,
+    /// The subagent that started it; none when the session's own agent did.
+    pub parent: Option<String>,
+    /// Whether its conversation can be followed.
+    pub chat: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SubagentStatus {
+    Working,
+    /// It ended, by itself or because the user stopped it.
+    Done,
+    Failed,
+    /// It does not work any more, and nothing tells how it ended.
+    Unknown,
 }
 
 #[uniffi::remote(Enum)]
@@ -769,6 +811,13 @@ impl Hub {
     /// [`ChatMessage::seq`].
     pub async fn step_detail(&self, session: String, seq: u64) -> Result<StepDetail, HubError> {
         reply(self.client.step_detail(session, seq).await)
+    }
+
+    /// The subagents of a session's conversation, the latest first. Ask again
+    /// when [`Session::subagents`] changes, and every two seconds while they are
+    /// on show and one is at work.
+    pub async fn subagents(&self, session: String) -> Result<Vec<Subagent>, HubError> {
+        reply(self.client.subagents(session).await)
     }
 
     /// Stops following a session's conversation.

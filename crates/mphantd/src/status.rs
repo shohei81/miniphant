@@ -208,33 +208,70 @@ fn hold(from: SessionStatus, to: Doing, shell: bool) -> Duration {
 /// one moment to the next.
 #[derive(Debug, Default)]
 pub(crate) struct Status {
-    told: SessionStatus,
+    /// What its program itself does.
+    own: SessionStatus,
     /// What it seems to do instead, and since when.
     next: Option<(Doing, Instant)>,
+    /// Since when its program does nothing, steady or not.
+    rests: Option<Instant>,
+    /// Subagents work for it, or may do so.
+    helped: bool,
 }
 
 impl Status {
     pub fn new(told: SessionStatus) -> Self {
-        Self { told, next: None }
+        Self {
+            own: told,
+            ..Self::default()
+        }
     }
 
     pub fn told(&self) -> SessionStatus {
-        self.told
+        if self.helped && !in_turn(self.own) {
+            SessionStatus::Working
+        } else {
+            self.own
+        }
     }
 
-    /// Whether the session is in the middle of a turn: at work, or waiting
+    /// What its program itself does, whoever works for it.
+    pub fn own(&self) -> SessionStatus {
+        self.own
+    }
+
+    /// Whether its program is in the middle of a turn: at work, or waiting
     /// on a question within it. That it only seems so counts.
     pub fn in_turn(&self) -> bool {
-        in_turn(self.told) || matches!(self.next, Some((Doing::Working | Doing::Asks, _)))
+        in_turn(self.own) || matches!(self.next, Some((Doing::Working | Doing::Asks, _)))
     }
 
-    /// The session does `doing` at `now`. Returns whether its status
-    /// changed.
+    /// Since when its program does nothing.
+    pub fn rests(&self) -> Option<Instant> {
+        self.rests
+    }
+
+    pub fn helped(&self) -> bool {
+        self.helped
+    }
+
+    /// Subagents are at work for it, or it is not known yet whether they are,
+    /// or none is any more. What they did is news once they are done, also when
+    /// their agent ended its turn long before.
+    pub fn helps(&mut self, helped: bool) {
+        if self.helped && !helped && self.own == SessionStatus::Idle {
+            self.own = SessionStatus::Done;
+        }
+        self.helped = helped;
+    }
+
+    /// Its program does `doing` at `now`. Returns whether that is another
+    /// status of its own.
     pub fn see(&mut self, doing: Doing, shell: bool, now: Instant) -> bool {
+        self.rests = (doing == Doing::Nothing).then(|| self.rests.unwrap_or(now));
         let same = match doing {
-            Doing::Working => self.told == SessionStatus::Working,
-            Doing::Asks => self.told == SessionStatus::Blocked,
-            Doing::Nothing => !in_turn(self.told),
+            Doing::Working => self.own == SessionStatus::Working,
+            Doing::Asks => self.own == SessionStatus::Blocked,
+            Doing::Nothing => !in_turn(self.own),
         };
         if same {
             self.next = None;
@@ -244,12 +281,12 @@ impl Status {
             Some((next, since)) if next == doing => since,
             _ => now,
         };
-        if now.duration_since(since) < hold(self.told, doing, shell) {
+        if now.duration_since(since) < hold(self.own, doing, shell) {
             self.next = Some((doing, since));
             return false;
         }
         self.next = None;
-        self.told = match doing {
+        self.own = match doing {
             Doing::Working => SessionStatus::Working,
             Doing::Asks => SessionStatus::Blocked,
             Doing::Nothing => SessionStatus::Done,
@@ -260,14 +297,14 @@ impl Status {
     /// How long until [`Self::see`] would tell what it now waits to tell.
     pub fn wait(&self, shell: bool, now: Instant) -> Option<Duration> {
         let (doing, since) = self.next?;
-        Some(hold(self.told, doing, shell).saturating_sub(now.duration_since(since)))
+        Some(hold(self.own, doing, shell).saturating_sub(now.duration_since(since)))
     }
 
     /// The user looked at it. Returns whether its status changed.
     pub fn seen(&mut self) -> bool {
-        let done = self.told == SessionStatus::Done;
+        let done = self.told() == SessionStatus::Done;
         if done {
-            self.told = SessionStatus::Idle;
+            self.own = SessionStatus::Idle;
         }
         done
     }
@@ -382,6 +419,40 @@ mod tests {
         assert!(!status.see(Doing::Working, true, at(3000)));
         assert!(!status.see(Doing::Nothing, true, at(3400)));
         assert_eq!(status.told(), SessionStatus::Idle);
+    }
+
+    #[test]
+    fn while_others_work_for_it_a_session_is_at_work() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut status = Status::new(SessionStatus::Working);
+        status.helps(true);
+        // Its own turn is over, and nobody is told yet, nor has seen it.
+        status.see(Doing::Nothing, false, at(0));
+        assert!(status.see(Doing::Nothing, false, at(700)));
+        assert_eq!(status.told(), SessionStatus::Working);
+        assert_eq!(
+            (status.own(), status.in_turn()),
+            (SessionStatus::Done, false)
+        );
+        assert!(!status.seen());
+
+        // One of them asks something on its screen.
+        status.see(Doing::Asks, false, at(1000));
+        assert!(status.see(Doing::Asks, false, at(1500)));
+        assert_eq!(status.told(), SessionStatus::Blocked);
+        status.see(Doing::Nothing, false, at(2000));
+        assert!(status.see(Doing::Nothing, false, at(2700)));
+        assert_eq!(status.told(), SessionStatus::Working);
+
+        status.helps(false);
+        assert_eq!(status.told(), SessionStatus::Done);
+        assert!(status.seen());
+        // What was looked at is news again once others have worked for it.
+        status.helps(true);
+        assert_eq!(status.told(), SessionStatus::Working);
+        status.helps(false);
+        assert_eq!(status.told(), SessionStatus::Done);
     }
 
     #[test]

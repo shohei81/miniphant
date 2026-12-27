@@ -33,6 +33,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   ([`Command::FindConversations`]).
 ///   A hub says what it knows of itself and of how it reads its sessions
 ///   ([`Command::Diagnostics`]).
+///   The agents that an agent started are counted ([`Session::subagents`]),
+///   listed ([`Command::Subagents`]) and followed.
 ///   A prompt can have a key, by which it is typed once however often it
 ///   is sent ([`Command::Prompt`]).
 pub const PROTOCOL_VERSION: u32 = 21;
@@ -74,6 +76,9 @@ pub const MAX_WRITTEN_BYTES: usize = 200 * 1024;
 /// [`ServerMessage::FoundText`] and [`ServerMessage::FoundConversations`] name,
 /// whatever the device asked for.
 pub const MAX_FOUND: u32 = 500;
+
+/// The most entries [`ServerMessage::Subagents`] lists.
+pub const MAX_SUBAGENTS: u32 = 200;
 
 /// How long the key of a [`Command::Prompt`] stands for it: a device sends
 /// neither the prompt nor its key again later than this after it made the
@@ -242,6 +247,67 @@ pub struct Session {
     /// hub cannot tell or the model has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// How many agents work for this one now that it started itself: its
+    /// subagents, and theirs ([`Command::Subagents`] lists them, with those
+    /// that are done). While there are any the session is
+    /// [`SessionStatus::Working`], unless it waits for the user, also when its
+    /// own agent has ended its turn. It takes prompts then as ever.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub subagents: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// An agent that a session's agent, or a subagent of its, started to work for
+/// it: [`Command::Subagents`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subagent {
+    /// Names it within its session. Its conversation is followed, and its
+    /// steps are opened, as `<session>/<id>` where a command takes the session
+    /// of a conversation: [`Command::SessionChat`], [`Command::StepDetail`],
+    /// [`Command::LeaveSessionChat`].
+    pub id: String,
+    /// What it is to do, in a line: what the one that started it calls the
+    /// work, else how its task begins. Empty when neither is known.
+    pub title: String,
+    /// What kind of agent it is, in its harness's word, e.g. `Explore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub status: SubagentStatus,
+    /// What it does now, or did last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Step>,
+    /// In seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    /// Absent while it works, and when nothing tells how it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+    /// The subagent that started it; absent when the session's own agent did.
+    /// The list may not have it, when it has many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Whether its conversation can be followed.
+    #[serde(default)]
+    pub chat: bool,
+}
+
+/// What a [`Subagent`] is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Working,
+    /// It ended, by itself or because the user stopped it.
+    Done,
+    Failed,
+    /// It does not work any more, and nothing tells how it ended: its agent
+    /// was killed, for one. Also a status added after this client.
+    #[default]
+    #[serde(other)]
+    Unknown,
 }
 
 /// How much a working tree has changed: see [`Session::changes`].
@@ -659,6 +725,10 @@ pub struct Step {
     /// when its result was there, the time the user took to allow it counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub took_ms: Option<u64>,
+    /// The subagents it started ([`Subagent::id`]), once the harness tells.
+    /// Only a step that is an [`StepKind::Agent`] has any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<String>,
 }
 
 /// What kind of thing a [`Step`] is.
@@ -898,8 +968,8 @@ pub enum Command {
     /// or the connection ends. Answered with
     /// [`ServerMessage::SessionHistory`], which replaces whatever the client
     /// held for the session: message numbers start over with each reading.
-    /// Only for a session whose [`Session::chat`] is true; read-only
-    /// devices may ask.
+    /// Only for a session whose [`Session::chat`] is true, or one of its
+    /// subagents ([`Subagent::id`]); read-only devices may ask.
     SessionChat { session: String, limit: u32 },
     /// Stops following a session's conversation on this connection.
     LeaveSessionChat { session: String },
@@ -910,6 +980,11 @@ pub enum Command {
     /// [`ServerMessage::StepDetail`]; refused when the step is not in the
     /// conversation any more. Read-only devices may ask.
     StepDetail { session: String, seq: u64 },
+    /// The subagents of the session's conversation, the latest first, at most
+    /// [`MAX_SUBAGENTS`]. Answered with [`ServerMessage::Subagents`]. Ask again
+    /// when [`Session::subagents`] changes, and every two seconds while they
+    /// are on show and one is at work. Read-only devices may ask.
+    Subagents { session: String },
     /// Lists one folder of the session's working folder: `path` is relative
     /// to it, empty for the working folder itself, and may not leave it
     /// (`..`, an absolute path, a link pointing out). In a git repository
@@ -1183,6 +1258,12 @@ pub enum ServerMessage {
         /// [`MAX_STEP_BYTES`].
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cut: bool,
+    },
+    /// Answers [`Command::Subagents`].
+    Subagents {
+        id: u64,
+        session: String,
+        subagents: Vec<Subagent>,
     },
     /// Answers [`Command::Usage`]: the engines that recorded any.
     Usage {
@@ -1588,6 +1669,7 @@ impl ServerMessage {
             | Self::Question { id, .. }
             | Self::SessionHistory { id, .. }
             | Self::StepDetail { id, .. }
+            | Self::Subagents { id, .. }
             | Self::Usage { id, .. }
             | Self::Files { id, .. }
             | Self::FoundFiles { id, .. }
@@ -1776,6 +1858,7 @@ mod tests {
             added: Some(7),
             removed: Some(0),
             took_ms: None,
+            subagents: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&edit).unwrap(),

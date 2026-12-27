@@ -10,7 +10,7 @@ use mphant_protocol::diagnostics::Diagnostics;
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, EngineUsage, FileBody,
     FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession,
-    Question, ServerMessage, SetUpStep, TextMatch, Viewport,
+    Question, ServerMessage, SetUpStep, Subagent, TextMatch, Viewport,
 };
 
 use crate::{Client, Error, Result};
@@ -168,6 +168,7 @@ pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage>
         } => 21,
         Command::PinSession { .. } => 20,
         Command::FindConversations { .. } => 21,
+        Command::Subagents { .. } => 21,
         _ => return None,
     };
     (protocol < since).then(|| ServerMessage::Failed {
@@ -338,6 +339,12 @@ impl Client {
     /// [`ChatMessage::seq`].
     pub async fn step_detail(&self, session: String, seq: u64) -> Reply<StepDetail> {
         step_detail(self.call(Command::StepDetail { session, seq }).await?)
+    }
+
+    /// The agents that a session's agent started, the latest first: see
+    /// [`Command::Subagents`].
+    pub async fn subagents(&self, session: String) -> Reply<Vec<Subagent>> {
+        subagents(self.call(Command::Subagents { session }).await?)
     }
 
     /// Stops following a session's conversation.
@@ -614,6 +621,14 @@ pub fn step_detail(answer: ServerMessage) -> Reply<StepDetail> {
         ServerMessage::StepDetail {
             input, output, cut, ..
         } => Ok(StepDetail { input, output, cut }),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::Subagents`].
+pub fn subagents(answer: ServerMessage) -> Reply<Vec<Subagent>> {
+    read(answer, "subagents", |answer| match answer {
+        ServerMessage::Subagents { subagents, .. } => Ok(subagents),
         other => Err(Box::new(other)),
     })
 }

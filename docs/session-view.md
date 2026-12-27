@@ -341,6 +341,44 @@ opencode 1.19.0, Grok Build 2.0.25 and Antigravity 1.6.4):
 - A command is found by its name or by what follows it, not by both together:
   Claude Code and pi write `/model haiku` in pieces.
 
+### Subagents
+
+An agent can start others to work for it, and those others again. Each has a
+conversation of its own, in the format of its harness. Recorded from Claude Code
+2.1.358, Codex 0.178.0, omp 19.8.14, opencode 1.19.0, Grok Build 2.0.25 and
+Antigravity 1.6.4, each in a throwaway home with a scripted model; pi has none:
+
+| | Its conversation | Whose it is, what it is to do, its kind |
+| --- | --- | --- |
+| Claude Code | `<id>/subagents/agent-<id>.jsonl` beside the conversation's file, those of subagents too; every entry has `isSidechain` | `agent-<id>.meta.json` beside it: `parentAgentId`, `description`, `agentType` |
+| Codex | a rollout as any other, at `threads.rollout_path` | `thread_spawn_edges` in `~/.codex/state_<n>.sqlite`; `agent_path` (`/root/fix_the_tests`), or `preview`, what it was told first; `agent_role` |
+| omp | `<Name>.jsonl` in the folder named like the conversation's file; one that it starts, in `<Name>/<Name>.<Child>.jsonl` | the names themselves; `session_init.agent` |
+| opencode | a session with `parent_id`, in the same database | that, and its title: `Look at the parser (@explore subagent)` |
+| Grok Build | a folder of its own among the conversations | in `~/.grok/data.sqlite`, `agentHostDaemon:subagentChild:<parent>:<call>` names it and `agentHostDaemon:execConfig:<id>` its `subagentType`; the call's `description` in the parent's messages |
+| Antigravity | a database of its own among the conversations | `conversation_summaries.db`: `parent_conversation_id`, `agent_name`; the `Role` it was given in the call that its step 0 points to (field 40 of the metadata) |
+
+| | How it ended |
+| --- | --- |
+| Claude Code | `finished` or `stoppedByUser` in its `meta.json`, gone again when it is told to go on; else an answer with another `stop_reason` than `tool_use`. An API error has failed |
+| Codex | `task_complete`, with an `error` if it failed, or `turn_aborted`. The `status` of the edge stays `open` |
+| omp | an answer that calls no tool, by its `stopReason`: `error` has failed, but may be tried again until its answer stands in `<Name>.md` |
+| opencode | the last message has `time.completed` and does not end in `tool-calls`; `MessageAbortedError` was stopped, any other `error` has failed |
+| Grok Build | the end of its latest turn; that it failed only its parent is told, in the result of the call or a `<system_notification>` |
+| Antigravity | `status` and `not_fully_idle` in the list; its last step an error has failed |
+
+An agent that is killed writes nothing of it down, nor does a machine that goes
+down. So one counts as at work only while its conversation has no end **and**
+something was written there since the agent's process started, half an hour ago at
+most, or two hours while a tool runs; one that waits for a subagent of its own at
+work is at work, too. What has no end and is not at work is `unknown`.
+
+- **Claude Code** runs them beside its own turn, and Esc does not stop them.
+  `/clear` does not either: those at work go on in the new conversation, where
+  their transcript follows with their next entry.
+- **Not written down**: Codex keeps the task it gives encrypted, so the
+  conversation begins with the answer. Grok Build writes a step down once it is
+  done. omp's `/clear` ends them.
+
 ## What the hub makes of them
 
 A transcript somebody looks at is read at once when something happens in its
@@ -359,7 +397,9 @@ they changed. For each entry the hub makes at most one message (`ChatMessage`):
   messages, omp `stopReason: error`, Codex `error`, opencode `data.error`) →
   `Problem`, in its own words;
 - Claude Code's own injections (`<system-reminder>`, `<local-command-…>`,
-  `isMeta`, sidechains) are left out; a slash command shows as `/name args`.
+  `isMeta`, sidechains) are left out; a slash command shows as `/name args`. In a
+  subagent's own conversation the sidechain is what is shown, and what the agent
+  told it later (`origin.kind: coordinator`) stands there as the user's words.
 - Grok Build: the user's words are what is inside `<user_query>`; its
   context and reminders are left out. A step is `failed` when its result
   is an error, a failure (non-zero exit) or rejected. A cancelled turn ends
@@ -411,6 +451,7 @@ A `Step` says in a line what an agent did:
 | `target` | the command, the path relative to the working folder, the query; for Codex's `exec` the command inside the script |
 | `added`, `removed` | lines, for an edit that succeeded, when the transcript tells |
 | `took_ms` | how long it took: as the agent noted it, else from the call to its result, the wait for your answer included |
+| `subagents` | those it started, by their ids: once its result is there, in opencode at once |
 
 `Command::StepDetail` reads the rest when somebody opens a step: what went in
 (the command, the arguments a line each, for an edit a patch) and what came
@@ -434,6 +475,12 @@ where that stood.
   numbers are the hub's own and start over with each `SessionChat`.
 - `Command::StepDetail { session, seq }` is answered only while some device
   follows the conversation, because the number belongs to that reading.
+- `Session.subagents` counts those at work, and `Command::Subagents { session }`
+  lists all of the conversation, the latest first, at most 200: each with its
+  title, kind, status, times, the subagent that started it, and the step it is at
+  or did last. The conversation of one is followed as `<session>/<id>` in the
+  three commands about a conversation, and counts as one that the connection
+  follows. The hub looks the id up among those it found itself.
 - `Command::LeaveSessionChat` stops following. Following ends with the
   connection, so a client asks again after reconnecting.
 
@@ -492,8 +539,11 @@ session has open, a device with control gets the title, the folder, the time
 and the id. Else the hub reads only the transcript of a session it keeps, only
 inside the harness's own
 directory (resolved, so `..` and symlinks out are refused), ids only of
-letters, digits, `-` and `_`, files and the database read-only. It reads at
-most the last 8 MiB of a file when following starts (Claude Code's
+letters, digits, `-` and `_`, files and the database read-only. Of the subagents of
+a session it reads where they are and how they end, at most once a second and only
+while the agent shows something or one of them is at work: of each transcript the
+start and the last 64 KiB once, then what was added. Of one that is followed it
+reads at most the last 8 MiB of a file when following starts (Claude Code's
 bookkeeping makes a 1 MiB tail a handful of turns), at most 4 MiB per poll,
 skips lines over 8 MiB, keeps 1000 messages per session, cuts a message at
 32 K characters and a title at 160, and follows only sessions a connection

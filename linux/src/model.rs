@@ -565,6 +565,7 @@ mod tests {
             model: None,
             effort: None,
             worktree: false,
+            subagents: 0,
             pinned: false,
         }
     }

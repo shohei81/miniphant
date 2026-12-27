@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::commands::{Reading, Source};
 use super::shape::{Healing, Heals, Settling};
+use super::subagents::Crew;
 use super::using::Using;
 use super::window::Window;
 use super::writes::Writes;
@@ -143,7 +144,7 @@ pub(super) struct Live {
 pub(super) struct Agent {
     known: &'static Known,
     pid: u32,
-    started: SystemTime,
+    pub started: SystemTime,
     /// When it was found, and its age then.
     seen: (Instant, Duration),
     tty: Option<String>,
@@ -175,6 +176,8 @@ pub(super) struct Agent {
     /// How `found` was.
     found_from: ConversationFrom,
     found: Option<AgentSession>,
+    /// The subagents of the one it has.
+    pub crew: Option<Crew>,
     /// The conversation that is known to have something of the user's in it.
     kept: Option<String>,
     /// When its latest turn began.
@@ -228,6 +231,7 @@ impl Agent {
             hooked: None,
             found_from: ConversationFrom::Earlier,
             found: None,
+            crew: None,
             kept: None,
             turn: None,
             took: false,
@@ -314,6 +318,8 @@ impl Agent {
 /// What came of [`Live::look`].
 pub(super) struct Look {
     pub told: Option<Told>,
+    /// The subagents of its agent have to be read.
+    pub crew: bool,
     /// Something happened that the keeper has to look into.
     pub stirs: bool,
     /// What the devices must hear.
@@ -529,7 +535,7 @@ impl Live {
     /// The agent waits for an answer.
     pub fn asks(&self) -> bool {
         self.agent.is_some()
-            && self.status.told() != SessionStatus::Working
+            && self.status.own() != SessionStatus::Working
             && self.does() == Doing::Asks
     }
 
@@ -547,7 +553,7 @@ impl Live {
     /// the keyboard.
     pub fn rests(&self) -> bool {
         self.agent.as_ref().is_some_and(|agent| agent.ready)
-            && !status::in_turn(self.status.told())
+            && !status::in_turn(self.status.own())
             && self.field.area.is_some_and(|area| !area.open)
             && self.field.text() == Some("")
             && self.does() == Doing::Nothing
@@ -597,6 +603,10 @@ impl Live {
     /// The hub can read its agent's text field: it did before.
     pub fn shows_field(&self) -> bool {
         self.agent.as_ref().is_some_and(|agent| agent.reads)
+    }
+
+    pub fn last_printed(&self) -> Option<Instant> {
+        self.printed
     }
 
     /// When someone last typed into it.
@@ -698,6 +708,7 @@ impl Live {
         } else if now.duration_since(*self.drawing.get_or_insert(now)) < DRAWS {
             return Look {
                 told: None,
+                crew: false,
                 stirs: false,
                 state: None,
                 size: None,
@@ -749,20 +760,22 @@ impl Live {
         let heals = self.heal(&look.rows, doing, now);
         self.holds = heals.holds;
         self.asking = (doing == Doing::Asks).then(|| self.asking.unwrap_or(now));
-        let from = self.status.told();
-        let told = self.status.see(doing, shell, now).then(|| Told {
-            from,
-            to: self.status.told(),
-        });
-        if let Some(told) = &told {
+        let (from, own) = (self.status.told(), self.status.own());
+        if self.status.see(doing, shell, now)
+            && !status::in_turn(own)
+            && status::in_turn(self.status.own())
+            && let Some(agent) = &mut self.agent
+        {
+            agent.turn = Some(SystemTime::now());
+            self.writes.turn(now);
+        }
+        let crew = self.crew_due(self.printed, now);
+        let (helped, unsure) = self.is_helped(now);
+        self.status.helps(helped);
+        let to = self.status.told();
+        let told = (from != to).then_some(Told { from, to });
+        if told.is_some() {
             self.active = unix_now();
-            if !status::in_turn(told.from)
-                && status::in_turn(told.to)
-                && let Some(agent) = &mut self.agent
-            {
-                agent.turn = Some(SystemTime::now());
-                self.writes.turn(now);
-            }
         }
         if settled && self.status.told() == SessionStatus::Working {
             self.read_writing(&look, now);
@@ -802,6 +815,8 @@ impl Live {
         let starts = shell && now.duration_since(self.fronted) < STARTING;
         let again = [
             self.status.wait(shell, now),
+            unsure,
+            crew.filter(|due| !due.is_zero()),
             guesses.unwrap_or(false).then_some(GUESS),
             skipped,
             starts.then_some(PROBE),
@@ -813,6 +828,7 @@ impl Live {
         Look {
             stirs: changed || moved || sent || told.is_some() || self.status.in_turn(),
             told,
+            crew: crew.is_some_and(|due| due.is_zero()),
             state,
             size: heals.size,
             again: again.into_iter().flatten().min(),
@@ -1147,6 +1163,7 @@ impl Live {
                 .and_then(|agent| agent.kept.clone()),
             model: agent.and_then(|agent| agent.using.told.model.clone()),
             effort: agent.and_then(|agent| agent.using.told.effort.clone()),
+            subagents: self.subagents(),
         }
     }
 }

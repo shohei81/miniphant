@@ -44,6 +44,16 @@ impl Reader {
         }
     }
 
+    /// For the transcript at `path`. Those of Claude Code's subagents lie in a
+    /// folder of their own, and hold what is left out of others.
+    pub(super) fn of(format: Format, path: &Path) -> Self {
+        let subagents = path.parent().is_some_and(|dir| dir.ends_with("subagents"));
+        match format {
+            Format::Claude if subagents => Self::Claude(claude::Chain::of_subagent()),
+            format => Self::new(format),
+        }
+    }
+
     /// Adds what the line at `spot` says to `events`.
     pub(super) fn parse(&mut self, line: &[u8], spot: &Spot, events: &mut Vec<Event>) {
         match self {
@@ -225,8 +235,8 @@ impl Lines {
     fn new(format: Format, path: PathBuf) -> Self {
         Self {
             format,
+            reader: Reader::of(format, &path),
             path,
-            reader: Reader::new(format),
             before: Vec::new(),
             offset: None,
             behind: false,

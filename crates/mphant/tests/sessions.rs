@@ -19,7 +19,7 @@ fn sessions() -> Vec<Session> {
         { "id": "1", "name": "api", "pinned": true, "status": "idle", "cwd": "/src/api" },
         { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
           "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main",
-          "worktree": true, "model": "opus", "effort": "high" },
+          "worktree": true, "subagents": 2, "model": "opus", "effort": "high" },
         { "id": "4", "agent": "codex", "name": "docs", "status": "blocked" },
     ]))
     .unwrap()
@@ -81,6 +81,23 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
                 truncated: !nothing,
             }
         }
+        Command::Subagents { session } if session == "4" => ServerMessage::Subagents {
+            id,
+            session,
+            subagents: vec![],
+        },
+        Command::Subagents { session } => ServerMessage::Subagents {
+            id,
+            session,
+            subagents: serde_json::from_value(json!([
+                { "id": "b", "title": "Count", "status": "failed", "started_at": 1_600_000_000,
+                  "ended_at": 1_600_000_100, "parent": "a1", "chat": true },
+                { "id": "a1", "title": "Look at the parser", "role": "Explore",
+                  "status": "working", "chat": true,
+                  "step": { "kind": "run", "title": "Bash", "target": "wc -l" } },
+            ]))
+            .unwrap(),
+        },
         Command::StartOptions => {
             // Every other answer is a first one, before the agents were heard.
             static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -260,11 +277,12 @@ async fn listings_print_every_session_and_the_waiting_ones() {
     let shell = json!({
         "session": "1", "agent": null, "name": "api", "pinned": true, "title": null,
         "status": "idle", "cwd": "/src/api", "repo": null, "branch": null, "worktree": false,
+        "subagents": 0,
     });
     let web = json!({
         "session": "3", "agent": "claude", "name": "web", "pinned": false,
         "title": "fix tests", "status": "blocked", "cwd": "/src/web", "repo": "web",
-        "branch": "main", "worktree": true,
+        "branch": "main", "worktree": true, "subagents": 2,
     });
     assert_eq!(listed["machine"], "testbox");
     assert_eq!(listed["sessions"][0], shell);
@@ -334,6 +352,34 @@ async fn an_earlier_conversation_is_listed_and_gone_on_with() {
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(String::from_utf8_lossy(&out.stderr), why);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_an_agent_started_are_listed() {
+    let (home, _) = start("subagents").await;
+    let shown = home.ok(&["subagents", "3"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].ends_with("d  failed   b   Count, for a1"),
+        "{shown}"
+    );
+    let working = "      working  a1  Look at the parser (Explore) · Bash: wc -l";
+    assert_eq!(lines[1], working);
+    let listed = home.json(&["subagents", "--json", "3"]);
+    let one = &listed["subagents"][1];
+    assert_eq!(
+        (&one["status"], &one["role"]),
+        (&json!("working"), &json!("Explore"))
+    );
+    assert_eq!(
+        (&one["step"]["target"], &one["ended_at"]),
+        (&json!("wc -l"), &Value::Null)
+    );
+    assert_eq!(listed["subagents"][0]["parent"], "a1");
+    assert_eq!(
+        home.ok(&["subagents", "4"]),
+        "The agent started no others in this conversation.\n"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -72,7 +72,7 @@ async fn search(query: String, as_json: bool) -> Result<()> {
     Ok(())
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |now| now.as_secs())
 }
@@ -150,7 +150,7 @@ fn lines(kept: &[&Conversation], now: u64) -> Vec<String> {
     kept.iter().map(line).collect()
 }
 
-fn age(seconds: u64) -> String {
+pub fn age(seconds: u64) -> String {
     match seconds {
         0..60 => "now".to_owned(),
         60..3600 => format!("{}m", seconds / 60),

@@ -59,7 +59,9 @@ pub(super) fn part_event(id: &str, created: i64, role: &str, data: &str) -> Opti
             let took_ms = time("end")
                 .zip(time("start"))
                 .and_then(|(end, start)| u64::try_from(end - start).ok());
-            let call = Call::new(tool, &state["input"], None);
+            let child = state["metadata"]["sessionId"].as_str();
+            let child = child.filter(|_| tool == "task").map(str::to_owned);
+            let call = Call::new(tool, &state["input"], None).starting(Vec::from_iter(child));
             Some(Event::Put {
                 key: id.to_owned(),
                 at,

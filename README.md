@@ -289,6 +289,7 @@ mph inbox                             # what waits for an answer
 mph keys 3 1                          # answer it
 mph prompt 3 now run all tests
 mph stop 3                            # stop what it does
+mph subagents 3                       # the agents it started, and what each does
 mph commands 3                        # what it offers under /
 mph model 3                           # the model and effort it uses
 mph model 3 gpt-6-sol --effort high   # go on with others

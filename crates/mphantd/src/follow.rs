@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout_at};
 
 use crate::Hub;
-use crate::terminals::{Terminals, Text};
+use crate::terminals::{Terminals, Text, parts};
 use crate::transcript::{self, Follower};
 use crate::transfer;
 
@@ -283,8 +283,9 @@ impl Hub {
         session: &str,
         limit: u32,
     ) -> Result<History> {
+        self.terminals.seek(session).await?;
         let followed = self.followed(session)?;
-        self.terminals.looked(session)?;
+        self.terminals.looked(parts(session).0)?;
         let writes = self.terminals.writes(session).unwrap_or_default();
         self.poll_session(session, followed.clone(), true, writes, true)
             .await;

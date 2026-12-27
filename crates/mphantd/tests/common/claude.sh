@@ -101,6 +101,19 @@ while IFS= read -r line; do
     note assistant "listed"
     echo "⏺ listed"
     ;;
+  delegate)
+    note user "$line"
+    entry assistant '{"type":"tool_use","id":"d1","name":"Agent","input":{"description":"Look at the parser"}}' 0
+    others="$folder/$id/subagents"
+    mkdir -p "$others"
+    echo '{"agentType":"Explore","description":"Look at the parser"}' >"$others/agent-a1.meta.json"
+    echo '{"type":"user","uuid":"s1","isSidechain":true,"timestamp":"2026-12-25T00:00:01Z","message":{"role":"user","content":"Read it"}}' >"$others/agent-a1.jsonl"
+    entry user '{"type":"tool_result","tool_use_id":"d1","content":"started"}' 2
+    sed -i.bak '$s/"message"/"toolUseResult":{"agentId":"a1"},"message"/' "$transcript"
+    rm "$transcript.bak"
+    note assistant "delegated"
+    echo "⏺ delegated"
+    ;;
   ask)
     dialog() { # the answer in words, and the hints
       printf '\033[H\033[2J%s\n  Ask · Colour\n\n  Which one?\n\n    1. Red\n       Like a rose\n  ❯ 2. %s\n\n  %s' "$rule" "$1" "$2"

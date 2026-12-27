@@ -13,6 +13,7 @@ mod live;
 mod model;
 mod once;
 mod shape;
+mod subagents;
 mod using;
 mod window;
 mod writes;
@@ -45,6 +46,7 @@ use crate::trees::Tree;
 use crate::{agents, files, status, transcript, trees, worktree};
 use commands::Offered;
 use live::{Live, Look, Told};
+pub(crate) use subagents::parts;
 use window::{Taken, Window};
 pub(crate) use writes::Text;
 
@@ -138,6 +140,8 @@ struct Inner {
     /// When something last happened in some session, for the keeper.
     stirred: Mutex<Instant>,
     stir: Notify,
+    /// The subagents of some agent have to be read.
+    crews: Notify,
     /// What sessions can be started with.
     offers: Offers,
     /// What the harnesses kept.
@@ -249,6 +253,7 @@ impl Terminals {
             look,
             stirred: Mutex::new(Instant::now()),
             stir: Notify::new(),
+            crews: Notify::new(),
             offers: Offers::new(shell.clone()),
             shell,
         };
@@ -256,6 +261,7 @@ impl Terminals {
         let (first, there) = oneshot::channel();
         tokio::spawn(this.clone().tend(looks, first));
         tokio::spawn(this.clone().keep());
+        tokio::spawn(this.clone().keep_subagents());
         tokio::spawn(this.clone().relearn());
         let _ = timeout(FIRST, there).await;
         this
@@ -948,8 +954,12 @@ impl Terminals {
     }
 
     /// Where the conversation of the session's agent is; none for a shell
-    /// and for an agent whose conversation the hub does not read.
+    /// and for an agent whose conversation the hub does not read. Of a subagent
+    /// by `<session>/<id>`.
     pub fn transcript(&self, session: &str) -> Result<Option<transcript::Reference>> {
+        if let (session, Some(subagent)) = parts(session) {
+            return self.subagent(session, subagent).map(Some);
+        }
         let terminal = self.terminal(session)?;
         let live = terminal.live();
         Ok(live
@@ -965,7 +975,7 @@ impl Terminals {
     /// Hears whenever something may have happened in the session: its terminal
     /// was read, or its agent told something itself. None when it is gone.
     pub(crate) fn signs(&self, session: &str) -> Option<watch::Receiver<()>> {
-        Some(self.terminal(session).ok()?.read.subscribe())
+        Some(self.terminal(parts(session).0).ok()?.read.subscribe())
     }
 
     /// The texts the session's agent wrote last, one of them perhaps still
@@ -1374,6 +1384,7 @@ impl Terminals {
         let settles = self.settle(host, id, &mut live, now);
         let Look {
             told,
+            crew,
             stirs,
             state,
             size,
@@ -1425,6 +1436,9 @@ impl Terminals {
         terminal.read.send_replace(());
         if stirs {
             self.stir();
+        }
+        if crew {
+            self.0.crews.notify_one();
         }
         self.publish_one(&terminal);
         [settles, again].into_iter().flatten().min()
