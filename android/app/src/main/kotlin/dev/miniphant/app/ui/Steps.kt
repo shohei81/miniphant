@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,6 +59,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.language
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -299,7 +301,8 @@ fun StepSheet(
 @Composable
 private fun StepFacts(message: ChatMessage, waits: Boolean) {
     val japanese = isJapanese()
-    val began = remember(message.at) { DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(message.at * 1000)) }
+    val language = LocalResources.current.language
+    val began = remember(message.at, language) { DateFormat.getTimeInstance(DateFormat.MEDIUM, language).format(Date(message.at * 1000)) }
     val took = when {
         waits -> null
         message.done -> message.step?.tookMs?.let { durationText(it, japanese) }

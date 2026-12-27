@@ -37,6 +37,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.R
 import dev.miniphant.app.Turn
 import dev.miniphant.app.describeStatus
+import dev.miniphant.app.language
 import dev.miniphant.app.turnsOf
 import java.text.DateFormat
 import java.util.Date
@@ -184,7 +185,8 @@ private fun RunsNow(message: ChatMessage, onOpen: () -> Unit) {
 /** What the user said that began the turn, and when. */
 @Composable
 private fun TurnHead(turn: Turn) {
-    val time = remember(turn.at) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(turn.at * 1000)) }
+    val language = LocalResources.current.language
+    val time = remember(turn.at, language) { DateFormat.getTimeInstance(DateFormat.SHORT, language).format(Date(turn.at * 1000)) }
     Row(
         Modifier.padding(top = Theme.space.x18, bottom = Theme.space.x4),
         horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),

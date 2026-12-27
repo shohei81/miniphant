@@ -130,7 +130,7 @@ fun MachineState.state(resources: Resources): String {
         is Status.Retrying -> if (since == null) {
             resources.getString(R.string.machine_unreachable)
         } else {
-            resources.getString(R.string.machine_unreachable_since, since(since, System.currentTimeMillis()))
+            resources.getString(R.string.machine_unreachable_since, since(since, System.currentTimeMillis(), resources.language))
         }
         Status.Outdated -> resources.getString(R.string.machine_old)
         Status.Rejected -> resources.getString(R.string.machine_unpaired)
@@ -144,7 +144,7 @@ fun MachineState.state(resources: Resources): String {
 }
 
 /** A moment as people name it: its time today, its weekday this week, else its date. */
-fun since(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+fun since(at: Long, now: Long, locale: Locale, zone: ZoneId = ZoneId.systemDefault()): String {
     val then = Instant.ofEpochMilli(at).atZone(zone)
     val days = ChronoUnit.DAYS.between(then.toLocalDate(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
     return when {

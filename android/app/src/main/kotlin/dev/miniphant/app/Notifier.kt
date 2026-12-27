@@ -147,6 +147,13 @@ class Notifier(
     var inFront = false
 
     init {
+        nameChannels()
+        for (channel in goneChannels) manager.deleteNotificationChannel(channel)
+        scope.launch { habits.locks.flow.drop(1).collect { postAllAgain() } }
+    }
+
+    /** Android's settings list them in the language they were last named in. */
+    private fun nameChannels() {
         for (kind in NotificationKind.entries) {
             manager.createNotificationChannel(
                 NotificationChannelCompat.Builder(kind.channel, kind.importance)
@@ -156,8 +163,12 @@ class Notifier(
                     .build(),
             )
         }
-        for (channel in goneChannels) manager.deleteNotificationChannel(channel)
-        scope.launch { habits.locks.flow.drop(1).collect { lockChanged() } }
+    }
+
+    /** The app speaks another language from now on: what waits is said in it, too. */
+    fun languageChanged() {
+        nameChannels()
+        postAllAgain()
     }
 
     /** Whether Android lets notifications of [kind] show: the app's are on, and so is that channel. */
@@ -387,9 +398,9 @@ class Notifier(
             null -> false
         }
 
-    /** The app is locked from now on, or no longer: what stands there loses its answers or gets them back. */
+    /** Makes what waits anew: with the app locked it loses its answers, and gets them back afterwards. */
     @Synchronized
-    private fun lockChanged() {
+    private fun postAllAgain() {
         val standing = manager.activeNotifications.mapNotNullTo(HashSet()) { shown -> shown.tag.takeIf { shown.id == WAITING_ID } }
         for (key in blocked) if (key.tag in standing) postAgain(key, problem = null)
     }

@@ -29,7 +29,7 @@ class AnswerReceiver : BroadcastReceiver() {
         )
         if (app.habits.locks.value) {
             // From a notification older than the app's lock.
-            app.notifier.unanswered(session, context.getString(R.string.answer_in_app))
+            app.notifier.unanswered(session, app.speaking.getString(R.string.answer_in_app))
             return
         }
         val seen = intent.getStringExtra(EXTRA_SEEN) ?: return
@@ -46,12 +46,12 @@ class AnswerReceiver : BroadcastReceiver() {
                     app.hubs.machines.first { machines ->
                         machines.find { it.id == session.machineId }?.status.let { it == null || it is Status.Connected }
                     }
-                    app.questions.answer(session, seen, choice, words)?.let(context::getString)
+                    app.questions.answer(session, seen, choice, words)?.let(app.speaking::getString)
                 }
             } catch (e: HubException) {
                 e.message.orEmpty()
             } catch (_: TimeoutCancellationException) {
-                context.getString(R.string.answer_unsent)
+                app.speaking.getString(R.string.answer_unsent)
             }
             if (problem != null) app.notifier.unanswered(session, problem) else app.notifier.answered(session)
             pending.finish()

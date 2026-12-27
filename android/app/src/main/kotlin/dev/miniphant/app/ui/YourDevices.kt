@@ -31,6 +31,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.News
 import dev.miniphant.app.R
+import dev.miniphant.app.language
 import dev.miniphant.app.listed
 import dev.miniphant.app.since
 import kotlinx.coroutines.launch
@@ -349,7 +350,7 @@ private fun addedText(device: CircleDevice): String? {
 
 /** [at] is in seconds since the Unix epoch, as the machines tell it. */
 @Composable
-private fun day(at: ULong): String = since(at.toLong() * 1000, System.currentTimeMillis(), locale = LocalResources.current.configuration.locales[0])
+private fun day(at: ULong): String = since(at.toLong() * 1000, System.currentTimeMillis(), LocalResources.current.language)
 
 @Composable
 private fun seenText(device: DeviceInfo?): String? = when {

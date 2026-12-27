@@ -112,7 +112,7 @@ fun QuotaWindow.name(resources: Resources): String {
 /** When something at [at], in seconds since the Unix epoch, starts over: a time, with its day unless that is today. */
 fun Resources.startsOver(at: ULong, now: Long): String {
     val zone = ZoneId.systemDefault()
-    val locale = configuration.locales[0]
+    val locale = language
     val then = Instant.ofEpochSecond(at.toLong()).atZone(zone)
     val today = Instant.ofEpochSecond(now).atZone(zone).toLocalDate()
     val pattern = DateFormat.getBestDateTimePattern(locale, if (then.toLocalDate() == today) "jm" else "EEEMMMdjm")

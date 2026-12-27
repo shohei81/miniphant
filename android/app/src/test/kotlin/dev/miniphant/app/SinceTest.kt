@@ -9,7 +9,7 @@ import org.junit.Test
 class SinceTest {
     private fun at(day: Int, hour: Int) = ZonedDateTime.of(2026, 3, day, hour, 5, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
 
-    private fun said(day: Int, hour: Int) = since(at(day, hour), at(20, 1), ZoneOffset.UTC, Locale.GERMANY)
+    private fun said(day: Int, hour: Int) = since(at(day, hour), at(20, 1), Locale.GERMANY, ZoneOffset.UTC)
 
     @Test
     fun a_moment_is_named_as_far_as_it_is_away() {

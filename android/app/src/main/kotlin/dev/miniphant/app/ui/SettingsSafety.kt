@@ -53,6 +53,7 @@ import dev.miniphant.app.R
 import dev.miniphant.app.SshKey
 import dev.miniphant.app.SshKeys
 import dev.miniphant.app.Updates
+import dev.miniphant.app.language
 import dev.miniphant.app.shortFingerprint
 import dev.miniphant.app.stepOut
 import java.io.IOException
@@ -502,7 +503,8 @@ fun LicencesPage(onBack: () -> Unit) {
 fun LogPage(log: ConnectionLog, onBack: () -> Unit) {
     val context = LocalContext.current
     val entries by log.entries.collectAsStateWithLifecycle()
-    val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM) }
+    val language = LocalResources.current.language
+    val format = remember(language) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, language) }
     Page(
         top = {
             DetailBar(stringResource(R.string.connection_log), onBack, actions = if (entries.isEmpty()) {

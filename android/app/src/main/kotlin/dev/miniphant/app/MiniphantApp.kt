@@ -7,6 +7,7 @@ import android.net.Network
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -25,6 +26,9 @@ class MiniphantApp : Application() {
     lateinit var notifier: Notifier
         private set
     lateinit var appearance: Appearance
+        private set
+    /** The app in its own language, for what it says without a screen. */
+    lateinit var speaking: Speaking
         private set
     lateinit var habits: Habits
         private set
@@ -47,16 +51,17 @@ class MiniphantApp : Application() {
     override fun onCreate() {
         super.onCreate()
         appearance = Appearance(this)
+        speaking = Speaking(this, appearance.language)
         habits = Habits(this)
         lock = Lock(this, habits)
         sshKeys = SshKeys(this)
         phone = ThisPhone(this, habits.mark)
-        hubs = HubRepository(MachineStore(this), SealedDevices(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
+        hubs = HubRepository(MachineStore(this), SealedDevices(this), phone, sshKeys, scope, log) { it.describeStatus(speaking.resources) }
         shells = Shells(hubs, habits)
         sent = SentFiles(cacheDir, hubs::download)
-        drafts = Drafts(this, hubs, sent, scope)
+        drafts = Drafts(speaking, hubs, sent, scope)
         questions = Questions(hubs::question, hubs::answer, scope)
-        notifier = Notifier(this, hubs, habits, scope)
+        notifier = Notifier(speaking, hubs, habits, scope)
         updates = Updates(this, habits, scope, log)
         scope.launch {
             hubs.machines.collect { machines ->
@@ -65,6 +70,7 @@ class MiniphantApp : Application() {
                 updates.machinesChanged(machines)
             }
         }
+        scope.launch { appearance.language.flow.drop(1).collect { notifier.languageChanged() } }
         scope.launch { questions.asked.collect(notifier::questionsChanged) }
         scope.launch { hubs.asks.collect(notifier::asksChanged) }
         scope.launch { hubs.yours.state.collect { notifier.joiningChanged(it.joining) } }
