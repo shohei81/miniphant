@@ -111,6 +111,11 @@ pub struct Terminal {
     dark: Cell<bool>,
     /// The size this device wants; the terminal may have another device's.
     wanted: Cell<Option<Viewport>>,
+    follows: Cell<bool>,
+    /// The hub has told its size.
+    told: Cell<bool>,
+    /// The last size it had behind a conversation that is too small there.
+    small: Cell<Option<Size>>,
     link: RefCell<Option<mphant_client::Terminal>>,
     /// Which connection of the machine `link` belongs to.
     generation: Cell<u64>,
@@ -145,6 +150,9 @@ impl Terminal {
             }),
             dark: Cell::new(false),
             wanted: Cell::new(None),
+            follows: Cell::new(true),
+            told: Cell::new(false),
+            small: Cell::new(None),
             link: RefCell::new(None),
             generation: Cell::new(0),
             detached: RefCell::new(None),
@@ -206,6 +214,8 @@ impl Terminal {
                     self.screen.borrow_mut().resize(size);
                     self.vte.set_size(size.cols.into(), size.rows.into());
                 }
+                self.told.set(true);
+                self.settle();
                 if self.state.replace(state.clone()) != state {
                     (self.changed)(self, Change::State);
                 }
@@ -264,18 +274,54 @@ impl Terminal {
         )
     }
 
-    /// Whether it is known how large it can be on this device.
+    /// Whether its size here is known, or does not matter.
     pub fn sized(&self) -> bool {
-        self.wanted.get().is_some()
+        !self.follows.get() || self.wanted.get().is_some()
+    }
+
+    /// Whether it takes the size of its window. Else it is behind a
+    /// conversation, where nobody sees it. True when that is new.
+    pub fn set_follows(&self, follows: bool) -> bool {
+        let is_new = self.follows.replace(follows) != follows;
+        if is_new {
+            self.wanted.set(None);
+            self.small.set(None);
+            if !follows && let Some(link) = &*self.link.borrow() {
+                link.release();
+            }
+            self.settle();
+        }
+        is_new
+    }
+
+    /// Behind a conversation it stays as large as it is, unless the agent has
+    /// too little room there to draw what the hub reads. That is asked for once
+    /// for each size: a device that takes it back shows it.
+    fn settle(&self) {
+        if self.follows.get() || !self.told.get() {
+            return;
+        }
+        let has = self.screen.borrow().size();
+        let right = Size::unseen(Some(has));
+        if right != has && self.small.replace(Some(has)) != Some(has) {
+            self.resize(self.viewport(right));
+        }
+    }
+
+    fn viewport(&self, size: Size) -> Viewport {
+        Viewport {
+            cols: size.cols,
+            rows: size.rows,
+            dark: self.dark.get(),
+        }
     }
 
     /// The window has room for `size` now.
     pub fn fit(&self, size: Size) {
-        let viewport = Viewport {
-            cols: size.cols,
-            rows: size.rows,
-            dark: self.dark.get(),
-        };
+        if !self.follows.get() {
+            return;
+        }
+        let viewport = self.viewport(size);
         if self.wanted.replace(Some(viewport)) != Some(viewport) {
             self.resize(viewport);
         }

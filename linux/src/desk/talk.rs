@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
-use mphant_desk::{Click, Part, Scroll, Window, WindowId};
+use mphant_desk::{Click, Message, Part, Scroll, Window, WindowId};
 
 use super::asked::Asked;
 use super::composer::{Composer, Given};
@@ -57,10 +57,12 @@ pub struct Talk {
     activity: gtk::Label,
     /// How many subagents are at work.
     crew: gtk::Label,
+    notice: gtk::Box,
+    noticed: RefCell<Option<Message>>,
     mark: Icon,
     title: gtk::Label,
     /// The keys that lead out of the agent's terminal.
-    leave: gtk::Box,
+    leave: gtk::Button,
     leaves: RefCell<String>,
     window: Cell<WindowId>,
     on_click: Callback<dyn Fn(Click)>,
@@ -91,6 +93,14 @@ impl Talk {
         content.append(&Icon::new("chevron-right", 14));
         crew_line.set_child(Some(&content));
 
+        // That the agent shows something of its own, and the key that opens it.
+        let notice_line = gtk::Button::new();
+        notice_line.add_css_class("desk-crew");
+        notice_line.set_focusable(false);
+        notice_line.set_halign(gtk::Align::Start);
+        let notice = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        notice_line.set_child(Some(&notice));
+
         let composer = Composer::new();
         let question = QuestionCard::new();
         let offers = Rows::new(OFFERS, Kind::Offer);
@@ -111,11 +121,15 @@ impl Talk {
         let title = label(&["desk-popup-title"], pango::EllipsizeMode::End);
         title.set_hexpand(true);
         top.append(&title);
-        let leave = super::keys("");
-        leave.set_tooltip_text(Some(tr(
-            "Leave the agent’s screen",
-            "エージェントの画面から抜ける",
-        )));
+        let says = tr("Leave the agent’s screen", "エージェントの画面から抜ける");
+        let leave = gtk::Button::builder()
+            .child(&super::keys(""))
+            .focusable(false)
+            .valign(gtk::Align::Center)
+            .tooltip_text(says)
+            .css_classes(["desk-quiet"])
+            .build();
+        crate::widgets::name(&leave, says);
         top.append(&leave);
         popup.append(&top);
 
@@ -124,6 +138,7 @@ impl Talk {
             messages: messages.clone().upcast(),
             activity: doing.upcast(),
             crew: crew_line.clone().upcast(),
+            notice: notice_line.clone().upcast(),
             composer: composer.root.clone().upcast(),
             question: question.root.clone(),
             offers: offers.root.clone().upcast(),
@@ -144,6 +159,8 @@ impl Talk {
             offers,
             activity,
             crew,
+            notice,
+            noticed: RefCell::default(),
             mark,
             title,
             leave,
@@ -160,6 +177,27 @@ impl Talk {
                 let window = talk.window.get();
                 talk.click(Click::Subagents { window });
             }
+        });
+        let weak = Rc::downgrade(&talk);
+        notice_line.connect_clicked(move |_| {
+            // It goes once that is open: not while it is still at work.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(talk) = weak.upgrade() {
+                    let window = talk.window.get();
+                    talk.click(Click::Screen { window });
+                }
+            });
+        });
+        let weak = Rc::downgrade(&talk);
+        talk.leave.connect_clicked(move |_| {
+            // The popup goes with it: not while its button is still at work.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(talk) = weak.upgrade() {
+                    talk.click(Click::Away);
+                }
+            });
         });
         talk.listen();
         talk
@@ -221,7 +259,7 @@ impl Talk {
 
     pub fn show_leave(&self, keys: &str) {
         if *self.leaves.borrow() != keys {
-            super::set_keys(&self.leave, keys);
+            self.leave.set_child(Some(&super::keys(keys)));
             self.leaves.replace(keys.to_owned());
         }
         self.leave.set_visible(!keys.is_empty());
@@ -243,6 +281,16 @@ impl Talk {
             crate::widgets::name(&parts.crew, crew);
         }
         parts.crew.set_visible(window.subagents.is_some());
+        if *self.noticed.borrow() != window.notice {
+            if let Some(notice) = &window.notice {
+                super::sentence(&self.notice, &notice.text, &notice.keys);
+                let says = super::spoken(&notice.text);
+                crate::widgets::name(&parts.notice, &says);
+                crate::widgets::announce(&parts.notice, &says);
+            }
+            self.noticed.replace(window.notice.clone());
+        }
+        parts.notice.set_visible(window.notice.is_some());
 
         match &window.question {
             Some(question) => self.question.show(question),
@@ -456,6 +504,7 @@ mod place {
         pub messages: gtk::Widget,
         pub activity: gtk::Widget,
         pub crew: gtk::Widget,
+        pub notice: gtk::Widget,
         pub composer: gtk::Widget,
         pub question: Asked,
         pub offers: gtk::Widget,
@@ -464,11 +513,12 @@ mod place {
 
     impl Parts {
         /// The last one on top.
-        pub fn all(&self) -> [&gtk::Widget; 7] {
+        pub fn all(&self) -> [&gtk::Widget; 8] {
             [
                 &self.messages,
                 &self.activity,
                 &self.crew,
+                &self.notice,
                 &self.composer,
                 self.question.upcast_ref(),
                 &self.offers,
@@ -532,7 +582,7 @@ mod place {
             // From the bottom up; the messages get what is left.
             let bottom = height - MARGIN;
             let mut top = bottom;
-            let over: i32 = [&parts.crew, &parts.activity]
+            let over: i32 = [&parts.notice, &parts.crew, &parts.activity]
                 .into_iter()
                 .filter(|part| part.should_layout())
                 .map(|part| tall(part, wide) + GAP)
@@ -540,6 +590,7 @@ mod place {
             for part in [
                 &parts.composer,
                 parts.question.upcast_ref(),
+                &parts.notice,
                 &parts.crew,
                 &parts.activity,
             ] {

@@ -688,6 +688,7 @@ impl App {
             };
             (chat && session.is_some_and(|s| s.chat), note, comes)
         };
+        let turns = terminal.set_follows(window.follows);
         // One the hub refused waits for its turn (`attach_again`).
         let generation = self
             .state
@@ -697,8 +698,9 @@ impl App {
         if !terminal.refused(generation) {
             self.attach(&terminal);
         }
-        if pane.chat.replace(chat) != chat {
-            self.fit_soon(pane);
+        if pane.chat.replace(chat) != chat || turns {
+            // What is on show from now on has its size at once.
+            self.fit(pane);
         }
         // Moves between the two ways to show a session, and stays the same
         // terminal in both.

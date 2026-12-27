@@ -393,8 +393,12 @@ impl App {
         self.open_in(window, machine, command);
     }
 
-    /// The size a terminal gets in a window, as a conversation or alone.
+    /// The size a terminal gets in a window, behind a conversation or alone.
     fn viewport(&self, window: WindowId, chat: bool) -> Option<Viewport> {
+        // Nobody sees it behind its conversation.
+        if chat {
+            return Some(self.viewport_of(mphant_term::Size::unseen(None)));
+        }
         let frame = self
             .desk
             .borrow()
@@ -404,7 +408,7 @@ impl App {
             .find(|w| w.id == window)
             .map(|w| w.frame);
         frame.map(|frame| {
-            let size = self.terminal_size(frame.width as i32, frame.height as i32, chat);
+            let size = self.terminal_size(frame.width as i32, frame.height as i32, false);
             self.viewport_of(size)
         })
     }

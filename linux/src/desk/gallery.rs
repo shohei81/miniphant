@@ -1444,6 +1444,21 @@ fn gallery() {
             &[],
         )
     });
+    for (name, width) in [("talk-notice", 960), ("talk-notice-narrow", 330)] {
+        gallery.shoot(name, width, 320, || {
+            conversation(
+                |window| {
+                    window.notice = Some(Message {
+                        text: "Claude Code shows a screen of its own: ⇥ opens it".into(),
+                        keys: vec![(39, 40)],
+                        error: false,
+                        command: "agent.dialog".into(),
+                    });
+                },
+                &[],
+            )
+        });
+    }
     for whole in [false, true] {
         let name = if whole {
             "talk-popup-whole"

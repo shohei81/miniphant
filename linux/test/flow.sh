@@ -241,6 +241,42 @@ at "Ctrl+H goes to the left" "NORMAL*1 miniphant*"
 key ctrl+l
 at "Ctrl+L to the right" "NORMAL*2 dotfiles*"
 
+# 11c. What nobody sees of an agent has nothing to do with its window.
+small() { # how many agents have less room than their screen needs
+    for agent in $(pgrep -f "$HOME/bin/claude"); do
+        stty -F "/proc/$agent/fd/0" size
+    done 2>/dev/null | awk '$1 < 24 || $2 < 80' | wc -l
+}
+key ctrl+w 2 0 bar
+sleep 3
+is "agents keep their size behind narrow conversations" "$(small)" 0
+at "which stay conversations" "NORMAL*2 dotfiles*"
+shot narrow-agent
+key ctrl+w equal
+key i
+say "/config"
+key Escape Return
+sleep 3.5
+own=$(either "a screen of its own" "独自の画面を表示")
+at "what one asked the agent for comes up" "PROGRAM*"
+key ctrl+backslash ctrl+n
+sleep 0.8
+shows "that an agent shows something of its own is said" "$own"
+shot notice
+press "$own" button
+sleep 0.5
+at "a click opens it" "PROGRAM*"
+key ctrl+backslash ctrl+n
+sleep 0.8
+shows "and it stays in reach" "$own"
+key Tab
+sleep 0.8
+at "of its key, too" "PROGRAM*"
+key Escape
+sleep 2
+hides "until the agent has done with it" "$own"
+at "and the conversation is back" "NORMAL*2 dotfiles*"
+
 # 3. and 5. A session ends, and comes back where it was.
 key colon
 sleep 0.3
