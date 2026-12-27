@@ -67,6 +67,8 @@ public final class HubSession: Identifiable {
     @ObservationIgnored private var reportedName: String?
     /// Whether this device may type and start sessions there.
     public private(set) var control = true
+    /// The protocol the hub speaks, as it said last; 0 until then.
+    public private(set) var hubProtocol: UInt32 = 0
     /// Whether the hub has listed its sessions since the machine was paired
     /// or the app started; until it has, one that is not listed has not
     /// ended.
@@ -304,6 +306,15 @@ public final class HubSession: Identifiable {
     /// can go on with, the one used last first.
     public func conversations(limit: UInt32 = 300) async throws -> [Conversation] {
         try await liveHub().conversations(limit: limit)
+    }
+
+    /// Those of them in which the user or the agent said `words`, the one used
+    /// last first, as far as two seconds go. Only for a hub of protocol 21. A
+    /// new search has the one before refused.
+    public func findConversations(_ words: String, limit: UInt32 = 50) async throws
+        -> FoundConversations
+    {
+        try await liveHub().findConversations(query: words, limit: limit)
     }
 
     /// Has the session's agent go on with another model or effort; what is
@@ -718,6 +729,7 @@ public final class HubSession: Identifiable {
             let free = freeMachineName(name: machine.name, taken: otherNames?() ?? [])
             if hubName != free { hubName = free }
         }
+        if hubProtocol != machine.protocol { hubProtocol = machine.protocol }
         if control != machine.control { control = machine.control }
         if !control, devices != nil { devices = nil }
         if sessions != machine.sessions { sessions = machine.sessions }

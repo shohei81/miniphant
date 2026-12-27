@@ -67,6 +67,7 @@ struct HomeView: View {
             }
             .plainRow()
             ForEach(machines) { machine in section(machine) }
+            if machines.contains(where: \.listsConversations) { earlier.plainRow() }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -141,6 +142,26 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// Leads to the conversations that have no session any more, with what is
+    /// looked for here.
+    private var earlier: some View {
+        Button {
+            model.path.append(.earlier(query: query))
+        } label: {
+            HStack(spacing: Space.x12) {
+                Icon(.history).foregroundStyle(Theme.secondary)
+                    .frame(minWidth: Size.tile, minHeight: Size.tile)
+                Text("Earlier conversations").type(.content).foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+                Leads()
+            }
+            .frame(minHeight: Size.session)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SessionRowStyle())
+        .padding(.top, Space.x8)
     }
 
     // MARK: - By machine
@@ -305,7 +326,7 @@ private struct SessionRow: View {
     }
 }
 
-private struct SessionRowStyle: ButtonStyle {
+struct SessionRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }

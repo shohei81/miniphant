@@ -132,6 +132,7 @@ private struct ScreenView: View {
             }
         case .newSession(let machine, let folder):
             NewSessionView(model: model, preferred: machine, folder: folder)
+        case .earlier(let query): EarlierView(model: model, query: query)
         case .machine(let id):
             if let machine = model.machine(id: id) { MachinePage(model: model, machine: machine) }
         case .check(let id):

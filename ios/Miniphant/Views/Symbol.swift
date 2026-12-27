@@ -52,6 +52,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case gitBranch = "git-branch"
     case globe
     case gripVertical = "grip-vertical"
+    case history
     case image
     case info
     case keyRound = "key-round"

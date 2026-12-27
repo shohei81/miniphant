@@ -32,6 +32,10 @@ It has the pages, the order and the words of the Android app. One icon family
   search field, the filters All, Waiting, Working and Finished, and one mark
   each (spinner, unseen dot, or age). A swipe or a long press opens the
   terminal or the changes, renames or closes.
+- **Earlier conversations**, at the end of that list: what the agents of all
+  machines kept, also of sessions that have ended, found by title, folder and
+  agent and, from three letters on, by what was said in them. A tap goes on
+  with one, or to the session that has it open.
 - **Machines**: each with its state, its agents' usage and a switch that
   leaves it out. Its page checks the connection, says how the machine is
   reached (on the same network, over Tailscale, over SSH), opens a shell, begins a

@@ -74,6 +74,8 @@ enum Screen: Hashable {
     case changes(SessionRef)
     /// On `machine` and in `folder` where they are given.
     case newSession(machine: UUID?, folder: String?)
+    /// Those that agents kept; `query` is looked for first.
+    case earlier(query: String)
     case machine(UUID)
     case check(UUID)
     /// A new one, or connecting this one again.
@@ -155,10 +157,14 @@ extension Session {
     /// Whether every word of `query` is somewhere in what is known of the
     /// session, in any case.
     func matches(_ query: String) -> Bool {
-        let known = [name, agent, title, repo, branch, cwd].compactMap { $0 }
-            .joined(separator: "\n")
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy {
-            known.localizedStandardContains($0)
-        }
+        hasWords(query, in: [name, agent, title, repo, branch, cwd])
+    }
+}
+
+/// Whether every word of `query` is somewhere in what is known, in any case.
+func hasWords(_ query: String, in known: [String?]) -> Bool {
+    let known = known.compactMap { $0 }.joined(separator: "\n")
+    return query.split(whereSeparator: \.isWhitespace).allSatisfy {
+        known.localizedStandardContains($0)
     }
 }

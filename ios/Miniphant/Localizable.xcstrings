@@ -1397,6 +1397,16 @@
         }
       }
     },
+    "Earlier conversations" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前の会話"
+          }
+        }
+      }
+    },
     "Edited" : {
       "localizations" : {
         "ja" : {
@@ -1713,6 +1723,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "表示するキー"
+          }
+        }
+      }
+    },
+    "In what was said" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話の中"
           }
         }
       }
@@ -2417,6 +2437,16 @@
         }
       }
     },
+    "No earlier conversations" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前の会話はありません"
+          }
+        }
+      }
+    },
     "No folder matches. Browse, or type a path that starts with / or ~." : {
       "localizations" : {
         "ja" : {
@@ -2783,6 +2813,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "展開する"
+          }
+        }
+      }
+    },
+    "open" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いています"
           }
         }
       }
@@ -3243,6 +3283,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コマンドを読み込んでいます…"
+          }
+        }
+      }
+    },
+    "Reading the conversations…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話を読み込み中…"
           }
         }
       }
@@ -4253,6 +4303,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "テーマ"
+          }
+        }
+      }
+    },
+    "There may be more." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかにもあるかもしれません。"
           }
         }
       }
