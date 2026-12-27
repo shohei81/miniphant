@@ -150,10 +150,9 @@ class TerminalView(context: Context) : View(context) {
         if (back > 0f && total > lastTotal) back += (total - lastTotal) * cellHeight
         lastTotal = total
         if (layout != Layout.Fit) measureCells()
-        // In Vim's Normal mode keys are commands: the keyboard is asked for plain letters.
         val now = terminal?.state?.typing
         if (now != typing) {
-            val matters = (now == Typing.NORMAL) != (typing == Typing.NORMAL)
+            val matters = now.variation != typing.variation
             typing = now
             if (matters && hasFocus()) keyboard().restartInput(this)
         }
@@ -731,8 +730,7 @@ class TerminalView(context: Context) : View(context) {
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
-        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-            if (typing == Typing.NORMAL) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else 0
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or typing.variation
         info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
         composing = ""
         sent = ""
@@ -846,6 +844,15 @@ class TerminalView(context: Context) : View(context) {
         private val composed = setOf("ja", "zh", "ko")
     }
 }
+
+/** The kind of text a keyboard is asked for. Commands are to stay as they are typed, which keyboards do only with an address. */
+private val Typing?.variation: Int
+    get() = when (this) {
+        // Keys are commands themselves: plain letters.
+        Typing.NORMAL -> InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        Typing.PLAIN, Typing.INSERT -> InputType.TYPE_TEXT_VARIATION_NORMAL
+        else -> InputType.TYPE_TEXT_VARIATION_URI
+    }
 
 /** Pixels of a text size of 1 sp. */
 private fun android.util.DisplayMetrics.scaledDensityOf(fontScale: Float): Float = density * fontScale
