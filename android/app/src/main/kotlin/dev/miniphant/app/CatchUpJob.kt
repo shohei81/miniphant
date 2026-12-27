@@ -20,6 +20,10 @@ private const val PERIOD_MILLIS = 15 * 60 * 1000L
 private const val CONNECT_MILLIS = 30_000L
 private const val SETTLE_MILLIS = 3_000L
 
+/** Whether each of these machines has answered, or will not before the user does something about it. */
+val List<MachineState>.settled: Boolean
+    get() = none { it.active && (it.status is Status.Connecting || it.status is Status.Retrying) }
+
 /**
  * Lets the app catch up with its machines now and then when [HubService]
  * is not running: Android stopped the process, and did not let the service
@@ -38,7 +42,7 @@ class CatchUpJob : JobService() {
             HubService.startIfAllowed(app)
             app.hubs.reconnect()
             withTimeoutOrNull(CONNECT_MILLIS) {
-                app.hubs.machines.first { machines -> machines.all { it.status !is Status.Connecting && it.status !is Status.Retrying } }
+                app.hubs.machines.first { it.settled }
             }
             delay(SETTLE_MILLIS)
             jobFinished(params, false)
@@ -54,7 +58,7 @@ class CatchUpJob : JobService() {
     companion object {
         private const val ID = 1
 
-        /** Keeps the job scheduled while a machine is paired. Scheduling it again would restart its period. */
+        /** Keeps the job scheduled while a machine is [MachineState.active]. Scheduling it again would restart its period. */
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             if (scheduler.getPendingJob(ID) != null) return

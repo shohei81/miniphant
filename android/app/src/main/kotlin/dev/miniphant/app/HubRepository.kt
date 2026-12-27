@@ -89,6 +89,10 @@ data class MachineState(
 ) {
     val name: String get() = localName ?: hubName ?: ssh?.substringAfter('@').orEmpty()
     val connected: Boolean get() = on && status is Status.Connected
+
+    /** This phone connects to it, now or once it is back. Any other stays [Status.Connecting] until the user does something. */
+    val active: Boolean get() = on && !pairAgain
+
     val sessions: List<Session> get() = snapshot?.sessions.orEmpty()
 
     /** The hub said this phone may watch and read but not type into sessions. */

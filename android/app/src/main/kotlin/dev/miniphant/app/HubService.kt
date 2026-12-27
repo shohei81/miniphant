@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
  * Keeps the process, and with it the hub connections in [MiniphantApp],
  * alive while the app is in the background, so a session that starts waiting
  * for the user can still raise a notification. Runs for as long as a machine
- * is paired.
+ * is [MachineState.active].
  */
 class HubService : Service() {
     private val scope = MainScope()
@@ -47,7 +47,7 @@ class HubService : Service() {
         scope.launch {
             app.hubs.machines.collect { machines ->
                 val manager = NotificationManagerCompat.from(this@HubService)
-                if (machines.isEmpty()) {
+                if (machines.none { it.active }) {
                     stopSelf()
                 } else if (manager.areNotificationsEnabled()) {
                     manager.notify(NOTIFICATION_ID, app.notifier.connection(machines))

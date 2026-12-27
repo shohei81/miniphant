@@ -60,12 +60,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { app.habits.locks.flow.collect(::hideInRecents) }
         lifecycleScope.launch {
             // A foreground service may only be started while the app is
-            // visible, which is also when the first machine gets paired.
+            // visible, which is also when the first machine gets paired or
+            // is taken back in.
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // Someone is looking: do not make them wait out a backoff.
                 app.hubs.reconnect()
-                app.hubs.machines.map { it.isNotEmpty() }.distinctUntilChanged().collect { paired ->
-                    if (paired) {
+                app.hubs.machines.map { machines -> machines.any { it.active } }.distinctUntilChanged().collect { active ->
+                    if (active) {
                         HubService.start(this@MainActivity)
                         CatchUpJob.schedule(this@MainActivity)
                     } else {

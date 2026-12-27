@@ -276,9 +276,12 @@ class ReplacedReceiver : BroadcastReceiver() {
             app.habits.updateAsked.value = null
             app.notifier.updated()
         }
-        if (app.hubs.machines.value.isNotEmpty()) {
+        if (app.hubs.machines.value.any { it.active }) {
             HubService.startIfAllowed(app)
             CatchUpJob.schedule(app)
+        } else {
+            // The old version may have left it scheduled.
+            CatchUpJob.cancel(app)
         }
     }
 }
