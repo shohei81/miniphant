@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withStarted
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
@@ -455,6 +456,8 @@ private fun ConversationScreen(
         val returned = draft.returned
         LaunchedEffect(returned) {
             if (returned == null) return@LaunchedEffect
+            // It stands for a moment only, so somebody has to be looking.
+            lifecycle.withStarted {}
             commands.report(
                 when (returned) {
                     // A harness may ask something before its first message, such as whether to trust the folder.
