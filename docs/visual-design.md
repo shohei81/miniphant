@@ -96,7 +96,7 @@ The row the keyboard is on has `pressed`, 4 inside the card, radius 12.
 | on accent | `#FFFFFF` | `#151517` | the label on it |
 | accent soft | `#DEE7F9` | `#2D394F` | the selection in a text |
 | attention | `#B26205` | `#F7AD31` | it waits for you: the dot, the shield of an approval; never text |
-| program | `#9B5504` | `#F7AD31` | the ground of Program, and its name |
+| program | `#9B5504` | `#F7AD31` | the ground of Program, and its name; a context that is nearly full |
 | danger, removed | `#C82323` | `#F57E7E` | it failed, or it ends something; `−` in changes |
 | added | `#147739` | `#4ED17E` | `+` in changes; a machine that is connected; the ground of Insert |
 | magenta | `#9333C7` | `#C99BF5` | the ground of Visual |
@@ -481,10 +481,12 @@ inside. The attachments as the tiles of a message, each with `x` (12) in a
 circle of 18 on `raised`, 4 from its upper right corner; the text, with the
 placeholder in tertiary; then one quiet row in secondary 12: the agent with its
 mark (14), its model and its effort, each a flat button of 28 with
-`chevron-down` behind it that lists the others; what else the agent says of
-itself, `5% · auto mode on`, cut first where there is little room; and at the
-right two icon buttons of 28, attach and send. While a message waits for an agent
-that starts, the row says so instead.
+`chevron-down` behind it that lists the others; how full its context is, `42 %`;
+what else the agent says of itself, `auto mode on`, cut first where there is
+little room; and at the right two icon buttons of 28, attach and send. From 80 %
+on the context is a flat button too: `gauge` in `attention` and, in `program`,
+`Context 85 % full · /compact`, or `85 %` alone where that has no room. While a
+message waits for an agent that starts, the row says so instead.
 Send is on the accent when there is something to send, on the fill otherwise;
 while the agent works and the text is empty it is a stop square. The composer
 grows to two fifths of the window, then its text scrolls. In Insert mode it has

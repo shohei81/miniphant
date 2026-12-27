@@ -217,6 +217,7 @@ private struct WithComposer<Messages: View>: View {
                     },
                     ground: { desk.click(.window(window: id, part: .composer)) },
                     run: { desk.click(.run(window: id, part: $0)) },
+                    compact: { desk.click(.compact(window: id)) },
                     offer: { desk.click(.offer(window: id, index: UInt32($0))) },
                     send: { desk.click(.send(window: id)) },
                     attach: window.question == nil ? { desk.click(.attach(window: id)) } : nil,

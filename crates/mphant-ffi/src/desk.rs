@@ -5,6 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use mphant_client::{StartOptions, StepDetail, Unsent, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
+use mphant_protocol::ContextUse;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
     DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind, Role,
@@ -21,6 +22,7 @@ pub type DeskClick = mphant_desk::Click;
 pub type DeskCode = mphant_desk::key::Code;
 pub type DeskColors = mphant_desk::config::Colors;
 pub type DeskCommand = mphant_desk::CommandInfo;
+pub type DeskContextShown = mphant_desk::ContextShown;
 pub type DeskComposer = mphant_desk::Composer;
 pub type DeskConnect = mphant_desk::Connect;
 pub type DeskConnectAnswer = mphant_desk::ConnectAnswer;
@@ -192,6 +194,28 @@ same!(DeskChanges, WorkingChanges, (files, added, removed));
 pub type DeskAgentCommand = mphant_desk::AgentCommand;
 same!(DeskAgentCommand, AgentCommand, (name, detail));
 
+pub type DeskContextUse = mphant_desk::ContextUse;
+same!(DeskContextUse, ContextUse);
+
+impl Same<ContextUse> for DeskContextUse {
+    fn hub(self) -> ContextUse {
+        ContextUse {
+            tokens: self.tokens,
+            window: self.window,
+            compact: self.compact,
+        }
+    }
+
+    fn desk(context: ContextUse) -> Self {
+        Self {
+            percent: context.percent().map(u32::from),
+            tokens: context.tokens,
+            window: context.window,
+            compact: context.compact,
+        }
+    }
+}
+
 pub type DeskListedFolder = mphant_desk::ListedFolder;
 same!(DeskListedFolder, FolderEntry, (name, repo));
 
@@ -242,6 +266,7 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 dialog: area.dialog,
             }),
             agent: state.agent.map(|agent| mphant_desk::AgentField {
+                rest: mphant_client::context::rest(agent.about.clone()),
                 text: agent.text,
                 about: agent.about,
                 activity: agent.activity,
@@ -457,6 +482,9 @@ pub struct DeskSession {
     /// Its hub made the working tree it works in, and can take it away again.
     #[uniffi(default = false)]
     pub worktree: bool,
+    /// How full its agent's context is, once its hub knows.
+    #[uniffi(default = None)]
+    pub context: Option<DeskContextUse>,
 }
 
 /// A harness as the settings list it: whether a machine has it, and what for.
@@ -728,6 +756,11 @@ pub enum DeskClick {
     Run {
         window: u32,
         part: DeskStripPart,
+    },
+    /// On [`DeskComposer::context`], while there is a
+    /// [`DeskContextShown::warning`].
+    Compact {
+        window: u32,
     },
     /// On the button of a session in the sidebar that ends it.
     End {
@@ -1220,11 +1253,30 @@ pub struct DeskComposer {
     /// [`DeskClick::Run`]. Empty while a message waits for the agent.
     pub strip: Vec<DeskStripItem>,
     /// What else there is to say: that a message waits, or what the agent
-    /// says of its mode and how full its context is.
+    /// says of its mode.
     pub about: Vec<String>,
+    /// How full the agent's context is, between the two.
+    #[uniffi(default = None)]
+    pub context: Option<DeskContextShown>,
     /// The agent works: the button stops it while the field is empty.
     pub working: bool,
     pub offers: Option<DeskOffers>,
+}
+
+/// How full an agent's context is, as it is drawn.
+#[uniffi::remote(Record)]
+pub struct DeskContextShown {
+    /// `42 %`, or the tokens alone: `84k`.
+    pub figure: String,
+    /// `84k of 200k tokens`, for who points at it.
+    pub detail: String,
+    /// `Context 85 % full · /compact`: it is nearly full. Takes the place of
+    /// the figure where there is room for it. Either has the colour of what
+    /// wants attention then, and a click on it writes the command into the
+    /// composer: [`DeskClick::Compact`].
+    pub warning: Option<String>,
+    /// The keys that do the same, in symbols; empty for none.
+    pub key: String,
 }
 
 /// The agent's commands, or sessions and files, over the composer.

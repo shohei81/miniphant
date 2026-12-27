@@ -528,6 +528,12 @@ impl Machine {
                     effort: s.effort.clone(),
                     pinned: s.pinned,
                     worktree: s.worktree,
+                    context: s.context.as_ref().map(|context| mphant_desk::ContextUse {
+                        tokens: context.tokens,
+                        window: context.window,
+                        percent: context.percent().map(u32::from),
+                        compact: context.compact.clone(),
+                    }),
                 })
                 .collect(),
         }

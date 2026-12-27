@@ -8,10 +8,16 @@ use mphant_protocol::ContextUse;
 /// What there is to show of [`mphant_protocol::AgentField::about`] beside
 /// `context`. Where that has a percentage, what the screen says of the same is
 /// left out; else the screen knows more, and all of it stays.
-pub fn about(mut about: Vec<String>, context: Option<&ContextUse>) -> Vec<String> {
-    if context.and_then(ContextUse::percent).is_some() {
-        about.retain(|part| !says_how_full(part));
+pub fn about(about: Vec<String>, context: Option<&ContextUse>) -> Vec<String> {
+    match context.and_then(ContextUse::percent) {
+        Some(_) => rest(about),
+        None => about,
     }
+}
+
+/// The same without what says how full the context is.
+pub fn rest(mut about: Vec<String>) -> Vec<String> {
+    about.retain(|part| !says_how_full(part));
     about
 }
 

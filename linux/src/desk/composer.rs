@@ -33,7 +33,6 @@ pub struct Composer {
     /// Who a message waits for; else that is in `runs`.
     mark: Icon,
     runs: Runs,
-    about: gtk::Label,
     send: gtk::Button,
     shown: RefCell<Option<mphant_desk::Composer>>,
     composing: Cell<bool>,
@@ -101,11 +100,6 @@ impl Composer {
         quiet.append(&mark);
         let runs = Runs::new();
         quiet.append(&runs.root);
-        let about = label(&[], pango::EllipsizeMode::End);
-        // It gets what the others leave, so it is cut first.
-        about.set_max_width_chars(1);
-        about.set_hexpand(true);
-        quiet.append(&about);
         let attach = button("paperclip", tr("Attach files", "ファイルを添付"));
         quiet.append(&attach);
         let send = button("arrow-up", tr("Send", "送信"));
@@ -122,7 +116,6 @@ impl Composer {
             images: RefCell::default(),
             mark,
             runs,
-            about,
             send,
             shown: RefCell::default(),
             composing: Cell::new(false),
@@ -188,6 +181,11 @@ impl Composer {
         self.runs.on_run(action);
     }
 
+    /// The command that shortens the agent's context is to be written.
+    pub fn on_compact(&self, action: impl Fn() + 'static) {
+        self.runs.on_compact(action);
+    }
+
     /// An attachment is to go: its index.
     pub fn on_detach(&self, action: impl Fn(u32) + 'static) {
         *self.on_detach.borrow_mut() = Some(Box::new(action));
@@ -243,10 +241,8 @@ impl Composer {
         self.placeholder.set_text(&composer.placeholder);
         self.field
             .update_property(&[gtk::accessible::Property::Label(&composer.placeholder)]);
-        if old.as_ref().is_none_or(|old| old.about != composer.about) {
-            self.about.set_text(&composer.about.join(" · "));
-        }
-        self.runs.show(&composer.strip);
+        let (strip, context) = (&composer.strip, composer.context.as_ref());
+        self.runs.show(strip, context, &composer.about);
         let files = &composer.attachments;
         if old.as_ref().is_none_or(|old| old.attachments != *files) {
             self.show_files(files);

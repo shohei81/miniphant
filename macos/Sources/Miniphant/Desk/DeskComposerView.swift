@@ -14,6 +14,8 @@ struct ComposerActions {
     let ground: () -> Void
     /// Lists what the agent, its model or its effort can be instead.
     let run: (DeskStripPart) -> Void
+    /// Writes the command that shortens the agent's context.
+    let compact: () -> Void
     let offer: (Int) -> Void
     /// Sends, or stops the agent.
     let send: () -> Void
@@ -123,10 +125,16 @@ struct DeskComposerView: View {
                 }
                 // Its first button's icon stands under the text.
                 .padding(.leading, -Space.x6)
-                .layoutPriority(1)
+                .layoutPriority(2)
             } else if let icon {
                 AgentMark(icon: icon, size: Size.smallIcon)
                     .foregroundStyle(theme.secondary)
+            }
+            if let context = composer.context {
+                ContextFigure(context: context, action: actions.compact)
+                    // Beside the last button as they are beside each other.
+                    .padding(.leading, -Space.x4)
+                    .layoutPriority(1)
             }
             Text(composer.about.joined(separator: " · "))
                 .font(TextStyle.detail.font())
@@ -247,6 +255,51 @@ private struct RunButton: View {
         case .effort: lang.t("Change effort", "エフォートを変える")
         case .machine, .worktree, .branch: lang.t("Machine", "マシン")
         }
+    }
+}
+
+/// How full the agent's context is. Once it is nearly full a click writes the
+/// command that shortens it, which stands there where there is room.
+private struct ContextFigure: View {
+    let context: DeskContextShown
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        if let warning = context.warning {
+            Button(action: action) {
+                ViewThatFits(in: .horizontal) {
+                    face(warning)
+                    face(context.figure)
+                }
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .onHover { hovered = $0 }
+            .help(context.key.isEmpty ? context.detail : "\(context.detail)  \(context.key)")
+            .accessibilityLabel(warning)
+        } else {
+            words(context.figure)
+                .foregroundStyle(theme.secondary)
+                .padding(.horizontal, Space.x6)
+                .help(context.detail)
+        }
+    }
+
+    private func words(_ text: String) -> some View {
+        Text(text).font(TextStyle.detail.font()).monospacedDigit().lineLimit(1).fixedSize()
+    }
+
+    private func face(_ text: String) -> some View {
+        HStack(spacing: Space.x4) {
+            Icon(.gauge, size: Size.smallIcon).foregroundStyle(theme.attention)
+            words(text).foregroundStyle(theme.modeProgram.ground)
+        }
+        .padding(.horizontal, Space.x6)
+        .frame(height: Size.tab)
+        .background(hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
+        .contentShape(Rectangle())
     }
 }
 

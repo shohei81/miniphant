@@ -22,6 +22,7 @@
 //! | `agent.steps`: all it did | `<leader>ax` |
 //! | `agent.take_back`: a message that waits for its machine | `<leader>ae` |
 //! | `agent.model`: another model, effort or agent | `<leader>am` |
+//! | `agent.compact`: writes the command that shortens its context | `<leader>az` |
 //! | `session.overview`: all of them, in groups | `<leader>ao` |
 //! | `session.find` `session.last` | `<leader>fb` `<leader>al` |
 //! | `session.resume`: an earlier conversation | `<leader>fr` |
@@ -198,6 +199,7 @@ impl Spec {
             "agent.steps" => "activity",
             "agent.take_back" => "undo-2",
             "agent.model" => "bot",
+            "agent.compact" => "gauge",
             "session.resume" => "history",
             "session.reopen" => "undo-2",
             "read.quote" => "message-square",
@@ -317,6 +319,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.steps", &["<leader>ax"], "Everything the agent did", "エージェントの実行内容"),
     spec("agent.take_back", &["<leader>ae"], "Put a message that waits back to edit it", "送信待ちのメッセージを入力欄に戻す"),
     spec("agent.model", &["<leader>am"], "Change model, effort or agent", "モデル・エフォート・エージェントを変える"),
+    spec("agent.compact", &["<leader>az"], "Shorten the agent's context", "エージェントのコンテキストを短くする"),
     spec("session.overview", &["<leader>ao"], "Overview of all sessions", "全セッションの一覧"),
     spec("session.find", &["<leader>fb"], "Find session", "セッションを探す"),
     spec("session.last", &["<leader>al"], "Last session", "直前のセッション"),

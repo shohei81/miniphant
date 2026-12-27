@@ -284,6 +284,13 @@ impl Talk {
             }
         });
         let weak = Rc::downgrade(self);
+        self.composer.on_compact(move || {
+            if let Some(talk) = weak.upgrade() {
+                let window = talk.window.get();
+                talk.click(Click::Compact { window });
+            }
+        });
+        let weak = Rc::downgrade(self);
         self.composer.on_open(move |path| {
             if let Some(talk) = weak.upgrade() {
                 let window = talk.window.get();

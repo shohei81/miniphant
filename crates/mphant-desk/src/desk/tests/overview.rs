@@ -5,7 +5,7 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use super::*;
-use crate::{Changes, Paint, Question, QuestionKind};
+use crate::{Changes, ContextUse, Paint, Question, QuestionKind};
 
 /// Opened over session `1`.
 fn overview() -> App {
@@ -371,6 +371,29 @@ fn columns_line_up_and_leave_where_it_is_narrow() {
     app.desk.set_area(1001.0, 601.0, 10.0, 20.0);
     app.desk.set_japanese(true);
     assert!(lines(&app).contains(&"1  あなたを待っています  1".to_string()));
+}
+
+#[test]
+fn it_says_how_full_the_contexts_are_where_there_is_room() {
+    let mut app = overview();
+    for (id, tokens, percent) in [("1", 84_000, Some(42)), ("3", 1_240_000, None)] {
+        app.session(&mac(id), |info| {
+            info.context = Some(ContextUse {
+                tokens,
+                percent,
+                ..ContextUse::default()
+            });
+            true
+        });
+    }
+    rests(&mut app);
+    let told = |app: &App| {
+        let text = lines(app).join("\n");
+        (text.contains("  42 %"), text.contains("  1.2M"))
+    };
+    assert_eq!(told(&app), (true, true));
+    app.desk.set_area(420.0, 600.0, 10.0, 20.0);
+    assert_eq!(told(&app), (false, false));
 }
 
 #[test]

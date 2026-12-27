@@ -22,7 +22,8 @@ private final class Bench {
         view.actions = ComposerActions(
             written: { [unowned self] in written.append("\($0)|\($1)") },
             compose: { [unowned self] in composed.append("\($0) \($1)") }, ground: {},
-            run: { _ in }, offer: { _ in }, send: {}, attach: {}, detach: { _ in }, open: { _ in },
+            run: { _ in }, compact: {}, offer: { _ in }, send: {}, attach: {}, detach: { _ in },
+            open: { _ in },
             drop: { [unowned self] in dropped += $0 })
     }
 
@@ -264,7 +265,8 @@ private final class Foot {
                     session: nil, icon: nil, focused: true, limit: 240,
                     actions: ComposerActions(
                         written: { (said.text, said.cursor) = ($0, UInt32($1)) },
-                        compose: { _, _ in }, ground: {}, run: { _ in }, offer: { _ in },
+                        compose: { _, _ in }, ground: {}, run: { _ in }, compact: {},
+                        offer: { _ in },
                         send: {}, attach: {},
                         detach: { _ in }, open: { _ in }, drop: { _ in }))
             }

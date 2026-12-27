@@ -89,6 +89,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
 | `<leader>ae` | `agent.take_back` | Put the last message that waits for its machine back into the composer |
 | `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
+| `<leader>az` | `agent.compact` | Write the command that shortens the agent's context ([below](#how-full-the-context-is)) |
 | `<leader>ao` | `session.overview` | All sessions of all machines, in groups by what they do ([below](#the-overview)) |
 | `<leader>fb` | `session.find` | Find a session on any machine, or an earlier conversation |
 | `<leader>fr` | `session.resume` | Earlier conversations alone ([below](#ending-and-going-on)) |
@@ -194,9 +195,9 @@ Nothing is lost when you end an agent: it keeps its conversation.
 you, those at work, those with subagents at work, those that finished since you
 looked, and those at rest; last the machines that are not connected. A line has
 the session's name and number, its agent, machine and branch, the lines it
-changed, how many subagents work for it, since when it is so, and what it asks,
-does or is about; a narrow window leaves out what matters least. It changes by
-itself, and the cursor stays on its session.
+changed, how full its context is, how many subagents work for it, since when it
+is so, and what it asks, does or is about; a narrow window leaves out what
+matters least. It changes by itself, and the cursor stays on its session.
 
 It is a text, read with Vim's motions and searched with `/`, and has the keys of
 the sidebar: `Enter`, `l`, `<C-v>`, `<C-x>` and `<C-t>` open the session, `x` ends
@@ -230,6 +231,16 @@ Another agent takes the work over: it starts in the same folder, gets the
 conversation so far as a file, and a message to go on with it stands in the
 composer, for you to change and send. Before anything was said it just starts.
 The agent that was here stays as it is, in the sidebar.
+
+### How full the context is
+
+After model and effort the row says how full the agent's context is: `42 %`, or
+only its tokens, `84k`, when nothing tells how many the model takes. Pointing at
+it shows both. From 80 % on it stands out and names the command that shortens
+the context, `Context 85 % full · /compact`; in a narrow window only the
+percentage stands there. A click on it, or `<leader>az` at any time, writes that
+command into the composer, for you to send. When you are writing something, send
+or clear it first.
 
 ## The composer
 

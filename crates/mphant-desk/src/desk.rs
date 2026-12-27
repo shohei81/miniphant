@@ -2,6 +2,7 @@
 
 mod compose;
 mod connect;
+mod context;
 mod diagnosis;
 mod end;
 mod keys;

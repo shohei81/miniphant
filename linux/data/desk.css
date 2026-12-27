@@ -503,6 +503,19 @@ button.desk-run:hover {
   color: var(--ink);
 }
 
+/* How full the agent's context is, and that it is nearly full. */
+.desk-context {
+  padding: 0 6px;
+}
+
+button.desk-run.attention {
+  color: var(--mode-program);
+}
+
+button.desk-run.attention desk-icon {
+  color: var(--attention);
+}
+
 .desk-files {
   margin-bottom: 10px;
 }

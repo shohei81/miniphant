@@ -109,6 +109,7 @@ impl Desk {
         | Click::TakeBack { window, .. }
         | Click::Split { window }
         | Click::Run { window, .. }
+        | Click::Compact { window }
         | Click::Compose { window, .. }
         | Click::Offer { window, .. }
         | Click::Choice { window, .. }
@@ -170,6 +171,7 @@ impl Desk {
             Click::End { session } => self.end(session, &mut out),
             Click::Pin { session } => self.pin(session, &mut out),
             Click::Run { part, .. } => self.pick_change(part, &mut out),
+            Click::Compact { .. } => self.write_compact(),
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
             Click::Equalize => self.layout.even_out(),
@@ -277,6 +279,7 @@ impl Desk {
             "agent.steps" => self.show_steps(out),
             "agent.take_back" => self.take_back(None, out),
             "agent.model" => self.pick_change(StripPart::Model, out),
+            "agent.compact" => self.write_compact(),
             "session.overview" => self.show_overview(out),
             "session.find" => self.pick_session(out),
             "session.resume" => self.pick_past(out),

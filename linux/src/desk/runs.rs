@@ -1,12 +1,13 @@
 //! What a session runs, under the composer's text: the agent, its model and
-//! its effort, each a button that lists its others.
+//! its effort, each a button that lists its others, how full its context is, and
+//! what else the agent says of itself.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::subclass::prelude::*;
 use gtk::{glib, pango, prelude::*};
-use mphant_desk::{StripItem, StripPart};
+use mphant_desk::{ContextShown, StripItem, StripPart};
 
 use super::icon::Icon;
 use super::{Callback, label};
@@ -18,19 +19,28 @@ const GAP: i32 = 2;
 
 pub struct Runs {
     pub root: Line,
-    shown: RefCell<Vec<StripItem>>,
+    /// The last child of `root`.
+    about: gtk::Label,
+    shown: RefCell<(Vec<StripItem>, Option<ContextShown>)>,
     on_run: Rc<Callback<dyn Fn(StripPart)>>,
+    on_compact: Rc<Callback<dyn Fn()>>,
 }
 
 impl Runs {
     pub fn new() -> Self {
         let root: Line = glib::Object::new();
         root.add_css_class("desk-runs");
-        root.set_visible(false);
+        root.set_hexpand(true);
+        let about = label(&[], pango::EllipsizeMode::End);
+        about.set_max_width_chars(1);
+        about.set_margin_start(6);
+        about.set_parent(&root);
         Self {
             root,
+            about,
             shown: RefCell::default(),
             on_run: Rc::default(),
+            on_compact: Rc::default(),
         }
     }
 
@@ -38,17 +48,33 @@ impl Runs {
         *self.on_run.borrow_mut() = Some(Box::new(action));
     }
 
-    pub fn show(&self, items: &[StripItem]) {
-        if *self.shown.borrow() == items {
+    pub fn on_compact(&self, action: impl Fn() + 'static) {
+        *self.on_compact.borrow_mut() = Some(Box::new(action));
+    }
+
+    pub fn show(&self, items: &[StripItem], context: Option<&ContextShown>, about: &[String]) {
+        self.about.set_text(&about.join(" · "));
+        let same = |shown: &(Vec<StripItem>, Option<ContextShown>)| {
+            shown.0 == items && shown.1.as_ref() == context
+        };
+        if same(&self.shown.borrow()) {
             return;
         }
-        self.shown.replace(items.to_vec());
-        while let Some(child) = self.root.first_child() {
+        self.shown.replace((items.to_vec(), context.cloned()));
+        while let Some(child) = self.about.prev_sibling() {
             child.unparent();
         }
+        let add = |child: gtk::Widget| child.insert_before(&self.root, Some(&self.about));
         for item in items {
-            self.button(item).set_parent(&self.root);
+            add(self.button(item).upcast());
         }
+        let warning = context.and_then(|context| context.warning.as_ref());
+        if let Some(context) = context {
+            for text in warning.into_iter().chain([&context.figure]) {
+                add(self.context(context, text));
+            }
+        }
+        self.root.imp().either.set(warning.is_some());
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|at| match items[*at].part {
             StripPart::Model => 0,
@@ -56,7 +82,43 @@ impl Runs {
             _ => 2,
         });
         self.root.imp().order.replace(order);
-        self.root.set_visible(!items.is_empty());
+    }
+
+    fn context(&self, context: &ContextShown, text: &str) -> gtk::Widget {
+        let figure = gtk::Label::new(Some(text));
+        let shown: gtk::Widget = if let Some(warning) = &context.warning {
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            content.append(&Icon::new("gauge", 14));
+            content.append(&figure);
+            let button = gtk::Button::builder()
+                .child(&content)
+                .focusable(false)
+                .valign(gtk::Align::Center)
+                .css_classes(["desk-run", "attention"])
+                .build();
+            widgets::name(&button, warning);
+            let on_compact = self.on_compact.clone();
+            button.connect_clicked(move |_| {
+                // The button may go with it: not while it is still at work.
+                let on_compact = on_compact.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(compact) = &*on_compact.borrow() {
+                        compact();
+                    }
+                });
+            });
+            button.upcast()
+        } else {
+            figure.add_css_class("desk-context");
+            figure.upcast()
+        };
+        shown.set_tooltip_text(Some(&match context.key.as_str() {
+            key if context.warning.is_some() && !key.is_empty() => {
+                format!("{}  {key}", context.detail)
+            }
+            _ => context.detail.clone(),
+        }));
+        shown
     }
 
     fn button(&self, item: &StripItem) -> gtk::Button {
@@ -113,8 +175,9 @@ fn cut(sizes: &[(i32, i32)], order: &[usize], width: i32) -> Vec<i32> {
 }
 
 glib::wrapper! {
-    /// The buttons beside each other. Where there is little room the model is
-    /// cut before the others are.
+    /// All of it beside each other. The last child has what the others leave.
+    /// Where there is little room the context is told in short, then the model
+    /// is cut before the others are.
     pub struct Line(ObjectSubclass<line::Line>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
@@ -127,6 +190,9 @@ mod line {
     pub struct Line {
         /// The children by their places, the one that gives way first first.
         pub order: RefCell<Vec<usize>>,
+        /// The two before the last say the same, at length and in short: one
+        /// is shown.
+        pub either: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -140,6 +206,15 @@ mod line {
         fn children(&self) -> impl Iterator<Item = gtk::Widget> {
             std::iter::successors(self.obj().first_child(), gtk::Widget::next_sibling)
         }
+
+        /// How wide each has to be, and would be.
+        fn sizes(children: &[gtk::Widget]) -> Vec<(i32, i32)> {
+            let size = |child: &gtk::Widget| {
+                let (least, best, ..) = child.measure(gtk::Orientation::Horizontal, -1);
+                (least, best)
+            };
+            children.iter().map(size).collect()
+        }
     }
 
     impl ObjectImpl for Line {
@@ -152,30 +227,44 @@ mod line {
 
     impl WidgetImpl for Line {
         fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            let sizes = self.children().map(|child| {
-                let (least, best, ..) = child.measure(orientation, -1);
-                (least, best)
-            });
+            let children: Vec<gtk::Widget> = self.children().collect();
             let (least, best) = if orientation == gtk::Orientation::Horizontal {
-                let whole = sizes.reduce(|a, b| (a.0 + GAP + b.0, a.1 + GAP + b.1));
+                let mut sizes = Self::sizes(&children);
+                if self.either.get() {
+                    let short = sizes.remove(children.len() - 2);
+                    sizes[children.len() - 3].0 = short.0;
+                }
+                let whole = sizes.into_iter();
+                let whole = whole.reduce(|a, b| (a.0 + GAP + b.0, a.1 + GAP + b.1));
                 whole.unwrap_or_default()
             } else {
-                sizes.fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+                let tall = children.iter().map(|child| {
+                    let (least, best, ..) = child.measure(orientation, -1);
+                    (least, best)
+                });
+                tall.fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
             };
             (least, best, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
-            let children: Vec<gtk::Widget> = self.children().collect();
-            let sizes: Vec<(i32, i32)> = children
-                .iter()
-                .map(|child| {
-                    let (least, best, ..) = child.measure(gtk::Orientation::Horizontal, -1);
-                    (least, best)
-                })
-                .collect();
+            let mut children: Vec<gtk::Widget> = self.children().collect();
+            let mut sizes = Self::sizes(&children);
+            if self.either.get() {
+                let long = children.len() - 3;
+                let before: i32 = sizes[..=long].iter().map(|(_, best)| best + GAP).sum();
+                let fits = before + sizes[long + 2].1 <= width;
+                children[long].set_child_visible(fits);
+                children[long + 1].set_child_visible(!fits);
+                let other = if fits { long + 1 } else { long };
+                children.remove(other);
+                sizes.remove(other);
+            }
             let gaps = GAP * (children.len() as i32 - 1).max(0);
-            let widths = cut(&sizes, &self.order.borrow(), width - gaps);
+            let mut widths = cut(&sizes, &self.order.borrow(), width - gaps);
+            let last = widths.len() - 1;
+            let before: i32 = widths[..last].iter().map(|wide| wide + GAP).sum();
+            widths[last] = widths[last].max(width - before);
             let mut x = 0;
             for (child, wide) in children.iter().zip(widths) {
                 panes::put(child, x, 0, wide, height);

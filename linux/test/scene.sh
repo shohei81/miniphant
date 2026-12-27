@@ -103,6 +103,16 @@ shot question-words 0.8
 key Return
 expect "own words reach the agent" 'Two files\r'
 sleep 1
+say "full"
+key Return
+shot context-full 3
+shows "a context that is nearly full says so" "Context 85 % full · /compact"
+key Escape space a z
+shot context-compact
+expect "the command that shortens it is only written" 'full\x1b[201~\r'
+key Return
+expect "the user sends it" 'full\x1b[201~\r/compact\r'
+sleep 5
 # A picture and a file are tiles until they are sent, and in the message.
 import -window root -crop 600x400+700+0 +repage /tmp/screen.png
 xclip -selection clipboard -t image/png -i /tmp/screen.png

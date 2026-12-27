@@ -99,7 +99,7 @@ const fn column(paint: Option<Paint>, most: usize, right: bool, rank: u8) -> Col
 }
 
 /// In the order they stand in, as [`Desk::words`] tells them.
-const COLUMNS: [Column; 9] = [
+const COLUMNS: [Column; 10] = [
     // Name and number.
     column(None, 28, false, 0),
     column(Some(Paint::Command), 6, true, 1),
@@ -110,6 +110,8 @@ const COLUMNS: [Column; 9] = [
     // Lines added and removed.
     column(Some(Paint::Added), 8, true, 4),
     column(Some(Paint::Removed), 8, true, 4),
+    // How full its context is.
+    column(Some(Paint::Command), 5, true, 4),
     // Its subagents at work.
     column(None, 18, true, 3),
     // Since when.
@@ -378,6 +380,9 @@ impl Desk {
             info.branch.clone().unwrap_or_default(),
             count('+', changes.added),
             count('−', changes.removed),
+            info.context
+                .as_ref()
+                .map_or_else(String::new, |context| context.figure()),
             subagents,
             since.unwrap_or_default(),
         ]

@@ -4,6 +4,7 @@
 mod changing;
 mod compose;
 mod connect;
+mod context;
 mod diagnosis;
 mod keys;
 mod outbox;
@@ -56,6 +57,7 @@ fn machines() -> Vec<Machine> {
         effort: None,
         pinned: false,
         worktree: false,
+        context: None,
     };
     let machine = |id: &str, name: &str, sessions| Machine {
         id: id.into(),

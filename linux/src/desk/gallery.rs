@@ -14,8 +14,8 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
-    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, EndSheet, Head, Hint, Line,
-    LineKind, Message, Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt,
+    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, ContextShown, EndSheet, Head, Hint,
+    Line, LineKind, Message, Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt,
     QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
     StripItem, StripPart, Tab, View, Window,
 };
@@ -766,7 +766,11 @@ fn conversation(change: impl Fn(&mut Window) + 'static, rows: &'static [&str]) -
             run(StripPart::Model, "Opus 5.6"),
             run(StripPart::Effort, "High"),
         ],
-        about: ["auto mode on", "5%"].map(String::from).to_vec(),
+        about: vec!["auto mode on".into()],
+        context: Some(ContextShown {
+            figure: "42 %".into(),
+            ..ContextShown::default()
+        }),
         ..Composer::default()
     });
     change(&mut shown);
@@ -786,6 +790,14 @@ fn run(part: StripPart, text: &str) -> StripItem {
         open: false,
         on: None,
     }
+}
+
+fn nearly_full(window: &mut Window) {
+    written(window).context = Some(ContextShown {
+        figure: "85 %".into(),
+        warning: Some("Context 85 % full · /compact".into()),
+        ..ContextShown::default()
+    });
 }
 
 fn written(window: &mut Window) -> &mut Composer {
@@ -1054,6 +1066,9 @@ fn gallery() {
         gallery.shoot(&format!("talk-{name}"), 960, 520, || {
             conversation(change, &[])
         });
+    }
+    for (name, width) in [("talk-context", 960), ("talk-context-narrow", 480)] {
+        gallery.shoot(name, width, 520, || conversation(nearly_full, &[]));
     }
     gallery.shoot("talk-working", 960, 620, || {
         conversation(

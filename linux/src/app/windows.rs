@@ -1258,6 +1258,7 @@ fn info(state: mphant_protocol::TerminalState) -> TerminalInfo {
             dialog: input.dialog,
         }),
         agent: state.agent.map(|agent| AgentField {
+            rest: mphant_client::context::rest(agent.about.clone()),
             text: agent.text,
             about: agent.about,
             activity: agent.activity,

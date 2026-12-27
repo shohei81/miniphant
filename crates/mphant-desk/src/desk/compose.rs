@@ -559,7 +559,7 @@ impl Desk {
         }
     }
 
-    fn draft_here(&mut self) -> Option<&mut Draft> {
+    pub(super) fn draft_here(&mut self) -> Option<&mut Draft> {
         self.draft_mut(self.layout.focus())
     }
 
@@ -954,7 +954,7 @@ impl Desk {
         }
     }
 
-    fn only_in_conversations(&mut self) {
+    pub(super) fn only_in_conversations(&mut self) {
         let text = self.tr(
             "This works in a conversation",
             "会話を表示しているときに使えます",
@@ -1593,9 +1593,10 @@ impl Desk {
             (true, false) => format!("Sent as soon as {title} is there"),
             (true, true) => format!("{title}の準備ができたら送信します"),
         };
-        let (strip, about) = if draft.waits {
-            (Vec::new(), vec![placeholder.clone()])
+        let (strip, context, about) = if draft.waits {
+            (Vec::new(), None, vec![placeholder.clone()])
         } else {
+            let context = self.context_shown(pane);
             let strip = self.strip_of(pane.content.session(), title);
             let agent = self.chat_terminal(pane);
             let agent = agent.and_then(|terminal| terminal.info.agent.as_ref());
@@ -1607,9 +1608,16 @@ impl Desk {
                     _ => true,
                 })
             };
-            let about = agent.into_iter().flat_map(|agent| &agent.about);
+            let says_context = pane.content.session().and_then(|session| {
+                let context = self.info(session)?.context.as_ref()?;
+                context.percent
+            });
+            let about = agent.into_iter().flat_map(|agent| match says_context {
+                Some(_) => &agent.rest,
+                None => &agent.about,
+            });
             let about = about.filter(is_new).cloned().collect();
-            (strip, about)
+            (strip, context, about)
         };
         Some(Composer {
             draft: draft.number,
@@ -1621,6 +1629,7 @@ impl Desk {
             placeholder,
             attachments: draft.files.clone(),
             strip,
+            context,
             about,
             working: self.works(pane),
             offers: draft

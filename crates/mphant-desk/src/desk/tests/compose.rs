@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// The rows of a terminal of 30 in which an agent takes input.
-fn input(top: u32, bottom: u32, dialog: bool) -> Option<InputArea> {
+pub(super) fn input(top: u32, bottom: u32, dialog: bool) -> Option<InputArea> {
     Some(InputArea {
         top,
         bottom,
@@ -16,7 +16,7 @@ fn input(top: u32, bottom: u32, dialog: bool) -> Option<InputArea> {
     })
 }
 
-fn info(input: Option<InputArea>) -> TerminalInfo {
+pub(super) fn info(input: Option<InputArea>) -> TerminalInfo {
     TerminalInfo {
         typing: Typing::Plain,
         cols: 100,
@@ -29,7 +29,7 @@ fn info(input: Option<InputArea>) -> TerminalInfo {
 
 impl App {
     /// The conversation of session `1`, its field in Normal mode.
-    fn talk() -> Self {
+    pub(super) fn talk() -> Self {
         let mut app = Self::on(mac("1"), Typing::Plain);
         app.runs("agent.chat");
         app.terminal(&mac("1"), info(input(26, 28, false)));
@@ -48,13 +48,13 @@ impl App {
         app
     }
 
-    fn terminal(&mut self, session: &SessionRef, info: TerminalInfo) -> &[Effect] {
+    pub(super) fn terminal(&mut self, session: &SessionRef, info: TerminalInfo) -> &[Effect] {
         let response = self.desk.set_terminal(session, info);
         self.take(response);
         &self.effects
     }
 
-    fn composer(&self) -> Composer {
+    pub(super) fn composer(&self) -> Composer {
         self.window().composer.expect("there is a composer")
     }
 
@@ -103,7 +103,7 @@ fn press(key: &str) -> Effect {
     }
 }
 
-fn question(seen: &str) -> Question {
+pub(super) fn question(seen: &str) -> Question {
     let choice = |label: &str, keys: &[&str]| Choice {
         label: label.into(),
         keys: keys.iter().map(|key| (*key).into()).collect(),

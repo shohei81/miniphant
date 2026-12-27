@@ -10,6 +10,7 @@ transcript. It answers by itself:
     choose       asks a question with explained answers, one of them in
                  words of one's own
     long         answers with many lines
+    full         says that its context is nearly full
     /model       opens a picker in place, /config one on the whole screen
 
 Asked about itself, as the hub does, it names a version, an account and its
@@ -161,7 +162,7 @@ class Agent:
                  "timestamp": now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03}Z", **more}
         self.last = entry["uuid"]
         with open(self.path, "a") as file:
-            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            file.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
 
     def draw(self, status=""):
         cols, height = os.get_terminal_size()
@@ -253,6 +254,12 @@ class Agent:
             return
         if text == "choose":
             self.choosing, self.words = 0, ""
+            return
+        if text == "full":
+            said = {"role": "assistant", "model": "opus", "content": [{"type": "text", "text": "So much."}],
+                    "usage": {"input_tokens": 4, "cache_read_input_tokens": 849000, "output_tokens": 996}}
+            self.note("assistant", None, message=said, requestedModel="opus[1m]")
+            self.lines += ["So much.", ""]
             return
         if text == "long":
             answer = "\n".join(f"{i}. Line {i} of a long answer, with 日本語 in it." for i in range(1, 200))

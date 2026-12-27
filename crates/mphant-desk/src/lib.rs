@@ -181,6 +181,9 @@ pub struct AgentField {
     pub text: String,
     /// What it says of itself: model, mode, context.
     pub about: Vec<String>,
+    /// The same without how full its context is, for where
+    /// [`SessionInfo::context`] says that.
+    pub rest: Vec<String>,
     /// What it does, while it works.
     pub activity: Option<String>,
 }
@@ -290,6 +293,20 @@ pub struct SessionInfo {
     pub pinned: bool,
     /// Its hub made the working tree it works in, and can take it away again.
     pub worktree: bool,
+    /// How full its agent's context is, once its hub knows.
+    pub context: Option<ContextUse>,
+}
+
+/// What an agent's model had before it for its last answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextUse {
+    pub tokens: u64,
+    /// How many the model takes, when that is known.
+    pub window: Option<u64>,
+    /// How full that is, from 0 to 100, as every app of the hub tells it.
+    pub percent: Option<u32>,
+    /// The command that shortens it, e.g. `/compact`.
+    pub compact: Option<String>,
 }
 
 /// What a harness kept of a conversation.
@@ -817,6 +834,10 @@ pub enum Click {
         window: WindowId,
         part: StripPart,
     },
+    /// On [`Composer::context`], while there is a [`ContextShown::warning`].
+    Compact {
+        window: WindowId,
+    },
     /// On the button of a session in the sidebar that ends it.
     End {
         session: SessionRef,
@@ -1312,11 +1333,29 @@ pub struct Composer {
     /// [`Click::Run`]. Empty while a message waits for the agent.
     pub strip: Vec<StripItem>,
     /// What else there is to say: that a message waits, or what the agent
-    /// says of its mode and how full its context is.
+    /// says of its mode.
     pub about: Vec<String>,
+    /// How full the agent's context is, between the two.
+    pub context: Option<ContextShown>,
     /// The agent works: the button stops it while the field is empty.
     pub working: bool,
     pub offers: Option<Offers>,
+}
+
+/// How full an agent's context is, as it is drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextShown {
+    /// `42 %`, or the tokens alone: `84k`.
+    pub figure: String,
+    /// `84k of 200k tokens`, for who points at it.
+    pub detail: String,
+    /// `Context 85 % full · /compact`: it is nearly full. Takes the place of
+    /// the figure where there is room for it. Either has the colour of what
+    /// wants attention then, and a click on it writes the command into the
+    /// composer: [`Click::Compact`].
+    pub warning: Option<String>,
+    /// The keys that do the same, in symbols; empty for none.
+    pub key: String,
 }
 
 /// A file that goes with a message.
