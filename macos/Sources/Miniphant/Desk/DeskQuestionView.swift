@@ -11,6 +11,8 @@ struct DeskQuestionView<Words: View>: View {
     /// How tall it may be, its edges included.
     let room: AskedLayout.Room
     let move: DeskModel.CardMove?
+    /// Whether the end of what it is about is on show, whenever that changes.
+    var onEnd: (Bool) -> Void = { _ in }
     let onChoice: (Int) -> Void
     /// Opens the agent's own screen.
     let onWhole: () -> Void
@@ -21,11 +23,11 @@ struct DeskQuestionView<Words: View>: View {
 
     var body: some View {
         AskedView(
-            name: [card.title ?? "", card.text, card.code ?? ""].joined(separator: "\n"),
+            name: [card.ask, card.title ?? "", card.text, card.code ?? ""].joined(separator: "\n"),
             choices: card.choices, chosen: card.whole ? nil : Int(card.chosen),
             keys: card.scrollKeys, move: move,
             room: .init(usual: room.usual - Space.x14 * 2, most: room.most - Space.x14 * 2),
-            pick: onChoice
+            onEnd: onEnd, pick: onChoice
         ) {
             heading
             if card.cut { offer }

@@ -11,7 +11,10 @@ private struct Asked {
     let window: NSWindow
     let host: NSHostingView<AnyView>
 
-    init(code: String, choices: [String] = ["Yes", "No"], width: CGFloat, height: CGFloat) {
+    init(
+        code: String, choices: [String] = ["Yes", "No"], width: CGFloat, height: CGFloat,
+        onEnd: @escaping (Bool) -> Void = { _ in }
+    ) {
         let card = DeskQuestionCard(
             agent: "Claude Code", agentIcon: "claude", kind: .approval, icon: "shield",
             title: "Bash command", text: "", code: code,
@@ -21,7 +24,7 @@ private struct Asked {
             chosen: 0, writing: false, scrollKeys: DeskScrollKeys(down: "⌃d", up: "⌃u"))
         let view = DeskQuestionView(
             card: card, focused: true, room: .init(usual: height * 0.75, most: height), move: nil,
-            onChoice: { _ in }, onWhole: {}
+            onEnd: onEnd, onChoice: { _ in }, onWhole: {}
         ) { EmptyView() }
         host = NSHostingView(rootView: AnyView(view.frame(width: width)))
         window = NSWindow(
@@ -34,11 +37,15 @@ private struct Asked {
     var height: CGFloat { host.fittingSize.height }
 
     /// What it is about, and the answers.
-    var scrolled: [(shown: CGFloat, whole: CGFloat)] {
+    var scrollers: [NSScrollView] {
         func find(in view: NSView) -> [NSScrollView] {
             (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(find)
         }
-        return find(in: host).map {
+        return find(in: host)
+    }
+
+    var scrolled: [(shown: CGFloat, whole: CGFloat)] {
+        scrollers.map {
             ($0.contentView.bounds.height, $0.documentView?.frame.height ?? 0)
         }
     }
@@ -85,4 +92,23 @@ func whatIsToBeAllowedIsNeverCut(width: CGFloat) {
     // The answers scroll as well before there are less than three, and say so.
     #expect(fit(2000, 900) == [66, 342])
     #expect(fit(44, 900) == [44, 400])
+}
+
+/// Return allows nothing before its end was on show: the desk hears of that.
+@MainActor
+@Test func theDeskHearsWhenAllOfACommandWasRead() async throws {
+    var ends: [Bool] = []
+    let short = Asked(code: "ls", width: 302, height: 640) { ends.append($0) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(ends == [true])
+    ends = []
+    let code = String(repeating: "echo ", count: 400)
+    let long = Asked(code: code, width: 302, height: 640) { ends.append($0) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(ends == [false])
+    let text = try #require(long.scrollers.first)
+    text.contentView.scroll(to: NSPoint(x: 0, y: long.scrolled[0].whole))
+    text.reflectScrolledClipView(text.contentView)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(ends == [false, true])
 }

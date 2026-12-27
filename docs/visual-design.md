@@ -585,8 +585,9 @@ left out then. It has the
 composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
 fill) when the agent says so. The refusal is in danger, an answer in your own words in
 secondary. The row at the bottom is a quiet button: `⇥` for the agent's own dialog. The
-answers
-keep the agent's words and order.
+answers keep the agent's words and order. While the end of what it is about was not on
+show, Return does not answer but turns the page, a line of it staying, and the row under
+the text says so: `⏎` and `read on · 34 more lines`.
 
 **A sheet with answers.** *Cancel* first, then what else there is, the one that ends
 something last and in danger. Return gives the one with a line of 1 in `accent` around it,

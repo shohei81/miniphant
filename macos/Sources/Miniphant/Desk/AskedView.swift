@@ -15,6 +15,8 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
     let move: DeskModel.CardMove?
     /// How tall it may be; what it is offered when nil.
     var room: AskedLayout.Room?
+    /// Whether the end of what it is about is on show, whenever that changes.
+    var onEnd: (Bool) -> Void = { _ in }
     let pick: (Int) -> Void
     @ViewBuilder let head: Head
     @ViewBuilder let matter: Matter
@@ -24,6 +26,8 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
     /// How tall what it is about is, and how much of that is above and on show.
     @ViewState private var whole = CGRect.zero
     @ViewState private var shown: CGFloat = 0
+    /// Whose sizes these two are: another question's are of no use to this one.
+    @ViewState private var measured = (whole: "", shown: "")
     /// The same of the answers.
     @ViewState private var allAnswers = CGRect.zero
     @ViewState private var shownAnswers: CGFloat = 0
@@ -40,10 +44,14 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
                         $0.frame(in: .scrollView)
                     } action: {
                         whole = $0
+                        measured.whole = name
                     }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { shown = $0 }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                shown = $0
+                measured.shown = name
+            }
             .id(name)
             more
             answers
@@ -58,17 +66,33 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
             VStack(alignment: .leading, spacing: AskedLayout.gap) { foot }
         }
         .onChange(of: move) { if let move = $1 { go(move.by) } }
+        .onChange(of: read, initial: true) { if let read = $1 { onEnd(read.ends) } }
     }
+
+    private struct Read: Equatable {
+        let name: String
+        let ends: Bool
+    }
+
+    private var read: Read? {
+        guard measured == (name, name), whole.height > 0 else { return nil }
+        return Read(name: name, ends: ends)
+    }
+
+    /// A rest of a point or two is nothing to read.
+    private var ends: Bool { whole.maxY - shown < Space.x4 }
 
     /// How much is left to read; at the end, that this is it.
     private var more: some View {
-        let below = whole.maxY - shown
-        let lines = Int((below / TextStyle.chat.lineHeight).rounded(.up))
-        // A rest of a point or two is nothing to read.
-        let ends = below < Space.x4
+        let lines = Int(((whole.maxY - shown) / TextStyle.chat.lineHeight).rounded(.up))
         let left = lang.t(lines == 1 ? "1 more line" : "\(lines) more lines", "あと\(lines)行")
+        // Return reads on before it answers.
+        let on = !ends && !keys.on.isEmpty
         return SignRow(
-            key: ends ? keys.up : keys.down, says: ends ? lang.t("The end", "ここまで") : left
+            key: ends ? keys.up : on ? keys.on : keys.down,
+            says: ends
+                ? lang.t("The end", "ここまで")
+                : on ? lang.t("read on · \(left)", "続きを読む · \(left)") : left
         )
         .accessibilityHidden(whole.height <= shown + 1)
     }
@@ -102,7 +126,10 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
     private func go(_ by: DeskScroll) {
         switch by {
         case .lines(let count): scroller.scroll(by: CGFloat(count) * TextStyle.chat.lineHeight)
-        case .halfPages(let count): scroller.scroll(by: CGFloat(count) * scroller.half)
+        case .halfPages(let count):
+            // A whole page keeps the line that was cut at the edge.
+            let kept = abs(count) > 1 ? TextStyle.chat.lineHeight : 0
+            scroller.scroll(by: CGFloat(count) * scroller.half - CGFloat(count.signum()) * kept)
         case .top: scroller.scroll(by: -whole.height)
         case .bottom: scroller.scroll(by: whole.height)
         }

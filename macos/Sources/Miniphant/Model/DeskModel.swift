@@ -381,6 +381,12 @@ final class DeskModel {
         refresh()
     }
 
+    /// Whether the end of what a window asks about is on show: only then does
+    /// Return answer.
+    func cardShown(_ window: UInt32, _ ask: String, ends: Bool) {
+        if desk.setCardView(window: window, ask: ask, ends: ends) { refresh() }
+    }
+
     /// The first keys of a command, in symbols.
     func keys(of command: String) -> String? {
         commands.first { $0.name == command }?.shown.first

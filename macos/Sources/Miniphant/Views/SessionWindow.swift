@@ -202,6 +202,7 @@ private struct WithComposer<Messages: View>: View {
             DeskQuestionView(
                 card: question, focused: hasKeyboard, room: cardRoom,
                 move: desk.cardMove.flatMap { $0.window == id ? $0 : nil },
+                onEnd: { desk.cardShown(id, question.ask, ends: $0) },
                 onChoice: { desk.click(.choice(window: id, index: UInt32($0))) },
                 onWhole: {
                     if !hasKeyboard { desk.click(.window(window: id, part: .composer)) }
