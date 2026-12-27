@@ -299,14 +299,15 @@ struct MachinePage: View {
             } label: {
                 CardRow(
                     symbol: .waypoints, title: String(localized: "How it is reached"),
-                    detail: String(localized: "\(ssh.user)@\(ssh.host), port \(String(ssh.port))")
-                ) { Leads(value: "SSH") }
+                    detail: String(localized: "\(ssh.user)@\(ssh.host), port \(String(ssh.port))"),
+                    value: RowValue(text: "SSH")
+                ) { Leads() }
             }
         } else if let route = machine.route {
-            CardRow(symbol: .waypoints, title: String(localized: "How it is reached")) {
-                Text(verbatim: route.name).type(.detail).foregroundStyle(Theme.secondary)
-                    .fixedSize()
-            }
+            CardRow(
+                symbol: .waypoints, title: String(localized: "How it is reached"),
+                value: RowValue(text: route.name)
+            )
             .accessibilityElement(children: .combine)
         }
     }

@@ -322,11 +322,13 @@ struct CardGroup<Content: View>: View {
 }
 
 /// A row of a card: an icon, what it is, a second line where there is more
-/// to say, and one control or value at the right.
+/// to say, and a value and one control at the right. A value the title leaves
+/// no room for stands under it.
 struct CardRow<Control: View>: View {
     var symbol: Symbol?
     let title: String
     var detail: String?
+    var value: RowValue?
     /// It ends or removes something.
     var destructive = false
     @ViewBuilder let control: Control
@@ -336,14 +338,10 @@ struct CardRow<Control: View>: View {
             if let symbol {
                 Icon(symbol).foregroundStyle(destructive ? Theme.danger : Theme.secondary)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: title).type(.content).foregroundStyle(destructive ? Theme.danger : Theme.ink)
-                if let detail {
-                    Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
-                }
+            HStack(spacing: value == nil ? Space.x14 : Space.x6) {
+                words.frame(maxWidth: .infinity, alignment: .leading)
+                control
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
         }
         .padding(.vertical, 9)
         .frame(minHeight: Size.row)
@@ -355,29 +353,105 @@ struct CardRow<Control: View>: View {
         .padding(.trailing, Space.x14)
         .contentShape(Rectangle())
     }
-}
 
-extension CardRow where Control == EmptyView {
-    init(symbol: Symbol? = nil, title: String, detail: String? = nil, destructive: Bool = false) {
-        self.init(symbol: symbol, title: title, detail: detail, destructive: destructive) {
-            EmptyView()
+    @ViewBuilder
+    private var words: some View {
+        let title = Text(verbatim: title).type(.content)
+            .foregroundStyle(destructive ? Theme.danger : Theme.ink)
+        let detail = detail.map {
+            Text(verbatim: $0).type(.caption).foregroundStyle(Theme.secondary)
+        }
+        if let value {
+            TitleAndValue {
+                title
+                value
+                detail
+            }
+        } else {
+            VStack(alignment: .leading, spacing: TitleAndValue.spacing) {
+                title
+                detail
+            }
         }
     }
 }
 
-/// The value of a row that leads to a page of its own, and the sign that it
-/// does.
-struct Leads: View {
-    var value: String?
+extension CardRow where Control == EmptyView {
+    init(
+        symbol: Symbol? = nil, title: String, detail: String? = nil, value: RowValue? = nil,
+        destructive: Bool = false
+    ) {
+        self.init(
+            symbol: symbol, title: title, detail: detail, value: value, destructive: destructive
+        ) { EmptyView() }
+    }
+}
+
+/// What is set or chosen in a row, on one line; an agent with its mark.
+struct RowValue: View {
+    let text: String
+    /// `.some(nil)` is a shell's.
+    var mark: String??
 
     var body: some View {
         HStack(spacing: Space.x6) {
-            if let value {
-                Text(verbatim: value).type(.detail).foregroundStyle(Theme.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            Icon(.chevronRight, size: 18).foregroundStyle(Theme.tertiary)
+            if let mark { AgentMark(agent: mark, size: 16) }
+            Text(verbatim: text).type(.detail).lineLimit(1).truncationMode(.middle)
         }
+        .foregroundStyle(Theme.secondary)
+    }
+}
+
+/// A title, its value and maybe a line under the title: the value stands at
+/// the right as long as both fit on one line whole, else under the others.
+struct TitleAndValue: Layout {
+    static let spacing: CGFloat = 3
+
+    private func arranged(_ views: Subviews, in width: CGFloat) -> (size: CGSize, places: [CGRect])
+    {
+        let (title, value) = (views[0], views[1])
+        let ideal = value.sizeThatFits(.unspecified)
+        let isBeside =
+            title.sizeThatFits(.unspecified).width + Space.x8 + ideal.width <= width
+        let column = isBeside ? width - ideal.width - Space.x8 : width
+        var places = Array(repeating: CGRect.zero, count: views.count)
+        var height: CGFloat = 0
+        for index in isBeside ? [0, 2] : [0, 2, 1] where index < views.count {
+            let size = views[index].sizeThatFits(ProposedViewSize(width: column, height: nil))
+            if height > 0 { height += Self.spacing }
+            places[index] = CGRect(origin: CGPoint(x: 0, y: height), size: size)
+            height += size.height
+        }
+        if isBeside {
+            height = max(height, ideal.height)
+            places[1] = CGRect(
+                x: width - ideal.width, y: (height - ideal.height) / 2, width: ideal.width,
+                height: ideal.height)
+        }
+        return (CGSize(width: width, height: height), places)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = [0, 1].map { subviews[$0].sizeThatFits(.unspecified).width }.reduce(Space.x8, +)
+        let width = proposal.width.map { $0.isFinite ? $0 : whole } ?? whole
+        return arranged(subviews, in: width).size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        for (view, place) in zip(subviews, arranged(subviews, in: bounds.width).places) {
+            view.place(
+                at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY),
+                proposal: ProposedViewSize(place.size))
+        }
+    }
+}
+
+/// The sign that a row leads to a page of its own.
+struct Leads: View {
+    var body: some View {
+        Icon(.chevronRight, size: 18).foregroundStyle(Theme.tertiary)
     }
 }
 

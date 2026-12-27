@@ -55,8 +55,13 @@ private struct SettingsRoot: View {
                 row(.lock, String(localized: "Security"), security, .security)
             }
             CardGroup {
-                Button { model.path.append(.settings(.about)) } label: {
-                    CardRow(symbol: .info, title: String(localized: "About")) { Leads(value: appVersion) }
+                Button {
+                    model.path.append(.settings(.about))
+                } label: {
+                    CardRow(
+                        symbol: .info, title: String(localized: "About"),
+                        value: RowValue(text: appVersion)
+                    ) { Leads() }
                 }
             }
         }
@@ -144,9 +149,10 @@ private struct AppearancePage: View {
                 Button {
                     model.path.append(.settings(.colours))
                 } label: {
-                    CardRow(symbol: .palette, title: String(localized: "Colours")) {
-                        Leads(value: preferences.look.family?.name ?? "Miniphant")
-                    }
+                    CardRow(
+                        symbol: .palette, title: String(localized: "Colours"),
+                        value: RowValue(text: preferences.look.family?.name ?? "Miniphant")
+                    ) { Leads() }
                 }
                 .buttonStyle(.cardRow)
             }
@@ -176,13 +182,10 @@ private struct AppearancePage: View {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     } label: {
-                        CardRow(symbol: .languages, title: String(localized: "Language")) {
-                            HStack(spacing: Space.x6) {
-                                Text(verbatim: speaksJapanese ? "日本語" : "English").type(.detail)
-                                    .foregroundStyle(Theme.secondary)
-                                Icon(.externalLink, size: 16).foregroundStyle(Theme.tertiary)
-                            }
-                        }
+                        CardRow(
+                            symbol: .languages, title: String(localized: "Language"),
+                            value: RowValue(text: speaksJapanese ? "日本語" : "English")
+                        ) { Icon(.externalLink, size: 16).foregroundStyle(Theme.tertiary) }
                     }
                     .buttonStyle(.cardRow)
                     .accessibilityHint("Opens the system’s settings")
@@ -393,13 +396,12 @@ private struct AgentsPage: View {
                         folder = preferences.defaultFolder ?? ""
                         setsFolder = true
                     } label: {
-                        CardRow(symbol: .folder, title: String(localized: "Folder")) {
-                            Leads(
-                                value: preferences.defaultFolder.map(shortenedPath)
-                                    ?? String(localized: "The folder used last")
-                            )
-                            .layoutPriority(1)
-                        }
+                        CardRow(
+                            symbol: .folder, title: String(localized: "Folder"),
+                            value: RowValue(
+                                text: preferences.defaultFolder.map(shortenedPath)
+                                    ?? String(localized: "The folder used last"))
+                        ) { Leads() }
                     }
                 }
             }
@@ -417,8 +419,9 @@ private struct AgentsPage: View {
                     Button { model.path.append(.settings(.quickPrompts)) } label: {
                         CardRow(
                             symbol: .zap, title: String(localized: "Quick prompts"),
-                            detail: String(localized: "What you ask often, one tap away")
-                        ) { Leads(value: "\(preferences.quickPrompts.count)") }
+                            detail: String(localized: "What you ask often, one tap away"),
+                            value: RowValue(text: "\(preferences.quickPrompts.count)")
+                        ) { Leads() }
                     }
                 }
             }
@@ -861,8 +864,9 @@ private struct SecurityPage: View {
                     Button { model.path.append(.settings(.sshKeys)) } label: {
                         CardRow(
                             symbol: .keyRound, title: String(localized: "SSH keys"),
-                            detail: String(localized: "Kept in the Keychain")
-                        ) { Leads(value: "\(model.keys.keys.count)") }
+                            detail: String(localized: "Kept in the Keychain"),
+                            value: RowValue(text: "\(model.keys.keys.count)")
+                        ) { Leads() }
                     }
                     .buttonStyle(.cardRow)
                 }
@@ -950,14 +954,18 @@ private struct SshKeysPage: View {
         return Button { model.path.append(.settings(.sshKey(key.id))) } label: {
             HStack(spacing: Space.x14) {
                 Icon(.keyRound).foregroundStyle(Theme.secondary)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: key.name).type(.content).foregroundStyle(Theme.ink)
-                    Text(verbatim: key.shortFingerprint).type(.code).foregroundStyle(Theme.secondary)
+                HStack(spacing: Space.x6) {
+                    TitleAndValue {
+                        Text(verbatim: key.name).type(.content).foregroundStyle(Theme.ink)
+                        RowValue(
+                            text: opens.isEmpty
+                                ? String(localized: "Not used") : opens.joined(separator: ", "))
+                        Text(verbatim: key.shortFingerprint).type(.code)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Leads()
                 }
-                Spacer(minLength: 0)
-                Leads(
-                    value: opens.isEmpty
-                        ? String(localized: "Not used") : opens.joined(separator: ", "))
             }
             .padding(.leading, Space.x16)
             .padding(.trailing, Space.x14)

@@ -420,14 +420,8 @@ private struct ChoiceLabel: View {
     var mark: String??
 
     var body: some View {
-        CardRow(symbol: symbol, title: title) {
-            HStack(spacing: Space.x6) {
-                if let mark { AgentMark(agent: mark, size: 16) }
-                Text(verbatim: value).type(.detail).lineLimit(1).truncationMode(.middle)
-                Icon(.chevronsUpDown, size: 16).foregroundStyle(Theme.tertiary)
-            }
-            .foregroundStyle(Theme.secondary)
-            .layoutPriority(1)
+        CardRow(symbol: symbol, title: title, value: RowValue(text: value, mark: mark)) {
+            Icon(.chevronsUpDown, size: 16).foregroundStyle(Theme.tertiary)
         }
     }
 }
