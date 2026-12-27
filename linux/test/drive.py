@@ -11,6 +11,7 @@ import sys
 import time
 
 import pyatspi
+from gi.repository import GLib
 
 
 def app():
@@ -69,12 +70,10 @@ def has(text, whole=False):
 def main():
     command, *args = sys.argv[1:]
     if command == "tree":
-        for node, depth in walk(app()):
-            print("  " * depth + f"{node.getRoleName()} {node.name!r}")
+        print("\n".join("  " * depth + f"{node.getRoleName()} {node.name!r}" for node, depth in walk(app())))
     elif command == "written":
-        for node in on_show():
-            if node.getRoleName() in ("text", "entry"):
-                print(node.queryText().getText(0, -1))
+        fields = [node for node in on_show() if node.getRoleName() in ("text", "entry")]
+        print("\n".join(node.queryText().getText(0, -1) for node in fields))
     elif command == "place":
         # Of what has several names the outermost says all.
         nodes = list(on_show())
@@ -100,4 +99,12 @@ def main():
         sys.exit(f"unknown command {command}")
 
 
-main()
+for _ in range(10):
+    try:
+        main()
+        break
+    except GLib.GError:
+        # Something went while it was looked at.
+        time.sleep(0.1)
+else:
+    sys.exit("the app does not hold still")

@@ -3,7 +3,8 @@
 //! field for the agent and what it opens are [`crate::desk::talk`]'s.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::collections::HashSet;
+use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{glib, pango};
@@ -14,18 +15,21 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
-use crate::desk::steps::Timeline;
+use crate::desk::steps::StepRow;
 use crate::desk::tiles;
 use crate::l10n::{japanese, tr};
 use crate::markdown::{LoadImage, Markdown};
-use crate::panes::Column;
+use crate::reel::{Content, Reel};
 use crate::widgets;
+
+/// Between what was said and done.
+const GAP: i32 = 14;
 
 /// One session's conversation as far as this device has seen it: the end of
 /// the hub's history with live messages applied on top, in `seq` order.
 #[derive(Default)]
 pub struct ChatLog {
-    pub messages: Vec<ChatMessage>,
+    pub messages: Vec<Rc<ChatMessage>>,
     /// False until the conversation arrived, so an empty one is not shown too
     /// early.
     pub loaded: bool,
@@ -33,7 +37,7 @@ pub struct ChatLog {
     /// The connection the history was asked for on.
     pub generation: u64,
     /// While the history is awaited.
-    arrived_while_loading: Option<Vec<ChatMessage>>,
+    arrived_while_loading: Option<Vec<Rc<ChatMessage>>>,
     /// What the hub sends again after it had the messages forgotten, until it
     /// is all here.
     again: Option<Again>,
@@ -44,9 +48,17 @@ pub struct ChatLog {
 
 #[derive(Default)]
 struct Again {
-    messages: Vec<ChatMessage>,
+    messages: Vec<Rc<ChatMessage>>,
     /// Something came since [`ChatLog::settle`] looked last.
     goes_on: bool,
+}
+
+/// What the desk was told of a conversation last.
+#[derive(Default)]
+pub struct Told {
+    messages: Vec<Rc<ChatMessage>>,
+    /// Its last turn went on.
+    pub running: bool,
 }
 
 thread_local! {
@@ -72,6 +84,7 @@ impl ChatLog {
     /// A live message: new, or in place of the one with its number. True when
     /// what is on show is another now.
     pub fn apply(&mut self, message: ChatMessage) -> bool {
+        let message = Rc::new(message);
         if let Some(arrived) = &mut self.arrived_while_loading {
             arrived.push(message.clone());
         }
@@ -121,7 +134,7 @@ impl ChatLog {
             return;
         };
         self.change();
-        self.messages = history;
+        self.messages = history.into_iter().map(Rc::new).collect();
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
         for message in arrived {
@@ -148,30 +161,48 @@ impl ChatLog {
     }
 
     /// The conversation as the desk's cursor walks through it, where the desk
-    /// has `known` of it: how many of those are still right, from the start,
-    /// and all that follow them now. `running`: its last turn goes on.
-    pub fn blocks_after(&self, known: &[Block], running: bool) -> (usize, Vec<Block>) {
-        let entries = entries(&self.messages, running);
-        let both = entries.iter().zip(known);
-        let same = both.take_while(|(entry, block)| entry.is(block)).count();
-        (same, entries[same..].iter().map(Entry::block).collect())
+    /// was `told` of it: how many of those blocks are still right, from the
+    /// start, and all that follow them now. None when nothing is another.
+    /// `running`: its last turn goes on.
+    pub fn tell(&self, told: &mut Told, running: bool) -> Option<(usize, Vec<Block>)> {
+        let (same, more) = {
+            let known = entries(&told.messages, told.running);
+            let entries = entries(&self.messages, running);
+            let both = entries.iter().zip(&known);
+            let same = both.take_while(|(entry, known)| entry == known).count();
+            let is_told = same == entries.len() && same == known.len();
+            let more = || (same, entries[same..].iter().map(Entry::block).collect());
+            (
+                same_messages(&told.messages, &self.messages),
+                (!is_told).then(more),
+            )
+        };
+        told.running = running;
+        told.messages.truncate(same);
+        told.messages.extend_from_slice(&self.messages[same..]);
+        more
     }
 }
 
+/// How many of them are the very same, from the first on.
+fn same_messages(some: &[Rc<ChatMessage>], others: &[Rc<ChatMessage>]) -> usize {
+    let both = some.iter().zip(others);
+    both.take_while(|(one, other)| Rc::ptr_eq(one, other))
+        .count()
+}
+
 /// Puts a message in its place, or in that of the one with its number.
-fn put(messages: &mut Vec<ChatMessage>, message: ChatMessage) {
-    if let Some(known) = messages.iter_mut().rev().find(|m| m.seq == message.seq) {
-        *known = message;
-    } else if let Some(next) = messages.iter().position(|m| m.seq > message.seq) {
-        messages.insert(next, message);
-    } else {
-        messages.push(message);
+fn put(messages: &mut Vec<Rc<ChatMessage>>, message: Rc<ChatMessage>) {
+    let at = messages.partition_point(|m| m.seq < message.seq);
+    match messages.get_mut(at) {
+        Some(known) if known.seq == message.seq => *known = message,
+        _ => messages.insert(at, message),
     }
 }
 
 /// When the user said something last. Its number tells less: a hub that
 /// reads a transcript again may count from elsewhere in it.
-fn last_said(messages: &[ChatMessage]) -> Option<i64> {
+fn last_said(messages: &[Rc<ChatMessage>]) -> Option<i64> {
     let said = messages.iter().rfind(|m| m.role == Role::User);
     said.map(|message| message.at)
 }
@@ -216,13 +247,15 @@ fn code_blocks(markdown: &str) -> Vec<String> {
 
 /// One thing in the column: a message, or the steps an agent took in a row
 /// (`mphant_client::steps`, the rule every app shows a conversation by).
+#[derive(PartialEq)]
 enum Entry<'a> {
-    Message(&'a ChatMessage),
+    Message(&'a Rc<ChatMessage>),
     Steps(Steps<'a>),
 }
 
+#[derive(PartialEq)]
 struct Steps<'a> {
-    messages: &'a [ChatMessage],
+    messages: &'a [Rc<ChatMessage>],
     /// They belong to the turn the agent works on. A step that has no end in
     /// the transcript of another one was stopped.
     runs: bool,
@@ -267,37 +300,10 @@ impl Entry<'_> {
         }
     }
 
-    /// Whether [`block`](Self::block) would make this one. Its code is its
-    /// text's, which is not read again for it.
-    fn is(&self, block: &Block) -> bool {
+    fn seq(&self) -> u64 {
         match self {
-            Entry::Message(message) => {
-                block.steps.is_empty()
-                    && block.seq == message.seq
-                    && block.user == (message.role == Role::User)
-                    && block.text == message.text
-                    && message
-                        .files
-                        .iter()
-                        .map(attachment)
-                        .eq(block.files.iter().cloned())
-            }
-            Entry::Steps(steps) => {
-                block.seq == steps.messages[0].seq
-                    && block.folds == steps.folds
-                    && block.took_ms == steps.took_ms
-                    && block.steps == steps.taken()
-            }
-        }
-    }
-
-    fn runs(&self) -> bool {
-        matches!(self, Entry::Steps(steps) if steps.runs)
-    }
-    fn messages(&self) -> &[ChatMessage] {
-        match self {
-            Entry::Message(m) => std::slice::from_ref(*m),
-            Entry::Steps(steps) => steps.messages,
+            Entry::Message(message) => message.seq,
+            Entry::Steps(steps) => steps.messages[0].seq,
         }
     }
 }
@@ -337,8 +343,8 @@ pub fn step_of(step: mphant_protocol::Step) -> Step {
     }
 }
 
-fn entries(messages: &[ChatMessage], running: bool) -> Vec<Entry<'_>> {
-    let lines: Vec<steps::Line> = messages.iter().map(steps::Line::from).collect();
+fn entries(messages: &[Rc<ChatMessage>], running: bool) -> Vec<Entry<'_>> {
+    let lines: Vec<steps::Line> = messages.iter().map(|m| steps::Line::from(&**m)).collect();
     let last_turn = messages.iter().rposition(|m| m.role == Role::User);
     steps::blocks(&lines, running)
         .into_iter()
@@ -379,12 +385,42 @@ fn entries(messages: &[ChatMessage], running: bool) -> Vec<Entry<'_>> {
 }
 
 /// What the user said, over the steps that came of it.
+#[derive(Clone, PartialEq)]
 struct Turn {
     /// The number of the first of them.
     steps: u64,
-    said: String,
+    message: Rc<ChatMessage>,
+    count: usize,
+    took_ms: Option<u64>,
+    runs: bool,
+}
+
+impl Turn {
+    fn said(&self) -> String {
+        let words: Vec<&str> = self.message.text.split_whitespace().collect();
+        words.join(" ")
+    }
+
     /// `10:42 · 7 steps · 1 min 12 s`.
-    detail: String,
+    fn detail(&self) -> String {
+        let count = self.count;
+        let counted = tr(
+            format!("{count} step{}", if count == 1 { "" } else { "s" }),
+            format!("{count}ステップ"),
+        );
+        let how = if self.runs {
+            Some(tr("running", "実行中").to_owned())
+        } else {
+            let took = self.took_ms;
+            took.map(|took| mphant_desk::steps::duration(took, japanese()))
+        };
+        let when = glib::DateTime::from_unix_local(self.message.at)
+            .and_then(|time| time.format("%H:%M"))
+            .map(String::from)
+            .ok();
+        let parts: Vec<String> = [when, Some(counted), how].into_iter().flatten().collect();
+        parts.join(" · ")
+    }
 }
 
 fn turns(entries: &[Entry], running: bool) -> Vec<Turn> {
@@ -404,29 +440,12 @@ fn turns(entries: &[Entry], running: bool) -> Vec<Turn> {
         if let (Entry::Message(said), Some(first)) = (&entries[at], steps.first())
             && said.role == Role::User
         {
-            let count: usize = steps.iter().map(|steps| steps.messages.len()).sum();
-            let counted = tr(
-                format!("{count} step{}", if count == 1 { "" } else { "s" }),
-                format!("{count}ステップ"),
-            );
-            let took: Option<u64> = steps.iter().map(|steps| steps.took_ms).sum();
-            let how = if running && end == entries.len() {
-                Some(tr("running", "実行中").to_owned())
-            } else {
-                took.map(|took| mphant_desk::steps::duration(took, japanese()))
-            };
-            let when = glib::DateTime::from_unix_local(said.at)
-                .and_then(|time| time.format("%H:%M"))
-                .map(String::from)
-                .ok();
             turns.push(Turn {
                 steps: first.messages[0].seq,
-                said: said.text.split_whitespace().collect::<Vec<_>>().join(" "),
-                detail: [when, Some(counted), how]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · "),
+                message: Rc::clone(said),
+                count: steps.iter().map(|steps| steps.messages.len()).sum(),
+                took_ms: steps.iter().map(|steps| steps.took_ms).sum(),
+                runs: running && end == entries.len(),
             });
         }
         at = end;
@@ -434,14 +453,93 @@ fn turns(entries: &[Entry], running: bool) -> Vec<Turn> {
     turns
 }
 
-/// What an entry was drawn from last; a change draws it again.
-struct Drawn {
-    seq: u64,
-    messages: Vec<ChatMessage>,
-    /// [`Steps::runs`].
-    runs: bool,
-    /// The entry with the cursor's mark around it.
-    block: gtk::Box,
+/// One row of the column.
+#[derive(PartialEq)]
+struct Row {
+    /// The number of the block it belongs to.
+    block: u64,
+    gap: i32,
+    kind: Kind,
+}
+
+#[derive(PartialEq)]
+enum Kind {
+    Message(Rc<ChatMessage>),
+    /// Over the steps of a turn, where they stand alone.
+    Turn(Turn),
+    /// The line that stands for steps that are done, and opens to them.
+    Fold {
+        steps: Vec<Rc<ChatMessage>>,
+        took_ms: Option<u64>,
+    },
+    Step {
+        message: Rc<ChatMessage>,
+        /// [`Steps::runs`].
+        runs: bool,
+        /// What went in and came out stands below it.
+        open: bool,
+    },
+}
+
+/// A [`Row`] as it is to be, before anybody knows whether it is new.
+struct Next<'a> {
+    block: u64,
+    gap: i32,
+    kind: NextKind<'a>,
+}
+
+enum NextKind<'a> {
+    Message(&'a Rc<ChatMessage>),
+    Turn(Turn),
+    Fold(&'a Steps<'a>),
+    Step(&'a Rc<ChatMessage>, bool, bool),
+}
+
+impl Next<'_> {
+    fn is(&self, row: &Row) -> bool {
+        let same = match (&self.kind, &row.kind) {
+            (NextKind::Message(new), Kind::Message(old)) => *new == old,
+            (NextKind::Turn(new), Kind::Turn(old)) => new == old,
+            (NextKind::Fold(new), Kind::Fold { steps, took_ms }) => {
+                new.took_ms == *took_ms && new.messages == steps
+            }
+            (
+                NextKind::Step(new, now_runs, opens),
+                Kind::Step {
+                    message,
+                    runs,
+                    open,
+                },
+            ) => *new == message && now_runs == runs && opens == open,
+            _ => false,
+        };
+        same && self.block == row.block && self.gap == row.gap
+    }
+
+    fn row(self) -> Row {
+        Row {
+            block: self.block,
+            gap: self.gap,
+            kind: match self.kind {
+                NextKind::Message(message) => Kind::Message(message.clone()),
+                NextKind::Turn(turn) => Kind::Turn(turn),
+                NextKind::Fold(steps) => Kind::Fold {
+                    steps: steps.messages.to_vec(),
+                    took_ms: steps.took_ms,
+                },
+                NextKind::Step(message, runs, open) => Kind::Step {
+                    message: message.clone(),
+                    runs,
+                    open,
+                },
+            },
+        }
+    }
+}
+
+/// A row's widget: what is in it, with room for the cursor's mark around it.
+struct Made {
+    block: gtk::Widget,
     body: Body,
 }
 
@@ -449,7 +547,94 @@ enum Body {
     Plain,
     /// It grows in place while the agent writes it.
     Reply(Markdown),
-    Steps(Folding),
+    Turn {
+        said: gtk::Label,
+        detail: gtk::Label,
+    },
+    Fold(Fold),
+    Step(Box<RefCell<StepRow>>),
+}
+
+impl Row {
+    /// Where the cursor can be: a block or a step, by its number, and whether
+    /// it is a step.
+    fn spot(&self) -> Option<(u64, bool)> {
+        match &self.kind {
+            Kind::Message(_) | Kind::Fold { .. } => Some((self.block, false)),
+            Kind::Step { message, .. } => Some((message.seq, true)),
+            Kind::Turn(_) => None,
+        }
+    }
+
+    fn seq(&self) -> Option<u64> {
+        self.spot().map(|(seq, _)| seq)
+    }
+}
+
+impl Content for Row {
+    /// The number of the block or the step, and which of its rows this is.
+    type Key = (u64, u8);
+    type Made = Made;
+
+    fn key(&self) -> (u64, u8) {
+        match &self.kind {
+            Kind::Message(_) => (self.block, 0),
+            Kind::Turn(_) => (self.block, 1),
+            Kind::Fold { .. } => (self.block, 2),
+            Kind::Step { message, .. } => (message.seq, 3),
+        }
+    }
+
+    fn gap(&self) -> i32 {
+        self.gap
+    }
+
+    fn guess(&self, width: i32) -> i32 {
+        const LINE: i32 = 22;
+        match &self.kind {
+            Kind::Message(message) => {
+                let line = (width / 8).max(1) as usize;
+                let rows = message.text.lines().map(|text| text.len() / line + 1);
+                rows.sum::<usize>() as i32 * LINE
+            }
+            _ => LINE,
+        }
+    }
+
+    fn alike(&self) -> Option<u8> {
+        match &self.kind {
+            Kind::Message(_) | Kind::Step { open: true, .. } => None,
+            _ => Some(self.key().1),
+        }
+    }
+
+    fn widget(made: &Made) -> &gtk::Widget {
+        &made.block
+    }
+
+    fn adopt(&self, old: &Self, made: &Made) -> bool {
+        match (&self.kind, &made.body) {
+            (Kind::Message(message), Body::Reply(reply)) if message.role == Role::Agent => {
+                reply.set_source(&message.text);
+            }
+            (Kind::Message(_), _) => return self.kind == old.kind,
+            (Kind::Turn(turn), Body::Turn { said, detail }) => {
+                said.set_text(&turn.said());
+                detail.set_text(&turn.detail());
+            }
+            (Kind::Fold { steps, took_ms }, Body::Fold(fold)) => fold.say(steps, *took_ms),
+            (Kind::Step { message, runs, .. }, Body::Step(row)) => {
+                row.borrow_mut().show(&step(message, *runs));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn stays(made: &Made) -> bool {
+        matches!(&made.body, Body::Reply(reply) if reply.has_pictures())
+            || widgets::has_selection(&made.block)
+    }
 }
 
 /// Something the user did in a conversation.
@@ -484,35 +669,23 @@ pub struct Conversation {
     pub root: gtk::ScrolledWindow,
     /// Shows the steps alone, all of them.
     only_steps: bool,
-    /// All that is scrolled.
-    page: Column,
-    column: gtk::Box,
+    rows: Rc<Reel<Row>>,
     note: gtk::Box,
-    drawn: RefCell<Vec<Drawn>>,
     /// Below them, what was sent and is not in the conversation yet.
     outgoing: gtk::Box,
     sent: RefCell<Vec<Outgoing>>,
-    /// What `drawn` was made from: the log's revision, and whether its last
+    /// What `rows` were made from: the log's revision, and whether its last
     /// turn went on.
     log: Cell<Option<(u64, bool)>>,
     marks: RefCell<Marks>,
     images: Images,
-    /// The end is on show, and stays so while the conversation grows.
-    following: Cell<bool>,
     /// [`last_said`] of what is on show.
     said: Cell<Option<i64>>,
-    /// The scrolling under way is the app's own.
-    placing: Cell<bool>,
     /// What [`Act::Middle`] named last, until something else is drawn.
     told: Cell<Option<u64>>,
-    /// How long the conversation is and how much of it is on show, once that
-    /// was laid out.
-    extent: Cell<(f64, f64)>,
     acts: Acts,
     /// To bring into view once there are messages.
     wanted: Cell<Option<u64>>,
-    /// The block and the step of it the desk's cursor is on.
-    cursor: Cell<(Option<u64>, Option<u64>)>,
 }
 
 /// What the desk adds to what was said: where its cursor is and what is open.
@@ -521,6 +694,7 @@ struct Marks {
     /// The cursor is drawn.
     shows: bool,
     reading: bool,
+    /// The block and the step of it the desk's cursor is on.
     cursor: (Option<u64>, Option<u64>),
     unfolded: Vec<u64>,
     opened: Vec<u64>,
@@ -563,99 +737,59 @@ impl Marks {
             && self.whole == window.whole
             && below.all(|(step, known)| known.as_ref() == detail(*step))
     }
-}
 
-/// A place the cursor can be: a block or a step, by its number.
-struct Spot {
-    seq: u64,
-    is_step: bool,
-    widget: gtk::Widget,
+    /// What stands below a step that is open, and whether all of it does.
+    fn below(&self, step: u64) -> Option<(Option<&StepDetail>, bool)> {
+        let at = self.opened.iter().position(|opened| *opened == step)?;
+        Some((self.details[at].as_ref(), self.whole.contains(&step)))
+    }
 }
 
 impl Conversation {
     pub fn new(images: Images, only_steps: bool, acts: impl Fn(Act<'_>) + 'static) -> Rc<Self> {
-        let column = widgets::vbox(14);
         let note = widgets::vbox(0);
-        let content = widgets::vbox(14);
-        if only_steps {
-            content.set_margin_top(20);
-        } else {
-            // The newest message is beside the field, also in a short one.
-            content.set_valign(gtk::Align::End);
-            content.set_margin_top(16);
-        }
-        content.set_margin_bottom(16);
-        // In line with the messages' text.
-        note.add_css_class("block");
-        content.append(&note);
-        content.append(&column);
-        let outgoing = widgets::vbox(14);
+        note.set_margin_bottom(GAP);
+        let outgoing = widgets::vbox(GAP);
+        outgoing.set_margin_top(GAP);
         outgoing.set_visible(false);
-        content.append(&outgoing);
-        let root = gtk::ScrolledWindow::new();
-        root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        let page = Column::new(&content);
-        root.set_child(Some(&page));
-        root.add_css_class("conversation");
-        let view = Rc::new(Self {
-            root,
-            only_steps,
-            page,
-            column,
-            note,
-            drawn: RefCell::default(),
-            outgoing,
-            sent: RefCell::default(),
-            log: Cell::new(None),
-            marks: RefCell::default(),
-            images,
-            following: Cell::new(true),
-            said: Cell::new(None),
-            placing: Cell::new(false),
-            told: Cell::new(None),
-            extent: Cell::new((0.0, 0.0)),
-            acts: Rc::new(acts),
-            wanted: Cell::new(None),
-            cursor: Cell::new((None, None)),
-        });
-        let rows = view.root.vadjustment();
-        let weak = Rc::downgrade(&view);
-        rows.connect_value_changed(move |rows| {
-            let Some(view) = weak.upgrade() else { return };
-            // What became shorter moves up by itself: nobody scrolled.
-            if view.placing.get() || view.extent.get() != (rows.upper(), rows.page_size()) {
-                return;
-            }
-            view.following
-                .set(rows.value() >= rows.upper() - rows.page_size() - 4.0);
-            if let Some(seq) = view.middle()
-                && view.told.replace(Some(seq)) != Some(seq)
-            {
-                (view.acts)(Act::Middle(seq));
-            }
-        });
-        // Something came or the window changed: the end stays on show.
-        let weak = Rc::downgrade(&view);
-        rows.connect_changed(move |_| {
-            let Some(view) = weak.upgrade() else { return };
-            if view.following.get() {
-                view.place(f64::MAX);
-            }
-            let weak = weak.clone();
-            glib::idle_add_local_full(glib::Priority::HIGH, move || {
-                if let Some(view) = weak.upgrade() {
-                    let rows = view.root.vadjustment();
-                    view.extent.set((rows.upper(), rows.page_size()));
-                    // Where it was placed while it was laid out counts from
-                    // the next layout on.
-                    if let Some(page) = view.root.child() {
-                        page.queue_allocate();
+        Rc::new_cyclic(|view: &Weak<Self>| {
+            let (makes, moves) = (view.clone(), view.clone());
+            let ends = [note.clone().upcast(), outgoing.clone().upcast()];
+            let rows = Reel::new(
+                ends,
+                [if only_steps { 20 } else { 16 }, 16],
+                // The newest message is beside the field, also in a short one.
+                !only_steps,
+                move |row| {
+                    let view = makes.upgrade().expect("its rows go with it");
+                    view.make(row)
+                },
+                move || {
+                    if let Some(view) = moves.upgrade()
+                        && let Some(seq) = view.middle()
+                        && view.told.replace(Some(seq)) != Some(seq)
+                    {
+                        (view.acts)(Act::Middle(seq));
                     }
-                }
-                glib::ControlFlow::Break
-            });
-        });
-        view
+                },
+            );
+            rows.root.add_css_class("conversation");
+            Self {
+                root: rows.root.clone(),
+                only_steps,
+                rows,
+                note,
+                outgoing,
+                sent: RefCell::default(),
+                log: Cell::new(None),
+                marks: RefCell::default(),
+                images,
+                said: Cell::new(None),
+                told: Cell::new(None),
+                acts: Rc::new(acts),
+                wanted: Cell::new(None),
+            }
+        })
     }
 
     /// Draws the conversation, with the desk's cursor and folds. `reading`:
@@ -675,29 +809,33 @@ impl Conversation {
         }
         let now = Some((log.revision, running));
         let is_new = self.log.replace(now) != now;
-        if is_new {
-            self.show_messages(log, running);
-        } else if self.marks.borrow().are(window, reading, detail) {
+        if !is_new && self.marks.borrow().are(window, reading, detail) {
             return;
         }
-        self.marks.replace(Marks::new(window, reading, detail));
-        self.told.set(None);
-        self.cursor.set((window.block, window.step));
-        let reveals = self.mark(window, detail);
-        let says_more = is_new && {
-            let said = last_said(&log.messages);
-            self.said.replace(said) != said
+        let marks = Marks::new(window, reading, detail);
+        let before = self.marks.replace(marks);
+        // Who reads something further up stays there while more comes, and
+        // while something opens.
+        if reading && self.cursor().is_some_and(|at| at + 1 < self.rows.len()) {
+            self.rows.stay();
+        }
+        // What stands below the step under the cursor is another: it is
+        // looked at.
+        let reveals = {
+            let marks = self.marks.borrow();
+            let step = marks.cursor.1.filter(|_| marks.shows);
+            step.filter(|step| marks.below(*step) != before.below(*step))
         };
-        if says_more {
+        if is_new || before.unfolded != window.unfolded || before.opened != window.opened {
+            self.show_rows(log, running, window);
+        }
+        self.rows.each_made(|row, made| self.mark(row, made));
+        self.told.set(None);
+        let said = last_said(&log.messages);
+        let said_before = self.said.replace(said);
+        if said_before != said {
             // What comes of it is at the end.
-            self.following.set(true);
-            self.place(f64::MAX);
-        } else if reading {
-            // Who reads something further up stays there while more comes.
-            let spots = self.spots();
-            if self.cursor(&spots).is_some_and(|at| at + 1 < spots.len()) {
-                self.following.set(false);
-            }
+            self.to_end(said_before.is_some());
         }
         if let Some(step) = reveals.or(self.wanted.take()) {
             self.reveal(step);
@@ -705,7 +843,7 @@ impl Conversation {
     }
 
     /// Draws what was sent and is not in the conversation yet.
-    fn show_outgoing(&self, sent: &[Outgoing]) {
+    fn show_outgoing(self: &Rc<Self>, sent: &[Outgoing]) {
         widgets::clear(&self.outgoing);
         for one in sent {
             let block = widgets::vbox(4);
@@ -732,13 +870,31 @@ impl Conversation {
         self.sent.replace(sent.to_vec());
         if !sent.is_empty() {
             // What was just sent is looked at, wherever one was.
-            self.following.set(true);
-            self.place(f64::MAX);
+            self.to_end(self.log.get().is_some());
         }
     }
 
-    /// Draws what was said and done, and only what is another now.
-    fn show_messages(&self, log: &ChatLog, running: bool) {
+    /// Goes to the end by itself. `leads`: the desk's cursor comes along.
+    fn to_end(self: &Rc<Self>, leads: bool) {
+        self.rows.to_end();
+        if !leads {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        // The desk is at work while it is drawn.
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(view) = weak.upgrade()
+                && let Some(last) = view.rows.len().checked_sub(1)
+                && let Some(seq) = view.rows.rfind_map(last, Row::seq)
+            {
+                (view.acts)(Act::Middle(seq));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Finds out what the rows are now, and changes those that are others.
+    fn show_rows(&self, log: &ChatLog, running: bool, window: &Window) {
         let mut entries = entries(&log.messages, running);
         let mut turns = Vec::new();
         if self.only_steps {
@@ -746,62 +902,72 @@ impl Conversation {
             entries.retain(|entry| matches!(entry, Entry::Steps(_)));
         }
         self.show_note(log, entries.is_empty());
-        let mut drawn = self.drawn.borrow_mut();
-        // What stays at the front is kept; a conversation grows at its end.
-        let kept = entries.len().min(drawn.len());
-        for gone in drawn.drain(kept..) {
-            self.column.remove(&gone.block);
-        }
-        for (at, entry) in entries.iter().enumerate() {
-            let seq = entry.messages()[0].seq;
-            let known = drawn.get_mut(at).filter(|known| known.seq == seq);
-            if !known.is_some_and(|known| known.grow(entry)) {
-                let new = self.draw(entry);
-                if let Some(old) = drawn.get_mut(at) {
-                    self.column.insert_child_after(&new.block, Some(&old.block));
-                    self.column.remove(&old.block);
-                    *old = new;
-                } else {
-                    self.column.append(&new.block);
-                    drawn.push(new);
-                }
-            }
-            if let Body::Steps(folding) = &drawn[at].body {
-                folding.set_turn(turns.iter().find(|turn| turn.steps == seq));
-            }
-            let is_steps = |entry: &Entry| matches!(entry, Entry::Steps(_));
-            let joined = at > 0 && is_steps(entry) && is_steps(&entries[at - 1]);
-            set_class(&drawn[at].block, "joined", joined && !self.only_steps);
+        let unfolded: HashSet<u64> = window.unfolded.iter().copied().collect();
+        let mut turns = turns.into_iter().peekable();
+        let mut after_steps = false;
+        let mut next = entries
+            .iter()
+            .flat_map(|entry| {
+                let block = entry.seq();
+                let is_steps = matches!(entry, Entry::Steps(_));
+                let joins = std::mem::replace(&mut after_steps, is_steps) && is_steps;
+                let gap = if joins && !self.only_steps { 4 } else { GAP };
+                let turn = turns.next_if(|turn| turn.steps == block);
+                let (line, steps) = match entry {
+                    Entry::Message(message) => (Some(NextKind::Message(message)), None),
+                    Entry::Steps(steps) => {
+                        let folds = steps.folds && !self.only_steps;
+                        let is_open = !folds || unfolded.contains(&block);
+                        let line = folds.then_some(NextKind::Fold(steps));
+                        (line, is_open.then_some(steps))
+                    }
+                };
+                let heads = turn.map(NextKind::Turn).into_iter().chain(line);
+                let has_head = steps.is_some() && heads.size_hint().0 > 0;
+                let heads = heads.map(move |kind| (kind, gap));
+                let steps = steps.into_iter().flat_map(move |steps| {
+                    let first = if has_head { 6 } else { gap };
+                    let gaps = std::iter::once(first).chain(std::iter::repeat(0));
+                    steps.messages.iter().zip(gaps).map(move |(message, gap)| {
+                        let open = window.opened.contains(&message.seq);
+                        (NextKind::Step(message, steps.runs, open), gap)
+                    })
+                });
+                heads
+                    .chain(steps)
+                    .map(move |(kind, gap)| Next { block, gap, kind })
+            })
+            .peekable();
+        // A conversation grows at its end, and unfolds in the middle.
+        let same = self.rows.same_until(&mut next, Next::is);
+        let mut fresh: Vec<Next> = next.collect();
+        let after = self.rows.same_after(same, &fresh, Next::is);
+        fresh.truncate(fresh.len() - after);
+        let gone = self.rows.len() - same - after;
+        if gone > 0 || !fresh.is_empty() {
+            let fresh = fresh.into_iter().map(Next::row).collect();
+            self.rows.splice(same, gone, fresh);
         }
     }
 
-    /// Draws the desk's cursor, and what is folded and open. Answers with the
-    /// step under the cursor when something else stands below it now.
-    fn mark<'a>(
-        &self,
-        window: &Window,
-        detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
-    ) -> Option<u64> {
-        let mut reveals = None;
-        for drawn in self.drawn.borrow().iter() {
-            let here = window.marked && window.block == Some(drawn.seq);
-            let step = window.step.filter(|_| here);
-            let Body::Steps(folding) = &drawn.body else {
-                set_class(&drawn.block, "cursor", here);
-                continue;
-            };
-            let folds = folding.folds.get() && !self.only_steps;
-            let open = !folds || window.unfolded.contains(&drawn.seq);
-            folding.fold(folds, open);
-            set_class(&folding.line, "cursor", here && step.is_none());
-            if open {
-                let timeline = &folding.timeline;
-                if timeline.mark(step, &window.opened, &window.whole, detail) {
-                    reveals = step;
-                }
+    /// Draws the desk's cursor on a row, and what is folded and open.
+    fn mark(&self, row: &Row, made: &Made) {
+        let marks = self.marks.borrow();
+        let here = marks.shows && marks.cursor.0 == Some(row.block);
+        let step = marks.cursor.1.filter(|_| here);
+        match (&made.body, &row.kind) {
+            (Body::Plain | Body::Reply(_), _) => set_class(&made.block, "cursor", here),
+            (Body::Fold(fold), _) => {
+                set_class(&fold.line, "cursor", here && step.is_none());
+                fold.open(marks.unfolded.contains(&row.block));
             }
+            (Body::Step(view), Kind::Step { message, .. }) => {
+                let seq = message.seq;
+                let below = marks.below(seq);
+                view.borrow_mut().mark(step == Some(seq), below);
+            }
+            _ => {}
         }
-        reveals
     }
 
     fn show_note(&self, log: &ChatLog, is_empty: bool) {
@@ -820,30 +986,48 @@ impl Conversation {
         self.note.set_visible(self.note.first_child().is_some());
     }
 
-    fn draw(&self, entry: &Entry) -> Drawn {
-        let seq = entry.messages()[0].seq;
-        let (widget, body) = match entry {
-            Entry::Message(message) => self.draw_message(message),
-            Entry::Steps(steps) => {
-                let folding = Folding::new(seq, &self.acts);
-                folding.set(steps);
-                (folding.root.clone().upcast(), Body::Steps(folding))
+    fn make(&self, row: &Row) -> Made {
+        let seq = row.block;
+        let block = widgets::vbox(0);
+        let (widget, body): (gtk::Widget, Body) = match &row.kind {
+            Kind::Message(message) => self.draw_message(message),
+            Kind::Turn(turn) => {
+                let line = widgets::hbox(8);
+                line.add_css_class("turn");
+                let said = widgets::label(&turn.said(), &["turn-said"]);
+                said.set_accessible_role(gtk::AccessibleRole::Heading);
+                said.set_ellipsize(pango::EllipsizeMode::End);
+                said.set_hexpand(true);
+                line.append(&said);
+                let detail = widgets::label(&turn.detail(), &["quiet"]);
+                line.append(&detail);
+                (line.upcast(), Body::Turn { said, detail })
+            }
+            Kind::Fold { steps, took_ms } => {
+                let fold = Fold::new(seq, &self.acts);
+                fold.say(steps, *took_ms);
+                (fold.line.clone().upcast(), Body::Fold(fold))
+            }
+            Kind::Step { message, runs, .. } => {
+                let (press, follow) = (self.acts.clone(), self.acts.clone());
+                let row = StepRow::new(
+                    move |step| press(Act::Step(step)),
+                    move |step| follow(Act::Follow(step)),
+                    &step(message, *runs),
+                );
+                (row.root.clone().upcast(), Body::Step(Box::new(row.into())))
             }
         };
-        let block = widgets::vbox(0);
         block.add_css_class("block");
         block.append(&widget);
         let click = gtk::GestureClick::new();
         let acts = self.acts.clone();
         click.connect_released(move |_, _, _, _| acts(Act::Block { seq, fold: false }));
         block.add_controller(click);
-        Drawn {
-            seq,
-            messages: entry.messages().to_vec(),
-            runs: entry.runs(),
-            block,
-            body,
-        }
+        let block = block.upcast();
+        let made = Made { block, body };
+        self.mark(row, &made);
+        made
     }
 
     fn draw_message(&self, message: &ChatMessage) -> (gtk::Widget, Body) {
@@ -899,24 +1083,15 @@ impl Conversation {
     }
 
     pub fn scroll(&self, by: Scroll) {
-        let rows = self.root.vadjustment();
         let by = match by {
             Scroll::Lines(lines) => f64::from(lines) * 22.0,
-            Scroll::HalfPages(halves) => f64::from(halves) * rows.page_size() / 2.0,
+            Scroll::HalfPages(halves) => f64::from(halves) * self.rows.page() / 2.0,
             // The desk's cursor went there itself.
-            Scroll::Top => {
-                self.following.set(false);
-                return self.place(0.0);
-            }
-            Scroll::Bottom => {
-                self.following.set(true);
-                return self.place(f64::MAX);
-            }
+            Scroll::Top => return self.rows.to_top(),
+            Scroll::Bottom => return self.rows.to_end(),
         };
-        let before = rows.value();
-        rows.set_value(before + by);
         // At either end only the cursor goes on, a spot at a time.
-        if rows.value() == before
+        if !self.rows.scroll(by)
             && let Some(seq) = self.beside_cursor(by > 0.0)
         {
             self.told.set(Some(seq));
@@ -924,102 +1099,47 @@ impl Conversation {
         }
     }
 
-    /// From the top to the bottom.
-    fn spots(&self) -> Vec<Spot> {
-        self.drawn.borrow().iter().flat_map(Drawn::spots).collect()
-    }
-
-    /// Where the desk's cursor is; the last spot without one.
-    fn cursor(&self, spots: &[Spot]) -> Option<usize> {
-        let (block, step) = self.cursor.get();
+    /// The row the desk's cursor is on; the last one without one.
+    fn cursor(&self) -> Option<usize> {
+        let (block, step) = self.marks.borrow().cursor;
         let Some(seq) = step.or(block) else {
-            return spots.len().checked_sub(1);
+            return self.rows.len().checked_sub(1);
         };
-        spots
-            .iter()
-            .position(|spot| spot.seq == seq && spot.is_step == step.is_some())
+        let spot = Some((seq, step.is_some()));
+        self.rows.rfind(|row| row.spot() == spot)
     }
 
     fn beside_cursor(&self, after: bool) -> Option<u64> {
-        let spots = self.spots();
-        let at = self.cursor(&spots)?;
-        let to = if after { at + 1 } else { at.checked_sub(1)? };
-        spots.get(to).map(|spot| spot.seq)
+        let at = self.cursor()?;
+        if after {
+            self.rows.find_map(at + 1, Row::seq)
+        } else {
+            self.rows.rfind_map(at.checked_sub(1)?, Row::seq)
+        }
     }
 
-    /// Brings a block or a step into view, moving as little as it can. It
-    /// may have been drawn just now, so this waits until it has its place.
-    pub fn reveal(self: &Rc<Self>, seq: u64) {
-        let weak = Rc::downgrade(self);
-        glib::idle_add_local_full(glib::Priority::LOW, move || {
-            if let Some(view) = weak.upgrade() {
-                view.reveal_now(seq);
-            }
-            glib::ControlFlow::Break
-        });
-    }
-
-    fn reveal_now(&self, seq: u64) {
-        const AROUND: f64 = 16.0;
-        let rows = self.root.vadjustment();
-        let spots = self.spots();
-        if spots.is_empty() {
+    /// Brings a block or a step into view, moving as little as it can.
+    pub fn reveal(&self, seq: u64) {
+        if self.rows.len() == 0 {
             self.wanted.set(Some(seq));
             return;
         }
         // The line over the steps and the first of them have one number; the
         // cursor knows which it is.
-        let at = self
-            .cursor(&spots)
-            .filter(|at| spots[*at].seq == seq)
-            .or_else(|| spots.iter().position(|spot| spot.seq == seq));
-        let Some((top, bottom)) = at.and_then(|at| self.place_of(&spots[at].widget)) else {
-            return;
-        };
-        let (value, page) = (rows.value(), rows.page_size());
-        if top < value || bottom - top > page {
-            self.place(top - AROUND);
-        } else if bottom > value + page {
-            self.place(bottom + AROUND - page);
+        let is = |row: &Row| row.seq() == Some(seq);
+        let (_, step) = self.marks.borrow().cursor;
+        let spot = Some((seq, step == Some(seq)));
+        let at = self.rows.rfind(|row| row.spot() == spot);
+        if let Some(at) = at.or_else(|| self.rows.rfind(is)) {
+            self.rows.reveal(at);
         }
-        self.following
-            .set(rows.value() >= rows.upper() - page - 4.0);
-    }
-
-    fn place(&self, value: f64) {
-        let rows = self.root.vadjustment();
-        self.placing.set(true);
-        rows.set_value(value.min(rows.upper() - rows.page_size()));
-        self.placing.set(false);
-    }
-
-    /// Where something begins and ends, from the top of the conversation.
-    fn place_of(&self, widget: &gtk::Widget) -> Option<(f64, f64)> {
-        // Not from what is on show: that moves only with the next layout.
-        let bounds = widget.compute_bounds(&self.page)?;
-        let top = f64::from(bounds.y());
-        Some((top, top + f64::from(bounds.height())))
     }
 
     /// What is in the middle of what is on show: the last spot that begins
-    /// above it. It is looked for with each step of the wheel, so not all are
-    /// gone through.
+    /// above it.
     fn middle(&self) -> Option<u64> {
-        let rows = self.root.vadjustment();
-        let middle = rows.value() + rows.page_size() / 2.0;
-        // What came just now has no width, nor a place.
-        let begins_above = |widget: &gtk::Widget| {
-            let place = self.place_of(widget).filter(|_| widget.width() > 0);
-            place.is_some_and(|(top, _)| top <= middle)
-        };
-        let drawn = self.drawn.borrow();
-        let end = drawn.partition_point(|drawn| begins_above(drawn.block.upcast_ref()));
-        let above = drawn[..end].iter().rev();
-        let nearest = above
-            .flat_map(|drawn| drawn.spots().into_iter().rev())
-            .find(|spot| begins_above(&spot.widget));
-        let nearest = nearest.or_else(|| drawn.iter().flat_map(Drawn::spots).next());
-        nearest.map(|spot| spot.seq)
+        let above = self.rows.rfind_map(self.rows.middle()?, Row::seq);
+        above.or_else(|| self.rows.find_map(0, Row::seq))
     }
 
     /// A reply with its Copy button, drawn only while the pointer is over
@@ -1044,89 +1164,16 @@ impl Conversation {
     }
 }
 
-impl Drawn {
-    /// Where the cursor can be in it, from the top to the bottom.
-    fn spots(&self) -> Vec<Spot> {
-        let block = |widget: gtk::Widget| Spot {
-            seq: self.seq,
-            is_step: false,
-            widget,
-        };
-        let Body::Steps(folding) = &self.body else {
-            return vec![block(self.block.clone().upcast())];
-        };
-        let mut spots = Vec::new();
-        if folding.line.is_visible() {
-            spots.push(block(folding.line.clone().upcast()));
-        }
-        if folding.timeline.root.is_visible() {
-            let rows = folding.timeline.rows().into_iter();
-            spots.extend(rows.map(|(seq, widget)| Spot {
-                seq,
-                is_step: true,
-                widget,
-            }));
-        }
-        spots
-    }
-
-    /// Takes the entry as it is now, where that needs no other widgets.
-    fn grow(&mut self, entry: &Entry) -> bool {
-        if self.runs == entry.runs() && self.messages == entry.messages() {
-            // Only whether the steps fold may be another now.
-            if let (Body::Steps(folding), Entry::Steps(steps)) = (&self.body, entry) {
-                folding.say(steps);
-            }
-            return true;
-        }
-        match (&self.body, entry) {
-            (Body::Reply(reply), Entry::Message(message)) if message.role == Role::Agent => {
-                reply.set_source(&message.text);
-            }
-            (Body::Steps(folding), Entry::Steps(steps)) => folding.set(steps),
-            _ => return false,
-        }
-        self.runs = entry.runs();
-        self.messages = entry.messages().to_vec();
-        true
-    }
-}
-
-/// The steps an agent took in a row: `Read 2 files, ran 3 commands · 18 s`,
-/// which opens to all of them, or the steps alone while their turn runs.
-struct Folding {
-    root: gtk::Box,
-    /// What the user said, in the view of the steps alone.
-    turn: gtk::Box,
-    said: gtk::Label,
-    turn_detail: gtk::Label,
+/// The steps an agent took in a row, as one line that opens to all of them:
+/// `Read 2 files, ran 3 commands · 18 s`.
+struct Fold {
     line: gtk::Button,
     chevron: Icon,
     summary: gtk::Label,
-    timeline: Timeline,
-    steps: RefCell<Vec<Step>>,
-    /// [`Steps::folds`].
-    folds: Cell<bool>,
-    /// [`Steps::took_ms`], as `summary` has it.
-    took_ms: Cell<Option<u64>>,
-    /// What [`fold`](Self::fold) was told last.
-    folded: Cell<Option<(bool, bool)>>,
 }
 
-impl Folding {
+impl Fold {
     fn new(seq: u64, acts: &Acts) -> Self {
-        let root = widgets::vbox(6);
-        let turn = widgets::hbox(8);
-        turn.add_css_class("turn");
-        turn.set_visible(false);
-        let said = widgets::label("", &["turn-said"]);
-        said.set_accessible_role(gtk::AccessibleRole::Heading);
-        said.set_ellipsize(pango::EllipsizeMode::End);
-        said.set_hexpand(true);
-        turn.append(&said);
-        let turn_detail = widgets::label("", &["quiet"]);
-        turn.append(&turn_detail);
-        root.append(&turn);
         let content = widgets::hbox(6);
         let summary = widgets::label("", &[]);
         summary.set_ellipsize(pango::EllipsizeMode::End);
@@ -1140,77 +1187,28 @@ impl Folding {
         line.set_halign(gtk::Align::Start);
         let press = acts.clone();
         line.connect_clicked(move |_| press(Act::Block { seq, fold: true }));
-        root.append(&line);
-        let press = acts.clone();
-        let follow = acts.clone();
-        let timeline = Timeline::new(
-            move |step| press(Act::Step(step)),
-            move |step| follow(Act::Follow(step)),
-        );
-        root.append(&timeline.root);
         Self {
-            root,
-            turn,
-            said,
-            turn_detail,
             line,
             chevron,
             summary,
-            timeline,
-            steps: RefCell::default(),
-            folds: Cell::new(false),
-            took_ms: Cell::new(None),
-            folded: Cell::new(None),
         }
     }
 
-    fn set(&self, steps: &Steps) {
-        let taken = steps.taken();
-        self.timeline.show(&taken);
-        self.steps.replace(taken);
-        self.folds.set(false);
-        self.say(steps);
+    fn say(&self, steps: &[Rc<ChatMessage>], took_ms: Option<u64>) {
+        let steps: Vec<Step> = steps.iter().map(|m| step(m, false)).collect();
+        let summary = mphant_desk::steps::summary(&steps, took_ms, japanese());
+        self.summary.set_text(&summary);
+        widgets::name(&self.line, &summary);
     }
 
-    /// Puts the line that stands for the steps into words, unless it has them.
-    fn say(&self, steps: &Steps) {
-        let folded = self.folds.replace(steps.folds);
-        let took_ms = self.took_ms.replace(steps.took_ms);
-        if !steps.folds || (folded && took_ms == steps.took_ms) {
-            return;
-        }
-        let taken = self.steps.borrow();
-        let summary = mphant_desk::steps::summary(&taken, steps.took_ms, japanese());
-        if self.summary.text() != summary {
-            self.summary.set_text(&summary);
-            widgets::name(&self.line, &summary);
-        }
-    }
-
-    fn set_turn(&self, turn: Option<&Turn>) {
-        if let Some(turn) = turn {
-            self.said.set_text(&turn.said);
-            self.turn_detail.set_text(&turn.detail);
-        }
-        self.turn.set_visible(turn.is_some());
-    }
-
-    fn fold(&self, folds: bool, open: bool) {
-        let now = Some((folds, open));
-        if self.folded.replace(now) == now {
-            return;
-        }
-        self.line.set_visible(folds);
-        self.timeline.root.set_visible(open);
-        if folds {
-            self.chevron.set(if open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            });
-            self.line
-                .update_state(&[gtk::accessible::State::Expanded(Some(open))]);
-        }
+    fn open(&self, open: bool) {
+        self.chevron.set(if open {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        });
+        self.line
+            .update_state(&[gtk::accessible::State::Expanded(Some(open))]);
     }
 }
 
@@ -1274,7 +1272,8 @@ mod tests {
 
     /// All of them, for a desk that knows none.
     fn blocks(log: &ChatLog, running: bool) -> Vec<Block> {
-        log.blocks_after(&[], running).1
+        let more = log.tell(&mut Told::default(), running);
+        more.map_or_else(Vec::new, |(_, blocks)| blocks)
     }
 
     #[test]
@@ -1285,25 +1284,26 @@ mod tests {
             message(2, Role::Agent, "I look"),
             action(3, Kind::Read, "a.rs"),
         ]);
-        let known = blocks(&log, true);
-        assert_eq!(log.blocks_after(&known, true), (known.len(), Vec::new()));
+        let mut told = Told::default();
+        assert_eq!(log.tell(&mut told, true), Some((0, blocks(&log, true))));
+        assert_eq!(log.tell(&mut told, true), None);
         log.apply(message(4, Role::Agent, "Do"));
         // The step before it folds.
-        let (same, more) = log.blocks_after(&known, true);
-        assert_eq!((same, more.len()), (known.len() - 1, 2));
-        let known = blocks(&log, true);
+        let (same, more) = log.tell(&mut told, true).unwrap();
+        assert_eq!((same, more.len()), (2, 2));
         log.apply(message(4, Role::Agent, "Done"));
-        let (same, more) = log.blocks_after(&known, true);
-        assert_eq!((same, more[0].text.as_str()), (known.len() - 1, "Done"));
+        let (same, more) = log.tell(&mut told, true).unwrap();
+        assert_eq!((same, more[0].text.as_str()), (3, "Done"));
         // The turn is over, and its latest step folds.
         log.apply(action(5, Kind::Run, "make"));
+        log.tell(&mut told, true);
         let known = blocks(&log, true);
-        let (same, more) = log.blocks_after(&known, false);
+        let (same, more) = log.tell(&mut told, false).unwrap();
         let all: Vec<Block> = known[..same].iter().cloned().chain(more).collect();
         assert!(same < known.len());
         assert_eq!(all, blocks(&log, false));
         let log = self::log(Vec::new());
-        assert_eq!(log.blocks_after(&known, false), (0, Vec::new()));
+        assert_eq!(log.tell(&mut told, false), Some((0, Vec::new())));
     }
 
     #[test]
@@ -1365,6 +1365,17 @@ mod tests {
         }
     }
 
+    /// Until nothing is left to lay out and to measure.
+    fn settle() {
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_millis(200) && Instant::now() < end {
+            if glib::MainContext::default().iteration(false) {
+                quiet = Instant::now();
+            }
+        }
+    }
+
     #[gtk::test]
     fn scrolling_tells_once_what_is_in_the_middle_now() {
         let nothing: LoadImage = Rc::new(|_, _| ());
@@ -1387,15 +1398,10 @@ mod tests {
         window.set_child(Some(&view.root));
         window.present();
         let rows = view.root.vadjustment();
-        let end = Instant::now() + Duration::from_secs(5);
-        while view.extent.get().0 <= rows.page_size() && Instant::now() < end {
-            glib::MainContext::default().iteration(false);
-        }
-        // Where the 30th message begins in the middle.
-        let begins = {
-            let drawn = view.drawn.borrow();
-            view.place_of(drawn[29].block.upcast_ref()).unwrap().0
-        };
+        // Once all of them were measured nothing is guessed any more.
+        settle();
+        // Where the 30th message begins in the middle: all are as tall.
+        let begins = 16.0 + 29.0 * (rows.upper() - 32.0 + f64::from(GAP)) / 60.0;
         let middle = begins - rows.page_size() / 2.0;
         for to in [middle, middle + 1.0, middle - 1.0, middle - 2.0, middle] {
             rows.set_value(to);
@@ -1411,6 +1417,237 @@ mod tests {
         let ends = told.take();
         assert!(ends[0] < 10 && ends[1] > 50, "{ends:?}");
         window.destroy();
+    }
+
+    /// A conversation in a window of its own.
+    struct Open {
+        view: Rc<Conversation>,
+        /// [`Act::Middle`].
+        told: Rc<Cell<Option<u64>>>,
+        log: ChatLog,
+        desk: Window,
+        window: gtk::Window,
+    }
+
+    impl Open {
+        fn new(messages: Vec<ChatMessage>) -> Self {
+            let nothing: LoadImage = Rc::new(|_, _| ());
+            let images = Images {
+                whole: nothing.clone(),
+                small: nothing,
+            };
+            let told = Rc::new(Cell::new(None));
+            let tells = told.clone();
+            let view = Conversation::new(images, false, move |act| {
+                if let Act::Middle(seq) = act {
+                    tells.set(Some(seq));
+                }
+            });
+            let window = gtk::Window::new();
+            window.set_default_size(800, 400);
+            window.set_child(Some(&view.root));
+            let desk = mphant_desk::Desk::new(None).shown().windows.remove(0);
+            let open = Self {
+                view,
+                told,
+                log: log(messages),
+                desk,
+                window,
+            };
+            open.show();
+            open.window.present();
+            settle();
+            open
+        }
+
+        fn show(&self) {
+            let reading = self.desk.block.is_some();
+            self.view
+                .show(&self.log, false, &self.desk, reading, &|_| None);
+        }
+
+        /// Goes to a block or a step, as with a key.
+        fn go(&mut self, block: u64, step: Option<u64>) {
+            (self.desk.block, self.desk.step) = (Some(block), step);
+            self.show();
+            self.view.reveal(step.unwrap_or(block));
+            settle();
+        }
+
+        fn labels(&self) -> Vec<gtk::Label> {
+            fn into(widget: &gtk::Widget, all: &mut Vec<gtk::Label>) {
+                if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                    all.push(label.clone());
+                }
+                let mut child = widget.first_child();
+                while let Some(widget) = child {
+                    into(&widget, all);
+                    child = widget.next_sibling();
+                }
+            }
+            let mut all = Vec::new();
+            into(self.view.root.upcast_ref(), &mut all);
+            all
+        }
+
+        /// Whether the widgets are in the order one reads them in, which a
+        /// screen reader goes by.
+        fn is_in_order(&self) -> bool {
+            let places: Vec<f32> = (self.labels().iter())
+                .filter(|label| label.text().starts_with("Question") && label.is_mapped())
+                .filter_map(|label| label.compute_bounds(&self.view.root))
+                .map(|bounds| bounds.y())
+                .collect();
+            places.len() > 1 && places.is_sorted()
+        }
+
+        /// Where a text is in the window, when it is on show.
+        fn place(&self, text: &str) -> Option<f32> {
+            let height = self.view.root.height() as f32;
+            let labels = self.labels().into_iter();
+            labels
+                .filter(|label| label.text() == text && label.is_mapped())
+                .filter_map(|label| label.compute_bounds(&self.view.root))
+                .find(|at| at.y() >= 0.0 && at.y() + at.height() <= height)
+                .map(|at| at.y())
+        }
+    }
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            self.window.destroy();
+        }
+    }
+
+    /// So many turns, each of a question, 40 steps and an answer, whose numbers
+    /// begin at 100 for each.
+    fn turns_of_steps(count: u64) -> Vec<ChatMessage> {
+        let turn = |turn: u64| {
+            let first = turn * 100;
+            let steps = (1..=40).map(move |n| {
+                let target = format!("{turn}-{n}.rs");
+                action(first + n, mphant_protocol::StepKind::Read, &target)
+            });
+            let words = "words that go on below ".repeat(1 + turn as usize % 40);
+            let answer = format!("Answer {turn}\n\n{words}\n\n```\ncode {turn}\n```");
+            std::iter::once(message(first, Role::User, &format!("Question {turn}")))
+                .chain(steps)
+                .chain([message(first + 41, Role::Agent, &answer)])
+        };
+        (1..=count).flat_map(turn).collect()
+    }
+
+    #[gtk::test]
+    fn a_long_conversation_has_widgets_only_for_what_is_near() {
+        let mut open = Open::new(turns_of_steps(250));
+        assert!(open.place("code 250").is_some());
+        let few = open.labels().len();
+        assert!(few < 200, "{few}");
+        open.view.scroll(Scroll::Top);
+        settle();
+        assert!(open.place("Question 1").is_some());
+        for by in [1, 1, 1, 1, 1, 1, -1, -1, -1, -1] {
+            open.view.scroll(Scroll::HalfPages(by));
+            settle();
+        }
+        assert!(open.is_in_order());
+        // All steps are on show, 10000 of them, and one far down is looked for.
+        open.desk.unfolded = (1..=250).map(|turn| turn * 100 + 1).collect();
+        open.go(12001, Some(12020));
+        assert!(open.place("120-20.rs").is_some());
+        open.view.scroll(Scroll::HalfPages(-1));
+        open.view.scroll(Scroll::HalfPages(1));
+        settle();
+        assert!(open.place("120-20.rs").is_some());
+        open.view.scroll(Scroll::Bottom);
+        settle();
+        assert!(open.place("code 250").is_some());
+        let many = open.labels().len();
+        assert!(many < 1000, "{many}");
+    }
+
+    #[gtk::test]
+    fn what_is_read_stays_in_its_place_while_others_change() {
+        let mut open = Open::new(turns_of_steps(60));
+        open.go(3000, None);
+        let before = open.place("Question 30").expect("it is on show");
+        // One above that was never on show turns out to be longer, more comes
+        // below, and the steps above open.
+        let longer = "a long line\n\n".repeat(30);
+        open.log.apply(message(2941, Role::Agent, &longer));
+        open.log.apply(message(9000, Role::Agent, "More"));
+        open.show();
+        settle();
+        assert_eq!(open.place("Question 30"), Some(before));
+        open.desk.unfolded = vec![2901, 3001];
+        open.show();
+        settle();
+        assert_eq!(open.place("Question 30"), Some(before));
+        assert!(open.place("30-1.rs").is_some());
+    }
+
+    #[gtk::test]
+    fn the_end_stays_on_show_while_an_answer_grows() {
+        let mut open = Open::new(turns_of_steps(30));
+        let mut text = String::new();
+        for line in 0..60 {
+            text += &format!("Line {line}\n\n");
+            open.log.apply(message(9000, Role::Agent, &text));
+            open.show();
+        }
+        settle();
+        assert!(open.place("Line 59").is_some());
+        // Somebody reads further up, and what was sent leads to the end again.
+        open.view.scroll(Scroll::HalfPages(-2));
+        settle();
+        assert!(open.place("Line 59").is_none());
+        open.log
+            .apply(message(9000, Role::Agent, &(text + "Line 60")));
+        open.show();
+        settle();
+        assert!(open.place("Line 60").is_none());
+        open.log.apply(message(9001, Role::User, "Go on"));
+        open.show();
+        settle();
+        assert!(open.place("Go on").is_some());
+        assert_eq!(open.told.get(), Some(9001), "the cursor came along");
+    }
+
+    #[gtk::test]
+    fn steps_open_below_their_line_at_the_end_too() {
+        let mut open = Open::new(turns_of_steps(60));
+        assert_eq!(open.told.get(), None, "a window begins where it was left");
+        // The line over the last steps is on show, as is the end.
+        open.go(6001, None);
+        let line = "Read 40 files · 40 s";
+        let before = open.place(line).expect("it is on show");
+        open.desk.unfolded = vec![6001];
+        open.show();
+        settle();
+        assert_eq!(open.place(line), Some(before));
+        assert!(open.place("60-1.rs").is_some());
+    }
+
+    #[gtk::test]
+    fn what_is_selected_is_still_so_after_scrolling_away() {
+        let open = Open::new(turns_of_steps(60));
+        let find = || {
+            let mut labels = open.labels().into_iter();
+            labels.find(|label| label.text() == "code 60")
+        };
+        find().expect("it is on show").select_region(0, 4);
+        open.view.scroll(Scroll::Top);
+        settle();
+        assert!(open.place("code 60").is_none());
+        let selected = find().and_then(|label| label.selection_bounds());
+        assert_eq!(selected, Some((0, 4)));
+    }
+
+    #[gtk::test]
+    fn a_short_conversation_stands_at_the_bottom() {
+        let open = Open::new(vec![message(1, Role::User, "Hello")]);
+        let at = open.place("Hello").expect("it is on show");
+        assert!(at > open.view.root.height() as f32 / 2.0, "{at}");
     }
 
     #[test]
@@ -1445,7 +1682,8 @@ mod tests {
             blocks.iter().map(|b| (b.steps.len(), b.folds)).collect()
         };
         assert_eq!(shape(&log), [(0, false), (2, true), (0, false)]);
-        let log = self::log(log.messages[..3].to_vec());
+        let mut log = log;
+        log.messages.truncate(3);
         assert_eq!(shape(&log), [(0, false), (1, true), (1, false)]);
     }
 
@@ -1464,10 +1702,11 @@ mod tests {
         ]);
         let entries = entries(&log.messages, true);
         let turns = turns(&entries, true);
-        let shown: Vec<_> = turns.iter().map(|t| (t.steps, t.said.as_str())).collect();
-        assert_eq!(shown, [(3, "Fix it"), (8, "And?")]);
-        assert!(turns[0].detail.contains("2 steps"), "{}", turns[0].detail);
-        assert!(turns[1].detail.ends_with("running"), "{}", turns[1].detail);
+        let shown: Vec<_> = turns.iter().map(|t| (t.steps, t.said())).collect();
+        assert_eq!(shown, [(3, "Fix it".into()), (8, "And?".into())]);
+        let details = [turns[0].detail(), turns[1].detail()];
+        assert!(details[0].contains("2 steps"), "{details:?}");
+        assert!(details[1].ends_with("running"), "{details:?}");
     }
 
     #[test]

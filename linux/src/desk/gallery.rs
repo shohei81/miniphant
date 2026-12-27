@@ -20,7 +20,7 @@ use mphant_desk::{
     StepDetail, StepKind, StripItem, StripPart, Tab, View, WayBack, Window,
 };
 
-use super::steps::Timeline;
+use super::steps::StepRow;
 use super::{asking, empty, head, hints, picker, status, tabs, talk, text, theme};
 use crate::markdown::{LoadImage, Markdown};
 
@@ -1138,19 +1138,21 @@ fn timeline() -> gtk::Widget {
         ),
         cut: false,
     };
-    let timeline = Timeline::new(|_| (), |_| ());
-    timeline.show(&steps);
-    timeline.mark(Some(4), &[2, 4], &[], &|seq| match seq {
-        2 => Some(&patch),
-        4 => Some(&test),
-        _ => None,
-    });
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     for margin in ["margin-top", "margin-bottom", "margin-start", "margin-end"] {
         page.set_property(margin, 24);
     }
-    page.append(&timeline.root);
-    keep(&page, timeline);
+    for step in &steps {
+        let mut row = StepRow::new(|_| (), |_| (), step);
+        let detail = match step.seq {
+            2 => Some(&patch),
+            4 => Some(&test),
+            _ => None,
+        };
+        row.mark(step.seq == 4, detail.map(|detail| (Some(detail), false)));
+        page.append(&row.root);
+        keep(&row.root.clone(), row);
+    }
     page.upcast()
 }
 

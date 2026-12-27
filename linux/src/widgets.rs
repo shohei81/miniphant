@@ -58,6 +58,22 @@ pub fn clear(container: &gtk::Box) {
     }
 }
 
+/// Whether the user has selected some of the text in a widget.
+pub fn has_selection(widget: &gtk::Widget) -> bool {
+    let label = widget.downcast_ref::<gtk::Label>();
+    if label.is_some_and(|label| label.selection_bounds().is_some()) {
+        return true;
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        if has_selection(&widget) {
+            return true;
+        }
+        child = widget.next_sibling();
+    }
+    false
+}
+
 /// The attention dot by itself.
 pub fn dot() -> gtk::Box {
     let dot = hbox(0);

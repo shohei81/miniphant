@@ -19,6 +19,7 @@ mod markdown;
 mod model;
 mod notify;
 mod panes;
+mod reel;
 mod settings;
 mod sheets;
 mod sidebar;

@@ -560,6 +560,11 @@ impl Markdown {
         self.imp().source.borrow().clone()
     }
 
+    /// Whether something in it is fetched or drawn after it is on show.
+    pub fn has_pictures(&self) -> bool {
+        self.imp().has_pictures()
+    }
+
     /// A link was clicked; without this the desktop opens it. Called with
     /// the address as written, which may be a path.
     pub fn on_link(&self, action: impl Fn(&str) + 'static) {
@@ -1321,6 +1326,13 @@ mod imp {
                 view.append(&widget);
                 shown.push((block, widget));
             }
+        }
+
+        pub(super) fn has_pictures(&self) -> bool {
+            let is_late =
+                |content: &Content| matches!(content, Content::Svg(_) | Content::Image { .. });
+            let blocks = self.blocks.borrow();
+            blocks.iter().any(|(block, _)| is_late(&block.content))
         }
 
         fn set_scale(&self, scale: f64) {

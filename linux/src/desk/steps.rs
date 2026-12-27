@@ -1,7 +1,7 @@
-//! What an agent did, as a timeline: one row a step, with what went into it
-//! and what came out below the ones that are open.
+//! A step an agent took, as a row of a timeline, with what went into it and
+//! what came out below when it is open.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::pango;
@@ -12,19 +12,9 @@ use super::icon::{self, Icon};
 use super::{Counts, label, set_class, theme};
 use crate::l10n::{japanese, tr};
 
-/// Told of a click on a step: on its row, and on its way to the subagents it
-/// started.
-type Pressed = Rc<dyn Fn(u64)>;
-
-pub struct Timeline {
+pub struct StepRow {
+    /// With its part of the line that all of them stand on.
     pub root: gtk::Box,
-    rows: RefCell<Vec<Row>>,
-    pressed: Pressed,
-    followed: Pressed,
-}
-
-struct Row {
-    root: gtk::Box,
     line: gtk::Box,
     icon: Icon,
     spinner: Icon,
@@ -51,73 +41,16 @@ enum Below {
     Detail(StepDetail, bool),
 }
 
-impl Timeline {
-    /// `pressed` gets the number of a step that was clicked, `followed` that of
-    /// one whose subagents are wanted.
-    pub fn new(pressed: impl Fn(u64) + 'static, followed: impl Fn(u64) + 'static) -> Self {
+impl StepRow {
+    /// `pressed` gets the number of the step when it is clicked, `followed`
+    /// when the subagents it started are wanted.
+    pub fn new(
+        pressed: impl Fn(u64) + 'static,
+        followed: impl Fn(u64) + 'static,
+        step: &Step,
+    ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("desk-steps");
-        root.set_accessible_role(gtk::AccessibleRole::List);
-        Self {
-            root,
-            rows: RefCell::default(),
-            pressed: Rc::new(pressed),
-            followed: Rc::new(followed),
-        }
-    }
-
-    pub fn show(&self, steps: &[Step]) {
-        let mut rows = self.rows.borrow_mut();
-        while rows.len() > steps.len()
-            && let Some(gone) = rows.pop()
-        {
-            self.root.remove(&gone.root);
-        }
-        for (at, step) in steps.iter().enumerate() {
-            if at == rows.len() {
-                let row = Row::new(self.pressed.clone(), self.followed.clone(), step);
-                self.root.append(&row.root);
-                rows.push(row);
-            }
-            rows[at].show(step);
-        }
-    }
-
-    /// `cursor` is the step the keyboard is on. Below those in `opened`
-    /// stands what `detail` answers, none while it is read: the lines that
-    /// matter, or all for those in `whole`. Answers whether something else
-    /// stands below the cursor's step now.
-    pub fn mark<'a>(
-        &self,
-        cursor: Option<u64>,
-        opened: &[u64],
-        whole: &[u64],
-        detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
-    ) -> bool {
-        let mut changed = false;
-        for row in self.rows.borrow_mut().iter_mut() {
-            let seq = row.step.seq;
-            set_class(&row.line, "cursor", cursor == Some(seq));
-            let is_open = opened.contains(&seq);
-            let detail = detail(seq).filter(|_| is_open);
-            let is_other = row.set_open(is_open, whole.contains(&seq), detail);
-            changed |= is_other && cursor == Some(seq);
-        }
-        changed
-    }
-
-    /// The rows by the numbers of their steps.
-    pub fn rows(&self) -> Vec<(u64, gtk::Widget)> {
-        let rows = self.rows.borrow();
-        let row = |row: &Row| (row.step.seq, row.root.clone().upcast());
-        rows.iter().map(row).collect()
-    }
-}
-
-impl Row {
-    fn new(pressed: Pressed, followed: Pressed, step: &Step) -> Self {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.add_css_class("desk-step-row");
         root.set_accessible_role(gtk::AccessibleRole::ListItem);
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         line.add_css_class("desk-step");
@@ -178,7 +111,7 @@ impl Row {
         row
     }
 
-    fn show(&mut self, step: &Step) {
+    pub fn show(&mut self, step: &Step) {
         if self.step != *step {
             self.step = step.clone();
             self.seq.set(step.seq);
@@ -225,8 +158,13 @@ impl Row {
             .update_property(&[gtk::accessible::Property::Label(&says)]);
     }
 
-    /// Answers whether that was a change.
-    fn set_open(&mut self, is_open: bool, is_whole: bool, detail: Option<&StepDetail>) -> bool {
+    /// `cursor`: the keyboard is on it. `below` is what stands under it while it
+    /// is open, none of that while it is read: the lines that matter, or all
+    /// of them when that is true.
+    pub fn mark(&mut self, cursor: bool, below: Option<(Option<&StepDetail>, bool)>) {
+        set_class(&self.line, "cursor", cursor);
+        let is_open = below.is_some();
+        let (detail, is_whole) = below.unwrap_or_default();
         let same = match (&self.open, detail) {
             (Below::Nothing, _) => !is_open,
             (Below::Coming, None) => is_open,
@@ -234,7 +172,7 @@ impl Row {
             _ => false,
         };
         if same {
-            return false;
+            return;
         }
         while let Some(child) = self.detail.first_child() {
             self.detail.remove(&child);
@@ -255,7 +193,6 @@ impl Row {
             }
             None => Below::Nothing,
         };
-        true
     }
 
     fn fill(&self, detail: &StepDetail, is_whole: bool) {
@@ -375,28 +312,22 @@ mod tests {
 
     #[gtk::test]
     fn a_click_is_on_the_step_the_row_shows_now() {
-        let pressed: Rc<RefCell<Vec<u64>>> = Rc::default();
+        let pressed: Rc<Cell<u64>> = Rc::default();
         let told = pressed.clone();
-        let timeline = Timeline::new(move |seq| told.borrow_mut().push(seq), |_| ());
         let step = |seq| Step {
             seq,
             kind: StepKind::Run,
             title: format!("Step {seq}"),
             ..Step::default()
         };
-        let click_all = || {
-            for row in timeline.rows.borrow().iter() {
-                let controllers = row.line.observe_controllers();
-                let click = controllers.item(0).and_downcast::<gtk::GestureClick>();
-                let click = click.expect("a row is clicked");
-                click.emit_by_name::<()>("released", &[&1, &0.0, &0.0]);
-            }
-            pressed.take()
-        };
-        timeline.show(&[step(1), step(3)]);
-        assert_eq!(click_all(), [1, 3]);
-        // One that was late stands between them.
-        timeline.show(&[step(1), step(2), step(3)]);
-        assert_eq!(click_all(), [1, 2, 3]);
+        let mut row = StepRow::new(move |seq| told.set(seq), |_| (), &step(1));
+        let controllers = row.line.observe_controllers();
+        let click = controllers.item(0).and_downcast::<gtk::GestureClick>();
+        let click = click.expect("a row is clicked");
+        click.emit_by_name::<()>("released", &[&1, &0.0, &0.0]);
+        assert_eq!(pressed.get(), 1);
+        row.show(&step(2));
+        click.emit_by_name::<()>("released", &[&1, &0.0, &0.0]);
+        assert_eq!(pressed.get(), 2);
     }
 }

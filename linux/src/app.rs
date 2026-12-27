@@ -27,11 +27,12 @@ use mphant_client::nearby::{Found, Nearby};
 use mphant_client::usage::UsageOverview;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
-    Block, Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response,
-    Scroll, SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
+    Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response, Scroll,
+    SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
+use crate::conversation::Told;
 use crate::desk::asking::AskCard;
 use crate::desk::connect::RequestCard;
 use crate::desk::head::WindowHead;
@@ -241,14 +242,6 @@ struct Ui {
     settings: RefCell<Option<Rc<settings::Settings>>>,
 }
 
-/// A conversation as the desk was told of it last.
-#[derive(Default)]
-struct Handed {
-    blocks: Vec<Block>,
-    /// Its last turn went on.
-    running: bool,
-}
-
 pub struct App {
     pub app: adw::Application,
     pub window: adw::ApplicationWindow,
@@ -281,7 +274,7 @@ pub struct App {
     sessions: RefCell<Vec<Rc<SessionPane>>>,
     /// What the desk was told of each conversation last, for as long as it
     /// remembers that.
-    handed: RefCell<HashMap<SessionRef, Handed>>,
+    handed: RefCell<HashMap<SessionRef, Told>>,
     /// The lines between the windows on show, by their number.
     dividers: RefCell<Vec<(u32, gtk::Widget)>>,
     /// The lines on top of them.

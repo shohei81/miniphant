@@ -1013,17 +1013,12 @@ impl App {
             };
             let running = self.turn_runs(session);
             let mut handed = self.handed.borrow_mut();
-            let known = handed.entry(session.clone()).or_default();
-            known.running = running;
-            let known = &mut known.blocks;
-            let (same, blocks) = log.blocks_after(known, running);
-            if blocks.is_empty() && same == known.len() {
+            let told = handed.entry(session.clone()).or_default();
+            let Some((same, blocks)) = log.tell(told, running) else {
                 drop((handed, state));
                 // That it was read, or could not be, is drawn all the same.
                 return self.changed();
-            }
-            known.truncate(same);
-            known.extend_from_slice(&blocks);
+            };
             (same as u32, blocks)
         };
         let response = self.desk.borrow_mut().set_blocks(session, same, blocks);
