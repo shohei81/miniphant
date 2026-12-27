@@ -84,12 +84,18 @@ impl Signs {
         self.stirred = Instant::now();
     }
 
+    /// When it is time `now` to read the transcript, which was `read` last,
+    /// although nothing happens.
+    fn due(&self, read: Instant, now: Instant) -> Instant {
+        let quiet = now.saturating_duration_since(self.stirred) >= LINGERS;
+        (read + if quiet { QUIET } else { POLL }).max(self.told + WRITES)
+    }
+
     /// Waits until something happens in the session, or it is time to read its
     /// transcript, which was `read` last, without that.
     async fn next(&mut self, read: Instant) {
-        let quiet = self.stirred.elapsed() >= LINGERS;
         let soonest = self.told + WRITES;
-        let due = (read + if quiet { QUIET } else { POLL }).max(soonest);
+        let due = self.due(read, Instant::now());
         let sign = async {
             let heard = match &mut self.heard {
                 Some(heard) => heard.changed().await.is_ok(),
@@ -323,43 +329,51 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::terminals::tests::{open, sessions};
-
-    /// How long it takes until there is something to look for.
-    async fn waits(signs: &mut Signs) -> Duration {
-        let since = Instant::now();
-        let next = timeout(Duration::from_secs(10), signs.next(since));
-        next.await.expect("it is read without a sign too");
-        since.elapsed()
-    }
+    use crate::terminals::tests::{WAIT, open, sessions};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_left_alone_is_looked_at_seldom_and_at_once_when_it_stirs() {
         let (terminals, home) = sessions("signs").await;
         let id = open(&terminals, &home, None).await;
         let mut signs = Signs::new(terminals.clone(), id.clone());
+        let long_ago = Instant::now().checked_sub(LINGERS).unwrap();
+        // Its shell is seen to for a while after it started.
         let quiet = async {
             loop {
-                signs.stirred = Instant::now().checked_sub(LINGERS).unwrap();
-                if waits(&mut signs).await >= QUIET {
+                signs.stirred = long_ago;
+                signs.next(Instant::now()).await;
+                if signs.stirred == long_ago {
                     return;
                 }
             }
         };
-        // Its shell is seen to for a while after it started.
-        let quiet = timeout(Duration::from_secs(30), quiet).await;
+        let quiet = timeout(WAIT, quiet).await;
         quiet.expect("it never comes to rest");
+        let read = Instant::now();
+        assert_eq!(signs.due(read, read), read + QUIET);
 
         terminals.keys(&id, &["a".to_owned()]).unwrap();
-        let first = waits(&mut signs).await;
-        assert!(first < QUIET / 2, "{first:?}");
+        let stirs = async {
+            while signs.stirred == long_ago {
+                signs.next(Instant::now()).await;
+            }
+        };
+        timeout(WAIT, stirs).await.expect("it told of nothing");
         // What it shows may be written down only now.
-        let next = waits(&mut signs).await;
-        assert!(next < QUIET / 2, "{next:?}");
+        let (stirred, read) = (signs.stirred, signs.told);
+        for (later, waits) in [
+            (Duration::ZERO, POLL),
+            (LINGERS - POLL, POLL),
+            (LINGERS, QUIET),
+        ] {
+            assert_eq!(signs.due(read, stirred + later), read + waits);
+        }
         terminals.close(&id).await.unwrap();
         // One that is gone is no sign after the other.
-        let gone = waits(&mut signs).await;
-        assert!(gone >= WRITES / 2, "{gone:?}");
+        let gone = Instant::now();
+        let ends = timeout(WAIT, signs.next(gone)).await;
+        ends.expect("it is read without a sign too");
+        assert!(gone.elapsed() >= WRITES / 2);
         std::fs::remove_dir_all(home).unwrap();
     }
 }
