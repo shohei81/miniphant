@@ -492,7 +492,7 @@ impl server::Handler for Asking {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         let left = |shells: usize| shells.checked_sub(1);
-        match self.shells.fetch_update(SeqCst, SeqCst, left) {
+        match self.shells.try_update(SeqCst, SeqCst, left) {
             Ok(_) => session.channel_success(channel),
             Err(_) => Ok(()),
         }
