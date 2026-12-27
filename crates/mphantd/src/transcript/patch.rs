@@ -509,7 +509,7 @@ pub(super) fn property(text: &str, name: &str) -> Option<String> {
         if let Some((text, after)) = string(value).filter(|(_, after)| ends(after)) {
             let plain = !value.starts_with('`') || !text.contains("${");
             if key == name {
-                return Some(text).filter(|_| plain);
+                return plain.then_some(text);
             }
             rest = after;
             continue;
