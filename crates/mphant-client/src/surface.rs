@@ -9,7 +9,7 @@
 //! command writes [`Frame`]s, its size first.
 
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ pub(crate) enum Frame<'a> {
 }
 
 impl Frame<'_> {
-    pub fn write_to(&self, to: &mut impl Write) -> io::Result<()> {
+    pub fn bytes(&self) -> Vec<u8> {
         let (kind, payload) = match self {
             Self::Size { cols, rows } => {
                 let size = [cols.to_be_bytes(), rows.to_be_bytes()].concat();
@@ -54,7 +54,7 @@ impl Frame<'_> {
         frame.push(kind);
         frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
         frame.extend_from_slice(&payload);
-        to.write_all(&frame)
+        frame
     }
 }
 

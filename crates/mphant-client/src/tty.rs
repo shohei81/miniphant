@@ -6,7 +6,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{self, Arc, Mutex, PoisonError};
 use std::thread;
 
 use mphant_protocol::login::Login;
@@ -190,15 +190,23 @@ pub async fn pipe(path: &Path) -> io::Result<()> {
     let tty = Tty::open()?;
     let mut resized = signal(SignalKind::window_change())?;
     let mut stops = Stops::new()?;
-    let input = output.try_clone()?;
+    let (socket, mut input) = (output.try_clone()?, output.try_clone()?);
+    let (says, said) = sync::mpsc::channel();
     let size = |tty: &Tty| {
         let Viewport { cols, rows, .. } = tty.viewport();
-        Frame::Size { cols, rows }.write_to(&mut &input)
+        says.send(Frame::Size { cols, rows }.bytes())
     };
-    size(&tty)?;
+    let _ = size(&tty);
     let (done, ended) = oneshot::channel();
-    // On threads, as each of the two may block, and typing must not wait
-    // behind output.
+    // On threads, as each of the two may block: typing must not wait behind
+    // output, nor a signal behind what the app does not read.
+    thread::spawn(move || {
+        for frame in said {
+            if input.write_all(&frame).is_err() {
+                break;
+            }
+        }
+    });
     thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         while let Ok(n @ 1..) = output.read(&mut buffer) {
@@ -220,7 +228,7 @@ pub async fn pipe(path: &Path) -> io::Result<()> {
             _ = &mut ended => break,
             () = stops.next() => break,
             bytes = keys.recv() => match bytes {
-                Some(bytes) if Frame::Keys(&bytes).write_to(&mut &input).is_ok() => {}
+                Some(bytes) if says.send(Frame::Keys(&bytes).bytes()).is_ok() => {}
                 _ => break,
             },
             _ = resized.recv() => if size(&tty).is_err() {
@@ -228,7 +236,7 @@ pub async fn pipe(path: &Path) -> io::Result<()> {
             },
         }
     }
-    let _ = input.shutdown(Shutdown::Both);
+    let _ = socket.shutdown(Shutdown::Both);
     Ok(())
 }
 

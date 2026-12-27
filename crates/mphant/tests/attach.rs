@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::io::Write;
+use std::os::unix::net::UnixListener;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -408,4 +410,22 @@ async fn an_apps_terminal_view_shows_a_session_over_the_apps_connection() {
 
     let pty = Pty::start(home.command(&["attach", "--pipe", "/no/such/socket"]));
     assert_eq!(pty.ended("mph: ").await.code(), Some(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_is_heard_while_the_app_reads_nothing() {
+    let home = Home::new("attach", "stalled");
+    let path = home.0.join("t");
+    let app = UnixListener::bind(&path).unwrap();
+    let mut pty = Pty::start(home.command(&["attach", "--pipe", path.to_str().unwrap()]));
+    let (mut stalled, _) = app.accept().unwrap();
+    stalled.write_all(b"welcome").unwrap();
+    pty.shows("welcome").await;
+    // More than the socket holds.
+    for _ in 0..1024 {
+        pty.press(&[b'x'; 1024]);
+    }
+    // SAFETY: the child is this test's and not yet waited for.
+    unsafe { libc::kill(pty.pid() as libc::pid_t, libc::SIGTERM) };
+    assert!(pty.ended("").await.success());
 }
