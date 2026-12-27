@@ -65,7 +65,7 @@ fun DiagnosticsScreen(hubs: HubRepository, machine: MachineState?, onBack: () ->
         Box(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             when {
                 shown != null -> SelectionContainer { Text(shown, Modifier.padding(Theme.space.x16), style = Theme.type.code) }
-                !machine.active -> Note(if (machine.on) machine.describeStatus(LocalResources.current) else machine.state(LocalResources.current))
+                !machine.active -> Note(machine.describeStatus(LocalResources.current))
                 else -> Loading(stringResource(R.string.new_session_reading))
             }
         }

@@ -60,6 +60,7 @@ import dev.miniphant.app.Drafts
 import dev.miniphant.app.R
 import dev.miniphant.app.agentName
 import dev.miniphant.app.isNearlyFull
+import dev.miniphant.app.openAppSettings
 import dev.miniphant.app.stepOut
 import uniffi.mphant_ffi.ContextUse
 import uniffi.mphant_ffi.contextPercent
@@ -70,12 +71,13 @@ private const val PHOTOS = 10
 /** Opens the camera, the photos or the files of this phone, for something to attach. */
 class Picker(val camera: () -> Unit, val photos: () -> Unit, val files: () -> Unit)
 
-/** A [Picker] whose finds go to [onPicked]; [onProblem] hears why the camera cannot be used. */
+/** A [Picker] whose finds go to [onPicked]. The way to allow the camera is shown where [commands] report. */
 @Composable
-fun rememberPicker(drafts: Drafts, onProblem: (String) -> Unit, onPicked: (List<Uri>) -> Unit): Picker {
+fun rememberPicker(drafts: Drafts, commands: Commands, onPicked: (List<Uri>) -> Unit): Picker {
     val context = LocalContext.current
     val picked by rememberUpdatedState(onPicked)
-    val denied = stringResource(R.string.camera_denied)
+    val allows = stringResource(R.string.camera_denied)
+    val settings = stringResource(R.string.open_settings) to context::openAppSettings
     // The camera app may outlive this activity, so where it writes is kept.
     var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
@@ -90,12 +92,12 @@ fun rememberPicker(drafts: Drafts, onProblem: (String) -> Unit, onPicked: (List<
             context.stepOut()
             camera.launch(uri)
         } catch (_: ActivityNotFoundException) {
-            onProblem(denied)
+            commands.report(allows, settings)
         }
     }
     // An app that may use the camera itself has to be allowed to before it can ask the camera app.
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) shoot() else onProblem(denied)
+        if (granted) shoot() else commands.report(allows, settings)
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTOS)) { picked(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it) }

@@ -133,7 +133,7 @@ fun MachineState.state(resources: Resources): String {
             resources.getString(R.string.machine_unreachable_since, since(since, System.currentTimeMillis(), resources.language))
         }
         Status.Outdated -> resources.getString(R.string.machine_old)
-        Status.Rejected -> resources.getString(R.string.machine_unpaired)
+        Status.Rejected -> resources.getString(R.string.machine_pair_again)
         is Status.Untrusted -> resources.getString(R.string.machine_certificate)
         Status.HubStopped -> resources.getString(R.string.machine_hub_stopped)
         is Status.HostKeyChanged -> resources.getString(R.string.host_key_changed_title)
@@ -154,8 +154,12 @@ fun since(at: Long, now: Long, locale: Locale, zone: ZoneId = ZoneId.systemDefau
     }
 }
 
-/** The machine's state in a sentence that says what is wrong. */
+/** This phone goes on trying to reach it by itself. */
+val MachineState.reconnects: Boolean get() = active && (status is Status.Connecting || status is Status.Retrying)
+
+/** The machine's state in a sentence that says what is to be done, and why. */
 fun MachineState.describeStatus(resources: Resources): String {
+    if (!on) return state(resources)
     if (pairAgain) return resources.getString(R.string.machine_pair_again_hint)
     return when (val status = status) {
         Status.Connecting -> resources.getString(R.string.machine_connecting)

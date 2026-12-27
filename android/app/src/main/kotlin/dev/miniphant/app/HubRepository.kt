@@ -367,7 +367,7 @@ class HubRepository(
      */
     @Throws(HubException::class)
     suspend fun checkConnection(id: String): ConnectionCheck {
-        val connection = synchronized(lock) { connections[id] } ?: throw HubException.Closed("this machine is no longer paired")
+        val connection = synchronized(lock) { connections[id] } ?: throw HubException.Closed(about(id))
         val check = uniffi.mphant_ffi.checkConnection(connection.login, phone.device)
         if (check is ConnectionCheck.Reached) connection.hub?.reconnect()
         return check
@@ -673,8 +673,10 @@ class HubRepository(
     }
 
     private fun hub(machineId: String): Hub =
-        synchronized(lock) { connections[machineId]?.hub }
-            ?: throw HubException.Closed("this machine is not connected")
+        synchronized(lock) { connections[machineId]?.hub } ?: throw HubException.Closed(about(machineId))
+
+    /** Why nothing can be asked of the machine; empty for one that is gone, whose pages leave. */
+    private fun about(machineId: String): String = state.value.find { it.id == machineId }?.let(describe).orEmpty()
 
     /** Guarded by [lock]. */
     private fun connect(id: String, login: String, ssh: SshSignIn?, on: Boolean) {

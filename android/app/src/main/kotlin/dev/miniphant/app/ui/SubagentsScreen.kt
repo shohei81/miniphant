@@ -144,7 +144,7 @@ fun SubagentsScreen(hubs: HubRepository, session: SessionOf, onOpen: (String) ->
     Page(top = { DetailBar(stringResource(R.string.subagents), onBack, second = session.name) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             val problem = if (session.machine.connected) subagents.problem else session.machine.describeStatus(resources)
-            if (problem != null) Problem(problem)
+            if (!session.machine.connected) Away(session.machine) else if (problem != null) Problem(problem)
             when {
                 all == null -> if (problem == null) Loading(stringResource(R.string.subagents_reading))
                 tree.isEmpty() -> EmptyState(stringResource(R.string.subagents_none), icon = R.drawable.ic_bot)
@@ -278,7 +278,7 @@ fun SubagentScreen(
                         },
                     )
                 }
-                if (problem != null) Problem(problem)
+                if (!session.machine.connected) Away(session.machine) else if (problem != null) Problem(problem)
             }
         }
     }

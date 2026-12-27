@@ -61,6 +61,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.Habits
+import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.terminalPoints
 import dev.miniphant.app.terminal.Cap
@@ -120,8 +121,9 @@ private fun pointPixels(): Float = LocalResources.current.let { it.displayMetric
  * A live terminal with the keys an on-screen keyboard lacks. With the habit
  * to fit, and always over SSH, it takes this phone's size; otherwise it is
  * shown as wide as the screen at the size it has on the desktop. A pinch
- * changes the text in either. [trouble] says why nothing is typed now, and
- * [again] what to do about it.
+ * changes the text in either. [away] is its machine while that is not
+ * connected; [trouble] says why nothing is typed otherwise, and [again] what
+ * to do about it.
  */
 @Composable
 fun TerminalPane(
@@ -131,6 +133,7 @@ fun TerminalPane(
     writable: Boolean,
     commands: Commands,
     modifier: Modifier = Modifier,
+    away: MachineState? = null,
     trouble: String? = null,
     again: Pair<String, () -> Unit>? = null,
 ) {
@@ -159,7 +162,7 @@ fun TerminalPane(
                 },
                 onFollowing = { following = it },
             )
-            if (terminal.state == null && trouble == null) Loading(stringResource(R.string.terminal_connecting))
+            if (terminal.state == null && trouble == null && away == null) Loading(stringResource(R.string.terminal_connecting))
             if (!following) {
                 PillButton(
                     stringResource(R.string.terminal_latest),
@@ -172,7 +175,9 @@ fun TerminalPane(
         }
         val ended = terminal.detached
         val problem = trouble ?: ended?.ifEmpty { stringResource(R.string.session_ended) }
-        if (problem != null) {
+        if (away != null) {
+            Away(away)
+        } else if (problem != null) {
             Problem(problem)
             if (again != null) PillButton(again.first, again.second, Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x4), small = true)
         }
@@ -287,7 +292,7 @@ private fun CapRow(caps: List<Cap>, terminal: Terminal, view: Ref<TerminalView>,
     val attach = if (files == null) {
         null
     } else {
-        rememberPicker(files.drafts, onProblem = commands::report) { uris ->
+        rememberPicker(files.drafts, commands) { uris ->
             scope.launch {
                 sending = true
                 try {

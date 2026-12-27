@@ -76,6 +76,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -123,8 +124,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.age
+import dev.miniphant.app.describeStatus
+import dev.miniphant.app.reconnects
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.HubException
@@ -165,11 +169,13 @@ class Commands(private val scope: CoroutineScope) {
         }
     }
 
-    /** Shows [problem] where refusals go: something else the user has to read to get on. */
-    fun report(problem: String) {
+    /** Shows [problem] where refusals go, something else the user has to read to get on; [helps] is a button that does what it takes. */
+    fun report(problem: String, helps: Pair<String, () -> Unit>? = null) {
         dismiss()
         // Not awaited: the sentence stays up long after the command is over.
-        scope.launch { refusals.showSnackbar(problem) }
+        scope.launch {
+            if (refusals.showSnackbar(problem, helps?.first) == SnackbarResult.ActionPerformed) helps?.second?.invoke()
+        }
     }
 
     /** What was reported no longer holds. */
@@ -381,8 +387,8 @@ fun <T> Segments(entries: List<T>, selected: T, onSelect: (T) -> Unit, modifier:
 private fun Refusals(commands: Commands) {
     SnackbarHost(commands.refusals) { refusal ->
         val shape = RoundedCornerShape(Theme.radius.panel)
-        Text(
-            refusal.visuals.message,
+        val helps = refusal.visuals.actionLabel
+        Column(
             Modifier
                 .padding(Theme.space.x16)
                 .fillMaxWidth()
@@ -391,9 +397,11 @@ private fun Refusals(commands: Commands) {
                 .border(Theme.size.line, Theme.colors.line, shape)
                 .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-            style = Theme.type.second,
-            color = Theme.colors.danger,
-        )
+            verticalArrangement = Arrangement.spacedBy(Theme.space.x8),
+        ) {
+            Text(refusal.visuals.message, style = Theme.type.second, color = if (helps == null) Theme.colors.danger else Theme.colors.ink)
+            if (helps != null) PillButton(helps, refusal::performAction, small = true)
+        }
     }
 }
 
@@ -595,8 +603,21 @@ fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.
  */
 @Composable
 fun Reported(commands: Commands) {
-    val message = commands.refusals.currentSnackbarData?.visuals?.message ?: return
-    Problem(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val reported = commands.refusals.currentSnackbarData ?: return
+    val helps = reported.visuals.actionLabel
+    val spoken = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (helps == null) return Problem(reported.visuals.message, spoken)
+    Column(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)) {
+        Note(reported.visuals.message, spoken, rail = Theme.size.none)
+        PillButton(helps, reported::performAction, small = true)
+    }
+}
+
+/** Why nothing comes from [machine] now: it is being connected to, or something has to be done first. */
+@Composable
+fun Away(machine: MachineState, modifier: Modifier = Modifier) {
+    val text = machine.describeStatus(LocalResources.current)
+    if (machine.reconnects) Loading(text, modifier) else Problem(text, modifier)
 }
 
 /** A line that is being waited for, with the spinner leading it. */

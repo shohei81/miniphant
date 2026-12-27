@@ -583,7 +583,9 @@ private fun ConversationScreen(
                     }
                     // As tall as it needs to be, before the conversation gets the rest.
                     Column {
-                        if (problem != null) {
+                        if (!machine.connected) {
+                            Away(machine)
+                        } else if (problem != null) {
                             Problem(problem)
                         } else if (machine.readOnly) {
                             ReadOnlyLine()
@@ -610,7 +612,7 @@ private fun ConversationScreen(
                                 onWrite = { write("$it ") },
                                 Modifier.weight(1f, fill = false),
                             )
-                            val picker = rememberPicker(drafts, onProblem = commands::report) { uris ->
+                            val picker = rememberPicker(drafts, commands) { uris ->
                                 for (uri in uris) drafts.attach(draft, machine.id, uri, commands::report)
                             }
                             Composer(

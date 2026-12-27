@@ -89,7 +89,7 @@ fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onSubagent: (String
             val problem = if (session.machine.connected) failed else session.machine.describeStatus(resources)
             when {
                 messages == null && problem == null -> Loading(stringResource(R.string.session_chat_loading))
-                messages == null -> Problem(problem.orEmpty())
+                messages == null -> if (session.machine.connected) Problem(problem.orEmpty()) else Away(session.machine)
                 turns.isEmpty() -> EmptyState(stringResource(if (kinds == Kinds.All) R.string.exec_none else R.string.exec_none_kind), icon = R.drawable.ic_activity)
                 else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x8)) {
                     items(running, key = { "running/${it.seq}" }) { RunsNow(it) { shown = it } }

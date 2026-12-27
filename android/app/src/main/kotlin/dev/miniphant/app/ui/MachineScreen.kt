@@ -22,9 +22,10 @@ import dev.miniphant.app.SessionKey
 import dev.miniphant.app.age
 import dev.miniphant.app.SshSignIn
 import dev.miniphant.app.describeStatus
-import dev.miniphant.app.reached
 import dev.miniphant.app.folderName
 import dev.miniphant.app.listed
+import dev.miniphant.app.reached
+import dev.miniphant.app.reconnects
 import dev.miniphant.app.shortPath
 import dev.miniphant.app.state
 import uniffi.mphant_ffi.HubException
@@ -142,7 +143,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     }
 
     if (checking) {
-        CheckSheet(machine, hubs, onAnswered = { answered = it }, onDismiss = { checking = false })
+        CheckSheet(machine, hubs, onAnswered = { answered = it }, onConnectAgain = ways.connectAgain, onDismiss = { checking = false })
     }
     if (renaming) {
         RenameDialog(
@@ -201,14 +202,17 @@ private fun ReachedRow(machine: MachineState, reached: String, ssh: SshSignIn?, 
 private fun Trouble(machine: MachineState, shutOut: News.ShutOut?, ways: MachineWays) {
     val status = machine.status
     if (!machine.on || (status is Status.Connecting && !machine.pairAgain)) return
-    if (status is Status.Connected) {
-        if (machine.readOnly) FormText(stringResource(R.string.machine_read_only))
-        return
-    }
+    if (status is Status.Connected && !machine.readOnly) return
     Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
         val resources = LocalResources.current
-        FormText(shutOut?.let(resources::shutOut) ?: machine.describeStatus(resources), problem = true)
         when {
+            status is Status.Connected -> FormText(stringResource(R.string.read_only))
+            machine.reconnects && shutOut == null -> Loading(machine.describeStatus(resources))
+            else -> FormText(shutOut?.let(resources::shutOut) ?: machine.describeStatus(resources), problem = true)
+        }
+        when {
+            status is Status.Connected -> PillButton(stringResource(R.string.connect_again), ways.connectAgain, small = true)
+            status is Status.Outdated -> InstallLine()
             status is Status.HubStopped -> PillButton(stringResource(R.string.start_hub), ways.connectAgain, kind = ButtonKind.Primary, small = true)
             // Not for a certificate that changed: that needs a look at the machine first.
             machine.pairAgain || status is Status.Rejected || status is Status.HostKeyChanged || status is Status.SignInRefused ->

@@ -46,6 +46,7 @@ import dev.miniphant.app.modelsFor
 import dev.miniphant.app.ownEffort
 import dev.miniphant.app.parentFolder
 import dev.miniphant.app.ready
+import dev.miniphant.app.reconnects
 import dev.miniphant.app.runs
 import dev.miniphant.app.shortPath
 import dev.miniphant.app.terminal.TerminalView
@@ -176,7 +177,12 @@ fun NewSessionScreen(
         keyboard = true,
     ) { padding ->
         if (machine == null) {
-            EmptyState(stringResource(R.string.no_control), Modifier.padding(padding))
+            // One that is on its way is here in a moment.
+            if (machines.any { it.reconnects && !it.readOnly }) {
+                Loading(stringResource(R.string.machine_connecting), Modifier.padding(padding))
+            } else {
+                EmptyState(stringResource(if (machines.any { it.readOnly }) R.string.read_only else R.string.machines_off), Modifier.padding(padding))
+            }
             return@Page
         }
         Column(Modifier.fillMaxSize().padding(padding)) {

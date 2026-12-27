@@ -123,7 +123,7 @@ fun HomeScreen(
                                 R.drawable.ic_plus,
                                 stringResource(R.string.new_session),
                                 ways.newSession,
-                                enabled = machines.any { it.controllable },
+                                enabled = machines.any { it.active && !it.readOnly },
                             )
                         }
                         IconAction(R.drawable.ic_settings, stringResource(R.string.settings), ways.settings)
@@ -146,7 +146,7 @@ fun HomeScreen(
                 }
             }
             page == HomePage.Machines -> MachineCards(hubs, updates, machines, ways, padding)
-            else -> Sessions(hubs, questions, updates, machines.filter { it.on }, commands, ways, padding)
+            else -> Sessions(hubs, questions, updates, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
         }
     }
 }
@@ -170,6 +170,7 @@ private fun Sessions(
     machines: List<MachineState>,
     commands: Commands,
     ways: HomeWays,
+    onMachines: () -> Unit,
     padding: PaddingValues,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -285,7 +286,11 @@ private fun Sessions(
                 }
             }
         }
-        if (machines.isEmpty()) item(key = "off") { Note(stringResource(R.string.machines_off)) }
+        if (machines.isEmpty()) {
+            item(key = "off") {
+                PillButton(stringResource(R.string.machines_off), onMachines, Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x12), small = true, icon = R.drawable.ic_server)
+            }
+        }
         for (machine in chosen) {
             val rows = shown.filter { it.machine.id == machine.id && it !in waiting }
             if (narrowed && rows.isEmpty()) continue

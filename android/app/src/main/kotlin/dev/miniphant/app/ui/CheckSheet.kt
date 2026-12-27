@@ -1,9 +1,6 @@
 package dev.miniphant.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +30,7 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.checkAdvice
 import dev.miniphant.app.hasLocalNetworkAccess
+import dev.miniphant.app.openAppSettings
 import dev.miniphant.app.reachedBy
 import uniffi.mphant_ffi.ConnectionCheck
 import uniffi.mphant_ffi.HubException
@@ -52,10 +50,11 @@ private sealed interface Found {
 /**
  * Connects to [machine] once from the network the phone is on now and says
  * whether that reached its hub, by which route and with what access, or what
- * to check. [onAnswered] hears how many milliseconds an answer took.
+ * to check. [onAnswered] hears how many milliseconds an answer took;
+ * [onConnectAgain] leads to adding the machine anew.
  */
 @Composable
-fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) -> Unit, onDismiss: () -> Unit) {
+fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) -> Unit, onConnectAgain: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     var round by remember { mutableIntStateOf(0) }
@@ -102,15 +101,11 @@ fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) ->
             }
             val advice = (found as? Found.Unreached)?.advice.orEmpty()
             if (CheckAdvice.LocalNetwork in advice) {
-                PillButton(
-                    stringResource(R.string.open_settings),
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                        )
-                    },
-                    Modifier.fillMaxWidth(),
-                )
+                PillButton(stringResource(R.string.open_settings), context::openAppSettings, Modifier.fillMaxWidth())
+            }
+            if (CheckAdvice.Outdated in advice) InstallLine()
+            if (CheckAdvice.Revoked in advice || (found is Found.Refused && machine.ssh != null)) {
+                PillButton(stringResource(R.string.connect_again), onConnectAgain, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
             }
             PillButton(stringResource(R.string.check_again), { round++ }, Modifier.fillMaxWidth(), enabled = found != null)
         }

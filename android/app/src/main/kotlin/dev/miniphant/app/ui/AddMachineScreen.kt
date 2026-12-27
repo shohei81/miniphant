@@ -1,10 +1,7 @@
 package dev.miniphant.app.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +57,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.News
 import dev.miniphant.app.R
+import dev.miniphant.app.openAppSettings
 import dev.miniphant.app.permissionsToRequestOnPairing
 import dev.miniphant.app.state
 import kotlinx.coroutines.launch
@@ -68,12 +67,12 @@ import uniffi.mphant_ffi.invitationMachineId
 
 /** What keeps a code or a link from leading to a machine. */
 private enum class Trouble(@param:DrawableRes val icon: Int, @param:StringRes val title: Int, @param:StringRes val body: Int) {
-    Foreign(R.drawable.ic_qr_code, R.string.finder_foreign, R.string.finder_hint),
+    Foreign(R.drawable.ic_qr_code, R.string.foreign_title, R.string.finder_hint),
     Used(R.drawable.ic_clock, R.string.code_used_title, R.string.code_used_body),
-    TooOld(R.drawable.ic_download, R.string.hub_old_title, R.string.code_old_body),
+    TooOld(R.drawable.ic_download, R.string.hub_old_there, R.string.code_old_body),
     PhoneTooOld(R.drawable.ic_download, R.string.phone_old_title, R.string.phone_old_body),
     Unreachable(R.drawable.ic_wifi_off, R.string.unreachable_title, R.string.unreachable_body),
-    NotLetIn(R.drawable.ic_shield_alert, R.string.not_let_in, R.string.code_old_body),
+    NotLetIn(R.drawable.ic_shield_alert, R.string.not_let_in, R.string.code_used_body),
     NoCamera(R.drawable.ic_camera, R.string.camera_denied_title, R.string.camera_denied_body),
 }
 
@@ -113,6 +112,7 @@ fun AddMachineScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val links = LocalUriHandler.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val permitted = rememberPermitted()
@@ -230,29 +230,23 @@ fun AddMachineScreen(
                 Modifier.padding(padding),
             ) {
                 val link = now.link
+                when (now.trouble) {
+                    Trouble.NoCamera ->
+                        PillButton(stringResource(R.string.open_settings), context::openAppSettings, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
+                    Trouble.TooOld -> InstallLine()
+                    Trouble.PhoneTooOld ->
+                        PillButton(stringResource(R.string.open_downloads), { links.openUri(DOWNLOADS) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
+                    else -> {}
+                }
+                val kind = if (now.trouble == Trouble.PhoneTooOld) ButtonKind.Default else ButtonKind.Primary
                 when {
-                    now.trouble == Trouble.NoCamera -> {
-                        PillButton(
-                            stringResource(R.string.open_settings),
-                            onClick = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                                )
-                            },
-                            Modifier.fillMaxWidth(),
-                            kind = ButtonKind.Primary,
-                        )
-                        PillButton(stringResource(R.string.paste_link), ::paste, Modifier.fillMaxWidth(), icon = R.drawable.ic_clipboard_paste)
-                    }
-                    link != null -> PillButton(stringResource(R.string.try_again), { connect(link) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
-                    hasCamera -> PillButton(
-                        stringResource(R.string.scan_again),
-                        scan,
-                        Modifier.fillMaxWidth(),
-                        kind = ButtonKind.Primary,
-                        icon = R.drawable.ic_camera,
-                    )
-                    else -> PillButton(stringResource(R.string.try_again), again, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
+                    now.trouble == Trouble.NoCamera -> {}
+                    link != null -> PillButton(stringResource(R.string.try_again), { connect(link) }, Modifier.fillMaxWidth(), kind = kind)
+                    hasCamera -> PillButton(stringResource(R.string.scan_again), scan, Modifier.fillMaxWidth(), kind = kind, icon = R.drawable.ic_camera)
+                    else -> PillButton(stringResource(R.string.try_again), again, Modifier.fillMaxWidth(), kind = kind)
+                }
+                if (now.trouble == Trouble.NoCamera || now.trouble == Trouble.Foreign) {
+                    PillButton(stringResource(R.string.paste_link), ::paste, Modifier.fillMaxWidth(), icon = R.drawable.ic_clipboard_paste)
                 }
             }
         }
@@ -377,6 +371,8 @@ private fun Finder(onCode: (String) -> Boolean, onClose: () -> Unit) {
 }
 
 private const val PAIR_COMMAND = "mphd pair"
+
+private const val DOWNLOADS = "https://github.com/shohei81/miniphant/releases/latest"
 
 /** [text] with [words] in it never on two lines. */
 private fun together(text: String, words: String): String = text.replace(words, words.replace(' ', '\u00A0'))

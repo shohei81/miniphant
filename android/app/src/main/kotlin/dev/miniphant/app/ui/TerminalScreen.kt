@@ -27,7 +27,6 @@ import dev.miniphant.app.SessionKey
 import dev.miniphant.app.SshShell
 import dev.miniphant.app.SshShells
 import dev.miniphant.app.USUAL_TERMINAL_TEXT
-import dev.miniphant.app.describeStatus
 import dev.miniphant.app.explain
 import dev.miniphant.app.runs
 import dev.miniphant.app.terminal.Terminal
@@ -78,11 +77,8 @@ fun TerminalScreen(
         keyboard = true,
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
-        val trouble = when {
-            !machine.connected -> machine.describeStatus(resources)
-            session == null && machine.snapshot != null -> stringResource(R.string.session_ended)
-            else -> null
-        }
+        val away = machine.takeUnless { it.connected }
+        val trouble = if (session == null && machine.snapshot != null) stringResource(R.string.session_ended) else null
         when {
             terminal != null -> TerminalPane(
                 terminal,
@@ -91,8 +87,10 @@ fun TerminalScreen(
                 writable = session != null && machine.controllable,
                 commands,
                 modifier,
+                away,
                 trouble,
             )
+            away != null -> Box(modifier) { Away(away) }
             trouble != null -> Box(modifier) { Problem(trouble) }
         }
     }
