@@ -76,6 +76,13 @@ tried is at the end.
   each of which can be clicked, the place in a text, and how many sessions
   wait, with the key that leads to the next. The way out of a program stands
   beside its mode.
+- **Screen readers**: what has the keyboard has GTK's focus, too, by its name: the
+  conversation, a text, the agent's terminal, the field of a list or a search, which leads to
+  the row that is chosen. A conversation is a log of articles, each of who
+  wrote it, with its headings, tables and code; a text can be read whole, the changes with
+  their signs. What the cursor comes to, the answer that is chosen, a card with all that it
+  asks, and that a session waits or is done are said once; an answer that is still written, when
+  all of it is there.
 - **Settings**: General, Agents, Appearance, Keys, Notifications, Devices,
   Permissions, About, with `j` `k` between rows, `h` `l` to change a value,
   `l` or Return to go into a page, a row or its list, `h` to go back,
@@ -130,6 +137,7 @@ linux/test/container.sh cargo build       # or any command, in linux/
 linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
 linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
 linux/test/container.sh test/flow.sh      # what one types by habit, and the ways back
+linux/test/container.sh test/heard.sh     # what a screen reader gets of it
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/devices.sh   # three computers whose apps know each other
 linux/test/container.sh test/gallery.sh   # the desk's parts in every theme

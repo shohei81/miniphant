@@ -170,6 +170,8 @@ struct Row {
     end: gtk::Button,
     /// It can be ended now.
     ends: Cell<bool>,
+    /// The row as it is read out.
+    says: RefCell<String>,
     pointer: gtk::EventControllerMotion,
 }
 
@@ -295,6 +297,7 @@ impl Row {
             on_show,
             end,
             ends: Cell::new(false),
+            says: RefCell::default(),
             pointer,
         });
         let weak = Rc::downgrade(&row);
@@ -365,7 +368,9 @@ impl Row {
             on_show,
         ];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        widgets::name(&self.button, &parts.join(", "));
+        let says = parts.join(", ");
+        widgets::name(&self.button, &says);
+        self.says.replace(says);
         self.ends.set(item.control && !item.offline);
         set_class(&self.whole, "ends", self.ends.get());
         self.show_end();
@@ -602,9 +607,12 @@ impl Sidebar {
 
     /// Draws which session is on show, and which one the cursor is on.
     fn mark(&self, [current, cursor]: [Option<&SessionRef>; 2]) {
-        self.marked.replace([current.cloned(), cursor.cloned()]);
+        let [_, before] = (self.marked).replace([current.cloned(), cursor.cloned()]);
         let lines = self.lines.borrow();
         for row in lines.iter().filter_map(|line| line.row.as_ref()) {
+            if Some(&row.session) == cursor && before.as_ref() != cursor {
+                widgets::announce(&row.button, &row.says.borrow());
+            }
             let on = Some(&row.session) == current;
             set_class(&row.button, "selected", on);
             set_class(&row.button, "cursor", Some(&row.session) == cursor);

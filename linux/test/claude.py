@@ -34,7 +34,9 @@ import tty
 import unicodedata
 import uuid
 
-ANSWER = r"""The build fails because `target/` is stale. What I changed:
+ANSWER = r"""The build fails because `target/` is stale.
+
+## What I changed
 
 1. `scripts/clean.sh` removes only what **this** build made.
 2. A test covers a path with a space in it.

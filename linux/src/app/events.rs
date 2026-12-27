@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::glib;
+use gtk::prelude::*;
 use mphant_client::hosts::HostError;
 use mphant_client::{Error, Notice, Status};
 use mphant_desk::{SessionRef, Unsent};
@@ -17,6 +18,7 @@ use crate::l10n::tr;
 use crate::model::{self, Changes, ConnState};
 use crate::notify::{self, Target};
 use crate::sound;
+use crate::widgets;
 
 /// A conversation that is sent again is all there once nothing more of it has
 /// come for this long.
@@ -250,6 +252,10 @@ impl App {
                 machine: machine.to_owned(),
                 session: session.id.clone(),
             };
+            // Who looks elsewhere hears the notification.
+            if self.window.is_active() {
+                widgets::announce(&self.window, &title);
+            }
             // What is on screen in the focused window needs no word of it.
             if self.is_in_front(&at) {
                 return;

@@ -6,7 +6,12 @@ something on show has the text in its name, `drive.py named <name>` once
 that is the whole of it, `drive.py focus` prints the name of what has the
 keyboard, `drive.py place` what the status line says and how many windows have
 a head, `drive.py written` what stands in the fields, and `drive.py tree` what
-the app exposes."""
+the app exposes. `drive.py listen <file>` writes down what the app has a screen
+reader say, a line for each, until it is ended; `drive.py read [role]` prints
+what is on show as one is read it, or what has a role: the role, the name, the
+description, the states that count and the text, between tabs,
+`drive.py caret` the line of the text with the keyboard its caret is on, and
+`drive.py field` the field with the keyboard and what is chosen in its list."""
 import sys
 import time
 
@@ -67,6 +72,31 @@ def has(text, whole=False):
     return False
 
 
+def text_of(node):
+    try:
+        text = node.queryText()
+    except NotImplementedError:
+        return ""
+    return text.getText(0, -1)
+
+
+def described(node):
+    """What there is to know of a node, in one line."""
+    states = node.getState()
+    counts = [name for name in ("selected", "expanded", "checked", "focused")
+              if states.contains(getattr(pyatspi, f"STATE_{name.upper()}"))]
+    parts = [node.getRoleName(), node.name, node.description, ",".join(counts), text_of(node)]
+    return "\t".join(part.replace("\n", "⏎") for part in parts)
+
+
+def listen(path):
+    def heard(event):
+        with open(path, "a") as file:
+            file.write(str(event.any_data).replace("\n", "⏎") + "\n")
+    pyatspi.Registry.registerEventListener(heard, "object:announcement")
+    pyatspi.Registry.start()
+
+
 def main():
     command, *args = sys.argv[1:]
     if command == "tree":
@@ -82,6 +112,21 @@ def main():
         at = max(i for i, name in enumerate(said) if name in modes)
         heads = sum(node.getRoleName() == "tool bar" for node in nodes)
         print(" ".join(name for name in said[at:] if name), f"in {heads}")
+    elif command == "listen":
+        listen(*args)
+    elif command == "read":
+        print("\n".join(described(node) for node in on_show() if not args or node.getRoleName() in args))
+    elif command == "caret":
+        node = next(node for node, _ in walk(app()) if node.getState().contains(pyatspi.STATE_FOCUSED))
+        text = node.queryText()
+        print(text.getStringAtOffset(text.caretOffset, pyatspi.TEXT_GRANULARITY_LINE)[0].rstrip("\n"))
+    elif command == "field":
+        node = next(node for node, _ in walk(app()) if node.getState().contains(pyatspi.STATE_FOCUSED))
+        lists = [relation.getTarget(i) for relation in node.getRelationSet()
+                 if relation.getRelationType() == pyatspi.RELATION_CONTROLLER_FOR
+                 for i in range(relation.getNTargets())]
+        rows = [row for rows in lists for row in rows if row.getState().contains(pyatspi.STATE_SELECTED)]
+        print("\n".join(described(node) for node in [node, *rows]))
     elif command == "has":
         sys.exit(not has(*args))
     elif command == "named":

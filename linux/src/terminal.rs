@@ -13,6 +13,8 @@ use mphant_protocol::{TerminalState, Viewport};
 use mphant_term::{Modes, Screen, Size, keys};
 use vte::prelude::*;
 
+use crate::l10n::tr;
+
 /// Rows above the visible ones, about as many as the hub remembers.
 const SCROLLBACK: u32 = 10_000;
 
@@ -97,6 +99,7 @@ type Changed = Box<dyn Fn(&Rc<Terminal>, Change)>;
 pub struct Terminal {
     pub session: SessionRef,
     pub vte: vte::Terminal,
+    name: RefCell<String>,
     /// The same bytes read once more, for what VTE does not tell: the modes
     /// that decide how a key is written, and where the cursor is.
     screen: RefCell<Screen>,
@@ -130,6 +133,7 @@ impl Terminal {
         let terminal = Rc::new(Self {
             session,
             vte,
+            name: RefCell::default(),
             screen: RefCell::new(Screen::new(Size { cols: 80, rows: 24 }, 0, false)),
             state: RefCell::new(TerminalState {
                 cols: 80,
@@ -208,6 +212,19 @@ impl Terminal {
                 self.detached.replace(Some(reason.unwrap_or_default()));
                 (self.changed)(self, Change::State);
             }
+        }
+    }
+
+    /// Whose it is, for a screen reader, to which VTE tells the text.
+    pub fn set_name(&self, session: &str) {
+        if *self.name.borrow() != session {
+            self.name.replace(session.to_owned());
+            let name = tr(
+                format!("Terminal: {session}"),
+                format!("ターミナル: {session}"),
+            );
+            let label = gtk::accessible::Property::Label(&name);
+            self.vte.update_property(&[label]);
         }
     }
 

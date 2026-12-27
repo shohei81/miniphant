@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::icon::{self, Icon};
 use super::{Callback, Mark, label, set_class, theme};
 use crate::l10n::tr;
+use crate::widgets;
 
 /// Narrower than this, a session's row is its name alone; and narrower than
 /// that, no row has its keys.
@@ -145,10 +146,25 @@ impl Rows {
         if self.room.replace(room) == room && *self.shown.borrow() == listed {
             return;
         }
-        self.shown.replace(listed);
+        // The field has the keyboard, and a screen reader hears nothing of what
+        // the keys choose below it.
+        let now = listed.rows.get(chosen).map(spoken);
+        let before = self.shown.replace(listed);
+        if let Some(now) = now
+            && before.rows.get(before.chosen).map(spoken).as_ref() != Some(&now)
+        {
+            let (name, detail) = now;
+            let words = [name, detail].into_iter().filter(|part| !part.is_empty());
+            widgets::announce(&self.root, &words.collect::<Vec<_>>().join(", "));
+        }
         self.first
             .set(first_on_show(self.first.get(), room, chosen, count));
         self.draw();
+    }
+
+    /// They are not on show any more, and are said again when they are.
+    pub fn leave(&self) {
+        self.shown.take();
     }
 
     /// The chosen row, for the field that has the keyboard.
@@ -354,21 +370,26 @@ impl Row {
         self.enter.set_visible(row.action.is_some() && chosen);
         self.root
             .update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
-        let number = row.number.iter().map(String::as_str);
-        let says: Vec<&str> = number.chain([row.text.as_str()]).collect();
-        self.root
-            .update_property(&[gtk::accessible::Property::Label(&says.join(" "))]);
-        let keys = super::spoken(&row.keys);
-        let detail = if row.current {
-            tr("in force", "現在の設定")
-        } else if row.detail.is_empty() {
-            &keys
-        } else {
-            &row.detail
-        };
-        self.root
-            .update_property(&[gtk::accessible::Property::Description(detail)]);
+        let (says, detail) = spoken(row);
+        self.root.update_property(&[
+            gtk::accessible::Property::Label(&says),
+            gtk::accessible::Property::Description(&detail),
+        ]);
     }
+}
+
+/// A row as it is read out: its name, and what else there is to know of it.
+fn spoken(row: &PickerRow) -> (String, String) {
+    let number = row.number.iter().map(String::as_str);
+    let says: Vec<&str> = number.chain([row.text.as_str()]).collect();
+    let detail = if row.current {
+        tr("in force", "現在の設定").to_owned()
+    } else if row.detail.is_empty() {
+        super::spoken(&row.keys)
+    } else {
+        row.detail.clone()
+    };
+    (says.join(" "), detail)
 }
 
 /// The matched characters semibold in ink; `desk.css` makes the others

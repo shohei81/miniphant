@@ -375,6 +375,7 @@ impl App {
             text
         });
         drop(panes);
+        text.set_name(text_name(&window.view));
         text.show(window, keyed);
     }
 
@@ -409,6 +410,7 @@ impl App {
             text
         });
         drop(panes);
+        text.set_name(text_name(&window.view));
         text.show(window, keyed);
     }
 
@@ -671,6 +673,9 @@ impl App {
             let state = self.state.borrow();
             let machine = state.machine(&pane.session.machine);
             let session = machine.and_then(|m| m.session(&pane.session.session));
+            if let Some(session) = session {
+                terminal.set_name(&session.name);
+            }
             let comes = machine.is_some_and(|m| m.state == ConnState::Connecting);
             let note = match machine.map(|m| (m, &m.state)) {
                 None => String::new(),
@@ -725,6 +730,7 @@ impl App {
                 .borrow_mut()
                 .get_or_insert_with(|| {
                     let text = self.new_text(window.id);
+                    text.set_name(text_name(&window.view));
                     // Where the live terminal's text stood.
                     text.set_margin_start(INSET);
                     text.set_margin_end(INSET);
@@ -798,6 +804,9 @@ impl App {
         let Some(log) = machine.chats.get(&session.session) else {
             return;
         };
+        if let Some((_, of)) = state.session(session) {
+            conversation.set_name(&of.name);
+        }
         let running = self.turn_runs(session);
         let reading = window.focused && window.part == Part::Reading;
         set_class(&conversation.root, "keyed", keyed && reading);
@@ -870,6 +879,7 @@ impl App {
                 Act::File(path) => app.click(Click::Attachment { window, path }),
                 Act::Follow(seq) => app.click(Click::Follow { window, seq }),
                 Act::TakeBack(key) => app.click(Click::TakeBack { window, key }),
+                Act::Say(words) => widgets::announce(&app.window, words),
                 Act::Middle(seq) => {
                     app.desk.borrow_mut().scrolled(window, seq);
                     app.changed();
@@ -884,6 +894,15 @@ impl App {
             return Some(steps.clone());
         }
         Some(self.session_pane(window)?.talk()?.1.clone())
+    }
+
+    /// The text on show in a window.
+    pub(super) fn text(&self, window: WindowId) -> Option<TextView> {
+        match self.panes.borrow().get(&window) {
+            Some(Pane::Text(text) | Pane::Diagnosis(_, text)) => Some(text.clone()),
+            Some(_) => None,
+            None => self.session_pane(window)?.frozen.borrow().clone(),
+        }
     }
 
     /// A link in a conversation: a file opens in a window here, an address in
@@ -1280,6 +1299,23 @@ fn conversation_of(window: &Window) -> Option<SessionRef> {
         View::Session { session, .. } | View::Execution { session } => Some(session.clone()),
         View::Subagent { session, id } => Some(session.subagent(id)),
         _ => None,
+    }
+}
+
+/// What a window is the text of, for a screen reader.
+fn text_name(view: &View) -> &str {
+    match view {
+        View::File { path, .. } => path,
+        View::Files { path, .. } if !path.is_empty() => path,
+        View::Files { .. } => tr("Files", "ファイル"),
+        View::Diff { .. } => tr("Changes", "変更"),
+        View::Subagents { .. } => tr("Subagents", "サブエージェント"),
+        View::Diagnosis { .. } => tr("Diagnostics", "診断"),
+        View::Help => tr("Keys", "キーの一覧"),
+        View::Overview => tr("Overview", "一覧"),
+        View::Session { .. } | View::Subagent { .. } | View::Execution { .. } | View::Empty => {
+            tr("Text of the terminal", "ターミナルのテキスト")
+        }
     }
 }
 

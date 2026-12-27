@@ -321,6 +321,7 @@ pub(super) fn answer(
     super::set_class(&row, "danger", danger);
     row.set_focusable(false);
     widgets::name(&row, text);
+    row.update_property(&[gtk::accessible::Property::Description(detail)]);
     row.connect_clicked(move |_| chosen());
     row
 }

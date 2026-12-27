@@ -9,16 +9,17 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{glib, pango};
 use mphant_client::steps;
-use mphant_desk::{Attachment, Block, Outgoing, Scroll, Step, StepDetail, StepKind, Window};
+use mphant_desk::{
+    Attachment, Block, Outgoing, Scroll, Step, StepDetail, StepKind, StripPart, Window,
+};
 use mphant_protocol::{ChatMessage, MessageFile, Role};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::desk::icon::{self, Icon};
-use crate::desk::set_class;
-use crate::desk::steps::StepRow;
+use crate::desk::steps::{self as step_rows, StepRow};
 use crate::desk::tiles;
 use crate::l10n::{japanese, tr};
-use crate::markdown::{LoadImage, Markdown};
+use crate::markdown::{self, LoadImage, Markdown};
 use crate::reel::{Content, Reel};
 use crate::widgets;
 
@@ -569,6 +570,56 @@ impl Row {
     fn seq(&self) -> Option<u64> {
         self.spot().map(|(seq, _)| seq)
     }
+
+    /// Whether it says all that it will.
+    fn is_whole(&self) -> bool {
+        !matches!(&self.kind, Kind::Message(message) if !message.done)
+    }
+
+    /// As it is read out when the cursor comes to it.
+    fn spoken(&self, agent: &str, is_open: bool) -> String {
+        match &self.kind {
+            Kind::Message(message) => {
+                let text = match message.role {
+                    Role::Agent => markdown::spoken(&message.text),
+                    _ => message.text.clone(),
+                };
+                let files = message.files.iter().map(|file| file.name.clone());
+                let said = files.chain([text]).filter(|part| !part.is_empty());
+                let said = said.collect::<Vec<_>>().join("\n");
+                match who(message.role, agent) {
+                    who if said.is_empty() => who.to_owned(),
+                    who => format!("{who}: {said}"),
+                }
+            }
+            Kind::Turn(turn) => turn.said(),
+            Kind::Fold { steps, took_ms } => {
+                let state = if is_open {
+                    tr("open", "展開中")
+                } else {
+                    tr("folded", "折りたたみ中")
+                };
+                format!("{}, {state}", summary(steps, *took_ms))
+            }
+            Kind::Step { message, runs, .. } => step_rows::spoken(&step(message, *runs)),
+        }
+    }
+}
+
+/// Whose words a message is.
+fn who(role: Role, agent: &str) -> &str {
+    match role {
+        Role::User => tr("You", "あなた"),
+        Role::Problem => tr("Error", "エラー"),
+        Role::Stopped => tr("Stopped", "停止しました"),
+        Role::Agent | Role::Action => agent,
+    }
+}
+
+/// Steps that are done in one line: `Read 2 files, ran 3 commands · 18 s`.
+fn summary(steps: &[Rc<ChatMessage>], took_ms: Option<u64>) -> String {
+    let steps: Vec<Step> = steps.iter().map(|m| step(m, false)).collect();
+    mphant_desk::steps::summary(&steps, took_ms, japanese())
 }
 
 impl Content for Row {
@@ -653,6 +704,8 @@ pub enum Act<'a> {
     TakeBack(u64),
     /// Scrolled: the block or the step that is in the middle now.
     Middle(u64),
+    /// Came to something a screen reader is to say, or it is new there.
+    Say(&'a str),
 }
 
 type Acts = Rc<dyn Fn(Act<'_>)>;
@@ -686,6 +739,11 @@ pub struct Conversation {
     acts: Acts,
     /// To bring into view once there are messages.
     wanted: Cell<Option<u64>>,
+    /// The session, and the agent, as they are called.
+    name: RefCell<String>,
+    agent: RefCell<String>,
+    /// The cursor came to something a screen reader has not said yet.
+    unsaid: Cell<bool>,
 }
 
 /// What the desk adds to what was said: where its cursor is and what is open.
@@ -756,6 +814,11 @@ impl Conversation {
             let (makes, moves) = (view.clone(), view.clone());
             let ends = [note.clone().upcast(), outgoing.clone().upcast()];
             let rows = Reel::new(
+                if only_steps {
+                    gtk::AccessibleRole::List
+                } else {
+                    gtk::AccessibleRole::Log
+                },
                 ends,
                 [if only_steps { 20 } else { 16 }, 16],
                 // The newest message is beside the field, also in a short one.
@@ -788,8 +851,34 @@ impl Conversation {
                 told: Cell::new(None),
                 acts: Rc::new(acts),
                 wanted: Cell::new(None),
+                name: RefCell::default(),
+                agent: RefCell::new(tr("Agent", "エージェント").to_owned()),
+                unsaid: Cell::new(false),
             }
         })
+    }
+
+    /// What has the keyboard while it is read.
+    pub fn reader(&self) -> &gtk::Widget {
+        self.rows.roll.upcast_ref()
+    }
+
+    /// Whose conversation it is, for a screen reader.
+    pub fn set_name(&self, session: &str) {
+        if *self.name.borrow() == session {
+            return;
+        }
+        self.name.replace(session.to_owned());
+        let name = if self.only_steps {
+            tr(format!("Steps: {session}"), format!("手順: {session}"))
+        } else {
+            tr(
+                format!("Conversation: {session}"),
+                format!("会話: {session}"),
+            )
+        };
+        let roll = &self.rows.roll;
+        roll.update_property(&[gtk::accessible::Property::Label(&name)]);
     }
 
     /// Draws the conversation, with the desk's cursor and folds. `reading`:
@@ -811,6 +900,10 @@ impl Conversation {
         let is_new = self.log.replace(now) != now;
         if !is_new && self.marks.borrow().are(window, reading, detail) {
             return;
+        }
+        let strip = window.composer.iter().flat_map(|composer| &composer.strip);
+        if let Some(agent) = strip.into_iter().find(|item| item.part == StripPart::Agent) {
+            self.agent.replace(agent.text.clone());
         }
         let marks = Marks::new(window, reading, detail);
         let before = self.marks.replace(marks);
@@ -837,8 +930,50 @@ impl Conversation {
             // What comes of it is at the end.
             self.to_end(said_before.is_some());
         }
+        self.speak(&before, is_new);
         if let Some(step) = reveals.or(self.wanted.take()) {
             self.reveal(step);
+        }
+    }
+
+    /// Has a screen reader say what the cursor came to, and what opened there:
+    /// each once. Where it came by itself, with what is new, an answer is said
+    /// when all of it is there, not with each word.
+    fn speak(&self, before: &Marks, is_new: bool) {
+        let marks = self.marks.borrow();
+        if !marks.reading {
+            return self.unsaid.set(false);
+        }
+        let (block, step) = marks.cursor;
+        let is_open = |marks: &Marks| block.is_some_and(|block| marks.unfolded.contains(&block));
+        let below = step.and_then(|step| marks.below(step));
+        let was_below = step.and_then(|step| before.below(step));
+        if !before.reading
+            || before.cursor != marks.cursor
+            || step.is_none() && is_open(before) != is_open(&marks)
+            || was_below.is_some() && below.is_none()
+        {
+            self.unsaid.set(true);
+        }
+        let Some(at) = self.cursor() else { return };
+        let mut words = Vec::new();
+        if self.unsaid.get() && (!is_new || self.rows.get(at, Row::is_whole) == Some(true)) {
+            self.unsaid.set(false);
+            let agent = self.agent.borrow();
+            let row = self.rows.get(at, |row| row.spoken(&agent, is_open(&marks)));
+            words.extend(row);
+        }
+        if let Some((Some(detail), is_whole)) = below
+            && (was_below != below || !words.is_empty())
+        {
+            let kind = self.rows.get(at, |row| match &row.kind {
+                Kind::Step { message, runs, .. } => self::step(message, *runs).kind,
+                _ => StepKind::default(),
+            });
+            words.extend(kind.map(|kind| step_rows::spoken_below(kind, detail, is_whole)));
+        }
+        if !words.is_empty() {
+            (self.acts)(Act::Say(&words.join("\n")));
         }
     }
 
@@ -846,7 +981,7 @@ impl Conversation {
     fn show_outgoing(self: &Rc<Self>, sent: &[Outgoing]) {
         widgets::clear(&self.outgoing);
         for one in sent {
-            let block = widgets::vbox(4);
+            let block = article(4, who(Role::User, ""));
             block.add_css_class("block");
             block.append(&self.said(&one.text, &one.files));
             if one.waits {
@@ -956,9 +1091,9 @@ impl Conversation {
         let here = marks.shows && marks.cursor.0 == Some(row.block);
         let step = marks.cursor.1.filter(|_| here);
         match (&made.body, &row.kind) {
-            (Body::Plain | Body::Reply(_), _) => set_class(&made.block, "cursor", here),
+            (Body::Plain | Body::Reply(_), _) => widgets::choose(&made.block, &made.block, here),
             (Body::Fold(fold), _) => {
-                set_class(&fold.line, "cursor", here && step.is_none());
+                widgets::choose(&fold.line, &fold.line, here && step.is_none());
                 fold.open(marks.unfolded.contains(&row.block));
             }
             (Body::Step(view), Kind::Step { message, .. }) => {
@@ -988,7 +1123,10 @@ impl Conversation {
 
     fn make(&self, row: &Row) -> Made {
         let seq = row.block;
-        let block = widgets::vbox(0);
+        let block = match &row.kind {
+            Kind::Message(message) => article(0, who(message.role, &self.agent.borrow())),
+            _ => widgets::vbox(0),
+        };
         let (widget, body): (gtk::Widget, Body) = match &row.kind {
             Kind::Message(message) => self.draw_message(message),
             Kind::Turn(turn) => {
@@ -1195,8 +1333,7 @@ impl Fold {
     }
 
     fn say(&self, steps: &[Rc<ChatMessage>], took_ms: Option<u64>) {
-        let steps: Vec<Step> = steps.iter().map(|m| step(m, false)).collect();
-        let summary = mphant_desk::steps::summary(&steps, took_ms, japanese());
+        let summary = summary(steps, took_ms);
         self.summary.set_text(&summary);
         widgets::name(&self.line, &summary);
     }
@@ -1220,6 +1357,18 @@ fn attachment(file: &MessageFile) -> Attachment {
         picture: file.picture && file.size.is_some(),
         size: file.size,
     }
+}
+
+/// The room of a message, which a screen reader tells from the others by who
+/// wrote it.
+fn article(spacing: i32, who: &str) -> gtk::Box {
+    let article: gtk::Box = glib::Object::builder()
+        .property("orientation", gtk::Orientation::Vertical)
+        .property("spacing", spacing)
+        .property("accessible-role", gtk::AccessibleRole::Article)
+        .build();
+    article.update_property(&[gtk::accessible::Property::Label(who)]);
+    article
 }
 
 /// Your message: a fill bubble at the right.
@@ -1424,6 +1573,8 @@ mod tests {
         view: Rc<Conversation>,
         /// [`Act::Middle`].
         told: Rc<Cell<Option<u64>>>,
+        /// [`Act::Say`].
+        said: Rc<RefCell<Vec<String>>>,
         log: ChatLog,
         desk: Window,
         window: gtk::Window,
@@ -1437,11 +1588,12 @@ mod tests {
                 small: nothing,
             };
             let told = Rc::new(Cell::new(None));
-            let tells = told.clone();
-            let view = Conversation::new(images, false, move |act| {
-                if let Act::Middle(seq) = act {
-                    tells.set(Some(seq));
-                }
+            let said = Rc::<RefCell<Vec<String>>>::default();
+            let (tells, says) = (told.clone(), said.clone());
+            let view = Conversation::new(images, false, move |act| match act {
+                Act::Middle(seq) => tells.set(Some(seq)),
+                Act::Say(words) => says.borrow_mut().push(words.to_owned()),
+                _ => {}
             });
             let window = gtk::Window::new();
             window.set_default_size(800, 400);
@@ -1450,6 +1602,7 @@ mod tests {
             let open = Self {
                 view,
                 told,
+                said,
                 log: log(messages),
                 desk,
                 window,
@@ -1641,6 +1794,35 @@ mod tests {
         assert!(open.place("code 60").is_none());
         let selected = find().and_then(|label| label.selection_bounds());
         assert_eq!(selected, Some((0, 4)));
+    }
+
+    #[gtk::test]
+    fn a_screen_reader_hears_each_thing_once() {
+        let mut open = Open::new(turns_of_steps(3));
+        assert_eq!(open.said.take(), [""; 0], "nobody reads it yet");
+        open.go(301, None);
+        open.show();
+        assert_eq!(open.said.take(), ["Read 40 files · 40 s, folded"]);
+        open.desk.unfolded = vec![301];
+        open.show();
+        assert_eq!(open.said.take(), ["Read 40 files · 40 s, open"]);
+        open.go(301, Some(302));
+        assert_eq!(open.said.take(), ["Tool, 3-2.rs"]);
+        // An answer that is written while the cursor is at the end.
+        open.go(341, None);
+        open.said.take();
+        for text in ["I", "I am", "I am **done**"] {
+            let mut part = message(400, Role::Agent, text);
+            part.done = false;
+            open.log.apply(part);
+            open.desk.block = Some(400);
+            open.show();
+        }
+        assert_eq!(open.said.take(), [""; 0]);
+        open.log.apply(message(400, Role::Agent, "I am **done**."));
+        open.show();
+        open.show();
+        assert_eq!(open.said.take(), ["Agent: I am done."]);
     }
 
     #[gtk::test]

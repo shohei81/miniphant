@@ -70,8 +70,7 @@ impl Picker {
         let prefix = label(&["desk-picker-prefix"], pango::EllipsizeMode::None);
         prefix.set_xalign(1.0);
         top.append(&prefix);
-        let field = gtk::Text::new();
-        field.set_hexpand(true);
+        let field = widgets::bare_field();
         let ghost = label(&["desk-picker-ghost"], pango::EllipsizeMode::End);
         ghost.set_can_target(false);
         ghost.set_halign(gtk::Align::Start);
@@ -87,6 +86,11 @@ impl Picker {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("desk-picker-rows");
         let rows = Rows::new(ROWS, Kind::Found);
+        // The way from the field to the row that is chosen: GTK does not pass
+        // the active descendant on.
+        field.update_relation(&[gtk::accessible::Relation::Controls(&[rows
+            .root
+            .upcast_ref()])]);
         list.append(&rows.root);
         let none = label(&["desk-picker-none"], pango::EllipsizeMode::End);
         none.set_text(tr("No matches", "一致なし"));
@@ -319,6 +323,7 @@ impl Picker {
         }
         let Some(picker) = picker else {
             self.shown.replace(None);
+            self.rows.leave();
             self.root.set_visible(false);
             self.fill("");
             return;
@@ -330,8 +335,12 @@ impl Picker {
         set_class(&self.top, "line", !picker.prefix.is_empty());
         self.title.set_text(&picker.title);
         self.field.set_placeholder_text(Some(&picker.placeholder));
-        self.field
-            .update_property(&[gtk::accessible::Property::Label(&picker.title)]);
+        for named in [
+            self.field.upcast_ref::<gtk::Widget>(),
+            self.rows.root.upcast_ref(),
+        ] {
+            named.update_property(&[gtk::accessible::Property::Label(&picker.title)]);
+        }
         self.spinner.set_visible(picker.busy);
         if !self.composing() {
             self.fill(&picker.query);

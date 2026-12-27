@@ -36,7 +36,8 @@ struct Block {
 #[derive(Debug, Clone, PartialEq)]
 enum Content {
     Prose(Prose),
-    Heading(Prose),
+    /// With its level, from 1.
+    Heading(i32, Prose),
     Code {
         /// As the fence names it; empty for none.
         language: String,
@@ -184,7 +185,8 @@ struct Reader {
     open: Vec<Style>,
     /// A line break that counts once more text follows.
     breaks: bool,
-    heading: bool,
+    /// The level of the one that is read.
+    heading: Option<i32>,
     /// The language and the text.
     code: Option<(String, String)>,
     image: Option<(String, String)>,
@@ -226,9 +228,9 @@ impl Reader {
     fn start(&mut self, tag: Tag) {
         match tag {
             Tag::Paragraph | Tag::HtmlBlock => self.flush(),
-            Tag::Heading { .. } => {
+            Tag::Heading { level, .. } => {
                 self.flush();
-                self.heading = true;
+                self.heading = Some(level as i32);
             }
             Tag::BlockQuote(_) => {
                 self.flush();
@@ -283,7 +285,7 @@ impl Reader {
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             TagEnd::Heading(_) => {
                 self.flush();
-                self.heading = false;
+                self.heading = None;
             }
             TagEnd::BlockQuote(_) => {
                 self.flush();
@@ -371,7 +373,7 @@ impl Reader {
 
     /// Whether what is read now can only be part of a line.
     fn within_line(&self) -> bool {
-        self.heading
+        self.heading.is_some()
             || self.table.is_some()
             || self.open.iter().any(|s| matches!(s, Style::Link(_)))
     }
@@ -465,10 +467,9 @@ impl Reader {
         if prose.readable().trim().is_empty() {
             return;
         }
-        self.block(if self.heading {
-            Content::Heading(prose)
-        } else {
-            Content::Prose(prose)
+        self.block(match self.heading {
+            Some(level) => Content::Heading(level, prose),
+            None => Content::Prose(prose),
         });
     }
 
@@ -520,6 +521,39 @@ impl Prose {
             })
             .collect()
     }
+}
+
+/// A Markdown text as it is read out: without its marks, and code, tables and
+/// formulas as they were written.
+pub fn spoken(source: &str) -> String {
+    let parts = blocks(source).into_iter().map(|block| {
+        let marker = match block.marker {
+            Some(Marker::Number(number)) => format!("{number}. "),
+            Some(Marker::Task(true)) => tr("done: ", "完了: ").to_owned(),
+            Some(Marker::Task(false)) => tr("to do: ", "未完了: ").to_owned(),
+            Some(Marker::Bullet) | None => String::new(),
+        };
+        let row = |cells: &Vec<Prose>| {
+            let cells: Vec<String> = cells.iter().map(Prose::readable).collect();
+            cells.join(", ")
+        };
+        let text = match block.content {
+            Content::Prose(prose) | Content::Heading(_, prose) => prose.readable(),
+            Content::Code { text, .. } | Content::Formula(text) => text,
+            Content::Table { rows, .. } => rows.iter().map(row).collect::<Vec<_>>().join("\n"),
+            Content::Svg(_) => tr("Drawing", "図").to_owned(),
+            Content::Image {
+                address,
+                description,
+            } => Some(description)
+                .filter(|says| !says.is_empty())
+                .unwrap_or(address),
+            Content::Rule => String::new(),
+        };
+        marker + &text
+    });
+    let parts: Vec<String> = parts.filter(|part| !part.trim().is_empty()).collect();
+    parts.join("\n")
 }
 
 // ── Showing ────────────────────────────────────────────────────────────
@@ -657,9 +691,9 @@ fn append(
 /// How far a block is from the one before it.
 fn gap(before: &Block, block: &Block) -> i32 {
     let in_list = |block: &Block| matches!(block.nesting.last(), Some(Level::List(_)));
-    if matches!(block.content, Content::Heading(_)) {
+    if matches!(block.content, Content::Heading(..)) {
         20
-    } else if matches!(before.content, Content::Heading(_)) {
+    } else if matches!(before.content, Content::Heading(..)) {
         6
     } else if in_list(block) && (block.marker.is_some() || in_list(before)) && in_list(before) {
         4
@@ -679,7 +713,7 @@ impl Block {
                 .any(|s| matches!(s, Span::Formula(_) | Span::Code(_)))
         };
         match &self.content {
-            Content::Prose(prose) | Content::Heading(prose) => drawn(prose),
+            Content::Prose(prose) | Content::Heading(_, prose) => drawn(prose),
             Content::Table { rows, .. } => rows.iter().flatten().any(drawn),
             Content::Formula(_) | Content::Svg(_) => true,
             Content::Code { .. } | Content::Image { .. } | Content::Rule => false,
@@ -729,9 +763,10 @@ impl Block {
         let quoted = self.nesting.contains(&Level::Quote);
         match &self.content {
             Content::Prose(prose) => line_of(prose, "md-text", quoted, look).upcast(),
-            Content::Heading(prose) => {
+            Content::Heading(level, prose) => {
                 let heading = line_of(prose, "md-heading", quoted, look);
                 heading.set_accessible_role(gtk::AccessibleRole::Heading);
+                heading.update_property(&[gtk::accessible::Property::Level(*level)]);
                 heading.upcast()
             }
             Content::Code { language, text } => code_block(text, language),
@@ -824,7 +859,16 @@ fn code_block(code: &str, language: &str) -> gtk::Widget {
     label.set_selectable(true);
     label.set_focusable(false);
     label.add_css_class("md-code-text");
-    let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let block: gtk::Box = glib::Object::builder()
+        .property("orientation", gtk::Orientation::Vertical)
+        .property("accessible-role", gtk::AccessibleRole::Group)
+        .build();
+    let says = tr("Code", "コード");
+    block.update_property(&[gtk::accessible::Property::Label(&if language.is_empty() {
+        says.to_owned()
+    } else {
+        format!("{says}, {language}")
+    })]);
     block.add_css_class("md-code");
     if !language.is_empty() {
         let name = gtk::Label::new(Some(language));

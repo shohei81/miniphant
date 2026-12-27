@@ -127,8 +127,7 @@ impl StatusBar {
         let typing = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let prompt = label(&["desk-status-prompt"], pango::EllipsizeMode::None);
         typing.append(&prompt);
-        let field = gtk::Text::new();
-        field.set_hexpand(true);
+        let field = widgets::bare_field();
         typing.append(&field);
         middle.add_named(&typing, Some("prompt"));
         let pending = super::keys("");
@@ -344,8 +343,12 @@ impl StatusBar {
         if self.prompted.borrow().as_ref() != prompt {
             if let Some(prompt) = prompt {
                 self.prompt.set_text(&prompt.label);
+                let says = match prompt.label.as_str() {
+                    "/" | "?" => tr("Search", "検索"),
+                    label => label,
+                };
                 self.field
-                    .update_property(&[gtk::accessible::Property::Label(&prompt.label)]);
+                    .update_property(&[gtk::accessible::Property::Label(says)]);
             }
             // From here on the field has the text.
             self.filling.set(true);

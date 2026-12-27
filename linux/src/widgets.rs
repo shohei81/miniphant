@@ -4,6 +4,7 @@
 use adw::prelude::*;
 
 use crate::desk::icon::{self, Icon};
+use crate::desk::set_class;
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
@@ -115,21 +116,34 @@ pub fn name(control: &impl IsA<gtk::Accessible>, label: &str) {
     control.update_property(&[gtk::accessible::Property::Label(label)]);
 }
 
-/// Has a screen reader say `text`. Without an accessibility bus GTK gives a
-/// widget its context for tests, which cannot announce: up to GTK 4.22 it
-/// calls a null pointer there, and nobody listens anyway.
-pub fn announce(widget: &impl IsA<gtk::Accessible>, text: &str) {
+/// Draws the cursor on a widget, or takes it away, and has a screen reader know
+/// `named` for the one that is chosen.
+pub fn choose(look: &impl IsA<gtk::Widget>, named: &impl IsA<gtk::Accessible>, chosen: bool) {
+    if look.has_css_class("cursor") != chosen {
+        set_class(look, "cursor", chosen);
+        named.update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
+    }
+}
+
+/// Has a screen reader say `text`, which belongs to a widget. The window says
+/// it: of a widget nobody has asked the bus for yet, GTK sends nothing. Without
+/// an accessibility bus it gives a widget its context for tests, which cannot
+/// announce: up to GTK 4.22 it calls a null pointer there, and nobody listens
+/// anyway.
+pub fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
     use gtk::glib::translate::{ToGlibPtr, from_glib_full};
 
-    // SAFETY: the widget lives through the call, which hands over a
+    let Some(window) = widget.root() else { return };
+    let window = window.upcast_ref::<gtk::Widget>();
+    // SAFETY: the window lives through the call, which hands over a
     // reference, or null with GTK_A11Y=none; `at_context` does not allow null.
     let context: Option<gtk::ATContext> = unsafe {
         from_glib_full(gtk::ffi::gtk_accessible_get_at_context(
-            widget.as_ref().to_glib_none().0,
+            window.upcast_ref::<gtk::Accessible>().to_glib_none().0,
         ))
     };
     if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
-        widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        window.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     }
 }
 
@@ -319,6 +333,15 @@ pub fn entry(placeholder: &str) -> gtk::Entry {
     let entry = gtk::Entry::new();
     entry.set_placeholder_text(Some(placeholder));
     entry
+}
+
+/// A field without a frame. By itself GTK takes it for a part of an entry, and
+/// no screen reader hears of it.
+pub fn bare_field() -> gtk::Text {
+    gtk::glib::Object::builder()
+        .property("accessible-role", gtk::AccessibleRole::TextBox)
+        .property("hexpand", true)
+        .build()
 }
 
 /// Return in a sheet's field presses its primary button, while that can be

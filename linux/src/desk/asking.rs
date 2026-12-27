@@ -93,10 +93,26 @@ impl AskCard {
             self.about.append(&words(text));
         }
         self.card.set_keys(&sheet.scroll_keys);
-        if before.is_none_or(|before| before.title != sheet.title) {
+        let text = sheet.text.as_deref().unwrap_or_default();
+        self.card
+            .update_property(&[gtk::accessible::Property::Description(text)]);
+        let answers = (0..).zip(&sheet.choices);
+        let mut answers = answers.map(|(at, choice)| {
+            let detail = choice.detail.as_deref().unwrap_or_default();
+            (
+                Some(at),
+                [&format!("{}: {}", at + 1, choice.label), detail].join(" "),
+            )
+        });
+        if (before.as_ref()).is_none_or(|before| before.title != sheet.title) {
             self.card.begin();
-            let text = sheet.text.as_deref().unwrap_or_default();
-            widgets::announce(&self.card, &format!("{} {text}", sheet.title));
+            let answers: Vec<String> = answers.map(|(_, answer)| answer).collect();
+            let all = [&sheet.title, text, &answers.join("\n")].join("\n");
+            widgets::announce(&self.card, &all);
+        } else if before.is_some_and(|before| before.chosen != sheet.chosen)
+            && let Some((_, answer)) = answers.find(|(at, _)| *at == sheet.chosen)
+        {
+            widgets::announce(&self.card, &answer);
         }
         for (at, choice) in (0..).zip(&sheet.choices) {
             let detail = choice.detail.as_deref().unwrap_or_default();

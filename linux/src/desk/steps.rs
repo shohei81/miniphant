@@ -11,6 +11,7 @@ use mphant_desk::{Step, StepDetail, StepKind, steps};
 use super::icon::{self, Icon};
 use super::{Counts, label, set_class, theme};
 use crate::l10n::{japanese, tr};
+use crate::widgets;
 
 pub struct StepRow {
     /// With its part of the line that all of them stand on.
@@ -28,12 +29,12 @@ pub struct StepRow {
     step: Step,
     /// The number of `step`, for a click.
     seq: Rc<Cell<u64>>,
-    open: Below,
+    open: Drawn,
 }
 
-/// What stands below a row.
+/// What a row is drawn with below it.
 #[derive(Debug, Clone, PartialEq)]
-enum Below {
+enum Drawn {
     Nothing,
     /// It is being read.
     Coming,
@@ -105,7 +106,7 @@ impl StepRow {
             detail,
             step: step.clone(),
             seq,
-            open: Below::Nothing,
+            open: Drawn::Nothing,
         };
         row.draw();
         row
@@ -142,33 +143,21 @@ impl StepRow {
         };
         icon::set_button(&self.lead, "bot", words);
         set_class(&self.line, "failed", step.failed);
-        let state = if step.running {
-            tr("working", "作業中")
-        } else if step.failed {
-            tr("failed", "失敗")
-        } else {
-            ""
-        };
-        let says = [step.title.as_str(), self.target.text().as_str(), state]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
         self.root
-            .update_property(&[gtk::accessible::Property::Label(&says)]);
+            .update_property(&[gtk::accessible::Property::Label(&spoken(step))]);
     }
 
     /// `cursor`: the keyboard is on it. `below` is what stands under it while it
     /// is open, none of that while it is read: the lines that matter, or all
     /// of them when that is true.
     pub fn mark(&mut self, cursor: bool, below: Option<(Option<&StepDetail>, bool)>) {
-        set_class(&self.line, "cursor", cursor);
+        widgets::choose(&self.line, &self.root, cursor);
         let is_open = below.is_some();
         let (detail, is_whole) = below.unwrap_or_default();
         let same = match (&self.open, detail) {
-            (Below::Nothing, _) => !is_open,
-            (Below::Coming, None) => is_open,
-            (Below::Detail(old, whole), Some(new)) => old == new && *whole == is_whole,
+            (Drawn::Nothing, _) => !is_open,
+            (Drawn::Coming, None) => is_open,
+            (Drawn::Detail(old, whole), Some(new)) => old == new && *whole == is_whole,
             _ => false,
         };
         if same {
@@ -183,66 +172,117 @@ impl StepRow {
         self.open = match detail {
             Some(detail) => {
                 self.fill(detail, is_whole);
-                Below::Detail(detail.clone(), is_whole)
+                Drawn::Detail(detail.clone(), is_whole)
             }
             None if is_open => {
                 let spinner = Icon::spinner();
                 spinner.set_halign(gtk::Align::Start);
                 self.detail.append(&spinner);
-                Below::Coming
+                Drawn::Coming
             }
-            None => Below::Nothing,
+            None => Drawn::Nothing,
         };
     }
 
     fn fill(&self, detail: &StepDetail, is_whole: bool) {
-        let most = if is_whole {
-            usize::MAX
-        } else {
-            steps::STEP_LINES as usize
-        };
-        let (input, after) = first_lines(detail.input.trim_end(), most);
+        let Below {
+            input,
+            output,
+            note,
+            goes_on,
+        } = below(self.step.kind, detail, is_whole);
         if !input.is_empty() {
-            let block = code(&match self.step.kind {
-                StepKind::Run => format!("$ {input}"),
-                _ => input.to_owned(),
-            });
+            let block = code(&input);
             if self.step.kind == StepKind::Edit {
                 paint_patch(&block);
                 theme::watch(&block, paint_patch);
             }
             self.detail.append(&block);
         }
-        let output = detail.output.as_deref().map(str::trim_end);
-        let (text, before) = last_lines(output.unwrap_or(""), most);
-        if !text.is_empty() {
-            self.detail.append(&code(text));
+        if !output.is_empty() {
+            self.detail.append(&code(output));
         }
-        let says = if before > 0 {
-            tr(
-                format!("{before} more lines above"),
-                format!("この上に、あと{before}行"),
-            )
-        } else if after > 0 {
-            tr(format!("{after} more lines"), format!("あと{after}行"))
-        } else if detail.cut {
-            tr("The last part of the output", "出力の最後の部分").to_owned()
-        } else if output == Some("") && self.step.kind == StepKind::Run {
-            tr("No output", "出力なし").to_owned()
-        } else {
+        if note.is_empty() {
             return;
-        };
+        }
         let more = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         more.add_css_class("desk-step-more");
         let text = label(&[], pango::EllipsizeMode::End);
-        text.set_text(&says);
+        text.set_text(&note);
         text.set_hexpand(true);
         more.append(&text);
-        if before > 0 || after > 0 {
+        if goes_on {
             more.append(&super::keys("↩"));
         }
         self.detail.append(&more);
     }
+}
+
+/// A step in words: what it does and on what, and how it stands.
+pub fn spoken(step: &Step) -> String {
+    let state = if step.running {
+        tr("working", "作業中")
+    } else if step.failed {
+        tr("failed", "失敗")
+    } else {
+        ""
+    };
+    let parts = [&step.title, step.target.as_deref().unwrap_or(""), state];
+    let parts = parts.into_iter().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join(", ")
+}
+
+/// What stands below a step that is open.
+struct Below<'a> {
+    input: String,
+    output: &'a str,
+    /// What is not shown of it.
+    note: String,
+    /// A key shows that.
+    goes_on: bool,
+}
+
+fn below(kind: StepKind, detail: &StepDetail, is_whole: bool) -> Below<'_> {
+    let most = if is_whole {
+        usize::MAX
+    } else {
+        steps::STEP_LINES as usize
+    };
+    let (input, after) = first_lines(detail.input.trim_end(), most);
+    let output = detail.output.as_deref().map(str::trim_end);
+    let (text, before) = last_lines(output.unwrap_or(""), most);
+    let note = if before > 0 {
+        tr(
+            format!("{before} more lines above"),
+            format!("この上に、あと{before}行"),
+        )
+    } else if after > 0 {
+        tr(format!("{after} more lines"), format!("あと{after}行"))
+    } else if detail.cut {
+        tr("The last part of the output", "出力の最後の部分").to_owned()
+    } else if output == Some("") && kind == StepKind::Run {
+        tr("No output", "出力なし").to_owned()
+    } else {
+        String::new()
+    };
+    Below {
+        input: if kind == StepKind::Run && !input.is_empty() {
+            format!("$ {input}")
+        } else {
+            input.to_owned()
+        },
+        output: text,
+        note,
+        goes_on: before > 0 || after > 0,
+    }
+}
+
+/// The same, read out.
+pub fn spoken_below(kind: StepKind, detail: &StepDetail, is_whole: bool) -> String {
+    let below = below(kind, detail, is_whole);
+    let parts = [&below.input, below.output, &below.note];
+    let parts = parts.into_iter().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join("\n")
 }
 
 fn code(text: &str) -> gtk::Label {

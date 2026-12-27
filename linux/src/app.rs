@@ -1000,7 +1000,7 @@ impl App {
         let wanted: gtk::Widget = match (&terminal, field) {
             (Some(terminal), _) => terminal.vte.clone().upcast(),
             (None, Some(field)) => field.upcast(),
-            (None, None) => ui.area.clone().upcast(),
+            (None, None) => (self.reader(shown)).unwrap_or_else(|| ui.area.clone().upcast()),
         };
         if now.as_ref() != Some(&wanted) {
             wanted.grab_focus();
@@ -1023,6 +1023,18 @@ impl App {
             return None;
         }
         self.session_pane(window.id).map(|pane| pane.terminal())
+    }
+
+    /// The text or the messages that are read with the keyboard: a screen reader
+    /// goes by what has it, though the desk takes the keys.
+    fn reader(&self, shown: &Shown) -> Option<gtk::Widget> {
+        let window = shown.windows.iter().find(|w| w.focused)?;
+        if shown.sidebar.focused || window.part != Part::Reading {
+            return None;
+        }
+        self.text(window.id)
+            .map(|text| text.upcast())
+            .or_else(|| Some(self.conversation(window.id)?.reader().clone()))
     }
 
     /// The conversation whose own field has the keyboard.

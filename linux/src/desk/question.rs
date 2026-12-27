@@ -101,7 +101,7 @@ impl QuestionCard {
         let root = Asked::new(&about, &choices, [14, 14, 12]);
         root.add_css_class("desk-panel");
         root.add_css_class("desk-question");
-        root.set_accessible_role(gtk::AccessibleRole::Group);
+        root.set_accessible_role(gtk::AccessibleRole::Alert);
         root.set_ends(Some(heading.upcast_ref()), Some(quiet.upcast_ref()));
         Rc::new(Self {
             root,
@@ -131,6 +131,12 @@ impl QuestionCard {
         *self.on_whole.borrow_mut() = Some(Box::new(action));
     }
 
+    /// Nothing is asked any more. The same may be asked again, and is another
+    /// question then.
+    pub fn leave(&self) {
+        self.shown.take();
+    }
+
     pub fn show(self: &Rc<Self>, card: &mphant_desk::QuestionCard) {
         let old = self.shown.replace(Some(card.clone()));
         if old.as_ref() == Some(card) {
@@ -151,20 +157,38 @@ impl QuestionCard {
             tr("The agent asks", "エージェントからの質問")
         });
         self.title.set_text(title);
-        self.root
-            .update_property(&[gtk::accessible::Property::Label(title)]);
         self.whole.set_visible(card.cut);
         set_class(&self.whole, "chosen", card.whole);
         let (text, code) = (card.text.trim(), card.code.as_deref().unwrap_or(""));
         set_or_hide(&self.text, text);
         set_or_hide(&self.code, code.trim_end());
-        self.root
-            .set_says(!text.is_empty() || !code.trim_end().is_empty());
+        let about = [text, code.trim_end()].into_iter();
+        let about: Vec<&str> = about.filter(|part| !part.is_empty()).collect();
+        self.root.set_says(!about.is_empty());
+        let about = about.join("\n");
+        self.root.update_property(&[
+            gtk::accessible::Property::Label(title),
+            gtk::accessible::Property::Description(&about),
+        ]);
         self.root.set_keys(&card.scroll_keys);
         if old.as_ref().is_none_or(|old| {
             (&old.title, &old.text, &old.code) != (&card.title, &card.text, &card.code)
         }) {
             self.root.begin();
+            let answers = (1..).zip(&card.choices);
+            let answers = answers.map(|(number, choice)| said(number, choice));
+            let head = [title.to_owned(), about].into_iter();
+            let all = head.chain(answers).filter(|part| !part.is_empty());
+            widgets::announce(&self.root, &all.collect::<Vec<_>>().join("\n"));
+        } else if (old.as_ref())
+            .is_some_and(|old| (old.whole, old.chosen) != (card.whole, card.chosen))
+        {
+            let chosen = card.choices.get(card.chosen as usize);
+            let words = match chosen.filter(|_| !card.whole) {
+                Some(choice) => said(card.chosen + 1, choice),
+                None => tr("Show all", "全体を表示").to_owned(),
+            };
+            widgets::announce(&self.root, &words);
         }
         // The field for the user's own words has its own row at the bottom, and
         // the offer to show all of it leads to the same place.
@@ -196,11 +220,7 @@ impl QuestionCard {
         row.add_css_class("desk-row");
         row.set_accessible_role(gtk::AccessibleRole::Option);
         let detail = choice.detail.as_deref().unwrap_or("");
-        let says = [choice.label.as_str(), detail]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let says = said(index as u32 + 1, choice);
         row.update_property(&[gtk::accessible::Property::Label(&says)]);
         // Only nine have a key of their own.
         let key = super::keys(&(index + 1).to_string());
@@ -242,6 +262,17 @@ impl QuestionCard {
         row.add_controller(click);
         row
     }
+}
+
+/// An answer as it is read out: `1: Yes, and do not ask again`.
+fn said(number: u32, choice: &CardChoice) -> String {
+    let detail = choice.detail.as_deref().unwrap_or("");
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(", {detail}")
+    };
+    format!("{number}: {}{detail}", choice.label)
 }
 
 /// An answer without the remark some agents put behind the one they would

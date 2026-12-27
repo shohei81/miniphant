@@ -6,12 +6,16 @@
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
-use mphant_desk::{Line, Window, WindowId};
+use mphant_desk::{Line, LineKind, Position, Window, WindowId};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::grid::Cells;
+use crate::l10n::tr;
 
 glib::wrapper! {
     pub struct TextView(ObjectSubclass<imp::TextView>)
         @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl TextView {
@@ -34,6 +38,14 @@ impl TextView {
         self.imp().show(window, keyed);
     }
 
+    /// What it is the text of, for a screen reader.
+    pub fn set_name(&self, name: &str) {
+        if *self.imp().name.borrow() != name {
+            self.imp().name.replace(name.to_owned());
+            self.update_property(&[gtk::accessible::Property::Label(name)]);
+        }
+    }
+
     /// The pointer went down on a character, or was dragged to one: then
     /// the last argument is true. Called with the line and the column.
     pub fn on_click(&self, action: impl Fn(u32, u32, bool) + 'static) {
@@ -51,6 +63,143 @@ impl TextView {
     pub fn on_view(&self, action: impl Fn(WindowId, u32, u32) + 'static) {
         *self.imp().on_view.borrow_mut() = Some(Box::new(action));
     }
+}
+
+/// All of a text as a screen reader gets it: before a line of changes the sign
+/// of whether it came or went, and behind each what stands at the right edge.
+struct Spoken {
+    text: String,
+    /// Where each line begins, and what the user reads of it: in characters, and
+    /// the first in bytes, too.
+    lines: Vec<(usize, u32, u32)>,
+    /// From, and up to but not including.
+    selected: Option<(u32, u32)>,
+}
+
+impl Spoken {
+    fn new(lines: Vec<Line>) -> Self {
+        let mut spoken = Self {
+            text: String::new(),
+            lines: Vec::with_capacity(lines.len()),
+            selected: None,
+        };
+        let mut start = 0;
+        for line in &lines {
+            if !spoken.lines.is_empty() {
+                spoken.text.push('\n');
+                start += 1;
+            }
+            let from = spoken.text.len();
+            spoken.text.push_str(match line.kind {
+                LineKind::Added => "+",
+                LineKind::Removed => "-",
+                _ => "",
+            });
+            let words = start + spoken.text[from..].chars().count() as u32;
+            spoken.lines.push((from, start, words));
+            if let Some((first, end)) = line.selected {
+                let cells = Cells::new(&line.text);
+                let at = |column| words + line.text[..cells.byte(column)].chars().count() as u32;
+                let begun = spoken.selected.map_or(at(first), |(from, _)| from);
+                spoken.selected = Some((begun, at(end)));
+            }
+            spoken.text.push_str(&line.text);
+            for aside in beside(line) {
+                spoken.text.push_str("  ");
+                spoken.text.push_str(&aside);
+            }
+            start += spoken.text[from..].chars().count() as u32;
+        }
+        spoken
+    }
+
+    /// The line a character is on.
+    fn line_of(&self, offset: u32) -> usize {
+        let after = self.lines.partition_point(|(_, start, _)| *start <= offset);
+        after.saturating_sub(1)
+    }
+
+    /// A line with its end.
+    fn line(&self, line: usize) -> &str {
+        let from = self.lines.get(line).map_or(0, |(byte, ..)| *byte);
+        let end = self.lines.get(line + 1).map(|(byte, ..)| *byte);
+        &self.text[from..end.unwrap_or(self.text.len())]
+    }
+
+    /// The byte a character begins at; the end of the text for one beyond it.
+    fn byte(&self, offset: u32) -> usize {
+        let line = self.line_of(offset);
+        let Some((from, start, _)) = self.lines.get(line) else {
+            return 0;
+        };
+        let mut characters = self.line(line).char_indices();
+        let within = characters.nth((offset - start) as usize);
+        within.map_or(from + self.line(line).len(), |(byte, _)| from + byte)
+    }
+
+    fn part(&self, from: u32, to: u32) -> glib::Bytes {
+        let part = &self.text[self.byte(from)..self.byte(to)];
+        glib::Bytes::from(part.as_bytes())
+    }
+
+    /// Where the cursor of the desk is.
+    fn offset(&self, at: Position) -> u32 {
+        let line = at.line as usize;
+        let Some((from, _, words)) = self.lines.get(line) else {
+            return 0;
+        };
+        let text = &self.line(line)[self.byte(*words) - from..];
+        let before = text.graphemes(true).take(at.column as usize);
+        let before: usize = before.map(|character| character.chars().count()).sum();
+        words + before as u32
+    }
+
+    /// The same the other way round; on what is not the user's text, its start.
+    fn position(&self, offset: u32) -> Position {
+        let line = self.line_of(offset);
+        let words = self.lines.get(line).map_or(0, |(_, _, words)| *words);
+        let text = &self.text[self.byte(words)..self.byte(offset).max(self.byte(words))];
+        Position {
+            line: line as u32,
+            column: text.graphemes(true).count() as u32,
+        }
+    }
+
+    /// The word a character is in, or what is between two of them; or its line.
+    fn around(&self, offset: u32, is_word: bool) -> (u32, u32) {
+        let line = self.line_of(offset);
+        let start = self.lines.get(line).map_or(0, |(_, start, _)| *start);
+        let mut from = start;
+        for word in self.line(line).split_word_bounds() {
+            let end = from + word.chars().count() as u32;
+            if is_word && offset < end {
+                return (from, end);
+            }
+            from = end;
+        }
+        (if is_word { offset } else { start }, from)
+    }
+}
+
+/// What stands at the right edge of a line: `+3`, `−2` and a quiet word.
+fn beside(line: &Line) -> impl Iterator<Item = String> {
+    let (added, removed) = super::counts(line.added, line.removed);
+    let all = [added, removed, line.detail.clone()].into_iter();
+    all.filter(|aside| !aside.is_empty())
+}
+
+/// A line as it is read out when the cursor comes to it.
+fn said(line: &Line) -> String {
+    let kind = match line.kind {
+        LineKind::Added => tr("added: ", "追加: "),
+        LineKind::Removed => tr("removed: ", "削除: "),
+        _ if line.text.trim().is_empty() => tr("empty line", "空行"),
+        _ => "",
+    };
+    let words: Vec<String> = std::iter::once(format!("{kind}{}", line.text))
+        .chain(beside(line))
+        .collect();
+    words.join(", ")
 }
 
 /// The sizes everything is placed by.
@@ -103,13 +252,14 @@ impl Geometry {
 
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
+    use std::rc::Rc;
     use std::time::Duration;
 
-    use mphant_desk::{LineKind, Paint, Span, View};
+    use mphant_desk::{Paint, Span, View};
 
     use super::*;
     use crate::desk::Callback;
-    use crate::desk::grid::{Cells, reveal};
+    use crate::desk::grid::reveal;
     use crate::desk::icon;
     use crate::desk::theme::{self, Theme};
 
@@ -119,6 +269,9 @@ mod imp {
     const FEW: u32 = 12;
     /// The lines of one click of a wheel.
     const WHEEL: f64 = 3.0;
+    /// How long the whole text is kept for a screen reader, which asks several
+    /// times for one move of the cursor.
+    const ASKED: Duration = Duration::from_secs(1);
 
     type Lines = Box<dyn Fn(WindowId, u32, u32) -> Vec<Line>>;
 
@@ -242,6 +395,11 @@ mod imp {
         /// Where the pointer drags to and the character it is on.
         drag: Cell<Option<(f64, f64)>>,
         dragged: Cell<(u32, u32)>,
+        pub name: RefCell<String>,
+        /// The whole text, while a screen reader asks for it.
+        spoken_text: RefCell<Option<Rc<Spoken>>>,
+        /// Something was selected when it was told of that last.
+        selects: Cell<bool>,
         dragging_on: RefCell<Option<glib::SourceId>>,
     }
 
@@ -286,6 +444,7 @@ mod imp {
         const NAME: &'static str = "MphTextView";
         type Type = super::TextView;
         type ParentType = gtk::Widget;
+        type Interfaces = (gtk::AccessibleText,);
 
         fn class_init(class: &mut Self::Class) {
             class.set_css_name("desk-text");
@@ -318,6 +477,81 @@ mod imp {
 
         fn dispose(&self) {
             self.end_drag();
+        }
+    }
+
+    impl AccessibleTextImpl for TextView {
+        fn attributes(
+            &self,
+            _: u32,
+        ) -> Vec<(gtk::AccessibleTextRange, glib::GString, glib::GString)> {
+            Vec::new()
+        }
+
+        fn default_attributes(&self) -> Vec<(glib::GString, glib::GString)> {
+            Vec::new()
+        }
+
+        fn caret_position(&self) -> u32 {
+            let state = self.state.borrow();
+            let cursor = state.window.as_ref().and_then(|window| window.cursor);
+            drop(state);
+            cursor.map_or(0, |cursor| self.spoken().offset(cursor))
+        }
+
+        fn contents(&self, start: u32, end: u32) -> Option<glib::Bytes> {
+            Some(self.spoken().part(start, end))
+        }
+
+        fn contents_at(
+            &self,
+            offset: u32,
+            granularity: gtk::AccessibleTextGranularity,
+        ) -> Option<(u32, u32, glib::Bytes)> {
+            use gtk::AccessibleTextGranularity as Granularity;
+            let spoken = self.spoken();
+            let (from, to) = match granularity {
+                Granularity::Character => (offset, offset + 1),
+                Granularity::Word => spoken.around(offset, true),
+                _ => spoken.around(offset, false),
+            };
+            Some((from, to, spoken.part(from, to)))
+        }
+
+        fn selection(&self) -> Vec<gtk::AccessibleTextRange> {
+            let selected = self.spoken().selected.into_iter();
+            let range = |(from, to): (u32, u32)| {
+                gtk::AccessibleTextRange::new(from as usize, (to - from) as usize)
+            };
+            selected.map(range).collect()
+        }
+
+        fn extents(&self, start: u32, end: u32) -> Option<graphene::Rect> {
+            let spoken = self.spoken();
+            let (from, to) = (spoken.position(start), spoken.position(end));
+            self.refresh();
+            let state = self.state.borrow();
+            let row = state.rows.iter().find(|row| row.number == from.line)?;
+            let cell = row.cells.cell(from.column);
+            let part = row.parts.partition_point(|(_, end)| *end <= cell);
+            let (first, _) = row.parts[part.min(row.parts.len() - 1)];
+            let last = if to.line == from.line {
+                row.cells.cell(to.column)
+            } else {
+                row.cells.width()
+            };
+            let (wide, tall) = (state.geometry.cell_width, state.geometry.cell_height);
+            Some(graphene::Rect::new(
+                (state.geometry.text_x() + f64::from(cell.saturating_sub(first)) * wide) as f32,
+                (row.y + part as f64 * tall) as f32,
+                (f64::from(last.saturating_sub(cell).max(1)) * wide) as f32,
+                tall as f32,
+            ))
+        }
+
+        fn offset(&self, point: &graphene::Point) -> Option<u32> {
+            let (line, column) = self.character(point.x().into(), point.y().into())?;
+            Some(self.spoken().offset(Position { line, column }))
         }
     }
 
@@ -390,8 +624,47 @@ mod imp {
             state.window = Some(window.clone());
             state.stale = true;
             drop(state);
+            self.spoken_text.take();
+            if let Some(cursor) = window.cursor.filter(|_| moved) {
+                self.tell_moved(cursor);
+            }
             self.tell_rows();
             self.obj().queue_draw();
+        }
+
+        /// All of the text. A screen reader wants every part of it, whatever is
+        /// on show.
+        fn spoken(&self) -> Rc<Spoken> {
+            if let Some(spoken) = &*self.spoken_text.borrow() {
+                return spoken.clone();
+            }
+            let id = self.state.borrow().window.as_ref().map(|window| window.id);
+            let lines = self.lines.get().zip(id);
+            let lines = lines.map(|(lines, id)| lines(id, 0, u32::MAX));
+            let spoken = Rc::new(Spoken::new(lines.unwrap_or_default()));
+            self.spoken_text.replace(Some(spoken.clone()));
+            let weak = self.obj().downgrade();
+            glib::timeout_add_local_once(ASKED, move || {
+                if let Some(view) = weak.upgrade() {
+                    view.imp().spoken_text.take();
+                }
+            });
+            spoken
+        }
+
+        /// The cursor is elsewhere, or something else is selected.
+        fn tell_moved(&self, cursor: Position) {
+            let view = self.obj();
+            view.update_caret_position();
+            let id = self.state.borrow().window.as_ref().map(|window| window.id);
+            let here = self.lines.get().zip(id);
+            let selects = here.is_some_and(|(lines, id)| {
+                let mut here = lines(id, cursor.line, 1).into_iter();
+                here.any(|line| line.selected.is_some())
+            });
+            if self.selects.replace(selects) || selects {
+                view.update_selection_bound();
+            }
         }
 
         /// Whether the window and its lines are drawn as the desk has them.
@@ -520,10 +793,10 @@ mod imp {
                     state.geometry.left =
                         reveal(state.geometry.left, on_show, row.cells.span(cursor.column));
                 }
-                // A screen reader has only this to know the text by.
+                // It follows no caret but its own keys'.
                 if state.spoken != Some(cursor.line) && view.has_focus() {
                     state.spoken = Some(cursor.line);
-                    crate::widgets::announce(&*view, &row.line.text);
+                    crate::widgets::announce(&*view, &said(&row.line));
                 }
             }
 
@@ -1205,6 +1478,49 @@ mod tests {
         view.show(shown, false);
         assert!(settle(1) > 0);
         window.destroy();
+    }
+
+    #[test]
+    fn a_screen_reader_finds_its_way_in_the_text() {
+        let line = |kind, text: &str, added| Line {
+            kind,
+            text: text.into(),
+            gutter: String::new(),
+            icon: None,
+            detail: String::new(),
+            added,
+            removed: None,
+            spans: Vec::new(),
+            selected: None,
+            found: Vec::new(),
+        };
+        let mut lines = vec![
+            line(LineKind::Heading, "a.rs", Some(1)),
+            line(LineKind::Removed, "let x = 1;", None),
+            line(LineKind::Added, "残り e\u{301}x", None),
+            line(LineKind::Plain, "", None),
+        ];
+        lines[1].selected = Some((4, 10));
+        lines[2].selected = Some((0, 2));
+        let text = Spoken::new(lines);
+        assert_eq!(text.text, "a.rs  +1\n-let x = 1;\n+残り e\u{301}x\n");
+        let whole = text.text.chars().count() as u32;
+        for offset in 0..=whole {
+            let before: String = text.text.chars().take(offset as usize).collect();
+            assert_eq!(text.byte(offset), before.len(), "{offset}");
+        }
+        // The cursor counts what one sees as one character.
+        let at = |line, column| Position { line, column };
+        assert_eq!(text.offset(at(1, 4)), 14);
+        assert_eq!(text.offset(at(2, 4)), 27);
+        assert_eq!(text.position(27), at(2, 4));
+        assert_eq!(text.offset(at(3, 0)), whole);
+        assert_eq!(text.selected, Some((14, 24)));
+        let part = |(from, to)| String::from_utf8(text.part(from, to).to_vec()).unwrap();
+        assert_eq!(part(text.around(14, true)), "x");
+        assert_eq!(part(text.around(14, false)), "-let x = 1;\n");
+        assert_eq!(part((14, 24)), "x = 1;\n+残り");
+        assert_eq!(part(text.around(whole, false)), "");
     }
 
     const GEOMETRY: Geometry = Geometry {

@@ -239,8 +239,9 @@ impl Talk {
         }
         parts.crew.set_visible(window.subagents.is_some());
 
-        if let Some(question) = &window.question {
-            self.question.show(question);
+        match &window.question {
+            Some(question) => self.question.show(question),
+            None => self.question.leave(),
         }
         parts.question.set_visible(window.question.is_some());
         let composer = window.composer.as_ref();
@@ -255,8 +256,9 @@ impl Talk {
         set_class(&parts.popup, "keyed", has(Part::Terminal));
         parts.composer.set_visible(writes);
         let offers = composer.and_then(|composer| composer.offers.as_ref());
-        if let Some(offers) = offers {
-            self.offers.show(&offers.rows, offers.chosen, OFFERS);
+        match offers {
+            Some(offers) => self.offers.show(&offers.rows, offers.chosen, OFFERS),
+            None => self.offers.leave(),
         }
         parts
             .offers

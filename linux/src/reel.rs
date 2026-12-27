@@ -72,7 +72,8 @@ type Make<C> = Box<dyn Fn(&C) -> <C as Content>::Made>;
 
 pub struct Reel<C: Content> {
     pub root: gtk::ScrolledWindow,
-    roll: Roll,
+    /// All of it for a screen reader, which can have the keyboard.
+    pub roll: Roll,
     /// Where rows are measured that nobody has seen yet. A screen reader is not
     /// told that they come and go.
     unseen: gtk::Box,
@@ -105,13 +106,17 @@ pub struct Reel<C: Content> {
 
 impl<C: Content> Reel<C> {
     pub fn new(
+        role: gtk::AccessibleRole,
         ends: [gtk::Widget; 2],
         margins: [i32; 2],
         rests: bool,
         make: impl Fn(&C) -> C::Made + 'static,
         moved: impl Fn() + 'static,
     ) -> Rc<Self> {
-        let roll: Roll = glib::Object::new();
+        let roll: Roll = glib::Object::builder()
+            .property("accessible-role", role)
+            .property("focusable", true)
+            .build();
         for end in &ends {
             end.set_parent(&roll);
         }
@@ -173,6 +178,11 @@ impl<C: Content> Reel<C> {
     pub fn rfind(&self, is: impl Fn(&C) -> bool) -> Option<usize> {
         let slots = self.slots.borrow();
         slots.iter().rposition(|slot| is(&slot.content))
+    }
+
+    pub fn get<T>(&self, row: usize, of: impl FnOnce(&C) -> T) -> Option<T> {
+        let slots = self.slots.borrow();
+        slots.get(row).map(|slot| of(&slot.content))
     }
 
     /// Goes through the rows from one on, or back from it, until something is
