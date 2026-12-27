@@ -43,11 +43,12 @@ pub(crate) enum Found<'a> {
 }
 
 /// Whether an agent wrote the row in place of what it leaves out: `…`,
-/// `⋯ (196 lines hidden)`, `[… 206 lines] ⌃a view all`.
+/// `⋯ (196 lines hidden)`, `[… 206 lines] ⌃a view all`, `… 197 more rows`.
 pub(super) fn leaves_out(row: &str) -> bool {
     let row = row.trim_start_matches('[');
-    row.strip_prefix(['…', '⋯'])
-        .is_some_and(|rest| rest.is_empty() || rest.contains(" line"))
+    row.strip_prefix(['…', '⋯']).is_some_and(|rest| {
+        rest.is_empty() || rest.contains(" line") || rest.ends_with(" more rows")
+    })
 }
 
 /// What of `text` comes behind `rows`, if it begins with them.
@@ -169,6 +170,11 @@ impl Shown {
     /// Nothing is left out.
     pub fn is_whole(&self) -> bool {
         self.begins && self.ends && self.parts.len() == 1
+    }
+
+    /// It says which file is changed, and nothing of how.
+    pub fn names_only(&self) -> bool {
+        matches!(self.what, What::Change(_)) && self.parts.is_empty()
     }
 
     /// Whether what `step` does is such a thing, whatever it is about.

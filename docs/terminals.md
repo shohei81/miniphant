@@ -379,8 +379,10 @@ agent. There are two kinds: an **approval**, whether the agent may do
 something, with the command or change in `code`; and any other **question**.
 A long command has no room on the screen, so all of it comes from the agent's
 transcript ([session-view.md](session-view.md#the-step-it-asks-about)). Where that
-does not tell for certain, `code` is what the screen has, and `cut` says that this
-is not all: a device then sends its user to the agent's own screen.
+does not tell for certain, the hub gives the terminal more rows for a moment and
+has the agent show all of it, of which the devices see nothing. Only where that
+does not help either `code` is what the screen has, and `cut` is set: a device
+then offers to show the agent's own screen.
 Each choice has its label, what the agent says it means (`detail`), the keys
 that pick it, and what picking it does: allow once, allow more, refuse, or
 simply answer. A choice that `writes` takes words of your own. Where there is no

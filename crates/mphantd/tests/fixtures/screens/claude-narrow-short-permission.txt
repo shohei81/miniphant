@@ -1,0 +1,47 @@
+# Claude Code 2.1.358: asks whether it may run a command, in 22 columns
+reads Plain, input 15-39 dialog
+holds [null,null]
+cursor 24 1 default hidden
+alternate true
+title ✳ Claude Code
+---
+
+           Claude Code
+           v2.1.358
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage
+ ▝▝   ▝▝   Billing
+           /…/work
+
+
+❯ go claudesmall
+
+⏺ Building it
+  ⎿  $ rm -rf precious
+     && echo hi
+
+──────────────────────
+ Bash command
+ Build it
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf precious &&
+  echo hi
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to
+ proceed?
+ ❯ 1. Yes
+   2. Yes, and always
+      allow access
+      to /private/tmp
+      /mph-recorded-c
+      laude/work from
+      this project
+   3. Yes, and switch
+      to auto mode ·
+      auto mode
+      handles these
+      prompts for you
+   4. No
+
+ tab to amend · esc
+ to cancel

@@ -96,29 +96,45 @@ while IFS= read -r line; do
     ;;
   'permit long')
     # Two commands one after the other, taller than its screen, which shows the
-    # same end of both. The second is written down only once there is `written`.
+    # same end of both. It never writes the second down.
     note user "$line"
     steps=$(printf '\\necho step %s' $(seq 2 199))
     long() { # its beginning, and the key
       entry assistant "{\"type\":\"tool_use\",\"id\":\"$2\",\"name\":\"Bash\",\"input\":{\"command\":\"$1$steps\\ncargo build\"}}" 0
     }
-    asks() {
+    asks() { # its beginning, which shows only where there is room
+      size=$(stty size)
       printf '\033[H\033[2J'
-      printf ' │ echo step %s\n' $(seq 184 199)
+      from=184 hint=' ↑ 189 more lines\n'
+      if [ "${size% *}" -gt 220 ]; then
+        printf '─%.0s' $(seq "${size#* }")
+        printf '\n Bash command\n\n'
+        printf '╌%.0s' $(seq 80)
+        printf '\n │ %s\n' "$1"
+        from=2 hint=
+      fi
+      printf ' │ echo step %s\n' $(seq $from 199)
       printf ' │ cargo build\n'
       printf '╌%.0s' $(seq 80)
-      printf '\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 189 more lines\n tab to amend · esc to cancel'
-      printf '\033[3A\r\033[1C'
+      printf "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n$hint tab to amend · esc to cancel"
+      printf '\033[%sA\r\033[1C' $([ "$hint" ] && echo 3 || echo 2)
     }
+    answer() { # its beginning: drawn anew for another size, until a key comes
+      asks "$1"
+      key=
+      until [ "$key" ]; do
+        key=$(dd bs=1 count=1 2>/dev/null)
+        [ "$key" ] || [ "$(stty size)" = "$size" ] || asks "$1"
+      done
+    }
+    modes=$(stty -g)
+    stty -icanon -echo min 0 time 1
     long 'rm -rf one' l1
-    asks
-    IFS= read -rsn1 one
-    asks
-    until [ -e written ]; do sleep 0.05; done
-    entry user '{"type":"tool_result","tool_use_id":"l1","content":"done"}' 2
-    long 'rm -rf two' l2
-    IFS= read -rsn1 two
-    printf '\033[H\033[2Jpicked %s and %s\n' "$one" "$two"
+    answer 'rm -rf one'
+    one=$key
+    answer 'rm -rf two'
+    stty "$modes"
+    printf '\033[H\033[2Jpicked %s and %s\n' "$one" "$key"
     ;;
   list)
     note user "$line"

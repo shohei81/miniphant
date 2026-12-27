@@ -39,18 +39,19 @@ pub(super) struct Offered {
     waiting: HashSet<Source>,
 }
 
-/// A menu that is being read, and what must not be mixed up with that.
+/// A menu that is being read, or a question, and what must not be mixed up with
+/// that.
 pub(super) struct Reading {
     /// The text field as it was, which is what devices go on hearing of.
     pub before: Field,
     /// What was typed meanwhile, each piece on its own.
-    held: VecDeque<Vec<u8>>,
-    interrupted: Arc<Notify>,
+    pub held: VecDeque<Vec<u8>>,
+    pub interrupted: Arc<Notify>,
 }
 
 impl Live {
-    /// Types into the terminal: at once, or right after its menu was read,
-    /// which this puts an end to.
+    /// Types into the terminal: at once, or right after it was read behind the
+    /// devices' backs, which this puts an end to.
     pub fn write(&mut self, host: &Host, id: u64, bytes: Vec<u8>) {
         match &mut self.reading {
             Some(reading) => {
@@ -373,20 +374,25 @@ impl Reader<'_> {
             let left = |live: &Live| live.field.typing == Typing::Normal;
             self.terminal.shows(TURNS, left).await;
         }
-        loop {
-            let piece = {
-                let mut live = self.terminal.live();
-                let held = live.reading.as_mut().and_then(|r| r.held.pop_front());
-                let Some(piece) = held else {
-                    live.reading = None;
-                    return;
-                };
-                self.host.write(self.terminal.id, piece.clone());
-                piece
+        let_go(self.host, self.terminal).await;
+    }
+}
+
+/// Types what was held back while the terminal was read.
+pub(super) async fn let_go(host: &Host, terminal: &Terminal) {
+    loop {
+        let piece = {
+            let mut live = terminal.live();
+            let held = live.reading.as_mut().and_then(|r| r.held.pop_front());
+            let Some(piece) = held else {
+                live.reading = None;
+                return;
             };
-            if piece == b"\x1b" {
-                sleep(ESCAPE).await;
-            }
+            host.write(terminal.id, piece.clone());
+            piece
+        };
+        if piece == b"\x1b" {
+            sleep(ESCAPE).await;
         }
     }
 }

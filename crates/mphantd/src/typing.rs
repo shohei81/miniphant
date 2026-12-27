@@ -95,6 +95,12 @@ impl Look {
         self.rows.iter().rposition(|row| !row.is_empty())
     }
 
+    /// The words of the rows `from` to `to`, which may go on from one to the next.
+    fn words(&self, from: usize, to: usize) -> String {
+        let rows = (from..=to).map(|row| self.row(row).trim());
+        rows.collect::<Vec<_>>().join(" ")
+    }
+
     /// The first of the rows around `at`, itself included, that `hold`
     /// without one between them that does not.
     fn first(&self, at: usize, hold: impl Fn(&str) -> bool) -> usize {
@@ -349,9 +355,8 @@ fn claude(look: &Look, vim: bool) -> Field {
     let Some(upper) = (0..cursor).rev().find(|&row| rule(look.row(row))) else {
         // The beginning of a long question is above the screen, which it has
         // for itself then: only its answers and the keys show.
-        let rest = (cursor..=end).map(|row| look.row(row));
         let chosen = look.row(cursor).trim_start().starts_with("❯ ");
-        return match chosen && rest.clone().any(|row| row.contains("esc to cancel")) {
+        return match chosen && look.words(cursor, end).contains("esc to cancel") {
             true => Field::dialog(0, end),
             false => Field::unknown(),
         };
@@ -362,17 +367,15 @@ fn claude(look: &Look, vim: bool) -> Field {
     let Some(lower) = lower.filter(|_| prompt) else {
         // Every dialog says which keys leave it, or that enter does once an
         // answer is written.
-        let leaves = |row: &str| {
-            let row = row.to_ascii_lowercase();
-            row.contains("esc to ") && !row.contains("esc to interrupt")
-                || row.contains("enter to submit")
-        };
         let last = end.saturating_sub(2).max(upper + 1);
+        let keys = look.words(last, end).to_ascii_lowercase();
+        let leaves = keys.contains("esc to ") && !keys.contains("esc to interrupt")
+            || keys.contains("enter to submit");
         // A low screen has no room for them, but a list has a rule of its own,
         // and what is asked of auto mode is known by how it begins.
         let first = look.row(upper + 1).trim_start();
         let lists = look.row(upper).starts_with('▔') || first.starts_with(UNCHECKED);
-        return match (lists || below(last).any(leaves)) && lower.is_none() {
+        return match (lists || leaves) && lower.is_none() {
             true => Field::dialog(upper, end),
             false => Field::unknown(),
         };
@@ -573,7 +576,8 @@ fn codex_dialog(look: &Look, end: usize) -> Field {
     let section = |end: usize| (0..end).rev().find(|&row| gap(row)).map(|row| row + 2);
     let numbered = |row: &usize| {
         let first = look.row(*row).trim_start_matches(['›', ' ']);
-        first.starts_with("1. ") && look.row(end).contains("esc")
+        // On a narrow screen the keys go on in a row of their own.
+        first.starts_with("1. ") && look.words(end.saturating_sub(1), end).contains("esc")
     };
     // On a low screen no blank rows are left around them, and the command may
     // have such rows itself.

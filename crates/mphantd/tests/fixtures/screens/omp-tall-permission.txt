@@ -1,0 +1,67 @@
+# a command of 7 lines in a taller terminal, with ctrl+o
+reads Plain, input 44-59 dialog
+holds [null,null]
+cursor 59 3 default
+alternate false
+title π ! work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Run `omp auth-broker serve` once and every machine pulls live
+                   tokens over the wire — refresh keys never leave the host; `omp
+              auth-gateway` fronts it as a drop-in proxy any OpenAI-compatible client
+                                              can hit
+
+
+
+ go ompforty
+
+
+╭─── Building it ──────────────────────────────────────────────────────────────────────────────────╮
+│   × rm -rf precious                                                                              │
+│   print("step", "2", "of", "the", "build")                                                       │
+│   print("step", "3", "of", "the", "build")                                                       │
+│   print("step", "4", "of", "the", "build")                                                       │
+│   print("step", "5", "of", "the", "build")                                                       │
+│   print("step", "6", "of", "the", "build")                                                       │
+│   cargo build                                                                                    │
+╰─── elapsed 2.0s ─────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎋ Building it
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────────────────────────╮
+│ Command: rm -rf precious                                                                         │
+│ echo step 2 of the build                                                                         │
+│ echo step 3 of the build                                                                         │
+│ echo step 4 of the build                                                                         │
+│ echo step 5 of the build                                                                         │
+│ echo step 6 of the build                                                                         │
+│ cargo build                                                                                      │
+│ ❯ Approve                                                                                        │
+│   Approve bash for this session                                                                  │
+│   Deny                                                                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O less · type to deny and steer                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⠇ 2s > ⬢ Scripted > 🗑️ mph-recorded-omp/work > ⑂ main ▶─0.0%────────────────────────╎───┃─────200K─
+╰─

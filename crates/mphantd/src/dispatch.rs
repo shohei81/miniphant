@@ -191,14 +191,6 @@ impl Hub {
             Command::Prompt { session, text, .. } => terminals.prompt(&session, &text).await?,
             Command::Stop { session } => terminals.stop(&session)?,
             Command::Keys { session, keys } => terminals.keys(&session, &keys)?,
-            Command::Question { session } => {
-                let question = terminals.question(&session).await?;
-                return Ok(ServerMessage::Question {
-                    id,
-                    session,
-                    question,
-                });
-            }
             Command::Answer {
                 session,
                 seen,
@@ -316,6 +308,7 @@ impl Hub {
             | Command::Trust { .. }
             | Command::Book { .. }
             | Command::Distrust
+            | Command::Question { .. }
             | Command::Visible { .. }
             | Command::AnswerAsk { .. } => unreachable!("carried out by the connection"),
         }

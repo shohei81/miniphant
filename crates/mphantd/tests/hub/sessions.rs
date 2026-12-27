@@ -812,9 +812,10 @@ async fn a_command_taller_than_the_terminal_is_asked_about_whole() {
     // It is the same however often one asks.
     assert_eq!(asked(laptop.ask(question()).await).as_ref(), Some(&first));
 
-    // The next one shows the same rows, and nobody knows yet what it is.
+    // The next one shows the same rows, and the transcript does not have it: its
+    // agent shows it whole while the hub gives it room.
     laptop.done(answer(&first.seen)).await;
-    let next = async {
+    let second = async {
         loop {
             let next = asked(laptop.ask(question()).await);
             if let Some(next) = next.filter(|next| next.seen != first.seen) {
@@ -825,27 +826,16 @@ async fn a_command_taller_than_the_terminal_is_asked_about_whole() {
             sleep(Duration::from_millis(100)).await;
         }
     };
-    let next = timeout(WAIT, next).await.expect("another question");
-    assert!(next.cut);
-    let code = next.code.as_deref().unwrap();
-    assert!(code.starts_with("echo step 184\n") && code.ends_with("cargo build"));
-    asked(laptop.ask(answer(&first.seen)).await);
-
-    std::fs::write(home.project().join("written"), "").unwrap();
-    let second = async {
-        loop {
-            let second = asked(laptop.ask(question()).await);
-            if let Some(second) = second.filter(|second| !second.cut) {
-                return second;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let second = timeout(WAIT, second).await.expect("the whole command");
+    let second = timeout(WAIT, second).await.expect("another question");
     assert_eq!(second.code, Some(whole("two")));
-    // What was allowed of it before was not all of it.
-    let refused = asked(laptop.ask(answer(&next.seen)).await);
+    assert!(!second.cut);
+    assert_eq!(asked(laptop.ask(question()).await).as_ref(), Some(&second));
+    let refused = asked(laptop.ask(answer(&first.seen)).await);
     assert_eq!(refused.as_ref(), Some(&second));
+    // The device sees the terminal at its own size as if nothing had been.
+    laptop.row(" ↑ 189 more lines").await;
+    let (_, state) = &laptop.screens[&CHANNEL];
+    assert_eq!((state.cols, state.rows), (80, 24));
     laptop.done(answer(&second.seen)).await;
     laptop.row("picked 1 and 1").await;
 }

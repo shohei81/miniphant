@@ -11,9 +11,11 @@
 //! | --- | --- |
 //! | `size 100 30` | columns and rows, before `run` |
 //! | `run omp --config box.yml` | what `sh` runs, in the folder of the file |
+//! | `resize 200 400` | another size, once it runs |
 //! | `type hello` | types it |
 //! | `key esc` | presses a key, as the protocol names them |
 //! | `until ╰─` | waits until a row holds this |
+//! | `wait 300` | waits so many milliseconds, of one that always prints |
 //! | `still 300` | waits until nothing was printed for so many milliseconds |
 //! | `into /tmp/new` | where `save` writes, other than beside the fixtures there are |
 //! | `ansi omp` | writes the whole terminal, colours and all, as `written/omp.ansi` |
@@ -195,9 +197,23 @@ async fn records_screens() {
         match what {
             "type" => host.write(terminal.id, rest.as_bytes().to_vec()),
             "key" => host.write(terminal.id, keys::named(rest, modes).expect("a known key")),
+            "resize" => {
+                let (cols, rows) = rest.split_once(' ').unwrap();
+                let size = Size {
+                    cols: cols.parse().unwrap(),
+                    rows: rows.parse().unwrap(),
+                };
+                terminal.screen.resize(size);
+                host.resize(terminal.id, size);
+            }
             "until" => {
                 let shows = |screen: &Screen, _| screen.rows().iter().any(|row| row.contains(rest));
                 terminal.follow(step, shows).await;
+            }
+            "wait" => {
+                let begun = Instant::now();
+                let pause = Duration::from_millis(rest.parse().unwrap());
+                terminal.follow(step, |_, _| begun.elapsed() >= pause).await;
             }
             "still" => {
                 let quiet = Duration::from_millis(rest.parse().unwrap());

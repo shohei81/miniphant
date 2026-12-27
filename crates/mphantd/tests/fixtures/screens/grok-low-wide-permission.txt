@@ -1,25 +1,25 @@
 # Grok Build 2.0.25: asks whether it may run a command of one long line
 reads Plain, input 11-22 dialog
 holds [null,null]
-cursor 9 63 default hidden
+cursor 22 64 default hidden
 alternate true
-title ⚠ Action required - ⠦ - Build it… - go grokwide - grok
+title ⚠ Action required - ⠼ - Build it… - go grokwide - grok
 ---
 
   main /p/t/mph-recorded-grok/work                     15 / 200k │ [Dashboard]
 
 
-     ❯ go grokwide                                                  10:48 PM
+     ❯ go grokwide                                                  12:09 AM
 
 
 
 
-   ◆ Build it… 1.3s                                         3.7s ⇣15 [↓][stop]
+   ◆ Build it… 2.5s                                          11s ⇣15 [↓][stop]
 
   ┃  ›  Build it
   ┃  │ rm -rf precious && echo part000 && echo part001 && echo part002 &&·
-  ┃  ┆ echo part003 && echo part004 && echo part005 && echo part006 && echo·
-  ┃  ┆ part007 && echo part008 && echo part009 && echo part010 && echo·
+  ┃  ┆ echo part003 && echo part004 && echo part005 && echo part006 &&·
+  ┃  ┆ echo part007 && echo part008 && echo part009 && echo part010 &&·
   ┃  …
   ┃  Auto-review couldn't review this action.  Ctrl+F to expand
   ┃  2 (●) Yes, proceed

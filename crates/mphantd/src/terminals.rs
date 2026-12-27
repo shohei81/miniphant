@@ -16,6 +16,7 @@ mod model;
 mod once;
 mod shape;
 mod subagents;
+mod unfold;
 mod using;
 mod window;
 mod writes;
@@ -1489,7 +1490,7 @@ impl Terminals {
         if let Some(size) = size {
             host.resize(id, size);
         }
-        if live.checkpoint_due {
+        if live.checkpoint_due && live.unfolded.is_none() {
             live.checkpoint(host, id);
         }
         if let Some(state) = state {

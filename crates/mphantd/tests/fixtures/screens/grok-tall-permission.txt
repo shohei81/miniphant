@@ -1,0 +1,79 @@
+# a command of 41 lines in a taller terminal, with ctrl+f
+reads Plain, input 16-70 dialog
+holds [null,null]
+cursor 14 83 default hidden
+alternate true
+title ⚠ Action required - ⠼ - Build it… - go grokforty - grok
+---
+
+  main /p/t/mph-recorded-grok/work                                         15 / 200k │ [Dashboard]
+
+
+     ❯ go grokforty                                                                     12:43 AM
+
+
+     ◆ Running build it
+
+
+
+
+
+
+   ◆ Build it… 2.6s                                                             2.9s ⇣15 [↓][stop]
+
+  ┃
+  ┃  ›  Build it
+  ┃  │ rm -rf precious
+  ┃  │ echo step 2 of the build
+  ┃  │ echo step 3 of the build
+  ┃  │ echo step 4 of the build
+  ┃  │ echo step 5 of the build
+  ┃  │ echo step 6 of the build
+  ┃  │ echo step 7 of the build
+  ┃  │ echo step 8 of the build
+  ┃  │ echo step 9 of the build
+  ┃  │ echo step 10 of the build
+  ┃  │ echo step 11 of the build
+  ┃  │ echo step 12 of the build
+  ┃  │ echo step 13 of the build
+  ┃  │ echo step 14 of the build
+  ┃  │ echo step 15 of the build
+  ┃  │ echo step 16 of the build
+  ┃  │ echo step 17 of the build
+  ┃  │ echo step 18 of the build
+  ┃  │ echo step 19 of the build
+  ┃  │ echo step 20 of the build
+  ┃  │ echo step 21 of the build
+  ┃  │ echo step 22 of the build
+  ┃  │ echo step 23 of the build
+  ┃  │ echo step 24 of the build
+  ┃  │ echo step 25 of the build
+  ┃  │ echo step 26 of the build
+  ┃  │ echo step 27 of the build
+  ┃  │ echo step 28 of the build
+  ┃  │ echo step 29 of the build
+  ┃  │ echo step 30 of the build
+  ┃  │ echo step 31 of the build
+  ┃  │ echo step 32 of the build
+  ┃  │ echo step 33 of the build
+  ┃  │ echo step 34 of the build
+  ┃  │ echo step 35 of the build
+  ┃  │ echo step 36 of the build
+  ┃  │ echo step 37 of the build
+  ┃  │ echo step 38 of the build
+  ┃  │ echo step 39 of the build
+  ┃  │ echo step 40 of the build
+  ┃  │ cargo build
+  ┃  ←/→ widen/narrow scope
+  ┃
+  ┃  Auto-review couldn't review this action.
+  ┃     the model's reply had no verdict
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: rm -rf
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+f:collapse  │  Ctrl+c:cancel     [unified]
+

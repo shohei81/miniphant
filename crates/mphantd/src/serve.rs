@@ -899,6 +899,22 @@ impl Connection {
                     Err(e) => self.answer(&failed(id, &e)),
                 }
             }
+            // The agent may have to write down or show what it asks about.
+            Command::Question { session } => {
+                let terminals = self.hub.terminals.clone();
+                let control = self.device.control;
+                self.spawn(async move {
+                    let question = terminals.question(&session, control).await;
+                    Finished::Reply(match question {
+                        Ok(question) => ServerMessage::Question {
+                            id,
+                            session,
+                            question,
+                        },
+                        Err(e) => failed(id, &e),
+                    })
+                });
+            }
             // Paging through an agent's menu takes a moment.
             Command::AgentCommands { session } => {
                 let terminals = self.hub.terminals.clone();
@@ -946,11 +962,9 @@ impl Connection {
                 self.answer(&reply);
             }
             // Starting a harness, git and the disk take their time, and so
-            // does an agent before it takes words or has written down what it
-            // asks about.
+            // does an agent before it takes words.
             Command::StartOptions
             | Command::Diagnostics
-            | Command::Question { .. }
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
             | Command::NewSession(_)

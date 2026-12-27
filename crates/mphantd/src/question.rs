@@ -81,7 +81,38 @@ impl Asked {
                 question.cut = cut;
             }
         }
+        // It asks whether it may, and has no room for all of its answers.
+        question.cut |= question.kind != QuestionKind::Approval;
         self.question
+    }
+
+    /// Whether all of what it is about is on the screen.
+    pub fn is_whole(&self) -> bool {
+        self.shown.as_ref().is_some_and(Shown::is_whole)
+    }
+
+    /// Whether the agent could show more of what it is about.
+    pub fn may_show_more(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| !shown.names_only())
+    }
+
+    /// The same with all of what `whole` shows. The marks are those that it has
+    /// itself, where it shows its answers.
+    pub fn with(mut self, whole: &Self) -> Self {
+        if self.has_answers_of(whole) {
+            self.question.code.clone_from(&whole.question.code);
+            self.question.cut = whole.question.cut;
+        } else {
+            self.question = whole.question.clone();
+        }
+        self.shown.clone_from(&whole.shown);
+        self
+    }
+
+    /// Whether it shows its answers as `whole` does: a small screen may have no
+    /// room for them.
+    pub fn has_answers_of(&self, whole: &Self) -> bool {
+        self.question.choices.len() >= whole.question.choices.len()
     }
 
     /// What tells it from another question, whatever of it is marked and
@@ -97,6 +128,64 @@ impl Asked {
         let parts = parts.into_iter().flatten().chain(labels);
         parts.flat_map(str::split_whitespace).collect()
     }
+}
+
+/// The key with which an agent shows more of what it asks about, and what it
+/// calls its keys meanwhile.
+pub(crate) struct More {
+    pub key: &'static str,
+    /// Names the key as long as it was not pressed.
+    pub shut: &'static str,
+    /// Stands there once it was.
+    pub open: &'static str,
+    /// What brings the question back as it was.
+    pub back: &'static str,
+}
+
+/// Where `agent` needs one: the others show more as soon as there is room.
+pub(crate) fn more(agent: &str) -> Option<More> {
+    let (key, shut, open, back) = match agent {
+        "omp" => ("ctrl+o", "⌃O details", "⌃O less", "ctrl+o"),
+        "opencode" => ("ctrl+f", "ctrl+f fullscreen", "ctrl+f minimize", "ctrl+f"),
+        "grok" => ("ctrl+f", "Ctrl+f:expand", "Ctrl+f:collapse", "ctrl+f"),
+        // There escape says no where nothing is open.
+        "agy" => ("ctrl+g", "ctrl+g edit/expand", "scroll Full Command", "esc"),
+        _ => return None,
+    };
+    Some(More {
+        key,
+        shut,
+        open,
+        back,
+    })
+}
+
+/// Reads what the harness `agent` asks where it shows more of it, which was
+/// `before`.
+pub(crate) fn opened(agent: &str, look: &Look, field: &Field, before: &Asked) -> Option<Asked> {
+    if agent != "agy" {
+        return read(agent, look, field);
+    }
+    // A page of its own: `Full Command:` over the command and a rule, or
+    // `(1–5 of 200 lines)` where it has no room.
+    let Some(from) = look
+        .rows
+        .iter()
+        .position(|row| row.trim() == "Full Command:")
+    else {
+        return read(agent, look, field);
+    };
+    let rows = &look.rows[from + 1..];
+    let to = rows.iter().position(|row| rule(row))?;
+    let rows: Vec<&str> = rows[..to].iter().map(String::as_str).collect();
+    let part = rows.iter().any(|row| row.starts_with("  ("));
+    let mut question = before.question.clone();
+    question.code = Some(tidy(&rows));
+    let shown = Shown::command(rows);
+    Some(Asked::about(
+        question,
+        if part { shown.without_end() } else { shown },
+    ))
 }
 
 /// Reads what the harness `agent` asks. `None` when the screen shows nothing
@@ -358,7 +447,15 @@ fn omp(rows: &[String]) -> Asked {
         .position(|row| row.starts_with(['╰', '├']));
     let rows = &rows[..end.map_or(rows.len(), |end| end + 1)];
     let title = rows[0].trim_matches(['╭', '─', '╮', ' ']);
-    let lines: Vec<&str> = rows[1..].iter().map(|row| unframed(row)).collect();
+    let mut lines: Vec<&str> = rows[1..].iter().map(|row| unframed(row)).collect();
+    // Eight rows of a long one, beside a bar that says how far down one is.
+    let scrolls = lines.iter().any(|line| line.ends_with(" █"));
+    if scrolls {
+        for line in &mut lines {
+            *line = line.strip_suffix([' ', '█', '│']).unwrap_or(line);
+            *line = line.trim_end();
+        }
+    }
     // Other questions may stand below the one that is up.
     let blank = |line: &&str| line.trim().is_empty();
     let marked = lines
@@ -391,6 +488,7 @@ fn omp(rows: &[String]) -> Asked {
             }
             _ => return question.into(),
         };
+        let shown = if scrolls { shown.without_end() } else { shown };
         return Asked::about(question, shown);
     }
     if choices.is_empty() {
@@ -457,7 +555,7 @@ fn answered(rows: &[&str]) -> String {
 /// Beside a bar: `△ Permission required`, what it is about and a command or
 /// a change; or a question, under `Database   Region   Confirm` when there
 /// are several, and at the end `Review`. Of a command or change it shows seven
-/// rows, and not that there are more.
+/// rows, and not that there are more; all of it on the whole screen.
 fn opencode(look: &Look, rows: &[String]) -> Asked {
     const MOST: usize = 7;
     let mut rows: Vec<String> = rows.iter().map(|row| unbarred(row).to_owned()).collect();
@@ -510,10 +608,12 @@ fn opencode(look: &Look, rows: &[String]) -> Asked {
             None => return question.into(),
         };
         let last = rows.iter().rposition(|row| !row.is_empty());
-        let shown = match last.is_none_or(|last| last + 1 >= MOST) {
-            true => shown.without_end(),
-            false => shown,
+        let ends = match look.rows.iter().any(|row| row.contains("ctrl+f minimize")) {
+            // Two rows are left below it in any case.
+            true => last.is_some_and(|last| rows.len() - last > 3),
+            false => last.is_some_and(|last| last + 1 < MOST),
         };
+        let shown = if ends { shown } else { shown.without_end() };
         return Asked::about(question, shown);
     }
     let tabs: Vec<&str> = match head.ends_with("   Confirm") {
@@ -580,8 +680,8 @@ fn across(look: &Look, rows: &mut Vec<String>) -> bool {
 }
 
 /// Beside a bar: `›  Remove a folder` over the command, `│ rm -rf·` and
-/// `┆ gone` where it goes on, with a dot for the blank it was cut at, and `…`
-/// for the rows that have no room; or a question.
+/// `┆ gone` where it goes on, with a dot for the blank it was cut at, and `…` or
+/// `… 197 more rows` for those that have no room; or a question.
 fn grok(rows: &[String]) -> Asked {
     let bars = rows
         .iter()
@@ -604,7 +704,7 @@ fn grok(rows: &[String]) -> Asked {
                 code.push(' ');
             }
             code.push_str(more);
-        } else if row == "…" && !code.is_empty() {
+        } else if shown::leaves_out(row) && !code.is_empty() {
             code.truncate(code.trim_end_matches('·').len());
             code.push_str("\n…");
         } else if !row.starts_with("←/→ ") {
@@ -840,7 +940,8 @@ fn agy(rows: &[String]) -> Asked {
     if let Some(to) = find("Run this command?") {
         let from = find("Requesting permission for:").map(|row| row + 1);
         let command = &above[from.unwrap_or(0)..to];
-        question.code = Some(tidy(command));
+        // What a long line has no room for goes on at the very left.
+        question.code = Some(tidy(command).trim_start().to_owned());
         question.text = tidy(&above[to..]);
         approve(&mut question);
         let last = command.iter().rposition(|line| !line.trim().is_empty());
@@ -1422,18 +1523,27 @@ fn tidy(lines: &[&str]) -> String {
 /// Stands for a question as a device is told it, the same for the same text and
 /// choices of the question `number` of its session. The keys count: in a list
 /// picked from with arrows they change with its mark, and the old ones would
-/// pick another answer. How a command is wrapped does not.
-pub(crate) fn fingerprint(question: &Question, number: u64) -> String {
+/// pick another answer. What another size of the terminal changes does not: how
+/// it is wrapped, the words above a command, and whether a change, which is then
+/// `step`, is told as the screen has it.
+pub(crate) fn fingerprint(question: &Question, number: u64, step: Option<&str>) -> String {
     let mut hash = Sha256::new();
     hash.update(number.to_le_bytes());
     let mut part = |text: &str| {
-        hash.update(text.as_bytes());
+        for word in text.split_whitespace() {
+            hash.update(word.as_bytes());
+        }
         hash.update([0]);
     };
-    part(question.title.as_deref().unwrap_or_default());
-    part(&question.text);
-    let code = question.code.as_deref().unwrap_or_default();
-    part(&code.split_whitespace().collect::<String>());
+    let approves = question.kind == QuestionKind::Approval;
+    match step.or(question.code.as_deref()) {
+        Some(what) if approves => part(what),
+        code => {
+            part(question.title.as_deref().unwrap_or_default());
+            part(&question.text);
+            part(code.unwrap_or_default());
+        }
+    }
     for choice in &question.choices {
         choice.keys.iter().for_each(|key| part(key));
         part(&choice.label);
@@ -1479,7 +1589,7 @@ mod tests {
 
     /// As a device is told it.
     fn sealed(asked: Asked) -> Question {
-        let seen = fingerprint(&asked.question, 1);
+        let seen = fingerprint(&asked.question, 1, None);
         Question {
             seen,
             ..asked.question
@@ -1488,6 +1598,62 @@ mod tests {
 
     fn recorded(name: &str) -> Question {
         sealed(asks_of(name))
+    }
+
+    #[test]
+    fn with_room_an_agent_shows_all_of_a_long_command() {
+        for (name, last) in [
+            ("claude", 40),
+            ("codex", 40),
+            ("omp", 6),
+            ("opencode", 40),
+            ("grok", 40),
+            ("agy", 40),
+            ("pi", 40),
+        ] {
+            let low = asks_of(&format!("{name}-low-long-permission"));
+            assert!(!low.is_whole() && low.question.cut, "{name}");
+            let page = if name == "agy" {
+                "editor"
+            } else {
+                "permission"
+            };
+            let tall = format!("{name}-tall-{page}");
+            let look = screens::one(&tall);
+            let field = typing::read(name, &look, screens::vim(&tall));
+            let whole = opened(name, &look, &field, &low).unwrap();
+            assert!(whole.is_whole() && !whole.question.cut, "{name}");
+            let rows = (2..=last).map(|n| format!("echo step {n} of the build\n"));
+            let command = format!("rm -rf precious\n{}cargo build", rows.collect::<String>());
+            let same = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let question = low.with(&whole).question;
+            assert!(!question.cut && question.choices.len() > 1, "{name}");
+            match question.code {
+                Some(code) => assert_eq!(code, command, "{name}"),
+                None => assert!(same(&question.text).contains(&same(&command)), "{name}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_stays_the_same_at_another_width() {
+        let command = Act::Command((1..200).map(|n| format!("echo {n}\n")).collect());
+        let seen = |name: &str| {
+            let question = asks_of(name).whole(&command);
+            assert_eq!(question.kind, QuestionKind::Approval, "{name}");
+            assert_eq!(question.choices.len(), 4, "{name}");
+            fingerprint(&question, 1, None)
+        };
+        let wide = seen("claude-low-long-permission");
+        assert_eq!(wide, seen("claude-narrow-long-permission"));
+        let short = asks_of("claude-narrow-short-permission");
+        assert!(short.is_whole() && short.question.kind == QuestionKind::Approval);
+        // It has no room for no, so its agent has to show more.
+        let codex = asks_of("codex-narrow-long-permission");
+        assert_eq!(codex.question.choices.len(), 2);
+        assert!(codex.clone().whole(&command).cut);
+        let whole = asks_of("codex-tall-permission");
+        assert_eq!(codex.with(&whole), whole);
     }
 
     #[test]

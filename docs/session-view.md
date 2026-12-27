@@ -509,15 +509,15 @@ reads them from there ([terminals.md](terminals.md#what-the-hub-makes-out)).
 On a low screen a long command is not whole. Recorded at 80 by 24, with a command of
 200 lines and one of 2000 characters in a line:
 
-| Agent | What its screen shows |
-| --- | --- |
-| Claude Code 2.1.358 | the last rows, and `↑ 189 more lines` below the answers |
-| Codex 0.178 | the first rows, and `[… 206 lines] ⌃a view all`. Of a change only the file |
-| omp 19.8 | the first row, `Command: rm -rf one …` |
-| opencode 1.19 | seven rows, and not that there are more |
-| Grok Build 2.0.25 | three rows and `…` |
-| Antigravity 1.6.4 | four rows and `⋯ (196 lines hidden)`, or `...` at the end of a long line |
-| pi 1.11 | what its extension says, from the start, down to the last row: neither the answers nor the keys |
+| Agent | What its screen shows | All of it |
+| --- | --- | --- |
+| Claude Code 2.1.358 | the last rows, and `↑ 189 more lines` below the answers | with more rows |
+| Codex 0.178 | the first rows, and `[… 206 lines] ⌃a view all`. Of a change only the file | with more rows; not of a change |
+| omp 19.8 | the first row, `Command: rm -rf one …` | ctrl+o: eight rows, more only a page at a time |
+| opencode 1.19 | seven rows, and not that there are more | ctrl+f and more rows |
+| Grok Build 2.0.25 | three rows and `…` | ctrl+f and more rows |
+| Antigravity 1.6.4 | four rows and `⋯ (196 lines hidden)`, or `...` at the end of a long line | ctrl+g and more rows; escape leads back |
+| pi 1.11 | what its extension says, from the start, down to the last row: neither the answers nor the keys | with more rows |
 
 So the hub takes the command, or the change as a patch, from the step in the
 transcript (`crates/mphantd/src/transcript/pending.rs`), but only if it is
@@ -538,9 +538,20 @@ than a short one:
 - A part of a command counts only once the question has stood for 0.3 s, as a step may
   be written down a little later than it is asked about.
 
-A step that is not there is looked for again for a second. After that the question goes
-out with what the screen has, `cut` unless that is all of it. It is `cut` as well when
-the transcript has other steps of the kind and none of them fits.
+A step that is not there is looked for again for a second. After that the agent itself
+is made to show all of it, if a device with control asks
+(`crates/mphantd/src/terminals/unfold.rs`). The hub gives its terminal 200 by 500 cells,
+presses the key of the table if it takes one, reads the question and puts everything
+back; the mark stays where it was. Devices that show the terminal are sent nothing
+meanwhile, and it drawn anew at the end. A key that is typed, or another size, ends it at
+once, and the key goes to the question as it was. Recorded with 200 lines, this took
+0.2 to 0.4 s in Claude Code, Codex and pi, about 1 s in Grok Build and Antigravity, and
+1.5 s in opencode. It is done once for a question, or twice if the first time brought
+nothing.
+
+What is left is `cut`: more than eight rows in omp, a change in Codex, and more than
+some 480 rows, each only if the transcript does not tell. A device without control has
+what the transcript tells.
 
 Devices ask again and again while an agent waits. The first question of a session reads
 at most the last 8 MiB of its transcript, as following it does. After that only what was

@@ -5,6 +5,9 @@
 //! command. So each has a number, and a step that was asked about once counts
 //! for no later question: until the transcript says that it ended, that may be
 //! about another one that is not written down yet.
+//!
+//! Where the transcript does not tell, the agent shows all of it itself
+//! ([`super::unfold`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -36,6 +39,8 @@ const REACTS: Duration = Duration::from_secs(3);
 /// How long an answer in the terminal, of which nobody knows to what, keeps
 /// steps from counting that do not say when they began.
 const DOUBTS: Duration = Duration::from_secs(10);
+/// How often an agent is made to show all of what a question is about.
+const TRIES: u8 = 2;
 /// How many steps that were asked about are remembered.
 const PAST: usize = 64;
 
@@ -58,8 +63,13 @@ struct One {
     since: Instant,
     /// When a key was typed that may have answered it.
     answered: Option<Instant>,
+    /// Its answers are on the screen.
+    answers: bool,
     /// The step it is about.
     step: Option<String>,
+    /// All of it, as its agent showed it, and how often that was asked for.
+    whole: Option<Asked>,
+    tried: u8,
 }
 
 /// Whether `bytes` may answer a question: anything but keys that move a mark,
@@ -95,6 +105,11 @@ fn answers(bytes: &[u8]) -> bool {
 impl Questions {
     /// `bytes` were typed while a question stood.
     pub fn typed(&mut self, bytes: &[u8]) {
+        if let Some(one) = &mut self.now {
+            // Its mark may move, from which the keys of its answers count. Where
+            // the screen has no answers, no one sees that.
+            one.whole.take_if(|_| !one.answers);
+        }
         if !answers(bytes) {
             return;
         }
@@ -126,7 +141,7 @@ impl Questions {
         since: Instant,
         printed: Option<Instant>,
         now: Instant,
-    ) -> &One {
+    ) -> &mut One {
         let left = self.now.as_ref().is_some_and(|one| {
             one.answered.is_some_and(|at| {
                 let reacted = printed.is_some_and(|printed| printed > at);
@@ -147,6 +162,9 @@ impl Questions {
                 since,
                 answered: None,
                 step: None,
+                whole: None,
+                tried: 0,
+                answers: true,
             }
         });
         // It may only have been drawn anew, for another size.
@@ -158,6 +176,14 @@ impl Questions {
     pub fn is_answered(&self) -> bool {
         let at = self.now.as_ref().and_then(|one| one.answered);
         at.is_some_and(|at| at.elapsed() < REACTS)
+    }
+
+    /// All of question `number` shows as `whole`.
+    pub fn unfolded(&mut self, number: u64, whole: Asked) {
+        let one = self.now.as_mut();
+        if let Some(one) = one.filter(|one| one.number == number) {
+            one.whole = Some(whole);
+        }
     }
 
     /// Whether the question may be about `step`, which it looks like. It is
@@ -186,6 +212,8 @@ struct Now {
     asked: Asked,
     number: u64,
     since: Instant,
+    /// Its agent showed all of it.
+    unfolded: bool,
     /// Its conversation, and what knows of those of its subagents.
     conversation: Option<Reference>,
     subagents: Option<Arc<Mutex<Subagents>>>,
@@ -211,41 +239,84 @@ impl Live {
         let since = self.asking.unwrap_or(now);
         let printed = self.last_printed();
         let one = self.questions.stands(asked.sign(), since, printed, now);
+        let whole = one.whole.as_ref();
+        one.answers = whole.is_none_or(|whole| asked.has_answers_of(whole));
         Some(Now {
             number: one.number,
             since: one.since,
-            asked,
+            unfolded: one.whole.is_some(),
+            asked: match &one.whole {
+                Some(whole) => asked.with(whole),
+                None => asked,
+            },
             conversation,
             subagents,
         })
     }
+
+    /// The question of which its agent is to show more, and its number.
+    pub fn may_unfold(&mut self) -> Option<(Asked, u64)> {
+        if self.reading.is_some() || self.settling.is_some() {
+            return None;
+        }
+        let now = self.asks_now()?;
+        let one = self.questions.now.as_mut()?;
+        let may = !now.unfolded && one.answered.is_none() && now.asked.may_show_more();
+        if !may || one.tried == TRIES {
+            return None;
+        }
+        one.tried += 1;
+        Some((now.asked, now.number))
+    }
 }
 
 impl Now {
-    /// As a device is told it: with all of what `act` does, else with what the
+    /// As a device is told it: with all of what `step` does, else with what the
     /// screen has.
-    fn told(self, act: Option<&Act>) -> Question {
+    fn told(self, step: Option<&Pending>) -> Question {
+        let act = step.and_then(|step| step.act.as_ref());
         let mut question = match act {
             Some(act) => self.asked.whole(act),
             None => self.asked.question,
         };
-        question.seen = question::fingerprint(&question, self.number);
+        let step = step.filter(|_| matches!(act, Some(Act::Change { .. })));
+        let key = step.map(|step| step.key.as_str());
+        question.seen = question::fingerprint(&question, self.number, key);
         question
     }
 }
 
 impl Terminals {
     /// What the session waits for: as its screen shows it now, and all of what
-    /// it wants to do where its transcript tells that for certain.
-    pub async fn question(&self, session: &str) -> Result<Option<Question>> {
+    /// it wants to do where its transcript tells that for certain. With
+    /// `control` the agent is made to show it where not.
+    pub async fn question(&self, session: &str, control: bool) -> Result<Option<Question>> {
         let terminal = self.terminal(session)?;
+        let question = self.asked(&terminal).await?;
+        if !control || question.as_ref().is_none_or(|question| !question.cut) {
+            return Ok(question);
+        }
+        // On its own, so that a device that goes away leaves nothing open.
+        let unfolds = {
+            let (this, terminal) = (self.clone(), terminal.clone());
+            tokio::spawn(async move { this.unfold(&terminal).await })
+        };
+        unfolds.await??;
         self.asked(&terminal).await
     }
 
     pub(super) async fn asked(&self, terminal: &Arc<Terminal>) -> Result<Option<Question>> {
         let begun = Instant::now();
         loop {
-            let Some(now) = terminal.live().asks_now() else {
+            let now = {
+                let mut live = terminal.live();
+                live.unfolded.is_none().then(|| live.asks_now())
+            };
+            let Some(now) = now else {
+                sleep(PAUSE).await;
+                continue;
+            };
+            let Some(now) = now else {
                 return Ok(None);
             };
             let (Some(shown), Some(conversation)) = (&now.asked.shown, &now.conversation) else {
@@ -269,12 +340,16 @@ impl Terminals {
                     _ => None,
                 }
             };
-            if step.is_none() && begun.elapsed() < LATE && now.since.elapsed() < LATE {
+            if step.is_none()
+                && !now.unfolded
+                && begun.elapsed() < LATE
+                && now.since.elapsed() < LATE
+            {
                 sleep(PAUSE).await;
                 continue;
             }
-            let other = found == Found::Other;
-            let mut question = now.told(step.and_then(|step| step.act.as_ref()));
+            let other = found == Found::Other && !now.unfolded;
+            let mut question = now.told(step);
             question.cut |= other;
             return Ok(Some(question));
         }

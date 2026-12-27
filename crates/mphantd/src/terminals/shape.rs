@@ -121,6 +121,7 @@ impl Terminals {
         let changes = settled.to != live.screen.size();
         if changes {
             live.interrupt_reading();
+            live.unfolded = None;
             live.screen.resize(settled.to);
             host.resize(id, settled.to);
             live.healing.resized();

@@ -132,8 +132,11 @@ pub(super) struct Live {
     /// What the devices were last told.
     pub shown: TerminalState,
     told: Instant,
-    /// Its agent's menu is read right now.
+    /// Its agent's menu, or all of what it asks, is read right now.
     pub reading: Option<Reading>,
+    /// The size it has for the devices while the hub gives it another one, to
+    /// read all of what its agent asks.
+    pub unfolded: Option<Size>,
     /// When it last printed, and since when that is unread.
     printed: Option<Instant>,
     pub unread: Option<Instant>,
@@ -320,6 +323,7 @@ impl Agent {
 }
 
 /// What came of [`Live::look`].
+#[derive(Default)]
 pub(super) struct Look {
     pub told: Option<Told>,
     /// The subagents of its agent have to be read.
@@ -410,6 +414,7 @@ impl Live {
             shown: TerminalState::default(),
             told: now,
             reading: None,
+            unfolded: None,
             // What is replayed was printed long ago.
             printed: (held.offset > 0).then(|| now.checked_sub(QUIET).unwrap_or(now)),
             unread: None,
@@ -424,8 +429,10 @@ impl Live {
     /// Takes what the program printed, and hands it on to the devices.
     pub fn feed(&mut self, bytes: &[u8], offset: u64) -> Fed {
         let fed = self.screen.feed(bytes);
-        for window in &self.windows {
-            window.output(&fed.shown);
+        if self.unfolded.is_none() {
+            for window in &self.windows {
+                window.output(&fed.shown);
+            }
         }
         if let Some(settling) = &mut self.settling {
             settling.printed = true;
@@ -444,7 +451,7 @@ impl Live {
 
     /// What a device that shows it knows of it now.
     pub fn state(&self) -> TerminalState {
-        let size = self.screen.size();
+        let size = self.unfolded.unwrap_or(self.screen.size());
         // What the hub types to read the agent's menu is nothing to them, nor
         // is a field that may be back in a moment. What is typed goes to
         // whatever has taken its place.
@@ -550,7 +557,7 @@ impl Live {
 
     /// Its screen, as the rules for its agent look at it.
     fn sees(&self) -> typing::Look {
-        typing::Look::of(self.agent.as_ref().map_or("", Agent::name), &self.screen)
+        typing::Look::of(self.agent_name(), &self.screen)
     }
 
     /// What it does at this moment, steady or not.
@@ -632,8 +639,7 @@ impl Live {
     /// The menu its agent has open.
     pub fn menu(&self) -> typing::Menu {
         let look = self.sees();
-        let agent = self.agent.as_ref().map_or("", Agent::name);
-        typing::menu(agent, &look, &self.read(&look))
+        typing::menu(self.agent_name(), &look, &self.read(&look))
     }
 
     /// The harness the hub started takes input or asks something, or it
@@ -656,15 +662,32 @@ impl Live {
     pub fn asked(&self) -> Option<question::Asked> {
         let look = self.sees();
         let field = self.read(&look);
-        let agent = self.agent.as_ref().map_or("", Agent::name);
-        question::read(agent, &look, &field)
+        question::read(self.agent_name(), &look, &field)
+    }
+
+    /// The same once all of what it is about shows, as `before` does not.
+    pub fn asked_whole(&self, before: &question::Asked) -> Option<question::Asked> {
+        let look = self.sees();
+        let field = self.read(&look);
+        question::opened(self.agent_name(), &look, &field, before).filter(question::Asked::is_whole)
+    }
+
+    /// Whether `hint` stands among the last rows, where agents name their keys.
+    pub fn shows_hint(&self, hint: &str) -> bool {
+        const LAST: usize = 6;
+        let rows = self.screen.rows();
+        let last = rows.iter().rev().filter(|row| !row.trim().is_empty());
+        last.take(LAST).any(|row| row.contains(hint))
+    }
+
+    pub fn agent_name(&self) -> &'static str {
+        self.agent.as_ref().map_or("", Agent::name)
     }
 
     /// An answer in words was picked, and it takes them now.
     pub fn takes_words(&self) -> bool {
         let look = self.sees();
-        let agent = self.agent.as_ref().map_or("", Agent::name);
-        question::takes_words(agent, &look)
+        question::takes_words(self.agent_name(), &look)
     }
 
     fn read(&self, look: &typing::Look) -> Field {
@@ -704,6 +727,10 @@ impl Live {
 
     /// Reads the screen and the system at `now`.
     pub fn look(&mut self, now: Instant) -> Look {
+        if self.unfolded.is_some() {
+            // Nothing happens that anyone is to hear of.
+            return Look::default();
+        }
         let quiet = self
             .printed
             .is_none_or(|at| now.duration_since(at) >= SETTLED);
@@ -713,12 +740,8 @@ impl Live {
             self.drawing = None;
         } else if now.duration_since(*self.drawing.get_or_insert(now)) < DRAWS {
             return Look {
-                told: None,
-                crew: false,
-                stirs: false,
-                state: None,
-                size: None,
                 again: Some(SETTLED),
+                ..Look::default()
             };
         }
         let settled = quiet && !drawing;
