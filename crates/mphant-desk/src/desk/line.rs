@@ -921,15 +921,14 @@ impl Desk {
                 self.said_by(name).or_else(near)
             }
         };
-        near.unwrap_or_else(|| self.nowhere(line))
+        near.unwrap_or_else(|| self.nowhere().into())
     }
 
-    fn nowhere(&self, line: &str) -> String {
-        let text = self.tr(
-            ":help lists every command; “{}” is none",
-            "すべてのコマンドは :help にあります（「{}」: 該当なし）",
-        );
-        text.replace("{}", line.trim().trim_start_matches([':', ' ']))
+    fn nowhere(&self) -> &'static str {
+        self.tr(
+            ":help lists every command",
+            "すべてのコマンドは :help で確認できます",
+        )
     }
 
     /// The name in the line for what other editors call so.
@@ -1527,7 +1526,7 @@ impl Desk {
         }
         let meant = self.meant(query, runs);
         let problem = problem.map(|problem| {
-            if problem == self.nowhere(query) && !meant.is_empty() {
+            if problem == self.nowhere() && !meant.is_empty() {
                 self.leads_below()
             } else {
                 problem

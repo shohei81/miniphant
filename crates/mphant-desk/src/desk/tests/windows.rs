@@ -778,14 +778,11 @@ fn every_command_is_known_to_the_desk() {
     for name in &names {
         let mut app = App::on(mac("1"), Typing::Normal);
         app.runs(name);
-        assert!(!app.message().contains("is none"), "{name}");
+        assert_ne!(app.message(), ":help lists every command", "{name}");
     }
     let mut app = App::new();
     app.runs("window.explode");
-    assert_eq!(
-        app.message(),
-        ":help lists every command; “window.explode” is none"
-    );
+    assert_eq!(app.message(), ":help lists every command");
 }
 
 #[test]

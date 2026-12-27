@@ -123,7 +123,7 @@ fn what_is_no_command_is_said_and_nothing_runs() {
     assert_eq!(app.message(), "Did you mean :wq?");
     assert_eq!(app.picker().query, "wqq");
     assert_eq!(app.hits("<Esc>:xyzzy<CR>"), []);
-    assert!(app.message().ends_with("“xyzzy” is none"));
+    assert!(app.message().ends_with(":help lists every command"));
     for (line, said) in [
         ("q now", "Write “quit” alone"),
         ("b 99", ":ls lists the sessions with their numbers"),
