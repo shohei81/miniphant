@@ -205,18 +205,44 @@ fn a_known_folder_can_be_looked_into() {
     assert_eq!(app.picker().query, "~/repo/site/");
 }
 
+fn ask_home() -> Effect {
+    Effect::ListFolders {
+        machine: "m1".into(),
+        path: "~".into(),
+    }
+}
+
+#[test]
+fn the_first_start_lists_the_home_folder() {
+    let first = || StartOptions {
+        folders: Vec::new(),
+        ..options()
+    };
+    // Whether the machine has told by then or tells afterwards.
+    for is_told in [true, false] {
+        let mut app = App::new();
+        app.desk.start_options.clear();
+        if is_told {
+            app.desk.set_start_options("m1", first());
+        }
+        assert_eq!(app.runs("agent.new").len(), 1);
+        app.desk.set_start_options("m1", first());
+        lists(&mut app, "~", &["repo", "Documents"]);
+        assert_eq!(app.picker().query, "");
+        let mut shown = folders(&app);
+        shown[1..].sort();
+        assert_eq!(shown, ["~", "~/Documents", "~/repo"]);
+        app.keys("<C-n><CR>");
+        assert!(matches!(app.effects[..], [Effect::Start { .. }]));
+    }
+}
+
 #[test]
 fn a_path_typed_before_the_machine_told_its_home_still_counts() {
     let mut app = App::new();
     app.desk.start_options.clear();
-    app.runs("agent.new");
-    assert_eq!(
-        app.types("~/re"),
-        [Effect::ListFolders {
-            machine: "m1".into(),
-            path: "~".into()
-        }]
-    );
+    assert_eq!(app.runs("agent.new"), [ask_home()]);
+    assert_eq!(app.types("~/re"), []);
     app.desk.set_start_options("m1", options());
     lists(&mut app, "~", &["repo"]);
     assert_eq!(folders(&app), ["~/repo"]);

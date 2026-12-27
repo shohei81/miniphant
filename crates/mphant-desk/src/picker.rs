@@ -297,10 +297,22 @@ pub(crate) fn completes<'a>(start: &str, name: &'a str) -> Option<&'a str> {
 impl Start {
     /// The folder whose names complete the query, when it is a path.
     pub fn folder(&self, query: &str, options: &StartOptions) -> Option<String> {
+        let query = self.or_home(query, options);
         typed(query, &options.home, self.here.as_deref()).map(|typed| typed.folder)
     }
 
+    /// Where no folder is known yet, those in the home folder are listed.
+    fn or_home<'a>(&self, query: &'a str, options: &StartOptions) -> &'a str {
+        let is_first = self.here.is_none() && options.folders.is_empty();
+        if query.is_empty() && is_first {
+            "~/"
+        } else {
+            query
+        }
+    }
+
     pub fn rows(&self, query: &str, options: &StartOptions, japanese: bool) -> Vec<Row> {
+        let query = self.or_home(query, options);
         match typed(query, &options.home, self.here.as_deref()) {
             Some(typed) => self.inside(&typed, options, japanese),
             None => self.known(query, options, japanese),
