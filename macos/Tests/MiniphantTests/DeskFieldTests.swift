@@ -40,3 +40,30 @@ import Testing
     #expect(editor.string == "~/書類/")
     #expect(editor.selectedRange == NSRange(location: 5, length: 0))
 }
+
+/// With an input method for Japanese on, a command is found by its letters all
+/// the same, and a file by its Japanese name.
+@MainActor
+@Test func aCommandsNameIsTypedPastTheInputMethod() async throws {
+    let view = DeskFieldView(font: .systemFont(ofSize: 14))
+    view.setFrameSize(NSSize(width: 300, height: 22))
+    var typed: [String] = []
+    view.onType = { typed.append($0) }
+    let window = NSWindow(
+        contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+    window.contentView = view
+    view.takeKeyboard()
+    let editor = try #require(view.field.currentEditor() as? NSTextView)
+    for letter in ["e", " "] { #expect(view.typeName(letter)) }
+    #expect(typed == ["e", "e "])
+    // The input method has what follows, and what it composes.
+    #expect(!view.typeName("n"))
+    #expect(view.typeName("3"))
+    editor.selectedRange = NSRange(location: 1, length: 0)
+    #expect(view.typeName("!"))
+    #expect(typed.last == "e! 3")
+    editor.setMarkedText(
+        "し", selectedRange: NSRange(location: 1, length: 0),
+        replacementRange: NSRange(location: 0, length: 0))
+    #expect(!view.typeName("w"))
+}

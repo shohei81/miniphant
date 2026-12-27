@@ -48,8 +48,9 @@ text.
   `q` or going to another window return to the live shell. If your shell has a
   Vi mode you want to keep, set `esc = "program"`.
 - **Japanese and other input methods**: in Normal mode a key counts as the
-  Latin letter on it, whether or not the input method is on. While it
-  composes, its keys are its own.
+  Latin letter on it, whether or not the input method is on, and so do the name
+  of a command after `:` and its numbers; what follows its first space can be
+  written in Japanese. While it composes, its keys are its own.
 
 **No reflex does harm.** `Esc` in Normal mode takes back what is begun and
 nothing else: it stops no agent and closes nothing. `:q` and `:w` in Normal mode do

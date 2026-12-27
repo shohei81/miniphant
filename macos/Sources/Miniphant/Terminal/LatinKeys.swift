@@ -17,12 +17,23 @@ final class LatinKeys {
         return known
     }
 
+    /// What the user types now are no Latin letters: kana, or those of another
+    /// script.
+    private var isForeign: Bool?
+    var typesOtherLetters: Bool {
+        if isForeign == nil { isForeign = !KeyLayout.typesLatin() }
+        return isForeign ?? false
+    }
+
     private init() {
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.known = nil }
+            MainActor.assumeIsolated {
+                self?.known = nil
+                self?.isForeign = nil
+            }
         }
     }
 
@@ -89,6 +100,15 @@ struct KeyLayout {
         TISCopyCurrentASCIICapableKeyboardLayoutInputSource().flatMap {
             Self($0.takeRetainedValue())
         }
+    }
+
+    /// Whether the input source that is on types them, as each mode of an input
+    /// method is one.
+    static func typesLatin() -> Bool {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+            let told = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable)
+        else { return true }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(told).takeUnretainedValue())
     }
 
     /// Where terminals take ⌥ for Alt unless told otherwise, as Ghostty does: on

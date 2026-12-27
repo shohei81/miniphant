@@ -114,6 +114,16 @@ final class DeskFieldView: NSView, NSTextFieldDelegate {
         editor?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
     }
 
+    /// Types a letter of a command's name past the input method, and any digit.
+    /// What follows the first space may be a name in any script.
+    func typeName(_ letter: String) -> Bool {
+        guard let editor, !editor.hasMarkedText() else { return false }
+        let before = (editor.string as NSString).substring(to: editor.selectedRange.location)
+        guard !before.contains(" ") || "0"..."9" ~= letter else { return false }
+        editor.insertText(letter, replacementRange: NSRange(location: NSNotFound, length: 0))
+        return true
+    }
+
     /// The placeholder or the ghost, on the field's own baseline.
     override func draw(_ dirty: NSRect) {
         let text = editor?.string ?? field.stringValue

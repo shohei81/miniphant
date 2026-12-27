@@ -547,6 +547,14 @@ final class DeskModel {
                 window.layoutIfNeeded()
                 window.contentView?.field?.takeKeyboard()
             }
+            // A command's name is letters as in Normal mode, whatever is typed.
+            if shown.picker?.prefix == ":", LatinKeys.shared.typesOtherLetters,
+                !key.ctrl, !key.alt, case .char(let letter) = key.code,
+                window.contentView?.field?.typeName(letter) == true
+            {
+                keptDown.insert(event.keyCode)
+                return true
+            }
             return false
         case .normal, .insert, .program, .visual, .visualLine:
             guard let terminal = focusedTerminal else {
