@@ -410,6 +410,93 @@ fn grok_build_shows_the_open_session_that_it_went_back_to() {
     fs::remove_dir_all(home).unwrap();
 }
 
+#[test]
+fn grok_build_shows_the_session_that_its_top_row_names() {
+    let home = scratch("grok-named");
+    let roots = Roots::of(&home);
+    let stamp = |seconds| Timestamp::try_from(at(seconds)).unwrap().to_string();
+    let open = |sessions: &[(&str, &str, u64)]| {
+        let list = sessions.iter().map(|(id, title, opened)| {
+            let about = serde_json::json!({ "title": title }).to_string();
+            write(roots.grok.join(id).join("meta.json"), &about);
+            serde_json::json!({ "session_id": id, "pid": 1, "opened_at": stamp(*opened) })
+        });
+        let list = serde_json::Value::from_iter(list).to_string();
+        write(home.join(".grok/active_sessions.json"), &list);
+    };
+    let mut look = screens::one("grok-done");
+    let mut found = |top: &str, seen: Option<u64>, current: &str| {
+        look.rows[0] = String::new();
+        look.rows[1] = top.to_owned();
+        let own = Writer {
+            // The last one that something was said in.
+            title: "a third │ and so",
+            named: typing::named("grok", &look),
+            seen: seen.map(at),
+            ..writer("grok")
+        };
+        let current = reference("grok", "id", current);
+        let found = find(&roots, &own, Some(&current), &HashSet::new()).unwrap();
+        (found.session.value, found.from.unwrap())
+    };
+    let (screen, note) = (ConversationFrom::Screen, ConversationFrom::Note);
+    let first = ("aaaa-1", "say hello to the first", 1);
+    let third = ("cccc-3", "a third │ and so", 5);
+    open(&[first, ("bbbb-2", "say goodbye", 3), third]);
+    for (top, id) in [
+        (
+            "  say hello to the first │ /p/t/proj     15 / 100k │ ‹ 2/3 › │ [Dashboard]",
+            "aaaa-1",
+        ),
+        (
+            "  say he… │ /p/t/hublef… 15 / 100k │ ‹ 2/3 › │ [Dashboard]",
+            "aaaa-1",
+        ),
+        (
+            "  a third │ and so │ main /p/t/proj     15 / 100k │ ‹ 1/3 › │ [Dashboard]",
+            "cccc-3",
+        ),
+    ] {
+        assert_eq!(found(top, None, "bbbb-2"), (id.to_owned(), screen), "{top}");
+    }
+    // Its dashboard, a narrow screen, and a name that two have in part.
+    for top in [
+        " ▏+ New Agent              Resume Session /resume │ Enable Worktree",
+        " /p/t/hubl… 15 / 100k │ ‹ 2/3 › │ [Dashboard]",
+        "  say… │ /p/t/hublef… 15 / 100k │ ‹ 2/3 › │ [Dashboard]",
+    ] {
+        assert_eq!(
+            found(top, Some(6), "aaaa-1"),
+            ("aaaa-1".to_owned(), note),
+            "{top}"
+        );
+        assert_eq!(
+            found(top, None, "aaaa-1"),
+            ("cccc-3".to_owned(), note),
+            "{top}"
+        );
+    }
+    // Since it was named, something was said in another, or one was begun.
+    let narrow = " /p/t/hubl… 15 / 100k │ ‹ 1/3 › │ [Dashboard]";
+    let said = serde_json::json!({
+        "ts": stamp(8), "src": "grok-pager", "pid": 1, "sid": "cccc-3", "msg": "prompt.acp_send.start",
+    });
+    write(home.join(".grok/logs/unified.jsonl"), &format!("{said}\n"));
+    assert_eq!(found(narrow, Some(7), "aaaa-1").0, "cccc-3");
+    assert_eq!(found(narrow, Some(9), "aaaa-1").0, "aaaa-1");
+    open(&[first, third, ("dddd-4", "New session", 10)]);
+    look.rows[1] = "  main /p/t/proj         0 / 100k │ ‹ 3/3 › │ [Dashboard]".to_owned();
+    let own = Writer {
+        named: typing::named("grok", &look),
+        seen: Some(at(9)),
+        ..writer("grok")
+    };
+    let current = reference("grok", "id", "aaaa-1");
+    let begun = find(&roots, &own, Some(&current), &HashSet::new()).unwrap();
+    assert_eq!(begun.session.value, "dddd-4");
+    fs::remove_dir_all(home).unwrap();
+}
+
 /// A transcript of pi's in which the user and the agent said this in turn.
 fn pi_says(roots: &Roots, folder: &str, id: &str, said: &[&str]) {
     let mut lines = vec![serde_json::json!({ "type": "session", "id": id, "cwd": "/work" })];
