@@ -276,6 +276,7 @@ private struct WindowView: View {
                         window: window.id, line: UInt32(clamping: line),
                         column: UInt32(clamping: column), extend: extend))
             },
+            onOpen: { desk.run("read.open") },
             onView: { desk.setView(window.id, top: $0, rows: $1) }, label: label, face: face)
     }
 

@@ -389,3 +389,39 @@ private func line(
     view.scroll(by: 1000, height: height)
     #expect(view.position == 42)
 }
+
+/// Two clicks open a file of a folder; in a text they take the word.
+@MainActor
+@Test func twoClicksOpenWhatALineStandsFor() throws {
+    let canvas = TextCanvas()
+    let all = [line("src/", icon: "folder"), line("a word")]
+    canvas.lines = { Array(all[$0]) }
+    canvas.setFrameSize(NSSize(width: 400, height: 100))
+    canvas.show(
+        .init(
+            count: 2, top: 0, cursor: DeskPosition(line: 0, column: 0), focused: true, revision: 0),
+        theme: .light)
+    let window = NSWindow(
+        contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: true)
+    window.contentView = canvas
+    var clicks: [[Int]] = []
+    var opened = 0
+    canvas.onClick = { clicks.append([$0, $1, $2 ? 1 : 0]) }
+    canvas.onOpen = { opened += 1 }
+    func twice(_ line: Int) throws {
+        let point = CGPoint(
+            x: canvas.geometry.left + 2.5 * canvas.geometry.cell,
+            y: canvas.geometry.y(of: line) + 1)
+        canvas.mouseDown(
+            with: try #require(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: canvas.convert(point, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 2, pressure: 1)))
+    }
+    try twice(0)
+    #expect(opened == 1 && clicks.count == 1 && clicks[0][0] == 0)
+    clicks = []
+    try twice(1)
+    #expect(opened == 1 && clicks == [[1, 2, 0], [1, 5, 1]])
+}

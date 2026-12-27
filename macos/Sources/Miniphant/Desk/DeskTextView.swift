@@ -28,6 +28,8 @@ struct DeskTextView: NSViewRepresentable {
     let lines: (Range<Int>) -> [DeskLine]
     /// A click on a character, or a drag to one (`extend`).
     let onClick: (_ line: Int, _ column: Int, _ extend: Bool) -> Void
+    /// Two clicks on a line that stands for something: a file, a session.
+    let onOpen: () -> Void
     /// The first line that is wholly on show and how many fit, after a change
     /// of size and after the wheel.
     let onView: (_ top: Int, _ rows: Int) -> Void
@@ -43,6 +45,7 @@ struct DeskTextView: NSViewRepresentable {
     func updateNSView(_ view: TextCanvas, context: Context) {
         view.lines = lines
         view.onClick = onClick
+        view.onOpen = onOpen
         view.onView = onView
         view.setAccessibilityLabel(label)
         view.show(
@@ -131,6 +134,7 @@ final class TextCanvas: NSView {
 
     var lines: (Range<Int>) -> [DeskLine] = { _ in [] }
     var onClick: (_ line: Int, _ column: Int, _ extend: Bool) -> Void = { _, _, _ in }
+    var onOpen: () -> Void = {}
     var onView: (_ top: Int, _ rows: Int) -> Void = { _, _ in }
 
     private(set) var geometry = TextGeometry(cell: TextFace.regular.cell, inset: inset)
@@ -660,7 +664,12 @@ final class TextCanvas: NSView {
         dragged = place
         switch event.clickCount {
         case 2:
-            guard let text = row(place.line)?.text.text else { return }
+            guard let row = row(place.line) else { return }
+            if row.line.icon != nil {
+                onClick(place.line, place.column, false)
+                return onOpen()
+            }
+            let text = row.text.text
             let word = Self.word(in: text, at: place.column)
             onClick(place.line, word.lowerBound, false)
             if word.count > 1 { onClick(place.line, word.upperBound - 1, true) }

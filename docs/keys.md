@@ -84,7 +84,8 @@ you looked at in between. `<C-o>` goes back in time: every window has its own li
 places, with the cursor and the scroll of each: conversations, files, changes, the
 overview. Going somewhere new drops what was ahead. A jump that lands in another window
 or tab counts, too, so `<C-o>` comes back from the next session that waits. A mouse's
-back and forward buttons do the same.
+back and forward buttons do the same. Two clicks on a file, a folder or a session
+listed there open it, as `Enter` does.
 
 ### Windows
 
