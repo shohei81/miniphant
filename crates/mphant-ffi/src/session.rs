@@ -862,13 +862,6 @@ impl Hub {
             .remove(&session);
         reply(self.client.leave_session(session).await)
     }
-
-    /// How much of each engine's usage windows is used, as the engines last
-    /// recorded it on the machine; only engines that recorded any. With whose
-    /// they are, and for all machines together: [`Hub::usage_answer`].
-    pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
-        Ok(reply(self.client.usage(None).await)?.engines)
-    }
 }
 
 /// A session the hub was asked to follow and has not agreed to yet. Dropped,
