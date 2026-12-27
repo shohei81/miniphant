@@ -911,6 +911,9 @@ impl Desk {
 
     /// The session the user is in or, in the sidebar, looks at.
     pub(super) fn session_here(&self) -> Option<SessionRef> {
+        if let Some(meant) = &self.meant {
+            return meant.session.clone();
+        }
         if self.sidebar.focused {
             return self.sidebar.cursor.clone();
         }

@@ -115,14 +115,18 @@ pub struct Desk {
     /// What was searched is marked until `<Esc>`.
     marks: bool,
     message: Option<(Message, Instant)>,
+    /// It came by itself, so the next key does not clear it at once.
+    message_stays: bool,
     /// What the user wants of machines that are away.
     wanted: Vec<Wanted>,
     /// The command that is carried out now, and how often.
     running: Option<(&'static str, Option<u32>)>,
     /// The line that is carried out now.
     running_line: Option<String>,
-    /// The machine of what was asked for earlier and is done now.
-    meant: Option<String>,
+    /// Where what is done now was asked for earlier.
+    meant: Option<near::Near>,
+    /// The window of the user while something is done beside him: it is not taken.
+    works_in: Option<WindowId>,
     /// What was to open again in a window, and did not.
     lost: Option<(SessionRef, WindowId, Instant)>,
     /// A command that would end work waits to be given again.
@@ -682,10 +686,12 @@ impl Desk {
             search: None,
             marks: false,
             message: None,
+            message_stays: false,
             wanted: Vec::new(),
             running: None,
             running_line: None,
             meant: None,
+            works_in: None,
             lost: None,
             confirm: None,
             came_up: None,
@@ -1322,6 +1328,7 @@ impl Desk {
             command: String::new(),
         };
         self.message = Some((message, Instant::now()));
+        self.message_stays = false;
     }
 
     /// Says what a command would do now, with its keys in place of `{keys}`; a

@@ -256,9 +256,15 @@ impl Desk {
             self.came_up = None;
         }
         self.forget_error();
+        let offered = self.takes_command(command);
+        let is_offered = offered.is_some();
+        self.meant = offered.or(self.meant.take());
         let before = self.running.replace((command, count));
         self.carry_out(command, count, out);
         self.running = before;
+        if is_offered {
+            self.meant = None;
+        }
     }
 
     fn carry_out(&mut self, command: &'static str, count: Option<u32>, out: &mut Vec<Effect>) {
@@ -580,12 +586,20 @@ impl Desk {
         self.sidebar.focused = false;
         let from = self.layout.focus();
         let window = match place {
-            Where::Here => return Some(from),
-            Where::Right => self.layout.split(Side::Right, None),
-            Where::Below => self.layout.split(Side::Down, None),
+            Where::Here if self.works_in != Some(from) || self.is_free() => return Some(from),
+            Where::Here => Some(self.layout.new_tab()),
+            Where::Right => self.split(Side::Right, None),
+            Where::Below => self.split(Side::Down, None),
             Where::Tab => Some(self.layout.new_tab()),
         };
         self.new_window(window, from)
+    }
+
+    /// Beside the user's window there may be no room: then it is a tab.
+    fn split(&mut self, side: Side, share: Option<f64>) -> Option<WindowId> {
+        let window = self.layout.split(side, share);
+        let is_aside = window.is_none() && self.works_in.is_some();
+        window.or_else(|| is_aside.then(|| self.layout.new_tab()))
     }
 
     /// The way back from a new window is to the one it came from.
@@ -1324,7 +1338,7 @@ impl Desk {
     fn window_below(&mut self) -> Option<WindowId> {
         self.sidebar.focused = false;
         let from = self.layout.focus();
-        let window = self.layout.split(Side::Down, Some(SHELL_SHARE));
+        let window = self.split(Side::Down, Some(SHELL_SHARE));
         self.new_window(window, from)
     }
 

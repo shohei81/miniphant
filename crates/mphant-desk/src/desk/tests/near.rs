@@ -84,12 +84,10 @@ fn an_empty_window_is_on_the_machine_one_was_on_last() {
         app.runs("tab.new");
         app.keys("<Space>tn");
         assert_eq!(started(&app), Vec::<String>::new());
-        // It was asked for there, wherever one was meanwhile.
+        // It was asked for there, wherever one is by then.
         app.runs("tab.new");
         app.desk.open(mac("2"));
         app.machines(machines());
-        assert_eq!(started(&app), Vec::<String>::new());
-        app.runs("tab.2");
         let on: Vec<_> = started(&app)
             .iter()
             .map(|one| one[..2].to_string())
@@ -249,4 +247,180 @@ fn earlier_conversations_name_their_machine_also_while_another_is_away() {
     );
     app.runs("session.resume");
     assert!(app.picker().rows[0].detail.ends_with("  mac"));
+}
+
+/// Asks for it in the window of `lab`, which is away.
+fn asks(app: &mut App, typed: &str) {
+    if let Some(line) = typed.strip_prefix(':') {
+        app.runs("line.open");
+        app.types(line);
+        app.keys("<CR>");
+    } else {
+        app.keys(typed);
+    }
+}
+
+/// Which window has the keyboard, and what it shows.
+fn works(app: &App) -> (u32, String, Mode) {
+    (app.window().id, app.shown().status.name, app.mode())
+}
+
+#[test]
+fn what_waits_is_done_wherever_one_is_when_the_machine_is_back() {
+    for (typed, called) in [
+        ("<Space>tn", "New terminal"),
+        (":terminal", ":terminal"),
+        (":!make", ":!make"),
+        (":New claude", ":New claude"),
+        ("<Space>tt", "Show or hide terminal"),
+    ] {
+        // Its window is in another tab, or shows another session by now, or
+        // is closed; and one writes, or not.
+        for (how, writes) in (0..3).flat_map(|how| [(how, false), (how, true)]) {
+            let mut app = away();
+            asks(&mut app, typed);
+            match how {
+                0 => {
+                    app.runs("tab.new");
+                    app.desk.open(mac("2"));
+                }
+                1 => {
+                    app.desk.open(mac("2"));
+                }
+                _ => {
+                    app.runs("tab.new");
+                    app.desk.open(mac("2"));
+                    app.runs("tab.only");
+                }
+            }
+            app.says(&mac("2"), Typing::Normal);
+            if writes {
+                app.keys("i");
+            }
+            let before = works(&app);
+            turns(&mut app, "m2", true);
+            let told = format!("{typed} {how} {writes}");
+            assert_eq!(started(&app), [PLACE], "{told}");
+            assert_eq!(works(&app), before, "{told}");
+            let said = app.message();
+            let there = format!("“{called}” is done on lab: ");
+            assert!(said.starts_with(&there), "{told}: {said}");
+            assert!(said.ends_with(" leads there"), "{told}: {said}");
+            // It can be read also when it comes while one types.
+            app.keys("j");
+            assert_eq!(app.message(), said, "{told}");
+            Instant::pass(Duration::from_secs(5));
+            app.keys("j");
+            assert_eq!(app.message(), "", "{told}");
+        }
+    }
+}
+
+#[test]
+fn an_undo_that_waits_is_done_wherever_it_was_asked_for() {
+    for stays in [true, false] {
+        let mut app = App::on(lab("7"), Typing::Normal);
+        app.session(&lab("7"), |_| false);
+        app.desk.open(mac("1"));
+        app.says(&mac("1"), Typing::Normal);
+        turns(&mut app, "m2", false);
+        app.keys("<Space>bu");
+        let waits = "“Open what ended last again” waits for lab. esc drops it";
+        assert_eq!(app.message(), waits);
+        if !stays {
+            app.runs("tab.new");
+            app.desk.open(mac("2"));
+            // Another one that ends meanwhile is not the one that was meant.
+            app.session(&mac("3"), |_| false);
+        }
+        turns(&mut app, "m2", true);
+        assert_eq!(started(&app)[0][..2], *"m2", "{stays}");
+        assert_eq!(started(&app).len(), 1);
+        assert!(!app.message().contains("waits"), "{}", app.message());
+        if !stays {
+            assert_eq!(app.desk.layout.current(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_list_that_waited_takes_the_keyboard_only_when_it_is_asked_for() {
+    let mut app = away();
+    let mut only = app.desk.machines.clone();
+    only.retain(|one| one.id == "m2");
+    app.machines(only.clone());
+    app.keys("<Space>an");
+    let waits = "“New session” waits for lab. esc drops it";
+    assert_eq!(app.message(), waits);
+    app.runs("tab.new");
+    app.machines(vec![machines().remove(0), only.remove(0)]);
+    app.desk.open(mac("2"));
+    app.says(&mac("2"), Typing::Normal);
+    turns(&mut app, "m2", true);
+    assert_eq!(app.mode(), Mode::Normal);
+    let goes_on = "lab is connected: ␣an goes on there. esc drops it";
+    assert_eq!(app.message(), goes_on);
+    app.keys("<Space>an");
+    let strip = app.picker().strip.into_iter();
+    let mut machine = strip.filter(|item| item.part == StripPart::Machine);
+    assert_eq!(machine.next().unwrap().text, "lab");
+    app.keys("<Esc><Esc>");
+    assert_eq!(app.message(), "");
+    // The next one is about the window again.
+    app.keys("<Space>an");
+    let strip = app.picker().strip.into_iter();
+    let mut machine = strip.filter(|item| item.part == StripPart::Machine);
+    assert_eq!(machine.next().unwrap().text, "mac");
+}
+
+#[test]
+fn what_cannot_be_done_any_more_is_said() {
+    let mut app = away();
+    app.keys("<Space>tn");
+    let mut left = machines();
+    left.truncate(1);
+    app.machines(left);
+    assert_eq!(app.message(), "“New terminal” could not be done any more");
+    assert_eq!(started(&app), Vec::<String>::new());
+}
+
+#[test]
+fn a_question_waits_until_one_stops_writing() {
+    let mut app = away();
+    let mut sessions = app.desk.machines.clone();
+    sessions[1].sessions[0].worktree = true;
+    app.machines(sessions);
+    app.runs("session.close");
+    app.runs("tab.new");
+    app.desk.open(mac("2"));
+    app.says(&mac("2"), Typing::Normal);
+    app.keys("i");
+    turns(&mut app, "m2", true);
+    assert_eq!(app.shown().sheet, None);
+    let asks = "“End session” has a question for you once you stop writing";
+    assert_eq!(app.message(), asks);
+    app.keys("<Esc>");
+    assert!(app.shown().sheet.is_some());
+}
+
+#[test]
+fn an_undo_that_failed_opens_also_when_its_window_is_gone() {
+    let mut app = App::on(lab("7"), Typing::Normal);
+    app.session(&lab("7"), |_| false);
+    app.runs("session.reopen");
+    let window = app.focus();
+    turns(&mut app, "m2", false);
+    let response = app.desk.failed(window, "The connection was lost.");
+    app.take(response);
+    app.runs("tab.new");
+    app.desk.open(mac("2"));
+    app.runs("tab.only");
+    turns(&mut app, "m2", true);
+    assert_eq!(started(&app)[0][..2], *"m2");
+    assert_eq!(app.window().id, app.desk.layout.focus());
+    assert!(
+        app.message().contains("is done on lab"),
+        "{}",
+        app.message()
+    );
 }

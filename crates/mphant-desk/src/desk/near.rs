@@ -18,11 +18,12 @@ impl Desk {
     /// he was on last, whether it is connected or not. None when he was nowhere
     /// yet.
     pub(super) fn near(&self) -> Option<Near> {
+        if let Some(meant) = &self.meant {
+            return self.machine(&meant.machine).map(|_| meant.clone());
+        }
         let session = self.session_near();
         let machine = self
-            .meant
-            .clone()
-            .or_else(|| self.machine_here())
+            .machine_here()
             .or_else(|| Some(session.as_ref()?.machine.clone()))?;
         self.machine(&machine)?;
         Some(Near {

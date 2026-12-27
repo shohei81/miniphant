@@ -177,8 +177,9 @@ impl Desk {
         let mut out = Vec::new();
         self.lapse(&mut out);
         // What was said has been read by now.
+        let stays = self.message_stays;
         self.message
-            .take_if(|(message, since)| !message.error || since.elapsed() >= ERROR_STAYS);
+            .take_if(|(message, since)| !message.error && !stays || since.elapsed() >= ERROR_STAYS);
         self.arm_card();
         if key.code != Code::Enter {
             self.left_shell = None;

@@ -1204,6 +1204,10 @@ impl Desk {
                 self.query(&mut picker, line, out);
                 self.over = Some(Over::Picker(picker));
             }
+            Go::Line(line) if self.goes_on_with(&line, out) => {
+                self.find_since = None;
+                self.remember_line(&line);
+            }
             Go::Line(line) => match self.read_line(&line) {
                 Ok(order) => {
                     self.find_since = None;
@@ -1429,8 +1433,9 @@ impl Desk {
             run: Some(run),
             ..New::default()
         };
-        let window = self.layout.focus();
-        self.start(window, new, out);
+        if let Some(window) = self.window_for(Where::Here) {
+            self.start(window, new, out);
+        }
     }
 
     /// A shell that runs a command as soon as it is there.

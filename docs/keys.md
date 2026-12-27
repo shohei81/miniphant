@@ -91,8 +91,10 @@ listed there open it, as `Enter` does.
 
 Changes and files load as soon as their machine is connected again. A new session, a
 terminal, the end of a session or its undoing wait for it, too: the status line says
-what waits for which machine, and `Esc` drops it. What opens something waits until you
-are back in the window you asked for it in.
+what waits for which machine, and `Esc` drops it. It is done where you asked for it, or
+beside the window you are in by then, without taking the keyboard; the status line names
+the key that leads there. A list, which needs the keyboard, comes when you are back in the
+window you asked for it in, or press its key again.
 
 What you start is on the machine of the window you are in, and in an empty one on the
 machine you were on last, connected or not; never on another one because that is there.

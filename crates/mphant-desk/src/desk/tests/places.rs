@@ -1024,14 +1024,10 @@ fn a_command_waits_for_the_machine_and_for_the_user() {
     connected(&mut app, false);
     app.keys("<Space>tn");
     assert_eq!(app.message(), "“New terminal” waits for mac. esc drops it");
-    // Somewhere else it does not come up.
+    // It is done where it was asked for, and the user stays where he is.
     app.runs("tab.new");
-    assert_eq!(connected(&mut app, true), []);
-    app.runs("tab.1");
-    assert!(
-        matches!(app.effects[..], [Effect::Start { harness: None, .. }]),
-        "{:?}",
-        app.effects
-    );
-    assert_eq!(app.message(), "");
+    let effects = connected(&mut app, true);
+    let starts = |effect: &Effect| matches!(effect, Effect::Start { harness: None, .. });
+    assert!(effects.iter().any(starts), "{effects:?}");
+    assert_eq!(app.desk.layout.current(), 1);
 }

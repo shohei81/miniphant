@@ -354,23 +354,41 @@ impl Desk {
             );
             return self.propose("session.resume", text);
         };
-        let machine = self.ended[at].session.machine.clone();
-        if !self.is_ready(&machine) {
-            return self.want(&machine);
+        let first = &self.ended[at];
+        let machine = first.session.machine.clone();
+        let is_ready = self.is_ready(&machine);
+        let is_meant = |ended: &&Ended| {
+            let goes_along = if is_ready {
+                may_start(ended)
+            } else {
+                ended.session.machine == machine
+            };
+            ended.session == first.session
+                || first.batch > 0 && ended.batch == first.batch && goes_along
+        };
+        let meant = self.ended.iter().filter(is_meant);
+        let meant: Vec<_> = meant.map(|ended| ended.session.clone()).collect();
+        if is_ready {
+            self.open_all_again(&meant, in_list, out);
+        } else {
+            self.reopens_later(&machine, meant);
         }
-        let batch = self.ended[at].batch;
-        let mut meant: Vec<usize> = (0..self.ended.len())
-            .filter(|other| {
-                let ended = &self.ended[*other];
-                *other == at || batch > 0 && ended.batch == batch && may_start(ended)
-            })
-            .collect();
-        let mut again = Vec::with_capacity(meant.len());
-        while let Some(at) = meant.pop() {
-            again.extend(self.ended.remove(at));
-        }
-        for ended in again {
-            let window = match self.stand(&ended) {
+    }
+
+    /// Opens again those of them that nobody has opened yet, the first last.
+    pub(super) fn open_all_again(
+        &mut self,
+        sessions: &[SessionRef],
+        in_list: bool,
+        out: &mut Vec<Effect>,
+    ) {
+        for session in sessions.iter().rev() {
+            let at = self.ended.iter().position(|ended| ended.is(session));
+            let Some(ended) = at.and_then(|at| self.ended.remove(at)) else {
+                continue;
+            };
+            let works_in = self.works_in;
+            let window = match self.stand(&ended).filter(|at| Some(*at) != works_in) {
                 Some(window) => {
                     if !in_list {
                         self.jump_to(window);
@@ -378,7 +396,10 @@ impl Desk {
                     window
                 }
                 None if in_list => self.layout.number(),
-                None => self.layout.focus(),
+                None => match self.window_for(Where::Here) {
+                    Some(window) => window,
+                    None => continue,
+                },
             };
             self.open_again(window, ended, out);
         }
