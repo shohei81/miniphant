@@ -335,8 +335,22 @@ final class TerminalCanvas: UIView {
     var rows: [ScreenLine] = []
     var cursor: Cursor?
     var origin = CGPoint.zero
-    var font = TerminalFont(size: TerminalView.defaultSize)
+    var font = TerminalFont(size: TerminalView.defaultSize) {
+        didSet { lines = [:] }
+    }
     var palette = (background: UIColor.black, foreground: UIColor.white)
+    var typeset: (NSAttributedString) -> CTLine = CTLineCreateWithAttributedString
+
+    private struct Written: Hashable {
+        let text: String
+        let bold: Bool
+        let italic: Bool
+    }
+
+    /// What was drawn before: most of a screen is the same in the next frame.
+    private var lines: [Written: CTLine] = [:]
+    /// Several times what a full screen of many colours takes.
+    private static let mostLines = 4096
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -386,10 +400,7 @@ final class TerminalCanvas: UIView {
                 CGRect(x: left, y: frame.minY, width: right - left, height: frame.height))
         }
         if !run.text.allSatisfy({ $0 == " " }) {
-            draw(
-                run.text, cells: Int(run.cells),
-                font: font.font(bold: run.bold, italic: run.italic), color: fg, at: frame.origin,
-                context)
+            draw(run, color: fg, at: frame.origin, context)
         }
         fg.setFill()
         if run.underline {
@@ -402,32 +413,43 @@ final class TerminalCanvas: UIView {
         }
     }
 
-    private func draw(
-        _ text: String, cells: Int, font uiFont: UIFont, color: UIColor, at point: CGPoint,
-        _ context: CGContext
-    ) {
+    /// `text` in the font of `run`, in whatever colour the context has.
+    private func line(_ text: String, of run: ScreenRun) -> CTLine {
+        let written = Written(text: text, bold: run.bold, italic: run.italic)
+        if let line = lines[written] { return line }
+        let line = typeset(
+            NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: font.font(bold: run.bold, italic: run.italic),
+                    NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String):
+                        true,
+                    // No ligatures: `->` is two cells.
+                    .ligature: 0,
+                ]))
+        if lines.count == Self.mostLines { lines = [:] }
+        lines[written] = line
+        return line
+    }
+
+    private func draw(_ run: ScreenRun, color: UIColor, at point: CGPoint, _ context: CGContext) {
+        let (text, cells) = (run.text, Int(run.cells))
         context.saveGState()
+        color.setFill()
         // CoreText's y axis goes up.
         context.textMatrix = .identity
         context.translateBy(x: point.x, y: point.y + font.ascent)
         context.scaleBy(x: 1, y: -1)
-        // No ligatures: `->` is two cells.
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: uiFont, .foregroundColor: color, .ligature: 0,
-        ]
-        func line(_ text: String) -> CTLine {
-            CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        }
         // The font's own letters are one cell wide each.
         if text.utf8.count == cells {
             context.textPosition = .zero
-            CTLineDraw(line(text), context)
+            CTLineDraw(line(text, of: run), context)
         } else {
             let characters = Array(text)
             var col = 0
             for (character, width) in zip(characters, cellWidths(of: characters, cells: cells)) {
                 if character != " " {
-                    let line = line(String(character))
+                    let line = line(String(character), of: run)
                     let room = CGFloat(width) * font.cell.width
                     let taken = CTLineGetTypographicBounds(line, nil, nil, nil)
                     // Centred in its cells; box drawing fills its cell and so
@@ -467,9 +489,9 @@ final class TerminalCanvas: UIView {
                     context.saveGState()
                     context.clip(to: frame)
                     draw(
-                        run.text, cells: cells, font: font.font(bold: run.bold, italic: run.italic),
-                        color: palette.background,
-                        at: CGPoint(x: origin.x + CGFloat(col) * cell.width, y: frame.minY), context)
+                        run, color: palette.background,
+                        at: CGPoint(x: origin.x + CGFloat(col) * cell.width, y: frame.minY), context
+                    )
                     context.restoreGState()
                     break
                 }

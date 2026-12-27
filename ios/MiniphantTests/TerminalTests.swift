@@ -46,9 +46,7 @@ struct TerminalCanvasTests {
         canvas.origin.y = canvas.font.cell.height
         func drawn(cursorAt row: Int?) -> Data {
             canvas.cursor = row.map { TerminalCanvas.Cursor(row: $0, col: 0, shape: shape) }
-            return UIGraphicsImageRenderer(bounds: canvas.bounds).pngData { _ in
-                canvas.draw(canvas.bounds)
-            }
+            return self.drawn(canvas)
         }
         let without = drawn(cursorAt: nil)
         #expect(drawn(cursorAt: 1) != without)
@@ -56,6 +54,49 @@ struct TerminalCanvasTests {
         #expect(drawn(cursorAt: 2) == without)
         canvas.rows = []
         #expect(drawn(cursorAt: 0) == drawn(cursorAt: nil))
+    }
+
+    @Test func whatWasDrawnBeforeIsNotTypesetAgain() {
+        let canvas = TerminalCanvas(frame: CGRect(x: 0, y: 0, width: 200, height: 60))
+        var typeset = 0
+        canvas.typeset = {
+            typeset += 1
+            return CTLineCreateWithAttributedString($0)
+        }
+        canvas.rows = [line("╭──────╮"), line("│ done │"), line("╰──────╯")]
+        _ = drawn(canvas)
+        // The six signs of the box, and four letters.
+        #expect(typeset == 10)
+        _ = drawn(canvas)
+        #expect(typeset == 10)
+        canvas.rows[1] = line("│ gone │")
+        _ = drawn(canvas)
+        #expect(typeset == 11)
+    }
+
+    @Test func aSignDrawnBeforeTakesTheColourAndTheFontOfItsPlace() {
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 60)
+        let used = TerminalCanvas(frame: frame)
+        used.rows = [line("─│ ab"), line("ab")]
+        _ = drawn(used)
+        func isAsNew(_ rows: [ScreenLine], size: CGFloat = TerminalView.defaultSize) -> Bool {
+            let new = TerminalCanvas(frame: frame)
+            for canvas in [used, new] {
+                canvas.font = TerminalFont(size: size)
+                canvas.rows = rows
+            }
+            return drawn(used) == drawn(new)
+        }
+        var other = line("─│ ab")
+        other.runs[0].fg = 0xE06C75
+        #expect(isAsNew([other, line("ab")]))
+        other.runs[0].bold = true
+        #expect(isAsNew([other, line("ab")]))
+        #expect(isAsNew([other, line("ab")], size: 18))
+    }
+
+    private func drawn(_ canvas: TerminalCanvas) -> Data {
+        UIGraphicsImageRenderer(bounds: canvas.bounds).pngData { _ in canvas.draw(canvas.bounds) }
     }
 
     @Test func aScreenThatShrinksWhileItIsReadIsDrawn() async throws {
