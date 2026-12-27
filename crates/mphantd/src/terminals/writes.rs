@@ -40,13 +40,14 @@ pub(crate) struct Text {
 
 #[derive(Default)]
 pub(super) struct Writes {
+    /// The latest texts its screen showed.
     texts: Vec<Text>,
     /// When it last wrote something.
     changed: Option<Instant>,
     asked: Option<Instant>,
     /// The harness was heard itself, so that its screen is not needed.
     pub told: bool,
-    /// Its messages, those that are in `texts`.
+    /// The latest messages it told.
     messages: Vec<Message>,
     /// The texts of this turn that the screen showed, the latest last, and
     /// which ones they are.
@@ -63,8 +64,15 @@ struct Message {
     name: String,
     id: u64,
     prompt: bool,
-    pieces: BTreeMap<u32, String>,
+    /// What is there without a gap: every piece before `next`.
+    text: String,
+    next: u32,
+    /// Those behind a gap.
+    early: BTreeMap<u32, String>,
     end: Option<u32>,
+    over: bool,
+    /// `text` as it was asked for, until there is more of it.
+    asked: Option<Arc<str>>,
 }
 
 /// One piece, as `mph hook` reports it.
@@ -89,18 +97,30 @@ fn next_id() -> u64 {
 }
 
 impl Message {
-    /// What is there without a gap, and whether that is all.
-    fn text(&self) -> (String, bool) {
-        let mut text = String::new();
-        let mut next = 0;
-        for (&index, piece) in &self.pieces {
-            if index != next {
-                break;
-            }
-            text.push_str(piece);
-            next += 1;
+    fn take(&mut self, piece: Piece) {
+        if piece.end {
+            self.end = Some(piece.index);
         }
-        (text, self.end.is_some_and(|end| next > end))
+        if piece.index >= self.next {
+            self.early.insert(piece.index, piece.text);
+        }
+        while let Some(piece) = self.early.remove(&self.next) {
+            self.text.push_str(&piece);
+            self.next += 1;
+            self.over = false;
+            self.asked = None;
+        }
+        self.over |= self.end.is_some_and(|end| self.next > end);
+    }
+
+    fn text(&mut self) -> Text {
+        let text = self.asked.get_or_insert_with(|| self.text.as_str().into());
+        Text {
+            id: self.id,
+            text: text.clone(),
+            over: self.over,
+            prompt: self.prompt,
+        }
     }
 }
 
@@ -120,8 +140,15 @@ impl Writes {
 
     /// The latest texts, and whether the agent still writes. `works`: the
     /// session is in the middle of a turn.
-    pub fn texts(&self, works: bool, now: Instant) -> (Vec<Text>, bool) {
-        (self.texts.clone(), works || self.lasts(now))
+    pub fn texts(&mut self, works: bool, now: Instant) -> (Vec<Text>, bool) {
+        let texts = if self.told {
+            let messages = self.messages.iter_mut();
+            let said = messages.filter(|message| !message.text.trim().is_empty());
+            said.map(Message::text).collect()
+        } else {
+            self.texts.clone()
+        };
+        (texts, works || self.lasts(now))
     }
 
     fn lasts(&self, now: Instant) -> bool {
@@ -149,34 +176,28 @@ impl Writes {
             self.texts.clear();
             self.screen.clear();
         }
-        let known = self.messages.iter().position(|m| m.name == piece.message);
-        let at = known.unwrap_or_else(|| {
-            self.messages.push(Message {
-                name: piece.message,
-                id: next_id(),
-                prompt: piece.prompt,
-                pieces: BTreeMap::new(),
-                end: None,
-            });
-            self.messages.len() - 1
-        });
-        let message = &mut self.messages[at];
-        if piece.end {
-            message.end = Some(piece.index);
+        if let Some(known) = self.messages.iter_mut().find(|m| m.name == piece.message) {
+            return known.take(piece);
         }
-        message.pieces.insert(piece.index, piece.text);
-        let (text, over) = message.text();
-        let text = Text {
-            id: message.id,
-            text: text.into(),
-            over,
-            prompt: message.prompt,
+        let mut message = Message {
+            name: piece.message.clone(),
+            id: next_id(),
+            prompt: piece.prompt,
+            text: String::new(),
+            next: 0,
+            early: BTreeMap::new(),
+            end: None,
+            over: false,
+            asked: None,
         };
+        message.take(piece);
+        // What it wrote before is complete, whether that was told or not.
+        self.messages
+            .iter_mut()
+            .for_each(|before| before.over = true);
+        self.messages.push(message);
         let keeps = self.messages.len().saturating_sub(LATEST);
         self.messages.drain(..keeps);
-        if !text.text.trim().is_empty() {
-            self.put(text, now);
-        }
     }
 
     /// The screen shows `block` last among what `agent` wrote since the last
@@ -253,8 +274,7 @@ impl Writes {
             Some(known) if !text.over && known.text.starts_with(&*text.text) => return,
             Some(known) => *known = text,
             None => {
-                // What it wrote before is complete, whether that was told or
-                // not.
+                // What it wrote before is complete.
                 self.texts.iter_mut().for_each(|text| text.over = true);
                 self.texts.push(text);
             }
@@ -269,9 +289,11 @@ impl Writes {
 mod tests {
     use super::*;
 
-    fn told(writes: &Writes) -> Vec<(&str, bool)> {
-        let texts = writes.texts.iter();
-        texts.map(|text| (&*text.text, text.over)).collect()
+    fn told(writes: &mut Writes) -> Vec<(String, bool)> {
+        let texts = writes.texts(true, Instant::now()).0.into_iter();
+        texts
+            .map(|text| (text.text.to_string(), text.over))
+            .collect()
     }
 
     #[test]
@@ -280,10 +302,7 @@ mod tests {
         let mut writes = Writes::default();
         let mut hear = |report: &str| {
             writes.hear(report, true, now);
-            let texts = writes.texts.iter();
-            texts
-                .map(|t| (t.text.to_string(), t.over))
-                .collect::<Vec<_>>()
+            told(&mut writes)
         };
         assert_eq!(hear(r#"{"message":"a","index":1,"text":"two\n"}"#), []);
         let both = hear(r#"{"message":"a","index":0,"text":"one\n"}"#);
@@ -294,8 +313,19 @@ mod tests {
         let all = hear(r#"{"message":"a","index":2,"text":"three"}"#);
         assert_eq!(all, [("one\ntwo\nthree".to_owned(), true)]);
         hear("no report");
+        // Told once more, it says no more.
+        assert_eq!(hear(r#"{"message":"a","index":1,"text":"two\n"}"#), all);
         let next = hear(r#"{"message":"b","index":0,"text":"next"}"#);
         assert_eq!(next[1], ("next".to_owned(), false));
+        // One that begins ends the one before it, unless that has more after
+        // all, and stands behind it whichever shows first.
+        assert!(hear(r#"{"message":"c","index":1,"text":"c"}"#)[1].1);
+        assert_eq!(hear(r#"{"message":"d","index":0,"text":"d"}"#).len(), 3);
+        let late = hear(r#"{"message":"b","index":1,"text":" one"}"#);
+        assert_eq!(late[1], ("next one".to_owned(), false));
+        let late = hear(r#"{"message":"c","index":0,"text":"c"}"#);
+        let last: Vec<&str> = late[2..].iter().map(|(text, _)| &**text).collect();
+        assert_eq!(last, ["cc", "d"]);
     }
 
     #[test]
@@ -307,6 +337,6 @@ mod tests {
         let later = start + LASTS * 2;
         assert!(!writes.texts(false, later).1);
         writes.hear(r#"{"message":"b","index":0,"text":"two"}"#, false, later);
-        assert_eq!(told(&writes), [("two", false)]);
+        assert_eq!(told(&mut writes), [("two".to_owned(), false)]);
     }
 }

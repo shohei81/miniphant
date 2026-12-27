@@ -846,7 +846,8 @@ impl Terminals {
         if live.writes.ask(now) {
             let _ = self.0.look.send(terminal.id);
         }
-        Some(live.writes.texts(live.status.in_turn(), now))
+        let works = live.status.in_turn();
+        Some(live.writes.texts(works, now))
     }
 
     /// What changed in the session's folder: in its working tree against
