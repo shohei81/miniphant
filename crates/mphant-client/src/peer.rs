@@ -335,6 +335,7 @@ impl Device {
                             Ok(session) => Ok(Reached { session, at }),
                             // After a network gave that address away again.
                             Err(Error::Untrusted(_)) => Err(format!("another machine is at {}", at.ip())),
+                            Err(Error::Unreachable(e)) => Err(e),
                             Err(e) => Err(e.to_string()),
                         }
                     });
@@ -552,6 +553,17 @@ mod tests {
         assert_eq!(running(), 0);
         let _pulse = device.pulse();
         assert_eq!(running(), 1);
+    }
+
+    #[tokio::test]
+    async fn why_a_hub_is_not_reached_is_said_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let device = Device::new(DeviceKey::generate());
+        let reached = device.reach([7; 32], vec![Place::At(at)], ALPN).await;
+        let said = reached.err().unwrap().to_string();
+        assert_eq!(said.matches("cannot reach the hub").count(), 1, "{said}");
     }
 
     #[test]
