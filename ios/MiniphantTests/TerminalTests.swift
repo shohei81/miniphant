@@ -1,5 +1,6 @@
-import CoreGraphics
+import MphantFFI
 import Testing
+import UIKit
 
 @testable import Miniphant
 
@@ -33,6 +34,59 @@ struct TerminalGridTests {
         #expect(grid.following(cursor: 39, content: content, height: 300) == content - 300)
         #expect(grid.following(cursor: nil, content: 100, height: 300) == 0)
     }
+}
+
+@MainActor
+struct TerminalCanvasTests {
+    @Test(arguments: [CursorShape.block, .bar, .underline])
+    func aCursorOutsideTheRowsIsNotDrawn(shape: CursorShape) {
+        let canvas = TerminalCanvas(frame: CGRect(x: 0, y: 0, width: 100, height: 60))
+        canvas.rows = [line("one"), line("two")]
+        // Room above the rows, so that a cursor over them would be seen.
+        canvas.origin.y = canvas.font.cell.height
+        func drawn(cursorAt row: Int?) -> Data {
+            canvas.cursor = row.map { TerminalCanvas.Cursor(row: $0, col: 0, shape: shape) }
+            return UIGraphicsImageRenderer(bounds: canvas.bounds).pngData { _ in
+                canvas.draw(canvas.bounds)
+            }
+        }
+        let without = drawn(cursorAt: nil)
+        #expect(drawn(cursorAt: 1) != without)
+        #expect(drawn(cursorAt: -1) == without)
+        #expect(drawn(cursorAt: 2) == without)
+        canvas.rows = []
+        #expect(drawn(cursorAt: 0) == drawn(cursorAt: nil))
+    }
+
+    @Test func aScreenThatShrinksWhileItIsReadIsDrawn() async throws {
+        let live = LiveTerminal()
+        await live.open({ _, _ in ShrinkingScreen(noHandle: .init()) }, failed: { "\($0)" })
+        let view = TerminalScroll(live: live)
+        view.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        view.show(area: nil, fontSize: TerminalView.defaultSize, ground: .white)
+        let canvas = try #require(view.subviews.lazy.compactMap { $0 as? TerminalCanvas }.first)
+        #expect(canvas.rows.count == 1)
+        #expect(canvas.cursor == nil)
+        _ = UIGraphicsImageRenderer(bounds: canvas.bounds).image { _ in canvas.draw(canvas.bounds) }
+    }
+}
+
+/// Has three lines when asked how many, and only the first when they are read.
+private final class ShrinkingScreen: LiveScreen, @unchecked Sendable {
+    override func total() -> UInt32 { 3 }
+    override func rows(first: UInt32, count: UInt32) -> [ScreenLine] { [line("one")] }
+    override func cursor() -> ScreenCursor? { ScreenCursor(row: 2, col: 0, shape: .block) }
+    override func state() -> TerminalState? {
+        TerminalState(cols: 20, rows: 3, typing: .shell, input: nil, agent: nil)
+    }
+}
+
+private func line(_ text: String) -> ScreenLine {
+    ScreenLine(runs: [
+        ScreenRun(
+            text: text, cells: UInt32(text.count), fg: nil, bg: nil, inverse: false, bold: false,
+            dim: false, italic: false, underline: false, strike: false)
+    ])
 }
 
 struct CellWidthTests {

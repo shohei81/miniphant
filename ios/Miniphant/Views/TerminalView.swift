@@ -145,10 +145,12 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
         canvas.setNeedsDisplay()
     }
 
-    private func cursor(in lines: Range<Int>) -> (row: Int, col: Int)? {
+    private func cursor(in lines: Range<Int>) -> TerminalCanvas.Cursor? {
         guard let cursor = live.screen?.cursor() else { return nil }
         let row = Int(cursor.row)
-        return lines.contains(row) ? (row - lines.lowerBound, Int(cursor.col)) : nil
+        guard lines.contains(row) else { return nil }
+        return TerminalCanvas.Cursor(
+            row: row - lines.lowerBound, col: Int(cursor.col), shape: cursor.shape)
     }
 
     private func placeCanvas() {
@@ -162,14 +164,13 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
             ? []
             : live.screen?.rows(
                 first: UInt32(lines.lowerBound + shown.lowerBound), count: UInt32(shown.count)) ?? []
-        let cursor = live.screen?.cursor()
-        let place = self.cursor(in: lines)
+        let place = cursor(in: lines)
         canvas.cursor = place.flatMap { place in
-            shown.contains(place.row)
-                ? TerminalCanvas.Cursor(
-                    row: place.row - shown.lowerBound, col: place.col,
-                    shape: cursor?.shape ?? .block)
-                : nil
+            // Not by what is `shown`: the screen may have shrunk before its
+            // rows were read.
+            let row = place.row - shown.lowerBound
+            return canvas.rows.indices.contains(row)
+                ? TerminalCanvas.Cursor(row: row, col: place.col, shape: place.shape) : nil
         }
         if let place {
             input.frame = CGRect(
@@ -324,7 +325,7 @@ struct TerminalFont {
 /// Draws rows of a terminal with CoreText. Every character is put into its
 /// own cells, so that a font with other widths, as for Japanese, cannot push
 /// the rest of the line.
-private final class TerminalCanvas: UIView {
+final class TerminalCanvas: UIView {
     struct Cursor {
         var row: Int
         var col: Int
@@ -443,6 +444,7 @@ private final class TerminalCanvas: UIView {
     }
 
     private func draw(_ cursor: Cursor, _ context: CGContext) {
+        guard rows.indices.contains(cursor.row) else { return }
         let cell = font.cell
         let frame = CGRect(
             x: origin.x + CGFloat(cursor.col) * cell.width,
