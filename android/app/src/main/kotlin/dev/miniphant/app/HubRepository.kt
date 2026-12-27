@@ -54,6 +54,7 @@ import uniffi.mphant_ffi.SshJoined
 import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.StepDetail
+import uniffi.mphant_ffi.Subagent
 import uniffi.mphant_ffi.TerminalColors
 import uniffi.mphant_ffi.Viewport
 import uniffi.mphant_ffi.WantsIn
@@ -473,6 +474,10 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun stepDetail(session: SessionKey, seq: ULong): StepDetail =
         hub(session.machineId).stepDetail(session.sessionId, seq)
+
+    /** The subagents of [session]'s conversation, the latest first. */
+    @Throws(HubException::class)
+    suspend fun subagents(session: SessionKey): List<Subagent> = hub(session.machineId).subagents(session.sessionId)
 
     /** The commands [session]'s agent has now, its `/` menu; empty when there is none to read, which may change. */
     @Throws(HubException::class)

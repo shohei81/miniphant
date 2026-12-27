@@ -649,7 +649,8 @@ semibold, what it does or its title, and the trailing slot. The pinned ones come
 first, with `pin` (14) in tertiary after the name. A swipe or a long press offers
 pin, terminal, changes, rename and close; a shell is its terminal already. Closing
 asks once; where the hub made the working tree, with a button that keeps it and one
-in danger that removes it.
+in danger that removes it. Before the trailing slot, `bot` (16) and a number in
+tertiary say how many subagents are at work.
 
 **Earlier conversations** is the last row of Sessions (`history`), and takes along what
 is in the search field. Its page has a search field and the same rows on the ground:
@@ -705,6 +706,13 @@ mark and what it says of itself), and send or stop, 36 and round. The menu of
 `plus` has Camera, Photos, Files, Commands, Quick prompts. A text that begins
 with `/` offers the agent's commands above it, 52 a row. A dialog the agent
 opens is a sheet with its live terminal and the row of keys.
+
+**Subagents.** While some are at work, the conversation's foot has a row with `bot` and
+how many, which leads to them; so does the menu, after Execution. Their page is a tree,
+each under the one that started it and 16 further in, those at work first: a spinner,
+`check` in tertiary or `circle-x` in danger, what it is to do, its kind and what it does
+now, and how long. One opens as a conversation without a composer. The sheet of a step
+that started some has a card with them.
 
 **Approvals and questions** stand over the composer, on the first page and in
 the notification alike.

@@ -65,7 +65,7 @@ private val chips = listOf(Kinds.All, Kinds.Run, Kinds.Edit, Kinds.Read)
 
 /** Everything the agent did in a session: what runs now on top, then turn by turn, the newest first. */
 @Composable
-fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit) {
+fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onSubagent: (String) -> Unit, onBack: () -> Unit) {
     val resources = LocalResources.current
     val (messages, failed) = rememberChat(hubs, session.key, session.current != null && session.machine.connected && session.known?.chat == true)
     var kinds by rememberSaveable { mutableStateOf(Kinds.All) }
@@ -103,7 +103,15 @@ fun ExecutionScreen(hubs: HubRepository, session: SessionOf, onBack: () -> Unit)
         }
     }
     shown?.let { step ->
-        StepSheet(hubs, session.key, messages?.find { it.seq == step.seq } ?: step, waits = step.seq == asked?.seq, onDismiss = { shown = null })
+        StepSheet(
+            hubs,
+            session.key,
+            messages?.find { it.seq == step.seq } ?: step,
+            waits = step.seq == asked?.seq,
+            session = session,
+            onSubagent = onSubagent,
+            onDismiss = { shown = null },
+        )
     }
 }
 

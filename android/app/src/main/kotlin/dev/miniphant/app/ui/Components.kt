@@ -108,9 +108,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -458,7 +460,7 @@ fun Spinner(modifier: Modifier = Modifier) {
  * A name, a second line, and one trailing slot, holding the mark or, when
  * there is none, the age of the last activity. [leading] is what the row
  * begins with. The name of a [pinned] one has a pin after it. A [note] stands
- * in place of the age.
+ * in place of the age, and before the slot how many [subagents] are at work.
  */
 @Composable
 fun ListRow(
@@ -471,6 +473,7 @@ fun ListRow(
     strong: Boolean = false,
     pinned: Boolean = false,
     note: String? = null,
+    subagents: Int = 0,
     titleLines: Int = 1,
     highlight: Highlight? = null,
     onLongClick: Pair<String, () -> Unit>? = null,
@@ -511,6 +514,17 @@ fun ListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (subagents > 0) {
+            val spoken = pluralStringResource(R.plurals.subagents_count, subagents, subagents)
+            Row(
+                Modifier.clearAndSetSemantics { contentDescription = spoken },
+                horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_bot), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
+                SubagentCount(subagents)
             }
         }
         val told = note ?: activeAt?.let { LocalResources.current.age(System.currentTimeMillis() / 1000 - it.toLong()) }

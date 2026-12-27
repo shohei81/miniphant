@@ -471,6 +471,7 @@ private fun SessionRow(hubs: HubRepository, placed: Placed, commands: Commands, 
             activeAt = session.activeAt,
             strong = true,
             pinned = session.pinned,
+            subagents = session.subagents.toInt(),
             onLongClick = stringResource(R.string.actions_for, session.name) to { offering = true },
         ) { AgentTile(session.agent) }
         Menu(offering, onDismiss = { offering = false }) {

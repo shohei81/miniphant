@@ -20,10 +20,12 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.MiniphantApp
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.Visible
+import dev.miniphant.app.main
+import dev.miniphant.app.of
 import uniffi.mphant_ffi.Status
 
 /** The pages of a session behind its conversation. */
-private enum class Part(val key: String) { Screen("screen"), Execution("execution"), Files("files"), Changes("changes") }
+private enum class Part(val key: String) { Screen("screen"), Execution("execution"), Subagents("subagents"), Files("files"), Changes("changes") }
 
 private sealed interface Screen {
     /** The sessions of every machine, and the machines. */
@@ -38,6 +40,9 @@ private sealed interface Screen {
     data class Session(val key: SessionKey) : Screen
 
     data class SessionPart(val part: Part, val key: SessionKey) : Screen
+
+    /** The conversation of a subagent: [key] is its own, below its session's. */
+    data class Subagent(val key: SessionKey) : Screen
 
     /** An agent is installed or signed in to in it; gone when that is over. */
     data class SetUp(val key: SessionKey) : Screen
@@ -71,6 +76,7 @@ private sealed interface Screen {
             is Connected -> "connected|$machine|${other.orEmpty()}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
             is SetUp -> "set-up|${key.machineId}|${key.sessionId}"
+            is Subagent -> "subagent|${key.machineId}|${key.sessionId}"
             is SessionPart -> "${part.key}|${key.machineId}|${key.sessionId}"
         }
 
@@ -90,6 +96,7 @@ private sealed interface Screen {
                 "connected" -> Connected(parts[1], parts.getOrNull(2)?.ifEmpty { null })
                 "session" -> Session(key())
                 "set-up" -> SetUp(key())
+                "subagent" -> Subagent(key())
                 // Also a screen an earlier version had.
                 else -> Home
             }
@@ -243,6 +250,8 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     terminal = { open(Screen.Session(app.shells.of(screen.key))) },
                     agentScreen = { open(Screen.SessionPart(Part.Screen, screen.key)) },
                     execution = { open(Screen.SessionPart(Part.Execution, screen.key)) },
+                    subagents = { open(Screen.SessionPart(Part.Subagents, screen.key)) },
+                    subagent = { open(Screen.Subagent(screen.key.of(it))) },
                     files = { open(Screen.SessionPart(Part.Files, screen.key)) },
                     changes = { open(Screen.SessionPart(Part.Changes, screen.key)) },
                     open = ::show,
@@ -251,7 +260,17 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 ),
             )
 
-            is Screen.SessionPart -> SessionPart(app, machines, screen, onBack = { leave() })
+            is Screen.SessionPart -> SessionPart(app, machines, screen, onSubagent = { open(Screen.Subagent(screen.key.of(it))) }, onBack = { leave() })
+
+            is Screen.Subagent -> SubagentScreen(
+                hubs,
+                habits,
+                app.sent,
+                machines.find { it.id == screen.key.machineId },
+                screen.key,
+                onSubagent = { open(Screen.Subagent(screen.key.main.of(it))) },
+                onBack = { leave() },
+            )
 
             is Screen.Machine -> MachineScreen(
                 hubs,
@@ -307,14 +326,15 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
 }
 
 @Composable
-private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen: Screen.SessionPart, onBack: () -> Unit) {
+private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen: Screen.SessionPart, onSubagent: (String) -> Unit, onBack: () -> Unit) {
     val hubs = app.hubs
     val session = rememberSession(hubs, machines.find { it.id == screen.key.machineId }, screen.key, onBack) ?: return
     when (screen.part) {
         Part.Screen -> TerminalScreen(
             hubs, app.habits, app.drafts, session.machine, session.key, session.current, session.name, session.agent, rememberCommands(), onBack,
         )
-        Part.Execution -> ExecutionScreen(hubs, session, onBack)
+        Part.Execution -> ExecutionScreen(hubs, session, onSubagent, onBack)
+        Part.Subagents -> SubagentsScreen(hubs, session, onSubagent, onBack)
         Part.Files -> FilesScreen(hubs, session, onBack)
         Part.Changes -> ChangesScreen(hubs, session, onBack)
     }

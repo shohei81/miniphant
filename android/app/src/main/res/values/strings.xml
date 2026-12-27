@@ -208,6 +208,18 @@
     <string name="close_remove_worktree">End and remove it</string>
     <string name="waiting_for_answer">Waiting for your answer</string>
     <string name="session_asks_first">It is asking something first. Answer it, then send.</string>
+    <string name="subagents">Subagents</string>
+    <string name="subagent">Subagent</string>
+    <string name="subagents_reading">Reading the subagents…</string>
+    <string name="subagents_none">No subagents</string>
+    <plurals name="subagents_count">
+        <item quantity="one">%1$d subagent</item>
+        <item quantity="other">%1$d subagents</item>
+    </plurals>
+    <plurals name="subagents_at_work">
+        <item quantity="one">%1$d subagent at work</item>
+        <item quantity="other">%1$d subagents at work</item>
+    </plurals>
     <string name="chat_stopped">You stopped it here</string>
     <string name="sends_once_connected">Sends once connected</string>
     <string name="take_back">Put back into the message</string>

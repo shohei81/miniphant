@@ -203,6 +203,16 @@
     <string name="close_remove_worktree">終了してワークツリーも削除</string>
     <string name="waiting_for_answer">回答を待っています</string>
     <string name="session_asks_first">先に質問が出ています。答えてから送信してください。</string>
+    <string name="subagents">サブエージェント</string>
+    <string name="subagent">サブエージェント</string>
+    <string name="subagents_reading">サブエージェントを読み込み中…</string>
+    <string name="subagents_none">サブエージェントはありません</string>
+    <plurals name="subagents_count">
+        <item quantity="other">サブエージェント %1$d</item>
+    </plurals>
+    <plurals name="subagents_at_work">
+        <item quantity="other">サブエージェント %1$d 件が作業中</item>
+    </plurals>
     <string name="chat_stopped">ここで止めました</string>
     <string name="sends_once_connected">接続したら送信</string>
     <string name="take_back">入力欄に戻す</string>

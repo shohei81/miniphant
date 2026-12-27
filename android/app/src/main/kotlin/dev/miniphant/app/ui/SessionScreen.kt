@@ -52,6 +52,7 @@ import dev.miniphant.app.defaultQuickPrompts
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.folderName
 import dev.miniphant.app.runs
+import dev.miniphant.app.tellsSubagents
 import dev.miniphant.app.terminal.Terminal
 import dev.miniphant.app.terminal.TerminalView
 import kotlinx.coroutines.awaitCancellation
@@ -72,6 +73,9 @@ class SessionWays(
     /** What the agent itself shows in its terminal. */
     val agentScreen: () -> Unit,
     val execution: () -> Unit,
+    val subagents: () -> Unit,
+    /** The conversation of one of them. */
+    val subagent: (String) -> Unit,
     val files: () -> Unit,
     val changes: () -> Unit,
     /** Another session, in place of this one. */
@@ -148,7 +152,7 @@ fun SessionScreen(
     ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways)
 }
 
-/** The rest of what can be done with a session. A [conversation] can be searched, and has a shell, its agent's screen and its steps behind it. */
+/** The rest of what can be done with a session. A [conversation] can be searched, and has a shell, its agent's screen and its steps behind it; while its agent [turns], it can be stopped. */
 @Composable
 private fun SessionMenu(
     hubs: HubRepository,
@@ -157,6 +161,7 @@ private fun SessionMenu(
     ways: SessionWays,
     steps: Int?,
     conversation: Boolean,
+    turns: Boolean = false,
     onSearch: () -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
@@ -187,6 +192,15 @@ private fun SessionMenu(
                         { Text(pluralStringResource(R.plurals.steps_count, count, count), style = Theme.type.second, color = Theme.colors.tertiary) }
                     },
                 )
+                if (session.machine.tellsSubagents) {
+                    val atWork = current?.subagents?.toInt() ?: 0
+                    MenuItem(
+                        stringResource(R.string.subagents),
+                        then(ways.subagents),
+                        icon = R.drawable.ic_bot,
+                        value = if (atWork > 0) ({ SubagentCount(atWork) }) else null,
+                    )
+                }
             }
             MenuItem(stringResource(R.string.files), then(ways.files), icon = R.drawable.ic_folder)
             val changes = session.known?.changes
@@ -223,7 +237,7 @@ private fun SessionMenu(
                     stringResource(R.string.stop),
                     then { commands.send { hubs.stop(key) } },
                     icon = R.drawable.ic_circle_stop,
-                    enabled = session.usable && current?.status == SessionStatus.WORKING,
+                    enabled = session.usable && turns,
                 )
             }
             MenuItem(stringResource(R.string.close), then { closing = true }, icon = R.drawable.ic_x, enabled = session.usable, danger = true)
@@ -389,6 +403,7 @@ private fun ConversationScreen(
     val blocked = status == SessionStatus.BLOCKED
     val askedAbout = messages.orEmpty().askedAbout(blocked)
     val working = status == SessionStatus.WORKING
+    val subagents = session.current?.subagents?.toInt() ?: 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { questions.look { awaitCancellation() } } }
     val allAsked by questions.asked.collectAsStateWithLifecycle()
@@ -408,6 +423,9 @@ private fun ConversationScreen(
     val draft = drafts.of(key)
     val agentTitle = session.known?.runs(resources) ?: machine.name
     val about = terminal?.state?.agent?.about.orEmpty()
+    val activity = terminal?.state?.agent?.activity
+    // Its subagents go on without it: then there is no turn to stop, and nothing it does itself.
+    val turns = working && (subagents == 0 || activity != null)
     val problem = when {
         !machine.connected -> machine.describeStatus(resources)
         session.current == null && machine.snapshot != null -> stringResource(R.string.session_ended)
@@ -498,7 +516,7 @@ private fun ConversationScreen(
                                 onClick = { commands.send(ways.terminal) },
                                 enabled = session.usable,
                             )
-                            SessionMenu(hubs, session, commands, ways, steps, conversation = true, onSearch = search::show)
+                            SessionMenu(hubs, session, commands, ways, steps, conversation = true, turns = turns, onSearch = search::show)
                         }
                     }
                 },
@@ -516,7 +534,7 @@ private fun ConversationScreen(
                             list,
                             empty = stringResource(R.string.session_chat_empty),
                             Modifier.weight(1f),
-                            below = onTheWay.size + if (working) 1 else 0,
+                            below = onTheWay.size + (if (subagents > 0) 1 else 0) + if (turns) 1 else 0,
                             moved = status to answered[key]?.size,
                             sent = sends,
                             running = working || blocked,
@@ -529,10 +547,11 @@ private fun ConversationScreen(
                                     val waits = !sent.sent && !machine.connected
                                     OnItsWay(sent, onTakeBack = { commands.send { drafts.takeBack(key, sent) } }.takeIf { waits })
                                 }
-                                if (!working) return@Conversation
+                                if (subagents > 0) item(key = "subagents") { SubagentsAtWork(subagents, ways.subagents) }
+                                if (!turns) return@Conversation
                                 item(key = "working") {
                                     Loading(
-                                        terminal?.state?.agent?.activity ?: stringResource(R.string.session_working, agentTitle),
+                                        activity ?: stringResource(R.string.session_working, agentTitle),
                                         Modifier.padding(top = Theme.space.x14),
                                         rail = Theme.size.none,
                                         tight = true,
@@ -587,7 +606,7 @@ private fun ConversationScreen(
                             onAgent = { if (opened) wanted = true else over = Over.Agent },
                             enabled = session.writable,
                             there = session.usable,
-                            onStop = { commands.send { hubs.stop(key) } }.takeIf { working && session.usable },
+                            onStop = { commands.send { hubs.stop(key) } }.takeIf { turns && session.usable },
                             about = about.joinToString(" · "),
                             focus = focus,
                         ) { close ->
@@ -671,6 +690,8 @@ private fun ConversationScreen(
                 key,
                 messages?.find { it.seq == shown.message.seq } ?: shown.message,
                 waits = shown.message.seq == askedAbout?.seq,
+                session = session,
+                onSubagent = ways.subagent,
                 onDismiss = { over = null },
             )
         }

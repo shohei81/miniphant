@@ -189,9 +189,21 @@ fun Counts(added: Int, removed: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** All of a step: what went in, what came out, when it ran and how long. */
+/**
+ * All of a step of the conversation [key], a session's or a subagent's: what
+ * went in, what came out, when it ran and how long, and the subagents of
+ * [session] it started, each of which opens with [onSubagent].
+ */
 @Composable
-fun StepSheet(hubs: HubRepository, key: SessionKey, message: ChatMessage, waits: Boolean, onDismiss: () -> Unit) {
+fun StepSheet(
+    hubs: HubRepository,
+    key: SessionKey,
+    message: ChatMessage,
+    waits: Boolean,
+    session: SessionOf,
+    onSubagent: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var detail by remember(key, message.seq) { mutableStateOf<StepDetail?>(null) }
     var problem by remember(key, message.seq) { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -247,6 +259,13 @@ fun StepSheet(hubs: HubRepository, key: SessionKey, message: ChatMessage, waits:
             verticalArrangement = Arrangement.spacedBy(Theme.space.x12),
         ) {
             StepFacts(message, waits)
+            val started = message.step?.subagents.orEmpty()
+            if (started.isNotEmpty()) {
+                StartedSubagents(rememberSubagents(hubs, session), started) {
+                    onDismiss()
+                    onSubagent(it)
+                }
+            }
             when {
                 shown != null -> {
                     if (shown.input.isNotBlank()) {
