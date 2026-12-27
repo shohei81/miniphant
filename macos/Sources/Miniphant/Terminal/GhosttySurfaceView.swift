@@ -771,7 +771,12 @@ final class GhosttySurfaceView: NSView {
         request: ghostty_clipboard_request_e,
         state: UnsafeMutableRawPointer?
     ) {
-        guard let surface, let window else { return }
+        guard let surface else { return }
+        guard let window else {
+            // Nobody can be asked, and the program waits for an answer.
+            ghostty_surface_deny_clipboard_request(surface, state)
+            return
+        }
         let alert = NSAlert()
         if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
             alert.messageText = L10n.now.t(
