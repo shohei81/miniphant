@@ -13,6 +13,8 @@ final class DeskModel {
     private(set) var shown: DeskShown
     /// Counts up whenever the lines of a text may read differently.
     private(set) var revision = 0
+    /// Counts the steps that were read. One that is open changes by nothing else.
+    private var stepsRead = 0
     private(set) var commands: [DeskCommand]
     private(set) var options: DeskOptions
     /// The settings the configuration file has, as the desk tells them.
@@ -332,8 +334,7 @@ final class DeskModel {
 
     /// What went into a step and what came out, once it was read.
     func detail(of step: UInt64, in ref: SessionRef) -> StepDetail? {
-        // It comes with a change of the desk.
-        _ = revision
+        _ = stepsRead
         return desk.stepDetail(session: ref.desk, seq: step)
     }
 
@@ -980,6 +981,7 @@ final class DeskModel {
                 desk.say(text: error.userMessage, error: true)
             }
             desk.setStepDetail(session: session, seq: seq, detail: detail)
+            stepsRead += 1
             refresh()
         }
     }

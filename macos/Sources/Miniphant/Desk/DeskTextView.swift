@@ -180,6 +180,11 @@ final class TextCanvas: NSView {
         guard next != content || newFace else { return }
         let earlier = content
         content = next
+        var unmoved = earlier
+        unmoved.revision = next.revision
+        let read = unmoved == next && !newFace ? lines(geometry.visible) : nil
+        // Most of what the desk does is in another window.
+        if let read, read.elementsEqual(rows.lazy.map(\.line)) { return }
         if next.count != earlier.count {
             geometry.count = next.count
             geometry.gutter = 0
@@ -192,7 +197,7 @@ final class TextCanvas: NSView {
             geometry.position = Double(next.top)
             told = (next.top, told?.rows ?? 0)
         }
-        load()
+        load(read)
         follow()
         if let cursor = next.cursor, cursor != earlier.cursor {
             announce(cursor, from: earlier.cursor)
@@ -225,8 +230,8 @@ final class TextCanvas: NSView {
         geometry.shift = own.shift
     }
 
-    /// Asks for the lines on show.
-    private func load() {
+    /// Asks for the lines on show, unless they were `read` just now.
+    private func load(_ read: [DeskLine]? = nil) {
         let visible = geometry.visible
         var widest = geometry.gutter
         if geometry.gutter == 0, content.count > visible.upperBound {
@@ -239,7 +244,7 @@ final class TextCanvas: NSView {
         }
         let kept = grids
         grids = [:]
-        rows = lines(visible).map { line in
+        rows = (read ?? lines(visible)).map { line in
             let text = grid(
                 line.text,
                 heavy: line.kind == .heading || line.spans.contains { $0.paint == .heading },

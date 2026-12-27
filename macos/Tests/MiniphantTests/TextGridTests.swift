@@ -287,3 +287,29 @@ private func line(
             focused: true, revision: 2), theme: .light)
     #expect(canvas.geometry.position == 0)
 }
+
+/// Every key counts the revision up, whichever window it was for.
+@MainActor
+@Test func aTextIsDrawnAgainOnlyWhenItReadsOtherwise() {
+    let canvas = TextCanvas()
+    var all = [line("one"), line("two")]
+    canvas.lines = { Array(all[$0]) }
+    canvas.setFrameSize(NSSize(width: 400, height: 100))
+    let window = NSWindow(
+        contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = canvas
+    func isDrawn(_ revision: Int, focused: Bool = true) -> Bool {
+        canvas.displayIfNeeded()
+        canvas.show(.init(count: 2, focused: focused, revision: revision), theme: .light)
+        return canvas.layer?.needsDisplay() == true
+    }
+    #expect(isDrawn(0))
+    #expect(!isDrawn(1))
+    all[1].found = [DeskColumns(start: 0, end: 3)]
+    #expect(isDrawn(2))
+    #expect(!isDrawn(3))
+    all[0] = line("eins")
+    #expect(isDrawn(4))
+    #expect(canvas.accessibilityString(for: canvas.accessibilityRange(forLine: 0)) == "eins")
+    #expect(isDrawn(5, focused: false))
+}

@@ -10,6 +10,7 @@ private final class StartingHub: Hub, @unchecked Sendable {
     private let opening = Guarded<CheckedContinuation<OpenedSession, any Error>?>(nil)
     private let files = Guarded<[String]>([])
     private let said = Guarded<[String]>([])
+    private let steps = Guarded(0)
     private let terminal = Guarded<(any TerminalPipeListener)?>(nil)
 
     var isAsked: Bool { opening.withLock { $0 != nil } }
@@ -57,6 +58,10 @@ private final class StartingHub: Hub, @unchecked Sendable {
         session: String, limit: UInt32, listener: SessionChatListener
     ) async throws -> [ChatMessage] { [] }
 
+    override func stepDetail(session: String, seq: UInt64) async throws -> StepDetail {
+        StepDetail(input: "ls", output: "read \(steps.withLock { $0 += 1; return $0 })", cut: false)
+    }
+
     override func agentCommands(session: String) async throws -> [AgentCommand] { [] }
     override func leaveSession(session: String) async throws {}
     override func seen(session: String) async throws {}
@@ -74,6 +79,7 @@ private struct App {
         .appending(path: "miniphant-\(UUID().uuidString)")
 
     var desk: DeskModel { model.desk }
+    var machine: HubSession { model.machines[0] }
 
     init() async throws {
         // The user's own logins and settings are not for a test.
@@ -152,4 +158,55 @@ private func agent(_ id: String) -> Session {
     desk.click(.send(window: desk.shown.windows[0].id))
     try await wait { !app.hub.prompts.isEmpty }
     #expect(app.hub.prompts == ["/home/me/.mphant/uploads/a.png\nlook"])
+}
+
+/// Whether what is read in `read` is told to have changed by `change`.
+@MainActor
+private func changes(_ read: () -> Void, by change: () async throws -> Void) async rethrows -> Bool {
+    let told = Guarded(false)
+    withObservationTracking(read) { told.withLock { $0 = true } }
+    try await change()
+    return told.withLock { $0 }
+}
+
+@MainActor
+@Test func anOpenStepIsReadAgainOnlyWhenTheHubSaidMoreOfIt() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    app.tell(sessions: [agent("7")])
+    try await wait { app.machine.session(id: "7") != nil }
+    let ref = SessionRef(machine: app.machine.id, session: "7")
+    desk.open(ref)
+    func says(running: Bool) {
+        let step = DeskStep(
+            seq: 3, kind: .run, title: "ls", target: nil, added: nil, removed: nil, tookMs: nil,
+            failed: false, running: running)
+        desk.setBlocks(
+            [
+                DeskBlock(
+                    seq: 3, user: false, text: "", steps: [step], folds: false, tookMs: nil,
+                    code: [], files: [])
+            ], of: ref)
+    }
+    says(running: true)
+    let window = desk.shown.windows[0].id
+    let read = { _ = desk.detail(of: 3, in: ref) }
+    let opened = try await changes(read) {
+        desk.click(.step(window: window, seq: 3, open: true))
+        try await wait { desk.detail(of: 3, in: ref) != nil }
+    }
+    #expect(opened && desk.detail(of: 3, in: ref)?.output == "read 1")
+
+    let typed = await changes(read) {
+        desk.written(window, "look", cursor: 4)
+        desk.say("Something else")
+    }
+    #expect(!typed)
+
+    let ended = try await changes(read) {
+        says(running: false)
+        try await wait { desk.detail(of: 3, in: ref)?.output == "read 2" }
+    }
+    #expect(ended && desk.detail(of: 3, in: ref)?.output == "read 2")
 }
