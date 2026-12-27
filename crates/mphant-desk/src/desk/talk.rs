@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::time::Instant;
 
 use super::run::Where;
 use super::{Content, Desk, Pane};
+use crate::clock::Instant;
 use crate::reader::Search;
 use crate::{Block, Effect, Scroll, SessionRef, Step, StepDetail, StepKind, View, WindowId};
 

@@ -1,8 +1,9 @@
 //! What is asked and told about the user's own devices.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
+use crate::clock::Instant;
 use crate::desk::connect::PAUSE;
 use crate::{
     AskCard, CircleAct, CircleConfirm, CircleDevice, CircleMachine, DeviceKind, JoinRequest,

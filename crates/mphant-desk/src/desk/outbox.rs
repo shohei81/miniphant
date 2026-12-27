@@ -1,10 +1,11 @@
 //! What was sent to agents and stands in no conversation yet: messages that
 //! wait for their machine, and those that are on their way.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::compose::{Draft, SavedDraft};
 use super::{Content, Desk, Pane};
+use crate::clock::Instant;
 use crate::{Attachment, Effect, Outgoing, Response, SessionRef, Status, Unsent};
 
 /// How long an agent at rest may take to write a message down.

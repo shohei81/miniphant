@@ -1,10 +1,11 @@
 //! Letting other devices in, and adding machines to this app.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::compose::half_a_page;
 use super::run::Where;
 use super::{Desk, Over};
+use crate::clock::Instant;
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
 use crate::picker::{Candidate, Go, Kind, Picker, Row};

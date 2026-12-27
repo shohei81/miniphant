@@ -1,7 +1,7 @@
 //! The agents that a session's agent started: their list as a tree, and the way
 //! to the conversation of each.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use unicode_width::UnicodeWidthStr;
 
@@ -9,6 +9,7 @@ use super::overview::{GAP, ICON, cut};
 use super::read::painted;
 use super::run::Where;
 use super::{Content, Desk, Land, Pane};
+use crate::clock::Instant;
 use crate::steps::duration;
 use crate::{
     Effect, LineKind, Paint, Response, SessionRef, Status, Step, Subagent, SubagentStatus, Target,

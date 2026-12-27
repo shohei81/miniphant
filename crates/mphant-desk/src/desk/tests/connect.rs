@@ -1,8 +1,9 @@
 //! Letting devices in and adding machines.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::*;
+use crate::clock::Instant;
 use crate::desk::connect::PAUSE;
 use crate::{
     Accept, Connect, ConnectAnswer, ConnectState, DeviceKind, InviteQuestion, InviteSheet,

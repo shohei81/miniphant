@@ -1,12 +1,12 @@
 //! The picker and the prompt: what their keys do, and what they list.
 
 use std::cmp::Reverse;
-use std::time::Instant;
 
 use super::connect::PAUSE;
 use super::run::Where;
 use super::start::{PARTS, part_of};
 use super::{Asks, Content, Desk, Land, Over, Prompt, label, with_comment};
+use crate::clock::Instant;
 use crate::command::{self, Does, Spec};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;

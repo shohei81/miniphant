@@ -290,7 +290,8 @@ impl App {
 
     /// Nothing happens for as long as the desk wanted to wait.
     fn waits(&mut self) -> &[Effect] {
-        assert!(self.wait_ms.is_some(), "there is nothing to wait for");
+        let wait = self.wait_ms.expect("there is something to wait for");
+        Instant::pass(Duration::from_millis(wait.into()));
         let response = self.desk.timeout();
         self.take(response);
         &self.effects

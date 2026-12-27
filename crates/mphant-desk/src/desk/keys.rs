@@ -1,9 +1,10 @@
 //! Whose key it is, and when to wait before that is known.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::connect::PAUSE;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
+use crate::clock::Instant;
 use crate::command::Does;
 use crate::config::Config;
 use crate::key::{Code, Key, capped, symbols, written};

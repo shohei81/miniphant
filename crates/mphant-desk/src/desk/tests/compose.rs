@@ -867,7 +867,6 @@ fn an_agent_that_starts_shows_no_screen_of_its_own() {
     assert_eq!(app.wait_ms, None, "nothing is waited for");
     // One that is there and still shows no field has something to say.
     app.terminal(&mac("1"), info(None));
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     app.waits();
     assert!(app.window().notice.is_some());
     app.terminal(&mac("1"), starting);

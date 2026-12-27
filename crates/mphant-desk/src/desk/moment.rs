@@ -1,9 +1,8 @@
 //! The keys of the moment: the four or five that count where the keyboard is,
 //! for the right end of the status line.
 
-use std::time::Instant;
-
 use super::{Content, Desk, Over};
+use crate::clock::Instant;
 use crate::config::Hints;
 use crate::key::{self, Code, symbols};
 use crate::keymap::Scope;

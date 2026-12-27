@@ -33,6 +33,7 @@
 //! Every type here is made of strings, integers, `f64`, `bool`, lists and
 //! options only, so `mphant-ffi` can mirror it for Swift.
 
+mod clock;
 pub mod command;
 pub mod config;
 mod desk;

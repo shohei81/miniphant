@@ -389,7 +389,6 @@ fn a_card_shows_its_keys_again_without_another_key() {
         assert_eq!(moment(&app), Vec::<String>::new(), "{stray}");
         let wait = app.wait_ms.expect("the app is told when to look again");
         assert!((1..=500).contains(&wait), "{wait}");
-        std::thread::sleep(Duration::from_millis(u64::from(wait)));
         app.waits();
         assert_eq!(moment(&app)[0], "1…2 answer", "{stray}");
         assert_eq!(app.wait_ms, None, "and no more");

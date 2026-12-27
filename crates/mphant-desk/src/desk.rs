@@ -27,10 +27,11 @@ mod talk;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::Instant;
 use crate::config::Config;
 use crate::key::{Key, capped, symbols, uncapped};
 use crate::keymap::{Keymap, Map};

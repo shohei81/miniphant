@@ -2,11 +2,12 @@
 //! while it is on show. The apps have it from their client core
 //! ([`View::Diagnosis`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::read::wrapped;
 use super::run::Where;
 use super::{Content, Desk, Pane};
+use crate::clock::Instant;
 use crate::reader::Reader;
 use crate::{Effect, LineKind, Response, Text, TextLine, View, WindowId};
 

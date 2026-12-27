@@ -2,11 +2,12 @@
 //! is found in it. What the rows of the other lists are is up to the desk.
 
 use std::collections::HashMap;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::clock::Instant;
 use crate::{
     Conversation, FoundConversation, ListedFolder, NewWorktree, PickerRow, SessionRef,
     StartOptions, StripPart, fuzzy, icon,

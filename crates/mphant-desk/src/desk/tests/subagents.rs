@@ -1,7 +1,5 @@
 //! The agents that an agent started: their list, and the way to them.
 
-use std::time::Duration;
-
 use super::*;
 use crate::{AgentField, Block, Step, StepKind, Subagent, SubagentStatus};
 
@@ -167,7 +165,6 @@ fn the_list_is_asked_for_while_somebody_works_and_it_is_on_show() {
     let mut app = listing();
     let wait = app.wait_ms.expect("it is asked for again");
     assert!((1000..=2000).contains(&wait), "{wait}");
-    std::thread::sleep(Duration::from_millis(u64::from(wait) + 10));
     assert_eq!(app.waits(), asks());
     assert_eq!(app.wait_ms, None, "the answer is on its way");
     app.crew(two());

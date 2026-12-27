@@ -2,7 +2,7 @@
 //! and the agent's terminal over it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,7 @@ use super::outbox::is_command;
 use super::past::Ended;
 use super::talk::running;
 use super::{Content, Desk, Pane, label};
+use crate::clock::Instant;
 use crate::command::{self, Does};
 use crate::editor::{Did, Editor};
 use crate::key::{self, Code, Key, capped, symbols, uncapped};

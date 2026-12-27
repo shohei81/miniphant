@@ -223,7 +223,7 @@ fn it_changes_twice_a_second_at_most_and_only_on_show() {
     app.runs("tab.new");
     app.status_of(&lab("7"), Status::Done);
     assert_eq!(app.wait_ms, None, "nothing wakes the app for it");
-    std::thread::sleep(Duration::from_millis(510));
+    Instant::pass(Duration::from_millis(510));
     app.runs("tab.previous");
     assert!(groups(&app).contains("g4: c"), "{}", groups(&app));
 }

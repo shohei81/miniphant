@@ -1,10 +1,9 @@
 //! Ending sessions, and what becomes of the working trees their hub made for
 //! them.
 
-use std::time::Instant;
-
 use super::compose::half_a_page;
 use super::{CONFIRM, Desk, Over, label};
+use crate::clock::Instant;
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
 use crate::picker::{Picker, short};

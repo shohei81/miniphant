@@ -3,7 +3,6 @@
 //! them. Nothing happens before `<CR>`.
 
 use std::cmp::Reverse;
-use std::time::Instant;
 
 use super::compose::Draft;
 use super::end::End;
@@ -12,6 +11,7 @@ use super::keys::DEEPEST;
 use super::overview::Group;
 use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
+use crate::clock::Instant;
 use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
 use crate::key::{self, Key, capped, symbols, uncapped, written};

@@ -2,11 +2,10 @@
 //! them, what the settings say of them, and the cards that come up by
 //! themselves.
 
-use std::time::Instant;
-
 use super::Desk;
 use super::compose::half_a_page;
 use super::connect::PAUSE;
+use crate::clock::Instant;
 use crate::key::Key;
 use crate::keymap::Scope;
 use crate::{

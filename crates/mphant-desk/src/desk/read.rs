@@ -1,13 +1,12 @@
 //! Reading: a text, a conversation, a frozen shell and the sidebar's list.
 //! What each command does is told in [`crate::reader`].
 
-use std::time::Instant;
-
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::run::Where;
 use super::{Asks, Content, Desk, Land, label, with_comment};
+use crate::clock::Instant;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
 use crate::{

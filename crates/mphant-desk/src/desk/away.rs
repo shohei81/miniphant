@@ -1,10 +1,11 @@
 //! What the user wants of a machine that is away. It is reached for, and what
 //! he wanted is done as soon as it is there, unless he drops it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::end::End;
 use super::{Content, Desk};
+use crate::clock::Instant;
 use crate::command;
 use crate::key::{Code, capped, symbols};
 use crate::{Effect, Message, Mode, SessionRef, View, WindowId};

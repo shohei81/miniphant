@@ -2,7 +2,7 @@
 //! it does. It changes by itself while it is on show, and costs nothing while
 //! it is not.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::read::painted;
 use super::run::Where;
 use super::{Asks, Content, Desk, Land, Over, Pane, runs};
+use crate::clock::Instant;
 use crate::{
     Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Status, Target, Text, TextLine,
     View, WindowId,
