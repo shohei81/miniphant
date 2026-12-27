@@ -717,11 +717,12 @@ impl Desk {
             return self.last_stays();
         }
         self.close_window(window);
-        let Content::Session(session) = content else {
+        let Some(session) = content.session().cloned() else {
             return;
         };
         let name = self.info(&session).map(label);
         if self.pane().content.session() != Some(&session)
+            && self.shows(&session).is_none()
             && let Some(name) = name
         {
             self.pane_mut().jumps.before = Some(session);

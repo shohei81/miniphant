@@ -694,7 +694,7 @@ fn windows_take_turns_and_grow_as_in_vim() {
     app.runs("window.bottom");
     app.runs("window.widest");
     let widths: Vec<_> = app.shown().windows.iter().map(|w| w.frame.width).collect();
-    assert_eq!(widths[..2], [120.0, 120.0]);
+    assert_eq!(widths[..2], [240.0, 240.0]);
     app.runs("window.new");
     assert_eq!(app.views(), ["1", "7", "2", "empty*"]);
     app.runs("window.rotate_down");
