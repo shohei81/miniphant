@@ -809,10 +809,9 @@ final class GhosttySurfaceView: NSView {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
-        guard confirm, let window else {
-            write()
-            return
-        }
+        guard confirm else { return write() }
+        // Out of sight, nobody can be asked.
+        guard let window else { return }
         let alert = NSAlert()
         alert.messageText = L10n.now.t(
             "Let the program in the terminal write to the clipboard?",
