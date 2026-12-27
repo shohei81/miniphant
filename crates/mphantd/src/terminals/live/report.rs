@@ -13,7 +13,6 @@ use mphant_term::Size;
 use super::super::{Link, Terminals, unix_now};
 use super::{Agent, Live};
 use crate::agents;
-use crate::question;
 use crate::status::{self, Doing};
 use crate::transcript::{self, Reference};
 
@@ -158,11 +157,8 @@ impl Live {
 
     /// How many answers the hub can offer for what the agent asks.
     fn answers(&self) -> u32 {
-        let look = self.sees();
-        let field = self.read(&look);
-        let agent = self.agent.as_ref().map_or("", Agent::name);
-        let question = question::read(agent, &look, &field);
-        question.map_or(0, |question| question.choices.len() as u32)
+        self.asked()
+            .map_or(0, |asked| asked.question.choices.len() as u32)
     }
 
     fn status_from(&self, now: Instant) -> StatusFrom {

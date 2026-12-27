@@ -10,7 +10,7 @@
 //! [`patch`] make out what the agent did, [`attached`] which files the user
 //! sent. [`past`] lists the conversations there are and [`search`] looks through
 //! them. An answer is written down when it is complete: [`live`] shows it until
-//! then.
+//! then. [`pending`] has what an agent asks about in full.
 
 mod agy;
 mod attached;
@@ -25,6 +25,7 @@ mod omp;
 mod opencode;
 mod past;
 mod patch;
+mod pending;
 mod reader;
 mod search;
 mod step;
@@ -49,8 +50,9 @@ use live::Live;
 pub(crate) use markdown::markdown;
 use messages::Transcript;
 pub(crate) use past::{Past, open};
+pub(crate) use pending::{Pending, Steps};
 use reader::{Follow, Read};
-pub(crate) use step::Detail;
+pub(crate) use step::{Act, Detail};
 pub(crate) use subagents::Subagents;
 pub(crate) use uses::{Watch, Wrote};
 

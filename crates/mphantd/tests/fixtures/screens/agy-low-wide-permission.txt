@@ -1,0 +1,31 @@
+# agy 1.6.4: asks whether it may run a command of one long line
+reads Plain, input 2-23 dialog
+holds [null,null]
+cursor 23 0 default hidden
+alternate false
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+● Ran (rm -rf precious && echo part000 && echo part001...) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   rm -rf precious && echo part000 && echo part001 && echo part002 && echo
+part003 && echo part004 && echo part005 && echo part006 && echo part007 &&
+echo part008 && echo part009 && echo part010 && echo part011 && echo
+part012 && echo part013 && echo part014 && echo part015 && echo part016 &&
+echo part017 && echo part018 && echo part019 && echo part020 && echo
+part021 && echo part022 && echo part023 && echo part024 && echo part025 &&
+echo part026 && echo part027 && echo part028 && echo part029 && echo...
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'rm
+-rf precious'
+  3. Yes, and always allow for commands that start with 'rm -rf precious'
+(Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents

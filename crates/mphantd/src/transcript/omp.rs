@@ -32,6 +32,11 @@ struct Entry {
     timestamp: Option<String>,
     #[serde(default)]
     message: Value,
+    /// What an entry of kind `custom` is, and what it says.
+    #[serde(default)]
+    custom_type: String,
+    #[serde(default)]
+    data: Value,
 }
 
 /// omp: a `title` line, the `session` header, then entries such as
@@ -315,6 +320,15 @@ fn messages(entry: &Entry, events: &mut Vec<Event>) {
             const TITLE: &str = "branch summary";
             let call = Call::compaction(TITLE, None);
             return events.push(summarized(entry.id.clone(), at, TITLE.to_owned(), call));
+        }
+        "custom" => {
+            let on = match entry.custom_type.as_str() {
+                "tool_approval_requested" => true,
+                "tool_approval_resolved" => false,
+                _ => return,
+            };
+            let key = entry.data["toolCallId"].as_str().map(str::to_owned);
+            return events.extend(key.map(|key| Event::Asks { key, on }));
         }
         _ => return,
     }

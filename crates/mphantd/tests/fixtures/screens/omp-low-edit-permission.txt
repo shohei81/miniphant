@@ -1,0 +1,31 @@
+# omp 19.8.14: asks whether it may write a file of 200 lines
+reads Plain, input 14-23 dialog
+holds [null,null]
+cursor 23 3 default
+alternate false
+title π ! work
+---
+╭─── Write: 🗒️ ~/work/new.txt ─────────────────────────────────────────────────╮
+│ 191 line 191                                                                 │
+│ 192 line 192                                                                 │
+│ 193 line 193                                                                 │
+│ 194 line 194                                                                 │
+│ 195 line 195                                                                 │
+│ 196 line 196                                                                 │
+│ 197 line 197                                                                 │
+│ 198 line 198                                                                 │
+│ 199 line 199                                                                 │
+│ 200 line 200                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Writing
+╭─ Allow tool: write ──────────────────────────────────────────────────────────╮
+│ Path: /tmp/mph-recorded-omp/work/new.txt · Content: line 1 …                 │
+│ ❯ Approve                                                                    │
+│   Approve write for this session                                             │
+│   Deny                                                                       │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny … │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ⢰ 0s > ⬢ Scripted > 🗑️ mph-recorded-omp/work > ⑂ main ▶─0.0%─────────╎─┃──200K─
+╰─

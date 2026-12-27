@@ -1,0 +1,31 @@
+# Claude Code 2.1.358: asks whether it may run a command of one long line
+reads Plain, input 0-23 dialog
+holds [null,null]
+cursor 17 1 default hidden
+alternate true
+title ✳ Claude Code
+---
+ │  part075 && echo part076 && echo part077 && echo part078 && echo part079 &&
+ │  echo part080 && echo part081 && echo part082 && echo part083 && echo
+ │  part084 && echo part085 && echo part086 && echo part087 && echo part088 &&
+ │  echo part089 && echo part090 && echo part091 && echo part092 && echo
+ │  part093 && echo part094 && echo part095 && echo part096 && echo part097 &&
+ │  echo part098 && echo part099 && echo part100 && echo part101 && echo
+ │  part102 && echo part103 && echo part104 && echo part105 && echo part106 &&
+ │  echo part107 && echo part108 && echo part109 && echo part110 && echo
+ │  part111 && echo part112 && echo part113 && echo part114 && echo part115 &&
+ │  echo part116 && echo part117 && echo part118 && echo part119 && echo
+ │  part120 && echo part121 && echo part122 && echo part123 && echo part124 &&
+ │  echo part125 && echo part126 && echo part127 && echo part128 && echo
+ │  part129 && echo part130 && echo part131 && echo part132 && echo part133 &&
+ │  echo part134 && echo part135 && echo part136 && echo part137 && echo
+ │  part138 && echo part139 && cargo build --release
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for rm -rf precious and cargo build * commands
+      in /private/tmp/mph-recorded-claude/work
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 21 more lines
+ tab to amend · esc to cancel

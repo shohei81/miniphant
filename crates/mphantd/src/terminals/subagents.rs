@@ -59,6 +59,12 @@ impl Crew {
     }
 }
 
+impl Crew {
+    pub fn reader(&self) -> Arc<Mutex<Subagents>> {
+        self.reader.clone()
+    }
+}
+
 impl Live {
     /// Sees to it that it knows whose subagents to look for, and tells when they
     /// have to be read, if at all. `printed`: when its agent last showed

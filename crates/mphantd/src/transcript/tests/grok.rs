@@ -40,7 +40,7 @@ pub(super) fn grok_store(path: &Path, fixture: &Value, root: &str) -> Connection
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// Points the store at another root, as Grok does after each step.
-fn grok_point(db: &Connection, fixture: &Value, root: &str) {
+pub(super) fn grok_point(db: &Connection, fixture: &Value, root: &str) {
     let manifest = serde_json::json!({
         "sessionId": fixture["session"],
         "origin": "host-native",

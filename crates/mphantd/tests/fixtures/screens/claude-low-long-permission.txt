@@ -1,0 +1,31 @@
+# Claude Code 2.1.358: asks whether it may run a command of 200 lines
+reads Plain, input 0-23 dialog
+holds [null,null]
+cursor 17 1 default hidden
+alternate true
+title ✳ Claude Code
+---
+ │ echo step 186 of the build
+ │ echo step 187 of the build
+ │ echo step 188 of the build
+ │ echo step 189 of the build
+ │ echo step 190 of the build
+ │ echo step 191 of the build
+ │ echo step 192 of the build
+ │ echo step 193 of the build
+ │ echo step 194 of the build
+ │ echo step 195 of the build
+ │ echo step 196 of the build
+ │ echo step 197 of the build
+ │ echo step 198 of the build
+ │ echo step 199 of the build
+ │ cargo build
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for rm -rf precious and cargo build * commands
+      in /private/tmp/mph-recorded-claude/work
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 189 more lines
+ tab to amend · esc to cancel

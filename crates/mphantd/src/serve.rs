@@ -924,7 +924,6 @@ impl Connection {
             Command::Keys { .. }
             | Command::Stop { .. }
             | Command::Answer { text: None, .. }
-            | Command::Question { .. }
             | Command::Read { .. }
             | Command::RenameSession { .. }
             | Command::PinSession { .. }
@@ -935,9 +934,11 @@ impl Connection {
                 self.answer(&reply);
             }
             // Starting a harness, git and the disk take their time, and so
-            // does an agent before it takes words.
+            // does an agent before it takes words or has written down what it
+            // asks about.
             Command::StartOptions
             | Command::Diagnostics
+            | Command::Question { .. }
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
             | Command::NewSession(_)

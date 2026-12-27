@@ -1,0 +1,31 @@
+# codex-cli 0.178.0: asks whether it may run a command of 200 lines
+reads Plain, input 1-23 dialog
+holds [null,null]
+cursor 23 79 default hidden
+alternate true
+title [ . ] Action Required | go codexlong | work
+---
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Build it?
+
+  $ rm -rf precious
+  echo step 2 of the build
+  echo step 3 of the build
+  echo step 4 of the build
+  echo step 5 of the build
+  echo step 6 of the build
+  echo step 7 of the build
+  echo step 8 of the build
+  echo step 9 of the build
+  echo step 10 of the build
+  echo step 11 of the build
+  echo step 12 of the build
+  [… 206 lines] ⌃a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `rm -rf precious` (p)
+  3. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel

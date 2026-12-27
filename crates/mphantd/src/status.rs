@@ -55,7 +55,7 @@ pub(crate) fn doing(agent: &str, look: &Look, field: &Field, working: bool) -> D
 }
 
 fn offers(agent: &str, look: &Look, field: &Field) -> bool {
-    question::read(agent, look, field).is_some_and(|question| !question.choices.is_empty())
+    question::read(agent, look, field).is_some_and(|asked| !asked.question.choices.is_empty())
 }
 
 /// Whether a dialog is the list of conversations to go on with, which only the

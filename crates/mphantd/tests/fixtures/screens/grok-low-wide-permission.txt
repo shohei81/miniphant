@@ -1,0 +1,31 @@
+# Grok Build 2.0.25: asks whether it may run a command of one long line
+reads Plain, input 11-22 dialog
+holds [null,null]
+cursor 9 63 default hidden
+alternate true
+title ⚠ Action required - ⠦ - Build it… - go grokwide - grok
+---
+
+  main /p/t/mph-recorded-grok/work                     15 / 200k │ [Dashboard]
+
+
+     ❯ go grokwide                                                  10:48 PM
+
+
+
+
+   ◆ Build it… 1.3s                                         3.7s ⇣15 [↓][stop]
+
+  ┃  ›  Build it
+  ┃  │ rm -rf precious && echo part000 && echo part001 && echo part002 &&·
+  ┃  ┆ echo part003 && echo part004 && echo part005 && echo part006 && echo·
+  ┃  ┆ part007 && echo part008 && echo part009 && echo part010 && echo·
+  ┃  …
+  ┃  Auto-review couldn't review this action.  Ctrl+F to expand
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: rm -rf
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+
+  2/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+f:expand     [unified]
+

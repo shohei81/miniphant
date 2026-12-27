@@ -182,7 +182,9 @@ it, and in Grok Build when it goes back to one that it has open.
   prompt is not in it either.
 - **Permission**: omp asks nothing by itself; asked to, it used its `ask`
   tool. The `toolCall` was written as the question appeared, the
-  `toolResult` ("User answers: …") when enter was pressed.
+  `toolResult` ("User answers: …") when enter was pressed. Set to ask before each
+  tool, it writes a `custom` entry `tool_approval_requested` with the `toolCallId`
+  behind the call, and `tool_approval_resolved` with the answer.
 
 ### pi
 
@@ -241,9 +243,10 @@ it, and in Grok Build when it goes back to one that it has open.
   reply whole when it ends (a slow reply streamed for 5 s was not in the
   store until it was cancelled; the part shown so far was then stored).
 - **Permission**: in Auto-review mode a shell write asked "Allow `printf`?",
-  and `AskQuestion` showed its options. Unlike the others, **neither pending step is in
-  the store** until it was answered: only the user's message is. In Ask
-  mode the same command was refused without asking (`rejected`).
+  and `AskQuestion` showed its options. Unlike the others, **neither pending step is
+  among the messages** until it was answered. Since 2.0.25 the root itself has it, as
+  JSON in field 4; 2.0.21 wrote nothing of it. In Ask mode the same command was
+  refused without asking (`rejected`).
 - **Interruption**: Ctrl+C ("Turn cancelled by user") kept the partial
   reply as an assistant message and set the turn's outcome to cancelled.
 - **Rewind**: Grok Build has a `/rewind` that waits for the next prompt.
@@ -274,8 +277,8 @@ it, and in Grok Build when it goes back to one that it has open.
   0.3 s while it grows, in its own Markdown. A tool is there from its call on,
   also while it asks. A command that goes on in the background keeps its step
   open until it ends.
-- **Permission**: the step stayed open while it asked. "No" to a command ends the
-  turn, and so reads as `Stopped`.
+- **Permission**: the step stayed open while it asked, with the `status` 9. "No" to a
+  command ends the turn, and so reads as `Stopped`.
 - **Interruption**: the partial answer stays, and the turn's end says that the user
   cancelled it.
 - **Compaction** (`/compact`): a step of type 23. It shows as a `compact` step; the
@@ -498,6 +501,51 @@ A question the agent asks is the `Action` that is not `done` while the
 session's status is `blocked`. Its choices are only on the screen; the hub
 reads them from there ([terminals.md](terminals.md#what-the-hub-makes-out)).
 
+### The step it asks about
+
+On a low screen a long command is not whole. Recorded at 80 by 24, with a command of
+200 lines and one of 2000 characters in a line:
+
+| Agent | What its screen shows |
+| --- | --- |
+| Claude Code 2.1.358 | the last rows, and `↑ 189 more lines` below the answers |
+| Codex 0.178 | the first rows, and `[… 206 lines] ⌃a view all`. Of a change only the file |
+| omp 19.8 | the first row, `Command: rm -rf one …` |
+| opencode 1.19 | seven rows, and not that there are more |
+| Grok Build 2.0.25 | three rows and `…` |
+| Antigravity 1.6.4 | four rows and `⋯ (196 lines hidden)`, or `...` at the end of a long line |
+| pi 1.11 | what its extension says, from the start, down to the last row: neither the answers nor the keys |
+
+So the hub takes the command, or the change as a patch, from the step in the
+transcript (`crates/mphantd/src/transcript/pending.rs`), but only if it is
+certainly the one that is asked about, as the wrong command on a card is worse
+than a short one:
+
+- It goes on: it has no result, since the user's last words, in the conversation of
+  the session or of a subagent at work.
+- It is of the same kind, and everything the screen shows stands in it, in this order,
+  from its start or up to its end where that shows. Between two rows any white space
+  counts, or none; in a row, only what is there. Of a change the file and the lines
+  have to fit.
+- No other step that goes on fits as well, unless it says the same. omp
+  (`tool_approval_requested`, `tool_approval_resolved`) and Antigravity write down
+  which one they ask about, and then only that counts.
+- It was not asked about before. A question that comes up right after an answer and
+  looks the same may be about a step that is not written down yet.
+- A part of a command counts only once the question has stood for 0.3 s, as a step may
+  be written down a little later than it is asked about.
+
+A step that is not there is looked for again for a second. After that the question goes
+out with what the screen has, `cut` unless that is all of it. It is `cut` as well when
+the transcript has other steps of the kind and none of them fits.
+
+Devices ask again and again while an agent waits. The first question of a session reads
+at most the last 8 MiB of its transcript, as following it does. After that only what was
+added is read: when nothing was, that is a file opened and its size looked at, or
+SQLite's count of changes, and then the line or the row of each step that goes on. So
+that no transcript is read twice, what was read of it stays in memory (1000 messages
+at most) as long as the session has this conversation.
+
 ### Steps
 
 A `Step` says in a line what an agent did:
@@ -605,7 +653,8 @@ reads at most the last 8 MiB of a file when following starts (Claude Code's
 bookkeeping makes a 1 MiB tail a handful of turns), at most 4 MiB per poll,
 skips lines over 8 MiB, keeps 1000 messages per session, cuts a message at
 32 K characters and a title at 160, and follows only sessions a connection
-asked for, stopping when none does.
+asked for, stopping when none does. The same goes for a session whose agent asks
+something, and its subagents at work, when a device wants to know what.
 
 ## Failure modes
 

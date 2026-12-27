@@ -1,0 +1,31 @@
+# Grok Build 2.0.25: asks whether it may run a command of 200 lines
+reads Plain, input 11-22 dialog
+holds [null,null]
+cursor 9 63 default hidden
+alternate true
+title ⚠ Action required - ⠦ - Build it… - go groklong - grok
+---
+
+  main /p/t/mph-recorded-grok/work                     15 / 200k │ [Dashboard]
+
+
+     ❯ go groklong                                                  10:48 PM
+
+
+
+
+   ◆ Build it… 1.3s                                         3.7s ⇣15 [↓][stop]
+
+  ┃  ›  Build it
+  ┃  │ rm -rf precious
+  ┃  │ echo step 2 of the build
+  ┃  │ echo step 3 of the build
+  ┃  …
+  ┃  Auto-review couldn't review this action.  Ctrl+F to expand
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: rm -rf
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+
+  2/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+f:expand     [unified]
+

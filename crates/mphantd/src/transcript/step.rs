@@ -159,6 +159,55 @@ pub(crate) struct Detail {
     pub cut: bool,
 }
 
+/// What a call does once the user allows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Act {
+    Command(String),
+    Change {
+        files: Vec<String>,
+        /// The lines that are changed, with those around them as far as the
+        /// call has them, before and after.
+        old: String,
+        new: String,
+        /// The same as a device shows it.
+        patch: String,
+    },
+    /// Anything else: its arguments as a person reads them.
+    Other(String),
+}
+
+impl Act {
+    /// All of it as a device is sent it, and whether it was too long for that.
+    pub fn told(&self) -> (String, bool) {
+        let (Self::Command(text) | Self::Change { patch: text, .. } | Self::Other(text)) = self;
+        let text = visible(text);
+        let cut = text.len() > MAX_STEP_BYTES;
+        (head(text), cut)
+    }
+
+    fn change(files: &[FilePatch], cwd: Option<&str>) -> Self {
+        let lines = files.iter().flat_map(|file| &file.hunks);
+        let lines = lines.flat_map(|hunk| &hunk.lines);
+        let (mut old, mut new) = (String::new(), String::new());
+        for line in lines {
+            let (sign, text) = line.split_at_checked(1).unwrap_or((" ", line));
+            for (side, other) in [(&mut old, "+"), (&mut new, "-")] {
+                if sign != other {
+                    side.push_str(text);
+                    side.push('\n');
+                }
+            }
+        }
+        let sides = files.iter().flat_map(|file| [&file.from, &file.to]);
+        Self::Change {
+            files: sides.flatten().cloned().collect(),
+            old,
+            new,
+            patch: patch::render(files, cwd),
+        }
+    }
+}
+
 /// A call and its result as the transcript has them.
 #[derive(Default)]
 pub(super) struct Record {
@@ -171,6 +220,37 @@ pub(super) struct Record {
 }
 
 impl Record {
+    /// What the call does, more than one thing if it is a script; none for one
+    /// whose words cannot be read.
+    pub(super) fn acts(&self, cwd: Option<&str>) -> Vec<Option<Act>> {
+        if self.tool.is_empty() {
+            return vec![None];
+        }
+        let (kind, given) = read(&self.tool, &self.input);
+        if let Value::String(code) = &self.input
+            && code.contains("tools.")
+        {
+            return scripted(code, cwd);
+        }
+        let text = || readable(&self.input);
+        vec![Some(match (given, kind) {
+            (Given::Command(command), _) => Act::Command(command),
+            (Given::Change(files), _) => Act::change(&files, cwd),
+            // In a format of its harness's own.
+            (Given::Other, StepKind::Edit) => {
+                let named = || patch::named(patch_text(&self.input).unwrap_or_default());
+                let file = path(&self.input).map(|path| vec![path.to_owned()]);
+                Act::Change {
+                    files: file.unwrap_or_else(named),
+                    old: text(),
+                    new: text(),
+                    patch: text(),
+                }
+            }
+            (Given::Other, _) => Act::Other(text()),
+        })]
+    }
+
     pub(super) fn detail(self, cwd: Option<&str>) -> Detail {
         let input = if self.changed.is_empty() {
             match read(&self.tool, &self.input).1 {
@@ -257,6 +337,26 @@ fn script(code: &str) -> (StepKind, Given) {
         Some(_) if more => (StepKind::Run, Given::Command(code.trim().to_owned())),
         Some(kind) => (kind, Given::Other),
     }
+}
+
+/// What the tools do that a Codex `exec` script calls, those that may ask.
+fn scripted(code: &str, cwd: Option<&str>) -> Vec<Option<Act>> {
+    const CALLS: &str = "tools.";
+    let calls = code.match_indices(CALLS).filter_map(|(at, _)| {
+        let (name, given) = code[at + CALLS.len()..].split_once('(')?;
+        match kind_of(name) {
+            // It goes on with a command that was allowed.
+            _ if name == "write_stdin" => None,
+            StepKind::Run => Some(patch::property(given, "cmd").map(Act::Command)),
+            StepKind::Edit => {
+                let files =
+                    patch::literal(given.trim_start()).and_then(|text| patch::envelope(&text));
+                Some(files.map(|files| Act::change(&files, cwd)))
+            }
+            _ => None,
+        }
+    });
+    calls.collect()
 }
 
 /// What the harnesses call their tools, without case and punctuation.

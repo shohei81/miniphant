@@ -1,0 +1,395 @@
+//! What a session's agent asks: read from its screen, with the whole of what it
+//! wants to do from its transcript.
+//!
+//! Two questions may look the same, as the screen shows only a part of a long
+//! command. So each has a number, and a step that was asked about once counts
+//! for no later question: until the transcript says that it ended, that may be
+//! about another one that is not written down yet.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::Result;
+use mphant_protocol::{Question, SessionStatus};
+use tokio::task::spawn_blocking;
+use tokio::time::sleep;
+
+use super::live::{Agent, Live, millis};
+use super::{Terminal, Terminals};
+use crate::question::{self, Asked, Found};
+use crate::transcript::{Act, Pending, Reference, Subagents};
+
+/// How long a question has to stand before a step counts for it of which the
+/// screen shows only a part: the one that it is about may be written down a
+/// little later than another one that looks the same.
+const SETTLES: Duration = Duration::from_millis(300);
+/// How long its step may take to be written down, before the question is told
+/// without it.
+const LATE: Duration = Duration::from_secs(1);
+/// How often it is looked for meanwhile.
+const PAUSE: Duration = Duration::from_millis(100);
+/// How long an agent may take to put away a question that was answered. One
+/// that still stands then is another one.
+const LEAVES: Duration = Duration::from_secs(1);
+/// How long an agent that prints nothing may still react to a key.
+const REACTS: Duration = Duration::from_secs(3);
+/// How long an answer in the terminal, of which nobody knows to what, keeps
+/// steps from counting that do not say when they began.
+const DOUBTS: Duration = Duration::from_secs(10);
+/// How many steps that were asked about are remembered.
+const PAST: usize = 64;
+
+/// The questions of one session.
+#[derive(Default)]
+pub(super) struct Questions {
+    now: Option<One>,
+    /// The number of the last one.
+    last: u64,
+    /// The steps that those before were about, the latest last.
+    past: Vec<String>,
+    /// When a question was answered of which it is not known what it was about.
+    unknown: Option<SystemTime>,
+}
+
+struct One {
+    number: u64,
+    /// What it says: [`Asked::sign`].
+    sign: String,
+    since: Instant,
+    /// When a key was typed that may have answered it.
+    answered: Option<Instant>,
+    /// The step it is about.
+    step: Option<String>,
+}
+
+/// Whether `bytes` may answer a question: anything but keys that move a mark,
+/// and what a terminal says itself of its mouse, its focus or its colours.
+fn answers(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some((&byte, after)) = rest.split_first() {
+        let (0x1b, Some((&kind, tail))) = (byte, after.split_first()) else {
+            if byte == b'\t' {
+                rest = after;
+                continue;
+            }
+            return true;
+        };
+        // Up to where the sequence ends, and whether that is no key's.
+        let end = match kind {
+            b'[' => {
+                let end = tail.iter().position(|byte| (b'@'..=b'~').contains(byte));
+                end.filter(|&end| !matches!(tail[end], b'u' | b'~'))
+            }
+            b'O' => tail.first().filter(|key| **key != b'M').map(|_| 0),
+            b']' | b'P' => tail.iter().position(|byte| matches!(byte, 0x07 | b'\\')),
+            _ => None,
+        };
+        let Some(end) = end else {
+            return true;
+        };
+        rest = &tail[end + 1..];
+    }
+    false
+}
+
+impl Questions {
+    /// `bytes` were typed while a question stood.
+    pub fn typed(&mut self, bytes: &[u8]) {
+        if !answers(bytes) {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(one) = &mut self.now {
+            one.answered.get_or_insert(now);
+        }
+        if self.now.as_ref().is_none_or(|one| one.step.is_none()) {
+            self.unknown = Some(SystemTime::now());
+        }
+    }
+
+    /// The question does not stand any more.
+    pub fn gone(&mut self) {
+        let step = self.now.take().and_then(|one| one.step);
+        if let Some(step) = step {
+            if self.past.len() == PAST {
+                self.past.remove(0);
+            }
+            self.past.push(step);
+        }
+    }
+
+    /// One that says `sign` stands at `now`, first seen at `since`. `printed`:
+    /// when its agent last did so.
+    fn stands(
+        &mut self,
+        sign: String,
+        since: Instant,
+        printed: Option<Instant>,
+        now: Instant,
+    ) -> &One {
+        let left = self.now.as_ref().is_some_and(|one| {
+            one.answered.is_some_and(|at| {
+                let reacted = printed.is_some_and(|printed| printed > at);
+                reacted && (one.sign != sign || now.saturating_duration_since(at) >= LEAVES)
+            })
+        });
+        let since = if left { now } else { since };
+        if left {
+            self.gone();
+        }
+        let last = &mut self.last;
+        let one = self.now.get_or_insert_with(|| {
+            // An earlier hub gave out numbers, too.
+            *last = (*last + 1).max(millis(SystemTime::now()));
+            One {
+                number: *last,
+                sign: String::new(),
+                since,
+                answered: None,
+                step: None,
+            }
+        });
+        // It may only have been drawn anew, for another size.
+        one.sign = sign;
+        one
+    }
+
+    /// The question was answered just now, which its agent may not have seen.
+    pub fn is_answered(&self) -> bool {
+        let at = self.now.as_ref().and_then(|one| one.answered);
+        at.is_some_and(|at| at.elapsed() < REACTS)
+    }
+
+    /// Whether the question may be about `step`, which it looks like. It is
+    /// from then on.
+    fn is_about(&mut self, step: &Pending) -> bool {
+        let Some(one) = &mut self.now else {
+            return false;
+        };
+        if one.step.as_ref() == Some(&step.key) {
+            return true;
+        }
+        let doubtful = self.unknown.is_some_and(|at| match step.began {
+            Some(began) => u64::try_from(began).unwrap_or(0) <= millis(at),
+            None => at.elapsed().is_ok_and(|since| since < DOUBTS),
+        });
+        if doubtful || self.past.contains(&step.key) {
+            return false;
+        }
+        one.step = Some(step.key.clone());
+        true
+    }
+}
+
+/// What a session's agent asks at one moment.
+struct Now {
+    asked: Asked,
+    number: u64,
+    since: Instant,
+    /// Its conversation, and what knows of those of its subagents.
+    conversation: Option<Reference>,
+    subagents: Option<Arc<Mutex<Subagents>>>,
+}
+
+impl Live {
+    fn asks_now(&mut self) -> Option<Now> {
+        if self.status.told() != SessionStatus::Blocked {
+            return None;
+        }
+        let asked = self.asked()?;
+        let agent = self.agent.as_ref();
+        let session = agent
+            .filter(|agent| agent.chats())
+            .and_then(Agent::conversation);
+        let conversation = session.map(|session| Reference {
+            session: Some(session),
+            cwd: self.cwd.clone(),
+        });
+        let crew = agent.and_then(|agent| agent.crew.as_ref());
+        let subagents = crew.map(|crew| crew.reader());
+        let now = Instant::now();
+        let since = self.asking.unwrap_or(now);
+        let printed = self.last_printed();
+        let one = self.questions.stands(asked.sign(), since, printed, now);
+        Some(Now {
+            number: one.number,
+            since: one.since,
+            asked,
+            conversation,
+            subagents,
+        })
+    }
+}
+
+impl Now {
+    /// As a device is told it: with all of what `act` does, else with what the
+    /// screen has.
+    fn told(self, act: Option<&Act>) -> Question {
+        let mut question = match act {
+            Some(act) => self.asked.whole(act),
+            None => self.asked.question,
+        };
+        question.seen = question::fingerprint(&question, self.number);
+        question
+    }
+}
+
+impl Terminals {
+    /// What the session waits for: as its screen shows it now, and all of what
+    /// it wants to do where its transcript tells that for certain.
+    pub async fn question(&self, session: &str) -> Result<Option<Question>> {
+        let terminal = self.terminal(session)?;
+        self.asked(&terminal).await
+    }
+
+    pub(super) async fn asked(&self, terminal: &Arc<Terminal>) -> Result<Option<Question>> {
+        let begun = Instant::now();
+        loop {
+            let Some(now) = terminal.live().asks_now() else {
+                return Ok(None);
+            };
+            let (Some(shown), Some(conversation)) = (&now.asked.shown, &now.conversation) else {
+                return Ok(Some(now.told(None)));
+            };
+            let stood = now.since.elapsed();
+            if !shown.is_whole() && stood < SETTLES {
+                sleep(SETTLES - stood).await;
+                continue;
+            }
+            let (subagents, conversation) = (now.subagents.clone(), conversation.clone());
+            let steps = self.steps(terminal, conversation, subagents).await?;
+            let found = shown.find(&steps);
+            let same = |then: &Now| (then.number, &then.asked) == (now.number, &now.asked);
+            let step = {
+                let mut live = terminal.live();
+                // It may have gone on meanwhile.
+                let still = live.asks_now().as_ref().is_some_and(same);
+                match found {
+                    Found::Step(step) if still && live.questions.is_about(step) => Some(step),
+                    _ => None,
+                }
+            };
+            if step.is_none() && begun.elapsed() < LATE && now.since.elapsed() < LATE {
+                sleep(PAUSE).await;
+                continue;
+            }
+            let other = found == Found::Other;
+            let mut question = now.told(step.and_then(|step| step.act.as_ref()));
+            question.cut |= other;
+            return Ok(Some(question));
+        }
+    }
+
+    /// What its agent and the subagents at work for it have begun.
+    async fn steps(
+        &self,
+        terminal: &Arc<Terminal>,
+        conversation: Reference,
+        subagents: Option<Arc<Mutex<Subagents>>>,
+    ) -> Result<Vec<Pending>> {
+        let (this, terminal) = (self.clone(), terminal.clone());
+        let read = spawn_blocking(move || {
+            let roots = &this.0.setup.transcripts;
+            let mut conversations = vec![conversation];
+            if let Some(subagents) = subagents {
+                let mut subagents = subagents.lock().expect("subagents lock");
+                subagents.read(roots, false);
+                conversations.extend(subagents.at_work_in());
+            }
+            let mut steps = terminal.steps.lock().expect("steps lock");
+            steps.read(&conversations, roots)
+        });
+        Ok(read.await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(key: &str, began: Option<i64>) -> Pending {
+        Pending {
+            key: key.to_owned(),
+            tool: "Bash".to_owned(),
+            act: Some(Act::Command("make".to_owned())),
+            began,
+            asked: false,
+        }
+    }
+
+    #[test]
+    fn only_keys_that_answer_count_as_an_answer() {
+        for bytes in [
+            &b"1"[..],
+            b"\r",
+            b"\x1b",
+            b"y",
+            b"\x1b[13u",
+            b"\x1bOM",
+            b"\x1b[B\r",
+        ] {
+            assert!(answers(bytes), "{bytes:?}");
+        }
+        for bytes in [
+            &b""[..],
+            b"\x1b[A\x1b[B",
+            b"\x1bOB",
+            b"\t",
+            b"\x1b[I",
+            b"\x1b[<0;10;5M",
+            b"\x1b]11;rgb:0/0/0\x07",
+        ] {
+            assert!(!answers(bytes), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_that_looks_like_the_answered_one_is_another_one() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut questions = Questions::default();
+        let number = |questions: &mut Questions, sign: &str, printed, now| {
+            questions
+                .stands(sign.to_owned(), start, Some(printed), now)
+                .number
+        };
+        let first = number(&mut questions, "make", start, start);
+        assert!(questions.is_about(&step("a", None)));
+        // Drawn anew for another size it is the same, and so is its step.
+        assert_eq!(number(&mut questions, "mak", after(50), after(50)), first);
+        assert_eq!(number(&mut questions, "make", after(60), after(60)), first);
+
+        questions.typed(b"1");
+        let typed = questions.now.as_ref().unwrap().answered.unwrap();
+        let after = |ms| typed + Duration::from_millis(ms);
+        assert!(questions.is_answered());
+        // It may still be on the screen for a moment.
+        assert_eq!(number(&mut questions, "make", after(5), after(100)), first);
+        assert_eq!(number(&mut questions, "make", typed, after(5000)), first);
+        let second = number(&mut questions, "make", after(5), after(1000));
+        assert_ne!(second, first);
+        // Until its own step is written down, the first one's is there alone.
+        assert!(!questions.is_about(&step("a", None)));
+        assert!(questions.is_about(&step("b", None)));
+
+        // Another one shows at once.
+        questions.typed(b"1");
+        let typed = questions.now.as_ref().unwrap().answered.unwrap();
+        let soon = typed + Duration::from_millis(5);
+        assert!(![first, second].contains(&number(&mut questions, "ls", soon, soon)));
+        assert!(!questions.is_about(&step("b", None)));
+    }
+
+    #[test]
+    fn what_was_answered_unseen_leaves_the_steps_before_in_doubt() {
+        let mut questions = Questions::default();
+        // Nobody had asked what it is.
+        questions.typed(b"y");
+        let now = Instant::now();
+        questions.stands("make".to_owned(), now, None, now);
+        let at = |later: i64| Some(millis(SystemTime::now()) as i64 + later);
+        assert!(!questions.is_about(&step("a", at(-1000))));
+        assert!(!questions.is_about(&step("b", None)));
+        assert!(questions.is_about(&step("c", at(1000))));
+    }
+}

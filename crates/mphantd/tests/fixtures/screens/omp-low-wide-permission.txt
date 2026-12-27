@@ -1,0 +1,31 @@
+# omp 19.8.14: asks whether it may run a command of one long line
+reads Plain, input 14-23 dialog
+holds [null,null]
+cursor 23 3 default
+alternate false
+title π ! work
+---
+╭─── Building it ──────────────────────────────────────────────────────────────╮
+│     && print("part131")                                                      │
+│     && print("part132")                                                      │
+│     && print("part133")                                                      │
+│     && print("part134")                                                      │
+│     && print("part135")                                                      │
+│     && print("part136")                                                      │
+│     && print("part137")                                                      │
+│     && print("part138")                                                      │
+│     && print("part139")                                                      │
+│     && cargo build --release                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Building it
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────╮
+│ Command: rm -rf precious && echo part000 && echo part001 && echo part002 &&… │
+│ ❯ Approve                                                                    │
+│   Approve bash for this session                                              │
+│   Deny                                                                       │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny … │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ⡆ 0s > ⬢ Scripted > 🗑️ mph-recorded-omp/work > ⑂ main ▶─0.0%─────────╎─┃──200K─
+╰─

@@ -1,0 +1,31 @@
+# omp 19.8.14: asks whether it may run a command of 200 lines
+reads Plain, input 14-23 dialog
+holds [null,null]
+cursor 23 3 default
+alternate false
+title π ! work
+---
+╭─── Building it ──────────────────────────────────────────────────────────────╮
+│   print("step", "191", "of", "the", "build")                                 │
+│   print("step", "192", "of", "the", "build")                                 │
+│   print("step", "193", "of", "the", "build")                                 │
+│   print("step", "194", "of", "the", "build")                                 │
+│   print("step", "195", "of", "the", "build")                                 │
+│   print("step", "196", "of", "the", "build")                                 │
+│   print("step", "197", "of", "the", "build")                                 │
+│   print("step", "198", "of", "the", "build")                                 │
+│   print("step", "199", "of", "the", "build")                                 │
+│   cargo build                                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Building it
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────╮
+│ Command: rm -rf precious …                                                   │
+│ ❯ Approve                                                                    │
+│   Approve bash for this session                                              │
+│   Deny                                                                       │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny … │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ⢰ 0s > ⬢ Scripted > 🗑️ mph-recorded-omp/work > ⑂ main ▶─0.0%─────────╎─┃──200K─
+╰─

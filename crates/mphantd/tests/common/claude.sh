@@ -94,6 +94,32 @@ while IFS= read -r line; do
     IFS= read -rsn1 key
     printf '\033[H\033[2Jpicked %s\n' "$key"
     ;;
+  'permit long')
+    # Two commands one after the other, taller than its screen, which shows the
+    # same end of both. The second is written down only once there is `written`.
+    note user "$line"
+    steps=$(printf '\\necho step %s' $(seq 2 199))
+    long() { # its beginning, and the key
+      entry assistant "{\"type\":\"tool_use\",\"id\":\"$2\",\"name\":\"Bash\",\"input\":{\"command\":\"$1$steps\\ncargo build\"}}" 0
+    }
+    asks() {
+      printf '\033[H\033[2J'
+      printf ' │ echo step %s\n' $(seq 184 199)
+      printf ' │ cargo build\n'
+      printf '╌%.0s' $(seq 80)
+      printf '\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 189 more lines\n tab to amend · esc to cancel'
+      printf '\033[3A\r\033[1C'
+    }
+    long 'rm -rf one' l1
+    asks
+    IFS= read -rsn1 one
+    asks
+    until [ -e written ]; do sleep 0.05; done
+    entry user '{"type":"tool_result","tool_use_id":"l1","content":"done"}' 2
+    long 'rm -rf two' l2
+    IFS= read -rsn1 two
+    printf '\033[H\033[2Jpicked %s and %s\n' "$one" "$two"
+    ;;
   list)
     note user "$line"
     entry assistant '{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}' 0

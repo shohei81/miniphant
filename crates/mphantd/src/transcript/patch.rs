@@ -491,14 +491,54 @@ pub(super) fn of_details(details: &Value, path: Option<&str>) -> Vec<FilePatch> 
     }
 }
 
+/// The string that the property `name` has in the JavaScript object `text`
+/// begins with. None as well when it is put together from several.
+pub(super) fn property(text: &str, name: &str) -> Option<String> {
+    let mut rest = text.trim_start().strip_prefix('{')?;
+    loop {
+        rest = rest.trim_start_matches([',', ' ', '\n', '\t', '\r']);
+        let (key, after) = match string(rest) {
+            Some(key) => key,
+            None => {
+                let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')?;
+                (rest[..end].to_owned(), &rest[end..])
+            }
+        };
+        let value = after.trim_start().strip_prefix(':')?.trim_start();
+        let ends = |rest: &str| rest.trim_start().starts_with([',', '}']);
+        if let Some((text, after)) = string(value).filter(|(_, after)| ends(after)) {
+            let plain = !value.starts_with('`') || !text.contains("${");
+            if key == name {
+                return Some(text).filter(|_| plain);
+            }
+            rest = after;
+            continue;
+        }
+        if key == name {
+            return None;
+        }
+        // A number, a word or a list of strings.
+        let end = match value.strip_prefix('[') {
+            Some(_) => value.find(']')? + 1,
+            None => value.find([',', '}', '(', '{', '"', '\'', '`'])?,
+        };
+        rest = Some(&value[end..]).filter(|rest| ends(rest))?;
+    }
+}
+
 /// The JavaScript string `text` begins with.
 pub(super) fn literal(text: &str) -> Option<String> {
+    string(text).map(|(text, _)| text)
+}
+
+/// The JavaScript string `text` begins with, and what follows it.
+fn string(text: &str) -> Option<(String, &str)> {
     let mut chars = text.chars();
     let quote = chars.next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
     let mut out = String::new();
     loop {
         match chars.next()? {
-            c if c == quote => return Some(out),
+            c if c == quote => return Some((out, chars.as_str())),
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
                 't' => out.push('\t'),

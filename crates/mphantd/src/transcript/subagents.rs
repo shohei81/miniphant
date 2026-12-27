@@ -276,6 +276,19 @@ impl Subagents {
         self.at_work(Instant::now()).len() as u32
     }
 
+    /// The conversations of those at work.
+    pub fn at_work_in(&self) -> Vec<Reference> {
+        let working = self.at_work(Instant::now());
+        let conversation = |id| self.all.get(id)?.conversation.clone();
+        let conversations = working.into_iter().filter_map(conversation);
+        conversations
+            .map(|session| Reference {
+                session: Some(session),
+                cwd: self.reference.cwd.clone(),
+            })
+            .collect()
+    }
+
     /// The conversations of those that have one, by [`Subagent::id`].
     pub fn conversations(&self) -> HashMap<String, AgentSession> {
         let known = self.all.iter();

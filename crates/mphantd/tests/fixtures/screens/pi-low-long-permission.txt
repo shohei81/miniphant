@@ -1,0 +1,31 @@
+# pi 1.11.0: an extension asks whether it may run a command of 200 lines
+reads Plain, input 1-23 dialog
+holds [null,null]
+cursor 23 79 default hidden
+alternate true
+title π - work
+---
+
+────────────────────────────────────────────────────────────────────────────────
+
+ Dangerous command:
+
+   rm -rf precious
+ echo step 2 of the build
+ echo step 3 of the build
+ echo step 4 of the build
+ echo step 5 of the build
+ echo step 6 of the build
+ echo step 7 of the build
+ echo step 8 of the build
+ echo step 9 of the build
+ echo step 10 of the build
+ echo step 11 of the build
+ echo step 12 of the build
+ echo step 13 of the build
+ echo step 14 of the build
+ echo step 15 of the build
+ echo step 16 of the build
+ echo step 17 of the build
+ echo step 18 of the build
+ echo step 19 of the build

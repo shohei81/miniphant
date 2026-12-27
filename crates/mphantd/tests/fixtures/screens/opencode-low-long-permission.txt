@@ -1,0 +1,32 @@
+# opencode 1.19.0: asks whether it may run a command of 200 lines
+reads Plain, input 8-22 dialog
+holds [null,null]
+cursor 22 78 block hidden
+alternate true
+title OC | Hi there.
+chosen Allow once
+---
+       echo step 196 of the build
+       echo step 197 of the build
+       echo step 198 of the build
+       echo step 199 of the build
+       cargo build
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  △ Permission required
+  ┃    # Shell command
+  ┃
+  ┃  $ rm -rf precious
+  ┃  echo step 2 of the build
+  ┃  echo step 3 of the build
+  ┃  echo step 4 of the build
+  ┃  echo step 5 of the build
+  ┃  echo step 6 of the build
+  ┃  echo step 7 of the build
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject  ctrl+f fullscreen  ⇆ select  enter con
+  ┃
+

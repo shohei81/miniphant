@@ -1,0 +1,31 @@
+# agy 1.6.4: asks whether it may run a command of 200 lines
+reads Plain, input 4-23 dialog
+holds [null,null]
+cursor 23 0 default hidden
+alternate false
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+> go agylong
+
+● Ran (rm -rf precious echo step 2 of the build echo s...) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   rm -rf precious
+   echo step 2 of the build
+   echo step 3 of the build
+   echo step 4 of the build
+   ⋯ (196 lines hidden)
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'rm
+-rf precious'
+  3. Yes, and always allow for commands that start with 'rm -rf precious'
+(Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents

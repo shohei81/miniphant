@@ -10,8 +10,8 @@ use mphant_protocol::ChatMessage;
 use serde_json::Value;
 
 use super::find::{codex_history, codex_newer};
-use super::messages::{Changes, Event, Place, Spot, Transcript};
-use super::step::Detail;
+use super::messages::{Changes, Event, Open, Place, Spot, Transcript};
+use super::step::{Detail, Record};
 use super::{FIRST_READ, Format, LOOK_AGAIN, MAX_LINE, STEP_READ, Source};
 use super::{agy, claude, codex, grok, omp, opencode};
 
@@ -105,6 +105,14 @@ impl Follow {
         }
     }
 
+    /// The steps that go on in `transcript`, which this read.
+    pub(super) fn open(&self, transcript: &Transcript) -> Vec<Open> {
+        match self {
+            Self::Grok(reading) => reading.open(),
+            _ => transcript.open(),
+        }
+    }
+
     /// Whether the next read has more, though nothing is written meanwhile.
     pub(super) fn is_behind(&self) -> bool {
         matches!(self, Self::Lines(lines) if lines.behind)
@@ -149,8 +157,12 @@ impl Store {
     /// Reads what `step` was given and what came of it. None when it is not
     /// there any more.
     pub(super) fn detail(&self, step: &Place, cwd: Option<&str>) -> Result<Option<Detail>> {
+        Ok(self.record(step)?.map(|record| record.detail(cwd)))
+    }
+
+    pub(super) fn record(&self, step: &Place) -> Result<Option<Record>> {
         let key = step.key.as_str();
-        let record = match self {
+        Ok(match self {
             Self::Lines {
                 format,
                 path,
@@ -174,8 +186,7 @@ impl Store {
             Self::Other(Source::Grok { db }) => grok::record(db, step)?,
             Self::Other(Source::Agy { db }) => agy::record(db, key)?,
             Self::Other(Source::File(..)) => None,
-        };
-        Ok(record.map(|record| record.detail(cwd)))
+        })
     }
 }
 

@@ -37,12 +37,13 @@ const TOOL_CALL: i64 = 132;
 
 /// `CortexStepStatus`: of what goes on, and of what did not go well.
 const GOES_ON: &[i64] = &[
-    1,  // pending
-    2,  // running
-    8,  // generating
-    9,  // waiting for the user
-    11, // queued
+    1, // pending
+    2, // running
+    8, // generating
+    WAITS, 11, // queued
 ];
+/// It waits for the user.
+const WAITS: i64 = 9;
 const FAILED: &[i64] = &[
     6,  // canceled
     7,  // error
@@ -257,7 +258,7 @@ pub(super) fn events(
             call = call.ended(failed, took, lines);
         }
         events.push(Event::Put {
-            key,
+            key: key.clone(),
             at,
             role: Role::Action,
             text: step::title(tool, &input),
@@ -266,6 +267,8 @@ pub(super) fn events(
             call: Some(Box::new(call)),
             spot: None,
         });
+        let on = status == WAITS;
+        events.push(Event::Asks { key, on });
         return;
     }
     match kind {

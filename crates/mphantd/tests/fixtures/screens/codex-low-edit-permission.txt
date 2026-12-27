@@ -1,0 +1,31 @@
+# codex-cli 0.178.0: asks whether it may write a file of 200 lines
+reads Plain, input 13-23 dialog
+holds [null,null]
+cursor 23 79 default hidden
+alternate true
+title [ . ] Action Required | go codexedit | work
+---
+     /private/tmp/mph-recorded-codex/work
+
+
+› go codexedit
+
+
+• Added new.txt (+200 -0)
+      1 +line 1
+      2 +line 2
+      3 +line 3
+    + Show details
+
+
+  Would you like to make the following edits?
+
+  Description: Apply proposed file edits
+  Destination: /private/tmp/mph-recorded-codex/work/new.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for these files (a)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

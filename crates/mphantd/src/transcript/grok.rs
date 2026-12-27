@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use super::messages::{
-    Changes, Event, Place, Spot, Transcript, acted, ended, failure, now, place, put, started,
+    Changes, Event, Open, Place, Spot, Transcript, acted, ended, failure, now, place, put, started,
     stopped,
 };
 use super::reader::Read;
@@ -130,6 +130,19 @@ fn changed(message: &Value) -> (Vec<patch::FilePatch>, Option<Lines>) {
     (files, lines)
 }
 
+/// The messages the conversation goes on with that are not in it yet, as JSON
+/// in the root itself: what the agent calls, until that has ended.
+fn pending(root: &[u8]) -> impl Iterator<Item = Value> {
+    wire::each(root, 4).filter_map(|message| serde_json::from_slice(message).ok())
+}
+
+/// The keys of the tools that `message` calls.
+fn calls(message: &Value) -> impl Iterator<Item = &str> {
+    let parts = message["content"].as_array().into_iter().flatten();
+    let calls = parts.filter(|part| part["type"] == "tool-call");
+    calls.filter_map(|part| part["toolCallId"].as_str())
+}
+
 /// The step at `place` in the store at `path`.
 pub(super) fn record(path: &Path, place: &Place) -> Result<Option<Record>> {
     let db = open_read_only(path)?;
@@ -137,7 +150,14 @@ pub(super) fn record(path: &Path, place: &Place) -> Result<Option<Record>> {
         let Some(Spot::Blob(hash)) = spot else {
             return Ok(None);
         };
-        Ok(blob(&db, hash)?.and_then(|blob| serde_json::from_slice(&blob).ok()))
+        let Some(blob) = blob(&db, hash)? else {
+            return Ok(None);
+        };
+        let key = place.key.as_str();
+        let message = serde_json::from_slice(&blob).ok();
+        // One that is pending stands in a root.
+        Ok(message
+            .or_else(|| pending(&blob).find(|message| calls(message).any(|call| call == key))))
     };
     let key = place.key.as_str();
     let Some(call) = message(&place.call)? else {
@@ -291,6 +311,8 @@ pub(super) struct Reading {
     listed: Vec<String>,
     /// The keys of what each message read made.
     made: HashMap<String, Vec<String>>,
+    /// The keys of the steps that the last root has as pending.
+    pending: Vec<String>,
 }
 
 impl Reading {
@@ -304,7 +326,22 @@ impl Reading {
             turns: HashMap::new(),
             listed: Vec::new(),
             made: HashMap::new(),
+            pending: Vec::new(),
         }
+    }
+
+    /// The steps that go on: they are in no message of the conversation yet.
+    pub(super) fn open(&self) -> Vec<Open> {
+        let open = self.pending.iter().map(|key| Open {
+            place: Place {
+                key: key.clone(),
+                call: Some(Spot::Blob(self.root.clone())),
+                result: None,
+            },
+            began: None,
+            asked: false,
+        });
+        open.collect()
     }
 
     pub(super) fn source(&self) -> Source {
@@ -323,6 +360,7 @@ impl Reading {
             turns,
             listed,
             made,
+            pending: going,
         } = self;
         let mut changes = Changes::default();
         let db = match db {
@@ -336,6 +374,9 @@ impl Reading {
         let Some(top) = blob(db, &latest)? else {
             return Ok(changes.read());
         };
+        *going = pending(&top)
+            .flat_map(|message| calls(&message).map(str::to_owned).collect::<Vec<_>>())
+            .collect();
         // The messages the root lists, by blob, each with its key:
         // the same message twice is two messages.
         let mut times: HashMap<String, usize> = HashMap::new();

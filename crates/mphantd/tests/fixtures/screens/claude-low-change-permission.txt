@@ -1,0 +1,31 @@
+# Claude Code 2.1.358: asks whether it may change a file
+reads Plain, input 1-23 dialog
+holds [null,null]
+cursor 18 1 default hidden
+alternate true
+title ✳ Claude Code
+---
+
+────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ old.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 18  18
+ 19  19
+ 20  20
+ 21 +x = abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcde
+    +fghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abc
+    +defghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij a
+    +bcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij
+    + abcdefghij abcdefghij abcdefghij
+ 22  21
+ 23  22
+ 24  23
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to old.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel

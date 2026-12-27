@@ -8,6 +8,7 @@
 //! looks for agents' transcripts. What a later hub must know is written onto
 //! the terminals themselves, as labels.
 
+mod asked;
 mod commands;
 mod live;
 mod mention;
@@ -183,6 +184,8 @@ struct Terminal {
     /// Held while text is submitted or its agent is told to use another model,
     /// so that the one does not mix with the other.
     submitting: tokio::sync::Mutex<()>,
+    /// What its agent has begun, read when that asks something.
+    steps: Mutex<transcript::Steps>,
 }
 
 impl Terminal {
@@ -916,11 +919,6 @@ impl Terminals {
         press(&host, &terminal, names)
     }
 
-    /// What the session waits for, as its screen shows it now.
-    pub fn question(&self, session: &str) -> Result<Option<Question>> {
-        Ok(self.terminal(session)?.live().question())
-    }
-
     /// Presses `names` if the session still asks what `seen` stands for,
     /// else returns what it asks now. Then types and sends `text`, if the
     /// answer is one that takes words.
@@ -933,12 +931,17 @@ impl Terminals {
     ) -> Result<Result<(), Option<Question>>> {
         let host = self.host()?;
         let terminal = self.terminal(session)?;
-        let question = terminal.live().question();
-        let Some(question) = question.filter(|question| question.seen == seen) else {
-            let now = terminal.live().question();
+        let now = self.asked(&terminal).await?;
+        let Some(question) = now.as_ref().filter(|question| question.seen == seen) else {
             return Ok(Err(now));
         };
         let Some(text) = text else {
+            // What stands there still was answered, perhaps on another device,
+            // and the next one may look the same.
+            let approves = question.kind == QuestionKind::Approval;
+            if approves && terminal.live().questions.is_answered() {
+                return Ok(Err(now));
+            }
             // omp leaves out what is pressed in the first moment of an
             // approval, as it may have been meant for its text field.
             let guards = {
@@ -948,11 +951,11 @@ impl Terminals {
                     .as_ref()
                     .is_some_and(|agent| agent.name() == "omp");
                 let stood = live.asking.map(|since| since.elapsed());
-                stood.filter(|_| omp && question.kind == QuestionKind::Approval)
+                stood.filter(|_| omp && approves)
             };
             if let Some(stood) = guards {
                 sleep(GUARDS.saturating_sub(stood)).await;
-                let now = terminal.live().question();
+                let now = self.asked(&terminal).await?;
                 if now.as_ref().is_none_or(|now| now.seen != seen) {
                     return Ok(Err(now));
                 }
@@ -1463,6 +1466,7 @@ impl Terminals {
             live: Mutex::new(live),
             read: watch::Sender::new(()),
             submitting: tokio::sync::Mutex::new(()),
+            steps: Mutex::default(),
         };
         terminals.insert(id, Arc::new(terminal));
     }

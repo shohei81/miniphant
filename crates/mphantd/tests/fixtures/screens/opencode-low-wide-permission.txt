@@ -1,0 +1,32 @@
+# opencode 1.19.0: asks whether it may run a command of one long line
+reads Plain, input 8-22 dialog
+holds [null,null]
+cursor 22 78 block hidden
+alternate true
+title OC | Hi there.
+chosen Allow once
+---
+       part123 && echo part124 && echo part125 && echo part126 && echo
+       part127 && echo part128 && echo part129 && echo part130 && echo
+       part131 && echo part132 && echo part133 && echo part134 && echo
+       part135 && echo part136 && echo part137 && echo part138 && echo
+       part139 && cargo build --release
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  △ Permission required
+  ┃    # Shell command
+  ┃
+  ┃  $ rm -rf precious && echo part000 && echo part001 && echo part002 &&
+  ┃  echo part003 && echo part004 && echo part005 && echo part006 && echo
+  ┃  part007 && echo part008 && echo part009 && echo part010 && echo
+  ┃  part011 && echo part012 && echo part013 && echo part014 && echo
+  ┃  part015 && echo part016 && echo part017 && echo part018 && echo
+  ┃  part019 && echo part020 && echo part021 && echo part022 && echo
+  ┃  part023 && echo part024 && echo part025 && echo part026 && echo
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject  ctrl+f fullscreen  ⇆ select  enter con
+  ┃
+

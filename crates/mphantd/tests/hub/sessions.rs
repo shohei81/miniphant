@@ -18,7 +18,7 @@ use mphant_protocol::{
 use mphant_term::{Screen, Size};
 use serde_json::json;
 use tokio::sync::mpsc::unbounded_channel;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::common::{Home, Hub, WAIT, at, pair};
 
@@ -766,6 +766,85 @@ async fn an_agent_is_prompted_followed_and_answered() {
         refused,
         "this session's conversation cannot be read; read its terminal instead"
     );
+}
+
+#[tokio::test]
+async fn a_command_taller_than_the_terminal_is_asked_about_whole() {
+    let home = Home::new("tall-question");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    laptop.done(prompt(&session, "hello")).await;
+    laptop.row("⏺ you said hello").await;
+    laptop.write("permit long\r").await;
+    laptop
+        .until("the question", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Blocked)
+        })
+        .await;
+    let question = || Command::Question {
+        session: session.clone(),
+    };
+    let answer = |seen: &str| Command::Answer {
+        session: session.clone(),
+        seen: seen.into(),
+        keys: vec!["1".into()],
+        text: None,
+    };
+    // None while its agent is about to draw the next one.
+    let asked = |answer| match answer {
+        ServerMessage::Question { question, .. } => question,
+        answer => panic!("{answer:?}"),
+    };
+    let whole = |first: &str| {
+        let steps: String = (2..200).map(|n| format!("echo step {n}\n")).collect();
+        format!("rm -rf {first}\n{steps}cargo build")
+    };
+    let first = asked(laptop.ask(question()).await).expect("a question");
+    assert_eq!(first.kind, QuestionKind::Approval);
+    assert_eq!(first.code, Some(whole("one")));
+    assert!(!first.cut);
+    // It is the same however often one asks.
+    assert_eq!(asked(laptop.ask(question()).await).as_ref(), Some(&first));
+
+    // The next one shows the same rows, and nobody knows yet what it is.
+    laptop.done(answer(&first.seen)).await;
+    let next = async {
+        loop {
+            let next = asked(laptop.ask(question()).await);
+            if let Some(next) = next.filter(|next| next.seen != first.seen) {
+                return next;
+            }
+            // Its answer goes nowhere but to the one that was shown.
+            asked(laptop.ask(answer(&first.seen)).await);
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let next = timeout(WAIT, next).await.expect("another question");
+    assert!(next.cut);
+    let code = next.code.as_deref().unwrap();
+    assert!(code.starts_with("echo step 184\n") && code.ends_with("cargo build"));
+    asked(laptop.ask(answer(&first.seen)).await);
+
+    std::fs::write(home.project().join("written"), "").unwrap();
+    let second = async {
+        loop {
+            let second = asked(laptop.ask(question()).await);
+            if let Some(second) = second.filter(|second| !second.cut) {
+                return second;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let second = timeout(WAIT, second).await.expect("the whole command");
+    assert_eq!(second.code, Some(whole("two")));
+    // What was allowed of it before was not all of it.
+    let refused = asked(laptop.ask(answer(&next.seen)).await);
+    assert_eq!(refused.as_ref(), Some(&second));
+    laptop.done(answer(&second.seen)).await;
+    laptop.row("picked 1 and 1").await;
 }
 
 #[tokio::test]

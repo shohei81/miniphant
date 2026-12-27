@@ -8,6 +8,10 @@
 //! where in the lines above them, and how one goes on from answer to answer,
 //! each harness has its own way, known from recorded screens.
 //!
+//! Of a long command or change the screen shows only a part, which is told
+//! beside the question ([`Shown`]), so that all of it can be taken from the
+//! agent's transcript ([`Asked::whole`]).
+//!
 //! A dialog with several questions is answered one after another: each step
 //! reads as a question of its own, and so does each tick in a list of which
 //! several can be picked, and the sending at the end.
@@ -16,7 +20,11 @@ use mphant_protocol::{Choice, ChoiceKind, Question, QuestionKind};
 use sha2::{Digest, Sha256};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::transcript::Act;
 use crate::typing::{Field, Look};
+pub(crate) use shown::{Found, Shown};
+
+mod shown;
 
 /// How many lines of a question's text are kept where nothing tells where
 /// it begins, the nearest the choices.
@@ -25,11 +33,77 @@ const MAX_TEXT_LINES: usize = 12;
 /// How far below the last choice hint lines may run.
 const MAX_FOOTER_LINES: usize = 4;
 
+/// A question as the screen has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// [`Question::seen`] is left empty.
+    pub question: Question,
+    /// What it shows of what the agent wants to do, where that can be looked
+    /// for in its transcript.
+    pub shown: Option<Shown>,
+}
+
+impl From<Question> for Asked {
+    fn from(question: Question) -> Self {
+        Self {
+            question,
+            shown: None,
+        }
+    }
+}
+
+impl Asked {
+    /// About something that the screen shows as `shown`.
+    fn about(mut question: Question, shown: Shown) -> Self {
+        question.cut = !shown.is_whole();
+        Self {
+            question,
+            shown: Some(shown),
+        }
+    }
+
+    /// The question with all of what the agent wants to do, which is `act`.
+    pub fn whole(mut self, act: &Act) -> Question {
+        let question = &mut self.question;
+        let (told, cut) = act.told();
+        match (act, &self.shown) {
+            // On the screen it stands among the lines around it.
+            (Act::Change { .. }, Some(shown)) if shown.is_whole() => {}
+            (Act::Command(command), Some(shown))
+                if let Some((beside, all)) = shown.beside(command) =>
+            {
+                question.text = beside;
+                question.code = Some(told);
+                question.cut = cut || !all;
+            }
+            _ => {
+                question.code = Some(told);
+                question.cut = cut;
+            }
+        }
+        self.question
+    }
+
+    /// What tells it from another question, whatever of it is marked and
+    /// however wide the screen is.
+    pub fn sign(&self) -> String {
+        let question = &self.question;
+        let labels = question.choices.iter().map(|choice| choice.label.as_str());
+        let parts = [
+            question.title.as_deref(),
+            Some(&question.text),
+            question.code.as_deref(),
+        ];
+        let parts = parts.into_iter().flatten().chain(labels);
+        parts.flat_map(str::split_whitespace).collect()
+    }
+}
+
 /// Reads what the harness `agent` asks. `None` when the screen shows nothing
 /// at all; a question whose choices cannot be made out has none.
-pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Question> {
+pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Asked> {
     let dialog = field.area.filter(|area| area.dialog);
-    let mut question = match dialog {
+    let mut asked = match dialog {
         Some(area) => {
             let rows = &look.rows[area.top.into()..=area.bottom.into()];
             match agent {
@@ -40,11 +114,12 @@ pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Question> 
                 "grok" => grok(rows),
                 "pi" => pi(rows),
                 "agy" => agy(rows),
-                _ => anything(rows),
+                _ => anything(rows).into(),
             }
         }
-        None => anything(&look.rows),
+        None => anything(&look.rows).into(),
     };
+    let question = &mut asked.question;
     if question.text.is_empty()
         && question.title.is_none()
         && question.code.is_none()
@@ -56,8 +131,15 @@ pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Question> 
     if takes_words(agent, look) && dialog.is_some() && !matches!(agent, "omp" | "pi") {
         question.choices.clear();
     }
-    question.seen = fingerprint(&question);
-    Some(question)
+    // What cannot be looked for may be shortened, too.
+    if asked.shown.is_none() && question.kind == QuestionKind::Approval {
+        let mut rows = question
+            .text
+            .lines()
+            .chain(question.code.iter().flat_map(|c| c.lines()));
+        question.cut |= rows.any(|row| shown::leaves_out(row) || row.ends_with('…'));
+    }
+    Some(asked)
 }
 
 /// The answer that takes words of one's own was picked, and the agent takes
@@ -108,8 +190,10 @@ fn anything(rows: &[String]) -> Question {
         top, mut choices, ..
     } = List::of(&lines, widest(&rows));
     let start = lines[..top].iter().rposition(|line| rule(line));
-    let start = start.map_or(0, |at| at + 1);
-    let kept = tidy(&lines[start.max(top.saturating_sub(MAX_TEXT_LINES))..top]);
+    let from = top.saturating_sub(MAX_TEXT_LINES);
+    let kept = tidy(&lines[start.map_or(0, |at| at + 1).max(from)..top]);
+    // Where nothing tells the beginning, a short text is all there is.
+    let cut = from > 0 && start.is_none_or(|at| at + 1 < from);
     if choices.iter().any(|choice| ticked(&choice.label).is_some()) {
         // How to send them is not known.
         choices.clear();
@@ -117,24 +201,28 @@ fn anything(rows: &[String]) -> Question {
     choices.retain(|choice| !choice.writes);
     let mut question = asks(kept, choices);
     approve(&mut question);
+    question.cut = cut && question.kind == QuestionKind::Approval;
     question
 }
 
 /// `Ask · Database`, or `Ask  Database ✔   Region   Submit` over several
 /// questions; else what it wants to do, words about it, the command or
-/// change between two dashed lines, and the question.
-fn claude(look: &Look, rows: &[String]) -> Question {
-    let lines: Vec<&str> = rows[1..].iter().map(String::as_str).collect();
+/// change between two dashed lines, and the question. The beginning of a long
+/// one is above the screen, and `↑ 189 more lines` below the answers says so.
+fn claude<'a>(look: &Look, rows: &'a [String]) -> Asked {
+    let begins = rows[0].starts_with('─') || rows[0].starts_with('▔');
+    let rows = &rows[usize::from(begins)..];
+    let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
     let List {
         top, choices, mark, ..
     } = List::of(&lines, widest(rows));
     let above = &lines[..top];
     let first = above.iter().position(|line| !line.trim().is_empty());
     let Some(first) = first else {
-        return asks(String::new(), choices);
+        return asks(String::new(), choices).into();
     };
     let head = above[first].trim();
-    if let Some(title) = head.strip_prefix("Ask") {
+    if let Some(title) = head.strip_prefix("Ask").filter(|_| begins) {
         let single = title.strip_prefix(" · ").map(str::to_owned);
         let mut question = asks(tidy(&above[first + 1..]), choices);
         question.title = single.or_else(|| look.tab.clone().filter(|tab| tab != "Submit"));
@@ -150,27 +238,54 @@ fn claude(look: &Look, rows: &[String]) -> Question {
             keys.push("enter".to_owned());
             Some((label.to_owned(), keys))
         });
-        return question;
+        return question.into();
     }
     let mut fences = (first..top).filter(|&row| above[row].starts_with('╌'));
-    let mut question = match (fences.next(), fences.next()) {
-        (Some(begin), Some(end)) => {
-            let mut text: Vec<&str> = above[first + 1..begin].to_vec();
-            text.extend(&above[end + 1..]);
-            let mut question = asks(tidy(&text), choices);
-            question.code = Some(tidy(&above[begin + 1..end]));
-            question.title = Some(head.to_owned());
-            question
+    let (begin, end) = match (fences.next(), fences.next_back()) {
+        (Some(begin), Some(end)) => (Some(begin), end),
+        (Some(end), None) => (None, end),
+        (None, _) => {
+            let mut question = asks(tidy(above), choices);
+            approve(&mut question);
+            question.cut = !begins && question.kind == QuestionKind::Approval;
+            return question.into();
         }
-        _ => asks(tidy(above), choices),
     };
+    let titled = begin.filter(|&begin| begins && begin > first);
+    let words = titled.map_or(&[][..], |begin| &above[first + 1..begin]);
+    // Several lines of a command stand beside a bar.
+    let code = &above[begin.map_or(0, |begin| begin + 1)..end];
+    let bars = code.iter().all(|line| line.starts_with(" │"));
+    let bare = |line: &&'a str| line.strip_prefix(" │").filter(|_| bars).unwrap_or(line);
+    let code: Vec<&str> = code.iter().map(bare).collect();
+    let mut question = asks(tidy(&[words, &above[end + 1..]].concat()), choices);
+    question.code = Some(tidy(&code));
+    question.title = titled.map(|_| head.to_owned());
     approve(&mut question);
-    question
+    // `Do you want to make this edit to old.txt?`
+    let asked = above[end + 1..].iter().map(|line| line.trim());
+    let asked = asked.collect::<Vec<_>>().join(" ");
+    let file = ["create ", "make this edit to ", "overwrite "]
+        .iter()
+        .find_map(|does| {
+            let (_, file) = asked.split_once("Do you want to ")?.1.split_once(does)?;
+            file.trim_end().strip_suffix('?')
+        });
+    let shown = match file {
+        Some(file) => Shown::change(file, code),
+        None => Shown::command(code),
+    };
+    let shown = match begin {
+        Some(_) => shown,
+        None => shown.without_beginning(),
+    };
+    Asked::about(question, shown)
 }
 
 /// `Would you like to run the following command?`, words about it, and
-/// `$ command` with what goes on of it below.
-fn codex(rows: &[String]) -> Question {
+/// `$ command` with what goes on of it below. Of a change it says only which
+/// file it is of: `Destination: /work/new.txt`.
+fn codex(rows: &[String]) -> Asked {
     let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
     let List { top, choices, .. } = List::of(&lines, widest(rows));
     let above = &lines[..top];
@@ -180,7 +295,21 @@ fn codex(rows: &[String]) -> Question {
     let mut question = asks(tidy(&above[..command.unwrap_or(top)]), choices);
     question.code = command.map(|at| command_of(&above[at..]));
     approve(&mut question);
-    question
+    if let Some(at) = command {
+        return Asked::about(question, ran(&above[at..]));
+    }
+    const FILE: &str = "Destination: ";
+    let from = above
+        .iter()
+        .position(|line| line.trim_start().starts_with(FILE));
+    match from {
+        Some(from) => {
+            let rows = above[from..].iter().map(|line| line.trim());
+            let file: String = rows.take_while(|row| !row.is_empty()).collect();
+            Asked::about(question, Shown::change(&file[FILE.len()..], []))
+        }
+        None => question.into(),
+    }
 }
 
 /// `$ command`, of which the rows below are the rest.
@@ -189,9 +318,17 @@ fn command_of(rows: &[&str]) -> String {
     command.strip_prefix("$ ").unwrap_or(&command).to_owned()
 }
 
+/// The same, to look for it.
+fn ran(rows: &[&str]) -> Shown {
+    let first = rows[0].trim_start();
+    let first = first.strip_prefix("$ ").unwrap_or(first);
+    Shown::command([first].into_iter().chain(rows[1..].iter().copied()))
+}
+
 /// A box with a title: `Allow tool: bash` over `Command: rm`, or `Ask` over
-/// the questions, those that are not up yet or answered in two rows each.
-fn omp(rows: &[String]) -> Question {
+/// the questions, those that are not up yet or answered in two rows each. Of
+/// what a tool is given it shows a row, `Path: a.txt · Content: one …`.
+fn omp(rows: &[String]) -> Asked {
     let end = rows
         .iter()
         .skip(1)
@@ -216,19 +353,28 @@ fn omp(rows: &[String]) -> Question {
         end,
     } = list;
     if !title.starts_with("Ask") {
-        let about = tidy(&lines[..top]);
-        let about = about.strip_prefix("Command: ").unwrap_or(&about);
+        let all = tidy(&lines[..top]);
+        let command = all.strip_prefix("Command: ");
+        let about = command.unwrap_or(&all);
         let mut question = asks(String::new(), choices);
         question.title = Some(title.to_owned());
         question.code = Some(about.to_owned()).filter(|about| !about.is_empty());
         approve(&mut question);
-        return question;
+        let shown = match (command, title.strip_prefix("Allow tool: ")) {
+            (Some(command), _) => Shown::command(command.lines()),
+            (None, Some(tool)) if !about.is_empty() => {
+                let value = |part| str::split_once(part, ": ").map_or(part, |(_, value)| value);
+                Shown::tool(tool, about.split(" · ").map(value))
+            }
+            _ => return question.into(),
+        };
+        return Asked::about(question, shown);
     }
     if choices.is_empty() {
         let sends = lines.iter().position(|line| line.trim() == "❯ Submit");
         let above = &lines[..sends.unwrap_or(lines.len())];
         let choices = sends.map(|_| step("Submit", &["enter"]));
-        return asks(answered(above), choices.into_iter().collect());
+        return asks(answered(above), choices.into_iter().collect()).into();
     }
     let begin = lines[..top].iter().rposition(|line| line.trim().is_empty());
     let mut question = asks(tidy(&lines[begin.map_or(0, |at| at + 1)..top]), choices);
@@ -255,7 +401,7 @@ fn omp(rows: &[String]) -> Question {
         keys.push("enter".to_owned());
         Some(("Submit".to_owned(), keys))
     });
-    question
+    question.into()
 }
 
 /// omp's questions once each has its answer: `✓ Which database?` and below
@@ -287,8 +433,10 @@ fn answered(rows: &[&str]) -> String {
 
 /// Beside a bar: `△ Permission required`, what it is about and a command or
 /// a change; or a question, under `Database   Region   Confirm` when there
-/// are several, and at the end `Review`.
-fn opencode(look: &Look, rows: &[String]) -> Question {
+/// are several, and at the end `Review`. Of a command or change it shows seven
+/// rows, and not that there are more.
+fn opencode(look: &Look, rows: &[String]) -> Asked {
+    const MOST: usize = 7;
     let mut rows: Vec<String> = rows.iter().map(|row| unbarred(row).to_owned()).collect();
     let across = across(look, &mut rows);
     let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
@@ -307,7 +455,7 @@ fn opencode(look: &Look, rows: &[String]) -> Question {
     let above = &lines[..top];
     let first = above.iter().position(|line| !line.trim().is_empty());
     let Some(first) = first else {
-        return asks(String::new(), choices);
+        return asks(String::new(), choices).into();
     };
     let head = above[first].trim();
     if let Some(title) = head.strip_prefix("△ ") {
@@ -315,17 +463,35 @@ fn opencode(look: &Look, rows: &[String]) -> Question {
         let after = what.map_or(top, |what| what + 1);
         let what = what.map_or("", |what| lines[what].trim());
         let sign = |c: char| !c.is_alphanumeric();
-        let rest = tidy(&above[after..]);
-        let edits = what.trim_start_matches(sign).starts_with("Edit ");
+        // A bar at the right says how far down one is.
+        let rows = above[after..].iter();
+        let rows: Vec<&str> = rows
+            .map(|row| row.trim_end_matches(['▀', '█', '▄']).trim_end())
+            .collect();
+        let rest = tidy(&rows);
+        let file = what.trim_start_matches(sign).strip_prefix("Edit ");
+        let edits = file.is_some();
         let mut question = asks(what.trim_start_matches(sign).to_owned(), choices);
         question.title = Some(title.to_owned());
         if rest.starts_with("$ ") || edits && !rest.is_empty() {
-            question.code = Some(command_of(&above[after..]));
+            question.code = Some(command_of(&rows));
         } else if !rest.is_empty() {
             question.text = format!("{}\n{rest}", question.text);
         }
         approve(&mut question);
-        return question;
+        let from = rows.iter().position(|row| !row.is_empty());
+        let rows = &rows[from.unwrap_or(rows.len())..];
+        let shown = match file {
+            Some(file) => Shown::change(file, rows.iter().copied()),
+            None if rest.starts_with("$ ") => ran(rows),
+            None => return question.into(),
+        };
+        let last = rows.iter().rposition(|row| !row.is_empty());
+        let shown = match last.is_none_or(|last| last + 1 >= MOST) {
+            true => shown.without_end(),
+            false => shown,
+        };
+        return Asked::about(question, shown);
     }
     let tabs: Vec<&str> = match head.ends_with("   Confirm") {
         true => head
@@ -347,7 +513,7 @@ fn opencode(look: &Look, rows: &[String]) -> Question {
         let choices = vec![step("Submit", &["enter"]), step("Dismiss", &["esc"])];
         let mut question = asks(answers[..hints].trim().replace("\n\n", "\n"), choices);
         question.title = Some("Review".to_owned());
-        return question;
+        return question.into();
     }
     let mut question = asks(text, choices);
     question.title = look.tab.clone().filter(|_| !tabs.is_empty());
@@ -358,7 +524,7 @@ fn opencode(look: &Look, rows: &[String]) -> Question {
     several(&mut question, None, |_| {
         Some(((*next?).to_owned(), vec!["tab".to_owned()]))
     });
-    question
+    question.into()
 }
 
 /// The row with choices side by side, `Allow once   Reject`, becomes a list
@@ -391,9 +557,9 @@ fn across(look: &Look, rows: &mut Vec<String>) -> bool {
 }
 
 /// Beside a bar: `›  Remove a folder` over the command, `│ rm -rf·` and
-/// `┆ gone` where it goes on, with a dot for the blank it was cut at; or a
-/// question.
-fn grok(rows: &[String]) -> Question {
+/// `┆ gone` where it goes on, with a dot for the blank it was cut at, and `…`
+/// for the rows that have no room; or a question.
+fn grok(rows: &[String]) -> Asked {
     let bars = rows
         .iter()
         .take_while(|row| row.trim_start().starts_with('┃'));
@@ -415,15 +581,19 @@ fn grok(rows: &[String]) -> Question {
                 code.push(' ');
             }
             code.push_str(more);
+        } else if row == "…" && !code.is_empty() {
+            code.truncate(code.trim_end_matches('·').len());
+            code.push_str("\n…");
         } else if !row.starts_with("←/→ ") {
             text.push(row.strip_prefix("›  ").unwrap_or(line.trim_start()));
         }
     }
     let mut question = asks(tidy(&text), choices);
     if !code.is_empty() {
+        let shown = Shown::command(code.lines());
         question.code = Some(code);
         approve(&mut question);
-        return question;
+        return Asked::about(question, shown);
     }
     let sends = |hint: &str| lines.iter().any(|line| line.ends_with(hint));
     several(&mut question, None, |_| {
@@ -434,7 +604,7 @@ fn grok(rows: &[String]) -> Question {
         };
         Some((label.to_owned(), vec!["enter".to_owned()]))
     });
-    question
+    question.into()
 }
 
 /// What the keys do that a dialog of pi's names in its last row, from the
@@ -460,12 +630,33 @@ fn pi_keys(rows: &[String]) -> (Vec<String>, &[String]) {
 pub(crate) fn pi_asks(rows: &[String]) -> bool {
     let (keys, _) = pi_keys(rows);
     let has = |does: &str| keys.iter().any(|key| key == does);
-    has("cancel") && (has("select") || has("submit"))
+    has("cancel") && (has("select") || has("submit")) || pi_goes_on(rows)
+}
+
+/// Whether what a program asks in pi is longer than the screen, which shows
+/// how it begins, but neither answers nor keys. What the user opened lists its
+/// rows as far as there is room.
+fn pi_goes_on(rows: &[String]) -> bool {
+    let words = |row: &String| row.is_empty() || row.starts_with(' ');
+    let last = rows.len() - 1;
+    // Below it there may be the row with the folder.
+    let folder = rows[last].starts_with(['/', '~']);
+    let inner = &rows[1..rows.len() - usize::from(folder && last > 0)];
+    rule(&rows[0])
+        && inner.last().is_some_and(|row| !row.is_empty())
+        && inner.iter().all(words)
+        && !inner.iter().any(|row| row.starts_with(" → "))
 }
 
 /// What is asked, and below it a list with an arrow at one of its rows, or a
-/// line to write in.
-fn pi(rows: &[String]) -> Question {
+/// line to write in. A command that it is about stands among the words.
+fn pi(rows: &[String]) -> Asked {
+    if pi_goes_on(rows) {
+        let words = rows[1..].iter().map(String::as_str);
+        let words: Vec<&str> = words.filter(|row| !row.starts_with(['/', '~'])).collect();
+        let question = asks(tidy(&words), Vec::new());
+        return Asked::about(question, Shown::words(words).without_end());
+    }
     let (keys, rows) = pi_keys(rows);
     let lines: Vec<&str> = rows.iter().skip(1).map(String::as_str).collect();
     let above = |to: usize| {
@@ -486,11 +677,11 @@ fn pi(rows: &[String]) -> Question {
             ..step("Answer in words", &[])
         });
         let to = line.unwrap_or(lines.len());
-        return asks(above(to), choice.into_iter().collect());
+        return asks(above(to), choice.into_iter().collect()).into();
     }
     let marked = |line: &&str| line.starts_with(" → ");
     let Some(at) = lines.iter().rposition(marked) else {
-        return asks(above(lines.len()), Vec::new());
+        return asks(above(lines.len()), Vec::new()).into();
     };
     let shown = |line: &&&str| !line.is_empty();
     let top = at - lines[..at].iter().rev().take_while(shown).count();
@@ -539,13 +730,21 @@ fn pi(rows: &[String]) -> Question {
                 .push(step("More answers", &vec!["down"; rows - mark]));
         }
     }
-    question
+    match question.kind {
+        QuestionKind::Approval => {
+            let words = question.text.clone();
+            Asked::about(question, Shown::words(words.lines()))
+        }
+        QuestionKind::Question => question.into(),
+    }
 }
 
 /// A title and a rule below it: `Command`, `Pending edit` or `Question`, then
 /// what it is about, the choices, the keys that work there, and the last row of
-/// the screen. What it asks before it starts has neither title nor rule.
-fn agy(rows: &[String]) -> Question {
+/// the screen. What it asks before it starts has neither title nor rule, and on
+/// a low screen they are above it. Of a long command it shows a few rows and
+/// `⋯ (196 lines hidden)`, or `...` where a long line goes on.
+fn agy(rows: &[String]) -> Asked {
     let titled = rows.get(1).is_some_and(|row| rule(row));
     let (title, rest) = match titled {
         // While it is drawn, the rule may be all there is so far.
@@ -568,7 +767,7 @@ fn agy(rows: &[String]) -> Question {
             .iter()
             .any(|row| row.contains("[Next]") || row.contains("[Done]"))
     {
-        return asks(rest[0].trim().to_owned(), Vec::new());
+        return asks(rest[0].trim().to_owned(), Vec::new()).into();
     }
     let mut shown: Vec<String> = Vec::with_capacity(rest.len());
     for row in rest {
@@ -611,38 +810,62 @@ fn agy(rows: &[String]) -> Question {
             let keys = writes.then_some("up").into_iter().chain(["enter"]);
             Some((sends?.to_owned(), keys.map(str::to_owned).collect()))
         });
-        return question;
-    }
-    // The command is indented, and a change stands between the file and a hint.
-    let quoted = |line: &&str| line.starts_with("   ");
-    let edits = title == Some("Pending edit");
-    let hint = above
-        .iter()
-        .position(|line| line.contains(" to auto-approve "));
-    let code = match (above.iter().position(quoted), hint) {
-        (_, Some(hint)) if edits => {
-            let file = above[..hint]
-                .iter()
-                .position(|line| !line.trim().is_empty());
-            file.map(|file| (file + 1, hint))
-        }
-        (Some(from), _) if title.is_none_or(|title| title == "Command") => {
-            let to = above[from..].iter().position(|line| !quoted(line));
-            Some((from, to.map_or(top, |len| from + len)))
-        }
-        _ => None,
-    };
-    if let Some((from, to)) = code {
-        let after = if edits { to + 1 } else { to };
-        question.code = Some(tidy(&above[from..to]));
-        // What stands above a command only says that it asks.
-        let file = if edits { from } else { 0 };
-        let text = [&above[..file], &above[after..]].concat();
-        question.text = tidy(&text);
+        return question.into();
     }
     question.title = title.map(str::to_owned);
+    let find = |words: &str| above.iter().rposition(|line| line.starts_with(words));
+    if let Some(to) = find("Run this command?") {
+        let from = find("Requesting permission for:").map(|row| row + 1);
+        let command = &above[from.unwrap_or(0)..to];
+        question.code = Some(tidy(command));
+        question.text = tidy(&above[to..]);
+        approve(&mut question);
+        let last = command.iter().rposition(|line| !line.trim().is_empty());
+        let goes_on = last.and_then(|last| Some((last, command[last].strip_suffix("...")?)));
+        let shown = match goes_on {
+            Some((last, row)) => {
+                let rows = command[..last].iter().copied().chain([row]);
+                Shown::command(rows).without_end()
+            }
+            None => Shown::command(command.iter().copied()),
+        };
+        return Asked::about(
+            question,
+            match from {
+                Some(_) => shown,
+                None => shown.without_beginning(),
+            },
+        );
+    }
+    // `/work/a.txt  +2 -1` over the lines, which have numbers.
+    let numbered = |line: &&str| {
+        let line = line.trim_start();
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.len() < line.len() && rest.starts_with("  ")
+    };
+    let blank = |line: &&str| line.trim().is_empty();
+    if let Some(from) = above.iter().position(numbered)
+        && let Some(file) = above[..from].iter().rposition(|line| !blank(line))
+    {
+        let to = above[from..]
+            .iter()
+            .position(|line| blank(line) || line.starts_with("Reason: "));
+        let to = to.map_or(top, |len| from + len);
+        // A hint stands in between.
+        let hint = |line: &&str| blank(line) || line.contains(" to auto-approve ");
+        let below = above[to..].iter().copied().skip_while(hint);
+        let text: Vec<&str> = above[..from].iter().copied().chain(below).collect();
+        question.code = Some(tidy(&above[from..to]));
+        question.text = tidy(&text);
+        approve(&mut question);
+        let file = above[file].split("  ").next().unwrap_or_default();
+        return Asked::about(
+            question,
+            Shown::change(file, above[from..to].iter().copied()),
+        );
+    }
     approve(&mut question);
-    question
+    question.into()
 }
 
 /// The row without the bar in front of it.
@@ -1173,18 +1396,21 @@ fn tidy(lines: &[&str]) -> String {
     text
 }
 
-/// Stands for a question as shown, the same for the same text and choices.
-/// The keys count: in a list picked from with arrows they change with its
-/// mark, and the old ones would pick another answer.
-fn fingerprint(question: &Question) -> String {
+/// Stands for a question as a device is told it, the same for the same text and
+/// choices of the question `number` of its session. The keys count: in a list
+/// picked from with arrows they change with its mark, and the old ones would
+/// pick another answer. How a command is wrapped does not.
+pub(crate) fn fingerprint(question: &Question, number: u64) -> String {
     let mut hash = Sha256::new();
+    hash.update(number.to_le_bytes());
     let mut part = |text: &str| {
         hash.update(text.as_bytes());
         hash.update([0]);
     };
     part(question.title.as_deref().unwrap_or_default());
     part(&question.text);
-    part(question.code.as_deref().unwrap_or_default());
+    let code = question.code.as_deref().unwrap_or_default();
+    part(&code.split_whitespace().collect::<String>());
     for choice in &question.choices {
         choice.keys.iter().for_each(|key| part(key));
         part(&choice.label);
@@ -1198,8 +1424,8 @@ mod tests {
     use super::*;
     use crate::typing::{self, screens};
 
-    /// A question as a line each: kind, title, text, code, then the choices
-    /// as `kind label | detail: keys`.
+    /// A question as a line each: kind, title, text, code, that it is cut, then
+    /// the choices as `kind label | detail: keys`.
     fn told(question: &Question) -> Vec<String> {
         let mut told = vec![format!("{:?}", question.kind)];
         told.extend(question.title.iter().map(|title| format!("title {title}")));
@@ -1210,6 +1436,7 @@ mod tests {
                 .iter()
                 .map(|code| format!("code {}", code.replace('\n', " / "))),
         );
+        told.extend(question.cut.then(|| "cut".to_owned()));
         for choice in &question.choices {
             let detail = choice.detail.iter().map(|detail| format!(" | {detail}"));
             let detail: String = detail.collect();
@@ -1220,11 +1447,24 @@ mod tests {
         told
     }
 
-    fn recorded(name: &str) -> Question {
+    fn asks_of(name: &str) -> Asked {
         let look = screens::one(name);
         let agent = screens::agent(name);
         let field = typing::read(agent, &look, screens::vim(name));
         read(agent, &look, &field).unwrap()
+    }
+
+    /// As a device is told it.
+    fn sealed(asked: Asked) -> Question {
+        let seen = fingerprint(&asked.question, 1);
+        Question {
+            seen,
+            ..asked.question
+        }
+    }
+
+    fn recorded(name: &str) -> Question {
+        sealed(asks_of(name))
     }
 
     #[test]
@@ -1300,7 +1540,7 @@ mod tests {
         look.rows.insert(postgres + 3, "  (4/9)".to_owned());
         let asked = |look: &Look| {
             let field = typing::read("pi", look, false);
-            read("pi", look, &field).unwrap()
+            sealed(read("pi", look, &field).unwrap())
         };
         let list = asked(&look);
         assert_eq!(
@@ -1322,7 +1562,7 @@ mod tests {
     fn a_question_of_antigravitys_tells_what_is_drawn_of_it_so_far() {
         let asked = |look: &Look| {
             let field = typing::read("agy", look, false);
-            told(&read("agy", look, &field).unwrap())
+            told(&read("agy", look, &field).unwrap().question)
         };
         let row = |look: &Look, word: &str| {
             let mut rows = look.rows.iter();
@@ -1370,13 +1610,14 @@ mod tests {
         for look in ["main", "full", "narrow", "own"] {
             approves(&format!("agy-{look}-permission"));
         }
-        // The title has no room.
+        // The title has no room, so there may be more of the command, too.
         reads(
             "agy-low-permission",
             &[
                 "Approval",
                 "text Run this command?",
                 "code touch made.txt",
+                "cut",
                 "Allow Yes, run command: 1",
                 "AllowMore Yes, and always allow in this conversation for commands that start with 'touch': 2",
                 "AllowMore Yes, and always allow for commands that start with 'touch' (Persist to settings.json): 3",
@@ -1434,7 +1675,7 @@ mod tests {
             *row = row.replace("> 2. ", "  2. ").replace("  3. ", "> 3. ");
         }
         let field = typing::read("agy", &look, false);
-        let told = told(&read("agy", &look, &field).unwrap());
+        let told = told(&read("agy", &look, &field).unwrap().question);
         assert_eq!(told.last().unwrap(), "Pick Submit All: up enter");
         reads(
             "agy-first-trust",
@@ -1798,7 +2039,7 @@ mod tests {
             look.rows[row] = close.to_owned();
             look.chosen = Some("Allow always".to_owned());
             let field = typing::read("opencode", &look, false);
-            let told = told(&read("opencode", &look, &field).unwrap());
+            let told = told(&read("opencode", &look, &field).unwrap().question);
             let answers = [
                 "Allow Allow once: left enter",
                 "AllowMore Allow always: enter",
@@ -1815,7 +2056,7 @@ mod tests {
             rows: screen.lines().map(str::to_owned).collect(),
             ..screens::one("claude-insert")
         };
-        read("gemini", &look, &Field::default())
+        read("gemini", &look, &Field::default()).map(sealed)
     }
 
     fn keys(question: &Question) -> Vec<(&str, &str)> {

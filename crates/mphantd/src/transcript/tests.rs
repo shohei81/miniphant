@@ -7,6 +7,7 @@ mod grok;
 mod omp;
 mod opencode;
 mod past;
+mod pending;
 mod pi;
 mod search;
 mod steps;

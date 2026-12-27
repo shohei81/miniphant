@@ -347,7 +347,14 @@ fn claude(look: &Look, vim: bool) -> Field {
     };
     let cursor = look.cursor.row;
     let Some(upper) = (0..cursor).rev().find(|&row| rule(look.row(row))) else {
-        return Field::unknown();
+        // The beginning of a long question is above the screen, which it has
+        // for itself then: only its answers and the keys show.
+        let rest = (cursor..=end).map(|row| look.row(row));
+        let chosen = look.row(cursor).trim_start().starts_with("❯ ");
+        return match chosen && rest.clone().any(|row| row.contains("esc to cancel")) {
+            true => Field::dialog(0, end),
+            false => Field::unknown(),
+        };
     };
     let below = |from: usize| (from..=end).map(|row| look.row(row));
     let prompt = look.row(upper + 1).starts_with(['❯', '!']);
@@ -562,6 +569,15 @@ fn codex_dialog(look: &Look, end: usize) -> Field {
         let first = look.row(*row).trim_start_matches(['›', ' ']);
         first.starts_with("1. ") && look.row(end).contains("esc")
     };
+    // On a low screen no blank rows are left around them, and the command may
+    // have such rows itself.
+    let asks = |row: &usize| look.row(*row).starts_with("  Would you like to ");
+    if look.title.contains("Action Required")
+        && let Some(choices) = (0..end).rev().find(numbered)
+        && let Some(top) = (0..choices).rev().find(asks)
+    {
+        return Field::dialog(top, end);
+    }
     if let Some(choices) = section(end).filter(numbered) {
         let about = (0..choices).rev().find(|&row| !look.row(row).is_empty());
         let top = about.map(|row| section(row).unwrap_or(0));

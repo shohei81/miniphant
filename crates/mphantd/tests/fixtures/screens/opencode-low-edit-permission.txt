@@ -1,0 +1,32 @@
+# opencode 1.19.0: asks whether it may write a file of 200 lines
+reads Plain, input 8-22 dialog
+holds [null,null]
+cursor 22 78 block hidden
+alternate true
+title OC | Hi there.
+chosen Allow once
+---
+  ┃
+  ┃  go opencodeedit
+  ┃
+
+     ← Write new.txt
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  △ Permission required
+  ┃    → Edit new.txt
+  ┃
+  ┃    1 + line 1                                                         ▀
+  ┃    2 + line 2
+  ┃    3 + line 3
+  ┃    4 + line 4
+  ┃    5 + line 5
+  ┃    6 + line 6
+  ┃    7 + line 7
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject  ctrl+f fullscreen  ⇆ select  enter con
+  ┃
+

@@ -56,6 +56,9 @@ pub(super) enum Event {
     },
     /// The step `key` started these subagents.
     Started { key: String, subagents: Vec<String> },
+    /// The harness asks the user whether the step `key` may go on, or does not
+    /// any more.
+    Asks { key: String, on: bool },
     /// Pictures of the user's latest message, which its text only has marks
     /// for. `key` stands for this entry, which may be read more than once.
     Attach { key: String, paths: Vec<String> },
@@ -250,6 +253,17 @@ struct Kept {
     said: String,
     /// The entries that told of its pictures.
     attached: Vec<String>,
+    /// Its harness asks the user about it.
+    asked: bool,
+}
+
+/// A step that has not ended.
+pub(super) struct Open {
+    pub place: Place,
+    /// When it was called, in milliseconds since the Unix epoch.
+    pub began: Option<i64>,
+    /// Its harness wrote down that it asks the user about it.
+    pub asked: bool,
 }
 
 /// Where a step is in its transcript.
@@ -369,6 +383,7 @@ impl Transcript {
                     began,
                     said,
                     attached: Vec::new(),
+                    asked: false,
                 });
                 if self.messages.len() > self.most()
                     && let Some(oldest) = self.messages.pop_front()
@@ -409,6 +424,10 @@ impl Transcript {
                     }
                 }
                 (step.subagents.len() > before).then(|| Change::Message(message.clone()))
+            }
+            Event::Asks { key, on } => {
+                self.find(&key)?.asked = on;
+                None
             }
             Event::Attach { key, paths } => {
                 if self
@@ -467,6 +486,22 @@ impl Transcript {
         let kept = self.messages.get(self.position(seq)?)?;
         kept.message.step.as_ref()?;
         Some(kept.place.clone())
+    }
+
+    /// The steps since the user last said something that have not ended. What
+    /// an earlier turn left open was given up with it.
+    pub(super) fn open(&self) -> Vec<Open> {
+        let said = |kept: &Kept| kept.message.role == Role::User;
+        let from = self.messages.iter().rposition(said).unwrap_or(0);
+        let steps = self.messages.range(from..);
+        let open = steps.filter(|kept| kept.message.role == Role::Action && !kept.message.done);
+        open.map(|kept| Open {
+            place: kept.place.clone(),
+            // To the second, where the harness only says that.
+            began: kept.began.or(Some(kept.message.at * 1000)),
+            asked: kept.asked,
+        })
+        .collect()
     }
 
     /// The folder paths are shown from.

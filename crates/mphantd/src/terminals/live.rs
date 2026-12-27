@@ -9,10 +9,11 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mphant_protocol::diagnostics::{ConversationFrom, UnreadWhy};
-use mphant_protocol::{Question, Session, SessionStatus, TerminalState, Typing};
+use mphant_protocol::{Session, SessionStatus, TerminalState, Typing};
 use mphant_term::{Fed, Held, Host, Screen, Size};
 use serde::{Deserialize, Serialize};
 
+use super::asked::Questions;
 use super::commands::{Reading, Source};
 use super::shape::{Healing, Heals, Settling};
 use super::subagents::Crew;
@@ -118,6 +119,7 @@ pub(super) struct Live {
     pub status: Status,
     /// Since when it asks something.
     pub asking: Option<Instant>,
+    pub questions: Questions,
     /// When the session last did something, in seconds since the epoch.
     active: u64,
     pub turns: Turns,
@@ -399,6 +401,7 @@ impl Live {
             field: Field::default(),
             status: Status::new(status),
             asking: None,
+            questions: Questions::default(),
             active,
             turns: Turns::default(),
             typed: None,
@@ -504,6 +507,9 @@ impl Live {
         // As it is, or in the kitty protocol.
         if bytes.contains(&b'\r') || bytes.windows(4).any(|key| key == b"\x1b[13") {
             self.sent = Some(SystemTime::now());
+        }
+        if self.asking.is_some() {
+            self.questions.typed(bytes);
         }
     }
 
@@ -646,11 +652,8 @@ impl Live {
         !agents::starts(self.first)
     }
 
-    /// What the agent waits for.
-    pub fn question(&self) -> Option<Question> {
-        if self.status.told() != SessionStatus::Blocked {
-            return None;
-        }
+    /// What the agent asks on its screen.
+    pub fn asked(&self) -> Option<question::Asked> {
         let look = self.sees();
         let field = self.read(&look);
         let agent = self.agent.as_ref().map_or("", Agent::name);
@@ -776,6 +779,11 @@ impl Live {
         let (helped, unsure) = self.is_helped(now);
         self.status.helps(helped);
         let to = self.status.told();
+        // Without an answer it may only be drawn anew.
+        let left = settled && doing != Doing::Asks && self.questions.is_answered();
+        if left || to != SessionStatus::Blocked && doing != Doing::Asks {
+            self.questions.gone();
+        }
         let told = (from != to).then_some(Told { from, to });
         if told.is_some() {
             self.active = unix_now();
