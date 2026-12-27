@@ -1,17 +1,13 @@
 package dev.miniphant.app
 
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.os.LocaleList
 import android.view.WindowManager
 import android.view.View
-import android.view.ContextThemeWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -20,10 +16,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.Density
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.Lifecycle
@@ -75,7 +71,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        setContent {
+        val speaking = Speaking(this).apply { speak(app.appearance.language.value.tag) }
+        val view = ComposeView(speaking)
+        setContentView(view)
+        view.setContent {
             val theme by app.appearance.theme.flow.collectAsStateWithLifecycle()
             val language by app.appearance.language.flow.collectAsStateWithLifecycle()
             val lightGround by app.appearance.light.flow.collectAsStateWithLifecycle()
@@ -84,29 +83,16 @@ class MainActivity : ComponentActivity() {
             val points by app.appearance.textSize.flow.collectAsStateWithLifecycle()
             val locked by app.lock.locked.collectAsStateWithLifecycle()
             val dark = theme.isDark()
-            val base = LocalContext.current
-            val configuration = LocalConfiguration.current
-            val tag = language.tag
-            val localized = remember(tag, base, configuration) {
-                if (tag == null) {
-                    base
-                } else {
-                    val config = Configuration(configuration).apply {
-                        setLocales(LocaleList.forLanguageTags(tag))
-                    }
-                    // A wrapper, so that the activity behind it is still found by what starts other activities.
-                    ContextThemeWrapper(base, R.style.Theme_Miniphant).apply { applyOverrideConfiguration(config) }
-                }
-            }
+            // Before anything below opens a window, which asks for it.
+            val spoken = speaking.speak(language.tag)
             val colors = remember(family, dark, lightGround, darkGround) {
                 themes.find { it.name == family }?.colors(dark) ?: (if (dark) darkGround else lightGround).colors
             }
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, density.fontScale * points / USUAL_TEXT),
-                LocalContext provides localized,
-                LocalConfiguration provides localized.resources.configuration,
-                LocalResources provides localized.resources,
+                LocalContext provides spoken,
+                LocalConfiguration provides spoken.resources.configuration,
             ) {
                 MiniphantTheme(colors) {
                     val background = Theme.colors.background
