@@ -418,6 +418,15 @@ impl Peer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The invitations that still count, and the time now: read under the lock, as
+    /// one that was made after it would look as if the clock was set back.
+    fn current(&self) -> (MutexGuard<'_, Invitations>, SystemTime) {
+        let mut invitations = self.invitations();
+        let now = now();
+        invitations.sweep(now);
+        (invitations, now)
+    }
+
     fn introductions(&self) -> MutexGuard<'_, Vec<Introduction>> {
         self.introductions
             .lock()
@@ -508,12 +517,10 @@ impl Peer {
     /// What was sealed for the device with this digest since the introduction
     /// `heard`.
     pub(crate) fn sealed_for(&self, device: &str, heard: u64) -> Vec<String> {
-        let now = now();
-        let tickets: Vec<u64> = {
-            let mut invitations = self.invitations();
-            invitations.sweep(now);
+        let (tickets, now): (Vec<u64>, _) = {
+            let (invitations, now) = self.current();
             let its = invitations.used.iter().filter(|used| used.device == device);
-            its.map(|used| used.number).collect()
+            (its.map(|used| used.number).collect(), now)
         };
         let mut introductions = self.introductions();
         introductions.retain(|one| one.until > now);
@@ -580,14 +587,13 @@ impl Hub {
         if sealed.len() > MAX_SEALED {
             bail!("too many machines at once");
         }
-        let now = now();
-        {
-            let mut invitations = self.peer.invitations();
-            invitations.sweep(now);
+        let now = {
+            let (invitations, now) = self.peer.current();
             if !invitations.used.iter().any(|used| used.number == ticket) {
                 bail!("the device that used this code is not here any more");
             }
-        }
+            now
+        };
         self.peer.introduced.send_modify(|last| {
             *last += 1;
             let mut introductions = self.peer.introductions();
@@ -619,8 +625,7 @@ impl Hub {
             let has_members = self.has_members_elsewhere(&circle.borrow_and_update());
             let is_paired = !paired.borrow_and_update().peers.is_empty();
             let wanted = seen_nearby || is_paired || has_members || {
-                let mut invitations = self.peer.invitations();
-                invitations.sweep(now());
+                let (invitations, _) = self.peer.current();
                 !invitations.open.is_empty()
             };
             if !wanted {
@@ -901,6 +906,15 @@ pub(crate) fn own_login(home: &Path, fingerprint: [u8; 32], addr: SocketAddr) ->
 mod tests {
     use super::*;
 
+    fn peer(test: &str) -> Peer {
+        let home = std::env::temp_dir().join(format!("mphantd-{test}-{}", std::process::id()));
+        store::create_private_dir(&home).unwrap();
+        let identity = crate::identity::Identity::load_or_create(&home).unwrap();
+        let config = identity.server_config_for_peers().unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        Peer::new(TlsAcceptor::from(config))
+    }
+
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_000_000 + seconds)
     }
@@ -989,12 +1003,7 @@ mod tests {
 
     #[test]
     fn no_address_has_all_the_turns_of_those_that_say_they_are_the_users() {
-        let home = std::env::temp_dir().join(format!("mphantd-entering-{}", std::process::id()));
-        store::create_private_dir(&home).unwrap();
-        let identity = crate::identity::Identity::load_or_create(&home).unwrap();
-        let peer = Peer::new(TlsAcceptor::from(
-            identity.server_config_for_peers().unwrap(),
-        ));
+        let peer = peer("entering");
         let (one, other) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
         let first = peer.entering(one).unwrap();
         let _second = peer.entering(one).unwrap();
@@ -1002,7 +1011,22 @@ mod tests {
         assert!(peer.entering(other).is_ok());
         drop(first);
         assert!(peer.entering(one).is_ok());
-        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A device connects, and is to hear what is sealed for it, while an app has
+    /// the hub make a code.
+    #[test]
+    fn a_code_stays_that_is_made_while_another_waits_to_look_at_them() {
+        let peer = peer("codes");
+        let mut held = peer.invitations();
+        std::thread::scope(|threads| {
+            threads.spawn(|| peer.sealed_for("a device", 0));
+            // It stands before the lock by then.
+            std::thread::sleep(Duration::from_millis(200));
+            held.add([7; 16], true, None, None, now());
+            drop(held);
+        });
+        assert!(peer.take(&[7; 16], [1; 32]).is_some());
     }
 
     #[test]
