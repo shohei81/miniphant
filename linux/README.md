@@ -28,10 +28,10 @@ tried is at the end.
 
 - **Sidebar**: New session and Earlier conversations, rows like the others,
   then every session under its machine (named only when there are several),
-  with its agent's mark in front, what the agent does or asks on a second
-  line, and one sign at the end: the spinner while it works, the orange dot
-  while it waits for you, a dot in ink when it finished unseen, and else its
-  age. Under the pointer a button in the place of that sign ends the session.
+  with its agent's mark and its number in front, what the agent does or asks
+  on a second line, and one sign at the end: the spinner while it works, the
+  orange dot while it waits for you, a dot in ink when it finished unseen, and
+  else its age. Under the pointer a button in the place of that sign ends the session.
   The row's menu opens the session beside the window with the keyboard, as
   Ctrl and a click do, renames or ends it, and opens again what ended last. At
   the bottom what is left of the agents' limits, of all machines together

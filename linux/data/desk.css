@@ -758,7 +758,7 @@ desk-hints desk-icon {
 
 .desk-head {
   min-height: 27px;
-  padding: 0 4px 0 12px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--line);
   font-size: 12px;
   color: var(--secondary);
@@ -813,9 +813,13 @@ button.desk-head-back:hover .desk-keys {
   background: var(--line);
 }
 
-/* A session's number, which `:b` takes. */
+/* A session's number, which `:b` takes, as large as the name after it. */
+.row .desk-number,
+.desk-row .desk-number {
+  font-size: 14px;
+}
+
 .desk-number {
-  font-size: 12px;
   font-feature-settings: "tnum";
   color: var(--tertiary);
 }

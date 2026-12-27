@@ -273,13 +273,15 @@ impl Row {
         let number = label(&["desk-number"], pango::EllipsizeMode::None);
         number.set_xalign(1.0);
         number.set_visible(false);
-        root.append(&number);
+        let named = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        named.append(&number);
         let cut = match kind {
             Kind::Found => pango::EllipsizeMode::Middle,
             Kind::Offer => pango::EllipsizeMode::End,
         };
         let text = label(&["desk-row-text"], cut);
-        root.append(&text);
+        named.append(&text);
+        root.append(&named);
         let why = label(&["desk-row-detail"], pango::EllipsizeMode::End);
         why.set_visible(false);
         root.append(&why);

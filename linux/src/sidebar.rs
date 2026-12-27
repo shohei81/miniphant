@@ -119,15 +119,14 @@ fn kept(before: &[&Item], now: &[Item]) -> Vec<Option<usize>> {
         .collect()
 }
 
-/// A session's row: its agent's mark, its name, after its number where
-/// another is just like it, its title, a pin when it is pinned, and one
-/// trailing slot for what it is doing, or else its age. Below, what matters
-/// now.
+/// A session's row: its agent's mark, its number, its name, its title, a pin
+/// when it is pinned, and one trailing slot for what it is doing, or else its
+/// age. Below, what matters now.
 #[derive(Debug, Clone, PartialEq)]
 struct Session {
     session: SessionRef,
     icon: String,
-    number: Option<String>,
+    number: String,
     name: String,
     title: String,
     note: Option<String>,
@@ -163,6 +162,8 @@ struct Row {
     spinner: Icon,
     dot: gtk::Box,
     age: gtk::Label,
+    /// What matters now, on a line of its own.
+    second: gtk::Box,
     note: gtk::Label,
     on_show: gtk::Box,
     end: gtk::Button,
@@ -172,7 +173,8 @@ struct Row {
 }
 
 impl Row {
-    fn new(app: &Rc<App>, item: &Session) -> Rc<Self> {
+    /// `numbers` are as wide as the longest of the list.
+    fn new(app: &Rc<App>, item: &Session, numbers: &gtk::SizeGroup) -> Rc<Self> {
         let button = gtk::Button::new();
         button.add_css_class("row");
         button.add_css_class("session");
@@ -182,15 +184,19 @@ impl Row {
         let first = widgets::hbox(8);
         let icon = Icon::new(&item.icon, icon::SMALL);
         first.append(&slot(&icon));
-        let number = widgets::label("", &["quiet"]);
-        first.append(&number);
+        let number = widgets::label("", &["desk-number"]);
+        number.set_xalign(1.0);
+        numbers.add_widget(&number);
+        let named = widgets::hbox(6);
+        named.append(&number);
         let name = widgets::label("", &["name"]);
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let title = widgets::label("", &["quiet"]);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let says = Saying::new(&[name.upcast_ref(), title.upcast_ref()], 8, 36);
         says.set_hexpand(true);
-        first.append(&says);
+        named.append(&says);
+        first.append(&named);
         if item.pinned {
             let pin = Icon::new("pin", 14);
             pin.add_css_class("pin");
@@ -221,7 +227,18 @@ impl Row {
         let note = widgets::label("", &["now"]);
         note.set_ellipsize(gtk::pango::EllipsizeMode::End);
         note.set_single_line_mode(true);
-        content.append(&note);
+        // Under the name.
+        let second = widgets::hbox(8);
+        let icons = widgets::hbox(0);
+        icons.set_size_request(20, -1);
+        second.append(&icons);
+        let under = widgets::label("", &["desk-number"]);
+        numbers.add_widget(&under);
+        let noted = widgets::hbox(6);
+        noted.append(&under);
+        noted.append(&note);
+        second.append(&noted);
+        content.append(&second);
         button.set_child(Some(&content));
 
         let whole = widgets::hbox(0);
@@ -272,6 +289,7 @@ impl Row {
             spinner,
             dot,
             age,
+            second,
             note,
             on_show,
             end,
@@ -290,8 +308,7 @@ impl Row {
 
     fn show(&self, item: &Session) {
         self.icon.set(&item.icon);
-        let number = item.number.as_deref().unwrap_or_default();
-        desk::set_or_hide(&self.number, number);
+        self.number.set_text(&item.number);
         self.name.set_text(&item.name);
         self.title.set_text(&item.title);
         let age = item.age.as_deref().unwrap_or_default();
@@ -317,7 +334,8 @@ impl Row {
             ),
         };
         let note = item.note.as_deref().unwrap_or_default();
-        desk::set_or_hide(&self.note, note);
+        self.note.set_text(note);
+        self.second.set_visible(!note.is_empty());
         set_class(&self.button, "two", !note.is_empty());
         self.on_show.set_visible(item.on_show);
         set_class(&self.button, "marked", item.selected);
@@ -335,8 +353,9 @@ impl Row {
         } else {
             ""
         };
+        let name = format!("{} {}", item.number, item.name);
         let parts = [
-            &item.name,
+            &name,
             icon::meaning(&item.icon),
             pinned,
             says,
@@ -413,6 +432,8 @@ pub struct Sidebar {
     list: gtk::Box,
     scroller: gtk::ScrolledWindow,
     lines: RefCell<Vec<Line>>,
+    /// The column of the sessions' numbers.
+    numbers: gtk::SizeGroup,
     /// The sessions whose rows are drawn as the one on show and as the one
     /// with the cursor.
     marked: RefCell<[Option<SessionRef>; 2]>,
@@ -510,6 +531,7 @@ impl Sidebar {
             list,
             scroller,
             lines: RefCell::default(),
+            numbers: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
             marked: RefCell::default(),
             usage,
             commands: [new, past, phone, settings],
@@ -707,7 +729,7 @@ impl Sidebar {
                 button.upcast()
             }
             Item::Session(item) => {
-                let new = Row::new(app, item);
+                let new = Row::new(app, item, &self.numbers);
                 self.listen(app, &new.button, &item.session);
                 row.insert(new).whole.clone().upcast()
             }
@@ -878,7 +900,7 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
             Item::Session(Box::new(Session {
                 session: row.session.clone(),
                 icon: row.icon.clone(),
-                number: row.mark.clone(),
+                number: row.number.clone(),
                 name: row.name.clone(),
                 title: if title == row.name { "" } else { title }.to_owned(),
                 note: row.note.clone(),
@@ -908,7 +930,7 @@ mod tests {
                 session: id.into(),
             },
             icon: "agent-claude".into(),
-            number: None,
+            number: id.into(),
             name: "src".into(),
             title: String::new(),
             note: Some(note.into()),

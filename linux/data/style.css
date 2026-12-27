@@ -390,7 +390,7 @@ button.row.two {
 .row .now {
   font-size: 12px;
   color: var(--secondary);
-  margin: 0 0 2px 28px;
+  margin: 0 0 2px 0;
 }
 
 /* The rows `V` selects in the sidebar. */
