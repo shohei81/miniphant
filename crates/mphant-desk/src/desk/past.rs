@@ -435,6 +435,7 @@ impl Desk {
         for spot in self.places.values_mut() {
             spot.content.rename(&ended.session, new);
         }
+        self.numbers.rename(&ended.session, new);
     }
 
     fn open_again(&mut self, window: WindowId, ended: Ended, out: &mut Vec<Effect>) {

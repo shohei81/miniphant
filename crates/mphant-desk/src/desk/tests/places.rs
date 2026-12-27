@@ -826,7 +826,7 @@ fn a_mark_leads_to_its_place_from_anywhere() {
     app.runs("sidebar.toggle");
     app.desk.go_to_mark('a', &mut Vec::new());
     assert_eq!(app.views(), ["diff*"]);
-    assert_eq!(app.shown().status.number.as_deref(), Some("9"));
+    assert_eq!(app.shown().status.number.as_deref(), Some("1"));
 }
 
 #[test]

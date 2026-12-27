@@ -12,6 +12,7 @@ mod keys;
 mod line;
 mod moment;
 mod near;
+mod numbers;
 mod options;
 mod outbox;
 mod overview;
@@ -54,6 +55,7 @@ use connect::{Adding, Invite};
 use end::{Closing, Ending};
 use help::Listing;
 use keys::{Hold, Resizing, Sequence};
+use numbers::Numbers;
 use options::{Preview, Written};
 use outbox::Posted;
 use overview::Group;
@@ -90,6 +92,9 @@ pub struct Desk {
     deep: u32,
     /// The day the new key was told to who used one of before, by the old one.
     told: BTreeMap<String, u64>,
+    numbers: Numbers,
+    /// The machines whose sessions were numbered, as long as none was saved.
+    unnumbered: Option<Vec<String>>,
     japanese: bool,
     /// Keys are drawn as on a Mac.
     mac: bool,
@@ -571,6 +576,9 @@ struct Saved {
     places: BTreeMap<char, Spot>,
     #[serde(default)]
     told: BTreeMap<String, u64>,
+    /// None of versions before 0.1.13.
+    #[serde(default)]
+    numbers: Option<Numbers>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -614,6 +622,7 @@ impl Desk {
                 known: Vec::new(),
                 places: BTreeMap::new(),
                 told: BTreeMap::new(),
+                numbers: None,
             });
         let Saved {
             layout, mut panes, ..
@@ -650,6 +659,8 @@ impl Desk {
             commanded: Vec::new(),
             deep: 0,
             told: saved.told,
+            unnumbered: saved.numbers.is_none().then(Vec::new),
+            numbers: saved.numbers.unwrap_or_default(),
             japanese: false,
             machines: Vec::new(),
             start_options: HashMap::new(),
@@ -791,6 +802,7 @@ impl Desk {
             known: self.known(),
             places: self.places.clone(),
             told: self.told.clone(),
+            numbers: Some(self.numbers.clone()),
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
@@ -922,6 +934,10 @@ impl Desk {
         }
         self.places
             .retain(|_, spot| spot.content.session().is_none_or(stays));
+        // Also those of a machine that is switched off here.
+        self.numbers.retain(|session| {
+            stays(session) || self.machines.iter().all(|m| m.id != session.machine)
+        });
 
         let mut ended = Vec::new();
         let focus = self.layout.focus();
@@ -944,6 +960,7 @@ impl Desk {
             }
         }
         let is_gone = here.as_ref().is_some_and(gone);
+        self.number_sessions();
         ended.sort_unstable_by_key(|(window, ..)| *window);
         for (window, by_user, name) in ended {
             let session = self.panes[&window].content.session();
@@ -1226,6 +1243,7 @@ impl Desk {
         if self.info(&session).is_none() {
             self.fresh.insert(session.clone());
         }
+        self.numbers.give(session.clone());
         // The user may have gone on to something else there.
         if let Some(pane) = self.panes.get_mut(&window)
             && pane.starting.is_some()

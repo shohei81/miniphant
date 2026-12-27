@@ -990,7 +990,7 @@ fn every_session_is_listed_with_its_number() {
         .into_iter()
         .map(|row| row.number)
         .collect();
-    assert_eq!(numbers, ["1", "2", "3", "12", "7"]);
+    assert_eq!(numbers, ["1", "2", "3", "4", "7"]);
     app.runs("session.find");
     app.types("shell");
     let details: Vec<_> = app
@@ -1000,7 +1000,7 @@ fn every_session_is_listed_with_its_number() {
         .map(|row| (row.number.unwrap(), row.detail))
         .collect();
     let detail = || "~/repo/dotfiles  mac".to_string();
-    assert_eq!(details, [("2".into(), detail()), ("12".into(), detail())]);
+    assert_eq!(details, [("2".into(), detail()), ("4".into(), detail())]);
 }
 
 /// So many tabs, each with a session of its own, in the last of them.
@@ -1180,5 +1180,5 @@ fn sessions_are_told_apart_wherever_they_stand() {
     let tabs = app.shown().tabs.into_iter();
     let tabs: Vec<_> = tabs.map(|tab| (tab.number, tab.title)).collect();
     let one = |number: &str| (Some(number.to_string()), "miniphant".to_string());
-    assert_eq!(tabs, [one("1"), one("9")]);
+    assert_eq!(tabs, [one("1"), one("4")]);
 }

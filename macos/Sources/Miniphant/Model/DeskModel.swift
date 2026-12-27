@@ -1026,6 +1026,11 @@ final class DeskModel {
         carryOut(desk.setPrompts(session: session.desk, prompts: prompts))
     }
 
+    /// What the user said, with the numbers sessions have here.
+    func numbered(_ text: String, in session: SessionRef) -> String {
+        desk.numbered(session: session.desk, text: text)
+    }
+
     /// Prompts that are not sent any more, and why.
     func returned(_ prompts: [WaitingPrompt], to session: SessionRef, why: Unsent?) {
         carryOut(desk.returned(session: session.desk, keys: prompts.map(\.key), why: why))

@@ -103,8 +103,9 @@ impl App {
                 drop(state);
                 self.announce_notice(&id, &name, notice);
             }
-            Event::Chat(session, message) => {
+            Event::Chat(session, mut message) => {
                 let of = machine.session_ref(&session);
+                self.number(&of, &mut message);
                 let log = machine.chats.get_mut(&session);
                 let is_shown = log.is_some_and(|log| log.apply(message));
                 drop(state);

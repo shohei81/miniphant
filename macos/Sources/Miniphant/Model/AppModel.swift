@@ -632,6 +632,9 @@ final class AppModel {
         machine.onPrompts = { [weak self, id = machine.id] session, prompts in
             self?.desk.prompts(prompts, to: SessionRef(machine: id, session: session))
         }
+        machine.said = { [weak self, id = machine.id] session, text in
+            self?.desk.numbered(text, in: SessionRef(machine: id, session: session)) ?? text
+        }
         machine.onReturned = { [weak self, id = machine.id] session, prompts, why in
             self?.desk.returned(prompts, to: SessionRef(machine: id, session: session), why: why)
         }

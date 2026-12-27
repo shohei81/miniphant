@@ -137,7 +137,7 @@ impl Desk {
                         let session = SessionRef::of(machine, info);
                         let (added, removed) = changes(info);
                         Listed {
-                            number: info.id.clone(),
+                            number: self.number_of(&session),
                             icon: icon::agent(info.agent.as_deref()),
                             note: self.note(&session, info, heard.contains(&&session)),
                             added,
@@ -182,7 +182,9 @@ impl Desk {
         let content = self.way_back(window)?;
         let head = self.head(&Pane::showing(content.clone()));
         let text = match &content {
-            Content::Session(session) => format!("{} {}", session.main(), head.name),
+            Content::Session(session) => {
+                format!("{} {}", self.number_of(session), head.name)
+            }
             Content::Text(View::Overview) => head.name,
             _ if head.detail.is_empty() => head.name,
             _ => head.detail,
@@ -435,8 +437,8 @@ impl Desk {
         Head {
             icon: info.map(|_| icon::agent(agent.as_deref())),
             agent,
-            name: info.map_or_else(|| session.session.clone(), called),
-            number: Some(session.main().into()),
+            name: info.map_or_else(|| self.number_of(session), called),
+            number: self.numbers.of(session).map(|number| number.to_string()),
             detail,
             branch: info.and_then(|info| info.branch.clone()),
             ..Head::default()

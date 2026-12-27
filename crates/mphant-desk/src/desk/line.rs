@@ -960,9 +960,12 @@ impl Desk {
         recent.find(is_other).cloned()
     }
 
-    /// By its number, on the machine of the session here before others, or by
-    /// its name.
+    /// By its number, or by its name, on the machine of the session here before
+    /// others.
     fn session_named(&self, wanted: &str) -> Result<SessionRef, String> {
+        if wanted.chars().all(|c| c.is_ascii_digit()) {
+            return self.session_numbered(wanted.parse().unwrap_or_default());
+        }
         let here = self.session_near().map(|session| session.machine);
         let all: Vec<(SessionRef, String)> = self
             .sessions()
@@ -979,15 +982,6 @@ impl Desk {
                 _ => None,
             }
         };
-        if wanted.chars().all(|c| c.is_ascii_digit()) {
-            let of_number = all.iter().filter(|(one, _)| one.session == wanted);
-            let found: Vec<_> = of_number.map(|(one, _)| one).collect();
-            let text = self.tr(
-                ":ls lists the sessions with their numbers",
-                "セッションの番号は :ls で確認できます",
-            );
-            return near(found).ok_or_else(|| text.into());
-        }
         let name = wanted.to_lowercase();
         let fits: [&dyn Fn(&str) -> bool; 3] = [
             &|other| other == name,
@@ -999,7 +993,7 @@ impl Desk {
             let fitting = all.iter().filter(|(_, other)| fits(other));
             let found: Vec<_> = fitting.map(|(one, _)| one).collect();
             if several.is_empty() && found.len() > 1 {
-                several = found.iter().map(|one| one.session.clone()).collect();
+                several = found.iter().map(|one| self.number_of(one)).collect();
             }
             if let Some(session) = near(found) {
                 return Ok(session);
@@ -1022,6 +1016,18 @@ impl Desk {
             .into()
         };
         Err(text.replace("{}", wanted))
+    }
+
+    pub(super) fn session_numbered(&self, number: u32) -> Result<SessionRef, String> {
+        let session = self.numbers.session(number);
+        let session = session.filter(|session| self.info(session).is_some());
+        session.cloned().ok_or_else(|| {
+            let text = self.tr(
+                ":ls lists the sessions with their numbers",
+                "セッションの番号は :ls で確認できます",
+            );
+            text.into()
+        })
     }
 
     /// `3 4`, or one name, which may have spaces in it.
@@ -1682,8 +1688,8 @@ impl Desk {
             |command: &str| command::find(command).map_or("", |spec| spec.title(self.japanese));
         let icon_of = |command: &str| command::find(command).and_then(Spec::icon);
         let named = |session: &SessionRef| match self.info(session) {
-            Some(info) => format!("{}  {}", info.id, label(info)),
-            None => session.session.clone(),
+            Some(info) => format!("{}  {}", self.number_of(session), label(info)),
+            None => self.number_of(session),
         };
         let place = |place: &Where, what: String| match place {
             Where::Here => what,
@@ -1817,14 +1823,12 @@ impl Desk {
         let mut rows: Vec<_> = self
             .sessions()
             .filter_map(|(machine, info)| {
-                let text = format!("{}  {}", info.id, label(info));
+                let session = SessionRef::of(machine, info);
+                let number = self.number_of(&session);
+                let text = format!("{number}  {}", label(info));
                 let found = fuzzy::find(last, &text)?;
                 let folder = info.cwd.as_deref();
                 let folder = folder.map(|cwd| short(cwd, self.home(&machine.id)));
-                let session = SessionRef::of(machine, info);
-                // The number alone may lead to another machine.
-                let is_clear = self.session_named(&info.id).as_ref() == Ok(&session);
-                let by = if is_clear { &info.id } else { &info.name };
                 let row = Row {
                     shown: PickerRow {
                         text,
@@ -1834,9 +1838,9 @@ impl Desk {
                         icon: Some(icon::agent(info.agent.as_deref())),
                         ..PickerRow::default()
                     },
-                    go: Go::Line(format!("{name} {before}{by}")),
+                    go: Go::Line(format!("{name} {before}{number}")),
                 };
-                Some(((info.id != last, Reverse(found.score)), row))
+                Some(((number != last, Reverse(found.score)), row))
             })
             .collect();
         rows.sort_by_key(|(order, _)| *order);

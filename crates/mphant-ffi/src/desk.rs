@@ -2521,6 +2521,12 @@ impl Desk {
         self.desk().set_card_view(window, ask, ends)
     }
 
+    /// What the user said in the conversation of `session`, where the hub's own
+    /// numbers name other sessions, with the numbers they have here.
+    pub fn numbered(&self, session: DeskSessionRef, text: &str) -> String {
+        self.desk().numbered(&session, text).into_owned()
+    }
+
     /// What the hub says of a session's terminal changed.
     pub fn set_terminal(&self, session: DeskSessionRef, info: DeskTerminalInfo) -> DeskResponse {
         self.desk().set_terminal(&session, info)

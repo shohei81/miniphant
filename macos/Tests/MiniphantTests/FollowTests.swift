@@ -96,6 +96,22 @@ private func message(_ seq: UInt64, _ text: String) -> ChatMessage {
     ChatMessage(seq: seq, at: 0, role: .agent, text: text, done: true, failed: false, step: nil)
 }
 
+/// A session has another number here than at its hub.
+@MainActor
+@Test func whatTheUserSaidNamesSessionsAsTheyAreCalledHere() {
+    let user = { (seq: UInt64) in
+        ChatMessage(
+            seq: seq, at: 0, role: .user, text: "Review @session:9", done: true, failed: false,
+            step: nil)
+    }
+    let chat = ChatLog { $0.replacingOccurrences(of: ":9", with: ":4") }
+    chat.finishLoading([user(1), message(2, "I read @session:9")])
+    chat.apply(user(3))
+    #expect(
+        chat.messages.map(\.text)
+            == ["Review @session:4", "I read @session:9", "Review @session:4"])
+}
+
 /// Returns once it is so, or gives up after a few seconds.
 @MainActor
 private func wait(until isSo: () -> Bool) async throws {

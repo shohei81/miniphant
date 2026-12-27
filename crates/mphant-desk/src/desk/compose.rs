@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::numbers::MENTION;
 use super::outbox::is_command;
 use super::past::Ended;
 use super::talk::running;
@@ -62,7 +63,7 @@ impl super::Terminal {
 }
 
 /// What names another session in a message, after `@` and before its number.
-const SESSION: &str = "session:";
+const SESSION: &str = MENTION.split_at(1).1;
 /// The hubs that know what to make of that, by their protocol.
 const MENTIONS: u32 = 21;
 /// How many sessions are offered before the files, unless one is asked for.
@@ -1135,7 +1136,7 @@ impl Desk {
         self.post(session, written, files);
         out.push(Effect::Send {
             session: session.clone(),
-            text,
+            text: self.for_hub(session, &text).into_owned(),
         });
     }
 
@@ -1376,7 +1377,8 @@ impl Desk {
         let search = Search::new(query.into(), false, false);
         let mut offers: Vec<_> = sessions
             .filter_map(|(machine, info)| {
-                let mut text = format!("{}  {}", info.id, label(info));
+                let number = self.number_of(&SessionRef::of(machine, info));
+                let mut text = format!("{number}  {}", label(info));
                 if let Some(title) = info.title.as_ref().filter(|title| **title != info.name) {
                     text = format!("{text}  {title}");
                 }
@@ -1388,7 +1390,7 @@ impl Desk {
                 let folder = info.cwd.as_deref();
                 let folder = folder.map(|cwd| short(cwd, self.home(&machine.id)));
                 let offer = Offer {
-                    text: format!("@{SESSION}{}", info.id),
+                    text: format!("{MENTION}{number}"),
                     row: PickerRow {
                         text,
                         detail: folder.unwrap_or_default(),
@@ -1399,7 +1401,7 @@ impl Desk {
                     },
                     is_session: true,
                 };
-                Some((info.id != query, offer))
+                Some((number != query, offer))
             })
             .collect();
         offers.sort_by_key(|(is_other, _)| *is_other);

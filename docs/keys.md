@@ -73,7 +73,7 @@ something, that one counts there.
 | --- | --- | --- |
 | `<C-o>` `<A-Left>` | `jump.back` | Back to the place this window showed before, at the line you left; with a number, that many |
 | `<C-i>` `<Tab>` `<A-Right>` | `jump.forward` | Forward again |
-| `<leader>bb` `<C-^>` `<C-6>` | `session.alternate` | The session you were in before this one, and back |
+| `<leader>bb` `<C-^>` `<C-6>` | `session.alternate` | The session you were in before this one, and back; with a count the one of that number |
 | `m` | `mark.set` | And a letter: marks this session and place |
 | `'` `` ` `` | `mark.go` | And that letter: goes there; `''` goes back |
 
@@ -106,7 +106,7 @@ after `<leader>w`.
 | `<C-w>p` | `window.last` | The one you were in before |
 | `<C-w>t` `<C-w>b` | `window.top` `.bottom` | The first, the last |
 | `<C-w>s` `<leader>-` `<C-w>v` `<leader>\|` | `window.split` `.vsplit` | Split below, to the right, and choose what comes there ([below](#splitting)) |
-| `<C-w>^` | `window.split_alternate` | Split, with the session you were in before |
+| `<C-w>^` | `window.split_alternate` | Split, with the session you were in before, or the one of a count |
 | `<C-w>n` | `window.new` | An empty window |
 | `<C-w>c` `<C-w>q` `<leader>wd` | `window.close` | Close it; the session goes on |
 | `ZZ` `ZQ` | `window.quit` | Back from a screen you went to, else close the window |
@@ -164,8 +164,12 @@ What Vim calls a buffer is a session here, so they are after `<leader>b`.
 | `<leader>tk` | `terminal.kill` | End the shell |
 
 While the sidebar or the overview has the keyboard, `session.*` and `terminal.kill`
-are about the session under its cursor. Every session has a number, which stands
-beside its name and is what `:b 3` takes.
+are about the session under its cursor.
+
+Every session has a number, which stands beside its name and is what `:b 3` takes, as
+does `3<leader>bb`. No two have the same, whichever machine they are on: a new one gets
+the lowest that is free, and keeps it as long as it lives, also when you undo its end.
+`mph` on a machine counts that machine's own sessions, so its numbers can be others.
 
 ### The agent
 

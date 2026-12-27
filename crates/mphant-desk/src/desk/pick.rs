@@ -696,7 +696,7 @@ impl Desk {
                 let row = Row {
                     shown: PickerRow {
                         text,
-                        number: Some(info.id.clone()),
+                        number: Some(self.number_of(&session)),
                         detail,
                         matched: found.at,
                         status: Some(info.status),

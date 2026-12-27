@@ -119,6 +119,9 @@ public final class HubSession: Identifiable {
     @ObservationIgnored public var onReturned:
         ((_ session: String, [WaitingPrompt], Unsent?) -> Void)?
 
+    /// What to show for something the user said in a session; as it is without.
+    @ObservationIgnored public var said: ((_ session: String, String) -> String)?
+
     /// Conversations of the sessions a view follows, by session id.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
     /// What the hub was last asked about each of them. Following and leaving
@@ -450,7 +453,7 @@ public final class HubSession: Identifiable {
     /// `follow(session:)` has loaded it.
     public func sessionChat(for session: String) -> ChatLog {
         if let chat = chats[session] { return chat }
-        let chat = ChatLog()
+        let chat = ChatLog { [weak self] in self?.said?(session, $0) ?? $0 }
         chats[session] = chat
         return chat
     }

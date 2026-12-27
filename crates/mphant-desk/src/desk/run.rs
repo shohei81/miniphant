@@ -310,14 +310,13 @@ impl Desk {
             }
             "window.tallest" => self.layout.resize(false, count),
             "window.widest" => self.layout.resize(true, count),
-            "window.split_alternate" => match self.session_before() {
-                Some(before) => {
-                    if self.window_for(Where::Below).is_some() {
-                        self.go_to_session(before, Where::Here, out);
-                    }
+            "window.split_alternate" => {
+                if let Some(before) = self.alternate_or(count)
+                    && self.window_for(Where::Below).is_some()
+                {
+                    self.go_to_session(before, Where::Here, out);
                 }
-                None => self.no_alternate(),
-            },
+            }
             "window.new" => {
                 if self.window_for(Where::Below).is_some() {
                     self.pane_mut().split = false;
@@ -402,7 +401,13 @@ impl Desk {
             "session.find" => self.pick_session(out),
             "session.resume" => self.pick_past(out),
             "session.reopen" => self.reopen(out),
-            "session.alternate" => self.alternate(out),
+            "session.alternate" => {
+                if count.is_none() {
+                    self.alternate(out);
+                } else if let Some(session) = self.alternate_or(count) {
+                    self.go_to_session(session, Where::Here, out);
+                }
+            }
             "session.next" | "session.previous" => {
                 let by = if command == "session.next" { 1 } else { -1 };
                 if let Some(session) = self.session_beside(by, |_| true) {

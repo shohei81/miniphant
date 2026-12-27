@@ -99,7 +99,7 @@ impl Desk {
             title.unwrap_or_else(|| id.into())
         });
         let facts = [
-            Some(format!("{}  {}", info.id, label(info))),
+            Some(format!("{}  {}", self.number_of(session), label(info))),
             info.title.clone().filter(|title| *title != info.name),
             model,
             info.effort.as_deref().map(crate::effort_title),

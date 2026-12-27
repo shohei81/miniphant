@@ -383,7 +383,7 @@ impl Desk {
         let since = info.active_at.map(|at| self.age(now.saturating_sub(at)));
         [
             info.name.clone(),
-            info.id.clone(),
+            self.number_of(&SessionRef::of(machine, info)),
             runs(info).into(),
             if several {
                 machine.name.clone()

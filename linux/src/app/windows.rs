@@ -1,6 +1,7 @@
 //! The windows of the current tab as widgets: a session's with its terminal
 //! and conversation, a text's, an empty one's.
 
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use mphant_desk::{
     AgentField, Click, Divider, InputArea, Part, Rect, SessionRef, Shown, TerminalInfo, View,
     Window, WindowId,
 };
-use mphant_protocol::{Command, ServerMessage, SessionStatus};
+use mphant_protocol::{ChatMessage, Command, Role, ServerMessage, SessionStatus};
 
 use super::App;
 use crate::conversation::{Act, Conversation, Images, file_link};
@@ -1020,7 +1021,10 @@ impl App {
                 .filter(|log| log.generation == generation)
             {
                 match answer {
-                    Ok(ServerMessage::SessionHistory { messages, .. }) => {
+                    Ok(ServerMessage::SessionHistory { mut messages, .. }) => {
+                        for message in &mut messages {
+                            app.number(&of, message);
+                        }
                         log.finish_loading(messages);
                     }
                     Ok(_) => log.finish_loading(Vec::new()),
@@ -1052,6 +1056,15 @@ impl App {
         };
         let response = self.desk.borrow_mut().set_blocks(session, same, blocks);
         self.respond(response);
+    }
+
+    /// What the user said names other sessions by the numbers they have here.
+    pub(super) fn number(&self, session: &SessionRef, message: &mut ChatMessage) {
+        if message.role == Role::User
+            && let Cow::Owned(text) = self.desk.borrow().numbered(session, &message.text)
+        {
+            message.text = text;
+        }
     }
 
     /// The last turn of a conversation goes on, a subagent's too: its agent

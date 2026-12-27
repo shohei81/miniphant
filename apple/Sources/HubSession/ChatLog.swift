@@ -27,7 +27,12 @@ public final class ChatLog {
     @ObservationIgnored private var again: ChatLog?
     @ObservationIgnored private var settling: Task<Void, Never>?
 
-    public init() {}
+    /// What to show for something the user said.
+    @ObservationIgnored private let said: (String) -> String
+
+    public init(said: @escaping (String) -> String = { $0 }) {
+        self.said = said
+    }
 
     /// The newest thing the agent itself said, or what ended its turn.
     public var lastReply: ChatMessage? {
@@ -36,6 +41,7 @@ public final class ChatLog {
 
     /// A live message: new, or replacing the one with the same `seq`.
     public func apply(_ message: ChatMessage) {
+        let message = shown(message)
         arrivedWhileLoading?.append(message)
         guard let again else { return put(message) }
         again.put(message)
@@ -74,7 +80,7 @@ public final class ChatLog {
         // What came again stands, or is about to.
         guard !clearedWhileLoading else { return }
         again = nil
-        messages = history
+        messages = history.map(shown)
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
         for message in arrivedWhileLoading ?? [] {
@@ -92,6 +98,13 @@ public final class ChatLog {
     public func failLoading(_ reason: String) {
         arrivedWhileLoading = nil
         failure = reason
+    }
+
+    private func shown(_ message: ChatMessage) -> ChatMessage {
+        guard message.role == .user else { return message }
+        var message = message
+        message.text = said(message.text)
+        return message
     }
 
     private func put(_ message: ChatMessage) {

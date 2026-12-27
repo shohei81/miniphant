@@ -266,8 +266,8 @@ impl Desk {
         };
         let session = spot.content.session();
         let name = session.map(|of| match self.info(of) {
-            Some(info) => format!("{}  {}", info.id, super::label(info)),
-            None => of.session.clone(),
+            Some(info) => format!("{}  {}", self.number_of(of), super::label(info)),
+            None => self.number_of(of),
         });
         let line = spot.text.as_ref().map(|text| text.cursor.line + 1);
         let line = line.map_or_else(String::new, |line| format!(":{line}"));
@@ -614,6 +614,20 @@ impl Desk {
             "{keys} でほかのセッションを開けます",
         );
         self.propose("session.find", text);
+    }
+
+    /// The session of this number, else the one that was here before. Says so
+    /// when there is none.
+    pub(super) fn alternate_or(&mut self, number: Option<u32>) -> Option<SessionRef> {
+        let Some(number) = number else {
+            let before = self.session_before();
+            if before.is_none() {
+                self.no_alternate();
+            }
+            return before;
+        };
+        let session = self.session_numbered(number);
+        session.map_err(|problem| self.say(&problem, true)).ok()
     }
 
     /// `<C-^>`: to the session that was here before, at the place it was left.
