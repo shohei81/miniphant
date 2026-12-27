@@ -5,13 +5,16 @@ app and the look of [docs/visual-design.md](../docs/visual-design.md).
 Unsigned: it is meant for the simulator, and for a phone with a free personal
 team.
 
-**The app has never been built with Xcode, and never been run on a phone or
-in a simulator.** There is no Xcode on the Mac it was written on. What was
-done instead:
+**The app has never been run on a phone, and in a simulator nobody has done
+more than start it.** There is no Xcode on the Mac it was written on. What was
+done:
 
 - `just ios-typecheck` type-checks the sources and the tests against Mac
   Catalyst, and `just ios-check` runs the unit tests there, except those of
-  the Keychain, which nothing has ever run.
+  the Keychain.
+- On one of GitHub's Macs, Xcode built it, all unit tests passed in the
+  simulator, those of the Keychain, too, and the app started there twice, in
+  both languages, light and dark.
 - Its pages were drawn at the size of an iPhone as a Mac Catalyst process,
   over made-up machines, and compared with the pictures of
   [design/app](../design/app), light and dark, and once more in Japanese.
