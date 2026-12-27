@@ -88,7 +88,7 @@
     <string name="check_revoked">接続し直してください。このスマートフォンは%1$sの「設定 › デバイス」で削除されました。</string>
     <string name="check_other_hub">応答している相手。このスマートフォンが接続していたマシンではないため、何も送信していません。</string>
     <string name="check_again">再確認</string>
-    <string name="notifications_off">オフのため、あなたを待っているものを知らせません。</string>
+    <string name="notifications_off">通知をオンにすると、待っているものをお知らせします。</string>
     <string name="open_settings">設定を開く</string>
 
     <string name="stop">停止</string>
@@ -260,7 +260,7 @@
     <string name="quick_prompts_edit">定型の指示を編集</string>
     <string name="quick_prompts_new">新しい指示</string>
     <string name="quick_prompts_one">指示</string>
-    <string name="quick_prompts_none">定型の指示はありません</string>
+    <string name="quick_prompts_none">最初の指示を追加</string>
     <string name="quick_prompt_1">続ける</string>
     <string name="quick_prompt_2">レビュー</string>
     <string name="quick_prompt_3">テスト</string>
@@ -434,14 +434,14 @@
     <string name="keys_shown">表示するキー</string>
     <string name="keys_more">ほかのキー</string>
     <string name="keys_reset">元に戻す</string>
-    <string name="ssh_keys_none">このスマートフォンに鍵はありません</string>
+    <string name="ssh_keys_none">このスマートフォンの鍵でサーバーにサインイン</string>
     <string name="key_delete">この鍵を削除</string>
     <string name="key_delete_body">この鍵しか知らないマシンには入れなくなります。</string>
     <string name="key_name">名前</string>
     <string name="key_private">秘密鍵</string>
     <string name="key_passphrase">パスフレーズ</string>
     <string name="key_choose_file">ファイルを選ぶ</string>
-    <string name="log_empty">まだありません</string>
+    <string name="log_empty">記録なし</string>
     <string name="log_copy">ログをコピー</string>
     <string name="locked">Miniphantはロックされています</string>
     <string name="unlock">ロックを解除</string>
@@ -504,7 +504,7 @@
     <string name="notifications_waiting">待ちのとき</string>
     <string name="notifications_finished">完了のとき</string>
     <string name="notifications_notices">お知らせだけ</string>
-    <string name="notifications_refused">Androidの設定でオフになっています</string>
+    <string name="notifications_refused">Androidの設定でオンにする</string>
     <string name="lock_on">指紋または画面ロック</string>
     <string name="lock_off">ロックなし</string>
     <string name="ground_note">ターミナルも同じ背景になります。</string>
@@ -545,11 +545,11 @@
     <string name="keys_imported">読み込んだ鍵</string>
     <string name="ssh_keys_note">この行をマシンの ~/.ssh/authorized_keys に加えてください。秘密鍵がこのスマートフォンから出ることはありません。</string>
     <string name="key_unused">未使用</string>
-    <string name="key_locked">この鍵はロックされています。パスフレーズを入力してください。</string>
+    <string name="key_locked">この鍵のパスフレーズを入力してください。</string>
     <string name="key_import">読み込む</string>
-    <string name="key_not_a_key">秘密鍵ではありません。</string>
-    <string name="key_wrong">パスフレーズが違います。</string>
-    <string name="key_unsupported">この形式の鍵は読み込めません。コンピュータで「ssh-keygen -p -f &lt;ファイル&gt;」を実行すると、読める形式に書き直せます。</string>
+    <string name="key_not_a_key">秘密鍵を選んでください。.pub の付かないほうのファイルです。</string>
+    <string name="key_wrong">パスフレーズを入力し直してください。鍵を開けませんでした。</string>
+    <string name="key_unsupported">コンピュータで「ssh-keygen -p -f &amp;lt;ファイル&amp;gt;」を実行してから、もう一度読み込んでください。このスマートフォンで読める形式になります。</string>
     <string name="version_protocol">%1$s · プロトコル%2$d</string>
     <string name="update_there">Miniphant %1$s</string>
     <string name="update_why">マシンは更新済みです</string>

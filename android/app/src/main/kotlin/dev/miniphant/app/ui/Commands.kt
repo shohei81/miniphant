@@ -247,7 +247,7 @@ fun PromptsSheet(prompts: List<QuickPrompt>, onPick: (QuickPrompt) -> Unit, onEd
             IconAction(R.drawable.ic_pencil, stringResource(R.string.quick_prompts_edit), onEdit, tint = Theme.colors.secondary, small = true)
             IconAction(R.drawable.ic_x, stringResource(R.string.close), onDismiss, tint = Theme.colors.secondary)
         }
-        if (prompts.isEmpty()) Note(stringResource(R.string.quick_prompts_none))
+        if (prompts.isEmpty()) SettingsRow(stringResource(R.string.quick_prompts_none), icon = R.drawable.ic_plus, onClick = onEdit) {}
         LazyColumn(Modifier.weight(1f, fill = false).navigationBarsPadding()) {
             items(prompts) { prompt ->
                 SettingsRow(prompt.name, icon = R.drawable.ic_zap, second = prompt.text, secondLines = 2, onClick = { onPick(prompt) }) {}

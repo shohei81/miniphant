@@ -91,7 +91,7 @@ fun NotificationsPage(habits: Habits, notifier: Notifier, machines: List<Machine
         Form(padding) {
             if (!allowed) {
                 Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
-                    FormText(stringResource(R.string.notifications_off), problem = true)
+                    FormText(stringResource(R.string.notifications_off))
                     PillButton(stringResource(R.string.open_settings), onClick = { settings(null) }, small = true)
                 }
             }
@@ -154,15 +154,23 @@ fun SecurityPage(habits: Habits, keys: SshKeys, lock: Lock, onPage: (SettingsPag
         Form(padding) {
             SettingsGroup(stringResource(R.string.this_phone)) {
                 row {
-                    SwitchRow(
-                        title,
-                        locks && possible,
-                        // Asked before either change, so that nobody else makes it.
-                        { on -> activity?.let { lock.ask(it, title) { habits.locks.value = on } } },
-                        icon = R.drawable.ic_fingerprint,
-                        second = stringResource(if (possible) R.string.app_lock_hint else R.string.app_lock_impossible),
-                        enabled = possible,
-                    )
+                    if (possible) {
+                        SwitchRow(
+                            title,
+                            locks,
+                            // Asked before either change, so that nobody else makes it.
+                            { on -> activity?.let { lock.ask(it, title) { habits.locks.value = on } } },
+                            icon = R.drawable.ic_fingerprint,
+                            second = stringResource(R.string.app_lock_hint),
+                        )
+                    } else {
+                        SettingsRow(
+                            title,
+                            icon = R.drawable.ic_fingerprint,
+                            second = stringResource(R.string.app_lock_impossible),
+                            onClick = { activity?.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) },
+                        )
+                    }
                 }
                 row {
                     SwitchRow(

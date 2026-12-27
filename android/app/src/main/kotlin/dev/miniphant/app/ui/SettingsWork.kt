@@ -133,7 +133,9 @@ fun QuickPromptsPage(habits: Habits, onBack: () -> Unit) {
     ) { padding ->
         Form(padding) {
             if (prompts.isEmpty()) {
-                FormText(stringResource(R.string.quick_prompts_none))
+                SettingsGroup(label = null) {
+                    row { SettingsRow(stringResource(R.string.quick_prompts_none), icon = R.drawable.ic_plus, action = true, onClick = { editing = 0 }) }
+                }
             } else {
                 Column {
                     CardOf {

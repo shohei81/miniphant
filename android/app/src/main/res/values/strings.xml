@@ -88,7 +88,7 @@
     <string name="check_revoked">Connect it again: this phone was removed on %1$s, in Settings › Devices.</string>
     <string name="check_other_hub">What answers there. It is not the machine this phone was connected to, and nothing was sent to it.</string>
     <string name="check_again">Check again</string>
-    <string name="notifications_off">Off, so you will not hear about what waits for you.</string>
+    <string name="notifications_off">Turn notifications on to hear what waits for you.</string>
     <string name="open_settings">Open settings</string>
 
     <string name="stop">Stop</string>
@@ -267,7 +267,7 @@
     <string name="quick_prompts_edit">Edit quick prompts</string>
     <string name="quick_prompts_new">New prompt</string>
     <string name="quick_prompts_one">Prompt</string>
-    <string name="quick_prompts_none">No quick prompts</string>
+    <string name="quick_prompts_none">Add your first prompt</string>
     <string name="quick_prompt_1">Continue</string>
     <string name="quick_prompt_2">Review</string>
     <string name="quick_prompt_3">Run the tests</string>
@@ -442,14 +442,14 @@
     <string name="keys_shown">In the row</string>
     <string name="keys_more">More keys</string>
     <string name="keys_reset">Reset</string>
-    <string name="ssh_keys_none">No keys on this phone</string>
+    <string name="ssh_keys_none">Sign in to servers with a key of this phone</string>
     <string name="key_delete">Delete this key</string>
     <string name="key_delete_body">Machines that know only this key no longer let this phone in.</string>
     <string name="key_name">Name</string>
     <string name="key_private">Private key</string>
     <string name="key_passphrase">Passphrase</string>
     <string name="key_choose_file">Choose a file</string>
-    <string name="log_empty">Nothing yet</string>
+    <string name="log_empty">No entries</string>
     <string name="log_copy">Copy the log</string>
     <string name="locked">Miniphant is locked</string>
     <string name="unlock">Unlock</string>
@@ -513,7 +513,7 @@
     <string name="notifications_waiting">When one waits</string>
     <string name="notifications_finished">When one is finished</string>
     <string name="notifications_notices">Notices only</string>
-    <string name="notifications_refused">Switched off in Android’s settings</string>
+    <string name="notifications_refused">Turn it on in Android’s settings</string>
     <string name="lock_on">Fingerprint or screen lock</string>
     <string name="lock_off">Not locked</string>
     <string name="ground_note">Terminals have the same background.</string>
@@ -554,11 +554,11 @@
     <string name="keys_imported">Imported</string>
     <string name="ssh_keys_note">Add this line to ~/.ssh/authorized_keys on a machine. The private half never leaves the phone.</string>
     <string name="key_unused">Not used</string>
-    <string name="key_locked">This key is locked. Enter its passphrase.</string>
+    <string name="key_locked">Enter the passphrase of this key.</string>
     <string name="key_import">Import</string>
-    <string name="key_not_a_key">That is not a private key.</string>
-    <string name="key_wrong">The passphrase is wrong.</string>
-    <string name="key_unsupported">A key of this kind cannot be read here. On a computer, “ssh-keygen -p -f &lt;file&gt;” writes it anew in a form that can.</string>
+    <string name="key_not_a_key">Choose the private key: the file without .pub.</string>
+    <string name="key_wrong">Enter the passphrase again. This one did not open the key.</string>
+    <string name="key_unsupported">On a computer, run “ssh-keygen -p -f &amp;lt;file&amp;gt;”, then import the key again. That writes it in a form this phone reads.</string>
     <string name="version_protocol">%1$s · protocol %2$d</string>
     <string name="update_there">Miniphant %1$s</string>
     <string name="update_why">Your machines have it already</string>
