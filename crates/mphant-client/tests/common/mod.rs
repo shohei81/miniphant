@@ -66,12 +66,19 @@ impl Hub {
 
     /// The same, by a hub of another version.
     pub async fn accept_as(&self, protocol: u32) -> Ws {
-        let (tcp, _) = timeout(WAIT, self.listener.accept())
-            .await
-            .expect("the client never came back")
-            .unwrap();
-        let tls = self.tls.accept(tcp).await.unwrap();
-        let mut ws = tokio_tungstenite::accept_async(tls).await.unwrap();
+        let comes = async {
+            loop {
+                let (tcp, _) = self.listener.accept().await.unwrap();
+                // One that the client gave up since is none.
+                if let Ok(tls) = self.tls.accept(tcp).await
+                    && let Ok(ws) = tokio_tungstenite::accept_async(tls).await
+                {
+                    return ws;
+                }
+            }
+        };
+        let comes = timeout(WAIT, comes).await;
+        let mut ws = comes.expect("the client never came back");
         let welcome = ServerMessage::Welcome {
             control: true,
             protocol,

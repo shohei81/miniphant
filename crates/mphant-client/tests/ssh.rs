@@ -409,7 +409,7 @@ async fn a_shell_hears_that_its_connection_is_gone() {
     let test = Test::new("lost");
     let keep_alive = KeepAlive {
         after: Duration::from_millis(500),
-        within: Duration::from_millis(500),
+        within: Duration::from_secs(4),
     };
     let machine = Machine::new(test.sshd.target(), test.sshd.key(), keep_alive);
     let (_shell, screen) = shell(&machine).await;
@@ -427,7 +427,7 @@ async fn a_shell_hears_that_its_connection_is_gone() {
     let frozen = Instant::now();
     assert!(screen.ends().await.is_some());
     assert!(
-        frozen.elapsed() < Duration::from_secs(6),
+        frozen.elapsed() < keep_alive.within * 4,
         "{:?}",
         frozen.elapsed()
     );

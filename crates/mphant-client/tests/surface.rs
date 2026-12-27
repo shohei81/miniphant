@@ -6,7 +6,6 @@
 mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use common::{Deaf, Hub, Sent, WAIT, Ws, done, request, send, send_data, sent};
 use mphant_client::Client;
@@ -296,7 +295,7 @@ async fn typing_passes_a_flood_the_command_does_not_read() {
     assert_eq!(asked.command, Command::Detach { channel });
     assert!(!path.exists());
     let mut rest = Vec::new();
-    timeout(Duration::from_secs(10), command.read_to_end(&mut rest))
+    timeout(WAIT, command.read_to_end(&mut rest))
         .await
         .expect("the command would never end")
         .unwrap();

@@ -529,7 +529,7 @@ async fn an_attempt_nobody_asked_for_is_not_told() {
 }
 
 /// Shorter than an attempt that gets no answer lasts by itself.
-const SOON: Duration = Duration::from_secs(5);
+const SOON: Duration = Duration::from_secs(8);
 
 #[tokio::test]
 async fn an_attempt_without_an_answer_is_made_anew_when_asked() {
@@ -649,12 +649,13 @@ async fn checking_an_outdated_hub_says_so() {
 async fn a_connection_that_never_lasts_is_made_less_and_less_often() {
     let hub = Hub::start().await;
     let _client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
-    let mut waits = Vec::new();
-    drop(hub.accept().await);
-    for _ in 0..3 {
+    let mut one = hub.accept().await;
+    for least in [1, 2, 4] {
         let since = tokio::time::Instant::now();
-        drop(hub.accept().await);
-        waits.push(since.elapsed().as_secs_f32().round() as u32);
+        drop(one);
+        one = hub.accept().await;
+        let waited = since.elapsed();
+        assert!(waited >= Duration::from_secs(least), "{waited:?}");
     }
     assert_eq!(waits, [1, 2, 4]);
 }

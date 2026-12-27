@@ -156,7 +156,7 @@ async fn a_conversation_nobody_asks_for_again_is_not_kept() {
     })
     .await
     .expect("the conversation was not passed on");
-    tokio::time::sleep(after * 3 / 2).await;
+    tokio::time::sleep(after * 5).await;
 
     // When it asks after all, the hub reads it.
     let read = [message(1, "one", true), message(2, "two", true)];

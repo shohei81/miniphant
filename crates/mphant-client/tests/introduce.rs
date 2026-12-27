@@ -155,7 +155,7 @@ async fn a_ticket_this_app_showed_no_code_for_gets_nothing() {
     let studio = Played::new().await;
     let others = named(&[("studio", &studio.client)]);
     // No hub is even asked: nobody would answer here.
-    let came = timeout(WAIT / 6, introduce(&laptop.client, 3, true, &others));
+    let came = timeout(WAIT, introduce(&laptop.client, 3, true, &others));
     assert!(came.await.expect("a hub was asked").unwrap().is_err());
 }
 

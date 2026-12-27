@@ -321,14 +321,14 @@ async fn a_prompt_that_waited_for_too_long_comes_back() {
     let mut app = App::start(hub.login.clone());
     let (mut late, mut lost) = (Composer::of("1"), Composer::of("2"));
     let mut ws = hub.accept().await;
-    let soon = SystemTime::now() + Duration::from_millis(300);
+    let soon = SystemTime::now() + Duration::from_secs(5);
     app.client
         .send_prompt_until("2".into(), "sent".into(), soon, lost.sink.clone());
     assert_eq!(prompt(&mut ws).await.1.text, "sent");
     app.lose(ws).await;
     lost.hears(waiting(&[("sent", true)])).await;
 
-    let soon = SystemTime::now() + Duration::from_millis(300);
+    let soon = SystemTime::now() + Duration::from_secs(5);
     app.client
         .send_prompt_until("1".into(), "old".into(), soon, late.sink.clone());
     late.send(&app.client, "after it");
