@@ -18,8 +18,13 @@ final class GhosttyRuntime {
     /// how it has terminals look.
     static let configDidChange = Notification.Name("GhosttyRuntime.config")
 
+    /// Starts with the first thing terminals wear.
     private(set) var app: ghostty_app_t?
-    private var config: ghostty_config_t
+    /// The user's configuration as it was read. What terminals wear goes over
+    /// a copy, as nothing can be taken out of one again.
+    private var read: ghostty_config_t
+    /// What terminals have.
+    private var config: ghostty_config_t?
     /// How the user's configuration has terminals look, apart from the font,
     /// which it does not tell.
     private(set) var users: DeskTerminalLook
@@ -32,23 +37,25 @@ final class GhosttyRuntime {
         var blur: UInt32 = 0
     }
 
-    private var wear = Wear()
+    private var wear: Wear?
 
     /// The configuration's keys for splits.
-    var splitKeys: [DeskBinding] { SplitKeys.all(in: config) }
+    var splitKeys: [DeskBinding] { config.map(SplitKeys.all) ?? [] }
 
     private var systemAppearance: NSKeyValueObservation?
 
     private init?() {
         Self.exportResourcesDirectory()
-        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS, let users = Self.usersLook(),
-            let config = Self.load(Wear())
+        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS, let read = Self.usersConfig(),
+            let users = Self.look(of: read)
         else { return nil }
+        self.read = read
         self.users = users
-        self.config = config
+    }
 
+    private func start(with config: ghostty_config_t) {
         // The callbacks find this object through `userdata`, never through
-        // `shared`: libghostty may call back while `shared` is still being set.
+        // `shared`: libghostty may call back while `app` is still being set.
         var runtime = ghostty_runtime_config_s(
             userdata: Unmanaged.passUnretained(self).toOpaque(),
             supports_selection_clipboard: false,
@@ -59,10 +66,7 @@ final class GhosttyRuntime {
             write_clipboard_cb: writeClipboardCallback,
             close_surface_cb: closeSurfaceCallback
         )
-        guard let app = ghostty_app_new(&runtime, config) else {
-            ghostty_config_free(config)
-            return nil
-        }
+        guard let app = ghostty_app_new(&runtime, config) else { return }
         self.app = app
         ghostty_app_set_focus(app, NSApp.isActive)
         observeApplication()
@@ -117,8 +121,12 @@ final class GhosttyRuntime {
             ghostty_app_update_config(app, config)
             return
         }
-        if let users = Self.usersLook() { self.users = users }
-        putOn()
+        if let read = Self.usersConfig() {
+            ghostty_config_free(self.read)
+            self.read = read
+            if let users = Self.look(of: read) { self.users = users }
+        }
+        if let wear { putOn(wear) }
         NotificationCenter.default.post(name: Self.configDidChange, object: nil)
     }
 
@@ -126,15 +134,15 @@ final class GhosttyRuntime {
     func put(on wear: Wear) {
         guard wear != self.wear else { return }
         self.wear = wear
-        putOn()
+        putOn(wear)
     }
 
-    private func putOn() {
-        guard let app, let fresh = Self.load(wear) else { return }
+    private func putOn(_ wear: Wear) {
+        guard let fresh = Self.config(read, in: wear) else { return }
         let old = config
         config = fresh
-        ghostty_app_update_config(app, config)
-        ghostty_config_free(old)
+        if let app { ghostty_app_update_config(app, fresh) } else { start(with: fresh) }
+        if let old { ghostty_config_free(old) }
     }
 
     /// The runtime lives as long as the process, so these stay registered.
@@ -169,8 +177,8 @@ final class GhosttyRuntime {
     /// The user's Ghostty configuration (font, theme, keybinds) with the few
     /// settings that cannot apply inside this window overridden, and with what
     /// terminals wear instead.
-    private static func load(_ wear: Wear) -> ghostty_config_t? {
-        guard let config = usersConfig() else { return nil }
+    private static func config(_ read: ghostty_config_t, in wear: Wear) -> ghostty_config_t? {
+        guard let config = ghostty_config_clone(read) else { return nil }
         if let overrides = overridesFile(wear) {
             ghostty_config_load_file(config, overrides.path)
         }
@@ -178,6 +186,7 @@ final class GhosttyRuntime {
         return config
     }
 
+    /// Not finalized: only then can more be loaded over a copy.
     private static func usersConfig() -> ghostty_config_t? {
         guard let config = ghostty_config_new() else { return nil }
         ghostty_config_load_default_files(config)
@@ -186,8 +195,10 @@ final class GhosttyRuntime {
     }
 
     /// Colours count as the user's when they are not Ghostty's own.
-    private static func usersLook() -> DeskTerminalLook? {
-        guard let plain = ghostty_config_new(), let users = usersConfig() else { return nil }
+    private static func look(of read: ghostty_config_t) -> DeskTerminalLook? {
+        guard let plain = ghostty_config_new(), let users = ghostty_config_clone(read) else {
+            return nil
+        }
         ghostty_config_finalize(plain)
         ghostty_config_finalize(users)
         defer { ghostty_config_free(plain) }
