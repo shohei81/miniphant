@@ -252,6 +252,19 @@ impl App {
             };
             (self.typing_into(shown), self.composer(shown), shown.mode)
         };
+        // A command's name is letters as in Normal mode, whatever is typed.
+        if mode == Mode::Pick
+            && let Some(Key {
+                code: Code::Char(letter),
+                ctrl: false,
+                alt: false,
+                cmd: false,
+                ..
+            }) = press.key
+            && ui.picker.type_name(letter)
+        {
+            return Stop;
+        }
         // The native field has it.
         if matches!(mode, Mode::Pick | Mode::Prompt) {
             return Proceed;

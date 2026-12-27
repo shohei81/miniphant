@@ -53,8 +53,43 @@ shot field-taken
 key Return
 expect "then Return sends" '\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\x1b[201~\r'
 
-# In the agent's own terminal.
+# After a colon: the name is letters, what follows it is not.
 sleep 5
+key Escape
+key colon
+sleep 0.5
+key ctrl+space
+say "Rename"
+key space
+say "ronbun"
+key space
+shot line 0.8
+key Return
+sleep 0.5
+say "3"
+sleep 0.3
+key Return
+shows "a command is typed past the input method, what follows it is not" "論文3"
+# The keys of v and s, then of o, n, l and y, which have other letters here.
+setxkbmap ru
+sleep 0.5
+key colon
+sleep 0.5
+xdotool key --delay 60 55 39
+shot line-russian 0.8
+key Return
+sleep 1
+is "so it is on a layout that is not Latin" "$(python3 test/drive.py place | sed 's/.* in //')" "2"
+key colon
+sleep 0.5
+xdotool key --delay 60 32 57 46 29
+key Return
+setxkbmap us
+sleep 1
+key i
+sleep 0.5
+
+# In the agent's own terminal.
 key ctrl+space Escape
 sleep 0.5
 key space a c

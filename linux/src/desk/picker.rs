@@ -147,6 +147,48 @@ impl Picker {
         self.composing.get()
     }
 
+    /// Types a letter of a command's name past the input method, and any digit
+    /// of a command. False when the field is to have the key itself.
+    pub fn type_name(&self, letter: char) -> bool {
+        if !self.is_line() || self.composing() || !past_method(&self.before(), letter) {
+            return false;
+        }
+        self.field.delete_selection();
+        let mut at = self.field.position();
+        self.field.insert_text(&letter.to_string(), &mut at);
+        self.field.set_position(at);
+        true
+    }
+
+    /// It is the line after `:`.
+    fn is_line(&self) -> bool {
+        let shown = self.shown.borrow();
+        shown.as_ref().is_some_and(|picker| picker.prefix == ":")
+    }
+
+    /// What stands before the cursor, or before what is selected.
+    fn before(&self) -> String {
+        let at = match self.field.selection_bounds() {
+            Some((from, _)) => from,
+            None => self.field.position(),
+        };
+        self.field.text().chars().take(at as usize).collect()
+    }
+
+    /// On Wayland an input method has the keys before the app does, so it is
+    /// off while a command's name is typed. Elsewhere it stays, as it may
+    /// forget whether it was on.
+    fn switch_method(&self) {
+        if self.composing() || !self.field.display().backend().is_wayland() {
+            return;
+        }
+        let off = self.is_line() && past_method(&self.before(), 'a');
+        let method = off.then_some("gtk-im-context-simple");
+        if self.field.im_module().as_deref() != method {
+            self.field.set_im_module(method);
+        }
+    }
+
     /// The field's text changed by typing.
     pub fn on_typed(&self, action: impl Fn(&str) + 'static) {
         *self.on_typed.borrow_mut() = Some(Box::new(action));
@@ -295,6 +337,7 @@ impl Picker {
             self.fill(&picker.query);
         }
         self.shown.replace(Some(picker.clone()));
+        self.switch_method();
         let height = within.map_or_else(
             || self.root.parent().map_or(0, |area| area.height()),
             |window| window.height as i32,
@@ -398,6 +441,7 @@ impl Picker {
                 {
                     typed(&field.text());
                 }
+                picker.switch_method();
                 picker.place_ghost();
             }
         });
@@ -406,6 +450,7 @@ impl Picker {
             if let Some(picker) = weak.upgrade()
                 && !picker.filling.get()
             {
+                picker.switch_method();
                 picker.place_ghost();
             }
         });
@@ -454,6 +499,13 @@ fn tick_box(on: bool) -> gtk::Box {
         tick.append(&Icon::new("check", 10));
     }
     tick
+}
+
+/// Whether a letter typed behind `before` in the line after `:` is the Latin one
+/// on its key: in the command's name. What follows the first space may be a name
+/// in any script, but its digits are digits.
+fn past_method(before: &str, letter: char) -> bool {
+    letter.is_ascii_digit() || !before.contains(' ')
 }
 
 /// How many rows fit under the picker's field in an area of a height; all
@@ -588,5 +640,19 @@ mod tests {
         assert_eq!(room(1000), 12);
         assert_eq!(room(400), 7);
         assert_eq!(room(90), 1);
+    }
+
+    #[test]
+    fn a_commands_name_and_its_digits_go_past_the_input_method() {
+        for (before, letter, past) in [
+            ("", 'q', true),
+            ("", ' ', true),
+            ("tabe", '!', true),
+            ("e ", 'n', false),
+            ("e ", ' ', false),
+            ("b 日本", '3', true),
+        ] {
+            assert_eq!(past_method(before, letter), past, "{before:?} {letter:?}");
+        }
     }
 }
