@@ -147,6 +147,46 @@ async fn an_answer_does_not_wait_for_one_that_hangs() {
 }
 
 #[tokio::test]
+async fn one_that_takes_seconds_at_its_first_start_is_heard_all_the_same() {
+    const CLAUDE: &str = r#"[ -e "$HOME/looked-into" ] || sleep 4
+: >"$HOME/looked-into"
+case $1 in
+--version) echo '2.1.358 (Claude Code)';;
+auth) echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}';;
+-p) cat >/dev/null
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"default","displayName":"Default"},{"value":"opus","displayName":"Opus 5.6"}]}}}';;
+esac"#;
+    let (dir, offers) = user("slow", &[("claude", CLAUDE)]);
+    let claude = named("claude").unwrap();
+    let ask = async || {
+        let asked = Instant::now();
+        let (harnesses, _, more) = offers.now().await;
+        // The apps have their answer at once.
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        (
+            harnesses.into_iter().find(|h| h.name == "claude").unwrap(),
+            more,
+        )
+    };
+    // As the apps ask: for as long as there is more to come.
+    let listed = until(async || {
+        let (claude, more) = ask().await;
+        (!more).then_some(claude)
+    });
+    // Whoever starts one meanwhile, waits for the list and no longer.
+    let (listed, chosen) = tokio::join!(listed, offers.check(claude, Some("opus"), None));
+    assert_eq!(chosen.unwrap().model.as_deref(), Some("opus"));
+    assert_eq!(listed.version.as_deref(), Some("2.1.358"));
+    assert_eq!(listed.models[0].id, "opus");
+
+    // After an update there is what it said before.
+    fs::remove_file(dir.join("looked-into")).unwrap();
+    offers.ask_again();
+    assert_eq!(ask().await, (listed, true));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn after_a_set_up_the_harnesses_are_asked_again() {
     let (dir, offers) = user("set-up", &[]);
     let grok = named("grok").unwrap();
