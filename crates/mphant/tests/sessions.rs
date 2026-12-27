@@ -491,7 +491,10 @@ async fn a_new_session_starts_here_and_prints_its_number() {
         let branch = branch.map(str::to_owned);
         let apart = NewSession {
             cwd: "~/web".into(),
-            worktree: Some(NewWorktree { branch }),
+            worktree: Some(NewWorktree {
+                branch,
+                ..NewWorktree::default()
+            }),
             ..NewSession::default()
         };
         assert_eq!(last(&got), Command::NewSession(apart));

@@ -342,8 +342,12 @@ impl Terminals {
     /// Opens a terminal as [`mphant_protocol::Command::NewSession`] says.
     /// Returns its session, and why the text was not sent when it was not.
     pub async fn open(&self, new: NewSession) -> Result<(String, Option<String>)> {
-        if new.worktree.is_none() {
+        let Some(tree) = &new.worktree else {
             return self.open_now(new).await;
+        };
+        if tree.again {
+            let this = self.clone();
+            return tokio::spawn(async move { this.open_again(new).await }).await?;
         }
         if new.resume.is_some() {
             bail!(
@@ -353,6 +357,27 @@ impl Terminals {
         // On its own, so that a device that goes away leaves no half of it.
         let this = self.clone();
         tokio::spawn(async move { this.open_now(new).await }).await?
+    }
+
+    /// The same in the tree that went with the session `new` goes on from.
+    async fn open_again(&self, new: NewSession) -> Result<(String, Option<String>)> {
+        let cwd = Path::new(&new.cwd);
+        let tree = if cwd.is_dir() {
+            None
+        } else {
+            let env = self.0.offers.env().await;
+            let env = env.context("The user's shell does not start.")?;
+            Some(trees::make_again(cwd, &self.0.setup.home, env).await?)
+        };
+        let new = NewSession {
+            worktree: None,
+            ..new
+        };
+        let opened = self.open_now(new).await;
+        if let (Err(_), Some(tree)) = (&opened, tree) {
+            tree.undo().await;
+        }
+        opened
     }
 
     async fn open_now(&self, new: NewSession) -> Result<(String, Option<String>)> {
@@ -587,6 +612,7 @@ impl Terminals {
         }
         self.close(session).await?;
         let first = terminal.live().first;
+        let home = self.0.setup.home.clone();
         // On its own, so that a device that goes away leaves no half of it.
         tokio::spawn(async move {
             // What still ran there could write into it meanwhile.
@@ -596,7 +622,7 @@ impl Terminals {
                 }
             };
             let _ = timeout(ENDS, ended).await;
-            tree.remove().await
+            tree.remove(&home).await
         })
         .await?
         .context("The session has ended, but its working tree stays")

@@ -36,7 +36,10 @@ fn started(app: &App) -> (String, Option<NewWorktree>) {
 
 fn of(branch: Option<&str>) -> Option<NewWorktree> {
     let branch = branch.map(Into::into);
-    Some(NewWorktree { branch })
+    Some(NewWorktree {
+        branch,
+        ..NewWorktree::default()
+    })
 }
 
 #[test]

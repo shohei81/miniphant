@@ -24,10 +24,16 @@ use tokio::time::timeout;
 
 use crate::agents::{Env, isolate};
 use crate::git::repository;
+use crate::store;
 use crate::worktree::{git_in, is_git};
 
 /// Says that the hub made the tree, and which branch it made for it.
 const MARK: &str = "miniphant";
+
+/// The file in the hub's own folder with the trees it removed, and how many it
+/// has at most.
+const REMOVED: &str = "removed-trees.json";
+const KEPT: usize = 100;
 
 /// The most files a refusal names.
 const NAMED: usize = 3;
@@ -48,11 +54,41 @@ pub struct Tree {
 }
 
 /// A branch the hub made.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Made {
     branch: String,
     /// The commit it began at.
     from: String,
+}
+
+/// What it takes to make a tree again that was removed.
+#[derive(Serialize, Deserialize)]
+struct Removed {
+    top: PathBuf,
+    /// The repository's main checkout.
+    main: PathBuf,
+    /// None when it had none checked out.
+    branch: Option<String>,
+    commit: String,
+    made: Option<Made>,
+}
+
+impl Removed {
+    /// All that are known, the last one first.
+    fn all(home: &Path) -> Vec<Self> {
+        let read = fs::read(home.join(REMOVED));
+        read.ok()
+            .and_then(|read| serde_json::from_slice(&read).ok())
+            .unwrap_or_default()
+    }
+
+    fn keep(self, home: &Path) -> Result<()> {
+        let mut all = Self::all(home);
+        all.retain(|known| known.top != self.top);
+        all.insert(0, self);
+        all.truncate(KEPT);
+        store::write_private(&home.join(REMOVED), &serde_json::to_vec(&all)?)
+    }
 }
 
 /// Runs git as the user's own terminal would, hooks and filters included.
@@ -179,6 +215,70 @@ pub async fn make(
     // As a path is written elsewhere, without a slash at its end.
     let folder = folder.components().collect();
     Ok((tree, folder))
+}
+
+/// Makes the tree again that `folder` was in until the hub removed it, in the same
+/// place and with the branch it had.
+pub async fn make_again(folder: &Path, home: &Path, env: Arc<Env>) -> Result<Tree> {
+    let mut known = Removed::all(home).into_iter();
+    let removed = known.find(|removed| folder.starts_with(&removed.top));
+    let Some(removed) = removed else {
+        bail!(
+            "Miniphant does not know what was in {}, so it cannot make it again.",
+            folder.display()
+        );
+    };
+    let git = Git {
+        env,
+        dir: removed.main,
+    };
+    if !git.dir.is_dir() {
+        bail!(
+            "The repository {} is not there any more.",
+            git.dir.display()
+        );
+    }
+    if removed.top.exists() {
+        bail!("There is something else in {} now.", removed.top.display());
+    }
+    let commit = format!("{}^{{commit}}", removed.commit);
+    let mut tree = Tree {
+        git,
+        top: removed.top,
+        made: None,
+    };
+    let top = tree.top.clone();
+    let mut args: Vec<&OsStr> = vec!["worktree".as_ref(), "add".as_ref()];
+    match &removed.branch {
+        Some(branch) => {
+            let start = Known::read(&tree.git)
+                .await?
+                .start(&tree.git, branch)
+                .await?;
+            tree.made = match start {
+                Start::There => None,
+                // It went with the tree.
+                _ => {
+                    let at = ["branch", "-q", "--no-track", branch, &commit];
+                    tree.git.run(&at).await.with_context(|| {
+                        format!("The commit {} is not there any more", removed.commit)
+                    })?;
+                    removed.made.clone()
+                }
+            };
+            args.extend([top.as_os_str(), branch.as_ref()]);
+        }
+        None => args.extend(["--detach".as_ref(), top.as_os_str(), commit.as_ref()]),
+    }
+    let added = tree.add(&args).await;
+    // The hub made the branch also when that was there all the while.
+    let new = std::mem::replace(&mut tree.made, removed.made);
+    if let Err(error) = added.and_then(|git_dir| tree.mark(&git_dir)) {
+        tree.made = new;
+        tree.undo().await;
+        return Err(error);
+    }
+    Ok(tree)
 }
 
 /// The working trees git knows of a repository, also those whose folder is
@@ -334,18 +434,26 @@ impl Tree {
         self.top = reserve(beside, branch, known)?;
         let top = self.top.as_os_str();
         let args = ["worktree".as_ref(), "add".as_ref(), top, branch.as_ref()];
-        if let Err(error) = self.git.run(&args).await
+        let git_dir = self.add(&args).await?;
+        self.mark(&git_dir)
+    }
+
+    /// Has git check the tree out. Returns git's own folder of it.
+    async fn add(&self, args: &[&OsStr]) -> Result<String> {
+        if let Err(error) = self.git.run(args).await
             // The tree is there also when a hook of the user's was not content.
             && !self.top.join(".git").exists()
         {
             return Err(error);
         }
-        let git_dir = self
-            .git
+        self.git
             .run_in(&self.top, &["rev-parse", "--absolute-git-dir"])
-            .await?;
+            .await
+    }
+
+    fn mark(&self, git_dir: &str) -> Result<()> {
         fs::write(
-            Path::new(&git_dir).join(MARK),
+            Path::new(git_dir).join(MARK),
             serde_json::to_vec(&self.made)?,
         )
         .context("cannot mark the working tree")
@@ -466,11 +574,20 @@ impl Tree {
     }
 
     /// Removes it, and its branch if that was made for it and has no commit of
-    /// its own.
-    pub async fn remove(self) -> Result<()> {
+    /// its own. The hub, in its folder `home`, remembers what it was.
+    pub async fn remove(self, home: &Path) -> Result<()> {
+        let branch = ["symbolic-ref", "-q", "--short", "HEAD"];
+        let commit = ["rev-parse", "--verify", "-q", "HEAD^{commit}"];
+        let removed = Removed {
+            top: self.top.clone(),
+            main: self.git.dir.clone(),
+            branch: self.git.run_in(&self.top, &branch).await.ok(),
+            commit: self.git.run_in(&self.top, &commit).await?,
+            made: self.made.clone(),
+        };
         self.take_away().await?;
         self.let_go().await;
-        Ok(())
+        removed.keep(home)
     }
 
     async fn take_away(&self) -> Result<()> {

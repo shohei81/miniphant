@@ -325,7 +325,7 @@ impl Desk {
             title,
             Some(start.worktree.is_some()),
         )];
-        if let Some(NewWorktree { branch }) = &start.worktree {
+        if let Some(NewWorktree { branch, .. }) = &start.worktree {
             let none = self.tr(
                 "Branch (one is made up without a name)",
                 "ブランチ（空なら自動で決まります）",
@@ -612,7 +612,12 @@ impl Desk {
             }
             Choice::Model(model) => start.picked.model = Some(model),
             Choice::Effort(effort) => start.picked.effort = Some(effort),
-            Choice::Branch(branch) => start.worktree = Some(NewWorktree { branch }),
+            Choice::Branch(branch) => {
+                start.worktree = Some(NewWorktree {
+                    branch,
+                    ..NewWorktree::default()
+                });
+            }
             Choice::Machine(machine) if machine != start.machine => {
                 let choosing = start.choosing.take();
                 let picked = std::mem::take(&mut start.picked);

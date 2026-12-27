@@ -43,6 +43,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 22: the user's devices know each other ([`circle`], [`Command::Book`]).
 ///   The usage says whose it is ([`UsageReading`]), and what is paid by use
 ///   ([`UsageSpent`]).
+///   A working tree that went with its session is made once more
+///   ([`NewWorktree::again`]).
 pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
@@ -609,8 +611,8 @@ pub struct NewSession {
     /// It works in a working tree of its own of the repository `cwd` is in,
     /// which the hub makes, so that it does not meet others at work there: in
     /// the same folder of it, where there is one. What is not committed in
-    /// `cwd` does not come along. Refused outside a repository and together
-    /// with `resume`.
+    /// `cwd` does not come along. Refused outside a repository and, unless it is
+    /// made [`again`](NewWorktree::again), together with `resume`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<NewWorktree>,
 }
@@ -623,6 +625,14 @@ pub struct NewWorktree {
     /// out. Without a name the hub gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The one that `cwd` was in, which the hub removed with its session, is made
+    /// once more in the same place: on the branch it had or, where that is gone
+    /// too, on a new one of that name from the commit it was at. `branch` does
+    /// not count then, nor does any of this when the folder is there. What git
+    /// ignored in it does not come back. Hubs before 22 do not know this, and
+    /// make another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// What a harness kept of a conversation on the hub's machine, whoever

@@ -497,6 +497,8 @@ pub struct ListedFolder {
 pub struct NewWorktree {
     /// Without one the hub makes up a name.
     pub branch: Option<String>,
+    /// The one that went with its session is made again, in the same place.
+    pub again: bool,
 }
 
 /// The text of a window that shows [`View::Files`], [`View::File`],

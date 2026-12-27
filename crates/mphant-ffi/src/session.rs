@@ -344,6 +344,10 @@ pub struct NewWorktree {
     /// one.
     #[uniffi(default = None)]
     pub branch: Option<String>,
+    /// The one that `cwd` was in, which the hub removed with its session, is made
+    /// once more in the same place. Not by a hub before protocol 22.
+    #[uniffi(default = false)]
+    pub again: bool,
 }
 
 /// What a harness kept of a conversation on the machine.

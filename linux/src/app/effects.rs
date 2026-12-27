@@ -112,6 +112,7 @@ impl App {
                     resume,
                     worktree: worktree.map(|tree| NewWorktree {
                         branch: tree.branch,
+                        again: tree.again,
                     }),
                     ..NewSession::default()
                 };

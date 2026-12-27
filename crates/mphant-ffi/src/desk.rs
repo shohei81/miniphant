@@ -243,7 +243,7 @@ pub type DeskListedFolder = mphant_desk::ListedFolder;
 same!(DeskListedFolder, FolderEntry, (name, repo));
 
 pub type DeskNewWorktree = mphant_desk::NewWorktree;
-same!(DeskNewWorktree, NewWorktree, (branch));
+same!(DeskNewWorktree, NewWorktree, (branch, again));
 
 pub type DeskConversation = mphant_desk::Conversation;
 same!(

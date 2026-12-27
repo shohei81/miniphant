@@ -126,6 +126,19 @@ fn apart(folder: &Path, branch: Option<&str>) -> Command {
         cwd: folder.to_str().unwrap().into(),
         worktree: Some(NewWorktree {
             branch: branch.map(str::to_owned),
+            ..NewWorktree::default()
+        }),
+        ..NewSession::default()
+    })
+}
+
+/// A session where the one was whose tree went with it.
+fn again(folder: &Path) -> Command {
+    Command::NewSession(NewSession {
+        cwd: folder.to_str().unwrap().into(),
+        worktree: Some(NewWorktree {
+            again: true,
+            ..NewWorktree::default()
         }),
         ..NewSession::default()
     })
@@ -540,4 +553,72 @@ async fn a_slow_checkout_holds_up_nobody_and_needs_no_device() {
     fs::write(user.join("go"), "").unwrap();
     let there = |d: &Device| d.sessions.iter().any(|s| s.worktree);
     bench.laptop.until("the session", there).await;
+}
+
+#[tokio::test]
+async fn a_tree_that_went_with_its_session_is_made_again() {
+    let mut bench = Bench::new("tree-again").await;
+    let proj = bench.proj();
+    let session = bench.open(&proj.join("src"), None).await;
+    let (folder, branch) = (cwd(&session), session.branch.clone().unwrap());
+    let tree = bench.beside().join(&branch);
+    bench
+        .refused(again(&bench.beside().join("other")), "does not know")
+        .await;
+
+    // Its branch went as well: it had nothing of its own.
+    bench.laptop.done(close(&session.id)).await;
+    assert_eq!(bench.branches(), ["main"]);
+    let answer = bench.laptop.ask(again(&folder)).await;
+    let ServerMessage::SessionOpened { session, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    let session = bench.place(&session).await;
+    assert_eq!((cwd(&session), session.worktree), (folder.clone(), true));
+    assert_eq!(session.branch.as_ref(), Some(&branch));
+
+    // One with commits stayed, and is what the tree has again, with all of
+    // them; and the hub knows once more that it made both.
+    fs::write(tree.join("src/mine.rs"), "mine\n").unwrap();
+    bench.commit(&tree, "mine");
+    bench.laptop.done(close(&session.id)).await;
+    assert!(!tree.exists());
+    // While the branch is in use elsewhere it cannot come back.
+    bench.git(&proj, &["stash", "-u", "-q"]);
+    bench.git(&proj, &["checkout", "-q", &branch]);
+    bench.refused(again(&folder), "is checked out in").await;
+    assert!(!tree.exists());
+    bench.git(&proj, &["checkout", "-q", "main"]);
+    let answer = bench.laptop.ask(again(&folder)).await;
+    let ServerMessage::SessionOpened { session, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    bench.place(&session).await;
+    assert_eq!(
+        fs::read_to_string(folder.join("mine.rs")).unwrap(),
+        "mine\n"
+    );
+    // It is there already for another one.
+    let answer = bench.laptop.ask(again(&folder)).await;
+    assert!(
+        matches!(answer, ServerMessage::SessionOpened { .. }),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_tree_on_no_branch_is_made_again_at_its_commit() {
+    let mut bench = Bench::new("tree-detached").await;
+    let session = bench.open(&bench.proj(), None).await;
+    let folder = cwd(&session);
+    let commit = bench.git(&folder, &["rev-parse", "HEAD"]);
+    bench.git(&folder, &["checkout", "-q", "--detach"]);
+    bench.laptop.done(close(&session.id)).await;
+    let answer = bench.laptop.ask(again(&folder)).await;
+    assert!(
+        matches!(answer, ServerMessage::SessionOpened { .. }),
+        "{answer:?}"
+    );
+    assert_eq!(bench.git(&folder, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(bench.git(&folder, &["branch", "--show-current"]), "");
 }

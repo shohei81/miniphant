@@ -150,6 +150,14 @@ The branch stays, unless the hub made it and it has no commit that is not on
 another branch of yours. Then the programs of the session end, and git removes
 the tree, without force.
 
+The hub remembers the last hundred it removed: the folder, the branch and the
+commit it was at. Asked for a session in such a folder again
+(`NewWorktree::again`), it makes the tree once more in the same place, on its
+branch or, where that went too, on a new one of that name from that commit.
+So a conversation goes on where it was. What git ignored there stays gone. It
+is refused while the branch is checked out elsewhere, or when something else is
+in that place.
+
 An agent may ask whether you trust the new folder. Claude Code and Codex take
 the answer you gave for the repository; pi asks once for each tree, when the
 repository brings settings for pi, and offers to trust the folder that has all

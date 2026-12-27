@@ -61,6 +61,7 @@ fn parse(args: &[&str]) -> Result<New> {
                 };
                 new.worktree = Some(NewWorktree {
                     branch: Some(branch.to_owned()),
+                    ..NewWorktree::default()
                 });
             }
             word if new.folder.is_some() => return Err(misuse(format!("unexpected `{word}`"))),
