@@ -60,6 +60,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::Invite { .. }
         | Command::CloseInvite { .. }
         | Command::Devices
+        | Command::Diagnostics
         | Command::RenameDevice { .. }
         | Command::RevokeDevice { .. }
         | Command::Introduce { .. }
@@ -257,6 +258,10 @@ impl Hub {
                 let now = jiff::Timestamp::now().as_second().try_into().unwrap_or(0);
                 let engines = spawn_blocking(move || usage::read(&roots, now)).await?;
                 return Ok(ServerMessage::Usage { id, engines });
+            }
+            Command::Diagnostics => {
+                let report = Box::new(self.diagnostics().await?);
+                return Ok(ServerMessage::Diagnostics { id, report });
             }
             Command::Notify {
                 title,

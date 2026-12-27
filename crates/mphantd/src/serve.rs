@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::{Sink, SinkExt, StreamExt};
-use mphant_protocol::login::{Address, ENROLL_PATH, Enroll, Enrolling, ticket};
+use mphant_protocol::diagnostics::{ConnectionWay, read_user_agent};
+use mphant_protocol::login::{Address, ENROLL_PATH, Enroll, Enrolling, is_tailscales, ticket};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{
     Command, DeviceKind, MAX_FOUND, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Request, ServerMessage,
@@ -35,19 +36,21 @@ use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as Upgrade, Response,
 };
-use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, USER_AGENT};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::ask::Asks;
 use crate::devices::{self, Device};
+use crate::diagnostics::Troubles;
 use crate::dispatch::{failed, permit, serialize};
 use crate::follow::{Change, Followed, History, SessionEvent};
 use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
 use crate::peer::{self, Admitted, Peer};
-use crate::terminals::{Setup, Shown, Terminals, View};
+use crate::terminals::{Setup, Shown, Terminals, View, unix_now};
 use crate::transcript::KEPT;
 use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
@@ -87,11 +90,38 @@ impl fmt::Display for Origin {
     }
 }
 
+impl Origin {
+    fn from(&self) -> SocketAddr {
+        match self {
+            Self::Here(from) | Self::Peer { from, .. } => *from,
+        }
+    }
+}
+
 /// Whom a connection is for.
 enum Who {
     Device(Device),
     /// One that has an invitation, to be paired.
     New(Admitted, [u8; 32]),
+}
+
+/// A connection that was let in.
+struct Came<S> {
+    ws: WebSocketStream<TlsStream<S>>,
+    who: Who,
+    /// The version of Miniphant it is from, and whether it came over SSH, as
+    /// it says.
+    client: Option<(String, bool)>,
+}
+
+/// A connection that was not let in.
+struct Refusal {
+    status: StatusCode,
+    /// What it hears.
+    said: &'static str,
+    /// What the user of this machine is told; none for `mphd join`, which only
+    /// asks whether the hub is there.
+    why: Option<String>,
 }
 
 /// Notes when a device was last connected, as it connects and as it leaves,
@@ -100,36 +130,85 @@ struct Presence {
     hub: Arc<Hub>,
     token_sha256: String,
     held: Arc<Semaphore>,
+    /// Its [`One::number`].
+    number: u64,
 }
 
 /// The connections of one device.
 pub(crate) struct Connected {
-    count: usize,
+    /// The oldest first.
+    pub connections: Vec<One>,
     /// Room for files the device did not take yet, on all of them together.
     held: Arc<Semaphore>,
 }
 
+/// One of them, for [`Command::Diagnostics`].
+pub(crate) struct One {
+    number: u64,
+    origin: Origin,
+    /// In seconds since the Unix epoch.
+    pub since: u64,
+    pub version: Option<String>,
+    ssh: bool,
+}
+
+impl One {
+    /// How it comes, and from which address of another machine. What comes
+    /// through SSH looks as if it came from this one: the device says it, and
+    /// one of an earlier version is there only if it is `elsewhere`.
+    pub fn way(&self, elsewhere: bool) -> (ConnectionWay, Option<String>) {
+        match self.origin {
+            Origin::Here(_) if self.ssh || self.version.is_none() && elsewhere => {
+                (ConnectionWay::Ssh, None)
+            }
+            Origin::Here(_) => (ConnectionWay::Here, None),
+            Origin::Peer { from, .. } => {
+                let way = match is_tailscales(from.ip()) {
+                    true => ConnectionWay::Tailscale,
+                    false => ConnectionWay::Network,
+                };
+                (way, Some(from.ip().to_string()))
+            }
+        }
+    }
+}
+
 impl Presence {
     /// None when the device has too many connections already.
-    fn new(hub: &Arc<Hub>, device: &Device) -> Option<Self> {
-        let held = {
+    fn new(
+        hub: &Arc<Hub>,
+        device: &Device,
+        origin: Origin,
+        client: Option<(String, bool)>,
+    ) -> Option<Self> {
+        let (held, number) = {
             let mut connected = hub.connected.lock().expect("connected lock");
             let connections = connected
                 .entry(device.token_sha256.clone())
                 .or_insert_with(|| Connected {
-                    count: 0,
+                    connections: Vec::new(),
                     held: Arc::new(Semaphore::new(transfer::HELD)),
                 });
-            if connections.count >= MAX_PER_DEVICE {
+            let all = &mut connections.connections;
+            if all.len() >= MAX_PER_DEVICE {
                 return None;
             }
-            connections.count += 1;
-            connections.held.clone()
+            let number = all.last().map_or(0, |last| last.number + 1);
+            let (version, ssh) = client.unzip();
+            all.push(One {
+                number,
+                origin,
+                since: unix_now(),
+                version,
+                ssh: ssh.unwrap_or(false),
+            });
+            (connections.held.clone(), number)
         };
         let presence = Self {
             hub: hub.clone(),
             token_sha256: device.token_sha256.clone(),
             held,
+            number,
         };
         presence.mark();
         Some(presence)
@@ -146,8 +225,9 @@ impl Drop for Presence {
     fn drop(&mut self) {
         let mut connected = self.hub.connected.lock().expect("connected lock");
         if let Some(connections) = connected.get_mut(&self.token_sha256) {
-            connections.count -= 1;
-            if connections.count == 0 {
+            let all = &mut connections.connections;
+            all.retain(|one| one.number != self.number);
+            if all.is_empty() {
                 connected.remove(&self.token_sha256);
             }
         }
@@ -752,6 +832,7 @@ impl Connection {
             // Starting a harness, git and the disk take their time, and so
             // does an agent before it takes words.
             Command::StartOptions
+            | Command::Diagnostics
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
             | Command::NewSession(_)
@@ -955,7 +1036,7 @@ impl Connection {
 impl Hub {
     /// Does what waits for the disk or for another process where nobody else
     /// waits with it.
-    async fn aside<T: Send + 'static>(
+    pub(crate) async fn aside<T: Send + 'static>(
         self: &Arc<Self>,
         work: impl FnOnce(&Self) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -976,16 +1057,13 @@ impl Hub {
     }
 
     /// A WebSocket upgrade that only a paired device's secret or an invitation
-    /// completes.
-    async fn upgrade<S>(
-        &self,
-        tls: TlsStream<S>,
-        origin: Origin,
-    ) -> Result<(WebSocketStream<TlsStream<S>>, Who)>
+    /// completes. None for `mphd join`, which only looks whether the hub is
+    /// there.
+    async fn upgrade<S>(&self, tls: TlsStream<S>, origin: Origin) -> Result<Option<Came<S>>>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let mut who = None;
+        let (mut who, mut client, mut refused) = (None, None, None);
         let limits = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
@@ -999,64 +1077,83 @@ impl Hub {
                 ENROLL_PATH => self.admit(authorization, origin),
                 _ => self.authenticate(authorization, origin),
             };
+            let agent = upgrade.headers().get(USER_AGENT);
+            client = agent
+                .and_then(|agent| read_user_agent(agent.to_str().ok()?))
+                .map(|(version, ssh)| (version.to_owned(), ssh));
             match admitted {
                 Ok(found) => {
                     who = Some(found);
                     Ok(response)
                 }
-                Err((status, reason)) => {
-                    let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
+                Err(Refusal { status, said, why }) => {
+                    let mut refusal = ErrorResponse::new(Some(said.to_owned()));
                     *refusal.status_mut() = status;
+                    refused = Some(why);
                     Err(refusal)
                 }
             }
         };
-        let ws = tokio_tungstenite::accept_hdr_async_with_config(tls, check, Some(limits))
-            .await
-            .context("unauthorized or malformed upgrade")?;
-        Ok((ws, who.context("upgrade accepted for nobody")?))
+        let upgraded = tokio_tungstenite::accept_hdr_async_with_config(tls, check, Some(limits));
+        let ws = match (upgraded.await, refused) {
+            (Ok(ws), _) => ws,
+            (Err(_), Some(None)) => return Ok(None),
+            (Err(_), Some(Some(why))) => bail!(why),
+            (Err(e), None) => return Err(e).context("malformed upgrade"),
+        };
+        let who = who.context("upgrade accepted for nobody")?;
+        Ok(Some(Came { ws, who, client }))
     }
 
     /// The device whose secret `authorization` holds. From another machine it
     /// must come with that device's key too.
-    fn authenticate(
-        &self,
-        authorization: &str,
-        origin: Origin,
-    ) -> Result<Who, (StatusCode, &'static str)> {
-        let unknown = (StatusCode::UNAUTHORIZED, "unknown or missing token");
-        let secret = authorization.strip_prefix("Bearer ").ok_or(unknown)?;
+    fn authenticate(&self, authorization: &str, origin: Origin) -> Result<Who, Refusal> {
+        let unknown = |why: Option<String>| Refusal {
+            status: StatusCode::UNAUTHORIZED,
+            said: "unknown or missing token",
+            why,
+        };
+        let secret = authorization
+            .strip_prefix("Bearer ")
+            .ok_or_else(|| unknown(Some("it came without a login".to_owned())))?;
         if matches!(origin, Origin::Here(_)) && devices::digest(secret) == self.own.token_sha256 {
             return Ok(Who::Device(self.own.clone()));
         }
-        let device = devices::authenticate(&self.config.home, secret).map_err(|e| {
-            eprintln!("mphd: {e:#}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "device registry unreadable",
-            )
+        let device = devices::authenticate(&self.config.home, secret).map_err(|e| Refusal {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            said: "device registry unreadable",
+            why: Some(format!("{e:#}")),
         })?;
-        let comes_so = |device: &Device| match origin {
-            Origin::Here(_) => true,
-            Origin::Peer { id, .. } => device.keys.contains(&hex::encode(&id)),
+        let Some(device) = device else {
+            let nobodys = secret.bytes().all(|b| b == b'0');
+            let why =
+                "its login is not known here: the device was removed, or paired with another hub";
+            return Err(unknown((!nobodys).then(|| why.to_owned())));
         };
-        device.filter(comes_so).map(Who::Device).ok_or(unknown)
+        match origin {
+            Origin::Peer { id, .. } if !device.keys.contains(&hex::encode(&id)) => {
+                let why = format!("{} has another key than when it was paired", device.name);
+                Err(unknown(Some(why)))
+            }
+            _ => Ok(Who::Device(device)),
+        }
     }
 
     /// Lets a device in that has a ticket nobody else used.
-    fn admit(
-        &self,
-        authorization: &str,
-        origin: Origin,
-    ) -> Result<Who, (StatusCode, &'static str)> {
+    fn admit(&self, authorization: &str, origin: Origin) -> Result<Who, Refusal> {
+        let refusal = |status, said| Refusal {
+            status,
+            said,
+            why: Some(format!("it came with a code: {said}")),
+        };
         let Origin::Peer { id, .. } = origin else {
             // It would have no key to come back with.
-            return Err((StatusCode::FORBIDDEN, "only from another machine"));
+            return Err(refusal(StatusCode::FORBIDDEN, "only from another machine"));
         };
         let admitted = ticket(authorization).and_then(|ticket| self.peer.take(&ticket, id));
         admitted
             .map(|admitted| Who::New(admitted, id))
-            .ok_or((StatusCode::GONE, "used or out of date"))
+            .ok_or_else(|| refusal(StatusCode::GONE, "used or out of date"))
     }
 
     /// Pairs the device with the key `id`, which has an invitation: hears
@@ -1134,9 +1231,16 @@ impl Hub {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let (mut ws, who) = timeout(HANDSHAKE_TIMEOUT, self.upgrade(stream, origin))
-            .await
-            .context("handshake timed out")??;
+        let came = timeout(HANDSHAKE_TIMEOUT, self.upgrade(stream, origin));
+        let came = came.await.context("handshake timed out")??;
+        let Some(Came {
+            mut ws,
+            who,
+            client,
+        }) = came
+        else {
+            return Ok(());
+        };
         let device = match who {
             Who::Device(device) => device,
             Who::New(admitted, id) => return self.enroll(ws, admitted, id).await,
@@ -1151,8 +1255,10 @@ impl Hub {
                 Some(self.peer.address())
             }
         };
-        let Some(presence) = Presence::new(self, &device) else {
+        let Some(presence) = Presence::new(self, &device, origin, client) else {
             eprintln!("mphd: {} has too many connections", device.name);
+            let what = format!("{} has too many connections", device.name);
+            self.troubles.connection(origin.from(), what);
             let frame = CloseFrame {
                 code: CloseCode::Again,
                 reason: "this device has too many connections".into(),
@@ -1230,6 +1336,8 @@ impl Hub {
                     changed?;
                     if !paired.borrow_and_update().digests.contains(&connection.device.token_sha256) {
                         eprintln!("mphd: {} was revoked; closing {origin}", connection.device.name);
+                        let what = format!("{} was removed from the devices here", connection.device.name);
+                        self.troubles.connection(origin.from(), what);
                         let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
                         let _ = timeout(GOODBYE, sink.send(Message::Close(Some(frame)))).await;
                         return Ok(());
@@ -1240,7 +1348,7 @@ impl Hub {
                 },
                 incoming = source.next(), if connection.out.queue.len() < MAX_WAITING
                     && connection.under_way < MAX_UNDER_WAY => match incoming {
-                    None | Some(Ok(Message::Close(_))) => break "it hung up".to_owned(),
+                    None | Some(Ok(Message::Close(_))) => break HUNG_UP.to_owned(),
                     Some(Ok(Message::Binary(data))) => {
                         if let Some(frame) = Frame::read(&data) {
                             connection.frame(frame);
@@ -1307,9 +1415,16 @@ impl Hub {
         };
         let (name, lasted) = (&connection.device.name, since.elapsed().as_secs());
         eprintln!("mphd: {name} from {origin} left after {lasted} s: {left}");
+        if left != HUNG_UP {
+            let what = format!("the connection of {name} broke off: {left}");
+            self.troubles.connection(origin.from(), what);
+        }
         Ok(())
     }
 }
+
+/// What a device does that needs the connection no more.
+const HUNG_UP: &str = "it hung up";
 
 /// Why a device that just went away did (app killed, network gone), or the
 /// error when that is another.
@@ -1319,9 +1434,7 @@ fn gone(error: WsError) -> Result<String, WsError> {
         WsError::Io(_)
         | WsError::ConnectionClosed
         | WsError::AlreadyClosed
-        | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
-            Ok("it hung up".to_owned())
-        }
+        | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => Ok(HUNG_UP.to_owned()),
         other => Err(other),
     }
 }
@@ -1355,15 +1468,19 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         own_hub: None,
     };
     let peer = Peer::new(TlsAcceptor::from(identity.server_config_for_peers()?));
+    let troubles = Arc::<Troubles>::default();
     let terminals = Terminals::start(Setup {
         home: config.home.clone(),
         transcripts: config.transcripts.clone(),
         cli: config.cli.clone(),
         host: config.host.clone(),
+        troubles: troubles.clone(),
     })
     .await?;
     let hub = Arc::new(Hub {
         config,
+        started_at: unix_now(),
+        troubles,
         fingerprint,
         acceptor,
         terminals,
@@ -1416,6 +1533,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let _ = stream.set_nodelay(true);
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             eprintln!("mphd: too many connections; refusing {peer}");
+            hub.troubles.connection(peer, "too many connections");
             continue;
         };
         let hub = hub.clone();
@@ -1423,6 +1541,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
             let _permit = permit;
             if let Err(e) = hub.serve(stream, peer).await {
                 eprintln!("mphd: {peer}: {e:#}");
+                hub.troubles.connection(peer, format_args!("{e:#}"));
             }
         });
     }

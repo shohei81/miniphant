@@ -252,6 +252,8 @@ last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
 
 Run `mphd reach` on the hub's machine, or look at Settings › Devices › How it is
 reached: it says where the machine is found, and warns of what is in the way.
+`mph doctor` there lists the devices that were refused lately, each with the
+reason.
 
 - **On another network** Tailscale has to be on at both ends. `mphd reach` shows
   the machine's address there, or `off`. If you turned it on after the device was
@@ -343,6 +345,26 @@ what is in the way of the others. It looks at
 
 Each problem comes with how to fix it. `mphd doctor --json` gives the same as
 JSON. It only looks, and changes nothing.
+
+`mph doctor` asks the hub that runs instead, from any computer that is logged in
+to it with control, and tells what both ends know:
+
+- **this device**: its version and the hub's, which way the connection goes, and
+  how long the hub takes to answer;
+- **the hub**: how long it runs, its process and memory, the process that holds
+  the terminals, and where other machines find it;
+- **every connection** to it: the device, which way it comes, since when, and its
+  version of Miniphant;
+- **every session**: its processes, what its status is made out from, how its
+  conversation was found and when that was last written to, and how often the
+  agent's text field could not be read, when last, and what stood in its place;
+- **the latest troubles**, at most 100: devices that were refused and why,
+  connections that broke off, terminals that were lost, conversations that could
+  not be read.
+
+It is made to be pasted into an issue. Names of devices, addresses and folders are
+in it, your home folder as `~`; prompts, answers, titles of conversations, command
+lines and secrets are not. `mph doctor --json` gives the same as JSON.
 
 ## Updating and removing
 

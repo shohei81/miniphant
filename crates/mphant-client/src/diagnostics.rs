@@ -1,0 +1,619 @@
+//! What this device and a hub know of what may be wrong between them and in
+//! the hub's sessions ([`crate::Client::diagnose`]), and the one text all apps
+//! and `mph doctor` show and copy of it.
+
+use std::fmt::Write;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use mphant_protocol::diagnostics::{
+    ConnectionReport, ConnectionWay, ConversationFrom, ConversationReport, Diagnostics,
+    SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport, UnreadWhy, without_home,
+};
+use mphant_protocol::{PROTOCOL_VERSION, SessionStatus};
+
+use crate::replies::Reply;
+use crate::{Connection, Error, Route};
+
+/// How many of the connections that were lost are kept.
+const LOST: usize = 10;
+
+/// Both halves: this device's and the hub's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnosis {
+    pub link: HubLink,
+    /// What the hub says. None when it did not, and then `refused` says why.
+    pub hub: Option<Diagnostics>,
+    pub refused: Option<String>,
+}
+
+/// How this device is connected with a hub, and was. Times are in seconds
+/// since the Unix epoch, by this device's clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubLink {
+    /// The version of Miniphant this device has, and of its protocol.
+    pub version: String,
+    pub protocol: u32,
+    /// This device's system, e.g. `android aarch64`.
+    pub system: String,
+    /// When this was written down.
+    pub now: u64,
+    /// The same of the hub, as it said when it was last connected.
+    pub hub_version: Option<String>,
+    pub hub_protocol: Option<u32>,
+    /// None while there is no connection.
+    pub route: Option<Route>,
+    /// Where the hub answered; none over SSH.
+    pub address: Option<String>,
+    pub since: Option<u64>,
+    /// How long the hub took to answer the last ping, in microseconds.
+    pub ping_us: Option<u64>,
+    /// How many connections were made since this client was started.
+    pub connections: u32,
+    /// Why there is no connection now.
+    pub problem: Option<String>,
+    /// The connections that ended, the last first, at most ten.
+    pub lost: Vec<LostConnection>,
+}
+
+/// A connection that ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostConnection {
+    pub at: u64,
+    /// How long it was there, in seconds.
+    pub lasted: u64,
+    pub why: String,
+}
+
+fn unix_now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+impl From<Route> for ConnectionWay {
+    fn from(route: Route) -> Self {
+        match route {
+            Route::Local => Self::Here,
+            Route::Peer { tailscale: true } => Self::Tailscale,
+            Route::Peer { tailscale: false } => Self::Network,
+            #[cfg(any(feature = "ssh", feature = "openssh"))]
+            Route::Ssh => Self::Ssh,
+        }
+    }
+}
+
+impl Default for HubLink {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol: PROTOCOL_VERSION,
+            system: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            now: unix_now(),
+            hub_version: None,
+            hub_protocol: None,
+            route: None,
+            address: None,
+            since: None,
+            ping_us: None,
+            connections: 0,
+            problem: None,
+            lost: Vec::new(),
+        }
+    }
+}
+
+impl HubLink {
+    /// Of a connection that is there.
+    pub fn of(hub: &Connection) -> Self {
+        let mut link = Self::default();
+        link.connected(hub);
+        link
+    }
+
+    /// Of a hub that was not reached.
+    pub fn failed(why: &Error) -> Self {
+        let mut link = Self::default();
+        link.ended(why);
+        link
+    }
+
+    pub(crate) fn connected(&mut self, hub: &Connection) {
+        self.hub_version.clone_from(&hub.version);
+        self.hub_protocol = Some(hub.protocol);
+        self.route = Some(hub.route);
+        self.address = hub.address.map(|address| address.to_string());
+        self.since = Some(unix_now());
+        self.ping_us = None;
+        self.connections += 1;
+        self.problem = None;
+    }
+
+    /// The connection ended, or none came about.
+    pub(crate) fn ended(&mut self, why: &Error) {
+        let why = reason(why);
+        if let Some(since) = self.since.take() {
+            let at = unix_now();
+            self.lost.truncate(LOST - 1);
+            let lost = LostConnection {
+                at,
+                lasted: at.saturating_sub(since),
+                why: why.clone(),
+            };
+            self.lost.insert(0, lost);
+        }
+        (self.route, self.address, self.ping_us) = (None, None, None);
+        self.problem = Some(why);
+    }
+
+    pub fn pinged(&mut self, took: Duration) {
+        self.ping_us = Some(took.as_micros() as u64);
+    }
+}
+
+/// `error` as it may be shown to others: `ssh` can name files of the user's.
+fn reason(error: &Error) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    without_home(&error.to_string(), &home)
+}
+
+impl Diagnosis {
+    /// `link` with what the hub answered.
+    pub fn new(link: HubLink, answer: Reply<Diagnostics>) -> Self {
+        let (hub, refused) = match answer {
+            Ok(Ok(report)) => (Some(report), None),
+            Ok(Err(refusal)) => (None, Some(refusal)),
+            Err(error) => (None, Some(reason(&error))),
+        };
+        Self { link, hub, refused }
+    }
+
+    /// All of it as text, in English or Japanese. What went wrong is in the
+    /// words of the system and the hub, which are English. Its first line says
+    /// what is in it, for whoever pastes it somewhere.
+    pub fn text(&self, japanese: bool) -> String {
+        let mut text = Text {
+            out: String::new(),
+            japanese,
+        };
+        text.whole(self);
+        text.out
+    }
+}
+
+struct Text {
+    out: String,
+    japanese: bool,
+}
+
+impl Text {
+    fn tr<'a>(&self, english: &'a str, japanese: &'a str) -> &'a str {
+        if self.japanese { japanese } else { english }
+    }
+
+    fn heading(&mut self, english: &str, japanese: &str) {
+        let _ = writeln!(self.out, "\n{}", self.tr(english, japanese));
+    }
+
+    fn line(&mut self, depth: usize, name: &str, what: &str) {
+        let _ = writeln!(self.out, "{:1$}{name}: {what}", "", depth * 2);
+    }
+
+    /// `a, b`
+    fn list(&self, parts: impl IntoIterator<Item = String>) -> String {
+        let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        parts.join(self.tr(", ", "、"))
+    }
+
+    /// `12 s`, `4 min`, `3 h 5 min`, `2 d 3 h`
+    fn span(&self, seconds: u64) -> String {
+        let [day, hour, minute, second] = match self.japanese {
+            true => ["日", "時間", "分", "秒"],
+            false => [" d", " h", " min", " s"],
+        };
+        let two = |a: u64, unit: &str, b: u64, smaller: &str| match b {
+            0 => format!("{a}{unit}"),
+            _ if self.japanese => format!("{a}{unit}{b}{smaller}"),
+            _ => format!("{a}{unit} {b}{smaller}"),
+        };
+        match seconds {
+            ..60 => format!("{seconds}{second}"),
+            60..3600 => format!("{}{minute}", seconds / 60),
+            3600..86400 => two(seconds / 3600, hour, seconds % 3600 / 60, minute),
+            _ => two(seconds / 86400, day, seconds % 86400 / 3600, hour),
+        }
+    }
+
+    fn since(&self, now: u64, at: u64) -> String {
+        let span = self.span(now.saturating_sub(at));
+        match self.japanese {
+            true => format!("{span}前から"),
+            false => format!("for {span}"),
+        }
+    }
+
+    fn ago(&self, now: u64, at: u64) -> String {
+        let span = self.span(now.saturating_sub(at));
+        match self.japanese {
+            true => format!("{span}前"),
+            false => format!("{span} ago"),
+        }
+    }
+
+    fn times(&self, count: u32) -> String {
+        match (self.japanese, count) {
+            (true, _) => format!("{count}回"),
+            (false, 1) => "once".to_owned(),
+            (false, _) => format!("{count} times"),
+        }
+    }
+
+    fn whole(&mut self, all: &Diagnosis) {
+        self.out.push_str(self.tr(
+            "Miniphant diagnostics. Names of devices, addresses and folders are in it; nothing that was typed or said is.\n",
+            "Miniphantの診断。デバイスの名前、アドレス、フォルダを含みます。入力や会話の内容は含みません。\n",
+        ));
+        self.link(&all.link);
+        match &all.hub {
+            Some(hub) => self.hub(hub),
+            None => {
+                self.heading("Hub", "ハブ");
+                let why = all.refused.as_deref().unwrap_or_default();
+                self.line(1, self.tr("says nothing", "応答なし"), why);
+            }
+        }
+        self.out.push('\n');
+        self.out.push_str(self.tr(
+            "What is wrong with the hub's machine itself, `mphd doctor` and `mphd reach` say there.\n",
+            "ハブのマシン自体の問題は、そのマシンで `mphd doctor` と `mphd reach` を実行すると分かります。\n",
+        ));
+    }
+
+    fn version(&self, version: Option<&str>, protocol: u32) -> String {
+        let version = version.unwrap_or(self.tr("before 0.1.11", "0.1.11より前"));
+        match self.japanese {
+            true => format!("{version}(プロトコル{protocol})"),
+            false => format!("{version} (protocol {protocol})"),
+        }
+    }
+
+    fn link(&mut self, link: &HubLink) {
+        self.heading("This device", "このデバイス");
+        let version = self.version(Some(&link.version), link.protocol);
+        let about = self.list([version, link.system.clone()]);
+        self.line(1, "Miniphant", &about);
+        if let Some(protocol) = link.hub_protocol
+            && (link.hub_version.as_ref(), protocol) != (Some(&link.version), link.protocol)
+        {
+            let version = self.version(link.hub_version.as_deref(), protocol);
+            self.line(1, self.tr("the hub has", "ハブ側"), &version);
+        }
+        let connection = self.tr("connection", "接続");
+        match link.route {
+            Some(route) => {
+                let address = link.address.clone().unwrap_or_default();
+                let since = link.since.map(|since| self.since(link.now, since));
+                let way = self.way(route.into()).to_owned();
+                let how = [way, address, since.unwrap_or_default()];
+                self.line(1, connection, &self.list(how));
+            }
+            None => {
+                let why = link.problem.as_deref();
+                let why = why.unwrap_or(self.tr("still on its way", "接続中"));
+                let what = format!("{}: {why}", self.tr("none", "なし"));
+                self.line(1, connection, &what);
+            }
+        }
+        if let Some(ping) = link.ping_us {
+            let took = format!("{:.1} ms", ping as f64 / 1000.0);
+            self.line(1, self.tr("a ping takes", "応答時間"), &took);
+        }
+        if link.connections > 1 || !link.lost.is_empty() {
+            let made = self.times(link.connections);
+            self.line(1, self.tr("connected", "接続した回数"), &made);
+        }
+        for lost in &link.lost {
+            let ago = self.ago(link.now, lost.at);
+            let lasted = self.span(lost.lasted);
+            let what = match self.japanese {
+                true => format!("{ago}、{lasted}続いた後: {}", lost.why),
+                false => format!("{ago}, after {lasted}: {}", lost.why),
+            };
+            self.line(1, self.tr("lost", "切断"), &what);
+        }
+    }
+
+    fn way(&self, way: ConnectionWay) -> &'static str {
+        let (english, japanese) = match way {
+            ConnectionWay::Here => ("on the hub's own machine", "ハブと同じマシン"),
+            ConnectionWay::Network => ("on the same network", "同じネットワーク"),
+            ConnectionWay::Tailscale => ("over Tailscale", "Tailscale経由"),
+            ConnectionWay::Ssh => ("over SSH", "SSH経由"),
+            ConnectionWay::Unknown => ("in another way", "その他の経路"),
+        };
+        if self.japanese { japanese } else { english }
+    }
+
+    fn hub(&mut self, hub: &Diagnostics) {
+        self.heading("Hub", "ハブ");
+        self.line(1, self.tr("machine", "マシン"), &hub.machine);
+        let version = self.version(Some(&hub.version), hub.protocol);
+        let about = self.list([version, hub.system.clone()]);
+        self.line(1, "Miniphant", &about);
+        let process = |pid: u32| match self.japanese {
+            true => format!("プロセス{pid}"),
+            false => format!("process {pid}"),
+        };
+        let runs = [
+            self.since(hub.now, hub.started_at),
+            process(hub.pid),
+            hub.memory.map(size).unwrap_or_default(),
+        ];
+        let runs = self.list(runs);
+        let holder = hub.terminals_pid.map(process);
+        self.line(1, self.tr("runs", "実行中"), &runs);
+        let terminals = match &hub.terminals_problem {
+            Some(problem) => problem.clone(),
+            None => holder.unwrap_or(self.tr("no answer", "応答なし").to_owned()),
+        };
+        self.line(1, self.tr("terminals", "ターミナル"), &terminals);
+        let closed = match hub.paired {
+            0 => (
+                "closed: no device of another machine is paired",
+                "閉じています: 他のマシンのデバイスは登録されていません",
+            ),
+            _ => (
+                "closed, although devices of other machines are paired",
+                "他のマシンのデバイスが登録されていますが、閉じています",
+            ),
+        };
+        let reached = match hub.addresses.is_empty() {
+            true => self.tr(closed.0, closed.1).to_owned(),
+            false => self.list(hub.addresses.iter().cloned()),
+        };
+        self.line(1, self.tr("for other machines", "他のマシンから"), &reached);
+
+        self.heading("Connections", "接続");
+        for connection in &hub.connections {
+            let what = self.connection(hub.now, connection);
+            self.line(1, &connection.device, &what);
+        }
+        self.heading("Sessions", "セッション");
+        if hub.sessions.is_empty() {
+            let _ = writeln!(self.out, "  {}", self.tr("none", "なし"));
+        }
+        for session in &hub.sessions {
+            self.session(hub.now, session);
+        }
+        self.heading("Troubles", "トラブル");
+        if hub.troubles.is_empty() {
+            let _ = writeln!(self.out, "  {}", self.tr("none", "なし"));
+        }
+        for trouble in &hub.troubles {
+            self.trouble(hub.now, trouble);
+        }
+    }
+
+    fn connection(&self, now: u64, connection: &ConnectionReport) -> String {
+        let watches = self.tr("only watches", "閲覧のみ");
+        let version = connection.version.as_ref();
+        self.list([
+            self.way(connection.way).to_owned(),
+            connection.address.clone().unwrap_or_default(),
+            self.since(now, connection.since),
+            version.map_or_else(String::new, |version| format!("Miniphant {version}")),
+            watches[..if connection.control { 0 } else { watches.len() }].to_owned(),
+        ])
+    }
+
+    fn session(&mut self, now: u64, session: &SessionReport) {
+        let agent = match (&session.agent, &session.agent_version) {
+            (Some(agent), Some(version)) => format!("{agent} {version}"),
+            (Some(agent), None) => agent.clone(),
+            (None, _) => self.tr("shell", "シェル").to_owned(),
+        };
+        let what = self.list([agent, session.cwd.clone().unwrap_or_default()]);
+        self.line(1, &session.id, &what);
+
+        let status = self.status(now, session);
+        self.line(2, self.tr("status", "状態"), &status);
+        if session.agent.is_some() {
+            let conversation = match &session.conversation {
+                Some(conversation) => self.conversation(now, conversation),
+                None => {
+                    let why = (
+                        "the hub does not read those of this agent",
+                        "このエージェントの会話は読めません",
+                    );
+                    self.tr(why.0, why.1).to_owned()
+                }
+            };
+            self.line(2, self.tr("conversation", "会話"), &conversation);
+        }
+        if let Some(unread) = &session.unread {
+            let unread = self.unread(now, unread);
+            self.line(2, self.tr("text field", "入力欄"), &unread);
+        }
+        let shown = match (self.japanese, session.shown) {
+            (true, count) => format!("{count}台で表示中"),
+            (false, 1) => "on show on 1 device".to_owned(),
+            (false, count) => format!("on show on {count} devices"),
+        };
+        let terminal = self.list([format!("{}×{}", session.cols, session.rows), shown]);
+        self.line(2, self.tr("terminal", "ターミナル"), &terminal);
+        let processes = session.processes.iter().map(|process| {
+            let program = process.program.as_deref().unwrap_or("?");
+            match process.agent {
+                true => format!(
+                    "{} {program} ({})",
+                    process.pid,
+                    self.tr("the agent", "エージェント")
+                ),
+                false => format!("{} {program}", process.pid),
+            }
+        });
+        let processes = self.list(processes);
+        self.line(2, self.tr("processes", "プロセス"), &processes);
+    }
+
+    fn status(&self, now: u64, session: &SessionReport) -> String {
+        let (english, japanese) = match session.status {
+            SessionStatus::Working => ("working", "作業中"),
+            SessionStatus::Blocked => ("waits for an answer", "回答待ち"),
+            SessionStatus::Done => ("done", "完了"),
+            SessionStatus::Idle => ("at rest", "待機中"),
+            SessionStatus::Unknown => ("unknown", "不明"),
+        };
+        let busy = matches!(
+            session.status,
+            SessionStatus::Working | SessionStatus::Blocked
+        );
+        let from = match session.status_from {
+            StatusFrom::Nothing if busy => (
+                "nothing says so at this moment",
+                "現在はそれを示すものがありません",
+            ),
+            StatusFrom::Nothing | StatusFrom::Unknown => ("", ""),
+            StatusFrom::Title => ("by its terminal's title", "ターミナルのタイトルから"),
+            StatusFrom::Screen => ("by its screen", "画面から"),
+            StatusFrom::Changes => (
+                "only because its screen goes on changing",
+                "画面が変わり続けているため",
+            ),
+            StatusFrom::Command => ("the shell runs a command", "シェルがコマンドを実行中"),
+        };
+        let answers = match session.answers {
+            None => String::new(),
+            Some(0) => self
+                .tr(
+                    "the hub cannot read what it asks, so it can be answered in its terminal only",
+                    "質問を読み取れないため、ターミナルでのみ回答できます",
+                )
+                .to_owned(),
+            Some(count) if self.japanese => format!("読み取れた選択肢{count}件"),
+            Some(1) => "1 answer to choose".to_owned(),
+            Some(count) => format!("{count} answers to choose from"),
+        };
+        self.list([
+            self.tr(english, japanese).to_owned(),
+            self.since(now, session.status_since),
+            self.tr(from.0, from.1).to_owned(),
+            answers,
+        ])
+    }
+
+    fn conversation(&self, now: u64, conversation: &ConversationReport) -> String {
+        let (Some(id), Some(from)) = (&conversation.id, conversation.from) else {
+            let none = (
+                "none was found; one that was just begun is once something is said in it",
+                "見つかりません。始めたばかりの会話は、最初の発言の後に見つかります",
+            );
+            return self.tr(none.0, none.1).to_owned();
+        };
+        let from = match from {
+            ConversationFrom::Hook => ("told by the agent's hook", "エージェントのフックから"),
+            ConversationFrom::Note => ("noted by the agent", "エージェントの記録から"),
+            ConversationFrom::Title => {
+                ("named by the terminal's title", "ターミナルのタイトルから")
+            }
+            ConversationFrom::Started => ("the one it was started with", "起動時に指定"),
+            ConversationFrom::Newest => (
+                "guessed, as the one last written to in this folder",
+                "このフォルダで最後に書かれたものと推定",
+            ),
+            ConversationFrom::Earlier => (
+                "found by the hub before this one",
+                "以前に動いていたハブが発見",
+            ),
+            ConversationFrom::Unknown => ("found in another way", "その他の方法で発見"),
+        };
+        let (bytes, written) = (conversation.bytes, conversation.written_at);
+        let file = match (bytes, written) {
+            (None, _) => self
+                .tr("its file is not there", "ファイルがありません")
+                .to_owned(),
+            (Some(bytes), None) => size(bytes),
+            (Some(bytes), Some(at)) => {
+                let ago = self.ago(now, at);
+                let written = match self.japanese {
+                    true => format!("{ago}に更新"),
+                    false => format!("written {ago}"),
+                };
+                self.list([size(bytes), written])
+            }
+        };
+        let problem = conversation.problem.as_ref().map(|problem| {
+            let unreadable = self.tr("cannot be read", "読めません");
+            format!("{unreadable}: {problem}")
+        });
+        self.list([
+            self.tr(from.0, from.1).to_owned(),
+            file,
+            id.clone(),
+            problem.unwrap_or_default(),
+        ])
+    }
+
+    fn unread(&self, now: u64, unread: &UnreadReport) -> String {
+        let why = match unread.why {
+            UnreadWhy::Never => (
+                "it never showed one the hub knows; the agent may be of a version that looks different",
+                "ハブの知っている形で表示されたことがありません。エージェントの版によって見た目が違うのかもしれません",
+            ),
+            UnreadWhy::Covered => (
+                "something the hub does not know stands in its place",
+                "ハブの知らないものが、その場所に表示されています",
+            ),
+            UnreadWhy::Empty => ("the screen is empty", "画面が空です"),
+            UnreadWhy::Drawing => (
+                "the agent began to draw and did not finish",
+                "エージェントが描画を終えていません",
+            ),
+            UnreadWhy::Unknown => ("", ""),
+        };
+        let why = self.tr(why.0, why.1);
+        let (cols, rows) = (unread.cols, unread.rows);
+        let times = self.times(unread.times);
+        let when = match unread.now {
+            true => self.tr("cannot be read now", "現在読めません").to_owned(),
+            false => self.ago(now, unread.last),
+        };
+        match (self.japanese, unread.now) {
+            (true, true) => format!("{when}({times}目、{cols}×{rows}): {why}"),
+            (true, false) => format!("読めなかったこと{times}、最後は{when}({cols}×{rows}): {why}"),
+            (false, true) => format!("{when} ({times} so far, {cols}×{rows}): {why}"),
+            (false, false) => {
+                format!("could not be read {times}, last {when} ({cols}×{rows}): {why}")
+            }
+        }
+    }
+
+    fn trouble(&mut self, now: u64, trouble: &Trouble) {
+        let kind = match trouble.kind {
+            TroubleKind::Connection => ("connection", "接続"),
+            TroubleKind::Reach => ("port for other machines", "他のマシン用のポート"),
+            TroubleKind::Terminals => ("terminals", "ターミナル"),
+            TroubleKind::Transcript => ("conversation", "会話"),
+            TroubleKind::Unknown => ("other", "その他"),
+        };
+        let mut about = self.tr(kind.0, kind.1).to_owned();
+        if let Some(session) = &trouble.session {
+            let _ = match self.japanese {
+                true => write!(about, "、セッション{session}"),
+                false => write!(about, " of session {session}"),
+            };
+        }
+        let mut when = self.ago(now, trouble.at);
+        if trouble.times > 1 {
+            when = self.list([when, self.times(trouble.times)]);
+        }
+        self.line(1, &when, &format!("{about}: {}", trouble.what));
+    }
+}
+
+/// `812 B`, `41 KB`, `1.2 MB`
+fn size(bytes: u64) -> String {
+    match bytes {
+        ..1000 => format!("{bytes} B"),
+        1000..1_000_000 => format!("{} KB", bytes / 1000),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}

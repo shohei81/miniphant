@@ -3,6 +3,7 @@
 
 pub mod check;
 mod client;
+pub mod diagnostics;
 pub mod entry;
 #[cfg(all(unix, feature = "openssh"))]
 pub mod hosts;
@@ -35,6 +36,7 @@ pub use replies::{
 };
 pub use terminals::{Terminal, TerminalSink};
 
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,6 +46,7 @@ use std::{fmt, io};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use mphant_protocol::diagnostics::user_agent;
 use mphant_protocol::login::{Address, Login, Reach, is_tailscales};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage};
@@ -62,7 +65,8 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, USER_AGENT};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
@@ -336,6 +340,15 @@ impl Incoming {
     /// will have.
     async fn next(&mut self, next_id: u64) -> Result<Received> {
         loop {
+            if let Some(received) = self.arrive(next_id).await? {
+                return Ok(received);
+            }
+        }
+    }
+
+    /// The same; none for its answer to a ping.
+    async fn arrive(&mut self, next_id: u64) -> Result<Option<Received>> {
+        loop {
             match self.source.next().await {
                 None => return Err(Error::Closed("connection lost".into())),
                 Some(Err(e)) => return Err(Error::Closed(e.to_string())),
@@ -356,14 +369,15 @@ impl Incoming {
                             "a reply to request {id}, which was never sent"
                         )));
                     }
-                    return Ok(Received::Message(message));
+                    return Ok(Some(Received::Message(message)));
                 }
                 Some(Ok(Message::Binary(message))) => {
                     if let Some(Frame::Data { channel, bytes }) = Frame::read(&message) {
                         let bytes = bytes.to_vec();
-                        return Ok(Received::Data { channel, bytes });
+                        return Ok(Some(Received::Data { channel, bytes }));
                     }
                 }
+                Some(Ok(Message::Pong(_))) => return Ok(None),
                 Some(Ok(_)) => {}
             }
         }
@@ -387,6 +401,8 @@ pub struct Connection {
     protocol: u32,
     version: Option<String>,
     route: Route,
+    /// Where the hub answered; none over SSH.
+    address: Option<SocketAddr>,
     login: Login,
 }
 
@@ -428,7 +444,8 @@ impl Connection {
                 let session = async {
                     let reached = device.reach_hub(login.fingerprint, address).await?;
                     let tailscale = is_tailscales(reached.at.ip());
-                    Ok((reached.session, Route::Peer { tailscale }))
+                    let route = Route::Peer { tailscale };
+                    Ok((reached.session, route, Some(reached.at)))
                 };
                 Self::welcomed(session, login, Instant::now() + DIAL).await
             }
@@ -480,9 +497,14 @@ impl Connection {
         route: Route,
         deadline: Instant,
     ) -> Result<Self> {
+        let address = match (&login.reach, route) {
+            (Reach::Local(addr), Route::Local) => Some(*addr),
+            _ => None,
+        };
         let session = async {
             let tls = pinned(&login.fingerprint).with_no_client_auth();
-            Ok((secured(stream.await?, Arc::new(tls)).await?, route))
+            let session = secured(stream.await?, Arc::new(tls)).await?;
+            Ok((session, route, address))
         };
         Self::welcomed(session, login, deadline).await
     }
@@ -490,13 +512,14 @@ impl Connection {
     /// The hub that `session` leads to, once it welcomed this device, all by
     /// `deadline`.
     async fn welcomed(
-        session: impl Future<Output = Result<(Secured, Route)>>,
+        session: impl Future<Output = Result<(Secured, Route, Option<SocketAddr>)>>,
         login: &Login,
         deadline: Instant,
     ) -> Result<Self> {
         let opened = async {
-            let (Secured { stream, heard }, route) = session.await?;
-            let socket = upgraded(stream, "/", &login.authorization()).await?;
+            let (Secured { stream, heard }, route, address) = session.await?;
+            let ssh = !matches!(route, Route::Local | Route::Peer { .. });
+            let socket = upgraded(stream, "/", &login.authorization(), ssh).await?;
             let (sink, source) = socket.split();
             let mut hub = Self {
                 sink,
@@ -506,6 +529,7 @@ impl Connection {
                 protocol: 0,
                 version: None,
                 route,
+                address,
                 login: login.clone(),
             };
             let ServerMessage::Welcome {
@@ -580,6 +604,15 @@ impl Connection {
             .await
             .map_err(|e| Error::Closed(e.to_string()))?;
         Ok(id)
+    }
+
+    /// How long the hub takes to answer, discarding what arrives in between.
+    pub async fn ping(&mut self) -> Result<Duration> {
+        let sent = Instant::now();
+        let ping = self.sink.send(Message::Ping(Default::default())).await;
+        ping.map_err(|e| Error::Closed(e.to_string()))?;
+        while self.incoming.arrive(self.next_id).await?.is_some() {}
+        Ok(sent.elapsed())
     }
 
     /// Sends bytes on a channel, or gives the hub room for more on it.
@@ -662,11 +695,13 @@ async fn secured(io: Box<dyn Io>, tls: Arc<ClientConfig>) -> Result<Secured> {
     Ok(Secured { stream, heard })
 }
 
-/// The WebSocket at `path` of a hub.
+/// The WebSocket at `path` of a hub, which hears from which version of
+/// Miniphant this is, and whether it comes over `ssh`.
 async fn upgraded(
     stream: TlsStream<Box<dyn Io>>,
     path: &str,
     authorization: &str,
+    ssh: bool,
 ) -> Result<Socket> {
     let mut upgrade = format!("wss://mphantd{path}")
         .into_client_request()
@@ -675,6 +710,9 @@ async fn upgraded(
         .parse()
         .map_err(|_| Error::Protocol("the login is no header value".into()))?;
     upgrade.headers_mut().insert(AUTHORIZATION, authorization);
+    let agent = user_agent(env!("CARGO_PKG_VERSION"), ssh);
+    let agent = agent.parse().expect("a version is a header value");
+    upgrade.headers_mut().insert(USER_AGENT, agent);
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));

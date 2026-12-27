@@ -119,7 +119,7 @@ fn the_conversation_of_a_pi_started_by_hand_is_the_one_written_in_its_folder() {
             watched: false,
             title: "",
         };
-        find(roots, &writer, None, &nobody).map(|session| session.value)
+        find(roots, &writer, None, &nobody).map(|found| found.session.value)
     };
     let folder = roots.pi.join(pi_folder(&cwd.to_string_lossy()));
     session(&folder, "a-1", &cwd);

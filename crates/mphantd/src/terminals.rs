@@ -26,6 +26,7 @@ use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
+use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::{
     Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, NewSession,
     Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
@@ -36,6 +37,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
 use crate::agents::{Choice, Offers, Uses};
+use crate::diagnostics::Troubles;
 use crate::git::{Place, Places, Tallies};
 use crate::status::Doing;
 use crate::transcript::Past;
@@ -56,6 +58,8 @@ pub struct Setup {
     pub cli: PathBuf,
     /// The command that starts the terminal host.
     pub host: Vec<OsString>,
+    /// Where it is kept that the terminals were lost.
+    pub troubles: Arc<Troubles>,
 }
 
 /// The size of a terminal nobody looked at yet.
@@ -206,8 +210,11 @@ impl Terminal {
 }
 
 pub(crate) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    unix_seconds(SystemTime::now())
+}
+
+pub(crate) fn unix_seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 
@@ -1173,6 +1180,8 @@ impl Terminals {
                     // there again in a moment.
                     let why = "The hub lost its terminals for a moment. Try again.";
                     *self.0.host.lock().expect("host lock") = Link::Down(why.to_owned());
+                    let lost = "the connection to the process that holds them broke off";
+                    setup.troubles.note(TroubleKind::Terminals, None, lost);
                     sleep(RECONNECT).await;
                 }
                 Err(e) => {
@@ -1186,6 +1195,7 @@ impl Terminals {
                     if reported != why {
                         eprintln!("mphd: {why}; retrying");
                         reported.clone_from(&why);
+                        setup.troubles.note(TroubleKind::Terminals, None, &why);
                     }
                     for terminal in self.all() {
                         self.remove(terminal.id, Some(&why));
@@ -1833,6 +1843,7 @@ pub(crate) mod tests {
             home: hub,
             cli: "/nowhere/mph".into(),
             host: vec!["/usr/bin/false".into()],
+            troubles: Arc::default(),
         };
         let terminals = Terminals::with(setup, shell(&home), home.clone()).await;
         (terminals, home)

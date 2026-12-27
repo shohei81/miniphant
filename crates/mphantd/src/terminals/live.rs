@@ -1,11 +1,14 @@
 //! One terminal as the hub follows it: its screen, the agent that runs in
 //! it, and what both say of the session.
 
+mod report;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use mphant_protocol::diagnostics::{ConversationFrom, UnreadWhy};
 use mphant_protocol::{Question, Session, SessionStatus, TerminalState, Typing};
 use mphant_term::{Fed, Held, Host, Screen, Size};
 use serde::{Deserialize, Serialize};
@@ -20,10 +23,11 @@ use crate::agents::{self, Known, Listed, Uses};
 use crate::git::Place;
 use crate::question;
 use crate::status::{self, Changes, Doing, Status};
-use crate::transcript::{self, AgentSession, Reference, Roots, Watch, Writer};
+use crate::transcript::{self, AgentSession, Found, Reference, Roots, Watch, Writer};
 use crate::typing::{self, Field};
 use crate::worktree::Turns;
 use crate::written;
+use report::Misses;
 
 /// The labels a terminal has for a later hub: the name the user gave it,
 /// that they pinned it, the harness it was started with, until that runs, and
@@ -76,6 +80,8 @@ pub(super) struct Live {
     /// The size it is about to have.
     pub settling: Option<Settling>,
     pub healing: Healing,
+    /// How often its agent's text field could not be read.
+    misses: Misses,
     /// Devices do not hear yet that the text field got lost.
     holds: bool,
     /// What its agent is writing.
@@ -166,6 +172,8 @@ pub(super) struct Agent {
     given: Option<String>,
     /// The one its own hook reported last.
     hooked: Option<String>,
+    /// How `found` was.
+    found_from: ConversationFrom,
     found: Option<AgentSession>,
     /// The conversation that is known to have something of the user's in it.
     kept: Option<String>,
@@ -218,6 +226,7 @@ impl Agent {
             ours: false,
             given: None,
             hooked: None,
+            found_from: ConversationFrom::Earlier,
             found: None,
             kept: None,
             turn: None,
@@ -359,6 +368,7 @@ impl Live {
             owner: None,
             settling: None,
             healing: Healing::default(),
+            misses: Misses::default(),
             holds: false,
             writes: Writes::default(),
             light,
@@ -813,16 +823,30 @@ impl Live {
     /// asks stands in its place, and what the hub cannot read it does not
     /// miss.
     fn heal(&mut self, rows: &[String], doing: Doing, now: Instant) -> Heals {
-        let shows = self.agent.as_ref().is_some_and(|agent| {
-            status::tells(agent.known.name) && (agent.ready || agent.age() >= SHOWS)
-        });
+        let lost = self.missing(doing);
+        let size = self.screen.size();
+        if self.reading.is_none() && self.settling.is_none() {
+            self.misses.see(lost, size, now);
+        }
+        self.healing
+            .see(lost.is_some(), size, rows, self.printed, now)
+    }
+
+    /// Why its agent's text field, which should be there, cannot be read.
+    fn missing(&self, doing: Doing) -> Option<UnreadWhy> {
+        let agent = self.agent.as_ref()?;
+        let shows = status::tells(agent.known.name) && (agent.ready || agent.age() >= SHOWS);
         let lost = shows
             && self.field.area.is_none()
             && self.reading.is_none()
             && self.settling.is_none()
             && doing != Doing::Asks;
-        let size = self.screen.size();
-        self.healing.see(lost, size, rows, self.printed, now)
+        lost.then_some(match () {
+            () if self.bare => UnreadWhy::Empty,
+            () if self.drawing.is_some() => UnreadWhy::Drawing,
+            () if agent.ready => UnreadWhy::Covered,
+            () => UnreadWhy::Never,
+        })
     }
 
     /// Reads what the agent writes from its screen, where that is all that
@@ -881,6 +905,7 @@ impl Live {
         }
         self.writes.forget();
         self.healing.forget();
+        self.misses = Misses::default();
         let before = self.agent.take();
         // One that is stopped may come back, one that is over does not.
         let parked = before.or_else(|| self.parked.take());
@@ -1009,12 +1034,13 @@ impl Live {
     }
 
     /// What came of [`Search::find`].
-    pub fn found(&mut self, search: &Search, found: Option<AgentSession>) {
+    pub fn found(&mut self, search: &Search, found: Option<Found>) {
         if let Some(agent) = &mut self.agent
             && agent.pid == search.pid
-            && found.is_some()
+            && let Some(found) = found
         {
-            agent.found = found;
+            agent.found = Some(found.session);
+            agent.found_from = found.from.unwrap_or(agent.found_from);
         }
     }
 
@@ -1213,7 +1239,7 @@ pub(super) struct Search {
 
 impl Search {
     /// Blocks while it reads the harness's folders.
-    pub fn find(&self, roots: &Roots, taken: &HashSet<String>) -> Option<AgentSession> {
+    pub fn find(&self, roots: &Roots, taken: &HashSet<String>) -> Option<Found> {
         let writer = Writer {
             agent: self.agent,
             pid: self.pid,

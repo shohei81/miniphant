@@ -370,7 +370,8 @@ impl Device {
         let asked = async {
             let reached = self.reach_hub(*fingerprint, address).await?;
             let stream = reached.session.stream;
-            let mut hub = upgraded(stream, ENROLL_PATH, &invitation.authorization()).await?;
+            let authorization = invitation.authorization();
+            let mut hub = upgraded(stream, ENROLL_PATH, &authorization, false).await?;
             let gone = |e: WsError| Error::Closed(e.to_string());
             hub.send(Message::text(enroll)).await.map_err(gone)?;
             loop {

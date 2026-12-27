@@ -706,7 +706,7 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, open_files, process, started};
+pub(crate) use system::{folder, foreground, memory, open_files, process, program, started};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
@@ -797,6 +797,23 @@ mod system {
         let path = unsafe { CStr::from_ptr(path.as_ptr()) };
         let path = std::ffi::OsStr::from_bytes(path.to_bytes());
         (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    /// The name of the file it runs. What it calls itself may be anything.
+    pub(crate) fn program(pid: u32) -> Option<String> {
+        let mut path = vec![0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let size = path.len() as u32;
+        // SAFETY: the buffer is as large as said.
+        let read = unsafe { libc::proc_pidpath(pid as c_int, path.as_mut_ptr().cast(), size) };
+        path.truncate(usize::try_from(read).unwrap_or(0));
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(&path));
+        Some(path.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// The memory it has, in bytes.
+    pub(crate) fn memory(pid: u32) -> Option<u64> {
+        let info: libc::proc_taskinfo = info(pid, libc::PROC_PIDTASKINFO)?;
+        Some(info.pti_resident_size)
     }
 
     /// The files it has open.
@@ -1000,6 +1017,25 @@ mod system {
     /// The folder it works in.
     pub(crate) fn folder(pid: u32) -> Option<PathBuf> {
         fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    }
+
+    /// The name of the file it runs. What it calls itself may be anything.
+    pub(crate) fn program(pid: u32) -> Option<String> {
+        let path = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        let name = path.file_name()?.to_string_lossy();
+        // After an update of what still runs.
+        let name = name.strip_suffix(" (deleted)").unwrap_or(&name);
+        Some(name.to_owned())
+    }
+
+    /// The memory it has, in bytes.
+    pub(crate) fn memory(pid: u32) -> Option<u64> {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let line = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?;
+        let kilobytes: u64 = line.trim().strip_suffix(" kB")?.parse().ok()?;
+        Some(kilobytes * 1024)
     }
 
     /// The files it has open.

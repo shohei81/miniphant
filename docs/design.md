@@ -165,6 +165,15 @@ writes down itself, and its terminal is always one key away.
   of one when asked ([session-view.md](session-view.md#steps)).
 - **Usage**: how much of an account's limits is used, as the agents recorded
   it on that machine. Nothing is asked of their services.
+- **Diagnostics** (`Diagnostics`, `mph doctor`): what the hub knows of itself, its
+  connections and the way it reads each session, for finding out why something does
+  not work, and its latest 100 troubles. Next to nothing is kept for it: a few
+  numbers, and each trouble once with how often it came. The rest is read when
+  somebody asks. As it is made for a public issue, nothing that was said is in it,
+  no title of a conversation and no command line, only the names of programs' files;
+  the home folder is `~`. A device needs control to ask. The client core adds its
+  half, and makes one text of both that all apps show
+  (`crates/mphant-client/src/diagnostics.rs`).
 - **Uploads**: a photo or file a device sends for an agent to read lands in the
   hub's directory and is deleted after a week. The agent gets its path in front
   of the message; in the conversation it is a file of that message again, under
@@ -266,7 +275,10 @@ writes hears the latest version of each message and skips those before, and all
 but the last 1000 messages of a conversation. The hub does not ping, as an app
 that sleeps could not answer. It has the system ask a machine that was quiet for
 ten minutes, once a minute, and close the connection after five questions without
-an answer. The hub's log says when and why a device left.
+an answer. The hub's log says when and why a device left, and its diagnostics name
+those that were refused or broke off. So that these can say what came over SSH,
+which the hub sees as its own machine, a device names its version and that way in
+the `User-Agent` of its first request.
 
 **Prompts wait.** Any other command fails while there is no connection. A prompt
 stays in the client core (`crates/mphant-client/src/prompts.rs`) for up to an

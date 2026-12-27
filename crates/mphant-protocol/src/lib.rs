@@ -31,6 +31,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 21: a session can have a working tree of its own ([`NewSession::worktree`]).
 ///   Conversations are found by what was said in them
 ///   ([`Command::FindConversations`]).
+///   A hub says what it knows of itself and of how it reads its sessions
+///   ([`Command::Diagnostics`]).
 ///   A prompt can have a key, by which it is typed once however often it
 ///   is sent ([`Command::Prompt`]).
 pub const PROTOCOL_VERSION: u32 = 21;
@@ -41,6 +43,7 @@ pub const PROTOCOL_VERSION: u32 = 21;
 pub const OLDEST_HUB: u32 = 17;
 
 pub mod ask;
+pub mod diagnostics;
 pub mod login;
 pub mod stream;
 
@@ -999,6 +1002,10 @@ pub enum Command {
     /// when the code is not on show any more. One that is gone already is
     /// closed too.
     CloseInvite { ticket: u64 },
+    /// What the hub knows of itself and of how it reads its sessions, to find
+    /// out what is wrong. Answered with [`ServerMessage::Diagnostics`]. Needs
+    /// control access: it names devices and addresses.
+    Diagnostics,
     /// The devices paired with this machine. Answered with
     /// [`ServerMessage::Devices`].
     Devices,
@@ -1283,6 +1290,11 @@ pub enum ServerMessage {
     Devices {
         id: u64,
         devices: Vec<DeviceInfo>,
+    },
+    /// Answers [`Command::Diagnostics`].
+    Diagnostics {
+        id: u64,
+        report: Box<diagnostics::Diagnostics>,
     },
     /// Invitations to other machines of the user's, for this device alone and
     /// sealed with what its own invitation held ([`Command::Introduce`]): it
@@ -1588,6 +1600,7 @@ impl ServerMessage {
             | Self::Visible { id, .. }
             | Self::Invited { id, .. }
             | Self::Devices { id, .. }
+            | Self::Diagnostics { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }

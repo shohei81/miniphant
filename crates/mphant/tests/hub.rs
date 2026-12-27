@@ -243,6 +243,51 @@ async fn a_shell_is_opened_used_shown_and_closed() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_says_what_both_ends_know() {
+    let home = Home::new("hub", "doctor");
+    let hub = Hub::start(&home).await;
+    let folder = home.0.join("web");
+    std::fs::create_dir(&folder).unwrap();
+    let id = home.ok(&["new", folder.to_str().unwrap()]);
+    let id = id.trim();
+
+    let said = home.ok(&["doctor"]);
+    let (first, rest) = said.split_once('\n').unwrap();
+    // Whoever pastes it somewhere is to know.
+    assert!(first.contains("Names of devices, addresses and folders are in it"));
+    for line in [
+        "  connection: on the hub's own machine, 127.0.0.1:",
+        "  machine: testbox\n",
+        "  for other machines: closed: no device of another machine is paired\n",
+        "  laptop: on the hub's own machine, for ",
+        &format!("  {id}: shell, ~/web\n    status: at rest, for "),
+        "    processes: ",
+        "Troubles\n  none\n",
+    ] {
+        assert!(rest.contains(line), "{line:?} is not in {said}");
+    }
+    let real = home.0.canonicalize().unwrap();
+    for own in [&home.0, &real] {
+        assert!(!said.contains(own.to_str().unwrap()), "{said}");
+    }
+
+    let found = home.json(&["doctor", "--json"]);
+    assert_eq!(found["error"], json!(null));
+    assert_eq!(found["device"]["way"], "here");
+    assert!(found["device"]["ping_us"].as_u64() > Some(0), "{found}");
+    assert_eq!(found["hub"]["sessions"][0]["id"], id);
+    assert_eq!(found["hub"]["connections"][0]["way"], "here");
+
+    // Without a hub it says what is known here, and fails.
+    drop(hub);
+    let alone = home.mph(&["doctor"]);
+    assert_eq!(alone.status.code(), Some(1));
+    let said = String::from_utf8(alone.stdout).unwrap();
+    let none = "  connection: none: cannot reach the hub: ";
+    assert!(said.contains(none), "{said}");
+}
+
 /// `mph` as a program of another machine's.
 fn elsewhere(home: &Home, args: &[&str]) -> Process {
     let mut mph = home.command(args);

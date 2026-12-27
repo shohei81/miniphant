@@ -12,6 +12,7 @@ pub mod transcript;
 
 mod agents;
 mod ask;
+mod diagnostics;
 mod dispatch;
 mod files;
 mod follow;
@@ -82,6 +83,10 @@ pub struct Config {
 
 struct Hub {
     config: Config,
+    /// In seconds since the Unix epoch.
+    started_at: u64,
+    /// What went wrong lately.
+    troubles: Arc<diagnostics::Troubles>,
     fingerprint: [u8; 32],
     acceptor: TlsAcceptor,
     terminals: Terminals,

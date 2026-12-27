@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use jiff::{Timestamp, ZonedDateTime};
+use mphant_protocol::diagnostics::ConversationFrom;
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::Value;
@@ -219,6 +220,14 @@ pub(super) struct Candidate {
     pub title: Option<String>,
 }
 
+impl Candidate {
+    /// The title of `writer`'s terminal is its name.
+    fn is_named(&self, writer: &Writer) -> bool {
+        let title = self.title.as_deref();
+        title.is_some_and(|title| names(writer, title))
+    }
+}
+
 /// How much earlier than the hub learns of it something may have been
 /// written: an entry is there before its turn shows on the screen.
 const EARLIER: Duration = Duration::from_secs(1);
@@ -280,6 +289,14 @@ fn names(writer: &Writer, title: &str) -> bool {
     !shown.is_empty() && (shown == title || cut.is_some_and(begins))
 }
 
+/// The conversation of an agent, as [`find`] found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub session: AgentSession,
+    /// By what; none when nothing new speaks for the one found before.
+    pub from: Option<ConversationFrom>,
+}
+
 /// Finds the conversation `writer` has now. `current` is the one found
 /// before, `taken` are those of other terminals. What the harness itself
 /// noted of its terminal or process counts first, then the id it was told
@@ -289,10 +306,12 @@ pub(crate) fn find(
     writer: &Writer,
     current: Option<&AgentSession>,
     taken: &HashSet<String>,
-) -> Option<AgentSession> {
+) -> Option<Found> {
+    let found = |session, from| Some(Found { session, from });
     if let Some(noted) = noted(roots, writer) {
-        return Some(noted);
+        return found(noted, Some(ConversationFrom::Note));
     }
+    let before = current;
     let current = current.cloned().or_else(|| {
         let id = writer.given?;
         match writer.agent {
@@ -300,9 +319,21 @@ pub(crate) fn find(
             agent => Some(reference(agent, "id", id)),
         }
     });
-    let mut found = candidates(roots, writer);
-    found.retain(|found| !taken.contains(&found.session.value));
-    choose(writer, current, found)
+    let mut there = candidates(roots, writer);
+    there.retain(|one| !taken.contains(&one.session.value));
+    let titled: Vec<AgentSession> = there
+        .iter()
+        .filter(|one| one.is_named(writer))
+        .map(|one| one.session.clone())
+        .collect();
+    let session = choose(writer, current.clone(), there)?;
+    let from = match () {
+        () if titled.contains(&session) => Some(ConversationFrom::Title),
+        () if before == Some(&session) => None,
+        () if current.as_ref() == Some(&session) => Some(ConversationFrom::Started),
+        () => Some(ConversationFrom::Newest),
+    };
+    found(session, from)
 }
 
 /// Which of `found` is the conversation of `writer`.
@@ -313,11 +344,7 @@ pub(super) fn choose(
 ) -> Option<AgentSession> {
     // The one the terminal's title names is open, also before anything is said
     // in it.
-    let named = |found: &&Candidate| {
-        let title = found.title.as_deref();
-        title.is_some_and(|title| names(writer, title))
-    };
-    let named = found.iter().filter(named);
+    let named = found.iter().filter(|found| found.is_named(writer));
     if let Some(open) = named.max_by_key(|found| found.written) {
         return Some(open.session.clone());
     }

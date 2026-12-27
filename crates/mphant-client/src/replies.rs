@@ -6,6 +6,7 @@
 //! caller that sends through a [`crate::Connection`]: each takes an
 //! answer of another kind for [`Error::Protocol`].
 
+use mphant_protocol::diagnostics::Diagnostics;
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, EngineUsage, FileBody,
     FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession,
@@ -153,6 +154,7 @@ pub type Reply<T> = Result<std::result::Result<T, String>>;
 /// So also for what it would only not see in one it knows.
 pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage> {
     let since = match command {
+        Command::Diagnostics => 21,
         Command::Conversations { .. }
         | Command::SetModel { .. }
         | Command::WriteConversation { .. } => 19,
@@ -499,6 +501,14 @@ pub fn invited(answer: ServerMessage) -> Reply<Invited> {
             link,
             until,
         }),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::Diagnostics`].
+pub fn diagnostics(answer: ServerMessage) -> Reply<Diagnostics> {
+    read(answer, "diagnostics", |answer| match answer {
+        ServerMessage::Diagnostics { report, .. } => Ok(*report),
         other => Err(Box::new(other)),
     })
 }

@@ -1,5 +1,6 @@
 mod agents;
 mod commands;
+mod doctor;
 mod explain;
 mod files;
 mod history;
@@ -85,6 +86,11 @@ const USAGE: &str = "usage: mph <command>
                              show a notice on every connected device; run in a
                              session, it is about that session
   notices [--json]           print notices as they arrive
+  doctor [--json]            what this device and the hub know of what may be wrong:
+                             the connection, each session and how the hub reads it,
+                             and the latest troubles. It names devices, addresses
+                             and folders, and nothing that was said. `mphd doctor`
+                             checks the hub's machine
   usage [--json]             how much of each agent's usage limits is used
 <session> is the number shown in `sessions`, e.g. 3
 --json prints one JSON object for scripts, and notices one per line as they come:
@@ -106,6 +112,8 @@ diff       {files: [{path, old_path, added, removed, binary, too_large, hunks}],
            turns: [{number, started_at, files}]}
 notify     {notice: notice}, the notice sent
 notices    {notice: notice}, a line for each
+doctor     {device: {version, protocol, system, now, way, address, ping_us}, hub,
+           error}, hub the report, null when there is none and error says why
 usage      {usage: [{agent, as_of, windows: [{minutes, models, used_percent,
            resets_at}]}]}
 where a session is {session, agent, name, title, status, cwd, repo, branch,
@@ -415,6 +423,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["notices", "--json"] => notices(true).await?,
         ["usage"] => windows::run(false).await?,
         ["usage", "--json"] => windows::run(true).await?,
+        ["doctor", ref rest @ ..] => doctor::run(rest).await?,
         // For the harness's own hooks; what went wrong is nobody's concern.
         ["hook", "claude", ..] => {
             hook::claude();

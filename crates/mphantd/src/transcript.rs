@@ -43,7 +43,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::terminals::Text;
 use find::locate;
-pub(crate) use find::{Writer, find, id_of};
+pub(crate) use find::{Found, Writer, find, id_of};
 use live::Live;
 pub(crate) use markdown::markdown;
 use messages::Transcript;
@@ -201,6 +201,16 @@ fn open_read_only(path: &Path) -> Result<Connection> {
     .with_context(|| format!("cannot open {}", path.display()))
 }
 
+/// The file the conversation is in, once it is there. opencode has one for all
+/// of them.
+pub(crate) fn file(reference: &Reference, roots: &Roots) -> Option<PathBuf> {
+    let session = reference.session.as_ref()?;
+    Some(match locate(roots, session, reference.cwd.as_deref())? {
+        Source::File(_, path) => path,
+        Source::Opencode { db, .. } | Source::Grok { db } | Source::Agy { db } => db,
+    })
+}
+
 /// What a device following a session hears.
 pub(crate) enum Update {
     Message(ChatMessage),
@@ -261,6 +271,12 @@ impl Follower {
         let mut inner = self.inner.lock().expect("follower lock");
         inner.live.write(texts, goes_on);
         inner.show(&mut publish);
+    }
+
+    /// Why the transcript cannot be read, if it cannot.
+    pub(crate) fn complaint(&self) -> Option<String> {
+        let inner = self.inner.lock().expect("follower lock");
+        inner.complaint.clone()
     }
 
     /// The last `limit` messages and the number of the last update they

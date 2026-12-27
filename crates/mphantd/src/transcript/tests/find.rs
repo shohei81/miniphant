@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::{Timestamp, ZonedDateTime};
+use mphant_protocol::diagnostics::ConversationFrom;
 use rusqlite::{Connection, params};
 
 use super::*;
@@ -253,7 +254,7 @@ fn codex_shows_the_session_whose_lock_it_took_last() {
     let now = |current: &str| {
         let current = reference("codex", "id", current);
         let found = find(&roots, &own, Some(&current), &nobody);
-        found.unwrap().value
+        found.unwrap().session.value
     };
     assert_eq!(now("aaaa-1"), "aaaa-1");
     let first = hold("aaaa-1", 10, r#""cli""#);
@@ -311,7 +312,7 @@ fn codex_with_a_shared_server_shows_the_session_its_terminal_is_named_after() {
             ..writer("codex")
         };
         let found = find(&roots, &own, Some(&current), &nobody);
-        assert_eq!(found.unwrap().value, id, "{title}");
+        assert_eq!(found.unwrap().session.value, id, "{title}");
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -346,7 +347,9 @@ fn grok_build_shows_the_session_its_terminal_is_named_after() {
             title,
             ..writer("grok")
         };
-        assert_eq!(find(&roots, &own, None, &nobody).unwrap().value, id);
+        let found = find(&roots, &own, None, &nobody).unwrap();
+        assert_eq!(found.session.value, id);
+        assert_eq!(found.from, Some(ConversationFrom::Note));
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -377,7 +380,14 @@ fn opencode_shows_the_session_its_terminal_is_named_after() {
             title,
             ..writer("opencode")
         };
-        find(&roots, &own, Some(&current), taken).unwrap().value
+        let found = find(&roots, &own, Some(&current), taken).unwrap();
+        // What does not name it says nothing new of the one it had.
+        let named = found.from == Some(ConversationFrom::Title);
+        assert_eq!(
+            named,
+            !["", "Something else", "this thing"].contains(&title)
+        );
+        found.session.value
     };
     assert_eq!(find("Say hello", &nobody), "ses_3");
     assert_eq!(find("Fix the build", &nobody), "ses_1");
@@ -428,6 +438,8 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         ..writer("claude")
     };
     let first = find(&roots, &given, None, &nobody).unwrap();
+    assert_eq!(first.from, Some(ConversationFrom::Started));
+    let first = first.session;
     assert_eq!(first.value, "aaaa-1");
     write(folder.join("aaaa-1.jsonl"), "{}\n");
     let taken = HashSet::from([first.value.clone()]);
@@ -435,6 +447,8 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
     assert_eq!(find(&roots, &writer("claude"), None, &taken), None);
     write(folder.join("bbbb-2.jsonl"), "{}\n");
     let second = find(&roots, &writer("claude"), None, &taken).unwrap();
+    assert_eq!(second.from, Some(ConversationFrom::Newest));
+    let second = second.session;
     assert_eq!(second.value, "bbbb-2");
     // `/clear` goes on in a new file, which is not the second one's.
     let old = fs::File::options()
@@ -445,7 +459,7 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
     write(folder.join("cccc-3.jsonl"), "{}\n");
     let taken = HashSet::from([second.value.clone()]);
     let cleared = find(&roots, &given, Some(&first), &taken).unwrap();
-    assert_eq!(cleared.value, "cccc-3");
+    assert_eq!(cleared.session.value, "cccc-3");
 
     // Claude Code notes which one a process has, also before it is written to.
     write(
@@ -453,7 +467,7 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         r#"{"sessionId":"dddd-0"}"#,
     );
     let noted = find(&roots, &writer("claude"), Some(&second), &nobody).unwrap();
-    assert_eq!(noted.value, "dddd-0");
+    assert_eq!(noted.session.value, "dddd-0");
 
     // Codex says in the file where it works.
     let day = ZonedDateTime::try_from(now)
@@ -470,8 +484,8 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
     assert_eq!(find(&roots, &writer("codex"), None, &nobody), None);
     rollout("here", &cwd);
     assert_eq!(
-        find(&roots, &writer("codex"), None, &nobody).unwrap().value,
-        "here"
+        find(&roots, &writer("codex"), None, &nobody).map(|found| found.session.value),
+        Some("here".to_owned())
     );
 
     // omp and Grok Build note which one a terminal or a process has.
@@ -483,20 +497,18 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         ..writer("omp")
     };
     let path = transcript.to_str().unwrap();
-    assert_eq!(find(&roots, &own, None, &nobody).unwrap().value, path);
+    let now_has = |own: &Writer| find(&roots, own, None, &nobody).unwrap().session.value;
+    assert_eq!(now_has(&own), path);
     write(
         home.join("omp/agent/terminal-sessions/ttys009"),
         &format!("{}\n/other/2026_eeee-5.jsonl\n", cwd.display()),
     );
-    assert_eq!(
-        find(&roots, &own, None, &nobody).unwrap().value,
-        "/other/2026_eeee-5.jsonl"
-    );
+    assert_eq!(now_has(&own), "/other/2026_eeee-5.jsonl");
     let later = Writer {
         started: now + Duration::from_secs(60),
         ..own
     };
-    assert_eq!(find(&roots, &later, None, &nobody).unwrap().value, path);
+    assert_eq!(now_has(&later), path);
     let opened = Timestamp::try_from(now).unwrap().to_string();
     write(
         home.join("grok/active_sessions.json"),
@@ -507,9 +519,6 @@ fn two_agents_in_one_folder_never_have_the_same_conversation() {
         ])
         .to_string(),
     );
-    assert_eq!(
-        find(&roots, &writer("grok"), None, &nobody).unwrap().value,
-        "ffff-8"
-    );
+    assert_eq!(now_has(&writer("grok")), "ffff-8");
     fs::remove_dir_all(home).unwrap();
 }

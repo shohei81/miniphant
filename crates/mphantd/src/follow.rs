@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::{ChatMessage, MAX_MESSAGE_BYTES, ServerMessage};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout_at};
@@ -116,6 +117,13 @@ pub(crate) struct Followed {
     given: Mutex<bool>,
 }
 
+impl Followed {
+    /// Why its transcript cannot be read, if it cannot.
+    pub fn complaint(&self) -> Option<String> {
+        self.reader.complaint()
+    }
+}
+
 /// A session's conversation as it was read for one device.
 pub(crate) struct History {
     /// Held for as long as the device follows the session.
@@ -216,7 +224,12 @@ impl Hub {
             };
             let reader = &followed.reader;
             if reads {
+                let before = reader.complaint();
                 reader.poll(reference.as_ref(), &hub.config.transcripts, &mut publish);
+                if let Some(complaint) = reader.complaint().filter(|_| before.is_none()) {
+                    let kind = TroubleKind::Transcript;
+                    hub.troubles.note(kind, Some(&session), complaint);
+                }
             }
             reader.write(writes.0, writes.1, publish);
             let tells = !changes.is_empty();

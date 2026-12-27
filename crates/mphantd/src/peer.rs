@@ -24,6 +24,7 @@ use anyhow::{Context, Result, bail};
 use if_addrs::{IfAddr, Interface};
 use mphant_client::nearby;
 use mphant_protocol::ask;
+use mphant_protocol::diagnostics::TroubleKind;
 use mphant_protocol::login::{
     Address, Enroll, Invitation, Login, MAX_IPS, PORT, Reach, is_local_name, is_tailscales, key_in,
 };
@@ -592,6 +593,7 @@ impl Hub {
                         let why = format!("{e:#}");
                         if why != failed {
                             eprintln!("mphd: cannot be reached from other machines: {why}");
+                            self.troubles.note(TroubleKind::Reach, None, &why);
                             failed = why;
                         }
                     }
@@ -660,10 +662,13 @@ impl Hub {
             };
             let from = SocketAddr::new(from.ip().to_canonical(), from.port());
             if !Networks::now().have(from.ip()) {
+                let what = "it is on no network of this machine, so it was not heard";
+                self.troubles.connection(from, what);
                 continue;
             }
             let Some(source) = arriving.enter(place(from.ip())) else {
                 eprintln!("mphd: too many at once from {}", from.ip());
+                self.troubles.connection(from, "too many at once");
                 continue;
             };
             let Ok(permit) = connections.clone().try_acquire_owned() else {
@@ -671,6 +676,7 @@ impl Hub {
                     "mphd: too many connections; refusing one from {}",
                     from.ip()
                 );
+                self.troubles.connection(from, "too many connections");
                 continue;
             };
             // Keys and what they bring to the screen are small and many.
@@ -681,6 +687,7 @@ impl Hub {
                 let _permit = permit;
                 if let Err(e) = hub.came(stream, from, source).await {
                     eprintln!("mphd: {from}: {e:#}");
+                    hub.troubles.connection(from, format_args!("{e:#}"));
                 }
             });
         }
@@ -689,7 +696,7 @@ impl Hub {
     /// Serves a machine that came from elsewhere, or hears it ask. `arriving` is
     /// held until it said who it is.
     async fn came(
-        self: Arc<Self>,
+        self: &Arc<Self>,
         stream: TcpStream,
         from: SocketAddr,
         arriving: Source,
