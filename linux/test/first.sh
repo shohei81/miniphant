@@ -107,6 +107,16 @@ until_row "$(either Opacity 不透明度)"
 key h h h
 shot settings-opacity 0.8
 holds "a value is in the file at once" "$config" '^opacity = 0.85'
+# An editor changes the file right after the app did, and takes it back.
+own=$(cat "$config")
+sed -i 's/^opacity = .*/opacity = 0.4/' "$config"
+shows "what an editor writes counts" "40%"
+printf '%s\n' "$own" >"$config"
+shows "what the app wrote does again when it is put back" "85%"
+key h
+sleep 0.1
+sed -i 's/^opacity = .*/opacity = 0.6/' "$config"
+shows "what an editor writes right after the app does, too" "60%"
 key x
 sleep 0.5
 lacks "and back to its default" "$config" '^opacity'

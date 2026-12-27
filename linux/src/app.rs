@@ -306,6 +306,8 @@ pub struct App {
     own_peer: RefCell<Option<String>>,
     /// Word of changes to the configuration file.
     watching: RefCell<Vec<gio::FileMonitor>>,
+    /// What the app itself wrote into it, until it is read again.
+    written: RefCell<Option<String>>,
 }
 
 impl App {
@@ -393,6 +395,7 @@ impl App {
             found: RefCell::default(),
             own_peer: RefCell::new(None),
             watching: RefCell::default(),
+            written: RefCell::new(None),
         });
         this.read_config();
         this.build();
@@ -1066,19 +1069,13 @@ impl App {
     /// Reads the configuration file, and the keys of the user's terminal,
     /// over which it wins.
     fn read_config(self: &Rc<Self>) {
-        self.ghostty.replace(Ghostty::find());
-        let keys = self
-            .ghostty
-            .borrow()
-            .as_ref()
-            .map(Ghostty::split_keys)
-            .unwrap_or_default();
+        self.written.take();
+        match Ghostty::configured() {
+            Some(ghostty) => self.use_ghostty(Some(ghostty)),
+            None => self.look_for_ghostty(),
+        }
         let problems = match config::read() {
-            Ok(text) => {
-                let mut desk = self.desk.borrow_mut();
-                desk.set_always(&keys);
-                desk.configure(&text)
-            }
+            Ok(text) => self.desk.borrow_mut().configure(&text),
             Err(e) => vec![tr(
                 format!("The configuration file cannot be read: {e}"),
                 format!("設定ファイルを読み込めません: {e}"),
@@ -1094,14 +1091,49 @@ impl App {
         self.dress();
     }
 
+    /// Reads the configuration file, unless it says what the app itself wrote
+    /// into it, which counts already.
+    fn config_changed(self: &Rc<Self>) {
+        let is_own = {
+            let written = self.written.borrow();
+            let is = |own: &String| config::read().is_ok_and(|text| text == *own);
+            written.as_ref().is_some_and(is)
+        };
+        if !is_own {
+            self.read_config();
+        }
+    }
+
     fn watch_config(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         let watching = config::watch(move || {
             if let Some(app) = weak.upgrade() {
-                app.read_config();
+                app.config_changed();
             }
         });
         self.watching.replace(watching);
+    }
+
+    /// Asks whether there is a Ghostty that nobody configured, whose own keys
+    /// count. The window does not wait for it: a Flatpak has to ask the host.
+    fn look_for_ghostty(self: &Rc<Self>) {
+        let found = self.rt.spawn_blocking(Ghostty::find);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if let (Ok(ghostty), Some(app)) = (found.await, weak.upgrade())
+                && *app.ghostty.borrow() != ghostty
+            {
+                app.use_ghostty(ghostty);
+                app.commands.replace(app.desk.borrow().commands());
+                app.dress();
+            }
+        });
+    }
+
+    fn use_ghostty(&self, ghostty: Option<Ghostty>) {
+        let keys = ghostty.as_ref().map(|ghostty| &ghostty.split_keys[..]);
+        self.desk.borrow_mut().set_always(keys.unwrap_or_default());
+        self.ghostty.replace(ghostty);
     }
 
     // MARK: - The settings of the configuration file
@@ -1126,9 +1158,7 @@ impl App {
 
     /// Changes one with the desk, over what the file says now.
     pub fn change(self: &Rc<Self>, change: impl FnOnce(&mut Desk) -> Response) {
-        if let Ok(text) = config::read() {
-            self.desk.borrow_mut().configure(&text);
-        }
+        self.config_changed();
         let response = change(&mut self.desk.borrow_mut());
         self.respond(response);
         self.commands.replace(self.desk.borrow().commands());
@@ -1164,10 +1194,10 @@ impl App {
     /// Whether a font setting is the desktop's: Ghostty says nothing of it.
     pub fn is_the_desktops(&self, key: &str) -> bool {
         let ghostty = self.ghostty.borrow();
-        let look = ghostty.as_ref().map(Ghostty::look).unwrap_or_default();
+        let look = ghostty.as_ref().map(|ghostty| &ghostty.look);
         match key {
-            "appearance.font" => look.font.is_none(),
-            "appearance.font_size" => look.font_size.is_none(),
+            "appearance.font" => look.is_none_or(|look| look.font.is_none()),
+            "appearance.font_size" => look.is_none_or(|look| look.font_size.is_none()),
             _ => false,
         }
     }
@@ -1183,14 +1213,15 @@ impl App {
         let look = adw::StyleManager::default();
         let theme = self.desk.borrow().options().theme;
         // With nothing borrowed: it says at once that the colours are others,
-        // and all of this runs once more in the middle of it.
+        // and all of this runs in the middle of it, which leaves nothing to do.
         look.set_color_scheme(match theme {
             mphant_desk::config::Theme::System => adw::ColorScheme::Default,
             mphant_desk::config::Theme::Light => adw::ColorScheme::ForceLight,
             mphant_desk::config::Theme::Dark => adw::ColorScheme::ForceDark,
         });
         let own = FontDescription::from_string(&look.monospace_font_name());
-        let terminal = self.ghostty.borrow().as_ref().map(Ghostty::look);
+        let ghostty = |ghostty: &Ghostty| ghostty.look.clone();
+        let terminal = self.ghostty.borrow().as_ref().map(ghostty);
         let mut terminal = terminal.unwrap_or_default();
         terminal
             .font_size
@@ -1200,16 +1231,17 @@ impl App {
             desk.set_terminal_look(terminal);
             desk.look(look.is_dark())
         };
-        theme::set(&worn.palette, worn.opacity);
-        self.colors.replace(worn.colors);
-        self.opacity.set(worn.opacity);
         let mut font = own;
         if let Some(family) = &worn.font {
             font.set_family(family);
         }
         font.set_size((worn.font_size * f64::from(gtk::pango::SCALE)) as i32);
-        theme::set_font(&font);
-        self.use_colors();
+        theme::set(&worn.palette, worn.opacity, &font);
+        if *self.colors.borrow() != worn.colors || self.opacity.get() != worn.opacity {
+            self.colors.replace(worn.colors);
+            self.opacity.set(worn.opacity);
+            self.use_colors();
+        }
         if self.metrics.borrow().font != font {
             self.metrics.replace(Metrics::of(font));
             self.use_metrics();

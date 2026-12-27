@@ -221,15 +221,15 @@ impl App {
             Effect::Copy(text) => self.window.clipboard().set_text(&text),
             Effect::OpenConfig => self.open_config(),
             Effect::WriteConfig(text) => {
-                if let Err(e) = config::write(&text) {
+                let done = config::write(&text);
+                self.written.replace(done.is_ok().then_some(text));
+                if let Err(e) = done {
                     let why = tr(
                         format!("The configuration file cannot be written: {e}"),
                         format!("設定ファイルに書き込めません: {e}"),
                     );
                     self.say(&why, true);
                 }
-                self.commands.replace(self.desk.borrow().commands());
-                self.dress();
             }
             Effect::Welcome => self.show_welcome(),
             Effect::Settings => {

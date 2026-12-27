@@ -53,7 +53,8 @@ impl Gallery {
             ("dark", own(true)),
             ("tokyo", tokyo_night()),
         ] {
-            theme::set(&palette(&colours), 1.0);
+            let font = gtk::pango::FontDescription::new();
+            theme::set(&palette(&colours), 1.0, &font);
             let window = gtk::Window::new();
             window.set_decorated(false);
             window.set_default_size(width, height);

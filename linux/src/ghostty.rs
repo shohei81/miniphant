@@ -10,18 +10,27 @@ use mphant_desk::{Code, Key, TerminalLook, palette};
 
 use crate::host;
 
-/// Ghostty's configuration, the files it includes behind it.
+/// What Ghostty's configuration says, with the files it includes.
+#[derive(Debug, PartialEq)]
 pub struct Ghostty {
-    text: String,
+    /// The keys that work its splits, and the commands they run here.
+    pub split_keys: Vec<(Key, String)>,
+    /// The colours, the ground and the font, as far as it sets them.
+    pub look: TerminalLook,
 }
 
 impl Ghostty {
-    /// None without Ghostty.
+    /// None without Ghostty. Slow where only the host of a Flatpak knows.
     pub fn find() -> Option<Self> {
+        Self::configured().or_else(|| host::find("ghostty").map(|_| Self::of("")))
+    }
+
+    /// None without a configuration.
+    pub fn configured() -> Option<Self> {
         let dir = host::config_dir().join("ghostty");
         // Newer versions read `config.ghostty`, and still the older name.
         let files = ["config", "config.ghostty"].map(|name| dir.join(name));
-        if files.iter().all(|file| !file.exists()) && host::find("ghostty").is_none() {
+        if files.iter().all(|file| !file.exists()) {
             return None;
         }
         let mut text = String::new();
@@ -29,46 +38,42 @@ impl Ghostty {
         for file in &files {
             collect(file, &mut text, &mut read);
         }
-        Some(Self { text })
+        Some(Self::of(&text))
     }
 
-    /// The keys that work its splits, and the commands they run here.
-    pub fn split_keys(&self) -> Vec<(Key, String)> {
-        bindings(self.values("keybind"))
-    }
-
-    /// The colours, the ground and the font, as far as it sets them.
-    pub fn look(&self) -> TerminalLook {
+    fn of(text: &str) -> Self {
         // An empty value takes back the ones before it; further families
         // stand in for characters the first one lacks.
         let mut families: Vec<&str> = Vec::new();
-        for family in self.values("font-family") {
+        for family in values(text, "font-family") {
             if family.is_empty() {
                 families.clear();
             } else {
                 families.push(family);
             }
         }
-        let last = |name| self.values(name).last();
+        let last = |name| values(text, name).last();
         let number = |name| last(name).and_then(|value| value.parse::<f64>().ok());
-        TerminalLook {
-            light: palette::ghostty(&self.text, theme, false),
-            dark: palette::ghostty(&self.text, theme, true),
-            opacity: number("background-opacity").map(|opacity| opacity.clamp(0.0, 1.0)),
-            // Nothing blurs here.
-            blur: None,
-            font: (!families.is_empty()).then(|| families.join(",")),
-            font_size: number("font-size").filter(|points| (4.0..=72.0).contains(points)),
+        Self {
+            split_keys: bindings(values(text, "keybind")),
+            look: TerminalLook {
+                light: palette::ghostty(text, theme, false),
+                dark: palette::ghostty(text, theme, true),
+                opacity: number("background-opacity").map(|opacity| opacity.clamp(0.0, 1.0)),
+                // Nothing blurs here.
+                blur: None,
+                font: (!families.is_empty()).then(|| families.join(",")),
+                font_size: number("font-size").filter(|points| (4.0..=72.0).contains(points)),
+            },
         }
     }
+}
 
-    fn values(&self, name: &str) -> impl Iterator<Item = &str> {
-        self.text
-            .lines()
-            .filter_map(setting)
-            .filter(move |(known, _)| *known == name)
-            .map(|(_, value)| value)
-    }
+fn values<'a>(text: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+    text.lines()
+        .filter_map(setting)
+        .filter(move |(known, _)| *known == name)
+        .map(|(_, value)| value)
 }
 
 fn setting(line: &str) -> Option<(&str, &str)> {
@@ -348,7 +353,7 @@ mod tests {
 
     #[test]
     fn the_look_is_ghosttys_where_it_sets_one() {
-        let look = |text: &str| Ghostty { text: text.into() }.look();
+        let look = |text: &str| Ghostty::of(text).look;
         assert_eq!(look("").font, None);
         let own = look(
             "# font-size = 40\nfont-family = \"\"\nfont-family = JetBrains Mono\nfont-size=13.5\nbackground-opacity = 0.9",

@@ -76,24 +76,15 @@ pub fn now() -> Rc<Theme> {
     theme
 }
 
-/// Draws the whole app in other colours, on a ground of this opacity.
-pub fn set(palette: &Palette, opacity: f64) {
-    wear(Theme::new(*palette, opacity, now().mono.clone()));
-}
-
-/// Writes everything monospaced in the terminals' font.
-pub fn set_font(font: &pango::FontDescription) {
+/// Draws the whole app in other colours, on a ground of this opacity, and
+/// writes everything monospaced in the terminals' font.
+pub fn set(palette: &Palette, opacity: f64, font: &pango::FontDescription) {
     let family = font.family().map_or("monospace".into(), String::from);
-    let now = now();
-    wear(Theme::new(now.palette, now.opacity, family));
-}
-
-fn wear(theme: Theme) {
-    let sheet = theme.style_sheet();
-    let same = SHEET.with_borrow(Option::is_some) && *now() == theme;
-    if same {
+    let theme = Theme::new(*palette, opacity, family);
+    if SHEET.with_borrow(Option::is_some) && *now() == theme {
         return;
     }
+    let sheet = theme.style_sheet();
     NOW.set(Some(Rc::new(theme)));
     let provider = SHEET.with_borrow_mut(|known| {
         known
