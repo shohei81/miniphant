@@ -6,23 +6,22 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use mphant_desk::ChoiceKind;
+use mphant_desk::{ChoiceKind, Scroll};
 
-use super::connect::{answer, words};
+use super::asked::{Asked, Over};
+use super::connect::{answer, words, wrapped};
 use super::icon::{self, Icon};
 use super::{Callback, keys, on_ground, set_class};
 use crate::l10n::tr;
 use crate::widgets;
 
-/// How wide the text gets, in characters.
-const WIDTH: i32 = 46;
-/// More lines than these scroll: the names of many sessions.
-const LINES: usize = 10;
-
 pub struct AskCard {
     /// Covers the window; hidden while nothing is asked.
-    pub root: gtk::Box,
-    card: gtk::Box,
+    pub root: Over,
+    card: Asked,
+    /// Its title and its text.
+    about: gtk::Box,
+    list: gtk::Box,
     /// It can be left without an answer.
     cancels: bool,
     shown: RefCell<Option<mphant_desk::AskCard>>,
@@ -31,21 +30,19 @@ pub struct AskCard {
 
 impl AskCard {
     pub fn new(cancels: bool) -> Self {
-        let root = widgets::vbox(0);
-        root.add_css_class("scrim");
-        root.set_visible(false);
-        let card = widgets::vbox(10);
-        for class in ["desk-panel", "floats", "desk-ending"] {
-            card.add_css_class(class);
-        }
+        let about = widgets::vbox(10);
+        let list = widgets::vbox(0);
+        let card = Asked::new(&about, &list, [16, 16, 12]);
+        card.add_css_class("desk-panel");
+        card.add_css_class("floats");
         card.set_accessible_role(gtk::AccessibleRole::AlertDialog);
-        card.set_halign(gtk::Align::Center);
-        card.set_valign(gtk::Align::Center);
-        card.set_vexpand(true);
-        root.append(&card);
+        let root = Over::new(&card);
+        root.set_visible(false);
         let asking = Self {
             root,
             card,
+            about,
+            list,
             cancels,
             shown: RefCell::new(None),
             on_answer: Rc::default(),
@@ -82,38 +79,25 @@ impl AskCard {
         }
         let before = self.shown.replace(sheet.cloned());
         self.root.set_visible(sheet.is_some());
-        widgets::clear(&self.card);
+        widgets::clear(&self.about);
+        widgets::clear(&self.list);
         let Some(sheet) = sheet else { return };
         widgets::name(&self.card, &sheet.title);
         let title = widgets::hbox(8);
         let icon = Icon::new(&sheet.icon, icon::LARGE);
         icon.set_valign(gtk::Align::Start);
         title.append(&icon);
-        let line = widgets::label(&sheet.title, &["desk-connect-title"]);
-        line.set_wrap(true);
-        line.set_max_width_chars(WIDTH);
-        title.append(&line);
-        self.card.append(&title);
+        title.append(&wrapped(&sheet.title, &["desk-connect-title"]));
+        self.about.append(&title);
         if let Some(text) = &sheet.text {
-            let lines = text.lines().count();
-            let text = words(text);
-            text.set_max_width_chars(WIDTH);
-            if lines > LINES {
-                let rows = gtk::ScrolledWindow::new();
-                rows.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-                rows.set_min_content_height(LINES as i32 * 22);
-                rows.set_child(Some(&text));
-                self.card.append(&rows);
-            } else {
-                self.card.append(&text);
-            }
+            self.about.append(&words(text));
         }
+        self.card.set_keys(&sheet.scroll_keys);
         if before.is_none_or(|before| before.title != sheet.title) {
+            self.card.begin();
             let text = sheet.text.as_deref().unwrap_or_default();
             widgets::announce(&self.card, &format!("{} {text}", sheet.title));
         }
-        let list = widgets::vbox(0);
-        list.add_css_class("desk-answers");
         for (at, choice) in (0..).zip(&sheet.choices) {
             let detail = choice.detail.as_deref().unwrap_or_default();
             let danger = choice.kind == ChoiceKind::Deny;
@@ -124,10 +108,13 @@ impl AskCard {
                 danger,
                 self.answers(Some(at)),
             );
-            set_class(&row, "chosen", Some(at) == sheet.chosen);
-            list.append(&row);
+            let chosen = Some(at) == sheet.chosen;
+            set_class(&row, "chosen", chosen);
+            self.list.append(&row);
+            if chosen {
+                self.card.keep(row.upcast_ref());
+            }
         }
-        self.card.append(&list);
         if !self.cancels {
             return;
         }
@@ -143,6 +130,10 @@ impl AskCard {
         widgets::name(&button, cancel);
         let leave = self.answers(None);
         button.connect_clicked(move |_| leave());
-        self.card.append(&button);
+        self.card.set_ends(None, Some(button.upcast_ref()));
+    }
+
+    pub fn scroll(&self, by: Scroll) {
+        self.card.scroll(by);
     }
 }

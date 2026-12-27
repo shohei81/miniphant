@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use mphant_desk::{ConnectAnswer, ConnectState, JoinAnswer};
+use mphant_desk::{ConnectAnswer, ConnectState, JoinAnswer, Scroll};
 
+use super::asked::{Asked, Over};
 use super::icon::{self, Icon};
 use super::{Callback, badge, keys};
 use crate::l10n::tr;
@@ -36,9 +37,7 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
         root.append(&list);
     };
     let line = |line: &str| {
-        let line = widgets::text(line, &["desk-question-code"]);
-        line.set_margin_top(0);
-        root.append(&line);
+        root.append(&widgets::text(line, &["desk-question-code"]));
     };
     match &connect.state {
         // The picker shows it in the row of the machine.
@@ -192,11 +191,17 @@ pub(super) fn title(icon: &str, text: &str, class: &str) -> gtk::Box {
     if !class.is_empty() {
         icon.add_css_class(class);
     }
+    icon.set_valign(gtk::Align::Start);
     line.append(&icon);
-    let text = widgets::label(text, &["desk-connect-title"]);
-    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    line.append(&text);
+    line.append(&wrapped(text, &["desk-connect-title"]));
     line
+}
+
+/// Words that are never cut.
+pub(super) fn wrapped(text: &str, classes: &[&str]) -> gtk::Label {
+    let text = widgets::text(text, classes);
+    text.set_selectable(false);
+    text
 }
 
 /// What it means that the other machine is the user's own.
@@ -212,8 +217,7 @@ pub(super) fn words(text: &str) -> gtk::Label {
 }
 
 fn middle(text: &str, classes: &[&str]) -> gtk::Label {
-    let line = widgets::label(text, classes);
-    line.set_wrap(true);
+    let line = wrapped(text, classes);
     line.set_xalign(0.5);
     line.set_justify(gtk::Justification::Center);
     line
@@ -306,11 +310,9 @@ pub(super) fn answer(
     cap.set_valign(gtk::Align::Start);
     content.append(&cap);
     let lines = widgets::vbox(0);
-    lines.append(&widgets::label(text, &["desk-row-text"]));
+    lines.append(&wrapped(text, &["desk-row-text"]));
     if !detail.is_empty() {
-        let line = widgets::label(detail, &["desk-row-detail"]);
-        line.set_wrap(true);
-        lines.append(&line);
+        lines.append(&wrapped(detail, &["desk-row-detail"]));
     }
     content.append(&lines);
     let row = gtk::Button::builder().child(&content).build();
@@ -329,29 +331,30 @@ type Answered = dyn Fn(String, u64, JoinAnswer);
 /// Another machine wants in: over everything, for whoever is at the screen.
 pub struct RequestCard {
     /// Covers the window; hidden while nobody asks.
-    pub root: gtk::Box,
-    card: gtk::Box,
+    pub root: Over,
+    card: Asked,
+    /// Who it is, and the number.
+    about: gtk::Box,
+    list: gtk::Box,
     shown: RefCell<Option<mphant_desk::RequestCard>>,
     on_answer: Rc<Callback<Answered>>,
 }
 
 impl RequestCard {
     pub fn new() -> Self {
-        let root = widgets::vbox(0);
-        root.add_css_class("scrim");
-        root.set_visible(false);
-        let card = widgets::vbox(12);
+        let about = widgets::vbox(12);
+        let list = widgets::vbox(0);
+        let card = Asked::new(&about, &list, [16, 20, 14]);
         card.add_css_class("desk-panel");
         card.add_css_class("floats");
-        card.add_css_class("desk-request");
         card.set_accessible_role(gtk::AccessibleRole::AlertDialog);
-        card.set_halign(gtk::Align::Center);
-        card.set_valign(gtk::Align::Center);
-        card.set_vexpand(true);
-        root.append(&card);
+        let root = Over::new(&card);
+        root.set_visible(false);
         Self {
             root,
             card,
+            about,
+            list,
             shown: RefCell::new(None),
             on_answer: Rc::default(),
         }
@@ -368,7 +371,8 @@ impl RequestCard {
         }
         self.shown.replace(request.cloned());
         self.root.set_visible(request.is_some());
-        widgets::clear(&self.card);
+        widgets::clear(&self.about);
+        widgets::clear(&self.list);
         let Some(request) = request else { return };
         let (name, machine) = (&request.name, &request.machine);
         let title = tr(
@@ -376,31 +380,32 @@ impl RequestCard {
             format!("{name}が接続を求めています"),
         );
         widgets::name(&self.card, &title);
-        self.card.append(&badge(&request.icon));
-        self.card.append(&middle(&title, &["invite-done"]));
-        self.card.append(&digits(&request.number));
-        self.card.append(&middle(
+        self.card.set_keys(&request.scroll_keys);
+        self.card.begin();
+        self.about.append(&badge(&request.icon));
+        self.about.append(&middle(&title, &["invite-done"]));
+        self.about.append(&digits(&request.number));
+        self.about.append(&middle(
             tr(
                 "Is this number on its screen?",
                 "相手の画面にも同じ数字が出ていますか？",
             ),
             &["desk-connect-words"],
         ));
-        let list = widgets::vbox(0);
-        list.add_css_class("desk-answers");
         let row = |number: u32, text: &str, detail: &str, answers: JoinAnswer| {
             let (hub, id) = (request.hub.clone(), request.id);
             let on_answer = self.on_answer.clone();
             let danger = answers == JoinAnswer::Refuse;
-            list.append(&answer(number, text, detail, danger, move || {
-                // The row goes with its answer: not while it is at work.
-                let (on_answer, hub) = (on_answer.clone(), hub.clone());
-                gtk::glib::idle_add_local_once(move || {
-                    if let Some(say) = &*on_answer.borrow() {
-                        say(hub, id, answers);
-                    }
-                });
-            }));
+            self.list
+                .append(&answer(number, text, detail, danger, move || {
+                    // The row goes with its answer: not while it is at work.
+                    let (on_answer, hub) = (on_answer.clone(), hub.clone());
+                    gtk::glib::idle_add_local_once(move || {
+                        if let Some(say) = &*on_answer.borrow() {
+                            say(hub, id, answers);
+                        }
+                    });
+                }));
         };
         let first = 1 + u32::from(request.joins);
         if request.joins {
@@ -441,17 +446,20 @@ impl RequestCard {
             "",
             JoinAnswer::Refuse,
         );
-        self.card.append(&list);
         widgets::announce(&self.card, &title);
-        if request.more > 0 {
-            let more = request.more;
-            self.card.append(&middle(
-                &tr(
-                    format!("{more} more waiting"),
-                    format!("ほかに{more}件待っています"),
-                ),
-                &["detail"],
-            ));
-        }
+        let more = request.more;
+        let waiting = (more > 0).then(|| {
+            let waiting = tr(
+                format!("{more} more waiting"),
+                format!("ほかに{more}件待っています"),
+            );
+            middle(&waiting, &["detail"])
+        });
+        self.card
+            .set_ends(None, waiting.as_ref().map(|line| line.upcast_ref()));
+    }
+
+    pub fn scroll(&self, by: Scroll) {
+        self.card.scroll(by);
     }
 }

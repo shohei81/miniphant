@@ -7,6 +7,7 @@
 //! Their look is in `data/desk.css`; what is drawn by hand takes its colours
 //! from [`theme`].
 
+mod asked;
 pub mod asking;
 pub mod composer;
 pub mod connect;

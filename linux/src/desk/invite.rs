@@ -170,7 +170,7 @@ impl InviteSheet {
 
         let say = |text: &str, classes: &[&str]| {
             let line = widgets::label(text, classes);
-            line.set_wrap(true);
+            widgets::wrap(&line);
             line.set_justify(gtk::Justification::Center);
             line.set_xalign(0.5);
             self.body.append(&line);
@@ -224,7 +224,7 @@ impl InviteSheet {
         foot.add_css_class("invite-foot");
         let elsewhere = (!is_here).then_some(sheet.machine.as_str());
         let line = widgets::label(&way(&self.last.borrow(), elsewhere), &["detail"]);
-        line.set_wrap(true);
+        widgets::wrap(&line);
         line.set_hexpand(true);
         foot.append(&line);
         // The settings tell it of this computer only.
@@ -244,7 +244,7 @@ impl InviteSheet {
         self.body.append(&badge);
         let line = |text: &str, classes: &[&str]| {
             let line = widgets::label(text, classes);
-            line.set_wrap(true);
+            widgets::wrap(&line);
             line.set_justify(gtk::Justification::Center);
             line.set_xalign(0.5);
             self.body.append(&line);
@@ -301,7 +301,7 @@ impl InviteSheet {
     fn asks(&self, question: &InviteQuestion) {
         let line = |text: &str, classes: &[&str]| {
             let line = widgets::label(text, classes);
-            line.set_wrap(true);
+            widgets::wrap(&line);
             line.set_justify(gtk::Justification::Center);
             line.set_xalign(0.5);
             self.body.append(&line);

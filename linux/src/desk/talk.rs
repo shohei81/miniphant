@@ -8,8 +8,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
-use mphant_desk::{Click, Part, Window, WindowId};
+use mphant_desk::{Click, Part, Scroll, Window, WindowId};
 
+use super::asked::Asked;
 use super::composer::{Composer, Given};
 use super::icon::{self, Icon};
 use super::question::QuestionCard;
@@ -124,7 +125,7 @@ impl Talk {
             activity: doing.upcast(),
             crew: crew_line.clone().upcast(),
             composer: composer.root.clone().upcast(),
-            question: question.root.clone().upcast(),
+            question: question.root.clone(),
             offers: offers.root.clone().upcast(),
             popup: popup.upcast(),
         };
@@ -201,6 +202,11 @@ impl Talk {
     /// The system's paste, for its keys while the field has no keyboard.
     pub fn paste(&self) {
         self.composer.paste();
+    }
+
+    /// Scrolls what the agent asks about.
+    pub fn scroll_card(&self, by: Scroll) {
+        self.question.root.scroll(by);
     }
 
     pub fn show_leave(&self, keys: &str) {
@@ -292,7 +298,7 @@ impl Talk {
         let part = [
             (&parts.popup, Part::Terminal),
             (&parts.composer, Part::Composer),
-            (&parts.question, Part::Composer),
+            (parts.question.upcast_ref(), Part::Composer),
         ]
         .into_iter()
         .filter(|(widget, _)| widget.is_visible())
@@ -439,7 +445,7 @@ mod place {
         pub activity: gtk::Widget,
         pub crew: gtk::Widget,
         pub composer: gtk::Widget,
-        pub question: gtk::Widget,
+        pub question: Asked,
         pub offers: gtk::Widget,
         pub popup: gtk::Widget,
     }
@@ -452,7 +458,7 @@ mod place {
                 &self.activity,
                 &self.crew,
                 &self.composer,
-                &self.question,
+                self.question.upcast_ref(),
                 &self.offers,
                 &self.popup,
             ]
@@ -514,17 +520,29 @@ mod place {
             // From the bottom up; the messages get what is left.
             let bottom = height - MARGIN;
             let mut top = bottom;
+            let over: i32 = [&parts.crew, &parts.activity]
+                .into_iter()
+                .filter(|part| part.should_layout())
+                .map(|part| tall(part, wide) + GAP)
+                .sum();
             for part in [
                 &parts.composer,
-                &parts.question,
+                parts.question.upcast_ref(),
                 &parts.crew,
                 &parts.activity,
             ] {
-                if part.should_layout() {
-                    let tall = tall(part, wide);
-                    put(part, x, top - tall, wide, tall);
-                    top -= tall + GAP;
+                if !part.should_layout() {
+                    continue;
                 }
+                let tall = if part == &parts.question {
+                    let whole = (top - MARGIN - over).max(1);
+                    let most = (height * 3 / 4).min(whole);
+                    parts.question.tall(wide, most, whole)
+                } else {
+                    tall(part, wide)
+                };
+                put(part, x, top - tall, wide, tall);
+                top -= tall + GAP;
             }
             put(&parts.messages, 0, 0, width, top.max(0));
             if parts.offers.should_layout() {

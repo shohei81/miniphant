@@ -1159,7 +1159,7 @@ impl Line {
         let label = line.label();
         label.set_markup(&markup);
         if !formulas.is_empty() {
-            let attributes = pango::AttrList::new();
+            let attributes = crate::widgets::unhyphenated();
             let units = |points: f32| (points * pango::SCALE as f32).round() as i32;
             for Inline { at, formula, .. } in &formulas {
                 let place = pango::Rectangle::new(
@@ -1486,8 +1486,7 @@ mod imp {
             label.set_xalign(0.0);
             label.set_yalign(0.0);
             label.set_valign(gtk::Align::BaselineFill);
-            label.set_wrap(true);
-            label.set_wrap_mode(pango::WrapMode::WordChar);
+            crate::widgets::wrap(label);
             label.set_selectable(true);
             label.set_focusable(false);
             label.set_parent(&*self.obj());

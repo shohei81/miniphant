@@ -14,11 +14,25 @@ pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     label
 }
 
+/// Goes on below at any width, within a word that has no room, too.
+pub fn wrap(label: &gtk::Label) {
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_attributes(Some(&unhyphenated()));
+}
+
+/// Nothing is put where a word breaks: in a command or a path it would read as
+/// a part of it.
+pub fn unhyphenated() -> gtk::pango::AttrList {
+    let attributes = gtk::pango::AttrList::new();
+    attributes.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    attributes
+}
+
 /// Text that wraps, can be selected and copied.
 pub fn text(text: &str, classes: &[&str]) -> gtk::Label {
     let label = label(text, classes);
-    label.set_wrap(true);
-    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    wrap(&label);
     label.set_selectable(true);
     label.set_focusable(false);
     label

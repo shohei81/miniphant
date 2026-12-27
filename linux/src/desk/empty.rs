@@ -71,8 +71,7 @@ impl EmptyWindow {
         starting.append(&says);
         root.append(&starting);
         let problem = label(&["desk-empty-problem", "error"], pango::EllipsizeMode::None);
-        problem.set_wrap(true);
-        problem.set_wrap_mode(pango::WrapMode::WordChar);
+        crate::widgets::wrap(&problem);
         problem.set_max_width_chars(56);
         problem.set_justify(gtk::Justification::Center);
         problem.set_xalign(0.5);

@@ -523,7 +523,11 @@ fn trees(on: bool) -> gtk::Widget {
 }
 
 fn ending_card() -> gtk::Widget {
-    asked(AskCard {
+    asked(ending())
+}
+
+fn ending() -> AskCard {
+    AskCard {
         title: "End claude  miniphant?".into(),
         icon: "agent-claude".into(),
         text: Some("It is still working.".into()),
@@ -541,7 +545,96 @@ fn ending_card() -> gtk::Widget {
         ],
         chosen: Some(0),
         scroll_keys: scroll_keys(),
-    })
+    }
+}
+
+fn own_words(window: &mut Window) {
+    written(window).insert = true;
+    window.question = Some(QuestionCard {
+        title: Some("Database".into()),
+        text: "Where should the invoices be kept?".into(),
+        choices: vec![
+            choice(
+                "Postgres (Recommended)",
+                "Runs on the server already; backups are set up there",
+                ChoiceKind::Pick,
+            ),
+            choice("SQLite", "サービスの隣のファイル一つ", ChoiceKind::Pick),
+            CardChoice {
+                writes: true,
+                ..choice("Other…", "", ChoiceKind::Pick)
+            },
+        ],
+        chosen: 2,
+        writing: true,
+        ..question("omp", "agent-omp", QuestionKind::Question)
+    });
+}
+
+/// 2000 characters.
+fn long_command() -> String {
+    let step = "cargo build --release --target aarch64-apple-darwin && ";
+    let mut command = step.repeat(40);
+    command.truncate(1980);
+    command + " # the very last one"
+}
+
+fn question(agent: &str, icon: &str, kind: QuestionKind) -> QuestionCard {
+    QuestionCard {
+        agent: agent.into(),
+        agent_icon: icon.into(),
+        kind,
+        icon: match kind {
+            QuestionKind::Approval => "shield",
+            QuestionKind::Question => "message-circle-question",
+        }
+        .into(),
+        title: None,
+        text: String::new(),
+        code: None,
+        choices: Vec::new(),
+        chosen: 0,
+        writing: false,
+        scroll_keys: scroll_keys(),
+    }
+}
+
+/// The first card in it that scrolls, at its end.
+fn scrolled(root: gtk::Widget) -> gtk::Widget {
+    fn find(widget: &gtk::Widget) -> Option<super::asked::Asked> {
+        if let Some(card) = widget.downcast_ref() {
+            return Some(Clone::clone(card));
+        }
+        std::iter::successors(widget.first_child(), gtk::Widget::next_sibling)
+            .find_map(|child| find(&child))
+    }
+    let card = find(&root).expect("a card is in it");
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+        card.scroll(mphant_desk::Scroll::Bottom);
+    });
+    root
+}
+
+fn wants_in(name: &str) -> gtk::Widget {
+    let card = super::connect::RequestCard::new();
+    card.show(Some(&mphant_desk::RequestCard {
+        hub: String::new(),
+        id: 1,
+        name: name.trim().into(),
+        kind: mphant_desk::DeviceKind::Computer,
+        icon: "monitor".into(),
+        number: "048 192".into(),
+        both: false,
+        joins: true,
+        machine: "air".into(),
+        more: 2,
+        scroll_keys: scroll_keys(),
+    }));
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&file()));
+    over.add_overlay(&card.root);
+    keep(&over, card);
+    over.upcast()
 }
 
 fn scroll_keys() -> ScrollKeys {
@@ -1206,10 +1299,6 @@ fn gallery() {
         }),
         ("question", |window| {
             window.question = Some(QuestionCard {
-                agent: "Codex".into(),
-                agent_icon: "agent-codex".into(),
-                kind: QuestionKind::Approval,
-                icon: "shield".into(),
                 title: Some("Run a command".into()),
                 text:
                     "It removes the build folder first, so the next build takes about four minutes."
@@ -1224,44 +1313,91 @@ fn gallery() {
                     ),
                     choice("いいえ、別のやり方を伝える", "", ChoiceKind::Deny),
                 ],
-                chosen: 0,
-                writing: false,
-                scroll_keys: scroll_keys(),
+                ..question("Codex", "agent-codex", QuestionKind::Approval)
             });
         }),
-        ("own-words", |window| {
-            written(window).insert = true;
-            window.question = Some(QuestionCard {
-                agent: "omp".into(),
-                agent_icon: "agent-omp".into(),
-                kind: QuestionKind::Question,
-                icon: "message-circle-question".into(),
-                title: Some("Database".into()),
-                text: "Where should the invoices be kept?".into(),
-                code: None,
-                choices: vec![
-                    choice(
-                        "Postgres (Recommended)",
-                        "Runs on the server already; backups are set up there",
-                        ChoiceKind::Pick,
-                    ),
-                    choice("SQLite", "サービスの隣のファイル一つ", ChoiceKind::Pick),
-                    CardChoice {
-                        writes: true,
-                        ..choice("Other…", "", ChoiceKind::Pick)
-                    },
-                ],
-                chosen: 2,
-                writing: true,
-                scroll_keys: scroll_keys(),
-            });
-        }),
+        ("own-words", own_words),
     ];
     for (name, change) in talks {
         gallery.shoot(&format!("talk-{name}"), 960, 520, || {
             conversation(change, &[])
         });
     }
+    for (name, text, code) in [
+        ("long", "Build the release from nothing", long_command()),
+        (
+            "lines",
+            "Write the release notes",
+            (1..60)
+                .map(|n| format!("echo \"line {n}\" >> notes.md"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        (
+            "japanese",
+            "リリースノートを書き、古いビルドを削除してから、すべてのテストをもう一度実行します",
+            format!(
+                "rm -rf ./{} && echo 終わりました",
+                "古い作業フォルダ".repeat(30)
+            ),
+        ),
+        ("word", "Remove one file", format!("rm {}", "x".repeat(300))),
+    ] {
+        let asks = move |window: &mut Window| {
+            window.question = Some(QuestionCard {
+                title: Some("Bash command".into()),
+                text: text.into(),
+                code: Some(code.clone()),
+                choices: vec![
+                    choice("Yes", "", ChoiceKind::Allow),
+                    choice(
+                        "Yes, and don’t ask again for rm commands in ~/src/miniphant",
+                        "",
+                        ChoiceKind::AllowMore,
+                    ),
+                    choice(
+                        "No, and tell Claude what to do differently",
+                        "",
+                        ChoiceKind::Deny,
+                    ),
+                ],
+                ..question("Claude Code", "agent-claude", QuestionKind::Approval)
+            });
+        };
+        for width in [330, 230] {
+            let asks = asks.clone();
+            gallery.shoot(&format!("asks-{name}-{width}"), width, 640, move || {
+                conversation(asks.clone(), &[])
+            });
+        }
+        if name == "long" {
+            let ends = asks.clone();
+            gallery.shoot("asks-long-end", 330, 640, move || {
+                scrolled(conversation(ends.clone(), &[]))
+            });
+            gallery.shoot("asks-long-low", 230, 330, move || {
+                conversation(asks.clone(), &[])
+            });
+        }
+    }
+    gallery.shoot("asks-words-230", 230, 640, || conversation(own_words, &[]));
+    gallery.shoot("ending-230", 300, 440, ending_card);
+    gallery.shoot("ending-many", 420, 440, || {
+        asked(AskCard {
+            title: "End 40 sessions?".into(),
+            text: Some(
+                (1..=40)
+                    .map(|n| format!("claude  repo-{n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            ..ending()
+        })
+    });
+    gallery.shoot("wants-in", 860, 560, || wants_in("studio"));
+    gallery.shoot("wants-in-long", 330, 560, || {
+        wants_in(&"a computer with quite a name ".repeat(20))
+    });
     for (name, width) in [("talk-context", 960), ("talk-context-narrow", 480)] {
         gallery.shoot(name, width, 520, || conversation(nearly_full, &[]));
     }

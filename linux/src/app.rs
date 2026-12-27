@@ -28,7 +28,7 @@ use mphant_client::usage::UsageOverview;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
     Block, Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response,
-    SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
+    Scroll, SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
@@ -1042,6 +1042,21 @@ impl App {
             && window.composer.is_some()
             && window.question.as_ref().is_none_or(|q| q.writing);
         self.talk(window.id).filter(|_| writes)
+    }
+
+    /// Scrolls the card in a window, or without one that over them all.
+    fn scroll_card(&self, window: Option<WindowId>, by: Scroll) {
+        let ui = self.ui();
+        match window {
+            Some(window) => {
+                if let Some(talk) = self.talk(window) {
+                    talk.scroll_card(by);
+                }
+            }
+            None if ui.request.root.is_visible() => ui.request.scroll(by),
+            None if ui.asks.root.is_visible() => ui.asks.scroll(by),
+            None => ui.ending.scroll(by),
+        }
     }
 
     /// Whether the settings or a sheet lies over the window, with the

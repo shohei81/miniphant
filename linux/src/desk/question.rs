@@ -8,12 +8,13 @@ use gtk::pango;
 use gtk::prelude::*;
 use mphant_desk::{CardChoice, ChoiceKind, QuestionKind};
 
+use super::asked::{Asked, Beside, Else};
 use super::icon::{self, Icon};
 use super::{Callback, label, set_class, set_or_hide};
 use crate::l10n::tr;
 
 pub struct QuestionCard {
-    pub root: gtk::Box,
+    pub root: Asked,
     icon: Icon,
     title: gtk::Label,
     text: gtk::Label,
@@ -29,41 +30,43 @@ pub struct QuestionCard {
 
 impl QuestionCard {
     pub fn new() -> Rc<Self> {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.add_css_class("desk-panel");
-        root.add_css_class("desk-question");
-        root.set_accessible_role(gtk::AccessibleRole::Group);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         top.add_css_class("desk-question-top");
         let icon = Icon::new("message-circle-question", icon::LARGE);
+        icon.set_valign(gtk::Align::Start);
         top.append(&icon);
-        let title = label(&["desk-question-title"], pango::EllipsizeMode::End);
-        title.set_hexpand(true);
-        top.append(&title);
+        let title = wrapped(&["desk-question-title"]);
+        title.set_selectable(false);
+        title.set_valign(gtk::Align::Start);
         let who = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         who.add_css_class("desk-quiet");
         let mark = Icon::new("agent-shell", 14);
         who.append(&mark);
         let agent = label(&[], pango::EllipsizeMode::None);
         who.append(&agent);
-        top.append(&who);
-        root.append(&top);
+        who.set_valign(gtk::Align::Start);
+        let named = Beside::new(&title, &who, Else::Gone);
+        named.set_hexpand(true);
+        top.append(&named);
+        let about = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let text = wrapped(&["desk-question-words"]);
-        root.append(&text);
+        about.append(&text);
         let code = wrapped(&["desk-question-code"]);
-        root.append(&code);
+        about.append(&code);
         let choices = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        choices.add_css_class("desk-question-choices");
         choices.set_accessible_role(gtk::AccessibleRole::ListBox);
-        root.append(&choices);
         let quiet = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         quiet.add_css_class("desk-quiet");
-        quiet.add_css_class("foot");
         quiet.set_halign(gtk::Align::End);
         quiet.append(&super::keys("⇥"));
-        let dialog = label(&[], pango::EllipsizeMode::None);
+        let dialog = wrapped(&[]);
+        dialog.set_selectable(false);
         quiet.append(&dialog);
-        root.append(&quiet);
+        let root = Asked::new(&about, &choices, [14, 14, 12]);
+        root.add_css_class("desk-panel");
+        root.add_css_class("desk-question");
+        root.set_accessible_role(gtk::AccessibleRole::Group);
+        root.set_ends(Some(top.upcast_ref()), Some(quiet.upcast_ref()));
         Rc::new(Self {
             root,
             icon,
@@ -107,8 +110,17 @@ impl QuestionCard {
         self.title.set_text(title);
         self.root
             .update_property(&[gtk::accessible::Property::Label(title)]);
-        set_or_hide(&self.text, card.text.trim());
-        set_or_hide(&self.code, card.code.as_deref().unwrap_or("").trim_end());
+        let (text, code) = (card.text.trim(), card.code.as_deref().unwrap_or(""));
+        set_or_hide(&self.text, text);
+        set_or_hide(&self.code, code.trim_end());
+        self.root
+            .set_says(!text.is_empty() || !code.trim_end().is_empty());
+        self.root.set_keys(&card.scroll_keys);
+        if old.as_ref().is_none_or(|old| {
+            (&old.title, &old.text, &old.code) != (&card.title, &card.text, &card.code)
+        }) {
+            self.root.begin();
+        }
         // The field for the user's own words has its own row at the bottom.
         self.quiet.set_visible(!card.writing);
         if old.as_ref().is_none_or(|old| old.choices != card.choices) {
@@ -124,6 +136,9 @@ impl QuestionCard {
         while let Some(row) = next {
             let chosen = index == card.chosen;
             set_class(&row, "chosen", chosen);
+            if chosen {
+                self.root.keep(&row);
+            }
             row.update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
             next = row.next_sibling();
             index += 1;
@@ -148,19 +163,18 @@ impl QuestionCard {
         row.append(&key);
         let lines = gtk::Box::new(gtk::Orientation::Vertical, 0);
         lines.set_hexpand(true);
-        let first = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let text = wrapped(&["desk-row-text"]);
         text.set_selectable(false);
         let (words, recommended) = recommended(&choice.label);
         text.set_text(words);
-        first.append(&text);
         if recommended {
             let tag = label(&["desk-tag"], pango::EllipsizeMode::None);
             tag.set_text(tr("Recommended", "おすすめ"));
             tag.set_valign(gtk::Align::Center);
-            first.append(&tag);
+            lines.append(&Beside::new(&text, &tag, Else::Below));
+        } else {
+            lines.append(&text);
         }
-        lines.append(&first);
         if !detail.is_empty() {
             let text = wrapped(&["desk-row-detail"]);
             text.set_selectable(false);
@@ -198,8 +212,7 @@ fn recommended(label: &str) -> (&str, bool) {
 /// Text that can be selected and goes over several lines.
 fn wrapped(classes: &[&str]) -> gtk::Label {
     let text = label(classes, pango::EllipsizeMode::None);
-    text.set_wrap(true);
-    text.set_wrap_mode(pango::WrapMode::WordChar);
+    crate::widgets::wrap(&text);
     text.set_selectable(true);
     text.set_focusable(false);
     text

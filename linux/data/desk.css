@@ -342,14 +342,22 @@ button.desk-answer.danger .desk-row-text {
   color: var(--danger);
 }
 
-.desk-request {
-  min-width: 388px;
-  padding: 20px 16px 14px 16px;
+/* Below what scrolls in a card that asks: how much more of it there is. */
+button.desk-more,
+.desk-more-answers {
+  min-height: 19px;
+  padding: 4px 0 0 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--secondary);
 }
 
-.desk-ending {
-  min-width: 388px;
-  padding: 16px 16px 12px 16px;
+button.desk-more:hover {
+  color: var(--ink);
 }
 
 .desk-picker-rows {
@@ -475,8 +483,7 @@ button.desk-crew:hover {
   padding: 6px;
 }
 
-.desk-composer,
-.desk-question {
+.desk-composer {
   padding: 14px 14px 8px 14px;
 }
 
@@ -653,10 +660,6 @@ button.desk-icon-button.send:disabled {
   opacity: 1;
 }
 
-.desk-question {
-  padding-bottom: 12px;
-}
-
 .desk-question-top desk-icon {
   color: var(--secondary);
 }
@@ -671,23 +674,17 @@ button.desk-icon-button.send:disabled {
 }
 
 .desk-question-words {
-  margin-top: 10px;
   font-size: 14px;
   line-height: 1.28;
 }
 
 .desk-question-code {
-  margin-top: 10px;
   padding: 8px 12px;
   border-radius: 8px;
   background: var(--code);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.desk-question-choices {
-  margin: 10px -8px 0 -8px;
 }
 
 .desk-question .desk-row {
@@ -715,9 +712,6 @@ button.desk-icon-button.send:disabled {
   min-height: 22px;
 }
 
-.desk-question .foot {
-  margin-top: 8px;
-}
 
 .desk-tag {
   min-height: 18px;

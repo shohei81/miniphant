@@ -68,6 +68,8 @@ tried is at the end.
   in and came out below it: the lines that matter, then all of them.
 - **Questions**: an agent's question or approval is a card over the text
   field, answered with a digit, Return or a click, or in your own words.
+  Nothing in it is cut: what is too long for the window scrolls, `Ctrl-d` goes
+  on in it, and a line below says how much is left.
 - **Status line**: the mode on its own colour, the session, what is shown or
   the branch with its changes, keys typed so far, the keys that count now,
   each of which can be clicked, the place in a text, and how many sessions

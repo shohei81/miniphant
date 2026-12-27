@@ -315,8 +315,7 @@ impl Row {
 fn code(text: &str) -> gtk::Label {
     let block = label(&["desk-step-code"], pango::EllipsizeMode::None);
     block.set_text(text);
-    block.set_wrap(true);
-    block.set_wrap_mode(pango::WrapMode::WordChar);
+    crate::widgets::wrap(&block);
     block.set_selectable(true);
     block.set_focusable(false);
     block
@@ -341,7 +340,7 @@ fn last_lines(text: &str, most: usize) -> (&str, usize) {
 /// Lines that came and went in their colours, the heads of hunks quietly.
 fn paint_patch(block: &gtk::Label) {
     let now = theme::now();
-    let attributes = pango::AttrList::new();
+    let attributes = crate::widgets::unhyphenated();
     let mut at = 0;
     for line in block.text().split_inclusive('\n') {
         let colour = match line.as_bytes().first() {
