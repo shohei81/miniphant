@@ -698,8 +698,8 @@ async fn one_long_answer_on_a_slow_line_is_no_silence() {
     let mut ws = hub.accept().await;
     let (read, ()) = tokio::join!(client.read("3".into(), 10), async {
         let asked = request(&mut ws).await;
-        let text = "x".repeat(400_000);
+        let text = "x".repeat(800_000);
         send(&mut ws, &ServerMessage::Text { id: asked.id, text }).await;
     });
-    assert_eq!(read.unwrap().unwrap().len(), 400_000);
+    assert_eq!(read.unwrap().unwrap().len(), 800_000);
 }
