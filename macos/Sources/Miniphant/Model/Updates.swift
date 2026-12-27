@@ -59,7 +59,8 @@ final class Updates {
         automatic = defaults.object(forKey: DefaultsKey.automatic) as? Bool ?? true
     }
 
-    /// Asks if the user lets the app ask and a day has passed since it did.
+    /// Asks if the user lets the app ask and a day has passed since GitHub
+    /// last answered.
     func checkIfDue() async {
         let last = defaults.object(forKey: DefaultsKey.lastCheck) as? Date ?? .distantPast
         guard automatic, Date().timeIntervalSince(last) > 24 * 60 * 60 else { return }
@@ -76,10 +77,10 @@ final class Updates {
             var request = URLRequest(url: feed, cachePolicy: .reloadIgnoringLocalCacheData)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, _) = try await URLSession.shared.data(for: request)
-            defaults.set(Date(), forKey: DefaultsKey.lastCheck)
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let releases = try decoder.decode([Release].self, from: data)
+            defaults.set(Date(), forKey: DefaultsKey.lastCheck)
             // Only a page of this project's releases is ever opened,
             // whatever the answer says.
             if let newer = Self.offer(from: releases, to: version),
