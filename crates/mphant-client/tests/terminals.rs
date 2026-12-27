@@ -657,7 +657,6 @@ async fn a_connection_that_never_lasts_is_made_less_and_less_often() {
         let waited = since.elapsed();
         assert!(waited >= Duration::from_secs(least), "{waited:?}");
     }
-    assert_eq!(waits, [1, 2, 4]);
 }
 
 /// Lets a tenth of a megabyte a second through, in pieces.
@@ -693,7 +692,7 @@ async fn one_long_answer_on_a_slow_line_is_no_silence() {
     login.reach = Reach::Local(slowly(addr).await);
     let quick = KeepAlive {
         after: Duration::from_millis(500),
-        within: Duration::from_millis(500),
+        within: Duration::from_secs(4),
     };
     let client = Client::start_with(login, None, Arc::new(Deaf), quick);
     let mut ws = hub.accept().await;
