@@ -85,7 +85,9 @@ struct DeskCrewLine: View {
             .foregroundStyle(theme.secondary)
             .padding(.horizontal, Space.x8)
             .frame(height: 28)
-            .background(hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
+            .background(
+                hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -95,6 +97,33 @@ struct DeskCrewLine: View {
         .padding(.leading, -Space.x8)
         .padding(.vertical, -Space.x4)
         .accessibilityLabel(text)
+    }
+}
+
+/// That the agent shows something of its own, over the composer: a click opens
+/// it, as the key in it does.
+struct DeskNoticeLine: View {
+    let notice: DeskMessage
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            KeyedText(text: notice.text, keys: notice.keys)
+                .foregroundStyle(notice.error ? theme.danger : theme.secondary)
+                .padding(.horizontal, Space.x8)
+                .frame(height: 28)
+                .background(
+                    hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovered = $0 }
+        .padding(.leading, -Space.x8)
+        .padding(.vertical, -Space.x4)
     }
 }
 

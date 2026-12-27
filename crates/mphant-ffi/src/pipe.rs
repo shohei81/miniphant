@@ -57,6 +57,13 @@ impl TerminalPipe {
         self.0.claim(cols, rows);
     }
 
+    /// Whether the terminal takes the surface's size: it is on show. Else it
+    /// is behind its conversation, and has the size it had or is given with
+    /// [`claim`](Self::claim).
+    pub fn set_follows(&self, follows: bool) {
+        self.0.set_follows(follows);
+    }
+
     /// The app shows terminals light on dark now, or no longer.
     pub fn set_dark(&self, dark: bool) {
         self.0.set_dark(dark);
@@ -66,18 +73,26 @@ impl TerminalPipe {
 #[uniffi::export]
 impl Hub {
     /// Serves the session's terminal to a command this app runs. `dark`:
-    /// the app shows terminals light on dark.
+    /// the app shows terminals light on dark. `follows`: see
+    /// [`TerminalPipe::set_follows`].
     pub fn terminal_pipe(
         &self,
         session: String,
         dark: bool,
+        follows: bool,
         listener: Arc<dyn TerminalPipeListener>,
     ) -> Result<Arc<TerminalPipe>, HubError> {
         let _runtime = RUNTIME.enter();
-        Surface::open(&self.client, session, dark, Arc::new(Listener(listener)))
-            .map(|surface| Arc::new(TerminalPipe(surface)))
-            .map_err(|e| HubError::Closed {
-                message: e.to_string(),
-            })
+        Surface::open(
+            &self.client,
+            session,
+            dark,
+            follows,
+            Arc::new(Listener(listener)),
+        )
+        .map(|surface| Arc::new(TerminalPipe(surface)))
+        .map_err(|e| HubError::Closed {
+            message: e.to_string(),
+        })
     }
 }

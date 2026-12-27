@@ -77,11 +77,13 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// Must be called inside a Tokio runtime with more than one thread.
+    /// `follows`: see [`set_follows`](Self::set_follows). Must be called
+    /// inside a Tokio runtime with more than one thread.
     pub fn open(
         client: &Arc<Client>,
         session: String,
         dark: bool,
+        follows: bool,
         sink: Arc<dyn SurfaceSink>,
     ) -> io::Result<Self> {
         let path = private_folder()?.join("t");
@@ -92,6 +94,7 @@ impl Surface {
             sink,
             inner: Mutex::new(Inner {
                 dark,
+                follows,
                 ..Inner::default()
             }),
             closed: watch::Sender::new(false),
@@ -120,10 +123,31 @@ impl Surface {
         inner.ask((cols, rows));
     }
 
+    /// Whether the terminal takes the command's size. While it does not,
+    /// because nobody sees it there, its size is only what the app claims.
+    pub fn set_follows(&self, follows: bool) {
+        let mut inner = self.served.inner();
+        if mem::replace(&mut inner.follows, follows) == follows {
+            return;
+        }
+        inner.foreign = false;
+        inner.missed = None;
+        if !follows {
+            inner.asked.clear();
+            if let Some(terminal) = &inner.terminal {
+                terminal.release();
+            }
+        } else if let Some(size) = inner.command {
+            inner.ask(size);
+        }
+    }
+
     /// The app shows terminals light on dark now, or no longer.
     pub fn set_dark(&self, dark: bool) {
         let mut inner = self.served.inner();
-        if mem::replace(&mut inner.dark, dark) != dark && !inner.foreign {
+        // One that has no size of this app yet is told as it gets one.
+        let sized = inner.wanted != (0, 0);
+        if mem::replace(&mut inner.dark, dark) != dark && !inner.foreign && sized {
             let wanted = inner.wanted;
             inner.ask(wanted);
         }
@@ -154,6 +178,10 @@ struct Inner {
     /// While a command runs.
     terminal: Option<Terminal>,
     dark: bool,
+    /// See [`Surface::set_follows`].
+    follows: bool,
+    /// The size of the command's terminal, once it said it.
+    command: Option<(u16, u16)>,
     state: Option<TerminalState>,
     /// The size asked for last.
     wanted: (u16, u16),
@@ -185,6 +213,10 @@ impl Inner {
 
     /// The command's terminal has this size now.
     fn sized(&mut self, size: (u16, u16)) {
+        self.command = Some(size);
+        if !self.follows {
+            return;
+        }
         if self.foreign {
             let theirs = self.state.as_ref().map(|state| (state.cols, state.rows));
             self.missed = (theirs != Some(size)).then_some(size);
@@ -197,6 +229,8 @@ impl Inner {
     fn confirmed(&mut self, size: (u16, u16)) {
         if let Some(at) = self.asked.iter().position(|asked| *asked == size) {
             self.asked.drain(..=at);
+        } else if !self.follows {
+            self.wanted = size;
         } else if size != self.wanted {
             self.foreign = true;
             return;
@@ -248,16 +282,22 @@ async fn carry(stream: UnixStream, served: &Arc<Served>) -> io::Result<()> {
                 let Some(client) = served.client.upgrade() else {
                     return Ok(());
                 };
-                inner.wanted = size;
-                inner.asked = [size].into();
+                inner.command = Some(size);
                 inner.foreign = false;
                 inner.missed = None;
+                let viewport = if inner.follows {
+                    inner.wanted = size;
+                    inner.asked = [size].into();
+                    Some(inner.viewport())
+                } else {
+                    inner.asked.clear();
+                    None
+                };
                 let pane = Pane {
                     to: Mutex::new(Some(to)),
                     served: served.clone(),
                     runtime: Handle::current(),
                 };
-                let viewport = Some(inner.viewport());
                 let terminal = client.attach(served.session.clone(), viewport, Arc::new(pane));
                 inner.terminal = Some(terminal);
             }

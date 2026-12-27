@@ -27,6 +27,12 @@ final class SessionTerminal {
     @ObservationIgnored private var check: Task<Void, Never>?
     /// The size of the terminal when this device decides it.
     @ObservationIgnored private var own: (columns: Int, rows: Int)?
+    /// Its window shows the terminal, which has its size. Else it is behind a
+    /// conversation, and that window's size is nothing to it.
+    @ObservationIgnored private(set) var follows: Bool
+    /// The size it was last found in, behind a conversation, that is too small
+    /// for the agent.
+    @ObservationIgnored private var tooSmall: ScreenSize?
     @ObservationIgnored private var starts: [Date] = []
 
     /// A device that only watches shows the terminal as it is and decides
@@ -45,10 +51,12 @@ final class SessionTerminal {
 
     /// `open` attaches to the session and hands out what `mph` connects to.
     init(
-        control: Bool, cell: CGSize?, open: (any TerminalPipeListener) throws -> TerminalPipe
+        control: Bool, cell: CGSize?, follows: Bool,
+        open: (any TerminalPipeListener) throws -> TerminalPipe
     ) {
         self.control = control
         self.cell = cell
+        self.follows = follows
         let listener = PipeEvents { [weak self] event in
             switch event {
             case .state(let state): self?.heard(state)
@@ -96,6 +104,7 @@ final class SessionTerminal {
         self.surface?.close()
         self.surface = surface
         starts.append(Date())
+        if !follows { settleBehind() }
         stage.surface = surface
     }
 
@@ -149,9 +158,40 @@ final class SessionTerminal {
         if grid.cell != cell {
             onCell?(grid.cell, surface.font)
         }
-        if !elsewhere {
+        if !follows {
+            settleBehind()
+        } else if !elsewhere {
             own = (grid.columns, grid.rows)
             settleSize()
+        }
+    }
+
+    /// Whether the window shows the terminal now, or only its conversation.
+    func setFollows(_ follows: Bool) {
+        guard self.follows != follows else { return }
+        self.follows = follows
+        check?.cancel()
+        elsewhere = false
+        tooSmall = nil
+        if follows { stage.grid = nil } else { settleBehind() }
+        pipe?.setFollows(follows: follows)
+    }
+
+    /// Nobody sees the terminal: it stays as it is, unless the agent has too
+    /// little room there to draw what the hub reads.
+    private func settleBehind() {
+        let has = state.map { ScreenSize(cols: $0.cols, rows: $0.rows) }
+        let right = unseenSize(has: has)
+        let shown = has ?? right
+        let cell = grid.cell.width > 0 ? grid.cell : self.cell ?? .zero
+        if cell.width > 0 {
+            stage.grid = CGSize(
+                width: CGFloat(shown.cols) * cell.width, height: CGFloat(shown.rows) * cell.height)
+        }
+        // Once for each size: a device that takes it back meanwhile shows it.
+        if let has, has != right, has != tooSmall, control {
+            tooSmall = has
+            pipe?.claim(cols: right.cols, rows: right.rows)
         }
     }
 
@@ -159,6 +199,7 @@ final class SessionTerminal {
     /// it. Right after this window changed, the hub's word of it is still on
     /// its way, so a difference has to last.
     private func settleSize() {
+        guard follows else { return settleBehind() }
         check?.cancel()
         guard let state, let own else { return }
         if (Int(state.cols), Int(state.rows)) == own {
@@ -188,7 +229,7 @@ final class SessionTerminal {
     /// Gives the terminal this window's size again, which another device
     /// took.
     func takeBack() {
-        guard elsewhere, control else { return }
+        guard follows, elsewhere, control else { return }
         elsewhere = false
         stage.grid = nil
         guard let pipe, let own else { return }

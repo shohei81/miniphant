@@ -32,6 +32,7 @@ mod render;
 #[cfg(feature = "mobile")]
 mod screen;
 mod session;
+mod size;
 #[cfg(feature = "mobile")]
 mod ssh;
 mod usage;
@@ -73,9 +74,10 @@ pub use prompts::PromptListener;
 pub use render::{MarkdownPiece, RenderPalette, markdown_pieces, render_math, render_svg};
 #[cfg(feature = "mobile")]
 pub use screen::{
-    CursorShape, LiveScreen, LiveScreenListener, ScreenCursor, ScreenLine, ScreenRun, ScreenSize,
+    CursorShape, LiveScreen, LiveScreenListener, ScreenCursor, ScreenLine, ScreenRun,
 };
 pub use session::SessionChatListener;
+pub use size::{ScreenSize, unseen_size};
 #[cfg(feature = "mobile")]
 pub use ssh::{
     SshAuth, SshError, SshKeyError, SshTarget, generate_ssh_key, ssh_authorize_command, ssh_check,

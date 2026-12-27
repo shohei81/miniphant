@@ -395,7 +395,7 @@ async fn an_apps_terminal_view_shows_a_session_over_the_apps_connection() {
     let (ends, mut ended) = mpsc::unbounded_channel();
     let app = Arc::new(App(ends));
     let client = Arc::new(Client::start(link, None, app.clone()));
-    let surface = Surface::open(&client, "3".into(), true, app).unwrap();
+    let surface = Surface::open(&client, "3".into(), true, true, app).unwrap();
     let path = surface.path().to_str().unwrap();
 
     let mut pty = Pty::start(home.command(&["attach", "--pipe", path]));

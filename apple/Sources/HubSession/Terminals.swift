@@ -8,11 +8,13 @@ extension HubSession {
     #if os(macOS)
         /// Serves the session's terminal to a libghostty surface, which runs
         /// `mph attach --pipe` with the pipe's path. `dark`: terminals are
-        /// shown light on dark. `listener` is called on a background thread.
+        /// shown light on dark. `follows`: it takes the surface's size, as it is
+        /// on show. `listener` is called on a background thread.
         public func terminalPipe(
-            session: String, dark: Bool, listener: any TerminalPipeListener
+            session: String, dark: Bool, follows: Bool, listener: any TerminalPipeListener
         ) throws -> TerminalPipe {
-            try liveHub().terminalPipe(session: session, dark: dark, listener: listener)
+            try liveHub().terminalPipe(
+                session: session, dark: dark, follows: follows, listener: listener)
         }
     #else
         /// Shows the session's terminal as styled text. With a `size` the

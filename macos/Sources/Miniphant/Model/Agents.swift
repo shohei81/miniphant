@@ -86,9 +86,11 @@ final class Agents {
                     return
                 }
                 watch(session)
-                let terminal = SessionTerminal(control: machine.control, cell: self.cell()) {
+                let terminal = SessionTerminal(
+                    control: machine.control, cell: self.cell(), follows: true
+                ) {
                     try machine.terminalPipe(
-                        session: session.session, dark: DeskModel.dark, listener: $0)
+                        session: session.session, dark: DeskModel.dark, follows: true, listener: $0)
                 }
                 terminal.stage.onWindow = { [weak terminal] in terminal?.focus() }
                 setUp?.session = session

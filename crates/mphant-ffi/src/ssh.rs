@@ -21,7 +21,8 @@ use mphant_protocol::{DeviceKind, TerminalState, Viewport};
 use crate::device::Device;
 use crate::hub::{Hub, HubError, HubObserver};
 use crate::join::{SshJoinListener, SshJoined, steps};
-use crate::screen::{Line, LiveScreen, LiveScreenListener, ScreenSize, Sink};
+use crate::screen::{Line, LiveScreen, LiveScreenListener, Sink};
+use crate::size::ScreenSize;
 use crate::{RUNTIME, background, device};
 
 /// Who to sign in as, and where.

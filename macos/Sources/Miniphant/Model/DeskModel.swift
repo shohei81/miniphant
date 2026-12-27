@@ -950,10 +950,15 @@ final class DeskModel {
         }
     }
 
-    /// The size a new terminal will have in its window.
+    /// The size a new terminal will have in its window, or behind the
+    /// conversation there.
     private func viewport(of window: UInt32, chat: Bool) -> Viewport? {
+        if chat {
+            let size = unseenSize(has: nil)
+            return Viewport(cols: size.cols, rows: size.rows, dark: Self.dark)
+        }
         guard let frame = shown.windows.first(where: { $0.id == window })?.frame else { return nil }
-        let room = room(in: CGSize(width: frame.width, height: frame.height), chat: chat)
+        let room = room(in: CGSize(width: frame.width, height: frame.height), chat: false)
         let cell = character
         return Viewport(
             cols: UInt16(clamping: max(2, Int(room.width / cell.width))),
@@ -1295,14 +1300,20 @@ final class DeskModel {
                 machine.session(id: ref.session) != nil
             else { continue }
             let key = TerminalKey(window: window.id, session: ref)
-            if terminals[key] == nil { terminals[key] = attach(key, on: machine) }
+            if let terminal = terminals[key] {
+                terminal.setFollows(window.follows)
+            } else {
+                terminals[key] = attach(key, on: machine, follows: window.follows)
+            }
         }
     }
 
-    private func attach(_ key: TerminalKey, on machine: HubSession) -> SessionTerminal {
-        let terminal = SessionTerminal(control: machine.control, cell: cell) { listener in
+    private func attach(
+        _ key: TerminalKey, on machine: HubSession, follows: Bool
+    ) -> SessionTerminal {
+        let terminal = SessionTerminal(control: machine.control, cell: cell, follows: follows) {
             try machine.terminalPipe(
-                session: key.session.session, dark: Self.dark, listener: listener)
+                session: key.session.session, dark: Self.dark, follows: follows, listener: $0)
         }
         terminal.onState = { [weak self] state in
             guard let self else { return }

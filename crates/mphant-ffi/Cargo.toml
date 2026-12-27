@@ -18,14 +18,14 @@ default = ["desktop", "mobile"]
 # machines on the same network or behind the system's `ssh`.
 desktop = ["mphant-client/nearby", "mphant-client/openssh", "mphant-client/tty"]
 # Terminals an app draws itself, and machines reached over SSH.
-mobile = ["dep:mphant-term", "mphant-client/ssh"]
+mobile = ["mphant-client/ssh"]
 
 [dependencies]
 mphant-client = { path = "../mphant-client" }
 mphant-desk = { path = "../mphant-desk" }
 mphant-protocol = { path = "../mphant-protocol" }
 mphant-render = { path = "../mphant-render" }
-mphant-term = { path = "../mphant-term", default-features = false, optional = true }
+mphant-term = { path = "../mphant-term", default-features = false }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
 uniffi = { version = "0.33.0", features = ["cli"] }
 

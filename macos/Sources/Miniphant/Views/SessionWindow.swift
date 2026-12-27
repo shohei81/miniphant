@@ -163,6 +163,9 @@ private struct WithComposer<Messages: View>: View {
                 if let crew = window.subagents {
                     DeskCrewLine(text: crew) { model.desk.click(.subagents(window: window.id)) }
                 }
+                if let notice = window.notice {
+                    DeskNoticeLine(notice: notice) { model.desk.click(.screen(window: window.id)) }
+                }
                 field
             }
             .frame(width: column)
@@ -214,7 +217,8 @@ private struct WithComposer<Messages: View>: View {
 
     /// Three quarters of the window, or all of it beside what stands around.
     private var cardRoom: AskedLayout.Room {
-        let lines = CGFloat([window.activity, window.subagents].count { $0 != nil })
+        let lines = CGFloat(
+            [window.activity, window.subagents, window.notice?.text].count { $0 != nil })
         let height = window.frame.height
         return .init(
             usual: height * 0.75,

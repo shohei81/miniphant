@@ -47,8 +47,8 @@ async fn stage() -> Stage {
     let client = Arc::new(Client::start(hub.login.clone(), None, Arc::new(Deaf)));
     let ws = hub.accept().await;
     let (events, heard) = mpsc::unbounded_channel();
-    let surface =
-        Surface::open(&client, "3".into(), true, Arc::new(Listener(events))).expect("it is served");
+    let surface = Surface::open(&client, "3".into(), true, true, Arc::new(Listener(events)))
+        .expect("it is served");
     Stage {
         hub,
         client,
@@ -222,6 +222,52 @@ async fn another_devices_size_stands_until_it_is_claimed_back() {
     size(&mut command, 90, 20).await;
     stage.resized(channel, 90, 20).await;
     assert_eq!(stage.surface.state().unwrap().cols, 104);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn behind_a_conversation_the_commands_size_is_nobodys() {
+    let mut stage = stage().await;
+    stage.surface.set_follows(false);
+    let mut command = stage.command(100, 40).await;
+    let asked = request(&mut stage.ws).await;
+    let Command::Attach {
+        channel, viewport, ..
+    } = asked.command
+    else {
+        panic!("{:?} instead of an attach", asked.command);
+    };
+    assert_eq!(viewport, None);
+    send(&mut stage.ws, &done(asked.id)).await;
+    stage.tell(channel, 120, 50).await;
+    // The view is made as large as the terminal, which another device then
+    // has in a size too small for the agent.
+    size(&mut command, 120, 50).await;
+    stage.tell(channel, 50, 20).await;
+    size(&mut command, 50, 20).await;
+    stage.surface.claim(100, 40);
+    stage.resized(channel, 100, 40).await;
+    stage.tell(channel, 100, 40).await;
+
+    // The user opens the agent's screen: it takes the size it has there.
+    size(&mut command, 70, 30).await;
+    keys(&mut command, b"x").await;
+    assert_eq!(
+        sent(&mut stage.ws).await,
+        Sent::Data(channel, b"x".to_vec())
+    );
+    stage.surface.set_follows(true);
+    stage.resized(channel, 70, 30).await;
+    size(&mut command, 71, 30).await;
+    stage.resized(channel, 71, 30).await;
+    stage.surface.set_follows(false);
+    // The next connection asks for no size either.
+    stage.ws.close(None).await.unwrap();
+    stage.client.reconnect();
+    stage.ws = stage.hub.accept().await;
+    let Command::Attach { viewport, .. } = request(&mut stage.ws).await.command else {
+        panic!("it is not shown again");
+    };
+    assert_eq!(viewport, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -31,9 +31,9 @@ private final class SlowHub: Hub, @unchecked Sendable {
         ended.withLock { $0.append(session) }
     }
 
-    override func terminalPipe(session: String, dark: Bool, listener: TerminalPipeListener) throws
-        -> TerminalPipe
-    {
+    override func terminalPipe(
+        session: String, dark: Bool, follows: Bool, listener: TerminalPipeListener
+    ) throws -> TerminalPipe {
         throw HubError.Closed(message: "No terminal here.")
     }
 }

@@ -526,6 +526,9 @@ instead.
   it, the word for that (*working* in the accent, *failed* in danger), its kind, what it
   does now, and at the right how long. A step that started some has `bot` at its end, a
   button of 24 that leads to them. The conversation of one has no composer.
+- **Notice**: when the agent shows something of its own that is not here, a line of 28
+  right above the composer, in secondary 12 with its key in a cap. It opens the agent's
+  screen, and so does a click on it.
 
 **Execution.** Everything the agent ran in the session, in the conversation's
 column, newest last. It begins at the top, 20 from the edge, and opens at its

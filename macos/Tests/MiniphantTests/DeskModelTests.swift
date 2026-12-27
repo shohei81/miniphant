@@ -65,10 +65,10 @@ private final class StartingHub: Hub, @unchecked Sendable {
     }
 
     override func terminalPipe(
-        session: String, dark: Bool, listener: TerminalPipeListener
+        session: String, dark: Bool, follows: Bool, listener: TerminalPipeListener
     ) throws -> TerminalPipe {
         terminal.withLock { $0 = listener }
-        return TerminalPipe(noHandle: .init())
+        return AskedPipe()
     }
 
     override func followSession(
