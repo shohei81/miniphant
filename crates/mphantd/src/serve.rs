@@ -48,7 +48,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::ask::Asks;
 use crate::circle::Standing;
-use crate::devices::{self, Device};
+use crate::devices::{self, Device, Revoker};
 use crate::diagnostics::Troubles;
 use crate::dispatch::{failed, permit, serialize};
 use crate::follow::{Change, Followed, History, SessionEvent};
@@ -781,8 +781,12 @@ impl Connection {
             }
             Command::RevokeDevice { name } => {
                 let by = self.device.login();
+                let by = by.map_or(Revoker::Here, Revoker::Device);
                 let revoke = move |hub: &Hub| {
-                    devices::revoke(&hub.config.home, &name, by)?;
+                    let lost = devices::revoke(&hub.config.home, &name, by)?;
+                    if !lost.is_empty() {
+                        eprintln!("mphd: with {name}, these are out: {}", lost.join(", "));
+                    }
                     hub.refresh_circle()?;
                     hub.refresh_devices()
                 };
@@ -1277,7 +1281,7 @@ impl Hub {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let _entering = self.peer.entering()?;
+        let _entering = self.peer.entering(from.ip())?;
         let limits = WebSocketConfig::default()
             .max_message_size(Some(MAX_LETTER))
             .max_frame_size(Some(MAX_LETTER));
@@ -1645,7 +1649,8 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         own_hub: None,
         member: false,
         by_mphd: false,
-        let_in_by: None,
+        here: true,
+        let_in_by: BTreeSet::new(),
         despite: BTreeSet::new(),
     };
     let peer = Peer::new(TlsAcceptor::from(identity.server_config_for_peers()?));

@@ -11,6 +11,7 @@ use std::time::Duration;
 use common::{Home, Hub, WAIT, pair};
 use mphant_client::circle::{Circle, CircleSink, Joining, Newcomer, OwnDevice, Signer, What};
 use mphant_client::introduce::{Handed, seal_book};
+use mphant_client::nearby::{Found, Nearby, NearbyListener, Reach, ask};
 use mphant_client::{
     Client, Connection, Device, DeviceAdded, DeviceKey, Enrolled, LinkFrom, Machine, Notice,
     Observer, Route, Status, WantsIn, replies,
@@ -30,6 +31,7 @@ enum Told {
     ShutOut(Fingerprint, Option<String>),
     Asks(Newcomer),
     AsksToJoin(Joining),
+    Nearby(WantsIn),
 }
 
 /// An app, whose user says yes to everything unless told otherwise.
@@ -138,7 +140,11 @@ impl Observer for Ears {
     fn notices_seen(&self, _: Vec<u64>) {}
     fn route_changed(&self, _: Route) {}
     fn introduced(&self, _: Vec<Introduced>) {}
-    fn asked(&self, _: Option<WantsIn>) {}
+    fn asked(&self, ask: Option<WantsIn>) {
+        if let Some((app, ask)) = self.0.upgrade().zip(ask) {
+            app.told.lock().unwrap().push(Told::Nearby(ask));
+        }
+    }
     fn let_back(&self, _: Introduced) {}
     fn visible(&self, _: Option<String>) {}
 }
@@ -292,13 +298,17 @@ struct Studio {
     id: Fingerprint,
     hub: Option<Hub>,
     home: Home,
+    /// Where it is seen by others.
+    port: u16,
 }
 
 impl Studio {
     async fn new(test: &str, name: &str) -> Self {
         let home = Home::new(&format!("circle-{test}-{name}"));
-        let hub = Hub::nearby(&home, free_port()).await;
+        let port = free_port();
+        let hub = Hub::nearby(&home, port).await;
         Self {
+            port,
             name: name.to_owned(),
             id: Fingerprint(mphantd::fingerprint(&home.0).unwrap()),
             hub: Some(hub),
@@ -318,8 +328,7 @@ impl Studio {
     }
 
     async fn on(&mut self) {
-        // Where the logins of its own app look for it.
-        self.hub = Some(Hub::nearby(&self.home, free_port()).await);
+        self.hub = Some(Hub::nearby(&self.home, self.port).await);
     }
 
     /// A code of `mphd pair`, without what an app adds.
@@ -639,6 +648,387 @@ async fn a_server_that_was_told_to_forget_them_trusts_them_again_with_a_code() {
     air.at(&server).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_can_be_taken_off_one_device_and_from_all() {
+    let studio = Studio::new("taken", "studio").await;
+    let mini = Studio::new("taken", "mini").await;
+    let (air, mac) = (studio.app("Air"), mini.app("Mac"));
+    mac.at(&mini).await;
+    air.lets_in(&studio, &mac).await;
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    phone.at(&mini).await;
+
+    // The user takes it off the phone alone.
+    phone.circle().forget(mini.id);
+    phone.hubs.lock().unwrap().remove(&mini.id);
+    let phone = phone.again();
+    phone.at(&studio).await;
+    sleep(QUIET).await;
+    assert!(phone.client(mini.id).is_none());
+    let machines = phone.circle().machines();
+    let has = |hub: &Studio| machines.iter().find(|one| one.hub == hub.id).unwrap();
+    assert!(has(&studio).has_login && !has(&mini).has_login);
+    air.at(&mini).await;
+
+    // And then from all; whoever sits at it has it still.
+    air.circle().remove_machine(mini.id);
+    air.away_from(&mini).await;
+    until("the Mac heard it", || mac.circle().machines().len() == 1).await;
+    sleep(QUIET).await;
+    mac.at(&mini).await;
+    for app in [&air, &mac, &phone] {
+        assert_eq!(app.circle().machines().len(), 1, "{}", app.name);
+    }
+    // Given again, it is there again.
+    assert!(mac.circle().sharing(mini.id).is_some());
+    mac.circle().share(mini.id).await.unwrap().unwrap();
+    air.at(&mini).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_friends_machine_hears_nothing_of_the_users() {
+    let studio = Studio::new("friend", "studio").await;
+    let theirs = Studio::new("friend", "theirs").await;
+    let (air, bob) = (studio.app("Air"), theirs.app("Bob"));
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    phone.knows(&["Air", "phone"]).await;
+    bob.says_no.store(true, Ordering::SeqCst);
+    bob.lets_in(&theirs, &phone).await;
+    phone.at(&theirs).await;
+    until("Bob is asked", || {
+        let told = bob.told();
+        told.iter()
+            .any(|told| matches!(told, Told::Asks(asks) if asks.name == "phone"))
+    })
+    .await;
+    sleep(QUIET).await;
+    assert_eq!(theirs.trusts(), [""; 0]);
+    assert!(!theirs.book().contains("Air"), "{}", theirs.book());
+    // Nor can the phone give Bob's machine to the user's others.
+    assert!(phone.circle().sharing(theirs.id).is_none());
+    assert!(phone.circle().share(theirs.id).await.unwrap().is_err());
+    assert_eq!(phone.circle().machines().len(), 1);
+    assert_eq!(theirs.trusts(), [""; 0]);
+    phone.knows(&["Air", "phone"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_nearby_is_let_in_as_the_users_own() {
+    let studio = Studio::new("nearby", "studio").await;
+    let mini = Studio::new("nearby", "mini").await;
+    let (air, mac) = (studio.app("Air"), mini.app("Mac"));
+    let pad = App::new("pad", None);
+    air.lets_in(&studio, &pad).await;
+    pad.at(&studio).await;
+    mac.at(&mini).await;
+    let (sees, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let on = Reach::Machine { port: studio.port };
+    let _looking = Nearby::look_on(on, Arc::new(Sees(sees))).unwrap();
+    air.at(&studio).await.set_visible(true);
+    let found = loop {
+        let found: Vec<Found> = timeout(WAIT, seen.recv()).await.unwrap().unwrap();
+        if let Some(found) = found.into_iter().next() {
+            break found;
+        }
+    };
+    let ask = async || {
+        let kind = DeviceKind::Computer;
+        ask(&mac.device, &found, "Mac".into(), kind, false)
+            .await
+            .unwrap()
+    };
+    let card = async |app: &App, joins: bool| {
+        let mut ask = None;
+        until("it is asked", || {
+            ask = app.told().into_iter().rev().find_map(|told| match told {
+                Told::Nearby(ask) => Some(ask),
+                _ => None,
+            });
+            ask.is_some()
+        })
+        .await;
+        let ask = ask.unwrap();
+        assert_eq!(ask.joins, joins, "{}", app.name);
+        ask
+    };
+
+    let mut asking = ask().await;
+    // Only the app on the machine can say so.
+    let wanted = card(&pad, false).await;
+    let refused = pad
+        .circle()
+        .lets_in(&pad.at(&studio).await, wanted.ask)
+        .await;
+    assert!(matches!(refused, Ok(Err(_))), "{refused:?}");
+    let wanted = card(&air, true).await;
+    assert_eq!(wanted.number, asking.digits());
+    let hub = air.at(&studio).await;
+    air.circle()
+        .lets_in(&hub, wanted.ask)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!asking.answered().await.unwrap());
+    assert!(asking.is_own());
+    let enrolled = asking.accept_own().await.unwrap();
+    assert!(
+        !mac.told()
+            .iter()
+            .any(|told| matches!(told, Told::AsksToJoin(_)))
+    );
+    mac.connect(enrolled.login);
+    for app in [&air, &mac, &pad] {
+        app.knows(&["Air", "Mac", "pad"]).await;
+        app.at(&studio).await;
+        app.at(&mini).await;
+    }
+    // The user there said so already.
+    assert!(
+        !air.told()
+            .iter()
+            .any(|told| matches!(told, Told::Asks(asks) if asks.name == "Mac"))
+    );
+}
+
+struct Sees(tokio::sync::mpsc::UnboundedSender<Vec<Found>>);
+
+impl NearbyListener for Sees {
+    fn changed(&self, machines: Vec<Found>) {
+        let _ = self.0.send(machines);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pairing_goes_with_the_key_that_goes() {
+    let studio = Studio::new("keys", "studio").await;
+    let air = studio.app("Air");
+    let (pad, phone) = (App::new("pad", None), App::new("phone", None));
+    air.lets_in(&studio, &pad).await;
+    air.lets_in(&studio, &phone).await;
+    studio.trusting(&["Air", "pad", "phone"]).await;
+    let (saved, logins) = phone.ended();
+    let (login, device) = (&logins[0], &phone.device);
+    let mut open = Connection::open(login, Some(device)).await.unwrap();
+
+    // It puts another key on its card: the one it had is no member's any more.
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let seed = hex::decode(saved["secret"].as_str().unwrap()).unwrap();
+    let me = Signer::from_seed(seed.try_into().unwrap());
+    let other = Device::new(DeviceKey::generate());
+    let card = What::Card {
+        login: LoginKey(other.id()),
+        login_sig: other.sign_for(&me.id()),
+        name: "phone".into(),
+        kind: DeviceKind::Phone,
+        hub: None,
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let changed = me.say(now.unwrap().as_millis() as u64 + 1, card);
+    let book = Command::Book {
+        device: Some(me.id()),
+        digest: String::new(),
+        entries: Some(vec![changed]),
+    };
+    let _ = open.call(book).await;
+    until("the pairing ended", || studio.paired() == ["Air", "pad"]).await;
+    // The open connection with it.
+    let ends = async { while open.recv().await.is_ok() {} };
+    timeout(WAIT, ends).await.expect("it is open still");
+    assert!(Connection::open(login, Some(device)).await.is_err());
+}
+
+/// A device that scans a code of `by` at `studio`, and joins nobody.
+async fn guest(studio: &Studio, by: &App, name: &str, device: &Arc<Device>) -> Login {
+    let code = by.at(studio).await.invite(true).await.unwrap().unwrap();
+    enrolls(device, &code.link, name).await
+}
+
+async fn enrolls(device: &Arc<Device>, link: &str, name: &str) -> Login {
+    let link: Invitation = link.parse().unwrap();
+    let enrolled = device.enroll(&link, LinkFrom::User, name, DeviceKind::Phone);
+    enrolled.await.unwrap().login
+}
+
+async fn invites(login: &Login, device: &Arc<Device>) -> String {
+    let mut hub = Connection::open(login, Some(device)).await.unwrap();
+    let invited = hub.call(Command::Invite { control: true }).await.unwrap();
+    replies::invited(invited).unwrap().unwrap().link
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_goes_with_the_last_one_that_let_it_in() {
+    let studio = Studio::new("guests", "studio").await;
+    let air = studio.app("Air");
+    air.says_no.store(true, Ordering::SeqCst);
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    let pad = App::new("pad", None);
+    air.lets_in(&studio, &pad).await;
+    for (app, ticket) in [(&phone, 1), (&pad, 2)] {
+        app.at(&studio).await;
+        let hub = air.at(&studio).await;
+        until("it asked", || air.circle().asks(&hub, ticket).is_some()).await;
+        air.circle().joins(&hub, ticket).await.unwrap().unwrap();
+    }
+    phone.knows(&["Air", "pad", "phone"]).await;
+    pad.knows(&["Air", "pad", "phone"]).await;
+    let new = || Device::new(DeviceKey::generate());
+
+    // The phone's guest makes a code for itself, and for another that makes one
+    // for the first.
+    let (one, two) = (new(), new());
+    let login = guest(&studio, &phone, "one", &one).await;
+    let login = enrolls(&one, &invites(&login, &one).await, "one").await;
+    let other = enrolls(&two, &invites(&login, &one).await, "two").await;
+    enrolls(&one, &invites(&other, &two).await, "one").await;
+    // These came by somebody else, too; and by the machine alone.
+    let (both, own) = (new(), new());
+    guest(&studio, &pad, "both", &both).await;
+    guest(&studio, &phone, "both", &both).await;
+    guest(&studio, &air, "own", &own).await;
+    let all = ["Air", "both", "one", "own", "pad", "phone", "two"];
+    assert_eq!(studio.paired(), all);
+
+    air.circle().remove_device(air.id_of("phone"), &[], false);
+    let left = ["Air", "both", "own", "pad"];
+    until("they went with it", || studio.paired() == left).await;
+
+    // A guest cannot revoke one of the user's.
+    let login = guest(&studio, &air, "own", &own).await;
+    let revoke = Command::RevokeDevice { name: "pad".into() };
+    let answer = asks(&login, &own, revoke).await;
+    assert!(matches!(answer, ServerMessage::Failed { .. }), "{answer:?}");
+    assert_eq!(studio.trusts(), ["Air", "pad"]);
+    // At the machine's own word its guests go, too.
+    let own_guest = new();
+    guest(&studio, &pad, "its guest", &own_guest).await;
+    let said = studio.mphd(&["revoke", "pad"]);
+    assert!(
+        said.contains("both") && said.contains("its guest"),
+        "{said}"
+    );
+    assert_eq!(studio.paired(), ["Air", "own"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_shut_its_own_app_out_can_start_over() {
+    let studio = Studio::new("own", "studio").await;
+    let air = studio.app("Air");
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    phone.knows(&["Air", "phone"]).await;
+    studio.settled().await;
+    // Another of the user's ends the pairing of the phone, not its place.
+    let hub = air.at(&studio).await;
+    let pad = App::new("pad", None);
+    air.lets_in(&studio, &pad).await;
+    pad.knows(&["Air", "pad", "phone"]).await;
+    let revoked = pad.at(&studio).await.revoke_device("phone".into()).await;
+    revoked.unwrap().unwrap();
+    until("it came back", || {
+        let told = phone.told();
+        told.iter().any(|told| matches!(told, Told::Came(..)))
+    })
+    .await;
+    phone.at(&studio).await;
+
+    // By the name on its card, as its login here goes by another.
+    hub.rename_device("Air".into(), "desk".into())
+        .await
+        .unwrap()
+        .unwrap();
+    studio.mphd(&["revoke", "Air"]);
+    until("nobody is trusted", || {
+        !studio.trusts().contains(&"Air".into())
+    })
+    .await;
+    air.circle().start_over(&hub).await.unwrap().unwrap();
+    studio.trusting(&["Air", "pad", "phone"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thief_that_shared_the_machine_first_leaves_nobody_there() {
+    let server = Studio::new("first", "server").await;
+    let studio = Studio::new("first", "studio").await;
+    let air = studio.app("Air");
+    let phone = App::new("phone", None);
+    phone.scans(&server.plain_code().await).await;
+    phone.at(&server).await;
+    air.lets_in(&studio, &phone).await;
+    phone.knows(&["Air", "phone"]).await;
+    air.at(&server).await;
+    studio.settled().await;
+
+    // The thief has the phone, and gives a second device to the server alone.
+    let (saved, logins) = phone.ended();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let seed = hex::decode(saved["secret"].as_str().unwrap()).unwrap();
+    let thief = Signer::from_seed(seed.try_into().unwrap());
+    let device = Device::new(DeviceKey::generate());
+    let (second, mut entries) = own_circle("second", &device);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.unwrap().as_millis() as u64;
+    let member = |id, login| What::Member { id, login };
+    entries.push(thief.say(now, member(second.id(), LoginKey(device.id()))));
+    let gone = What::Gone {
+        id: thief.id(),
+        login: None,
+    };
+    entries.push(second.say(now, gone));
+    let air_id = air.id_of("Air");
+    let away = air.ended();
+    let air_login = air.device.id();
+    entries.push(second.say(now, member(air_id, LoginKey(air_login))));
+    let login = logins.iter().find(|login| login.fingerprint == server.id.0);
+    let book = Command::Book {
+        device: Some(thief.id()),
+        digest: String::new(),
+        entries: Some(entries),
+    };
+    // By that word its own connection ends.
+    let hub = Connection::open(login.unwrap(), Some(&phone.device)).await;
+    let _ = hub.unwrap().call(book).await;
+    until("it is there", || server.trusts().contains(&"second".into())).await;
+
+    // Removed on a Mac that has not heard of the second one yet.
+    let air = App::with("Air", Some(studio.id), air.key.clone(), away.0, away.1);
+    air.circle().remove_device(air.id_of("phone"), &[], false);
+    server.trusting(&["Air"]).await;
+    studio.trusting(&["Air"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gets_a_machine_before_the_user_knows_who_the_others_are() {
+    let studio = Studio::new("unasked", "studio").await;
+    let home = Studio::new("unasked", "home").await;
+    let air = studio.app("Air");
+    // It joined without a question, and nobody told its user whom.
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    phone.knows(&["Air", "phone"]).await;
+    phone.scans(&home.plain_code().await).await;
+    let sharing = || phone.circle().sharing(home.id);
+    until("it can be given", || sharing().is_some()).await;
+    let pad = App::new("pad", None);
+    phone.lets_in(&home, &pad).await;
+    air.knows(&["Air", "pad", "phone"]).await;
+    let asked = phone.told().into_iter().find_map(|told| match told {
+        Told::Asks(asks) => Some(asks),
+        _ => None,
+    });
+    assert_eq!(asked.unwrap().machines.len(), 1);
+    sleep(QUIET).await;
+    assert!(air.client(home.id).is_none());
+    assert_eq!(home.trusts(), [""; 0]);
+    let asks = sharing().unwrap();
+    assert!(asks.first);
+    assert_eq!(asks.others.len(), 2);
+    phone.circle().share(home.id).await.unwrap().unwrap();
+    air.at(&home).await;
+}
+
 /// A connection as this device has it, and what the hub says to a command.
 async fn asks(login: &Login, device: &Arc<Device>, command: Command) -> ServerMessage {
     let mut hub = Connection::open(login, Some(device)).await.unwrap();
@@ -741,18 +1131,18 @@ async fn a_book_is_taken_over_once_and_only_from_the_app_of_the_code() {
     // The hub's own, with a key it made up.
     hand(seal_book(&[7; 32], &studio.id.0, &handed)).await;
     sleep(QUIET).await;
-    assert!(phone.devices().len() < 2);
+    assert_eq!(phone.devices(), [""; 0]);
     let sealed = seal_book(&share, &studio.id.0, &handed);
     hand(sealed.clone()).await;
     phone.knows(&["friend", "phone"]).await;
     phone.circle().remove_device(me.id(), &[], false);
-    phone.knows(&["phone"]).await;
+    phone.knows(&[]).await;
     // Handed out again, now and on the next connection.
     hand(sealed).await;
     let phone = phone.again();
     phone.at(&studio).await;
     sleep(QUIET).await;
-    assert_eq!(phone.devices(), ["phone"]);
+    assert_eq!(phone.devices(), [""; 0]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

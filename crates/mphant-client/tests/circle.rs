@@ -4,7 +4,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Hub, WAIT, Ws, request, send};
+use common::{Deaf, Hub, WAIT, Ws, done, request, send};
 use mphant_client::circle::{Circle, CircleSink, Joining, OwnDevice, Signer, What};
 use mphant_client::introduce::joining;
 use mphant_client::{
@@ -13,7 +13,9 @@ use mphant_client::{
 };
 use mphant_protocol::circle::{Entry, Fingerprint, Joiner, Joining as Said, LoginKey};
 use mphant_protocol::login::{Address, Invitation, Login};
-use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, ServerMessage};
+use mphant_protocol::{
+    ChatMessage, Command, DeviceInfo, DeviceKind, Introduced, Request, ServerMessage,
+};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -217,4 +219,99 @@ async fn no_hub_can_have_the_app_take_a_device_for_the_users() {
     let second = joining(&share, &hub, &login, &second);
     assert_eq!(app.asks(1, &second).await.as_deref(), Some("phone"));
     assert!(app.circle.devices().is_empty());
+}
+
+/// What a hub of this version says to an app whose devices it does not know.
+async fn says(ws: &mut Ws, asked: &Request) {
+    let book = |member| ServerMessage::Book {
+        id: Some(asked.id),
+        entries: Vec::new(),
+        member,
+        may_share: true,
+        address: None,
+        gone: None,
+    };
+    let said = match &asked.command {
+        Command::Book { .. } => book(false),
+        Command::Trust { .. } => book(true),
+        _ => done(asked.id),
+    };
+    send(ws, &said).await;
+}
+
+#[tokio::test]
+async fn an_earlier_hub_is_shared_with_a_code_and_told_whom_to_forget() {
+    let mut app = Played::new().await;
+    let earlier = Hub::start().await;
+    let old = Client::start(earlier.login.clone(), None, Arc::new(Deaf));
+    let old = Arc::new(old);
+    app.circle.attach(&old);
+    let mut ws = earlier.accept_as(21).await;
+    let says_its_name = ServerMessage::Sessions {
+        machine: "server".into(),
+        sessions: Vec::new(),
+    };
+    send(&mut ws, &says_its_name).await;
+    let share = app.code(1, true).await;
+    app.circle.attach(&app.client);
+    let (login, phone) = joiner("phone");
+    let said = joining(&share, &app.hub, &login, &phone);
+    assert_eq!(app.asks(1, &said).await.as_deref(), Some("phone"));
+    let named = async {
+        while app.circle.asks(&app.client, 1).unwrap().machines != ["server"] {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    timeout(WAIT, named).await.unwrap();
+
+    let hands_over = async {
+        loop {
+            let asked = request(&mut app.ws).await;
+            says(&mut app.ws, &asked).await;
+            if let Command::Introduce { ticket, sealed } = asked.command {
+                return (ticket, sealed);
+            }
+        }
+    };
+    let invites = async {
+        let asked = request(&mut ws).await;
+        assert_eq!(asked.command, Command::Invite { control: true });
+        let invited = ServerMessage::Invited {
+            id: asked.id,
+            ticket: 7,
+            link: "a link".into(),
+            until: 0,
+        };
+        send(&mut ws, &invited).await;
+    };
+    let joins = app.circle.joins(&app.client, 1);
+    let (joins, (ticket, sealed), ()) = tokio::join!(joins, hands_over, invites);
+    joins.unwrap().unwrap();
+    assert_eq!(ticket, 1);
+    assert!(!sealed.contains("a link"), "the hub reads it");
+    let devices = app.circle.devices();
+    assert_eq!(devices.len(), 2);
+
+    // Out again: the earlier hub knows no more than that it was paired.
+    let phone = devices.into_iter().find(|device| !device.this).unwrap();
+    app.circle.remove_device(phone.id, &[], false);
+    let asked = request(&mut ws).await;
+    assert_eq!(asked.command, Command::Devices);
+    let named = |name: &str, id: &str| {
+        let device = serde_json::json!({
+            "name": name, "control": true, "connected": false, "kind": "phone", "id": id,
+        });
+        serde_json::from_value::<DeviceInfo>(device).unwrap()
+    };
+    let listed = ServerMessage::Devices {
+        id: asked.id,
+        devices: vec![
+            named("other", "00"),
+            named("called otherwise", &phone.info_id),
+        ],
+    };
+    send(&mut ws, &listed).await;
+    let asked = request(&mut ws).await;
+    let name = "called otherwise".to_owned();
+    assert_eq!(asked.command, Command::RevokeDevice { name });
 }

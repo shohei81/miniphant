@@ -48,6 +48,8 @@ const MAX_INVITATIONS: usize = 16;
 const MAX_FROM_ONE: usize = 8;
 /// Conversations at once with machines nearby that ask to be let in.
 const MAX_ASKING: usize = 8;
+/// The most from one address that say they are the user's at once.
+const MAX_ENTERING_FROM_ONE: usize = 2;
 /// How long a new invitation waits for the port to be open.
 pub(crate) const OPENING: Duration = Duration::from_secs(5);
 /// How often to look at this machine's networks while the port is open, and to
@@ -358,6 +360,7 @@ pub(crate) struct Peer {
     asking: Semaphore,
     /// Those who say they are one of the user's devices.
     entering: Semaphore,
+    entering_from: Sources,
 }
 
 /// While one lives, machines nearby may reach the hub to ask to be let in.
@@ -390,6 +393,7 @@ impl Peer {
             announced: watch::Sender::new(None),
             asking: Semaphore::new(MAX_ASKING),
             entering: Semaphore::new(MAX_ASKING),
+            entering_from: Sources::of(MAX_ENTERING_FROM_ONE),
         }
     }
 
@@ -420,9 +424,12 @@ impl Peer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The turn of one that says it is one of the user's devices.
-    pub(crate) fn entering(&self) -> Result<SemaphorePermit<'_>> {
-        Ok(self.entering.try_acquire()?)
+    /// The turn of one that says it is one of the user's devices. No address
+    /// has all of them.
+    pub(crate) fn entering(&self, from: IpAddr) -> Result<(SemaphorePermit<'_>, Source)> {
+        let source = self.entering_from.enter(place(from));
+        let source = source.context("too many at once from one address")?;
+        Ok((self.entering.try_acquire()?, source))
     }
 
     /// Lets the device with the key `peer` enroll for a ticket, which nobody
@@ -440,7 +447,9 @@ impl Peer {
         peer: [u8; 32],
         asks: &Enroll,
     ) -> Result<Option<(devices::Device, String)>> {
-        // Held until the device is stored: nobody closes it in between.
+        // Both held until the device is stored: nobody closes the invitation in
+        // between, or removes the device that made it.
+        let _held = devices::lock(home)?;
         let mut invitations = self.invitations();
         let paired = devices::paired(home)?;
         if !invitations.holds(admitted, peer, now(), |device| {
@@ -454,7 +463,7 @@ impl Peer {
             by_mphd: admitted.by_mphd,
             let_in_by: admitted.by,
         };
-        let (device, secret) = devices::enroll(home, peer, asks, how)?;
+        let (device, secret) = devices::enroll_held(home, peer, asks, how)?;
         let stored = Stored {
             device: device.token_sha256.clone(),
             keys: device

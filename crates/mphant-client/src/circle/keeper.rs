@@ -271,6 +271,12 @@ impl State {
         self.logins.contains(hub) && !self.refused.contains(hub)
     }
 
+    /// There are others of whom the user never said that they are theirs: until
+    /// then no machine is given to them.
+    fn is_unasked(&self) -> bool {
+        self.saved.unasked && !self.others().is_empty()
+    }
+
     fn digest(&self) -> String {
         let book = self.saved.book.as_ref();
         book.map(Book::digest).unwrap_or_default()
@@ -371,8 +377,11 @@ impl State {
     }
 
     /// What the machines are called that another device would get: the user's,
-    /// and those only this one has, but for the one it came to.
-    fn would_give(&self, but: Option<&Fingerprint>) -> Vec<String> {
+    /// and those only this one has, if the user knows of the others.
+    fn would_give(&self) -> Vec<String> {
+        if self.is_unasked() {
+            return self.machines().into_iter().map(|one| one.name).collect();
+        }
         let shared = self.machines().into_iter().map(|machine| machine.hub);
         let old = self.attached.iter().filter(|(_, one)| {
             let here = one.here.as_ref();
@@ -380,8 +389,7 @@ impl State {
         });
         let hubs = shared
             .chain(self.unshared())
-            .chain(old.map(|(hub, _)| *hub))
-            .filter(|hub| Some(hub) != but);
+            .chain(old.map(|(hub, _)| *hub));
         let hubs: BTreeSet<Fingerprint> = hubs.collect();
         hubs.iter().filter_map(|hub| self.name_of(hub)).collect()
     }
@@ -482,6 +490,13 @@ impl Inner {
                 told.gone = gone
                     .filter(|hub| Some(*hub) != own && state.logins.remove(hub))
                     .collect();
+                let book = state.saved.book.as_ref();
+                if let Some(own) = own.filter(|own| machines.contains(own))
+                    && book.is_some_and(|book| book.is_taken(&own))
+                {
+                    // Else this device would give it to them again.
+                    state.saved.kept_here.insert(own);
+                }
             }
             let text = serde_json::to_string(&state.saved).expect("it is JSON");
             let is_new = text != state.last;
@@ -639,6 +654,9 @@ impl Inner {
         let digests = self.change(|state| {
             let before = state.digest();
             state.take(&book.entries);
+            if let (Some(me), Some(known)) = (&state.me, &mut state.saved.book) {
+                known.follow(me, &book.entries, now());
+            }
             if let Some(one) = state.attached.get_mut(&hub) {
                 one.member = book.member;
                 one.may_share = book.may_share;
@@ -755,8 +773,12 @@ impl Inner {
             let state = self.state();
             let gives = state.is_shared(&hub) || state.own.hub == Some(hub);
             let book = state.saved.book.as_ref().filter(|_| gives);
-            let ours = book.map(|book| (state.id(), book.digest(), book.entries()));
-            ours.filter(|(.., ours)| !ours.iter().all(|one| theirs.entries.contains(one)))
+            let ours = book.map(|book| {
+                let mut lacks = book.entries();
+                lacks.retain(|one| !theirs.entries.contains(one));
+                (state.id(), book.digest(), lacks)
+            });
+            ours.filter(|(.., lacks)| !lacks.is_empty())
         };
         let mut told = digest;
         if let Some((id, digest, ours)) = ours {
@@ -1244,13 +1266,15 @@ impl Circle {
         });
     }
 
-    /// The user's devices, this one first.
+    /// The user's devices, this one first. None as long as it has no other.
     pub fn devices(&self) -> Vec<CircleDevice> {
         let state = self.0.state();
+        let others = state.others();
         let own = state
             .id()
-            .and_then(|id| state.saved.book.as_ref()?.card(&id));
-        let all = own.into_iter().chain(state.others());
+            .and_then(|id| state.saved.book.as_ref()?.card(&id))
+            .filter(|_| !others.is_empty());
+        let all = own.into_iter().chain(others);
         all.map(|card| state.describe(card)).collect()
     }
 
@@ -1314,7 +1338,7 @@ impl Circle {
             let book = state.saved.book.as_ref();
             let is_member = book.is_some_and(|book| book.is_member(&card.id));
             let is_known = state.expected.remove(&(hub, ticket)) || is_member;
-            (state.would_give(None), is_known)
+            (state.would_give(), is_known)
         };
         if is_known {
             let (circle, client) = (self.0.clone(), client.clone());
@@ -1498,15 +1522,18 @@ impl Inner {
         // First the machines, so that they are in what it is handed.
         let (unshared, old) = {
             let mut state = self.state();
-            state.saved.unasked = false;
+            let is_unasked = state.is_unasked();
+            state.saved.unasked = is_unasked;
             let one = |hub: &Fingerprint| {
                 let one = state.attached.get(hub)?;
                 Some((*hub, one.here.is_some(), one.client.upgrade()?))
             };
-            let unshared: Vec<_> = state.unshared().iter().filter_map(one).collect();
+            let unshared = state.unshared();
+            let unshared = unshared.iter().filter(|_| !is_unasked);
+            let unshared: Vec<_> = unshared.filter_map(one).collect();
             let old = state.attached.iter().filter(|(_, one)| {
                 let here = one.here.as_ref();
-                here.is_some_and(|here| here.control && here.protocol < SINCE)
+                !is_unasked && here.is_some_and(|here| here.control && here.protocol < SINCE)
             });
             let old: Vec<_> = old
                 .filter_map(|(hub, one)| Some((state.name_of(hub)?, one.client.upgrade()?)))

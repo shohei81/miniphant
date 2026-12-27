@@ -51,9 +51,13 @@ pub struct Device {
     /// `mphd pair` let it in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_mphd: bool,
-    /// The key of the device whose app let it in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub let_in_by: Option<LoginKey>,
+    /// The machine did: `mphd pair`, or whoever has a login without a key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
+    /// The keys of all the devices whose app let it in. It is here as long as
+    /// one of them is, or the machine itself let it in.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub let_in_by: BTreeSet<LoginKey>,
     /// What it was among the user's devices and is no more: a code let it in
     /// after that.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -66,7 +70,17 @@ pub struct How {
     pub control: bool,
     pub member: bool,
     pub by_mphd: bool,
+    /// The device whose app let it in. None when the machine did.
     pub let_in_by: Option<LoginKey>,
+}
+
+/// Who asks for a pairing to end.
+#[derive(Debug, Clone, Copy)]
+pub enum Revoker {
+    /// `mphd revoke`, or a login without a key.
+    Here,
+    /// The device with this key.
+    Device(LoginKey),
 }
 
 /// Who may connect: the digests of the devices' secrets, and by the keys of
@@ -151,9 +165,17 @@ pub(crate) fn enroll_held(
     let peer = hex::encode(&peer);
     let mut devices = list(home)?;
     let before = devices.iter().position(|d| d.keys.contains(&peer));
+    let mut here = !how.member && how.let_in_by.is_none();
+    let mut let_in_by: BTreeSet<LoginKey> = how.let_in_by.into_iter().collect();
+    let mut by_mphd = how.by_mphd;
     let (name, own_hub) = match before {
         Some(before) => {
             let before = devices.remove(before);
+            // Its own code, or another's, does not make it forget by whom it
+            // came. One of an earlier version came by the machine.
+            here |= before.here || !before.member && before.let_in_by.is_empty();
+            by_mphd |= before.by_mphd;
+            let_in_by.extend(before.let_in_by);
             (before.name, before.own_hub)
         }
         None => {
@@ -180,8 +202,9 @@ pub(crate) fn enroll_held(
         keys: vec![peer],
         own_hub,
         member: how.member,
-        by_mphd: how.by_mphd,
-        let_in_by: how.let_in_by,
+        by_mphd,
+        here,
+        let_in_by,
         despite,
     };
     devices.push(device.clone());
@@ -236,93 +259,85 @@ pub fn join(home: &Path, name: &str, kind: DeviceKind, control: bool) -> Result<
         own_hub: None,
         member: false,
         by_mphd: false,
-        let_in_by: None,
+        here: false,
+        let_in_by: BTreeSet::new(),
         despite: BTreeSet::new(),
     });
     save(home, &devices)?;
     Ok(secret)
 }
 
-/// Ends a device's pairing, and keeps it out as one of the user's: only a new
-/// code lets it in again. Returns the names of those who were here by its word
-/// alone, and are out with it. `by` is the one of the user's devices that asks
-/// for it.
-pub fn revoke(home: &Path, name: &str, by: Option<LoginKey>) -> Result<Vec<String>> {
+/// Ends a device's pairing. At the machine's own word it stays out, as one of
+/// the user's too, until a new code lets it in; one of the user's that another
+/// device revoked comes back by itself, and a guest cannot revoke one. Returns
+/// the names of those who were here by its word alone, and are out with it.
+pub fn revoke(home: &Path, name: &str, by: Revoker) -> Result<Vec<String>> {
     let _held = lock(home)?;
+    let book = circle::read(home)?;
     let mut devices = list(home)?;
     let index = devices.iter().position(|d| d.name == name);
-    let login = match index {
-        Some(index) => devices[index].login(),
-        // One of the user's that was never here yet.
-        None => {
-            let book = circle::read(home)?;
-            let card = book.members().find(|card| card.name == name);
-            let Some(card) = card else {
-                bail!("no device named `{name}`");
-            };
-            Some(card.login)
-        }
-    };
+    let paired = index.and_then(|index| devices[index].login());
+    let is_member = |login: &LoginKey| book.with_login(login).is_some();
     let mut lost = Vec::new();
-    if let Some(login) = login {
-        lost = circle::shut_out(home, login, by)?;
-        devices = list(home)?;
+    match by {
+        Revoker::Here => {
+            // One of the user's may never have been here yet.
+            let card = book.members().find(|card| card.name == name);
+            let login = match index {
+                Some(_) => paired,
+                None => card.map(|card| card.login),
+            };
+            if index.is_none() && login.is_none() {
+                bail!("no device named `{name}`");
+            }
+            if let Some(login) = login {
+                lost = circle::shut_out(home, login)?;
+                devices = list(home)?;
+            }
+        }
+        Revoker::Device(by) => {
+            if index.is_none() {
+                bail!("no device named `{name}`");
+            }
+            if paired.is_some_and(|login| is_member(&login)) && !is_member(&by) {
+                bail!("`{name}` is one of the user's own devices, and this one is not");
+            }
+        }
     }
     if let Some(index) = devices.iter().position(|d| d.name == name) {
         devices.remove(index);
         save(home, &devices)?;
     }
     forget_unpaired(home, &devices)?;
-    Ok(lost.into_iter().map(|card| card.name).collect())
+    lost.extend(circle::settle(
+        home,
+        &circle::read(home)?,
+        &BTreeSet::new(),
+    )?);
+    lost.retain(|one| one != name);
+    lost.sort();
+    lost.dedup();
+    Ok(lost)
 }
 
-/// Ends the pairing of every device with one of the login keys `ended`, and of
-/// those the `removed` ones let in with a code, and those let in by these, but
-/// for `members`. The registry is held.
-pub(crate) fn end(
-    home: &Path,
-    ended: &BTreeSet<LoginKey>,
-    removed: &BTreeSet<LoginKey>,
-    members: &BTreeSet<LoginKey>,
-) -> Result<()> {
-    let devices = list(home)?;
-    let mut through = removed.clone();
-    loop {
-        let brought = devices.iter().filter(|device| {
-            let by = device.let_in_by.as_ref();
-            by.is_some_and(|by| through.contains(by))
-        });
-        let logins = brought.filter_map(Device::login);
-        let more: Vec<LoginKey> = logins
-            .filter(|login| !members.contains(login) && !through.contains(login))
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        through.extend(more);
-    }
-    end_unless(home, |device| {
-        let login = device.login();
-        login.is_none_or(|login| !ended.contains(&login) && !through.contains(&login))
-    })
-}
-
-/// Ends the pairings of those who are not to `stay`. The registry is held.
-pub(crate) fn end_unless(home: &Path, stay: impl Fn(&Device) -> bool) -> Result<()> {
+/// Ends the pairings of those who are not to `stay`, and returns their names.
+/// The registry is held.
+pub(crate) fn end_unless(home: &Path, stay: impl Fn(&Device) -> bool) -> Result<Vec<String>> {
     let mut devices = list(home)?;
-    let before = devices.len();
+    let mut ended = Vec::new();
     devices.retain(|device| {
         let stays = stay(device);
         if !stays {
             eprintln!("mphd: the pairing of {} ended", device.name);
+            ended.push(device.name.clone());
         }
         stays
     });
-    if devices.len() != before {
+    if !ended.is_empty() {
         save(home, &devices)?;
         forget_unpaired(home, &devices)?;
     }
-    Ok(())
+    Ok(ended)
 }
 
 /// Forgets when those were here who are paired no more.
@@ -614,7 +629,7 @@ mod tests {
         let phone = authenticate(&home, &secret).unwrap().unwrap();
         mark_seen(&home, &phone.token_sha256).unwrap();
 
-        revoke(&home, "phone", None).unwrap();
+        revoke(&home, "phone", Revoker::Here).unwrap();
         assert!(last_seen(&home).unwrap().is_empty());
         // Its connection ends after the revocation.
         mark_seen(&home, &phone.token_sha256).unwrap();

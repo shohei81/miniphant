@@ -6,7 +6,7 @@
 //! it. When the hub ends in between, it ends the pairings that are ruled out as
 //! it starts ([`tidy`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use mphant_client::circle::{Book, Card, Taken};
+use mphant_client::circle::{Book, Card, MAX_BATCH, Taken};
 use mphant_protocol::ServerMessage;
 use mphant_protocol::circle::{Entry, Fingerprint, Id, Letter, LoginKey};
 use mphant_protocol::login::Enrolling;
@@ -57,71 +57,92 @@ fn logins(book: &Book) -> BTreeSet<LoginKey> {
     book.members().map(|card| card.login).collect()
 }
 
-/// Changes the book, and ends every pairing that came to its end by that. The
-/// registry is the caller's to hold ([`devices::lock`]).
-fn change_held(home: &Path, change: impl FnOnce(&mut Book) -> Result<Taken>) -> Result<Taken> {
+/// Changes the book, and ends every pairing that came to its end by that:
+/// returns their names, too. The registry is the caller's to hold
+/// ([`devices::lock`]).
+fn change_held(
+    home: &Path,
+    change: impl FnOnce(&mut Book) -> Result<Taken>,
+) -> Result<(Taken, Vec<String>)> {
     let mut book = read(home)?;
     let before = logins(&book);
     let taken = change(&mut book)?;
     if !taken.changed {
-        return Ok(taken);
+        return Ok((taken, Vec::new()));
     }
     save(home, &book)?;
-    let now = logins(&book);
-    let removed: BTreeSet<LoginKey> = taken
-        .removed
-        .iter()
-        .flat_map(|one| one.logins.iter().copied())
-        .filter(|login| !now.contains(login))
-        .collect();
-    let ended = before.difference(&now).chain(&removed).copied().collect();
-    devices::end(home, &ended, &removed, &now)?;
-    Ok(taken)
+    let ended = before.difference(&logins(&book)).copied().collect();
+    let names = settle(home, &book, &ended)?;
+    Ok((taken, names))
 }
 
 fn change(home: &Path, change: impl FnOnce(&mut Book) -> Result<Taken>) -> Result<Taken> {
     let _held = devices::lock(home)?;
-    change_held(home, change)
+    Ok(change_held(home, change)?.0)
 }
 
 /// Ends the pairings the book rules out, for a hub that was ended before it had
 /// done so.
 pub(crate) fn tidy(home: &Path) -> Result<()> {
     let _held = devices::lock(home)?;
-    let book = read(home)?;
-    let members = logins(&book);
-    let devices = devices::list(home)?;
-    let paired: BTreeMap<LoginKey, &Device> = devices
-        .iter()
-        .filter_map(|device| Some((device.login()?, device)))
-        .collect();
-    let is_out = |login: &LoginKey, out: BTreeSet<Id>| {
-        let device = paired.get(login);
-        let came_after = device.is_some_and(|device| out.is_subset(&device.despite));
-        !members.contains(login) && (book.is_shut_out(login) || !out.is_empty() && !came_after)
-    };
-    let ended = paired.iter().filter(|(login, device)| {
-        device.member && !members.contains(login) || is_out(login, book.out_with(login))
-    });
-    let ended = ended.map(|(login, _)| *login).collect();
-    // Whoever let one of them in with a code may be here no more.
-    let let_in_by = devices.iter().filter_map(|device| device.let_in_by);
-    let removed = let_in_by.chain(paired.keys().copied());
-    let removed = removed.filter(|login| is_out(login, book.removed_with(login)));
-    let removed = removed.collect();
-    devices::end(home, &ended, &removed, &members)
+    settle(home, &read(home)?, &BTreeSet::new())?;
+    Ok(())
 }
 
-/// Keeps the device with this login key out of this machine for good, as `by`
-/// asked for. Returns who else is out with it. The registry is held.
-pub(crate) fn shut_out(home: &Path, login: LoginKey, by: Option<LoginKey>) -> Result<Vec<Card>> {
-    let taken = change_held(home, |book| {
-        let by = by.and_then(|by| book.with_login(&by));
-        Ok(book.shut_out(login, by.map(|card| card.id)))
-    })?;
-    let mut lost = taken.lost;
-    lost.retain(|card| card.login != login);
-    Ok(lost)
+/// Ends the pairings the book rules out, those with one of the login keys
+/// `ended`, and those of whom nobody let in who may be here themselves: from
+/// the machine and its members on, each stands by the word of one that does.
+/// Returns whose pairing ended. The registry is held.
+pub(crate) fn settle(home: &Path, book: &Book, ended: &BTreeSet<LoginKey>) -> Result<Vec<String>> {
+    let mut stand = logins(book);
+    let members = stand.clone();
+    let devices = devices::list(home)?;
+    let is_good = |device: &Device| {
+        device.login().is_none_or(|login| {
+            members.contains(&login)
+                || !device.member
+                    && !ended.contains(&login)
+                    && !book.is_shut_out(&login)
+                    && book.out_with(&login).is_subset(&device.despite)
+        })
+    };
+    // Whoever left takes nobody along.
+    let has_left = |login: &LoginKey| {
+        !book.is_shut_out(login)
+            && !book.out_with(login).is_empty()
+            && book.removed_with(login).is_empty()
+    };
+    let let_in_by = devices.iter().flat_map(|device| device.let_in_by.iter());
+    stand.extend(let_in_by.copied().filter(has_left));
+    let guests = || {
+        let good = devices.iter().filter(|device| is_good(device));
+        good.filter_map(|device| Some((device.login()?, device)))
+    };
+    loop {
+        let more: Vec<LoginKey> = guests()
+            .filter(|(login, device)| {
+                // Those of an earlier version do not say who let them in.
+                let is_the_machines = device.here || device.let_in_by.is_empty();
+                !stand.contains(login) && (is_the_machines || !device.let_in_by.is_disjoint(&stand))
+            })
+            .map(|(login, _)| login)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        stand.extend(more);
+    }
+    devices::end_unless(home, |device| {
+        is_good(device) && device.login().is_none_or(|login| stand.contains(&login))
+    })
+}
+
+/// Keeps the device with this login key out of this machine for good. Returns
+/// who is out with that. The registry is held.
+pub(crate) fn shut_out(home: &Path, login: LoginKey) -> Result<Vec<String>> {
+    let (taken, mut names) = change_held(home, |book| Ok(book.shut_out(login)))?;
+    names.extend(taken.lost.into_iter().map(|card| card.name));
+    Ok(names)
 }
 
 /// A new code of this machine lets the device with this login key in, whatever
@@ -142,7 +163,7 @@ pub fn distrust(home: &Path) -> Result<Vec<String>> {
     let names = book.members().map(|card| card.name).collect();
     let known = book.distrust();
     save(home, &book)?;
-    devices::end(home, &known, &BTreeSet::new(), &BTreeSet::new())?;
+    settle(home, &book, &known)?;
     Ok(names)
 }
 
@@ -251,6 +272,9 @@ impl Hub {
     /// Takes in what some device says of the user's: only what they signed
     /// changes anything.
     pub(crate) fn take_in(&self, entries: &[Entry]) -> Result<()> {
+        if entries.len() > MAX_BATCH {
+            bail!("this device says too much at once");
+        }
         // Most say nothing new, which needs no disk.
         let mut book = Book::clone(&self.circle.borrow());
         if !book.take(entries, now()).changed {
@@ -266,6 +290,12 @@ impl Hub {
             let is_first = device.by_mphd && book.members().next().is_none();
             if !device.is_keyless() && !is_first {
                 bail!("only the app on this machine can have it trust other devices");
+            }
+            let own = entries.iter().filter(|entry| entry.by == id);
+            if device.is_keyless()
+                && let Some(card) = own.filter_map(Card::read).next()
+            {
+                book.readmit(id, card.login);
             }
             book.adopt(id, entries, now())
                 .map_err(|e| anyhow::anyhow!("{e}"))

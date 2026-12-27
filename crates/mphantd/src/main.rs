@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
         [] => {}
         ["pair", ref options @ ..] => return mphantd::pair::run(options).await,
         ["revoke", name] => {
-            let lost = devices::revoke(&home, name, None)?;
+            let lost = devices::revoke(&home, name, devices::Revoker::Here)?;
             if !lost.is_empty() {
                 println!(
                     "{} came in by {name} alone and may not come here any more either: let those you know in again with a code.",

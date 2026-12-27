@@ -295,6 +295,24 @@ fn a_hub_that_was_off_for_long_sees_why_the_last_one_may_say_so() {
 }
 
 #[test]
+fn a_removal_that_comes_before_the_rest_loses_nobody() {
+    let (mut mac, mut phone, mut pad) = (Dev::new("mac"), Dev::new("phone"), Dev::new("pad"));
+    mac.invites(&mut phone);
+    phone.invites(&mut pad);
+    let mut hub = hub(&mac);
+    let mut before = pad.book.entries();
+    before.retain(|entry| *entry != pad.vouches(&phone));
+    hub.take(&before, NOW);
+    pad.removes(mac.id(), &[phone.id()]);
+    // Without that it keeps the phone, by whose word it is here.
+    hub.take(&[pad.says_gone(&mac)], NOW);
+    assert_eq!(names(&hub), ["pad"]);
+    hub = after_restart(&hub);
+    hub.take(&pad.book.entries(), NOW);
+    assert_eq!(names(&hub), ["pad", "phone"]);
+}
+
+#[test]
 fn a_thief_cannot_keep_a_login_key_by_changing_its_card() {
     let (mut mac, _, thief, mut hub) = stolen();
     let other = Signer::generate();
@@ -353,7 +371,7 @@ fn a_device_that_came_twice_goes_with_both_ids() {
 #[test]
 fn whom_the_machine_shut_out_nobody_brings_back() {
     let (mut mac, mut phone, thief, mut hub) = stolen();
-    let taken = hub.shut_out(phone.login(), None);
+    let taken = hub.shut_out(phone.login());
     // The thief had come by the phone alone.
     assert_eq!(names(&hub), ["mac"]);
     assert_eq!(taken.lost.len(), 2);
@@ -378,16 +396,6 @@ fn whom_the_machine_shut_out_nobody_brings_back() {
     assert!(hub.let_back(phone.login()));
     assert_eq!(names(&hub), ["mac", "phone"]);
     assert!(!hub.is_member(&phone.id()));
-}
-
-#[test]
-fn a_member_that_shuts_out_the_one_it_came_by_stays() {
-    let (mac, phone, _, mut hub) = stolen();
-    hub.shut_out(mac.login(), Some(phone.id()));
-    assert_eq!(names(&hub), ["phone", "thief"]);
-    let mut other = self::hub(&mac);
-    other.shut_out(mac.login(), None);
-    assert_eq!(names(&other), [""; 0]);
 }
 
 #[test]
@@ -451,6 +459,206 @@ fn a_full_book_forgets_no_removal_and_has_room_after_it() {
         assert!(book.machine(&studio).is_some());
         assert!(book.entries().len() < 150, "{}", book.entries().len());
     }
+}
+
+/// Ten times as many as fit, and each time removed again.
+#[test]
+fn a_thief_cannot_make_the_book_too_big_to_tell_of_its_removal() {
+    let (mut mac, phone, mut thief, mut hub) = stolen();
+    let mut nobody = 0_u32;
+    for _ in 0..10 {
+        let mut puppet = Dev::new("puppet");
+        thief.invites(&mut puppet);
+        let mut said = puppet.book.entries();
+        for _ in 0..120 {
+            nobody += 1;
+            let mut id = [7; 32];
+            id[..4].copy_from_slice(&nobody.to_be_bytes());
+            let (id, login) = (Id(id), LoginKey([7; 32]));
+            said.push(puppet.me.say(NOW, What::Member { id, login }));
+            let login = Some(login);
+            said.push(thief.me.say(NOW, What::Gone { id, login }));
+        }
+        hub.take(&said, NOW);
+        said = vec![thief.says_gone(&puppet)];
+        hub.take(&said, NOW);
+        thief.book.take(&said, NOW);
+        mac.book.take(&hub.entries(), NOW);
+        for book in [&hub, &mac.book] {
+            assert!(
+                book.entries().len() < MAX_BATCH / 2,
+                "{}",
+                book.entries().len()
+            );
+        }
+    }
+    mac.removes(thief.id(), &[]);
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac", "phone"]);
+    let mut other = phone.book;
+    other.take(&hub.entries(), NOW);
+    assert_eq!(names(&other), ["mac", "phone"]);
+    // What nobody ever saw went with whoever spoke of it.
+    assert!(
+        mac.book.entries().len() < 60,
+        "{}",
+        mac.book.entries().len()
+    );
+}
+
+/// As many of everything as there can be, as big as it can be.
+#[test]
+fn the_biggest_book_fits_into_a_message() {
+    let (mut mac, _, _, mut hub) = stolen();
+    let long = "\"".repeat(60);
+    let mut said = Vec::new();
+    let mut all = Vec::new();
+    while hub.members().count() < MAX_MEMBERS {
+        let one = Dev::new(&long);
+        said.extend([mac.vouches(&one), one.said_card()]);
+        hub.take(&said, NOW);
+        all.push(one);
+    }
+    for (at, one) in all.iter().enumerate() {
+        let mut said = Vec::new();
+        for n in 0..120_u8 {
+            let id = Id(std::array::from_fn(|i| [n, at as u8][i % 2]));
+            let (hub, login) = (Fingerprint(id.0), LoginKey(id.0));
+            said.push(one.me.say(
+                NOW,
+                What::Gone {
+                    id,
+                    login: Some(login),
+                },
+            ));
+            said.push(one.me.say(NOW, What::Member { id, login }));
+            let name = long.clone();
+            let address = None;
+            said.push(one.me.say(NOW, What::Machine { hub, name, address }));
+        }
+        hub.take(&said, NOW);
+    }
+    mac.book.take(&hub.entries(), NOW);
+    let taken = hub.entries();
+    assert!(
+        taken.len() > 400 && taken.len() <= MAX_BATCH,
+        "{}",
+        taken.len()
+    );
+    let size = serde_json::to_string(&taken).unwrap().len();
+    assert!(size < mphant_protocol::MAX_MESSAGE_BYTES * 9 / 10, "{size}");
+    let mut late = self::hub(&mac);
+    late.take(&taken, NOW);
+    assert_eq!(late.members().count(), MAX_MEMBERS);
+}
+
+/// At a hub that the thief shared first, nobody else is there without its word.
+#[test]
+fn whoever_removed_a_thief_removes_what_it_left_at_a_hub() {
+    let mut thief = Dev::new("thief");
+    let mut mac = Dev::new("mac");
+    thief.invites(&mut mac);
+    let mut hub = hub(&thief);
+    hub.take(&mac.book.entries(), NOW);
+    // Two of them, of which the Mac never hears.
+    let (mut second, mut third) = (Dev::new("second"), Dev::new("third"));
+    thief.invites(&mut second);
+    second.invites(&mut third);
+    hub.take(&third.book.entries(), NOW);
+    second.removes(thief.id(), &[mac.id()]);
+    third.book.take(&second.book.entries(), NOW);
+    third.removes(second.id(), &[mac.id()]);
+    hub.take(&second.book.entries(), NOW);
+    hub.take(&third.book.entries(), NOW);
+    mac.removes(thief.id(), &[]);
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(
+        names(&hub),
+        ["mac", "third"],
+        "nobody can tell them apart there"
+    );
+    mac.book.take(&hub.entries(), NOW);
+    assert!(mac.book.follow(&mac.me, &hub.entries(), NOW));
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac"]);
+    // Also the one that its own had removed, and no more after that.
+    mac.book.follow(&mac.me, &hub.entries(), NOW);
+    hub.take(&mac.book.entries(), NOW);
+    assert!(!mac.book.follow(&mac.me, &hub.entries(), NOW));
+
+    // Whom another of the user's vouches for is not one of them, and nobody but
+    // the one that removed the thief says so.
+    let (mut mac, phone, mut thief, mut hub) = stolen();
+    let mut pad = Dev::new("pad");
+    thief.invites(&mut pad);
+    hub.take(&pad.book.entries(), NOW);
+    hub.take(&[phone.vouches(&pad)], NOW);
+    mac.removes(thief.id(), &[]);
+    let mut other = phone;
+    for dev in [&mut mac, &mut other] {
+        dev.book.take(&hub.entries(), NOW);
+        assert!(!dev.book.follow(&dev.me, &hub.entries(), NOW));
+    }
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac", "pad", "phone"]);
+}
+
+/// Each layer of a thief's puppets vouches for all of the next, and all are
+/// removed again: the number of ways through them grows with every layer.
+#[test]
+fn a_maze_of_puppets_puts_nobody_out_and_takes_no_time() {
+    for (layers, wide) in [(12, 2), (4, 8), (2, 15), (30, 1)] {
+        let (mut mac, _, mut thief, mut hub) = stolen();
+        let mut last: Vec<Dev> = Vec::new();
+        let mut said = Vec::new();
+        let mut gone = Vec::new();
+        for _ in 0..layers {
+            let next: Vec<Dev> = (0..wide).map(|_| Dev::new("puppet")).collect();
+            for one in &next {
+                said.push(one.said_card());
+                said.extend(last.iter().map(|before| before.vouches(one)));
+                if last.is_empty() {
+                    said.push(thief.vouches(one));
+                }
+                gone.push(thief.says_gone(one));
+            }
+            last = next;
+        }
+        said.extend(last.iter().map(|one| one.vouches(&mac)));
+        let since = std::time::Instant::now();
+        hub.take(&said, NOW);
+        hub.take(&gone, NOW);
+        assert_eq!(names(&hub), ["mac", "phone", "thief"]);
+        mac.book.take(&hub.entries(), NOW);
+        mac.removes(thief.id(), &[]);
+        hub.take(&mac.book.entries(), NOW);
+        thief.book.take(&hub.entries(), NOW);
+        for book in [&hub, &mac.book, &after_restart(&hub)] {
+            assert_eq!(names(book), ["mac", "phone"], "{layers} × {wide}");
+        }
+        let took = since.elapsed();
+        println!("{layers} × {wide}: {took:?}");
+        assert!(took.as_secs() < 10, "{took:?}");
+    }
+}
+
+#[test]
+fn a_device_with_another_id_is_let_in_wherever_its_old_one_left_first() {
+    let (_, mut phone, _, mut hub) = stolen();
+    let login = Signer::from_seed(phone.login.seed());
+    let again = Dev::with("phone", Signer::generate(), login);
+    let before = phone.book.clone();
+    phone.book.renew(&phone.me, &again.me, again.card(), NOW);
+    let (left, rest): (Vec<Entry>, Vec<Entry>) = phone
+        .book
+        .entries()
+        .into_iter()
+        .filter(|entry| !before.entries().contains(entry))
+        .partition(|entry| Kept::read(entry).unwrap().is_gone());
+    hub.take(&left, NOW);
+    assert_eq!(names(&hub), ["mac", "thief"]);
+    hub.take(&rest, NOW);
+    assert_eq!(names(&hub), ["mac", "phone", "thief"]);
 }
 
 #[test]
@@ -785,7 +993,9 @@ impl World {
         self.shuffle(&mut heard, whole);
         self.log.push(format!("{dev} meets hub {hub}: {whole}"));
         self.hubs[hub].take(&said, NOW);
-        self.devs[dev].book.take(&heard, NOW);
+        let Dev { me, book, .. } = &mut self.devs[dev];
+        book.take(&heard, NOW);
+        book.follow(me, &heard, NOW);
     }
 
     fn shuffle(&mut self, entries: &mut Vec<Entry>, whole: bool) {
@@ -964,6 +1174,10 @@ fn no_place_that_heard_a_thief_was_removed_has_it_or_its_puppets() {
         let thief = 1 + world.dice.roll(3);
         world.stolen.insert(thief);
         let mut hoard: Vec<Entry> = world.devs[thief].book.entries();
+        // It was the first at one of them.
+        if world.dice.roll(2) == 0 {
+            world.hubs[2] = hub(&world.devs[thief]);
+        }
         for _ in 0..50 {
             match world.dice.roll(12) {
                 0 if world.devs.len() < 12 => world.invite(),
@@ -983,7 +1197,24 @@ fn no_place_that_heard_a_thief_was_removed_has_it_or_its_puppets() {
                         .push(format!("puppet {} by {by}", world.devs.len()));
                     world.devs.push(puppet);
                 }
-                4..7 => {
+                4 => {
+                    // Whom nobody ever saw.
+                    let band = world.band();
+                    let by = band[world.dice.roll(band.len())];
+                    for _ in 0..8 {
+                        let id = Id(std::array::from_fn(|_| world.dice.roll(256) as u8));
+                        let me = &world.devs[by].me;
+                        hoard.push(me.say(
+                            NOW,
+                            What::Member {
+                                id,
+                                login: LoginKey(id.0),
+                            },
+                        ));
+                        hoard.push(me.say(NOW, What::Gone { id, login: None }));
+                    }
+                }
+                5..7 => {
                     let band = world.band();
                     let by = band[world.dice.roll(band.len())];
                     let whom = world.dice.roll(world.devs.len());
@@ -1012,8 +1243,12 @@ fn no_place_that_heard_a_thief_was_removed_has_it_or_its_puppets() {
                     world.meet(dev, hub, whole);
                 }
             }
-            heard += world.check(thief, seed);
+            // Where the thief was first, it takes the word of the one that
+            // removed it on whom it finds there.
+            heard += world.check(thief, seed, false);
         }
+        world.settle();
+        world.check(thief, seed, true);
     }
     assert!(heard > 0);
 }
@@ -1024,7 +1259,7 @@ impl World {
     }
 
     /// Looks at every place where somebody honest removed the thief.
-    fn check(&self, thief: usize, seed: u64) -> usize {
+    fn check(&self, thief: usize, seed: u64, all_met: bool) -> usize {
         let id = self.devs[thief].id();
         let honest = (0..self.devs.len()).filter(|one| !self.puppets.contains(one));
         let devs = honest.filter(|one| *one != thief);
@@ -1039,6 +1274,9 @@ impl World {
             let Some(out) = book.out.get(&id) else {
                 continue;
             };
+            if book.founders.contains(&id) && !all_met {
+                continue;
+            }
             // Whoever came by the thief alone cannot be told from its puppets.
             let is_apart = |by: &Id| {
                 let mut at = self.index(by);
@@ -1048,8 +1286,8 @@ impl World {
                 at == 0
             };
             let is_band = |by: &Id| {
-                let by = self.index(by);
-                self.puppets.contains(&by) || by == thief
+                let by = self.devs.iter().position(|dev| dev.id() == *by);
+                by.is_none_or(|by| self.puppets.contains(&by) || by == thief)
             };
             if !out.by.iter().any(is_apart) {
                 continue;
