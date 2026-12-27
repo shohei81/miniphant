@@ -92,7 +92,10 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        action == #selector(UIResponderStandardEditActions.paste(_:)) && UIPasteboard.general.hasStrings
+        // Key commands are asked for here, too.
+        action == #selector(pressed(_:))
+            || action == #selector(UIResponderStandardEditActions.paste(_:))
+                && UIPasteboard.general.hasStrings
     }
 
     override func paste(_ sender: Any?) {
