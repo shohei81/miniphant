@@ -2,6 +2,7 @@
 //! to decide and nothing that must be. Every row counts at once and is in the
 //! settings, too.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -23,6 +24,8 @@ pub struct Welcome {
     says: gtk::Label,
     start: gtk::Button,
     keys: gtk::Box,
+    /// The hub here was being set up when it was drawn last.
+    sets_up: Cell<bool>,
 }
 
 impl Welcome {
@@ -106,6 +109,7 @@ impl Welcome {
             says,
             start,
             keys: cap,
+            sets_up: Cell::new(false),
         }
     }
 
@@ -126,6 +130,8 @@ impl Welcome {
             )],
         );
         let agents = Section::new(tr("Agents", "エージェント"), pages::agents_here(app));
+        let sets_up = state.here.setting_up;
+        let is_here = state.machines.iter().any(Machine::is_local);
         let is_ready = state.machines.iter().any(|m| m.shown && m.connected());
         drop(state);
         let of_the_desk = |keys: [&str; 2]| -> Vec<Row> {
@@ -190,6 +196,10 @@ impl Welcome {
         ];
         let sections: Vec<Section> = sections.into_iter().flatten().collect();
         self.form.show(&sections);
+        // A second `<CR>` would ask whether to stop it again.
+        if self.sets_up.replace(sets_up) && !sets_up && is_here {
+            self.form.pass("here");
+        }
         self.start.set_sensitive(is_ready);
         set_class(&self.start, "primary", is_ready);
         set_keys(&self.keys, &app.keys_of("agent.new"));

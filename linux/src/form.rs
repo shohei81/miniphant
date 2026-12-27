@@ -254,6 +254,15 @@ impl Form {
         self.focus()
     }
 
+    /// What this row is for is done: the keyboard goes on from it to the next.
+    pub fn pass(&self, id: &str) {
+        let at = self.row_with_keyboard();
+        let at = at.filter(|at| self.rows.borrow()[*at].id == id);
+        if let Some(at) = at {
+            self.go(at, 1);
+        }
+    }
+
     /// Another page's rows come: the keyboard starts at the first of them.
     pub fn forget(&self) {
         self.last.borrow_mut().clear();
@@ -802,6 +811,25 @@ mod tests {
         assert_eq!(snapped(0.99, 0.5, 1.0, 0.05), 1.0);
         assert_eq!(snapped(-4.0, 0.0, 60.0, 5.0), 0.0);
         assert_eq!(snapped(23.0, 0.0, 60.0, 5.0), 25.0);
+    }
+
+    #[gtk::test]
+    fn the_keyboard_goes_on_from_a_row_that_is_done() {
+        let form = Form::new(|_, _| ());
+        let row = |id| Row::new(id, "file", id, "", Control::Switch(true));
+        form.show(&[Section::new(
+            "",
+            vec![row("here"), row("next"), row("last")],
+        )]);
+        let window = gtk::Window::new();
+        window.set_child(Some(&form.root));
+        window.present();
+        form.focus();
+        form.pass("next");
+        assert_eq!(form.row_with_keyboard(), Some(0), "it was on another");
+        form.pass("here");
+        assert_eq!(form.row_with_keyboard(), Some(1));
+        window.destroy();
     }
 
     #[gtk::test]
