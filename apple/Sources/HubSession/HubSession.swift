@@ -116,7 +116,7 @@ public final class HubSession: Identifiable {
     @ObservationIgnored private var hub: Hub?
     /// The hub is to be visible on the local network.
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private var device: Device
+    @ObservationIgnored private(set) var device: Device
     /// Connects once more, the way the hub is reached.
     @ObservationIgnored private var checkOnce: (@Sendable () async throws -> ConnectionCheck)?
     /// Identifies the current hub so late events of a replaced one are dropped.

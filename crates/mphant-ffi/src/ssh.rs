@@ -18,6 +18,7 @@ use mphant_desk::palette::TerminalColors;
 use mphant_protocol::login::Login;
 use mphant_protocol::{DeviceKind, TerminalState, Viewport};
 
+use crate::device::Device;
 use crate::hub::{Hub, HubError, HubObserver};
 use crate::join::{SshJoinListener, SshJoined, steps};
 use crate::screen::{Line, LiveScreen, LiveScreenListener, ScreenSize, Sink};
@@ -319,12 +320,14 @@ impl Hub {
         login: String,
         target: SshTarget,
         auth: Arc<SshAuth>,
+        device: Arc<Device>,
         observer: Arc<dyn HubObserver>,
     ) -> Result<Arc<Self>, HubError> {
         let login = device::login(&login)?;
         let machine = target.machine(&auth);
+        let device = device.0.clone();
         Ok(Self::start(observer, |observer| {
-            Client::start_ssh(login, machine, observer, KeepAlive::default())
+            Client::start_ssh(login, machine, Some(device), observer, KeepAlive::default())
         }))
     }
 }

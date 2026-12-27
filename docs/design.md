@@ -379,8 +379,10 @@ and later: X25519 with or without ML-KEM, ChaCha20-Poly1305 or AES-256-GCM, and
 Ed25519 or RSA keys on both sides, RSA with SHA-2 only. No ECDSA: every OpenSSH
 server has one of the others too, and it would add half a megabyte to the
 phones' library. The server has to allow forwarding (`AllowTcpForwarding`, on
-unless someone turned it off). A silent connection is noticed and made again as
-on every route.
+unless someone turned it off).
+
+From a phone and from a computer alike, a silent connection is noticed and made
+again as on every route, and the device's sleep and network count here too.
 
 ## Notifications
 

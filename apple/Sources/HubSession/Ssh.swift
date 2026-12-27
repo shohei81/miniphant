@@ -25,7 +25,7 @@
             try connect(login: login, host: host) {
                 .reached(route: .ssh, control: try await hostCheck(login: login, host: host))
             } dial: {
-                try Hub.connectHost(login: login, host: host, observer: $0)
+                try Hub.connectHost(login: login, host: host, device: device, observer: $0)
             }
         }
     }
@@ -57,7 +57,8 @@
                 let control = try await sshCheck(login: login, target: target, auth: auth)
                 return .reached(route: .ssh, control: control)
             } dial: {
-                try Hub.newSsh(login: login, target: target, auth: auth, observer: $0)
+                try Hub.newSsh(
+                    login: login, target: target, auth: auth, device: device, observer: $0)
             }
         }
     }

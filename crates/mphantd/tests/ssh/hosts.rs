@@ -9,12 +9,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use mphant_client::hosts::{Host, HostError};
-use mphant_client::{Client, Connection, Error, KeepAlive, Route, Status, Step};
+use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive, Route, Status, Step};
 use tokio::sync::mpsc;
 
 use crate::common::{Home, Hub};
 use crate::sshd::Sshd;
-use crate::{QUIET, Remote, Statuses, claim_another, install, wait_for};
+use crate::{PATIENT, QUIET, Remote, Statuses, claim_another, heeds, install, wait_for};
 
 const PASSPHRASE: &str = "open sesame";
 
@@ -127,7 +127,7 @@ async fn a_host_that_asks_nothing_is_added_at_once_and_comes_back() {
 
     let (events, mut statuses) = mpsc::unbounded_channel();
     let observer = Arc::new(Statuses(events));
-    let client = Client::start_host(joined.login, host, observer, KEEP_ALIVE);
+    let client = Client::start_host(joined.login, host, None, observer, KEEP_ALIVE);
     wait_for(&mut statuses, |s| matches!(s, Status::Connected)).await;
     assert_eq!(client.route(), Some(Route::Ssh));
     for broken in [Sshd::cut as fn(&Sshd), Sshd::freeze] {
@@ -135,6 +135,19 @@ async fn a_host_that_asks_nothing_is_added_at_once_and_comes_back() {
         wait_for(&mut statuses, |s| matches!(s, Status::Retrying(_))).await;
         wait_for(&mut statuses, |s| matches!(s, Status::Connected)).await;
     }
+}
+
+#[tokio::test]
+async fn a_host_heeds_the_network_and_the_sleep_of_the_device() {
+    let remote = Remote::new("host-device");
+    let computer = Computer::new(&remote, "");
+    let host = Arc::new(computer.host());
+    let joined = host.join("laptop", QUIET).await.unwrap();
+    let device = Device::new(DeviceKey::generate());
+    let (events, mut statuses) = mpsc::unbounded_channel();
+    let observer = Arc::new(Statuses(events));
+    let _client = Client::start_host(joined.login, host, Some(device.clone()), observer, PATIENT);
+    heeds(&device, &remote, &mut statuses).await;
 }
 
 #[tokio::test]
@@ -149,7 +162,9 @@ async fn a_person_signs_in_once_in_a_terminal_for_all_that_follows() {
 
     let (events, mut statuses) = mpsc::unbounded_channel();
     let observer = Arc::new(Statuses(events));
-    let client = Client::start_host(joined.login, host, observer, KEEP_ALIVE);
+    let device = Device::new(DeviceKey::generate());
+    let laptop = Some(device.clone());
+    let client = Client::start_host(joined.login, host, laptop, observer, KEEP_ALIVE);
     wait_for(&mut statuses, |s| matches!(s, Status::Connected)).await;
     assert_eq!(remote.sshd.connections(), before);
 
@@ -164,6 +179,7 @@ async fn a_person_signs_in_once_in_a_terminal_for_all_that_follows() {
     })
     .await;
     let tried = remote.sshd.connections();
+    device.network_changed();
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(remote.sshd.connections(), tried);
     computer.in_terminal(&command, PASSPHRASE);

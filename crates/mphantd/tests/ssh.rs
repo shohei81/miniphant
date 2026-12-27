@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use mphant_client::ssh::{Auth, Error, Machine, ShellSink};
 use mphant_client::{
-    Client, Connection, KeepAlive, Notice, Observer, Route, Status, Step, TerminalSink,
+    Client, Connection, Device, DeviceKey, KeepAlive, Notice, Observer, Route, Status, Step,
+    TerminalSink,
 };
 use mphant_protocol::login::{Enroll, Login, Reach};
 use mphant_protocol::{
@@ -370,6 +371,7 @@ async fn a_session_and_a_shell_share_a_connection_and_the_session_outlives_it() 
     let client = Client::start_ssh(
         joined.login.clone(),
         machine.clone(),
+        None,
         Arc::new(Statuses(events)),
         keep_alive,
     );
@@ -425,6 +427,51 @@ async fn a_session_and_a_shell_share_a_connection_and_the_session_outlives_it() 
     }
 }
 
+/// Notices nothing by itself while a test lasts.
+const PATIENT: KeepAlive = KeepAlive {
+    after: Duration::from_secs(600),
+    within: Duration::from_millis(700),
+};
+
+/// What an app tells its device, the client behind `statuses` has to hear.
+async fn heeds(device: &Device, remote: &Remote, statuses: &mut mpsc::UnboundedReceiver<Status>) {
+    wait_for(statuses, |s| matches!(s, Status::Connected)).await;
+    // The connection was made on the network before.
+    remote.sshd.freeze();
+    device.network_changed();
+    wait_for(statuses, |s| matches!(s, Status::Retrying(_))).await;
+    wait_for(statuses, |s| matches!(s, Status::Connected)).await;
+
+    device.sleep();
+    wait_for(statuses, |s| matches!(s, Status::Retrying(_))).await;
+    let before = remote.sshd.connections();
+    // Longer than the first attempt after a failure waits.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(remote.sshd.connections(), before);
+    device.wake();
+    wait_for(statuses, |s| matches!(s, Status::Connected)).await;
+}
+
+#[tokio::test]
+async fn a_hub_over_ssh_heeds_the_network_and_the_sleep_of_the_device() {
+    let remote = Remote::new("device");
+    let machine = remote.machine(PATIENT);
+    let joined = machine
+        .join("phone", DeviceKind::Phone, QUIET)
+        .await
+        .unwrap();
+    let device = Device::new(DeviceKey::generate());
+    let (events, mut statuses) = mpsc::unbounded_channel();
+    let _client = Client::start_ssh(
+        joined.login,
+        machine,
+        Some(device.clone()),
+        Arc::new(Statuses(events)),
+        PATIENT,
+    );
+    heeds(&device, &remote, &mut statuses).await;
+}
+
 #[tokio::test]
 async fn a_client_stops_at_a_changed_host_key_and_a_refused_sign_in() {
     let remote = Remote::new("stops");
@@ -447,6 +494,7 @@ async fn a_client_stops_at_a_changed_host_key_and_a_refused_sign_in() {
         let _client = Client::start_ssh(
             joined.login.clone(),
             machine,
+            None,
             Arc::new(Statuses(events)),
             KeepAlive::default(),
         );

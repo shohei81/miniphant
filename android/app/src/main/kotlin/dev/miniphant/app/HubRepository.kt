@@ -586,7 +586,7 @@ class HubRepository(
                 if (auth == null) {
                     update(id) { it.copy(status = Status.SignInRefused) }
                 } else {
-                    connection.hub = Hub.newSsh(login, sshKeys.target(ssh), auth, observer)
+                    connection.hub = Hub.newSsh(login, sshKeys.target(ssh), auth, phone.device, observer)
                 }
             }
         }

@@ -237,15 +237,17 @@ impl Client {
     }
 
     /// Like [`start_with`](Self::start_with), over SSH: `login` is what the
-    /// machine gave ([`crate::Joined`]).
+    /// machine gave ([`crate::Joined`]). The hub asks for no key of `device`,
+    /// which only tells when it sleeps and when its network changes.
     #[cfg(feature = "ssh")]
     pub fn start_ssh(
         login: Login,
         machine: Arc<ssh::Machine>,
+        device: Option<Arc<Device>>,
         observer: Arc<dyn Observer>,
         keep_alive: KeepAlive,
     ) -> Self {
-        Self::start_on(Way::Ssh(machine), login, observer, keep_alive)
+        Self::start_on(Way::Ssh(machine, device), login, observer, keep_alive)
     }
 
     /// The same, through the system's `ssh`.
@@ -253,10 +255,11 @@ impl Client {
     pub fn start_host(
         login: Login,
         host: Arc<hosts::Host>,
+        device: Option<Arc<Device>>,
         observer: Arc<dyn Observer>,
         keep_alive: KeepAlive,
     ) -> Self {
-        Self::start_on(Way::Host(host), login, observer, keep_alive)
+        Self::start_on(Way::Host(host, device), login, observer, keep_alive)
     }
 
     fn start_on(
@@ -423,9 +426,9 @@ enum Way {
     /// As its login says, from this device.
     Login(Option<Arc<Device>>),
     #[cfg(feature = "ssh")]
-    Ssh(Arc<ssh::Machine>),
+    Ssh(Arc<ssh::Machine>, Option<Arc<Device>>),
     #[cfg(all(unix, feature = "openssh"))]
-    Host(Arc<hosts::Host>),
+    Host(Arc<hosts::Host>, Option<Arc<Device>>),
 }
 
 impl Way {
@@ -433,18 +436,23 @@ impl Way {
         match self {
             Self::Login(device) => Connection::open(login, device.as_ref()).await,
             #[cfg(feature = "ssh")]
-            Self::Ssh(machine) => Connection::connect_ssh(machine, login).await,
+            Self::Ssh(machine, _) => Connection::connect_ssh(machine, login).await,
             #[cfg(all(unix, feature = "openssh"))]
-            Self::Host(host) => Connection::connect_host(host, login).await,
+            Self::Host(host, _) => Connection::connect_host(host, login).await,
         }
     }
 
-    /// The device's, when it is what leads to the hub.
+    /// The device's, when the hub is on another machine.
     fn pulse(&self, login: &Login) -> Option<watch::Receiver<Pulse>> {
-        match (self, &login.reach) {
-            (Self::Login(Some(device)), Reach::Peer { .. }) => Some(device.pulse()),
-            _ => None,
-        }
+        let device = match self {
+            Self::Login(_) if matches!(login.reach, Reach::Local(_)) => &None,
+            Self::Login(device) => device,
+            #[cfg(feature = "ssh")]
+            Self::Ssh(_, device) => device,
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(_, device) => device,
+        };
+        device.as_ref().map(Device::pulse)
     }
 }
 
@@ -513,12 +521,18 @@ async fn run(
             let open = lasting.way.open(&lasting.login);
             tokio::pin!(open);
             loop {
+                // A device that sleeps opens nothing.
+                if asleep(&pulse) {
+                    break Some(Err(sleeps()));
+                }
                 tokio::select! {
                     opened = &mut open => break Some(opened),
                     // It may wait for an answer on a network that is gone.
                     () = shared.retry_now.notified() => break None,
                     pulse = beat(&mut pulse) => {
-                        break pulse.asleep.then(|| Err(sleeps()));
+                        if !pulse.asleep {
+                            break None;
+                        }
                     }
                     ask = queue.recv() => match ask {
                         // Keys do not wait: they would arrive late.
@@ -584,13 +598,12 @@ async fn run(
         let wait = sleep(retry);
         tokio::pin!(wait);
         hurried = loop {
-            // A device that sleeps opens nothing.
             let awake = !asleep(&pulse);
             tokio::select! {
                 () = &mut wait, if !fatal && !on_request && awake => break false,
                 () = shared.retry_now.notified(), if !fatal && awake => break true,
                 pulse = beat(&mut pulse), if !fatal => {
-                    if !pulse.asleep {
+                    if !pulse.asleep && !on_request {
                         break true;
                     }
                 }

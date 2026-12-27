@@ -154,7 +154,8 @@ impl App {
         let client = match (&machine.ssh, &login.reach) {
             (Some(host), _) => {
                 let host = Host::new(host).map_err(|e| hub::sentence(&e.to_string()))?;
-                Client::start_host(login.clone(), Arc::new(host), forward, KeepAlive::default())
+                let (login, host) = (login.clone(), Arc::new(host));
+                Client::start_host(login, host, device, forward, KeepAlive::default())
             }
             (None, Reach::Peer(_)) if device.is_none() => {
                 return Err(no_key());

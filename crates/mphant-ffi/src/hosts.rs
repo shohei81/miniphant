@@ -16,6 +16,7 @@ use mphant_client::{Client, Connection, KeepAlive};
 use mphant_protocol::login::Login;
 
 use crate::desk::DeskSshHost;
+use crate::device::Device;
 use crate::hub::{Hub, HubError, HubObserver};
 use crate::join::{SshJoinListener, SshJoined, steps};
 use crate::{background, device};
@@ -174,14 +175,16 @@ impl Hub {
     pub fn connect_host(
         login: String,
         host: String,
+        device: Arc<Device>,
         observer: Arc<dyn HubObserver>,
     ) -> Result<Arc<Self>, HubError> {
         let login = device::login(&login)?;
         let host = Host::new(&host).map_err(|e| HubError::Refused {
             message: e.to_string(),
         })?;
+        let (host, device) = (Arc::new(host), device.0.clone());
         Ok(Self::start(observer, |observer| {
-            Client::start_host(login, Arc::new(host), observer, KeepAlive::default())
+            Client::start_host(login, host, Some(device), observer, KeepAlive::default())
         }))
     }
 }

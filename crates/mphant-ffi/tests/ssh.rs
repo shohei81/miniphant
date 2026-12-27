@@ -10,14 +10,15 @@ mod foreign;
 mod sshd;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::WAIT;
 use foreign::from_the_app;
 use mphant_client::WantsIn;
 use mphant_ffi::{
-    DeviceAdded, Hub, HubObserver, LiveScreen, LiveScreenListener, Machine, Notice, Route,
-    ScreenSize, SshAuth, SshError, SshTarget, Status, generate_ssh_key, own_colors, ssh_check,
-    ssh_public_key, ssh_terminal,
+    Device, DeviceAdded, Hub, HubObserver, LiveScreen, LiveScreenListener, Machine, Notice, Route,
+    ScreenSize, SshAuth, SshError, SshTarget, Status, generate_device_key, generate_ssh_key,
+    own_colors, ssh_check, ssh_public_key, ssh_terminal,
 };
 use mphant_protocol::Introduced;
 use sshd::Sshd;
@@ -190,10 +191,11 @@ async fn a_hub_and_a_shell_share_the_connection_and_each_trouble_has_its_name() 
     let auth = remote.auth();
     let hub = common::Hub::start().await;
     let login = hub.login.to_string();
+    let device = Device::new(generate_device_key()).unwrap();
     let connect = |target: SshTarget, auth: &Arc<SshAuth>| {
         let (events, statuses) = mpsc::unbounded_channel();
-        let observer = Arc::new(Statuses(events));
-        let hub = Hub::new_ssh(login.clone(), target, auth.clone(), observer).unwrap();
+        let (auth, observer) = (auth.clone(), Arc::new(Statuses(events)));
+        let hub = Hub::new_ssh(login.clone(), target, auth, device.clone(), observer).unwrap();
         (hub, statuses)
     };
     let (phone, mut statuses) = connect(remote.target(), &auth);
@@ -230,4 +232,36 @@ async fn a_hub_and_a_shell_share_the_connection_and_each_trouble_has_its_name() 
     drop(hub);
     let (_phone, mut statuses) = connect(remote.target(), &auth);
     assert!(matches!(status(&mut statuses).await, Status::HubStopped));
+}
+
+#[tokio::test]
+async fn a_hub_over_ssh_is_let_go_of_while_the_phone_sleeps() {
+    let remote = Remote::new("sleep");
+    let auth = remote.auth();
+    let hub = common::Hub::start().await;
+    let device = Device::new(generate_device_key()).unwrap();
+    device.sleep();
+    let (events, mut statuses) = mpsc::unbounded_channel();
+    let observer = Arc::new(Statuses(events));
+    let login = hub.login.to_string();
+    let _phone = Hub::new_ssh(login, remote.target(), auth, device.clone(), observer).unwrap();
+    let asleep = status(&mut statuses).await;
+    assert!(matches!(asleep, Status::Retrying { .. }), "{asleep:?}");
+    assert_eq!(remote.sshd.connections(), 0);
+
+    device.wake();
+    let _ws = hub.accept().await;
+    assert!(matches!(status(&mut statuses).await, Status::Connected));
+    assert_eq!(remote.sshd.open(), 1);
+    device.sleep();
+    let asleep = status(&mut statuses).await;
+    assert!(matches!(asleep, Status::Retrying { .. }), "{asleep:?}");
+    // The connection to the machine goes with the one to its hub.
+    timeout(WAIT, async {
+        while remote.sshd.open() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it stayed connected");
 }
