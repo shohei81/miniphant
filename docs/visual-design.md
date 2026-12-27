@@ -336,16 +336,18 @@ Vim's own notation stays in the documents and the configuration file.
 are New session (`plus`) and Earlier conversations (`history`), rows like the others
 with their keys. Then a header per machine, 36 tall (12, tertiary, `laptop` or
 `server`), and its sessions, the pinned ones first. A row is 32 tall: the agent's mark,
-16 in a slot of 20; 8; the name; quietly (12, tertiary) the session's title, led by its
-number when two rows would read the same; when it is pinned, `pin`, 14 and tertiary, at
-the end of the title's room; while subagents work for it, `bot`, 14, and how many,
-tertiary; and one trailing slot, at least 28 wide, with the mark or the age or, under
-the pointer, `x`, which ends the session. A second line (12 / 16, secondary) makes it
-48, only for what matters now: what a waiting session asks, what a working one does. A
-session that a window of this tab shows has a bar at its row's left edge, 2 × 16 in
-`tertiary`; that of the focused window has the fill and its mark `ink`, too. While the
-sidebar has the keyboard its cursor row has `pressed`, and in place of the hairline to
-the windows stands a line of 1 in `accent`. Rows that are selected are on `accent soft`.
+16 in a slot of 20; 8; the session's number, tertiary at the name's size, which `:b`
+takes, right-aligned in a column as wide as the longest number of the whole list, so
+that all names begin at one line; 6; the name; quietly (12, tertiary) the session's
+title; when it is pinned, `pin`, 14 and tertiary, at the end of the title's room; while
+subagents work for it, `bot`, 14, and how many, tertiary; and one trailing slot, at
+least 28 wide, with the mark or the age or, under the pointer, `x`, which ends the
+session. A second line (12 / 16, secondary) under the name makes it 48, only for what
+matters now: what a waiting session asks, what a working one does. A session that a
+window of this tab shows has a bar at its row's left edge, 2 × 16 in `tertiary`; that of
+the focused window has the fill and its mark `ink`, too. While the sidebar has the
+keyboard its cursor row has `pressed`, and in place of the hairline to the windows
+stands a line of 1 in `accent`. Rows that are selected are on `accent soft`.
 A title of which there would be less than 36 to see is left out, here and in a window's
 head. At the bottom what is left of the limits, on all machines together: a row for each
 account at a provider, whoever spends it, with the mark of Claude Code or Codex, else of

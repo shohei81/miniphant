@@ -1516,9 +1516,8 @@ pub struct DeskSidebar {
 #[uniffi::remote(Record)]
 pub struct DeskListed {
     pub session: DeskSessionRef,
-    /// The session's number, when another one of the same machine has the same
-    /// name and agent: it tells the two apart.
-    pub mark: Option<String>,
+    /// The session's number, which `:b` takes: before the name.
+    pub number: String,
     /// Of its agent, or of a shell.
     pub icon: String,
     /// A second line for what matters now: what a waiting session asks, what

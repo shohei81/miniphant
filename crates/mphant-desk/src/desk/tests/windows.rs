@@ -974,35 +974,21 @@ fn keys_are_drawn_in_the_systems_symbols() {
 }
 
 #[test]
-fn rows_that_read_alike_are_told_apart_by_their_numbers() {
+fn every_session_is_listed_with_its_number() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    let mut alike = machines();
-    let mut shell = alike[0].sessions[1].clone();
-    shell.id = "8".into();
-    alike[0].sessions.push(shell);
-    // An agent of that name, and one like it elsewhere, differ already.
-    alike[0].sessions[0].name = "dotfiles".into();
-    alike[1].sessions[0].name = "site".into();
-    alike[1].sessions[0].agent = Some("claude".into());
-    app.machines(alike);
-    let marks: Vec<_> = app
+    let mut machines = machines();
+    let mut shell = machines[0].sessions[1].clone();
+    shell.id = "12".into();
+    machines[0].sessions.push(shell);
+    app.machines(machines);
+    let numbers: Vec<_> = app
         .shown()
         .sidebar
         .listed
         .into_iter()
-        .map(|row| (row.session.session, row.mark))
+        .map(|row| row.number)
         .collect();
-    let row = |id: &str, mark: Option<&str>| (id.to_string(), mark.map(Into::into));
-    assert_eq!(
-        marks,
-        [
-            row("1", None),
-            row("2", Some("2")),
-            row("3", None),
-            row("8", Some("8")),
-            row("7", None),
-        ]
-    );
+    assert_eq!(numbers, ["1", "2", "3", "12", "7"]);
     app.runs("session.find");
     app.types("shell");
     let details: Vec<_> = app
@@ -1012,7 +998,7 @@ fn rows_that_read_alike_are_told_apart_by_their_numbers() {
         .map(|row| (row.number.unwrap(), row.detail))
         .collect();
     let detail = || "~/repo/dotfiles  mac".to_string();
-    assert_eq!(details, [("2".into(), detail()), ("8".into(), detail())]);
+    assert_eq!(details, [("2".into(), detail()), ("12".into(), detail())]);
 }
 
 /// So many tabs, each with a session of its own, in the last of them.

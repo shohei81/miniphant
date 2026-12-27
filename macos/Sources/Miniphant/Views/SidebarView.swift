@@ -108,6 +108,7 @@ private struct SessionList: View {
     var body: some View {
         let sidebar = model.desk.shown.sidebar
         let listed = Dictionary(grouping: sidebar.listed, by: \.session.machine)
+        let digits = sidebar.listed.map(\.number.count).max() ?? 1
         let front = model.desk.shown.windows.first(where: \.focused).flatMap {
             $0.view.session
         }
@@ -131,6 +132,7 @@ private struct SessionList: View {
                                         selected: ref == front,
                                         here: sidebar.focused && ref == sidebar.cursor,
                                         dimmed: machine.state != .connected,
+                                        digits: digits,
                                         end: machine.state == .connected && machine.control
                                             ? { model.desk.click(.end(session: ref)) } : nil
                                     ) { split in
@@ -274,6 +276,8 @@ private struct SessionRow: View {
     let here: Bool
     /// Its machine cannot be reached.
     let dimmed: Bool
+    /// How many the longest number in the list has.
+    let digits: Int
     /// Ends it; nil where this Mac may not.
     let end: (() -> Void)?
     let open: (_ split: Bool) -> Void
@@ -286,6 +290,14 @@ private struct SessionRow: View {
             AgentMark(icon: row.icon)
                 .foregroundStyle(selected || here ? theme.ink : theme.secondary)
                 .frame(width: Size.iconSlot, height: TextStyle.name.lineHeight)
+            // As wide in every row, so that the names stand in line.
+            Text(row.number)
+                .text(.name)
+                .monospacedDigit()
+                .foregroundStyle(theme.tertiary)
+                .fixedSize()
+                .frame(width: CGFloat(digits) * 9, alignment: .trailing)
+                .padding(.trailing, -Space.x2)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.x8) {
                     NameLine(spacing: Space.x8, tells: !detail.isEmpty) {
@@ -365,11 +377,9 @@ private struct SessionRow: View {
 
     private var endWords: String { lang.t("End session", "セッションを終了") }
 
-    /// What tells sessions of the same name apart: their number, and what the
-    /// terminal is called, which is what the agent works on.
+    /// What the terminal is called, which is what the agent works on.
     private var detail: String {
-        let title = session.title.flatMap { $0 == row.name ? nil : $0 }
-        return [row.mark, title].compactMap { $0 }.joined(separator: " ")
+        session.title.flatMap { $0 == row.name ? nil : $0 } ?? ""
     }
 
     private var crew: String {

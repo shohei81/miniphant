@@ -9,7 +9,7 @@ use crate::layout::HEAD;
 use crate::motion::Lines;
 use crate::picker::Kind;
 use crate::{
-    ConnectState, Head, Held, Hint, Listed, Machine, Mode, MoreTabs, Part, Picker, Prompt, Rect,
+    ConnectState, Head, Held, Hint, Listed, Mode, MoreTabs, Part, Picker, Prompt, Rect,
     SessionInfo, SessionRef, Shown, Sidebar, Status, StatusLine, StripPart, Tab, Typing, View,
     WayBack, Window, WindowId, icon,
 };
@@ -17,18 +17,6 @@ use crate::{
 /// How many tabs keep their terminals: the one here and those the user was in
 /// last. Each costs a terminal's memory, and as many as one likes may be open.
 const HELD: usize = 8;
-
-/// How many sessions of a machine are called the same and run the same.
-pub(super) struct Alike<'a>(HashMap<(&'a str, &'a str, Option<&'a str>), u32>);
-
-impl Alike<'_> {
-    /// The number of a session that others look like.
-    pub fn mark(&self, machine: &Machine, info: &SessionInfo) -> Option<String> {
-        let key = (&*machine.id, &*info.name, info.agent.as_deref());
-        let count = self.0.get(&key).copied().unwrap_or_default();
-        (count > 1).then(|| info.id.clone())
-    }
-}
 
 /// Lines added and removed in the session's working tree.
 fn changes(info: &SessionInfo) -> (Option<u32>, Option<u32>) {
@@ -118,7 +106,6 @@ impl Desk {
             waiting: tabs.iter().any(|tab| !tab.shown && tab.waiting),
         };
         let (before, after) = tabs.split_at(self.first_tab.min(tabs.len()));
-        let alike = self.alike();
         let heard: Vec<_> = self.heard().collect();
         let selected = self.selected_in_sidebar();
         let here = self.layout.windows_of(self.layout.current());
@@ -146,7 +133,7 @@ impl Desk {
                         let session = SessionRef::of(machine, info);
                         let (added, removed) = changes(info);
                         Listed {
-                            mark: alike.mark(machine, info),
+                            number: info.id.clone(),
                             icon: icon::agent(info.agent.as_deref()),
                             note: self.note(&session, info, heard.contains(&&session)),
                             added,
@@ -212,17 +199,6 @@ impl Desk {
             Some((a, b)) => listed[a.min(b)..=a.max(b)].to_vec(),
             None => Vec::new(),
         }
-    }
-
-    pub(super) fn alike(&self) -> Alike<'_> {
-        let mut count = HashMap::new();
-        for machine in &self.machines {
-            for info in &machine.sessions {
-                let key = (&*machine.id, &*info.name, info.agent.as_deref());
-                *count.entry(key).or_default() += 1;
-            }
-        }
-        Alike(count)
     }
 
     fn view(&self, pane: &Pane) -> View {
