@@ -7,11 +7,13 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use mphant_protocol::diagnostics::{SessionReport, StatusFrom};
 use mphant_protocol::{
     ChatMessage, Command, Role, ServerMessage, SessionStatus, StepKind, Subagent, SubagentStatus,
 };
 
 use crate::common::{Home, Hub};
+use crate::diagnostics::once;
 use crate::sessions::{Device, prompt};
 
 /// Where the stand-in keeps those of its only conversation.
@@ -61,6 +63,10 @@ async fn a_session_works_until_its_subagents_are_done_and_they_are_followed() {
     laptop
         .until("a subagent at work", |d| see(d) == works)
         .await;
+
+    // What only they do is told from what it does itself.
+    let theirs = |of: &SessionReport| of.status_from == StatusFrom::Subagents;
+    once(&mut laptop, &session, theirs).await;
 
     let one = &listed(&mut tablet, &session).await[0];
     assert_eq!((&*one.id, &*one.title), ("a1", "Look at the parser"));

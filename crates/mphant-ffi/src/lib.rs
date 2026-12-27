@@ -14,6 +14,7 @@ mod check;
 mod desk;
 mod device;
 mod devices;
+mod diagnostics;
 mod files;
 #[cfg(feature = "desktop")]
 mod hosts;
@@ -46,6 +47,7 @@ pub use device::{
     login_machine_id, same_hub, stored_machine_id,
 };
 pub use devices::{DeviceAdded, DeviceInvited};
+pub use diagnostics::{Diagnosis, diagnosis_text};
 pub use files::{
     Cancellation, Changes, DiffHunk, DiffLine, DiffTurn, FileBody, FileDiff, FileEntry, FileKind,
     FileText, Folder, LineKind,

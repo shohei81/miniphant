@@ -154,6 +154,8 @@ pub enum StatusFrom {
     Changes,
     /// The shell runs a command.
     Command,
+    /// The agent itself does nothing, and agents it started work for it.
+    Subagents,
     /// A sign added after this client.
     #[serde(other)]
     Unknown,

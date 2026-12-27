@@ -175,7 +175,10 @@ impl Live {
             };
         };
         if doing == Doing::Nothing {
-            return StatusFrom::Nothing;
+            return match self.subagents() {
+                0 => StatusFrom::Nothing,
+                _ => StatusFrom::Subagents,
+            };
         }
         if doing == Doing::Working && !status::tells(agent.name()) {
             return StatusFrom::Changes;

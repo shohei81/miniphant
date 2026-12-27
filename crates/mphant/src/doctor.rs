@@ -5,7 +5,6 @@ use anyhow::{Result, bail};
 use mphant_client::diagnostics::{Diagnosis, HubLink};
 use mphant_client::{Connection, replies};
 use mphant_protocol::Command;
-use mphant_protocol::diagnostics::ConnectionWay;
 use serde_json::{Value, json};
 
 use crate::explain::misuse;
@@ -53,7 +52,7 @@ fn value(found: &Diagnosis) -> Value {
             "protocol": link.protocol,
             "system": link.system,
             "now": link.now,
-            "way": link.route.map(ConnectionWay::from),
+            "way": link.way,
             "address": link.address,
             "ping_us": link.ping_us,
         },

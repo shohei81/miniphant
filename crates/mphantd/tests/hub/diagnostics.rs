@@ -35,7 +35,7 @@ async fn report(device: &mut Device) -> Diagnostics {
 }
 
 /// The session `id` in the first report in which it is as `wanted`.
-async fn once(
+pub async fn once(
     device: &mut Device,
     id: &str,
     wanted: impl Fn(&SessionReport) -> bool,

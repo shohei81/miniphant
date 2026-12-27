@@ -9,13 +9,16 @@ use mphant_protocol::diagnostics::{
     ConnectionReport, ConnectionWay, ConversationFrom, ConversationReport, Diagnostics,
     SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport, UnreadWhy, without_home,
 };
-use mphant_protocol::{PROTOCOL_VERSION, SessionStatus};
+use mphant_protocol::{Command, PROTOCOL_VERSION, SessionStatus};
+use tokio::time::timeout;
 
-use crate::replies::Reply;
-use crate::{Connection, Error, Route};
+use crate::replies::{self, Reply};
+use crate::{Client, Connection, Error, Route};
 
 /// How many of the connections that were lost are kept.
 const LOST: usize = 10;
+/// How long the hub has to answer.
+const ANSWER: Duration = Duration::from_secs(5);
 
 /// Both halves: this device's and the hub's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +44,7 @@ pub struct HubLink {
     pub hub_version: Option<String>,
     pub hub_protocol: Option<u32>,
     /// None while there is no connection.
-    pub route: Option<Route>,
+    pub way: Option<ConnectionWay>,
     /// Where the hub answered; none over SSH.
     pub address: Option<String>,
     pub since: Option<u64>,
@@ -90,7 +93,7 @@ impl Default for HubLink {
             now: unix_now(),
             hub_version: None,
             hub_protocol: None,
-            route: None,
+            way: None,
             address: None,
             since: None,
             ping_us: None,
@@ -119,7 +122,7 @@ impl HubLink {
     pub(crate) fn connected(&mut self, hub: &Connection) {
         self.hub_version.clone_from(&hub.version);
         self.hub_protocol = Some(hub.protocol);
-        self.route = Some(hub.route);
+        self.way = Some(hub.route.into());
         self.address = hub.address.map(|address| address.to_string());
         self.since = Some(unix_now());
         self.ping_us = None;
@@ -140,7 +143,7 @@ impl HubLink {
             };
             self.lost.insert(0, lost);
         }
-        (self.route, self.address, self.ping_us) = (None, None, None);
+        (self.way, self.address, self.ping_us) = (None, None, None);
         self.problem = Some(why);
     }
 
@@ -153,6 +156,26 @@ impl HubLink {
 fn reason(error: &Error) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     without_home(&error.to_string(), &home)
+}
+
+impl Client {
+    /// What this device and the hub know of what may be wrong. The hub is
+    /// pinged for it, also while it is busy with other things. It has five
+    /// seconds to answer; that it did not is said like everything else. Must be
+    /// called inside a Tokio runtime.
+    pub async fn diagnose(&self) -> Diagnosis {
+        let asked = async {
+            let (_, answer) = tokio::join!(self.ping(), self.call(Command::Diagnostics));
+            replies::diagnostics(answer?)
+        };
+        let late = || Ok(Err("it did not answer within five seconds".to_owned()));
+        let answer = timeout(ANSWER, asked).await.unwrap_or_else(|_| late());
+        let link = HubLink {
+            now: unix_now(),
+            ..self.link()
+        };
+        Diagnosis::new(link, answer)
+    }
 }
 
 impl Diagnosis {
@@ -287,11 +310,11 @@ impl Text {
             self.line(1, self.tr("the hub has", "ハブ側"), &version);
         }
         let connection = self.tr("connection", "接続");
-        match link.route {
-            Some(route) => {
+        match link.way {
+            Some(way) => {
                 let address = link.address.clone().unwrap_or_default();
                 let since = link.since.map(|since| self.since(link.now, since));
-                let way = self.way(route.into()).to_owned();
+                let way = self.way(way).to_owned();
                 let how = [way, address, since.unwrap_or_default()];
                 self.line(1, connection, &self.list(how));
             }
@@ -479,6 +502,10 @@ impl Text {
                 "画面が変わり続けているため",
             ),
             StatusFrom::Command => ("the shell runs a command", "シェルがコマンドを実行中"),
+            StatusFrom::Subagents => (
+                "the agent itself rests, and subagents work for it",
+                "エージェント自体は待機中で、サブエージェントが作業中",
+            ),
         };
         let answers = match session.answers {
             None => String::new(),

@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
@@ -21,6 +21,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
+use crate::diagnostics::HubLink;
 #[cfg(all(unix, feature = "openssh"))]
 use crate::hosts;
 use crate::outbox::Outbox;
@@ -199,6 +200,9 @@ pub(crate) enum Ask {
     Prompt(prompts::What),
     /// Of the terminal with this key.
     Terminal(u64, What),
+    /// How long the hub takes to answer. Answered once [`Shared::link`] has it;
+    /// dropped while there is no connection.
+    Ping(oneshot::Sender<()>),
 }
 
 pub struct Client {
@@ -216,8 +220,16 @@ pub struct Client {
 struct Shared {
     retry_now: Notify,
     route: Mutex<Option<Route>>,
+    /// The connection there is, and those there were.
+    link: Mutex<HubLink>,
     /// The tickets devices were paired with.
     tickets: broadcast::Sender<u64>,
+}
+
+impl Shared {
+    fn link(&self) -> MutexGuard<'_, HubLink> {
+        self.link.lock().expect("link lock")
+    }
 }
 
 impl Client {
@@ -275,6 +287,7 @@ impl Client {
         let shared = Arc::new(Shared {
             retry_now: Notify::new(),
             route: Mutex::new(None),
+            link: Mutex::default(),
             tickets: broadcast::Sender::new(32),
         });
         let fingerprint = login.fingerprint;
@@ -323,6 +336,19 @@ impl Client {
     /// connected.
     pub fn route(&self) -> Option<Route> {
         *self.shared.route.lock().expect("route lock")
+    }
+
+    /// How the connection is now, and was.
+    pub(crate) fn link(&self) -> HubLink {
+        self.shared.link().clone()
+    }
+
+    /// Comes back once [`link`](Self::link) says how long the hub takes to
+    /// answer now, or when there is no connection.
+    pub(crate) async fn ping(&self) {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.asks.send(Ask::Ping(answer));
+        let _ = answered.await;
     }
 
     /// Sends a command and waits for its reply. Fails at once between two
@@ -472,6 +498,7 @@ fn refuse(ask: Ask, lasting: &mut Lasting) {
         Ask::Visible(on) => lasting.visible = on,
         Ask::Prompt(what) => lasting.prompts.ask(what),
         Ask::Terminal(key, what) => lasting.terminals.ask::<Sink>(key, what, None),
+        Ask::Ping(_) => {}
     }
 }
 
@@ -612,6 +639,7 @@ async fn run(
             Ok(hub) => {
                 // Before, so that an app that hears it is connected can ask how.
                 *shared.route.lock().expect("route lock") = Some(hub.route());
+                shared.link().connected(&hub);
                 observer.route_changed(hub.route());
                 observer.status_changed(Status::Connected);
                 let since = Instant::now();
@@ -641,6 +669,7 @@ async fn run(
             }
             Err(e) => e,
         };
+        shared.link().ended(&error);
         let fatal = error.is_final();
         if error.is_lasting() {
             retry = slowest;
@@ -887,6 +916,10 @@ async fn pump(
     let check = sleep(keep_alive.after);
     tokio::pin!(check);
     let mut pinged: Option<Instant> = None;
+    // When the first ping was sent that the hub's next pong answers, and who
+    // waits for that.
+    let mut timed: Option<Instant> = None;
+    let mut timing: Vec<oneshot::Sender<()>> = Vec::new();
     loop {
         // What was asked for before a prompt, such as another model, counts
         // for it.
@@ -910,6 +943,7 @@ async fn pump(
                     return Error::Unreachable("the hub stopped answering".into());
                 } else if now >= heard + keep_alive.after {
                     out.ping();
+                    timed.get_or_insert(now);
                     pinged = Some(now);
                     check.as_mut().reset(now + keep_alive.within);
                 } else {
@@ -929,6 +963,7 @@ async fn pump(
                 if pinged.is_none() {
                     let now = Instant::now();
                     out.ping();
+                    timed.get_or_insert(now);
                     pinged = Some(now);
                     check.as_mut().reset(now + keep_alive.within);
                 }
@@ -944,16 +979,24 @@ async fn pump(
             } => {
                 out.request(Command::OwnHub { hub });
             }
-            received = incoming.next(sent) => match received {
+            received = incoming.arrive(sent) => match received {
                 Err(e) => return e,
-                Ok(Received::Data { channel, bytes }) => {
+                Ok(None) => {
+                    if let Some(at) = timed.take() {
+                        shared.link().pinged(at.elapsed());
+                    }
+                    for one in timing.drain(..) {
+                        let _ = one.send(());
+                    }
+                }
+                Ok(Some(Received::Data { channel, bytes })) => {
                     if downloads.0.contains_key(&channel) {
                         downloads.arrived(channel, &bytes, &mut out);
                     } else {
                         terminals.output(channel, bytes);
                     }
                 }
-                Ok(Received::Message(message)) => match message {
+                Ok(Some(Received::Message(message))) => match message {
                     ServerMessage::Sessions { machine, sessions } => {
                         observer.machine_changed(Machine {
                             name: machine,
@@ -1085,6 +1128,13 @@ async fn pump(
                 Some(Ask::Terminal(key, what)) => {
                     let mut line = Line { out: &mut out, control, next_channel };
                     terminals.ask(key, what, Some(&mut line));
+                }
+                Some(Ask::Ping(answer)) => {
+                    if timed.is_none() {
+                        out.ping();
+                        timed = Some(Instant::now());
+                    }
+                    timing.push(answer);
                 }
                 Some(Ask::Visible(on)) => {
                     if std::mem::replace(visible, on) != on {

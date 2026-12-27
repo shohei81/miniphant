@@ -261,7 +261,8 @@ shown by the user's own app can bring machines. The links of
 **When a connection breaks.** When a hub ends, also when it is killed, the system
 of its machine closes its connections, and devices know at once. A way that falls
 silent tells nobody. So the client core pings the hub after 20 s without a word
-from it and counts the connection as lost when 10 s more pass without an answer.
+from it, and more often while its diagnostics are on show, and counts the
+connection as lost when 10 s more pass without an answer.
 It then connects again, after a second at first and waiting longer each time, up
 to 10 s, or 30 s over SSH, and attaches every terminal on show anew. The same wait
 grows when connections are made and do not last. Any byte counts as a word: a long
