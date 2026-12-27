@@ -12,7 +12,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mphant_protocol::{EngineUsage, UsageWindow};
 use serde::Deserialize;
@@ -193,8 +193,9 @@ struct CodexWindow {
     resets_in_seconds: Option<u64>,
 }
 
-/// The newest Codex session files, by when they were last written.
-fn codex_files(sessions: &Path) -> Vec<PathBuf> {
+/// The newest Codex session files with when they were last written, the latest
+/// first.
+fn codex_files(sessions: &Path) -> Vec<(SystemTime, PathBuf)> {
     let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
     let mut dirs = vec![sessions.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -210,13 +211,13 @@ fn codex_files(sessions: &Path) -> Vec<PathBuf> {
                 dirs.push(path);
             } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
                 let written = entry.metadata().and_then(|m| m.modified());
-                files.push((written.unwrap_or(SystemTime::UNIX_EPOCH), path));
+                files.push((written.unwrap_or(UNIX_EPOCH), path));
             }
         }
     }
     files.sort_by_key(|file| std::cmp::Reverse(file.0));
     files.truncate(CODEX_FILES);
-    files.into_iter().map(|(_, path)| path).collect()
+    files
 }
 
 /// A rate-limit reading, and whether it is the account's own (`codex` or
@@ -339,18 +340,27 @@ fn codex_usage(limits: CodexLimits, as_of: u64, now: u64) -> Option<EngineUsage>
 }
 
 fn codex(sessions: &Path, now: u64) -> Option<EngineUsage> {
-    let readings: Vec<CodexReading> = codex_files(sessions)
-        .iter()
-        .filter_map(|file| codex_file(file, now))
-        .collect();
     // The account's own limit is the one the user cares about; another
     // limit's reading is only used when there is no such reading at all.
-    let (preferred, other): (Vec<_>, Vec<_>) = readings.into_iter().partition(|r| r.preferred);
-    preferred
-        .into_iter()
-        .max_by_key(|r| r.usage.as_of)
-        .or_else(|| other.into_iter().max_by_key(|r| r.usage.as_of))
-        .map(|r| r.usage)
+    let (mut own, mut other) = (None::<EngineUsage>, None::<EngineUsage>);
+    for (written, path) in codex_files(sessions) {
+        // Nothing is said in a file after it was written, nor in the older
+        // ones behind it.
+        let written = written
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if own.as_ref().is_some_and(|own| written <= own.as_of) {
+            break;
+        }
+        let Some(CodexReading { usage, preferred }) = codex_file(&path, now) else {
+            continue;
+        };
+        let last = if preferred { &mut own } else { &mut other };
+        if last.as_ref().is_none_or(|last| last.as_of < usage.as_of) {
+            *last = Some(usage);
+        }
+    }
+    own.or(other)
 }
 
 #[cfg(test)]
@@ -465,6 +475,34 @@ mod tests {
             },
         ];
         assert_eq!(usage.windows, expected);
+    }
+
+    #[test]
+    fn codex_opens_no_session_written_before_the_reading_it_has() {
+        let sessions =
+            std::env::temp_dir().join(format!("mphantd-usage-older-{}", std::process::id()));
+        fs::create_dir_all(&sessions).unwrap();
+        let at = |time: &str| unix(&format!("2026-12-11T{time}Z")).unwrap();
+        let write = |name: &str, written: &str, says: &str, used: u8| {
+            let path = sessions.join(name);
+            let line = format!(
+                r#"{{"timestamp":"2026-12-11T{says}Z","payload":{{"rate_limits":{{"primary":{{"used_percent":{used}}}}}}}}}"#
+            );
+            fs::write(&path, line).unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(at(written)))
+                .unwrap();
+        };
+        let used = || codex(&sessions, NOW).unwrap().windows[0].used_percent;
+        // Tools went on in the latest one after its last reading, while
+        // another session had a later one.
+        write("latest.jsonl", "08:00:00", "07:00:00", 1);
+        write("beside.jsonl", "07:30:00", "07:30:00", 2);
+        assert_eq!(used(), 2);
+        // With a time later than its own, this one would win if it was read.
+        write("older.jsonl", "07:29:00", "08:30:00", 3);
+        assert_eq!(used(), 2);
+        fs::remove_dir_all(&sessions).unwrap();
     }
 
     #[test]
