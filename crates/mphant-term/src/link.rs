@@ -54,6 +54,9 @@ pub struct Open {
     pub cwd: PathBuf,
     pub size: Size,
     pub labels: BTreeMap<String, String>,
+    /// The id of a terminal that has exited, for this one to have. It gets a
+    /// new one when that is not free, and from older hosts.
+    pub again: Option<u64>,
 }
 
 /// What the host tells the hub.
@@ -208,7 +211,8 @@ impl Host {
         Ok((Host { orders, socket }, heard))
     }
 
-    /// Opens a terminal and returns its id, one that was never used before.
+    /// Opens a terminal and returns its id: one that was never used before,
+    /// unless it was asked for [`again`](Open::again).
     /// Does not wait for the hub to take events.
     pub async fn open(&self, open: Open) -> Result<u64> {
         if self.orders.is_closed() {
@@ -220,6 +224,7 @@ impl Host {
             cwd: open.cwd,
             size: open.size,
             labels: open.labels,
+            again: open.again,
         };
         match ask(&self.socket, &request).await? {
             Some((Reply::Opened(id), _)) => Ok(id),

@@ -981,6 +981,9 @@ pub enum DeskEffect {
         /// It gets a working tree of its own of the repository `cwd` is in
         /// ([`crate::session::NewSession::worktree`]).
         worktree: Option<DeskNewWorktree>,
+        /// The number of the session that goes on as this one, which it has again
+        /// where its hub can do that ([`crate::session::NewSession::was`]).
+        was: Option<String>,
     },
     /// Has a running agent go on with another model or effort; what is none
     /// stays ([`crate::Hub::set_model`]). Why it does not is said with

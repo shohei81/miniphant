@@ -872,9 +872,10 @@ impl Desk {
         self.confirm.take_if(|(session, _)| gone(session));
 
         // What can be opened again is waited for.
-        let stays = |session: &SessionRef| {
-            !gone(session) || self.ended.iter().any(|ended| ended.is(session))
-        };
+        let starts = self.starts.iter().filter_map(|start| start.ended.as_ref());
+        let ended: Vec<_> = self.ended.iter().chain(starts).collect();
+        let stays =
+            |session: &SessionRef| !gone(session) || ended.iter().any(|ended| ended.is(session));
         for pane in self.panes.values_mut() {
             pane.jumps.retain(stays);
         }

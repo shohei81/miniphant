@@ -414,6 +414,7 @@ async fn an_agents_hook_names_its_conversation_to_its_terminal() {
             cwd: Path::new("/").into(),
             size: Size { cols: 80, rows: 24 },
             labels: BTreeMap::new(),
+            again: None,
         })
         .await
         .unwrap();

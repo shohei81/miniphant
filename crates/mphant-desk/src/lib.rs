@@ -1109,6 +1109,9 @@ pub enum Effect {
         resume: Option<String>,
         /// It gets a working tree of its own of the repository `cwd` is in.
         worktree: Option<NewWorktree>,
+        /// The number of the session that goes on as this one, which it has again
+        /// where its hub can do that.
+        was: Option<String>,
     },
     /// Has a running agent go on with another model or effort; what is none
     /// stays. Why it does not is said with [`Desk::say`].

@@ -303,9 +303,30 @@ async fn a_shell_opens_is_typed_into_named_and_closed() {
             d.detached == [(CHANNEL, None)]
         })
         .await;
-    // Its number is not given again.
+    // Nobody else gets its number, but it has it again.
     let next = laptop.open(&home.project(), None).await;
     assert_ne!(next, session);
+    let again = |was: &str| {
+        Command::NewSession(NewSession {
+            cwd: home.project().to_str().unwrap().into(),
+            was: Some(was.into()),
+            ..NewSession::default()
+        })
+    };
+    let opened = laptop.ask(again(&session)).await;
+    assert!(matches!(opened, ServerMessage::SessionOpened { session: id, .. } if id == session));
+    laptop.attach(&session, Some(viewport(90, 20))).await;
+    laptop.write("echo $((6 * 8))\r").await;
+    laptop.row("48").await;
+    // At once, while it still ends and is on show.
+    laptop
+        .done(Command::CloseSession {
+            session: session.clone(),
+            remove_worktree: false,
+        })
+        .await;
+    let opened = laptop.ask(again(&session)).await;
+    assert!(matches!(opened, ServerMessage::SessionOpened { session: id, .. } if id == session));
 }
 
 #[tokio::test]

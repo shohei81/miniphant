@@ -103,6 +103,7 @@ fn shell(script: &str) -> Open {
         cwd: std::env::temp_dir(),
         size: SIZE,
         labels: BTreeMap::new(),
+        again: None,
     }
 }
 
@@ -373,6 +374,32 @@ async fn ids_go_on_after_the_host_restarted() {
     while next(&mut events).await != HostEvent::Gone {}
     let (host, _events) = home.connect().await;
     assert_eq!(host.open(shell("true")).await.unwrap(), 4);
+}
+
+#[tokio::test]
+async fn a_terminal_has_the_number_again_that_it_had() {
+    let home = Home::new("again");
+    let (host, mut events) = home.connect().await;
+    held(&mut events).await;
+    let again = |script: &str, id: u64| Open {
+        again: Some(id),
+        ..shell(script)
+    };
+    let first = host.open(shell("true")).await.unwrap();
+    exited(&mut events, first).await;
+    // Of two at once, one has it. Nobody has one that nobody had.
+    let (one, other) = tokio::join!(
+        host.open(again("sleep 60", first)),
+        host.open(again("sleep 60", first))
+    );
+    let (one, other) = (one.unwrap(), other.unwrap());
+    assert!(
+        [one, other].contains(&first) && one != other,
+        "{one} {other}"
+    );
+    let new = host.open(again("true", first)).await.unwrap();
+    let far = host.open(again("true", 99)).await.unwrap();
+    assert_eq!((new, far), (first + 2, first + 3));
 }
 
 /// Has the host wait for the next number until it is written here.

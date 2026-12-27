@@ -296,12 +296,12 @@ public final class HubSession: Identifiable {
     public func newSession(
         in folder: String, harness: String?, model: String? = nil, effort: String? = nil,
         text: String?, viewport: Viewport? = nil, vim: Bool, resume: String? = nil,
-        worktree: NewWorktree? = nil
+        worktree: NewWorktree? = nil, was: String? = nil
     ) async throws -> OpenedSession {
         try await liveHub().newSession(
             new: NewSession(
                 cwd: folder, harness: harness, model: model, effort: effort, text: text,
-                viewport: viewport, vim: vim, resume: resume, worktree: worktree))
+                viewport: viewport, vim: vim, resume: resume, worktree: worktree, was: was))
     }
 
     /// What the harnesses of the machine kept of earlier conversations and

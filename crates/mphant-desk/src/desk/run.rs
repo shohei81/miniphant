@@ -966,6 +966,7 @@ impl Desk {
             .map(|run| self.harness_title(&machine, &run.harness));
         let start = self.occupy(window, title, draft);
         start.parent = parent;
+        let was = ended.as_ref().map(|ended| ended.session().main().into());
         start.ended = ended;
         // One that was there before is nothing to ask for the next session.
         let tree = worktree.clone().filter(|tree| !tree.again);
@@ -985,6 +986,7 @@ impl Desk {
             effort,
             resume,
             worktree,
+            was,
         });
     }
 

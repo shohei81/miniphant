@@ -117,6 +117,17 @@ const CONVERSATION: &str = "claude-session";
 /// answer. Only a hub that hears it at that moment has a use for it.
 const SAYS: &str = "says";
 
+struct Closed {
+    exited: bool,
+    terminal: std::sync::Weak<Terminal>,
+}
+
+impl Closed {
+    fn is_over(&self) -> bool {
+        self.exited && self.terminal.strong_count() == 0
+    }
+}
+
 #[derive(Clone)]
 pub struct Terminals(Arc<Inner>);
 
@@ -128,6 +139,9 @@ struct Inner {
     user: PathBuf,
     host: Mutex<Link>,
     terminals: Mutex<BTreeMap<u64, Arc<Terminal>>>,
+    /// Those that ended, until nothing of them is left: whether the
+    /// host still has them, and who else may write to them.
+    closed: Mutex<HashMap<u64, Closed>>,
     /// What every device sees.
     list: watch::Sender<Arc<[Session]>>,
     /// Repositories by folder, as last read.
@@ -247,6 +261,7 @@ impl Terminals {
             user,
             host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
             terminals: Mutex::default(),
+            closed: Mutex::default(),
             list: watch::Sender::new(Arc::from([])),
             places: Mutex::default(),
             tallies: Tallies::default(),
@@ -301,7 +316,7 @@ impl Terminals {
         }
         let ended = self.0.offers.setting_up(agent, step);
         let session = self
-            .launch(&host, start, self.0.user.clone(), viewport, labels)
+            .launch(&host, start, self.0.user.clone(), viewport, labels, None)
             .await?;
         let mut list = self.sessions();
         let id = session.clone();
@@ -320,6 +335,7 @@ impl Terminals {
         cwd: PathBuf,
         viewport: Option<Viewport>,
         labels: BTreeMap<String, String>,
+        again: Option<u64>,
     ) -> Result<String> {
         let mut env = start.env;
         env.extend(language());
@@ -329,6 +345,7 @@ impl Terminals {
             cwd,
             size: viewport.map_or(SIZE, size),
             labels,
+            again,
         };
         let session = host.open(open).await?.to_string();
         let mut list = self.sessions();
@@ -451,7 +468,8 @@ impl Terminals {
         };
         let (tree, place) =
             made.map_or((None, folder.clone()), |(tree, place)| (Some(tree), place));
-        let launched = self.launch(&host, start, place, new.viewport, labels);
+        let again = self.free_again(new.was.as_deref()).await;
+        let launched = self.launch(&host, start, place, new.viewport, labels, again);
         let session = match (launched.await, tree) {
             (Err(error), Some(tree)) => {
                 tree.undo().await;
@@ -501,6 +519,38 @@ impl Terminals {
             }),
         };
         Ok((session, unsent))
+    }
+
+    fn note_closed(&self, terminal: &Arc<Terminal>, exited: bool) {
+        let mut closed = self.0.closed.lock().expect("closed lock");
+        closed.retain(|_, closed| !closed.is_over());
+        let ends = Closed {
+            exited,
+            terminal: Arc::downgrade(terminal),
+        };
+        closed.insert(terminal.id, ends);
+    }
+
+    /// The number of a session that has ended, once nothing can reach it under
+    /// that any more.
+    async fn free_again(&self, was: Option<&str>) -> Option<u64> {
+        /// Longer than the host takes to end all programs.
+        const ENDS: Duration = Duration::from_secs(5);
+        const PAUSE: Duration = Duration::from_millis(20);
+        let id = was?.parse().ok()?;
+        let over = async {
+            loop {
+                {
+                    let mut closed = self.0.closed.lock().expect("closed lock");
+                    if closed.get(&id).is_none_or(Closed::is_over) {
+                        closed.remove(&id);
+                        return;
+                    }
+                }
+                sleep(PAUSE).await;
+            }
+        };
+        timeout(ENDS, over).await.is_ok().then_some(id)
     }
 
     /// What the harnesses kept that can be gone on with, and which of it a
@@ -587,6 +637,7 @@ impl Terminals {
     pub async fn close(&self, session: &str) -> Result<()> {
         let host = self.host()?;
         let terminal = self.terminal(session)?;
+        self.note_closed(&terminal, false);
         host.close(terminal.id);
         self.remove(terminal.id, None);
         Ok(())
@@ -1366,6 +1417,15 @@ impl Terminals {
                 }
                 Some(HostEvent::Exited { id }) => {
                     due.remove(&id);
+                    match self.by_id(id) {
+                        Some(terminal) => self.note_closed(&terminal, true),
+                        None => {
+                            let mut closed = self.0.closed.lock().expect("closed lock");
+                            if let Some(closed) = closed.get_mut(&id) {
+                                closed.exited = true;
+                            }
+                        }
+                    }
                     self.remove(id, None);
                 }
                 Some(HostEvent::Gone) | None => return,

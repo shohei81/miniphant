@@ -115,6 +115,8 @@ pub(crate) enum Request {
         cwd: PathBuf,
         size: Size,
         labels: BTreeMap<String, String>,
+        #[serde(default)]
+        again: Option<u64>,
     },
     Report(Label),
     Terminals,

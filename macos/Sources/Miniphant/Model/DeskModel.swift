@@ -721,10 +721,10 @@ final class DeskModel {
             _ = take(numbers)
         case .start(
             let window, let machine, let cwd, let harness, let vim, let model, let effort,
-            let resume, let worktree):
+            let resume, let worktree, let was):
             start(
                 window: window, machine: machine, cwd: cwd, harness: harness, model: model,
-                effort: effort, vim: vim, resume: resume, worktree: worktree)
+                effort: effort, vim: vim, resume: resume, worktree: worktree, was: was)
         case .setModel(let session, let model, let effort):
             command(on: session) {
                 try await $0.setModel(session: session.session, model: model, effort: effort)
@@ -872,13 +872,14 @@ final class DeskModel {
 
     private func start(
         window: UInt32, machine id: String, cwd: String, harness: String?, model: String?,
-        effort: String?, vim: Bool, resume: String?, worktree: NewWorktree?
+        effort: String?, vim: Bool, resume: String?, worktree: NewWorktree?,
+        was: String?
     ) {
         open(window, on: id) { [self] machine in
             let opened = try await machine.newSession(
                 in: cwd, harness: harness, model: model, effort: effort, text: nil,
                 viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim,
-                resume: resume, worktree: worktree)
+                resume: resume, worktree: worktree, was: was)
             // Folders and choices are proposed as they were last.
             app.agents.load(of: machine)
             return opened

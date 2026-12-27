@@ -5,7 +5,7 @@
 //! what runs in it and what it is called is the hub's business; the host
 //! remembers for the next hub what the last one gave it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, Permissions};
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
@@ -131,6 +131,8 @@ struct State {
     hubs: u64,
     /// Terminals that are not among them yet.
     opening: usize,
+    /// The ids some of those have again.
+    again: BTreeSet<u64>,
     /// Closed terminals whose programs have not all ended.
     ending: usize,
     /// The host ends; it takes nothing on any more.
@@ -259,10 +261,11 @@ impl Keeper {
                 cwd,
                 size,
                 labels,
+                again,
             } => {
                 let keeper = self.clone();
-                let opened =
-                    spawn_blocking(move || keeper.open(&argv, &env, &cwd, size, labels)).await;
+                let open = move || keeper.open(&argv, &env, &cwd, size, labels, again);
+                let opened = spawn_blocking(open).await;
                 match opened.map_err(Into::into).flatten() {
                     Ok(id) => Reply::Opened(id),
                     Err(error) => Reply::Failed(format!("{error:#}")),
@@ -293,17 +296,22 @@ impl Keeper {
         cwd: &Path,
         size: Size,
         labels: BTreeMap<String, String>,
+        again: Option<u64>,
     ) -> Result<u64> {
-        {
+        let again = {
             let mut state = self.state();
             if state.leaving {
                 bail!("the terminal host is about to end");
             }
             state.opening += 1;
-        }
-        let started = self.start(argv, env, cwd, size);
+            again.filter(|id| !state.terminals.contains_key(id) && state.again.insert(*id))
+        };
+        let started = self.start(argv, env, cwd, size, again);
         let mut state = self.state();
         state.opening -= 1;
+        if let Some(again) = again {
+            state.again.remove(&again);
+        }
         let opened = started.and_then(|(id, pty)| {
             self.hold(&mut state, id, pty, size, labels)?;
             Ok(id)
@@ -321,9 +329,16 @@ impl Keeper {
         env: &[(String, String)],
         cwd: &Path,
         size: Size,
+        again: Option<u64>,
     ) -> Result<(u64, Pty)> {
-        let place = self.place.lock();
-        let id = place.unwrap_or_else(PoisonError::into_inner).next_id()?;
+        let id = {
+            let place = self.place.lock();
+            let mut place = place.unwrap_or_else(PoisonError::into_inner);
+            match again.filter(|id| place.was_given(*id)) {
+                Some(id) => id,
+                None => place.next_id()?,
+            }
+        };
         let pty = pty::spawn(&Program {
             id,
             socket: &self.socket,

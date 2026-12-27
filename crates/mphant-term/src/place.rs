@@ -87,12 +87,7 @@ impl Place {
     /// so that none comes twice, whatever happens then.
     pub(crate) fn next_id(&mut self) -> Result<u64> {
         let path = self.folder.join("next");
-        let id = match fs::read_to_string(&path) {
-            Ok(text) => (text.trim().parse())
-                .with_context(|| format!("{} does not hold a number", path.display()))?,
-            Err(error) if error.kind() == ErrorKind::NotFound => 1,
-            Err(error) => return Err(error).with_context(|| path.display().to_string()),
-        };
+        let id = read_next(&path)?;
         let written = self.folder.join("next.new");
         (|| {
             let mut file = File::create(&written)?;
@@ -104,9 +99,23 @@ impl Place {
         Ok(id)
     }
 
+    /// Whether a terminal had this id once.
+    pub(crate) fn was_given(&self, id: u64) -> bool {
+        read_next(&self.folder.join("next")).is_ok_and(|next| (1..next).contains(&id))
+    }
+
     /// Where a host says why it could not go on.
     pub(crate) fn log(&self) -> PathBuf {
         self.folder.join("host.log")
+    }
+}
+
+fn read_next(path: &Path) -> Result<u64> {
+    match fs::read_to_string(path) {
+        Ok(text) => (text.trim().parse())
+            .with_context(|| format!("{} does not hold a number", path.display())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(1),
+        Err(error) => Err(error).with_context(|| path.display().to_string()),
     }
 }
 

@@ -102,6 +102,7 @@ impl App {
                 effort,
                 resume,
                 worktree,
+                was,
             } => {
                 let new = NewSession {
                     cwd,
@@ -114,6 +115,7 @@ impl App {
                         branch: tree.branch,
                         again: tree.again,
                     }),
+                    was,
                     ..NewSession::default()
                 };
                 self.start(window, machine, new);

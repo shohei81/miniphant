@@ -65,6 +65,10 @@ pub(super) struct Ended {
 }
 
 impl Ended {
+    pub fn session(&self) -> &SessionRef {
+        &self.session
+    }
+
     pub fn is(&self, session: &SessionRef) -> bool {
         self.session == *session
     }

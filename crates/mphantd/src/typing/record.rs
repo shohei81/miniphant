@@ -180,6 +180,7 @@ async fn records_screens() {
                 cwd: folder.to_owned(),
                 size,
                 labels: BTreeMap::new(),
+                again: None,
             };
             terminal = Some(Terminal {
                 id: host.open(open).await.unwrap(),
