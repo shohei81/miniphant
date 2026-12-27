@@ -27,6 +27,20 @@ func isUnreached(_ error: any Error) -> Bool {
     }
 }
 
+extension Away {
+    /// That it is tried again, and what helps. What was said is in the
+    /// connection log.
+    var reconnecting: LocalizedStringResource {
+        switch self {
+        case .silent: "Reconnecting: waiting for its answer"
+        case .noHub: "Reconnecting: install Miniphant there again"
+        case .forwardingOff:
+            "Reconnecting: set AllowTcpForwarding to yes in sshd_config there"
+        case .other: "Reconnecting…"
+        }
+    }
+}
+
 extension HubSession {
     /// What the connection is, in a word or two.
     var stateText: String {
@@ -50,7 +64,7 @@ extension HubSession {
     /// The same for the connection log, with the reason where there is one.
     var logText: String {
         switch state {
-        case .retrying(let reason), .untrusted(let reason): "\(stateText): \(reason)"
+        case .retrying(let reason, _), .untrusted(let reason): "\(stateText): \(reason)"
         case .connected: [stateText, routeText].compactMap { $0 }.joined(separator: " · ")
         default: stateText
         }

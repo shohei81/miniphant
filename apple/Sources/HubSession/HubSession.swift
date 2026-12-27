@@ -12,8 +12,9 @@ public final class HubSession: Identifiable {
     public enum State: Equatable {
         case connecting
         case connected
-        /// The connection failed and the client core is retrying.
-        case retrying(reason: String)
+        /// The connection failed and the client core is retrying; `trouble` is
+        /// what kind of reason that has.
+        case retrying(reason: String, trouble: Away)
         /// Miniphant on the machine is too old for this app: it has to be
         /// updated there. The client core looks again now and then.
         case outdated
@@ -670,8 +671,8 @@ public final class HubSession: Identifiable {
             // What was said while the connection was down is only in the
             // history; the hub follows a session for a connection's length.
             for (session, chat) in chats where chat.askedOn != nil { follow(session: session) }
-        case .status(.retrying(let reason, _)):
-            state = .retrying(reason: reason)
+        case .status(.retrying(let reason, let trouble)):
+            state = .retrying(reason: reason, trouble: trouble)
         case .status(.outdated):
             state = .outdated
         case .status(.hubStopped):

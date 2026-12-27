@@ -322,8 +322,8 @@ struct MachinePage: View {
                         Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
                     }
                 }
-            } else if shutOut == nil, case .retrying(let reason) = machine.state {
-                LoadingLine(text: "Reconnecting: \(reason)")
+            } else if shutOut == nil, case .retrying(_, let trouble) = machine.state {
+                LoadingLine(text: trouble.reconnecting)
             } else if machine.state == .connected, !machine.control {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     Text(

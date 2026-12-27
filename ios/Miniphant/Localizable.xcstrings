@@ -3877,12 +3877,32 @@
         }
       }
     },
-    "Reconnecting: %@" : {
+    "Reconnecting: install Miniphant there again" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再接続中: %1$@"
+            "value" : "再接続中: マシンにMiniphantをもう一度インストールしてください"
+          }
+        }
+      }
+    },
+    "Reconnecting: set AllowTcpForwarding to yes in sshd_config there" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再接続中: マシンのsshd_configでAllowTcpForwardingをyesにしてください"
+          }
+        }
+      }
+    },
+    "Reconnecting: waiting for its answer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再接続中: 応答を待っています"
           }
         }
       }
