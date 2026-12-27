@@ -327,7 +327,7 @@ impl Picker {
         let looking = picker.looking.clone().map(|row| PickerRow {
             detail: tr(
                 "Allow mDNS (UDP 5353) in this computer's firewall",
-                "このパソコンのファイアウォールでmDNS（UDP 5353）を許可してください",
+                "ファイアウォールでmDNS（UDP 5353）を許可",
             )
             .to_owned(),
             ..row

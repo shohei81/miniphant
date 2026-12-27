@@ -299,8 +299,8 @@ ourselves (see [Keys](#keys)). All others are stroked.
   the word, in `tertiary` when it is not reachable.
 - **Danger**: a failed step, an error sentence, the refusal among the answers
   of an approval, the button that confirms an ending.
-- An offline machine: `wifi-off` at the right of its header, why in words
-  where there is room, its rows at half opacity.
+- An offline machine: `wifi-off` at the right of its header, in words under it what the
+  app does or needs, its rows at half opacity.
 - No syntax colouring, tinted icons, avatars or coloured tags. Only the hints and
   the list of keys tell their parts apart by colour.
 

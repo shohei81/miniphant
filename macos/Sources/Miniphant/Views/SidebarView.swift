@@ -205,35 +205,35 @@ private struct MachineHeader: View {
 
     var body: some View {
         let here = model.isThisMac(machine)
-        HStack(spacing: Space.x8) {
-            Icon(
-                here ? .laptop : .server,
-                label: here
-                    ? lang.t("This Mac", "このMac") : lang.t("Another machine", "別のマシン")
-            )
-            .frame(width: Size.iconSlot)
-            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.x8) {
+                Icon(
+                    here ? .laptop : .server,
+                    label: here
+                        ? lang.t("This Mac", "このMac") : lang.t("Another machine", "別のマシン")
+                )
+                .frame(width: Size.iconSlot)
                 Text(machine.name)
                     .text(.label)
                     .lineLimit(1)
-                    .layoutPriority(1)
-                if model.isSilent(machine), let silent = model.trouble(of: machine, in: lang) {
-                    Text(silent)
-                        .text(.detail)
-                        .foregroundStyle(theme.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if model.trouble(of: machine, in: lang) != nil {
+                    Icon(.wifiOff, size: Size.smallIcon, label: lang.t("Away", "切断"))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.trouble(of: machine, in: lang) != nil {
-                Icon(.wifiOff, size: Size.smallIcon, label: lang.t("Away", "切断"))
+            .padding(.top, Space.x10)
+            .frame(height: 36)
+            if model.isSilent(machine), let silent = model.trouble(of: machine, in: lang) {
+                Text(silent)
+                    .text(.detail)
+                    .foregroundStyle(theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Size.iconSlot + Space.x8)
+                    .padding(.bottom, Space.x6)
             }
         }
         .foregroundStyle(theme.tertiary)
         .padding(.horizontal, Space.x10)
-        .padding(.top, Space.x10)
-        .frame(height: 36)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
