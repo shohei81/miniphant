@@ -836,6 +836,10 @@ pub enum DeskClick {
     Compact {
         window: u32,
     },
+    /// On [`DeskWindow::notice`].
+    Screen {
+        window: u32,
+    },
     /// On the button of a session in the sidebar that ends it.
     End {
         session: DeskSessionRef,
@@ -1365,8 +1369,15 @@ pub struct DeskWindow {
     /// The agent whose conversation or steps it shows is at work itself: its
     /// last turn is not over.
     pub works: bool,
-    /// The agent's terminal over the conversation.
+    /// The agent's terminal over the conversation. Only the user opens it.
     pub popup: Option<DeskPopup>,
+    /// The terminal takes the size of this window: it is on show. Else it is
+    /// behind the conversation, and has the size for that whatever the window's
+    /// is (`unseen_size`).
+    pub follows: bool,
+    /// The agent shows something of its own that is not here: a line over the
+    /// composer. A click on it opens that: [`DeskClick::Screen`].
+    pub notice: Option<DeskMessage>,
 }
 
 /// A message on its way into a conversation, drawn like one that is in it.

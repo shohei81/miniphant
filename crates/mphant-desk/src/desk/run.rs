@@ -148,6 +148,7 @@ impl Desk {
         | Click::Back { window }
         | Click::Run { window, .. }
         | Click::Compact { window }
+        | Click::Screen { window }
         | Click::Compose { window, .. }
         | Click::Offer { window, .. }
         | Click::Choice { window, .. }
@@ -217,6 +218,7 @@ impl Desk {
             Click::Pin { session } => self.pin(session, &mut out),
             Click::Run { part, .. } => self.pick_change(part, &mut out),
             Click::Compact { .. } => self.write_compact(),
+            Click::Screen { .. } => self.see_screen(),
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
             Click::Equalize => self.layout.even_out(),

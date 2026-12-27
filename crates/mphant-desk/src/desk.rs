@@ -388,9 +388,6 @@ struct Pane {
     escaped: bool,
     /// The user wants the agent's own dialog rather than the question card.
     by_hand: bool,
-    /// The user closed the popup; it stays so until there is another reason
-    /// for one.
-    hidden: bool,
 }
 
 /// Where the cursor is in a conversation, and what is unfolded there.
@@ -452,6 +449,11 @@ struct Terminal {
     tries: u32,
     /// Its answer is on its way.
     awaited: bool,
+    /// The user sent the agent a command, or was in its screen, which may lead
+    /// to another one.
+    commanded: Option<Instant>,
+    /// What the agent shows of its own is what the user wants to see.
+    wanted: bool,
     question: Option<Question>,
     chosen: u32,
     /// Where not all of it is here: the offer to show it is chosen, and no

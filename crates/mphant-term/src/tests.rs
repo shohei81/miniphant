@@ -695,3 +695,18 @@ fn any_screen_can_be_drawn_again() {
         }
     }
 }
+
+#[test]
+fn what_nobody_sees_is_never_too_small_and_else_stays() {
+    let size = |cols, rows| Size { cols, rows };
+    let large = Size::unseen(None);
+    assert!(large.cols >= 80 && large.rows >= 24);
+    for has in [size(80, 24), size(200, 60)] {
+        assert_eq!(Size::unseen(Some(has)), has);
+    }
+    for has in [size(20, 60), size(200, 5), size(45, 20)] {
+        let given = Size::unseen(Some(has));
+        assert!(given.cols >= has.cols.max(80) && given.rows >= has.rows.max(24));
+        assert_eq!(Size::unseen(Some(given)), given, "once is enough");
+    }
+}

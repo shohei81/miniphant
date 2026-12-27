@@ -12,15 +12,15 @@ use super::talk::running;
 use super::{Content, Desk, Pane, label};
 use crate::command::{self, Does};
 use crate::editor::{Did, Editor};
-use crate::key::{self, Code, Key, symbols};
+use crate::key::{self, Code, Key, capped, symbols, uncapped};
 use crate::keymap::Scope;
 use crate::motion::length;
 use crate::picker::short;
 use crate::reader::Search;
 use crate::{
-    AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
-    Popup, Question, QuestionCard, QuestionKind, Response, Rows, Scroll, ScrollKeys, SessionInfo,
-    SessionRef, Status, Step, StripPart, Unsent, WindowId, fuzzy, icon,
+    AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Message, Mode, Offers,
+    PickerRow, Popup, Question, QuestionCard, QuestionKind, Response, Rows, Scroll, ScrollKeys,
+    SessionInfo, SessionRef, Status, Step, StripPart, Unsent, WindowId, fuzzy, icon,
 };
 
 /// What `card.half_down` or `card.half_up` does to a card.
@@ -36,6 +36,9 @@ pub(super) fn half_a_page(window: Option<WindowId>, command: &str) -> Effect {
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
 const TYPING: Duration = Duration::from_millis(500);
+
+/// How long after a command its dialog is what the user asked for.
+const FOLLOWS: Duration = Duration::from_secs(5);
 
 /// How long the first keys of a map wait for the others while one writes.
 const BEGUN: Duration = Duration::from_secs(1);
@@ -361,6 +364,12 @@ impl Desk {
         }
         let asks = is_agent && (status == Status::Blocked || input.is_some_and(|i| i.dialog));
         if asks != terminal.asks {
+            if asks {
+                let commanded = terminal.commanded.take();
+                terminal.wanted |= commanded.is_some_and(|at| at.elapsed() < FOLLOWS);
+            } else if terminal.wanted {
+                terminal.commanded = Some(Instant::now());
+            }
             terminal.asks = asks;
             terminal.question = None;
             terminal.writing = false;
@@ -378,9 +387,9 @@ impl Desk {
         }
         terminal.blocked = blocked;
         let has_reason = terminal.asks || terminal.blank;
+        terminal.wanted &= has_reason;
         for window in self.windows_with(session) {
             if let Some(pane) = self.panes.get_mut(&window) {
-                pane.hidden &= has_reason;
                 pane.by_hand &= asks;
             }
         }
@@ -864,9 +873,7 @@ impl Desk {
             pane.dialog = false;
             pane.by_hand = false;
             pane.escaped = false;
-            if self.popup(self.pane()).is_some() {
-                self.pane_mut().hidden = true;
-            }
+            self.want_screen(false);
         }
         let pane = self.pane();
         if self.has_composer(pane) {
@@ -1090,6 +1097,9 @@ impl Desk {
         draft.waits = false;
         draft.back = None;
         draft.offering = None;
+        if is_command && let Some(terminal) = self.terminals.get_mut(session) {
+            terminal.commanded = Some(Instant::now());
+        }
         self.post(session, written, files);
         out.push(Effect::Send {
             session: session.clone(),
@@ -1691,7 +1701,7 @@ impl Desk {
             // Back to the card, when there is one.
             pane.by_hand = false;
         } else {
-            pane.hidden = true;
+            self.want_screen(false);
         }
     }
 
@@ -1732,7 +1742,7 @@ impl Desk {
         };
         let rows = if pane.dialog {
             all
-        } else if pane.hidden {
+        } else if !terminal.wanted && !pane.by_hand {
             return None;
         } else if terminal.asks {
             if terminal.awaited || self.question_shown(pane).is_some() {
@@ -1752,6 +1762,64 @@ impl Desk {
             rows,
             whole: rows == all,
         })
+    }
+
+    /// The agent shows something that is not here, and how one gets to see it.
+    pub(super) fn notice(&self, pane: &Pane) -> Option<Message> {
+        let terminal = self.chat_terminal(pane)?;
+        let is_here = self.popup(pane).is_some() || self.question_shown(pane).is_some();
+        let is_known = terminal.info.rows > 0 && !terminal.awaited;
+        if is_here || !is_known || !(terminal.asks || terminal.blank) {
+            return None;
+        }
+        let text = if terminal.asks {
+            self.tr(
+                "{} waits for an answer on its own screen: {keys} opens it",
+                "{}が独自の画面で返事を待っています。{keys} で開きます",
+            )
+        } else {
+            self.tr(
+                "{} shows a screen of its own: {keys} opens it",
+                "{}が独自の画面を表示しています。{keys} で開きます",
+            )
+        };
+        let keys = self.keymap.key_of(Scope::Card, "card.dialog");
+        let keys = keys.map(|keys| capped(&symbols(keys, self.mac)));
+        let keys = keys.or_else(|| self.keys_said("agent.dialog"));
+        let text = text.replace("{}", &self.agent_title(pane));
+        let text = text.replace("{keys}", &keys.unwrap_or_default());
+        let (text, keys) = uncapped(&text);
+        Some(Message {
+            text,
+            keys,
+            error: false,
+            command: "agent.dialog".into(),
+        })
+    }
+
+    /// Opens what the agent shows of its own.
+    pub(super) fn see_screen(&mut self) {
+        self.want_screen(true);
+    }
+
+    fn want_screen(&mut self, wanted: bool) {
+        let session = self.pane().content.session().cloned();
+        if let Some(terminal) = session.and_then(|of| self.terminals.get_mut(&of)) {
+            terminal.wanted = wanted;
+        }
+    }
+
+    /// The key of the notice, wherever in the conversation the keyboard is.
+    pub(super) fn sees_screen(&mut self, key: Key) -> bool {
+        let is_its = self.keymap.look(Scope::Card, &[key]).command() == Some("card.dialog");
+        let sees = is_its
+            && !self.sidebar.focused
+            && !self.has_offers()
+            && self.notice(self.pane()).is_some();
+        if sees {
+            self.see_screen();
+        }
+        sees
     }
 
     pub(super) fn card(&self, pane: &Pane) -> Option<QuestionCard> {

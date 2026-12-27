@@ -989,6 +989,10 @@ pub enum Click {
     Compact {
         window: WindowId,
     },
+    /// On [`Window::notice`].
+    Screen {
+        window: WindowId,
+    },
     /// On the button of a session in the sidebar that ends it.
     End {
         session: SessionRef,
@@ -1507,8 +1511,15 @@ pub struct Window {
     /// The agent whose conversation or steps it shows is at work itself: its
     /// last turn is not over. See [`Desk::works`].
     pub works: bool,
-    /// The agent's terminal over the conversation.
+    /// The agent's terminal over the conversation. Only the user opens it.
     pub popup: Option<Popup>,
+    /// The terminal takes the size of this window: it is on show. Else it is
+    /// behind the conversation, and has the size for that whatever the window's
+    /// is (`mphant_term::Size::unseen`).
+    pub follows: bool,
+    /// The agent shows something of its own that is not here: a line over the
+    /// composer. A click on it opens that: [`Click::Screen`].
+    pub notice: Option<Message>,
 }
 
 /// A message on its way into a conversation, drawn like one that is in it.

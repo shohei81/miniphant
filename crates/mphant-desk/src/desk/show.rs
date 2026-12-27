@@ -96,6 +96,8 @@ impl Desk {
                         .conversation()
                         .is_some_and(|of| self.works(&of)),
                     popup: self.popup(pane),
+                    follows: !self.is_chat(pane) || self.popup(pane).is_some(),
+                    notice: self.notice(pane),
                 }
             })
             .collect();

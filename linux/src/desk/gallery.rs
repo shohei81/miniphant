@@ -138,6 +138,8 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         subagents: None,
         works: false,
         popup: None,
+        follows: true,
+        notice: None,
     }
 }
 

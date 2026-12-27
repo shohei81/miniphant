@@ -230,7 +230,7 @@ impl Desk {
                 return Fate::Taken;
             }
         }
-        if self.resizes_on(key, out) {
+        if self.resizes_on(key, out) || self.sees_screen(key) {
             return Fate::Taken;
         }
         match place {

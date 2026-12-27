@@ -161,6 +161,10 @@ impl Desk {
             let after = keys.iter().take_while(|key| key.back).count();
             keys.splice(after..after, stop);
         }
+        if !self.sidebar.focused && self.notice(self.pane()).is_some() {
+            let opens = ("card.dialog", "", "its screen", "エージェントの画面");
+            keys.splice(0..0, self.keys_for(Scope::Card, &[opens]));
+        }
         let is_calm = matches!(scope, Scope::Reading | Scope::List) && !is_away;
         if matches!(scope, Scope::Composer | Scope::Agent) || is_calm && self.is_plain() {
             let menu = symbols(&[self.config.leader], self.mac);

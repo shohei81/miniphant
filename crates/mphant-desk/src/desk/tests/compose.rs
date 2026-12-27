@@ -869,9 +869,9 @@ fn an_agent_that_starts_shows_no_screen_of_its_own() {
     app.terminal(&mac("1"), info(None));
     std::thread::sleep(std::time::Duration::from_millis(1100));
     app.waits();
-    assert!(app.window().popup.is_some());
+    assert!(app.window().notice.is_some());
     app.terminal(&mac("1"), starting);
-    assert_eq!(app.window().popup, None);
+    assert_eq!(app.window().notice, None);
 }
 
 #[test]
@@ -1075,9 +1075,21 @@ fn a_question_does_not_take_the_rest_of_a_sentence_for_an_answer() {
 }
 
 #[test]
-fn a_dialog_that_is_no_question_is_a_popup() {
+fn a_dialog_that_is_no_question_opens_with_tab() {
     let mut app = asking();
+    assert_eq!(app.window().notice, None, "until it is known what it is");
     app.desk.set_question(&mac("1"), None);
+    assert_eq!(app.window().popup, None);
+    let notice = app.window().notice.unwrap();
+    assert_eq!(
+        notice.text,
+        "omp waits for an answer on its own screen: ⇥ opens it"
+    );
+    assert_eq!(notice.keys.len(), 1);
+    assert!(!app.window().follows);
+    app.keys("<Tab>");
+    assert_eq!(app.window().notice, None);
+    assert!(app.window().follows, "it is on show");
     let popup = Popup {
         title: "omp".into(),
         rows: Rows {
@@ -1105,9 +1117,62 @@ fn a_dialog_that_is_no_question_is_a_popup() {
     app.terminal(&mac("1"), info(input(26, 28, false)));
     app.terminal(&mac("1"), info(input(10, 28, true)));
     app.desk.set_question(&mac("1"), None);
+    assert!(app.window().notice.is_some() && app.window().popup.is_none());
+    app.clicks(Click::Screen { window: 1 });
     assert!(app.window().popup.is_some());
     app.terminal(&mac("1"), info(input(26, 28, false)));
     assert_eq!(app.window().popup, None);
+}
+
+/// The hub finds no field in a narrow terminal, or takes a menu for a dialog.
+#[test]
+fn keys_go_to_the_agent_only_when_the_user_opened_its_screen() {
+    for (seen, status) in [
+        (None, Status::Idle),
+        (None, Status::Blocked),
+        (input(10, 28, true), Status::Idle),
+        (input(10, 28, true), Status::Blocked),
+    ] {
+        let mut app = App::talk();
+        app.status(status);
+        app.terminal(&mac("1"), info(seen));
+        app.desk.set_question(&mac("1"), None);
+        if app.wait_ms.is_some() {
+            app.waits();
+        }
+        assert_eq!(app.window().popup, None, "{seen:?} {status:?}");
+        assert!(app.window().notice.is_some());
+        assert_eq!(app.shown().status.moment[0].text, "its screen");
+        assert_eq!(app.window().part, Part::Composer);
+        app.keys(":");
+        app.types("tabnew 2");
+        app.keys("<CR>");
+        assert_eq!(app.shown().tabs.len(), 2);
+        app.runs("tab.previous");
+        app.keys("<C-w>k<Tab>");
+        assert!(app.window().popup.is_some());
+        assert_eq!(app.got(), "");
+        app.keys("x");
+        assert_eq!(app.got(), "1: x");
+    }
+}
+
+#[test]
+fn the_dialog_of_a_command_the_user_sent_comes_up_by_itself() {
+    let mut app = App::writing();
+    app.writes("/model");
+    app.keys("<Esc><CR>");
+    app.terminal(&mac("1"), info(input(10, 28, true)));
+    app.desk.set_question(&mac("1"), None);
+    assert!(app.window().popup.is_some());
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.window().popup, None);
+    // Much later it is something else.
+    let terminal = app.desk.terminals.get_mut(&mac("1")).unwrap();
+    terminal.commanded = Instant::now().checked_sub(Duration::from_secs(6));
+    app.terminal(&mac("1"), info(input(10, 28, true)));
+    app.desk.set_question(&mac("1"), None);
+    assert!(app.window().popup.is_none() && app.window().notice.is_some());
 }
 
 #[test]
@@ -1115,6 +1180,7 @@ fn a_question_is_asked_for_again_when_the_hub_says_that_it_waits() {
     let mut app = asking();
     // It reads none before that.
     app.desk.set_question(&mac("1"), None);
+    app.keys("<Tab>");
     assert!(app.window().popup.is_some());
     app.status(Status::Blocked);
     assert_eq!(app.effects, [Effect::AskQuestion(mac("1"))]);
@@ -1172,12 +1238,18 @@ fn tab_shows_the_agents_own_dialog_instead_of_the_card() {
 }
 
 #[test]
-fn a_screen_without_a_place_to_write_comes_up_whole_after_a_second() {
+fn a_screen_without_a_place_to_write_is_told_after_a_second() {
     let mut app = App::talk();
     app.terminal(&mac("1"), info(None));
     assert_eq!(app.window().popup, None);
     assert!(app.wait_ms.is_some_and(|ms| (900..=1000).contains(&ms)));
     app.waits();
+    assert_eq!(app.window().popup, None);
+    assert_eq!(
+        app.window().notice.unwrap().text,
+        "omp shows a screen of its own: ⇥ opens it"
+    );
+    app.keys("<Tab>");
     let popup = app.window().popup.unwrap();
     assert!(popup.whole);
     assert_eq!(popup.rows, Rows { top: 0, bottom: 29 });
@@ -1305,6 +1377,7 @@ fn leaving(key: &str) -> App {
     let mut app = App::writing();
     app.terminal(&mac("1"), info(input(20, 28, true)));
     app.desk.set_question(&mac("1"), None);
+    app.keys("<Tab>");
     app.keys(key);
     assert_eq!(app.got(), format!("1: {key}"));
     app
@@ -1335,6 +1408,7 @@ fn keys_after_a_closed_popup_reach_the_messages_when_the_user_was_there() {
     app.keys("<C-w>k");
     app.terminal(&mac("1"), info(input(20, 28, true)));
     app.desk.set_question(&mac("1"), None);
+    app.keys("<Tab>");
     app.keys("<Esc><Space>fb");
     app.terminal(&mac("1"), info(input(26, 28, false)));
     assert_eq!(app.mode(), Mode::Pick);
