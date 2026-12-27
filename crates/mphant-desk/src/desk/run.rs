@@ -101,9 +101,29 @@ impl Desk {
         }
         let was_over = self.over.is_some();
         self.interrupt(&mut out);
+        if let Click::Window { window, .. }
+        | Click::Text { window, .. }
+        | Click::Block { window, .. }
+        | Click::Step { window, .. }
+        | Click::File { window, .. }
+        | Click::Attachment { window, .. }
+        | Click::Split { window }
+        | Click::Run { window, .. }
+        | Click::Compose { window, .. }
+        | Click::Offer { window, .. }
+        | Click::Choice { window, .. }
+        | Click::Send { window }
+        | Click::Attach { window }
+        | Click::Detach { window, .. } = &click
+        {
+            // What was meant for one that has closed is for no other.
+            if !self.panes.contains_key(window) {
+                return self.respond(true, out);
+            }
+            self.focus(*window);
+        }
         match click {
-            Click::Window { window, part } => {
-                self.focus(window);
+            Click::Window { part, .. } => {
                 if self.has_composer(self.pane()) {
                     match part {
                         Part::Reading => self.pane_mut().reading = true,
@@ -115,12 +135,11 @@ impl Desk {
                 }
             }
             Click::Text {
-                window,
                 line,
                 column,
                 extend,
+                ..
             } => {
-                self.focus(window);
                 if let Some(text) = &mut self.pane_mut().text {
                     let place = Position { line, column };
                     if extend {
@@ -131,30 +150,17 @@ impl Desk {
                     }
                 }
             }
-            Click::Block { window, seq, fold } => {
-                self.focus(window);
-                self.click_block(seq, fold, &mut out);
-            }
-            Click::Step { window, seq, open } => {
-                self.focus(window);
-                self.click_step(seq, open, &mut out);
-            }
-            Click::File { window, path, line } => {
-                self.focus(window);
+            Click::Block { seq, fold, .. } => self.click_block(seq, fold, &mut out),
+            Click::Step { seq, open, .. } => self.click_step(seq, open, &mut out),
+            Click::File { path, line, .. } => {
                 if let Some(session) = self.pane().content.session().cloned() {
                     let view = View::File { session, path };
                     self.open_view(view, line.map(Land::at), Where::Here, &mut out);
                 }
             }
-            Click::Attachment { window, path } => {
-                self.focus(window);
-                self.open_beside(path, &mut out);
-            }
+            Click::Attachment { path, .. } => self.open_beside(path, &mut out),
             Click::CloseWindow { window } => self.close_window(window),
-            Click::Split { window } => {
-                self.focus(window);
-                self.split_view(Where::Right, &mut out);
-            }
+            Click::Split { .. } => self.split_view(Where::Right, &mut out),
             Click::Tab { index } => self.select_tab(index as usize),
             Click::CloseTab { index } => self.close_tab(index as usize),
             Click::Session { session, split } => {
@@ -162,37 +168,16 @@ impl Desk {
             }
             Click::End { session } => self.end(session, &mut out),
             Click::Pin { session } => self.pin(session, &mut out),
-            Click::Run { window, part } => {
-                self.focus(window);
-                self.pick_change(part, &mut out);
-            }
+            Click::Run { part, .. } => self.pick_change(part, &mut out),
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
             Click::Equalize => self.layout.even_out(),
-            Click::Compose { window, at, extend } => {
-                self.focus(window);
-                self.click_composer(at, extend);
-            }
-            Click::Offer { window, index } => {
-                self.focus(window);
-                self.take_offer(Some(index), true, &mut out);
-            }
-            Click::Choice { window, index } => {
-                self.focus(window);
-                self.answer(index, &mut out);
-            }
-            Click::Send { window } => {
-                self.focus(window);
-                self.send_or_stop(&mut out);
-            }
-            Click::Attach { window } => {
-                self.focus(window);
-                self.attach(&mut out);
-            }
-            Click::Detach { window, index } => {
-                self.focus(window);
-                self.detach(index);
-            }
+            Click::Compose { at, extend, .. } => self.click_composer(at, extend),
+            Click::Offer { index, .. } => self.take_offer(Some(index), true, &mut out),
+            Click::Choice { index, .. } => self.answer(index, &mut out),
+            Click::Send { .. } => self.send_or_stop(&mut out),
+            Click::Attach { .. } => self.attach(&mut out),
+            Click::Detach { index, .. } => self.detach(index),
             Click::Away if !was_over => self.leave_popup(),
             Click::Pick { .. }
             | Click::Strip { .. }

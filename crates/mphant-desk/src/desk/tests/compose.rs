@@ -897,6 +897,77 @@ fn a_question_is_answered_from_its_card() {
 }
 
 #[test]
+fn a_click_in_a_window_that_is_gone_does_nothing_in_another() {
+    // A message with a file, and an offer over it.
+    let offering = || {
+        let mut app = App::writing();
+        let said = Block {
+            seq: 1,
+            folds: true,
+            ..Block::default()
+        };
+        app.desk.set_blocks(&mac("1"), 0, vec![said]);
+        let clear = AgentCommand {
+            name: "/clear".into(),
+            detail: String::new(),
+        };
+        app.desk.set_agent_commands(&mac("1"), vec![clear]);
+        app.desk.attached(app.draft(), "a.txt", "/tmp/a.txt", 1);
+        app.writes("/");
+        app
+    };
+    let clicks = |window| {
+        let (index, seq, path) = (0, 1, String::from("a.txt"));
+        let (part, line) = (Part::Reading, None);
+        [
+            Click::Choice { window, index },
+            Click::Window { window, part },
+            Click::Block {
+                window,
+                seq,
+                fold: true,
+            },
+            Click::File {
+                window,
+                path: path.clone(),
+                line,
+            },
+            Click::Attachment { window, path },
+            Click::Split { window },
+            Click::Run {
+                window,
+                part: StripPart::Agent,
+            },
+            Click::Compose {
+                window,
+                at: 0,
+                extend: false,
+            },
+            Click::Offer { window, index },
+            Click::Send { window },
+            Click::Attach { window },
+            Click::Detach { window, index },
+        ]
+    };
+    for at in 0..clicks(0).len() {
+        let mut app = if at == 0 { asking() } else { offering() };
+        app.desk.set_question(&mac("1"), Some(question("q1")));
+        let here = app.focus();
+        app.runs("window.split");
+        let gone = app.focus();
+        app.runs("window.close");
+        let before = app.shown();
+        let click = clicks(gone)[at].clone();
+        assert_eq!(app.clicks(click.clone()), [], "{click:?}");
+        assert_eq!(app.shown(), before, "{click:?}");
+        let click = clicks(here)[at].clone();
+        app.clicks(click.clone());
+        let does = !app.effects.is_empty() || app.shown() != before;
+        assert!(does, "{click:?}");
+    }
+}
+
+#[test]
 fn a_question_does_not_take_the_rest_of_a_sentence_for_an_answer() {
     let mut app = App::writing();
     app.keys("a");
