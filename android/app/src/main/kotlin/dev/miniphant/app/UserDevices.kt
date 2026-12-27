@@ -126,7 +126,8 @@ class UserDevices(
             )
         }
         val hubs = shared.map { it.machineId }
-        news { news -> news.filterNot { it is News.Unasked && it.about in hubs } }
+        val joined = known.value.others.isNotEmpty()
+        news { news -> news.filterNot { it is News.Unasked && it.about in hubs || it is News.Removed && joined } }
     }
 
     private fun news(change: (List<News>) -> List<News>) {

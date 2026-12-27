@@ -114,6 +114,18 @@ class UserDevicesTest {
     }
 
     @Test
+    fun a_phone_that_joined_again_is_not_called_removed_any_more() {
+        core.others = emptyList()
+        core.sink.removed("mac")
+        core.sink.changed()
+        assertEquals(listOf<News>(News.Removed("mac")), store.news)
+
+        core.others = listOf(mac)
+        core.sink.changed()
+        assertEquals(emptyList<News>(), store.news)
+    }
+
+    @Test
     fun a_machine_that_shut_the_phone_out_says_why_until_it_lets_it_in() {
         core.sink.shutOut("home", "thief")
         yours.told(state.untold.single())
@@ -172,6 +184,8 @@ class UserDevicesTest {
     }
 }
 
+private val mac = CircleDevice("1", "mac", DeviceKind.COMPUTER, false, null, null, null, "info")
+
 /** The client core, which does nothing and says what it was told. */
 private class Core : CircleInterface {
     lateinit var sink: CircleSink
@@ -179,9 +193,9 @@ private class Core : CircleInterface {
     val told = ArrayList<String>()
     val shared = ArrayList<CircleMachine>()
     val gives = HashSet<String>()
-    private val mac = CircleDevice("1", "mac", DeviceKind.COMPUTER, false, null, null, null, "info")
+    var others = listOf(mac)
 
-    override fun devices() = listOf(mac)
+    override fun devices() = others
 
     override fun machines() = shared.toList()
 
