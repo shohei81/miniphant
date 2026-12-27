@@ -2,9 +2,11 @@
 //! what it sees to an observer. This is what the native apps hold.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::poll_fn;
 use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -342,7 +344,8 @@ impl Client {
 
     /// Puts a file of this device on the hub's machine, for an agent to
     /// read, and returns where it is there. `name` says what it is called
-    /// here; at most [`MAX_TRANSFER_BYTES`].
+    /// here; at most [`MAX_TRANSFER_BYTES`]. Dropping the future takes the
+    /// file back: no more of it is sent, and the hub deletes what it has.
     pub async fn upload(&self, name: String, data: Vec<u8>) -> Reply<String> {
         if data.len() as u64 > MAX_TRANSFER_BYTES {
             return Ok(Err(format!(
@@ -611,6 +614,24 @@ fn keep(messages: &mut Vec<ChatMessage>, message: ChatMessage, limit: u32) {
     messages.drain(..over);
 }
 
+/// The files on their way to the hub on one connection, by request: the
+/// channel of each, and who waits for it.
+#[derive(Default)]
+struct Uploads(HashMap<u64, (u32, Answer)>);
+
+impl Uploads {
+    /// Comes back with the channel of one that nobody waits for any more.
+    fn poll_given_up(&mut self, cx: &mut Context<'_>) -> Poll<u32> {
+        for (&id, &mut (channel, ref mut answer)) in &mut self.0 {
+            if answer.poll_closed(cx).is_ready() {
+                self.0.remove(&id);
+                return Poll::Ready(channel);
+            }
+        }
+        Poll::Pending
+    }
+}
+
 /// A file on its way from the hub, by its channel.
 struct Download {
     request: u64,
@@ -772,8 +793,7 @@ async fn pump(
     // The app's requests to follow a session, by id, until answered.
     let mut asked: HashMap<u64, String> = HashMap::new();
     let mut waiting: HashMap<u64, Answer> = HashMap::new();
-    // The channels of the files on their way to the hub, by request.
-    let mut uploads: HashMap<u64, u32> = HashMap::new();
+    let mut uploads = Uploads::default();
     let mut downloads = Downloads::default();
     // When the hub is next to be pinged, or found silent; and when it was
     // pinged, while that ping is unanswered.
@@ -819,6 +839,10 @@ async fn pump(
                     pinged = Some(now);
                     check.as_mut().reset(now + keep_alive.within);
                 }
+            }
+            channel = poll_fn(|cx| uploads.poll_given_up(cx)) => {
+                out.cancel_file(channel);
+                out.request(Command::Detach { channel });
             }
             Some(hub) = async {
                 let own_hub = own_hub.as_mut()?;
@@ -943,9 +967,11 @@ async fn pump(
                         if let ServerMessage::Failed { message, .. } = &reply {
                             terminals.refused(id, message);
                         }
-                        if let Some(channel) = uploads.remove(&id) {
+                        if let Some((channel, answer)) = uploads.0.remove(&id) {
                             // Answered before all of it went: refused.
                             out.cancel_file(channel);
+                            let _ = answer.send(Ok(reply));
+                            continue;
                         }
                         if downloads.answered(&reply, &mut out) {
                             continue;
@@ -977,8 +1003,7 @@ async fn pump(
                     let size = data.len() as u64;
                     let id = out.request(Command::Upload { name, size, channel });
                     out.file(channel, data);
-                    uploads.insert(id, channel);
-                    waiting.insert(id, answer);
+                    uploads.0.insert(id, (channel, answer));
                 }
                 Some(Ask::Download { session, path, answer }) => {
                     let channel = number(next_channel);

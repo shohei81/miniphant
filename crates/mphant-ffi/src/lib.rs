@@ -46,8 +46,8 @@ pub use device::{
 };
 pub use devices::{DeviceAdded, DeviceInvited};
 pub use files::{
-    Changes, DiffHunk, DiffLine, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, FileText,
-    Folder, LineKind,
+    Cancellation, Changes, DiffHunk, DiffLine, DiffTurn, FileBody, FileDiff, FileEntry, FileKind,
+    FileText, Folder, LineKind,
 };
 #[cfg(feature = "desktop")]
 pub use hosts::{HostError, host_check, shell_line, ssh_add, ssh_hosts};

@@ -492,6 +492,50 @@ async fn one_device_cannot_take_every_connection() {
 }
 
 #[tokio::test]
+async fn an_app_takes_a_file_back_while_it_is_sent() {
+    let home = Home::new("upload");
+    let hub = Hub::start(&home).await;
+    let (client, mut seen) = watch(&hub.addr, &home, "phone");
+    let connected = |s: &Seen| matches!(s, Seen::Status(Status::Connected));
+    wait_for(&mut seen, connected).await;
+    let client = Arc::new(client);
+    let sizes = || -> Vec<u64> {
+        let kept = std::fs::read_dir(home.0.join("uploads")).into_iter();
+        // One may go while the folder is read.
+        let files = kept.flatten().flatten().filter_map(|f| f.metadata().ok());
+        files.map(|meta| meta.len()).collect()
+    };
+    let whole = 32 << 20;
+    let sent = tokio::spawn({
+        let client = client.clone();
+        async move { client.upload("a.mov".into(), vec![7; whole]).await }
+    });
+    timeout(WAIT, async {
+        while sizes().iter().sum::<u64>() == 0 {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("nothing arrived");
+    sent.abort();
+    assert!(sent.await.is_err(), "all of it was sent already");
+    timeout(WAIT, async {
+        while !sizes().is_empty() {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the file stayed");
+
+    // The connection goes on, and brings the next one.
+    let next = timeout(WAIT, client.upload("b.txt".into(), b"hi".to_vec()));
+    let path = next.await.unwrap().unwrap().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"hi");
+    let again = std::iter::from_fn(|| seen.try_recv().ok());
+    assert_eq!(again.filter(|s| matches!(s, Seen::Status(_))).count(), 0);
+}
+
+#[tokio::test]
 async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
     let home = Home::new("untaken");
     let _hub = Hub::start(&home).await;

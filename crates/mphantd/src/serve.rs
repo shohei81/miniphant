@@ -516,7 +516,8 @@ impl Connection {
                 }
             }
             Command::Detach { channel } => {
-                if let Some(Channel::Terminal(_)) = self.channels.open.get(&channel) {
+                // What is still being read comes back to its channel.
+                if !matches!(self.channels.open.get(&channel), Some(Channel::Reading)) {
                     self.channels.open.remove(&channel);
                 }
                 self.done(id);

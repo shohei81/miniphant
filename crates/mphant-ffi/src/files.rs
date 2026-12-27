@@ -1,9 +1,13 @@
 //! A session's working folder for the apps, its files and its changes, and
 //! files on their way between device and machine.
 
+use std::future::pending;
+use std::sync::Arc;
+
 use mphant_client::{FoundFiles, FoundText};
 use mphant_protocol as protocol;
 use mphant_protocol::TextMatch;
+use tokio::sync::Notify;
 
 use crate::hub::{Hub, HubError, reply};
 
@@ -33,6 +37,24 @@ pub struct TextMatch {
     pub line: u32,
     /// The line, cut when very long.
     pub text: String,
+}
+
+/// Ends the call it was given to. For Swift, where a cancelled task goes on
+/// waiting for the call; Kotlin ends it by itself.
+#[derive(Default, uniffi::Object)]
+pub struct Cancellation(Notify);
+
+#[uniffi::export]
+impl Cancellation {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Before the call began it counts, too.
+    pub fn cancel(&self) {
+        self.0.notify_one();
+    }
 }
 
 #[uniffi::export]
@@ -87,9 +109,27 @@ impl Hub {
     /// Puts a file of this device on the machine for an agent to read, e.g.
     /// a photo, and returns its absolute path there, to name in a prompt.
     /// `name` says what it is called here. At most 32 MB; the hub deletes it
-    /// after a week.
-    pub async fn upload(&self, name: String, data: Vec<u8>) -> Result<String, HubError> {
-        reply(self.client.upload(name, data).await)
+    /// after a week. A call that is cancelled while the file is sent takes it
+    /// back: no more of it goes to the machine, and nothing of it stays.
+    #[uniffi::method(default(cancellation = None))]
+    pub async fn upload(
+        &self,
+        name: String,
+        data: Vec<u8>,
+        cancellation: Option<Arc<Cancellation>>,
+    ) -> Result<String, HubError> {
+        let cancelled = async {
+            match &cancellation {
+                Some(cancellation) => cancellation.0.notified().await,
+                None => pending().await,
+            }
+        };
+        tokio::select! {
+            uploaded = self.client.upload(name, data) => reply(uploaded),
+            () = cancelled => Err(HubError::Refused {
+                message: "the upload was cancelled".into(),
+            }),
+        }
     }
 }
 

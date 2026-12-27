@@ -810,7 +810,10 @@ pub enum Command {
     /// The device shows `channel` at another size now, or claims the size
     /// back from another device.
     Resize { channel: u32, viewport: Viewport },
-    /// Stops showing the terminal. The session goes on.
+    /// Stops showing the terminal; the session goes on. Or gives up a file
+    /// that is on its way on `channel`: a [`Command::Download`] stops, and of
+    /// a [`Command::Upload`], which is not answered then, nothing is kept. An
+    /// older hub waits for the rest of a file until the connection ends.
     Detach { channel: u32 },
     /// Reads the last `limit` messages of a session's conversation, as its
     /// harness wrote them into its transcript, and follows it on this

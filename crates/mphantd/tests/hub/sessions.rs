@@ -929,6 +929,51 @@ async fn a_read_only_device_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_taken_back_halfway_leaves_nothing() {
+    let home = Home::new("takenback");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let half = vec![7; 30_000];
+    let upload = Command::Upload {
+        name: "photo.png".into(),
+        size: 2 * half.len() as u64,
+        channel: 3,
+    };
+    let data = Frame::Data {
+        channel: 3,
+        bytes: &half,
+    };
+    let kept = || std::fs::read_dir(home.0.join("uploads")).unwrap().count();
+    laptop.hub.send(upload.clone()).await.unwrap();
+    laptop.hub.send_frame(data).await.unwrap();
+    laptop.ask(Command::Usage).await;
+    assert_eq!(kept(), 1, "it is on its way");
+    laptop.done(Command::Detach { channel: 3 }).await;
+    assert_eq!(kept(), 0);
+
+    // Its channel is free, also for what comes the other way.
+    laptop.hub.send(upload.clone()).await.unwrap();
+    laptop.hub.send_frame(data).await.unwrap();
+    laptop.done(Command::Detach { channel: 3 }).await;
+    let session = laptop.open(&home.project(), None).await;
+    std::fs::write(home.project().join("big"), vec![7; 2 * WINDOW as usize]).unwrap();
+    laptop.reads = false;
+    for _ in 0..2 {
+        let download = Command::Download {
+            session: session.clone(),
+            path: "big".into(),
+            channel: 3,
+        };
+        let answer = laptop.ask(download).await;
+        assert!(
+            matches!(answer, ServerMessage::Download { .. }),
+            "{answer:?}"
+        );
+        laptop.done(Command::Detach { channel: 3 }).await;
+    }
+}
+
+#[tokio::test]
 async fn files_go_to_the_hub_and_back() {
     let home = Home::new("transfer");
     let hub = Hub::start(&home).await;

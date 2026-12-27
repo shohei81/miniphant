@@ -165,7 +165,8 @@ writes down itself, and its terminal is always one key away.
 - **Uploads**: a photo or file a device sends for an agent to read lands in the
   hub's directory and is deleted after a week. The agent gets its path in front
   of the message; in the conversation it is a file of that message again, under
-  the name it had on the device, also where the agent made a picture of it.
+  the name it had on the device, also where the agent made a picture of it. One
+  taken out of the message while it is sent stops, and what arrived is deleted.
 
 ### Connections
 

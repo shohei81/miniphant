@@ -465,9 +465,16 @@ public final class HubSession: Identifiable {
     }
 
     /// Puts a file of this device on the machine for an agent to read, and
-    /// returns its absolute path there, to name in a prompt.
+    /// returns its absolute path there, to name in a prompt. Cancelling the
+    /// task takes the file back.
     public func upload(name: String, data: Data) async throws -> String {
-        try await liveHub().upload(name: name, data: data)
+        let hub = try liveHub()
+        let cancellation = Cancellation()
+        return try await withTaskCancellationHandler {
+            try await hub.upload(name: name, data: data, cancellation: cancellation)
+        } onCancel: {
+            cancellation.cancel()
+        }
     }
 
     // MARK: - The machine

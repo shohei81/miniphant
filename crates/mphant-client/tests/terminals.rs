@@ -366,6 +366,42 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
     assert_eq!(downloaded.unwrap(), Err("the file changed".into()));
 }
 
+#[tokio::test]
+async fn an_upload_nobody_waits_for_stops() {
+    let hub = Hub::start().await;
+    let client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
+    let mut ws = hub.accept().await;
+
+    // More than the sockets between the two hold.
+    let size = 32 << 20;
+    let mut upload = Box::pin(client.upload("a.mov".into(), vec![7; size]));
+    assert!(futures_util::poll!(&mut upload).is_pending());
+    let asked = request(&mut ws).await;
+    let Command::Upload { channel, .. } = asked.command else {
+        panic!("{:?} instead of an upload", asked.command);
+    };
+    drop(upload);
+    let mut rest = 0;
+    let detached = loop {
+        match timeout(WAIT, sent(&mut ws)).await.unwrap() {
+            Sent::Data(_, bytes) => rest += bytes.len(),
+            Sent::Request(asked) => break asked,
+            Sent::Credit(..) => panic!("credit for an upload"),
+        }
+        assert!(rest < size, "all of it was sent");
+    };
+    assert_eq!(detached.command, Command::Detach { channel });
+    send(&mut ws, &done(detached.id)).await;
+
+    // Nothing more of it comes before what is asked next.
+    let (used, ()) = tokio::join!(client.call(Command::Usage), async {
+        let asked = request(&mut ws).await;
+        assert_eq!(asked.command, Command::Usage);
+        send(&mut ws, &done(asked.id)).await;
+    });
+    used.unwrap();
+}
+
 /// The id and the channel of the request for a file.
 async fn download(ws: &mut Ws) -> (u64, u32) {
     let asked = request(ws).await;
