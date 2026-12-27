@@ -805,6 +805,7 @@ impl App {
                 }),
                 Act::Link(link) => app.open_link(window, &of, link),
                 Act::File(path) => app.click(Click::Attachment { window, path }),
+                Act::TakeBack(key) => app.click(Click::TakeBack { window, key }),
                 Act::Middle(seq) => {
                     app.desk.borrow_mut().scrolled(window, seq);
                     app.changed();

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::outbox::is_command;
 use super::past::Ended;
 use super::talk::running;
 use super::{Content, Desk, Pane, label};
@@ -18,7 +19,7 @@ use crate::reader::Search;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
     Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
-    StripPart, WindowId, fuzzy, icon,
+    StripPart, Unsent, WindowId, fuzzy, icon,
 };
 
 /// How many messages are remembered for each session.
@@ -40,9 +41,9 @@ pub(super) struct Draft {
     pub number: u64,
     pub editor: Editor,
     /// They go along.
-    files: Vec<Attachment>,
+    pub(super) files: Vec<Attachment>,
     /// What was sent before, the last one last.
-    sent: Vec<String>,
+    pub(super) sent: Vec<String>,
     /// Which of the messages before it shows, from the last one, the text of
     /// that one, and what was written when the user went there.
     back: Option<(usize, String, String)>,
@@ -51,6 +52,9 @@ pub(super) struct Draft {
     declined: Option<String>,
     /// To be sent as soon as the agent is there.
     pub waits: bool,
+    /// Its beginning went out before the app was closed, and nobody knows
+    /// whether the agent has it.
+    pub unsure: bool,
     /// Text and cursor as the native field has them.
     native: (String, u32),
     revision: u32,
@@ -90,6 +94,7 @@ impl Default for Draft {
             offering: None,
             declined: None,
             waits: false,
+            unsure: false,
             native: Default::default(),
             revision: 0,
         }
@@ -104,6 +109,8 @@ pub(super) struct SavedDraft {
     text: String,
     files: Vec<SavedFile>,
     sent: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsure: bool,
 }
 
 /// The size came later: versions up to 0.1.7 wrote the name and the path.
@@ -147,6 +154,7 @@ impl From<SavedDraft> for Draft {
             editor: Editor::new(&saved.text),
             files: saved.files.into_iter().map(Into::into).collect(),
             sent: saved.sent,
+            unsure: saved.unsure,
             ..Self::default()
         }
     }
@@ -172,6 +180,7 @@ impl Draft {
             text: self.editor.whole(),
             files: self.files.iter().map(Into::into).collect(),
             sent: self.sent.clone(),
+            unsure: self.unsure,
         })
     }
 }
@@ -248,22 +257,6 @@ impl Desk {
                 ..draft
             });
         }
-    }
-
-    /// An [`crate::Effect::Send`] failed: the text comes back into the
-    /// composer.
-    pub fn unsent(&mut self, session: &SessionRef, text: &str, problem: &str) {
-        let draft = self.drafts.entry(session.clone()).or_default();
-        draft.sent.pop_if(|last| last == text);
-        // Something else may be written there by now.
-        let text = if draft.editor.whole().trim().is_empty() {
-            text.into()
-        } else {
-            format!("{text}\n{}", draft.editor.whole())
-        };
-        draft.editor.set(&text);
-        self.say(problem, true);
-        self.tidy();
     }
 
     /// Answers [`crate::Effect::AskCommands`].
@@ -438,6 +431,10 @@ impl Desk {
     /// changed in them.
     pub(super) fn tidy_composers(&mut self) {
         let plain = !self.config.options.vim;
+        let is_unsure = |draft: &mut Draft| std::mem::take(&mut draft.unsure);
+        if self.draft_here().is_some_and(is_unsure) {
+            self.say_unsent(&Unsent::Unknown);
+        }
         let windows: Vec<WindowId> = self.panes.keys().copied().collect();
         for window in windows {
             let pane = &self.panes[&window];
@@ -884,9 +881,7 @@ impl Desk {
             }
             return;
         }
-        if !self.machine_problem(&session) {
-            self.send_draft(&session, out);
-        }
+        self.send_draft(&session, out);
     }
 
     fn send_draft(&mut self, session: &SessionRef, out: &mut Vec<Effect>) {
@@ -894,17 +889,17 @@ impl Desk {
             return;
         };
         let written = draft.editor.whole().trim().to_string();
-        let files: Vec<String> = draft.files.drain(..).map(|file| file.path).collect();
+        let files = std::mem::take(&mut draft.files);
         // A command has to stand first to be one.
-        let is_command = written.starts_with(['/', '!']);
-        let mut parts = files;
+        let is_command = is_command(&written);
+        let mut parts: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
         if !written.is_empty() {
             parts.insert(if is_command { 0 } else { parts.len() }, written.clone());
         }
         let text = parts.join(if is_command { " " } else { "\n" });
         draft.sent.retain(|sent| *sent != written);
         if !written.is_empty() {
-            draft.sent.push(written);
+            draft.sent.push(written.clone());
         }
         if draft.sent.len() > SENT {
             draft.sent.remove(0);
@@ -913,6 +908,7 @@ impl Desk {
         draft.waits = false;
         draft.back = None;
         draft.offering = None;
+        self.post(session, written, files);
         out.push(Effect::Send {
             session: session.clone(),
             text,

@@ -9,7 +9,7 @@ use mphant_client::Client;
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
-    View, WindowId, palette,
+    Unsent, View, WindowId, palette,
 };
 use mphant_protocol::{AgentAccount, Command, NewSession, NewWorktree, ServerMessage, Viewport};
 
@@ -22,6 +22,13 @@ use crate::{config, hub, texts};
 const FOUND: u32 = 200;
 /// How many earlier conversations of a machine are listed.
 const CONVERSATIONS: u32 = 300;
+
+fn not_connected() -> &'static str {
+    tr(
+        "The machine is not connected.",
+        "マシンに接続していません。",
+    )
+}
 
 /// A message that files are uploaded for: they belong to it wherever it is
 /// once they are there.
@@ -48,11 +55,7 @@ impl App {
             .machine(machine)
             .and_then(|m| m.client.clone());
         let Some(client) = client else {
-            let why = tr(
-                "The machine is not connected.",
-                "マシンに接続していません。",
-            );
-            done(self, Err(why.to_owned()));
+            done(self, Err(not_connected().to_owned()));
             return;
         };
         let task = self.rt.spawn(async move { client.call(command).await });
@@ -187,7 +190,15 @@ impl App {
                 text,
                 query,
             } => self.find(ask, session, text, query),
-            Effect::Send { session, text } => self.send(session, text),
+            Effect::Send { session, text } => self.send(&session, text),
+            Effect::TakeBack { session, key } => {
+                let state = self.state.borrow();
+                let machine = state.machine(&session.machine);
+                if let Some(client) = machine.and_then(|m| m.client.clone()) {
+                    self.rt
+                        .spawn(async move { client.cancel_prompt(key).await });
+                }
+            }
             Effect::Stop(SessionRef { machine, session }) => {
                 self.report(&machine, Command::Stop { session });
             }
@@ -392,19 +403,28 @@ impl App {
         });
     }
 
-    fn send(self: &Rc<Self>, session: SessionRef, text: String) {
-        let command = Command::Prompt {
-            session: session.session.clone(),
-            text: text.clone(),
-            key: None,
+    /// Hands a message to the machine's connection, which sends it now or once
+    /// the machine is there again.
+    fn send(&self, session: &SessionRef, text: String) {
+        let state = self.state.borrow();
+        let machine = state.machine(&session.machine);
+        let client = machine.and_then(|m| Some((m.client.clone()?, m.generation)));
+        let mut desk = self.desk.borrow_mut();
+        let Some((client, generation)) = client else {
+            let reason = not_connected().to_owned();
+            desk.returned(session, &[], Some(Unsent::Refused { reason }));
+            return;
         };
-        let of = session.clone();
-        self.call(&session.machine, command, move |app, answer| {
-            if let Err(why) = answer {
-                app.desk.borrow_mut().unsent(&of, &text, &why);
-                app.changed();
-            }
-        });
+        let sink = hub::Prompts {
+            session: session.session.clone(),
+            forward: hub::Forward {
+                machine: session.machine.clone(),
+                generation,
+                events: self.events.clone(),
+            },
+        };
+        let key = client.send_prompt(session.session.clone(), text, Arc::new(sink));
+        desk.sent(session, key);
     }
 
     /// Runs a command that says what the agent asks now, or that it asks

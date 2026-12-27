@@ -2,7 +2,10 @@
 //! and the app, which lives on GTK's: events go through a channel and are
 //! applied in order on the main loop.
 
-use mphant_client::{DeviceAdded, Machine, Notice, Observer, Route, Status, WantsIn};
+use mphant_client::{
+    DeviceAdded, Machine, Notice, Observer, PromptSink, Route, Status, Unsent, WaitingPrompt,
+    WantsIn,
+};
 use mphant_protocol::login::Login;
 use mphant_protocol::{ChatMessage, Introduced};
 
@@ -14,6 +17,10 @@ pub enum Event {
     Notice(Notice),
     Chat(String, ChatMessage),
     ChatCleared(String),
+    /// The prompts to a session its hub has not answered yet.
+    Prompts(String, Vec<WaitingPrompt>),
+    /// Those that are not sent any more, and why.
+    Returned(String, Vec<WaitingPrompt>, Unsent),
     /// These notices were seen on some device.
     NoticesSeen(Vec<u64>),
     /// How the hub is reached now.
@@ -100,6 +107,24 @@ impl Observer for Forward {
 
     fn visible(&self, peer: Option<String>) {
         self.post(Event::Visible(peer));
+    }
+}
+
+/// Hears of the prompts to one session.
+pub struct Prompts {
+    pub session: String,
+    pub forward: Forward,
+}
+
+impl PromptSink for Prompts {
+    fn waiting(&self, prompts: Vec<WaitingPrompt>) {
+        self.forward
+            .post(Event::Prompts(self.session.clone(), prompts));
+    }
+
+    fn returned(&self, prompts: Vec<WaitingPrompt>, why: Unsent) {
+        self.forward
+            .post(Event::Returned(self.session.clone(), prompts, why));
     }
 }
 

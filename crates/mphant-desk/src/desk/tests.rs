@@ -5,6 +5,7 @@ mod changing;
 mod compose;
 mod connect;
 mod keys;
+mod outbox;
 mod overview;
 mod past;
 mod pickers;

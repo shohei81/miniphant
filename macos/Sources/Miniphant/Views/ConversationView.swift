@@ -21,11 +21,6 @@ struct ConversationView: View {
         let running = machine.session(id: ref.session)?.status == .working
         let entries = known.entries(of: chat.messages, running: running)
         let shown = execution ? entries.filter { !$0.block.steps.isEmpty } : entries
-        let sent =
-            execution
-            ? []
-            : DeskModel.SentMessage.missing(
-                model.desk.sent[ref] ?? [], in: chat.messages, working: running)
         Group {
             if let failure = chat.failure, chat.messages.isEmpty {
                 EmptyNote(failure)
@@ -34,14 +29,14 @@ struct ConversationView: View {
                     lang.t(
                         "The agent has not done anything in this session yet",
                         "このセッションではまだ何も実行されていません"))
-            } else if chat.loaded, chat.messages.isEmpty, sent.isEmpty, !running {
+            } else if chat.loaded, chat.messages.isEmpty, window.outgoing.isEmpty, !running {
                 EmptyNote(
                     lang.t(
                         "Nothing was said in this session yet", "このセッションではまだ何も発言されていません"
                     ))
             } else {
                 ConversationColumn(
-                    entries: shown, sent: sent,
+                    entries: shown, sent: window.outgoing,
                     turns: execution ? Turn.starting(in: entries) : [:],
                     cursor: ConversationCursor(window), move: model.desk.moves[window.id],
                     execution: execution, actions: actions
@@ -58,9 +53,6 @@ struct ConversationView: View {
         )
         .onChange(of: known.blocks, initial: true) { _, blocks in
             model.desk.setBlocks(blocks, of: ref)
-        }
-        .onChange(of: [chat.messages.count, running ? 1 : 0]) {
-            model.desk.settleSent(of: ref, in: chat.messages, working: running)
         }
         .environment(\.openURL, OpenURLAction(handler: open))
     }
@@ -158,7 +150,8 @@ extension ConversationCursor {
 /// desk's cursor stands on one block of it, or on a step in one.
 struct ConversationColumn: View, Equatable {
     let entries: [Entry]
-    var sent: [DeskModel.SentMessage] = []
+    /// What was sent and is not among them yet.
+    var sent: [DeskOutgoing] = []
     var turns: [UInt64: Turn] = [:]
     let cursor: ConversationCursor
     var move: DeskModel.ConversationMove?
@@ -198,9 +191,17 @@ struct ConversationColumn: View, Equatable {
                             row(entry, in: drawn)
                         }
                         if drawn.to == nil {
-                            ForEach(sent, id: \.at) { message in
-                                UserMessage(text: message.text, files: message.files) {
-                                    show($0.path)
+                            ForEach(sent, id: \.key) { message in
+                                VStack(alignment: .trailing, spacing: 0) {
+                                    UserMessage(
+                                        text: message.text, files: message.files.map(TileFile.init)
+                                    ) { show($0.path) }
+                                    if message.waits {
+                                        WaitingLine {
+                                            actions.click(
+                                                .takeBack(window: cursor.window, key: message.key))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -679,6 +680,24 @@ private struct UserMessage: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Under a message that waits for its machine: that it does, and the way back
+/// into the composer.
+private struct WaitingLine: View {
+    let takeBack: () -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: Space.x6) {
+            Icon(.clock, size: Size.smallIcon).foregroundStyle(theme.secondary)
+            DetailText(lang.t("Sends once connected", "接続したら送信"))
+            IconButton(
+                icon: .undo, label: lang.t("Put back into the message", "入力欄に戻す"),
+                action: takeBack)
+        }
     }
 }
 

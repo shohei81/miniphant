@@ -87,6 +87,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>af` | `agent.attach` | Choose files to send along |
 | `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
 | `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
+| `<leader>ae` | `agent.take_back` | Put the last message that waits for its machine back into the composer |
 | `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
 | `<leader>ao` | `session.overview` | All sessions of all machines, in groups by what they do ([below](#the-overview)) |
 | `<leader>fb` | `session.find` | Find a session on any machine, or an earlier conversation |
@@ -232,6 +233,12 @@ What you write stays with its session until you send it, also when you go
 elsewhere or quit. You can write to an agent while it starts: `Enter` then sends
 the message as soon as it is there, wherever you are. When it does not start,
 the message waits in the composer of the next one, for you to send.
+
+It sends without a connection, too. The message then stands at the end of the
+conversation and says *Sends once connected*; `<leader>ae` or the button beside it
+puts it back into the composer, the last one first. One that waited for an hour, or
+that the agent did not take, comes back there with the reason. What waits when you
+quit is in the composer the next time.
 
 **Insert**, where it starts:
 

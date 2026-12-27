@@ -432,7 +432,9 @@ last. A conversation shorter than its window stands at the bottom, right over
 the composer. An agent the hub cannot read as a conversation is its terminal
 instead.
 
-- Your message at the right on the bubble colour, radius 16, at most 78 %.
+- Your message at the right on the bubble colour, radius 16, at most 78 %. While it
+  waits for its machine there is a quiet row under it, secondary 12: `clock` (14),
+  *Sends once connected* and `undo-2`, which puts it back into the composer.
 - What was sent along stands above it, 6 apart, as **tiles** 56 high, radius 8, 8
   apart, that wrap: pictures in their own proportions, 40 to 96 wide, a hairline
   inside; other files on the fill, at most 220 wide, with the icon of the type

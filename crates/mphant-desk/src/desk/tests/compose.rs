@@ -42,7 +42,7 @@ impl App {
     }
 
     /// The same, writing.
-    fn writing() -> Self {
+    pub(super) fn writing() -> Self {
         let mut app = Self::talk();
         app.keys("i");
         app
@@ -58,7 +58,7 @@ impl App {
         self.window().composer.expect("there is a composer")
     }
 
-    fn field(&self) -> String {
+    pub(super) fn field(&self) -> String {
         self.composer().text
     }
 
@@ -238,9 +238,12 @@ fn what_was_sent_before_comes_back() {
         ..Block::default()
     };
     app.desk.set_blocks(&mac("1"), 0, vec![said]);
-    for text in ["one", "two\nlines"] {
+    for (key, text) in [(1, "one"), (2, "two\nlines")] {
         app.writes(text);
         app.keys("<CR>");
+        app.desk.sent(&mac("1"), key);
+        app.desk.set_prompts(&mac("1"), &[(key, true)]);
+        app.desk.set_prompts(&mac("1"), &[]);
     }
     app.writes("new");
     app.keys("<Up>");
@@ -653,27 +656,6 @@ fn a_draft_stays_with_its_session() {
     assert_eq!(app.field(), "for one");
     let app = App::from(Desk::new(Some(&app.desk.save())));
     assert_eq!(app.field(), "for one");
-}
-
-#[test]
-fn a_message_that_was_not_sent_comes_back() {
-    let mut app = App::writing();
-    app.writes("important");
-    app.keys("<CR>");
-    app.desk.unsent(&mac("1"), "important", "the hub is gone");
-    assert_eq!(app.field(), "important");
-    assert_eq!(app.message(), "the hub is gone");
-    app.keys("<CR>");
-    app.writes("next");
-    app.desk.unsent(&mac("1"), "important", "the hub is gone");
-    assert_eq!(app.field(), "important\nnext");
-
-    let mut away = machines();
-    away[0].connected = false;
-    app.machines(away);
-    assert_eq!(app.keys("<CR>"), []);
-    assert_eq!(app.message(), "mac is not connected");
-    assert_eq!(app.field(), "important\nnext");
 }
 
 #[test]
@@ -1245,7 +1227,9 @@ fn no_empty_line_is_left_in_the_field() {
     assert_eq!(app.keys("<CR>"), []);
     assert_eq!(app.field(), "");
     app.keys("<S-CR>");
-    app.desk.unsent(&mac("1"), "again", "the hub is gone");
+    app.writes("again");
+    app.keys("<CR><S-CR>");
+    app.desk.returned(&mac("1"), &[], None);
     assert_eq!(app.field(), "again");
     // More than one line is a paste.
     app.keys("<C-c>");

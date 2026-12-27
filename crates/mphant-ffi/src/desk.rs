@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use mphant_client::{StartOptions, StepDetail, WantsIn};
+use mphant_client::{StartOptions, StepDetail, Unsent, WaitingPrompt, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
@@ -49,6 +49,7 @@ pub type DeskMoreTabs = mphant_desk::MoreTabs;
 pub type DeskNearby = mphant_desk::Nearby;
 pub type DeskOffers = mphant_desk::Offers;
 pub type DeskOptions = mphant_desk::config::Options;
+pub type DeskOutgoing = mphant_desk::Outgoing;
 pub type DeskPaint = mphant_desk::Paint;
 pub type DeskPaintedSpan = mphant_desk::Span;
 pub type DeskPart = mphant_desk::Part;
@@ -683,6 +684,12 @@ pub enum DeskClick {
         window: u32,
         path: String,
     },
+    /// On the button of a message that waits for its machine, by
+    /// [`DeskOutgoing::key`]: puts it back into the composer.
+    TakeBack {
+        window: u32,
+        key: u64,
+    },
     CloseWindow {
         window: u32,
     },
@@ -908,12 +915,17 @@ pub enum DeskEffect {
         query: String,
     },
     /// Sends a message, a command or attachments' paths to the agent, in
-    /// place of what stands in its own field. When that fails:
-    /// [`Desk::unsent`].
+    /// place of what stands in its own field: now, or once its machine is
+    /// there again ([`crate::Hub::send_prompt`]). Then at once [`Desk::sent`]
+    /// with the key it goes by, and [`Desk::set_prompts`] and
+    /// [`Desk::returned`] with what becomes of it.
     Send {
         session: DeskSessionRef,
         text: String,
     },
+    /// Takes back a message that waits for its machine, if it has not gone out
+    /// by now ([`crate::Hub::cancel_prompt`]): [`Desk::set_prompts`] tells.
+    TakeBack { session: DeskSessionRef, key: u64 },
     /// Stops what the agent does now.
     Stop(DeskSessionRef),
     /// Presses keys in the session's terminal, written as the protocol
@@ -1131,6 +1143,9 @@ pub struct DeskWindow {
     pub top: u32,
     /// Where the cursor is in them, when it is drawn.
     pub cursor: Option<DeskPosition>,
+    /// What was sent and is not in the conversation yet, in order: drawn at its
+    /// end.
+    pub outgoing: Vec<DeskOutgoing>,
     /// The field under a conversation.
     pub composer: Option<DeskComposer>,
     /// Stands in the composer's place.
@@ -1139,6 +1154,18 @@ pub struct DeskWindow {
     pub activity: Option<String>,
     /// The agent's terminal over the conversation.
     pub popup: Option<DeskPopup>,
+}
+
+/// A message on its way into a conversation, drawn like one that is in it.
+#[uniffi::remote(Record)]
+pub struct DeskOutgoing {
+    /// Tells it from the others.
+    pub key: u64,
+    pub text: String,
+    pub files: Vec<DeskAttachment>,
+    /// It is sent once its machine is connected: says so, with a button that
+    /// puts it back into the composer ([`DeskClick::TakeBack`]).
+    pub waits: bool,
 }
 
 /// What a window shows, in one line.
@@ -2074,10 +2101,38 @@ impl Desk {
         self.desk().took_along(draft, &path);
     }
 
-    /// An [`DeskEffect::Send`] failed: the text comes back into the
-    /// composer.
-    pub fn unsent(&self, session: DeskSessionRef, text: String, problem: String) {
-        self.desk().unsent(&session, &text, &problem);
+    /// The [`DeskEffect::Send`] to this session that was carried out just now
+    /// goes by this key.
+    pub fn sent(&self, session: DeskSessionRef, key: u64) {
+        self.desk().sent(&session, key);
+    }
+
+    /// What [`crate::PromptListener::waiting`] says of a session.
+    pub fn set_prompts(
+        &self,
+        session: DeskSessionRef,
+        prompts: Vec<WaitingPrompt>,
+    ) -> DeskResponse {
+        let prompts: Vec<_> = prompts.iter().map(|one| (one.key, one.sent)).collect();
+        self.desk().set_prompts(&session, &prompts)
+    }
+
+    /// What [`crate::PromptListener::returned`] says of a session, and of an
+    /// [`DeskEffect::Send`] that got no key: the messages are in the composer
+    /// again. No reason when only the app let go of the connection they waited
+    /// for.
+    pub fn returned(
+        &self,
+        session: DeskSessionRef,
+        keys: Vec<u64>,
+        why: Option<Unsent>,
+    ) -> DeskResponse {
+        let why = why.map(|why| match why {
+            Unsent::Refused { reason } => mphant_desk::Unsent::Refused { reason },
+            Unsent::Late => mphant_desk::Unsent::Late,
+            Unsent::Unknown => mphant_desk::Unsent::Unknown,
+        });
+        self.desk().returned(&session, &keys, why)
     }
 
     /// Answers [`DeskEffect::Load`] and [`DeskEffect::Freeze`]. A window that

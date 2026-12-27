@@ -95,6 +95,7 @@ impl Desk {
                     lines: text.map_or(0, |text| text.count()),
                     top: text.map_or(0, |text| text.top()),
                     cursor: text.and_then(|text| text.cursor()),
+                    outgoing: self.outgoing(pane),
                     composer: self.composer(pane),
                     question: self.card(pane),
                     activity: self.activity(pane),

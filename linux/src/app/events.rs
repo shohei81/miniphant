@@ -7,7 +7,7 @@ use std::time::Duration;
 use gtk::glib;
 use mphant_client::hosts::HostError;
 use mphant_client::{Error, Notice, Status};
-use mphant_desk::SessionRef;
+use mphant_desk::{SessionRef, Unsent};
 use mphant_protocol::Session;
 
 use super::App;
@@ -81,6 +81,7 @@ impl App {
                 });
                 drop(state);
                 self.withdraw(&id, gone.iter().map(|s| s.id.as_str()));
+                self.desk.borrow_mut().parted(&id);
                 self.machines_changed();
             }
             Event::Machine(snapshot) => {
@@ -131,6 +132,27 @@ impl App {
                 if begins {
                     self.settle_soon(of);
                 }
+            }
+            Event::Prompts(session, prompts) => {
+                let of = machine.session_ref(&session);
+                drop(state);
+                let prompts: Vec<_> = prompts.iter().map(|one| (one.key, one.sent)).collect();
+                let response = self.desk.borrow_mut().set_prompts(&of, &prompts);
+                self.respond(response);
+            }
+            Event::Returned(session, prompts, why) => {
+                let of = machine.session_ref(&session);
+                drop(state);
+                let keys: Vec<_> = prompts.iter().map(|one| one.key).collect();
+                let why = match why {
+                    mphant_client::Unsent::Refused { reason } => Unsent::Refused {
+                        reason: hub::sentence(&reason),
+                    },
+                    mphant_client::Unsent::Late => Unsent::Late,
+                    mphant_client::Unsent::Unknown => Unsent::Unknown,
+                };
+                let response = self.desk.borrow_mut().returned(&of, &keys, Some(why));
+                self.respond(response);
             }
             Event::NoticesSeen(notices) => {
                 drop(state);

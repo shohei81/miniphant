@@ -20,6 +20,7 @@
 //! | `agent.stop` `agent.commands` | `<leader>as` `<leader>a/` |
 //! | `agent.attach` `agent.dialog`: its own screen | `<leader>af` `<leader>ap` |
 //! | `agent.steps`: all it did | `<leader>ax` |
+//! | `agent.take_back`: a message that waits for its machine | `<leader>ae` |
 //! | `agent.model`: another model, effort or agent | `<leader>am` |
 //! | `session.overview`: all of them, in groups | `<leader>ao` |
 //! | `session.find` `session.last` | `<leader>fb` `<leader>al` |
@@ -194,6 +195,7 @@ impl Spec {
             "agent.attach" => "paperclip",
             "agent.dialog" => "app-window",
             "agent.steps" => "activity",
+            "agent.take_back" => "undo-2",
             "agent.model" => "bot",
             "session.resume" => "history",
             "session.reopen" => "undo-2",
@@ -311,6 +313,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.attach", &["<leader>af"], "Attach files", "ファイルを添付"),
     spec("agent.dialog", &["<leader>ap"], "Agent's own screen", "エージェントの画面を開く"),
     spec("agent.steps", &["<leader>ax"], "Everything the agent did", "エージェントの実行内容"),
+    spec("agent.take_back", &["<leader>ae"], "Put a message that waits back to edit it", "送信待ちのメッセージを入力欄に戻す"),
     spec("agent.model", &["<leader>am"], "Change model, effort or agent", "モデル・エフォート・エージェントを変える"),
     spec("session.overview", &["<leader>ao"], "Overview of all sessions", "全セッションの一覧"),
     spec("session.find", &["<leader>fb"], "Find session", "セッションを探す"),

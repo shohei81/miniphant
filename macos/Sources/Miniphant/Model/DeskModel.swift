@@ -22,29 +22,6 @@ final class DeskModel {
     /// The latest place each conversation was asked to go to.
     private(set) var moves: [UInt32: ConversationMove] = [:]
 
-    /// Messages that were sent and are not in the conversation yet: an agent
-    /// writes its transcript when it gets to it, some only once they answer.
-    private(set) var sent: [SessionRef: [SentMessage]] = [:]
-
-    struct SentMessage: Equatable {
-        let text: String
-        var files: [TileFile] = []
-        /// The user's last message before it.
-        let after: UInt64
-        var at = Date()
-
-        /// Those of them the conversation does not have: each message of the
-        /// user in it stands for the first one sent before it. One the agent
-        /// took nowhere goes once it is at rest.
-        static func missing(
-            _ sent: [SentMessage], in messages: [ChatMessage], working: Bool
-        ) -> [SentMessage] {
-            guard let first = sent.first else { return [] }
-            let arrived = messages.filter { $0.role == .user && $0.seq > first.after }.count
-            return sent.dropFirst(arrived).filter { working || $0.at.timeIntervalSinceNow > -3 }
-        }
-    }
-
     struct ConversationMove: Equatable {
         enum Goal: Equatable {
             case by(DeskScroll)
@@ -534,7 +511,8 @@ final class DeskModel {
 
     /// The focused window, while it has the keyboard.
     private var focusedWindow: DeskWindow? {
-        guard !shown.sidebar.focused, !app.welcoming, shown.mode != .prompt, shown.mode != .pick else {
+        guard !shown.sidebar.focused, !app.welcoming, shown.mode != .prompt, shown.mode != .pick
+        else {
             return nil
         }
         return shown.windows.first(where: \.focused)
@@ -655,6 +633,9 @@ final class DeskModel {
             find(query, text: text, in: session, ask: ask)
         case .send(let session, let text):
             send(text, to: session)
+        case .takeBack(let session, let key):
+            guard let machine = app.machine(id: session.machine) else { return }
+            Task { _ = await machine.takeBack(prompt: key) }
         case .stop(let session):
             command(on: session) { try await $0.stop(session: session.session) }
         case .press(let session, let keys):
@@ -831,44 +812,28 @@ final class DeskModel {
 
     // MARK: - Messages to agents
 
+    /// Hands a message to the machine's connection, which sends it now or once
+    /// the machine is there again.
     private func send(_ text: String, to session: DeskSessionRef) {
-        guard let machine = app.machine(id: session.machine) else {
-            desk.unsent(session: session, text: text, problem: notReached)
-            return
-        }
-        let ref = SessionRef(machine: machine.id, session: session.session)
-        // Commands never show up among the messages.
-        let before = machine.sessionChat(for: ref.session).messages.last { $0.role == .user }
-        // The desk writes the paths of the files over the text.
-        let files = (shown.windows.first { $0.view.session == session && $0.composer != nil }?
-            .composer?.attachments ?? []).map(TileFile.init)
-        var words = text[...]
-        for file in files where words.hasPrefix(file.path) {
-            words = words.dropFirst(file.path.count).drop(while: \.isNewline)
-        }
-        let message = SentMessage(
-            text: String(words), files: files,
-            after: max(before?.seq ?? 0, sent[ref]?.last?.after ?? 0))
-        if !text.hasPrefix("/"), !text.hasPrefix("!") {
-            sent[ref, default: []].append(message)
-        }
-        Task {
-            do {
-                try await machine.prompt(text, session: session.session)
-            } catch {
-                sent[ref]?.removeAll { $0 == message }
-                desk.unsent(session: session, text: text, problem: error.userMessage)
-                refresh()
-            }
+        do {
+            guard let machine = app.machine(id: session.machine) else { throw NotReached() }
+            desk.sent(
+                session: session, key: try machine.sendPrompt(text, session: session.session))
+        } catch {
+            _ = desk.returned(session: session, keys: [], why: .refused(reason: notReached))
         }
     }
 
-    /// Forgets what was sent to a session once its conversation has it all.
-    func settleSent(of ref: SessionRef, in messages: [ChatMessage], working: Bool) {
-        guard let sent = sent[ref] else { return }
-        if SentMessage.missing(sent, in: messages, working: working).isEmpty {
-            self.sent[ref] = nil
-        }
+    private struct NotReached: Error {}
+
+    /// The prompts to a session its hub has not answered yet.
+    func prompts(_ prompts: [WaitingPrompt], to session: SessionRef) {
+        carryOut(desk.setPrompts(session: session.desk, prompts: prompts))
+    }
+
+    /// Prompts that are not sent any more, and why.
+    func returned(_ prompts: [WaitingPrompt], to session: SessionRef, why: Unsent?) {
+        carryOut(desk.returned(session: session.desk, keys: prompts.map(\.key), why: why))
     }
 
     private func askCommands(of session: DeskSessionRef) {

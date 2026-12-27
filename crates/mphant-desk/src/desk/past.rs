@@ -136,9 +136,9 @@ impl Desk {
 
     /// With what is written to the agent now.
     fn push_ended(&mut self, mut ended: Ended) {
-        let draft = self.drafts.get(&ended.session);
-        let draft = draft.filter(|_| ended.run.is_some());
-        ended.draft = draft.and_then(Draft::saved).or(ended.draft);
+        let is_agent = ended.run.is_some();
+        let draft = is_agent.then(|| self.kept(&ended.session)).flatten();
+        ended.draft = draft.or(ended.draft);
         self.ended.push_front(ended);
     }
 

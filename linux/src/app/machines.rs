@@ -163,6 +163,7 @@ impl App {
             (None, _) => Client::start(login.clone(), device, forward),
         };
         machine.reset_for(login, Arc::new(client), generation);
+        self.desk.borrow_mut().parted(id);
         // Only this computer is where the app is.
         if machine.is_local()
             && let Some(client) = &machine.client

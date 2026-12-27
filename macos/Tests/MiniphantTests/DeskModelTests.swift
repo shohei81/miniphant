@@ -9,13 +9,13 @@ import Testing
 private final class StartingHub: Hub, @unchecked Sendable {
     private let opening = Guarded<CheckedContinuation<OpenedSession, any Error>?>(nil)
     private let files = Guarded<[String]>([])
-    private let said = Guarded<[String]>([])
+    private let said = Guarded<[(prompt: WaitingPrompt, to: any PromptListener)]>([])
     private let steps = Guarded(0)
     private let terminal = Guarded<(any TerminalPipeListener)?>(nil)
 
     var isAsked: Bool { opening.withLock { $0 != nil } }
     var uploaded: [String] { files.withLock { $0 } }
-    var prompts: [String] { said.withLock { $0 } }
+    var prompts: [String] { said.withLock { $0.map(\.prompt.text) } }
     var shown: (any TerminalPipeListener)? { terminal.withLock { $0 } }
 
     func open(_ session: String) {
@@ -43,8 +43,24 @@ private final class StartingHub: Hub, @unchecked Sendable {
         return "/home/me/.mphant/uploads/\(name)"
     }
 
-    override func prompt(session: String, text: String) async throws {
-        said.withLock { $0.append(text) }
+    override func sendPrompt(
+        session: String, text: String, listener: any PromptListener
+    ) -> UInt64 {
+        said.withLock {
+            let key = UInt64($0.count + 1)
+            $0.append((WaitingPrompt(key: key, text: text, sent: false), listener))
+            listener.waiting(prompts: $0.map(\.prompt))
+            return key
+        }
+    }
+
+    override func cancelPrompt(key: UInt64) async -> Bool {
+        said.withLock {
+            guard let at = $0.firstIndex(where: { $0.prompt.key == key }) else { return false }
+            let listener = $0.remove(at: at).to
+            listener.waiting(prompts: $0.map(\.prompt))
+            return true
+        }
     }
 
     override func terminalPipe(
@@ -59,7 +75,11 @@ private final class StartingHub: Hub, @unchecked Sendable {
     ) async throws -> [ChatMessage] { [] }
 
     override func stepDetail(session: String, seq: UInt64) async throws -> StepDetail {
-        StepDetail(input: "ls", output: "read \(steps.withLock { $0 += 1; return $0 })", cut: false)
+        let read = steps.withLock {
+            $0 += 1
+            return $0
+        }
+        return StepDetail(input: "ls", output: "read \(read)", cut: false)
     }
 
     override func agentCommands(session: String) async throws -> [AgentCommand] { [] }
@@ -111,6 +131,10 @@ private struct App {
                 name: "box", protocol: 1, version: nil, control: true, sessions: sessions))
     }
 
+    func loseConnection() {
+        observer.statusChanged(status: .retrying(reason: "gone"))
+    }
+
     func close() {
         for key in ["desk", "machines"] { UserDefaults.standard.removeObject(forKey: key) }
         try? FileManager.default.removeItem(at: home)
@@ -128,6 +152,36 @@ private func agent(_ id: String) -> Session {
         id: id, agent: "claude", name: "site", status: .idle, title: nil, cwd: "/home/me/site",
         chat: true, repo: nil, branch: nil, activeAt: nil, changes: nil, conversation: nil,
         model: nil, effort: nil, pinned: false)
+}
+
+@MainActor
+@Test func whatWaitsForTheMachineIsTakenBackAndSurvivesANewConnection() async throws {
+    let app = try await App()
+    defer { app.close() }
+    let desk = app.desk
+    app.tell(sessions: [agent("7")])
+    try await wait { app.machine.session(id: "7") != nil }
+    let session = DeskSessionRef(machine: app.machine.id.uuidString, session: "7")
+    desk.open(try #require(SessionRef(session)))
+    func window() throws -> DeskWindow { try #require(desk.shown.windows.first) }
+    app.loseConnection()
+    try await wait { app.machine.state != .connected }
+    for text in ["one", "two"] {
+        desk.written(try window().id, text, cursor: 3)
+        desk.click(.send(window: try window().id))
+    }
+    try await wait { (try? window().outgoing.map(\.waits)) == [true, true] }
+    #expect(try window().outgoing.map(\.text) == ["one", "two"])
+    #expect(app.hub.prompts == ["one", "two"])
+
+    let first = try #require(try window().outgoing.first)
+    desk.click(.takeBack(window: try window().id, key: first.key))
+    try await wait { (try? window().composer?.text) == "one" }
+    #expect(try window().outgoing.map(\.text) == ["two"])
+
+    app.machine.disconnect()
+    #expect(try window().outgoing == [])
+    #expect(try window().composer?.text == "two\n\none")
 }
 
 @MainActor

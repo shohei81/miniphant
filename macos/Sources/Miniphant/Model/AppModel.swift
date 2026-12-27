@@ -578,6 +578,12 @@ final class AppModel {
             let snapshot = self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
         }
+        machine.onPrompts = { [weak self, id = machine.id] session, prompts in
+            self?.desk.prompts(prompts, to: SessionRef(machine: id, session: session))
+        }
+        machine.onReturned = { [weak self, id = machine.id] session, prompts, why in
+            self?.desk.returned(prompts, to: SessionRef(machine: id, session: session), why: why)
+        }
         machine.onReset = { [weak self, weak machine] in
             guard let self, let machine else { return }
             self.plan { $0.machineGone(machine.id) }

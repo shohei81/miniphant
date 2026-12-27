@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{glib, pango};
 use mphant_client::steps;
-use mphant_desk::{Attachment, Block, Scroll, Step, StepDetail, StepKind, Window};
+use mphant_desk::{Attachment, Block, Outgoing, Scroll, Step, StepDetail, StepKind, Window};
 use mphant_protocol::{ChatMessage, MessageFile, Role};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
@@ -454,6 +454,8 @@ pub enum Act<'a> {
     Link(&'a str),
     /// Clicked on a file that was sent, by its path.
     File(String),
+    /// Wants a message back that waits to be sent, by its key.
+    TakeBack(u64),
     /// Scrolled: the block or the step that is in the middle now.
     Middle(u64),
 }
@@ -477,6 +479,9 @@ pub struct Conversation {
     column: gtk::Box,
     note: gtk::Box,
     drawn: RefCell<Vec<Drawn>>,
+    /// Below them, what was sent and is not in the conversation yet.
+    outgoing: gtk::Box,
+    sent: RefCell<Vec<Outgoing>>,
     /// What `drawn` was made from: the log's revision, and whether its last
     /// turn went on.
     log: Cell<Option<(u64, bool)>>,
@@ -572,6 +577,9 @@ impl Conversation {
         note.add_css_class("block");
         content.append(&note);
         content.append(&column);
+        let outgoing = widgets::vbox(14);
+        outgoing.set_visible(false);
+        content.append(&outgoing);
         let root = gtk::ScrolledWindow::new();
         root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         let page = Column::new(&content);
@@ -584,6 +592,8 @@ impl Conversation {
             column,
             note,
             drawn: RefCell::default(),
+            outgoing,
+            sent: RefCell::default(),
             log: Cell::new(None),
             marks: RefCell::default(),
             images,
@@ -647,6 +657,9 @@ impl Conversation {
         reading: bool,
         detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
     ) {
+        if *self.sent.borrow() != window.outgoing {
+            self.show_outgoing(&window.outgoing);
+        }
         let now = Some((log.revision, running));
         let is_new = self.log.replace(now) != now;
         if is_new {
@@ -675,6 +688,39 @@ impl Conversation {
         }
         if let Some(step) = reveals {
             self.reveal(step);
+        }
+    }
+
+    /// Draws what was sent and is not in the conversation yet.
+    fn show_outgoing(&self, sent: &[Outgoing]) {
+        widgets::clear(&self.outgoing);
+        for one in sent {
+            let block = widgets::vbox(4);
+            block.add_css_class("block");
+            block.append(&self.said(&one.text, &one.files));
+            if one.waits {
+                let line = widgets::hbox(6);
+                line.add_css_class("detail");
+                line.set_halign(gtk::Align::End);
+                line.append(&Icon::new("clock", 14));
+                let words = tr("Sends once connected", "接続したら送信");
+                line.append(&widgets::label(words, &[]));
+                let words = tr("Put back into the message", "入力欄に戻す");
+                let back = widgets::icon_button("undo-2", words);
+                back.set_focusable(false);
+                let (key, acts) = (one.key, self.acts.clone());
+                back.connect_clicked(move |_| acts(Act::TakeBack(key)));
+                line.append(&back);
+                block.append(&line);
+            }
+            self.outgoing.append(&block);
+        }
+        self.outgoing.set_visible(!sent.is_empty());
+        self.sent.replace(sent.to_vec());
+        if !sent.is_empty() {
+            // What was just sent is looked at, wherever one was.
+            self.following.set(true);
+            self.place(f64::MAX);
         }
     }
 
@@ -791,7 +837,10 @@ impl Conversation {
 
     fn draw_message(&self, message: &ChatMessage) -> (gtk::Widget, Body) {
         let widget = match message.role {
-            Role::User => self.said_by_user(message).upcast(),
+            Role::User => {
+                let files: Vec<Attachment> = message.files.iter().map(attachment).collect();
+                self.said(&message.text, &files).upcast()
+            }
             Role::Agent => {
                 let reply = Markdown::new(self.images.whole.clone());
                 let acts = self.acts.clone();
@@ -821,20 +870,19 @@ impl Conversation {
     }
 
     /// Your message at the right, the files that went with it over it.
-    fn said_by_user(&self, message: &ChatMessage) -> gtk::Box {
-        if message.files.is_empty() {
-            return bubble(&message.text);
+    fn said(&self, text: &str, files: &[Attachment]) -> gtk::Box {
+        if files.is_empty() {
+            return bubble(text);
         }
         let both = widgets::vbox(6);
-        let files: Vec<Attachment> = message.files.iter().map(attachment).collect();
         let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
         let acts = self.acts.clone();
         let open: tiles::Act = Rc::new(move |at| acts(Act::File(paths[at as usize].clone())));
-        let tiles = tiles::view(&files, Some(&self.images.small), &open, None);
+        let tiles = tiles::view(files, Some(&self.images.small), &open, None);
         tiles.set_align(1.0);
         both.append(&tiles);
-        if !message.text.is_empty() {
-            both.append(&bubble(&message.text));
+        if !text.is_empty() {
+            both.append(&bubble(text));
         }
         both
     }

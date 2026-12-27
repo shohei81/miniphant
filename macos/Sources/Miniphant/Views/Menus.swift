@@ -63,6 +63,7 @@ struct Menus: Commands {
             Item(model: model, name: "session.find", key: "k")
             Item(model: model, name: "agent.waiting", key: "j")
             Item(model: model, name: "agent.model")
+            Item(model: model, name: "agent.take_back")
             Divider()
             Item(model: model, name: "session.previous", key: .upArrow, [.command, .option])
             Item(model: model, name: "session.next", key: .downArrow, [.command, .option])

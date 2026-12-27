@@ -129,6 +129,7 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         lines,
         top,
         cursor,
+        outgoing: Vec::new(),
         composer: None,
         question: None,
         activity: None,

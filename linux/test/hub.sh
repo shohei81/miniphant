@@ -83,6 +83,7 @@ if [ "${1:-}" = later ]; then
 elif ! pgrep -x mphd >/dev/null; then
     ln -sf "$bin/mphd" "$HOME/.local/bin/mphd"
     setsid "$bin/mphd" >/tmp/hub.log 2>&1 </dev/null &
+    echo $! >/tmp/hub.pid
     until [ -s "$MPHANT_HOME/listen" ]; do sleep 0.2; done
 fi
 # Other machines, each with a hub of its own, named by what `hostname` says:

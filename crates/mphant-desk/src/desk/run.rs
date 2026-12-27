@@ -106,6 +106,7 @@ impl Desk {
         | Click::Step { window, .. }
         | Click::File { window, .. }
         | Click::Attachment { window, .. }
+        | Click::TakeBack { window, .. }
         | Click::Split { window }
         | Click::Run { window, .. }
         | Click::Compose { window, .. }
@@ -158,6 +159,7 @@ impl Desk {
                 }
             }
             Click::Attachment { path, .. } => self.open_beside(path, &mut out),
+            Click::TakeBack { key, .. } => self.take_back(Some(key), &mut out),
             Click::CloseWindow { window } => self.close_window(window),
             Click::Split { .. } => self.split_view(Where::Right, &mut out),
             Click::Tab { index } => self.select_tab(index as usize),
@@ -273,6 +275,7 @@ impl Desk {
             "agent.attach" => self.attach(out),
             "agent.dialog" => self.open_dialog(),
             "agent.steps" => self.show_steps(out),
+            "agent.take_back" => self.take_back(None, out),
             "agent.model" => self.pick_change(StripPart::Model, out),
             "session.overview" => self.show_overview(out),
             "session.find" => self.pick_session(out),

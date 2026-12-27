@@ -398,22 +398,3 @@ func aDraftStaysWhereItWasScrolledUntilItChanges(insert: Bool) async throws {
     #expect(ChoiceRow.read("1M context (recommended) for this") == ("1M context  for this", true))
     #expect(ChoiceRow.read("Yes, and don't ask again") == ("Yes, and don't ask again", false))
 }
-
-@Test func whatWasSentShowsUntilTheConversationHasIt() {
-    func said(_ seq: UInt64, _ role: ChatRole) -> ChatMessage {
-        ChatMessage(
-            seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil,
-            files: [])
-    }
-    let sent = ["one", "two"].map { DeskModel.SentMessage(text: $0, after: 4) }
-    func missing(_ messages: [ChatMessage], working: Bool = true) -> [String] {
-        DeskModel.SentMessage.missing(sent, in: messages, working: working).map(\.text)
-    }
-    #expect(missing([said(4, .user), said(5, .agent)]) == ["one", "two"])
-    #expect(missing([said(4, .user), said(6, .user)]) == ["two"])
-    #expect(missing([said(6, .user), said(9, .user)]) == [])
-    // An agent at rest took a message of a while ago nowhere.
-    let old = DeskModel.SentMessage(text: "old", after: 4, at: Date(timeIntervalSinceNow: -60))
-    #expect(DeskModel.SentMessage.missing([old], in: [], working: false).isEmpty)
-    #expect(DeskModel.SentMessage.missing([old], in: [], working: true) == [old])
-}

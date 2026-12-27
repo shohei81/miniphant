@@ -753,6 +753,12 @@ pub enum Click {
         window: WindowId,
         path: String,
     },
+    /// On the button of a message that waits for its machine, by
+    /// [`Outgoing::key`]: puts it back into the composer.
+    TakeBack {
+        window: WindowId,
+        key: u64,
+    },
     CloseWindow {
         window: WindowId,
     },
@@ -974,9 +980,13 @@ pub enum Effect {
         query: String,
     },
     /// Sends a message, a command or attachments' paths to the agent, in
-    /// place of what stands in its own field. When that fails:
-    /// [`Desk::unsent`].
+    /// place of what stands in its own field: now, or once its machine is
+    /// there again. Then at once [`Desk::sent`] with the key it goes by, and
+    /// [`Desk::set_prompts`] and [`Desk::returned`] with what becomes of it.
     Send { session: SessionRef, text: String },
+    /// Takes back a message that waits for its machine, if it has not gone out
+    /// by now: [`Desk::set_prompts`] tells.
+    TakeBack { session: SessionRef, key: u64 },
     /// Stops what the agent does now.
     Stop(SessionRef),
     /// Presses keys in the session's terminal, written as the protocol
@@ -1073,6 +1083,17 @@ pub enum Effect {
     },
     /// Leaves the app. Sessions go on.
     Quit,
+}
+
+/// Why a prompt was not sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsent {
+    /// The hub, or the app, refused it, for this reason in words.
+    Refused { reason: String },
+    /// It waited for an hour.
+    Late,
+    /// It went out, and the connection broke before the answer.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1196,6 +1217,9 @@ pub struct Window {
     pub top: u32,
     /// Where the cursor is in them, when it is drawn.
     pub cursor: Option<Position>,
+    /// What was sent and is not in the conversation yet, in order: drawn at its
+    /// end.
+    pub outgoing: Vec<Outgoing>,
     /// The field under a conversation.
     pub composer: Option<Composer>,
     /// Stands in the composer's place.
@@ -1204,6 +1228,18 @@ pub struct Window {
     pub activity: Option<String>,
     /// The agent's terminal over the conversation.
     pub popup: Option<Popup>,
+}
+
+/// A message on its way into a conversation, drawn like one that is in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outgoing {
+    /// Tells it from the others.
+    pub key: u64,
+    pub text: String,
+    pub files: Vec<Attachment>,
+    /// It is sent once its machine is connected: says so, with a button that
+    /// puts it back into the composer ([`Click::TakeBack`]).
+    pub waits: bool,
 }
 
 /// What a window shows, in one line.

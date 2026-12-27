@@ -163,6 +163,7 @@ impl Desk {
         let all = self.blocks.entry(session.clone()).or_default();
         let same = same.min(all.len());
         let old = all.split_off(same);
+        let is_another = same == 0 && !old.is_empty();
         let changed = [old.first(), blocks.first()].into_iter().flatten();
         let first = changed.map(|block| block.seq).min().unwrap_or(u64::MAX);
         all.extend(blocks);
@@ -201,6 +202,9 @@ impl Desk {
                     details.remove(&seq);
                 }
             }
+        }
+        if is_another {
+            self.renumbered(|other| other == session);
         }
     }
 

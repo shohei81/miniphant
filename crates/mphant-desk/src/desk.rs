@@ -5,6 +5,7 @@ mod connect;
 mod end;
 mod keys;
 mod options;
+mod outbox;
 mod overview;
 mod past;
 mod pick;
@@ -38,6 +39,7 @@ use connect::{Adding, Invite};
 use end::Ending;
 use keys::{Hold, Sequence};
 use options::{Preview, Written};
+use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use start::Memory;
@@ -127,6 +129,8 @@ pub struct Desk {
 
     /// What is written to each agent and not sent.
     drafts: HashMap<SessionRef, Draft>,
+    /// What was sent to each of them and its conversation does not have yet.
+    posted: HashMap<SessionRef, Vec<Posted>>,
     /// Written for sessions that did not start, the last one last, for the
     /// next ones.
     spare: Vec<Draft>,
@@ -530,6 +534,7 @@ impl Desk {
                 .into_iter()
                 .map(|(session, draft)| (session, draft.into()))
                 .collect(),
+            posted: HashMap::new(),
             spare: Vec::new(),
             agent_commands: HashMap::new(),
             nearby: Vec::new(),
@@ -578,12 +583,12 @@ impl Desk {
             .map(|(session, chat)| (session.clone(), *chat))
             .collect();
         chats.sort_by(|(a, _), (b, _)| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
-        let mut drafts: Vec<_> = self
-            .drafts
-            .iter()
-            .filter_map(|(session, draft)| Some((session.clone(), draft.saved()?)))
-            .collect();
-        drafts.sort_by(|(a, _), (b, _)| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
+        let written = self.drafts.keys().chain(self.posted.keys());
+        let mut written: Vec<&SessionRef> = written.collect();
+        written.sort_unstable_by_key(|session| (&session.machine, &session.session));
+        written.dedup();
+        let drafts = written.into_iter();
+        let drafts = drafts.filter_map(|session| Some((session.clone(), self.kept(session)?)));
         let saved = Saved {
             version: SAVED_VERSION,
             layout: self.layout.clone(),
@@ -594,7 +599,7 @@ impl Desk {
             harness: self.harness.clone(),
             memory: self.memory.clone(),
             sidebar: self.sidebar.visible,
-            drafts,
+            drafts: drafts.collect(),
             ended: self.ended.clone(),
             known: self.known(),
         };
@@ -648,6 +653,13 @@ impl Desk {
         let mut out = Vec::new();
         let listed = self.listed_refs();
         let before = std::mem::replace(&mut self.machines, machines);
+        for machine in &before {
+            match self.machine(&machine.id).map(|now| now.connected) {
+                Some(true) => {}
+                Some(false) => self.renumbered(|session| session.machine == machine.id),
+                None => self.give_back_all(&machine.id),
+            }
+        }
         self.remember_ended(&before);
         self.changed = Some(Instant::now());
         let all = |machines: &[Machine]| {
@@ -687,7 +699,12 @@ impl Desk {
         self.blocks.retain(|session, _| !gone(session));
         self.details.retain(|session, _| !gone(session));
         self.chats.retain(|session, _| !gone(session));
-        self.drafts.retain(|session, _| !gone(session));
+        // A machine that is switched off here may come back.
+        self.drafts.retain(|session, draft| {
+            let is_away = self.machines.iter().all(|m| m.id != session.machine);
+            !gone(session) || is_away && !draft.is_empty()
+        });
+        self.posted.retain(|session, _| !gone(session));
         self.agent_commands.retain(|session, _| !gone(session));
         self.shells
             .retain(|session, shell| !gone(session) && !gone(shell));
@@ -1114,6 +1131,7 @@ impl Desk {
     fn respond(&mut self, consumed: bool, mut effects: Vec<Effect>) -> Response {
         self.ask_questions(&mut effects);
         self.send_waiting(&mut effects);
+        self.settle_posted();
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
                 && let Some(pane) = self.panes.get_mut(window)
