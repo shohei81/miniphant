@@ -464,6 +464,11 @@ impl Transcript {
         self.messages.range(from..).map(|kept| &kept.message)
     }
 
+    /// Every message that is kept, oldest first.
+    pub(super) fn all(&self) -> impl Iterator<Item = &ChatMessage> {
+        self.messages.iter().map(|kept| &kept.message)
+    }
+
     /// The last `limit` messages, oldest first.
     pub(super) fn last(&self, limit: usize) -> Vec<ChatMessage> {
         let skip = self.messages.len().saturating_sub(limit);

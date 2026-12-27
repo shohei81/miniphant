@@ -8,8 +8,8 @@
 
 use mphant_protocol::{
     AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, EngineUsage, FileBody,
-    FileDiff, FileEntry, FolderEntry, Harness, KnownFolder, NewSession, Question, ServerMessage,
-    SetUpStep, TextMatch, Viewport,
+    FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession,
+    Question, ServerMessage, SetUpStep, TextMatch, Viewport,
 };
 
 use crate::{Client, Error, Result};
@@ -93,6 +93,15 @@ pub struct FoundText {
     pub truncated: bool,
 }
 
+/// The conversations [`Client::find_conversations`] found, the one used last
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundConversations {
+    pub found: Vec<FoundConversation>,
+    /// There are more, or there may be: the time was up.
+    pub truncated: bool,
+}
+
 /// What went into a step of an agent and what came out, from
 /// [`Client::step_detail`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +165,7 @@ pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage>
             ..
         } => 21,
         Command::PinSession { .. } => 20,
+        Command::FindConversations { .. } => 21,
         _ => return None,
     };
     (protocol < since).then(|| ServerMessage::Failed {
@@ -200,6 +210,13 @@ impl Client {
     /// see [`Command::Conversations`].
     pub async fn conversations(&self, limit: u32) -> Reply<Vec<Conversation>> {
         conversations(self.call(Command::Conversations { limit }).await?)
+    }
+
+    /// Those of the earlier conversations in which `query` was said: see
+    /// [`Command::FindConversations`].
+    pub async fn find_conversations(&self, query: String, limit: u32) -> Reply<FoundConversations> {
+        let command = Command::FindConversations { query, limit };
+        found_conversations(self.call(command).await?)
     }
 
     /// Has the session's agent go on with another model or effort: see
@@ -652,6 +669,20 @@ pub fn conversations(answer: ServerMessage) -> Reply<Vec<Conversation>> {
         ServerMessage::Conversations { conversations, .. } => Ok(conversations),
         other => Err(Box::new(other)),
     })
+}
+
+/// The answer to [`Command::FindConversations`].
+pub fn found_conversations(answer: ServerMessage) -> Reply<FoundConversations> {
+    read(
+        answer,
+        "a search for conversations",
+        |answer| match answer {
+            ServerMessage::FoundConversations {
+                found, truncated, ..
+            } => Ok(FoundConversations { found, truncated }),
+            other => Err(Box::new(other)),
+        },
+    )
 }
 
 /// The answer to [`Command::Diff`].

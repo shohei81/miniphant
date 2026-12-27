@@ -45,10 +45,12 @@ const USAGE: &str = "usage: mph <command>
   agents [agent] [--json]    list the agents of the hub's machine, whether you are
                              signed in to them, and the models and efforts `new` can
                              start them with
-  history [--json]           list the conversations the agents kept, the one used
+  history [words...] [--json]
+                             list the conversations the agents kept, the one used
                              last first, for `new --resume`: how long ago that was,
                              the agent, the id, what it is about, its folder, and
-                             the session that has it open
+                             the session that has it open. With words, those in which
+                             you or the agent said them, and the line where
   attach <session>           show the session's terminal in this one; Ctrl-\\ Ctrl-n
                              leaves it, and it goes on
   close <session> [--remove-worktree]
@@ -92,7 +94,8 @@ agents     {agents: [{agent, title, installed, version, signed_in, account,
            default_model, default_effort, models: [{id, title, detail, efforts,
            default_effort}], detail}]}, signed_in null when it does not say
 history    {conversations: [{agent, id, title, cwd, used_at, session}]}, session
-           null unless one has it open
+           null unless one has it open; with words, each also with {text, role,
+           messages}, and beside them `truncated`
 inbox      {machine, waiting: [screen]}
 read       screen
 commands   {commands: [{name, detail}]}

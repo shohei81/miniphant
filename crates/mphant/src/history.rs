@@ -1,25 +1,26 @@
 //! `mph history`: what the agents on the hub's machine kept of earlier
-//! conversations, to go on with one.
+//! conversations, or those in which something was said, to go on with one.
 
 use std::fmt::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use mphant_client::{Connection, replies};
-use mphant_protocol::{Command, Conversation, MAX_CONVERSATIONS};
+use mphant_client::{Connection, FoundConversations, replies};
+use mphant_protocol::{
+    Command, Conversation, FoundConversation, MAX_CONVERSATIONS, MAX_FOUND, Role,
+};
 use serde_json::{Value, json};
 
-use crate::explain::misuse;
 use crate::{connect, reply, take_json};
 
 /// How many are printed for a person.
 const SHOWN: u32 = 50;
 
-/// `history [--json]`, given the words after `history`.
+/// `history [words] [--json]`, given the words after `history`.
 pub async fn run(args: &[&str]) -> Result<()> {
     let (words, as_json) = take_json(args)?;
-    if let Some(odd) = words.first() {
-        return Err(misuse(format!("unexpected `{odd}`")));
+    if !words.is_empty() {
+        return search(words.join(" "), as_json).await;
     }
     let limit = if as_json { MAX_CONVERSATIONS } else { SHOWN };
     let kept = list(&mut connect().await?, limit).await?;
@@ -29,10 +30,64 @@ pub async fn run(args: &[&str]) -> Result<()> {
     } else if kept.is_empty() {
         println!("No agent kept a conversation.");
     } else {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        print!("{}", text(&kept, now.map_or(0, |now| now.as_secs())));
+        let kept: Vec<&Conversation> = kept.iter().collect();
+        for line in lines(&kept, now()) {
+            println!("{line}");
+        }
     }
     Ok(())
+}
+
+/// Prints the conversations in which `query` was said, each with where.
+async fn search(query: String, as_json: bool) -> Result<()> {
+    let limit = if as_json { MAX_FOUND } else { SHOWN };
+    let command = Command::FindConversations { query, limit };
+    let answer = connect().await?.call(command).await?;
+    let FoundConversations { found, truncated } = reply(replies::found_conversations(answer))?;
+    if as_json {
+        let found = found.iter().map(|one| {
+            let mut value = value(&one.conversation);
+            value["text"] = json!(one.text);
+            value["role"] = json!(one.role);
+            value["messages"] = json!(one.messages);
+            value
+        });
+        let found: Vec<Value> = found.collect();
+        println!(
+            "{}",
+            json!({ "conversations": found, "truncated": truncated })
+        );
+        return Ok(());
+    }
+    if found.is_empty() && !truncated {
+        println!("Nobody said that in a conversation an agent kept.");
+    }
+    let kept: Vec<&Conversation> = found.iter().map(|one| &one.conversation).collect();
+    for (line, one) in lines(&kept, now()).iter().zip(&found) {
+        println!("{line}\n{}", said(one));
+    }
+    if truncated {
+        println!("There may be more.");
+    }
+    Ok(())
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+/// Where it was said, for the line below the conversation's.
+fn said(one: &FoundConversation) -> String {
+    let who = match one.role {
+        Role::User => "you",
+        _ => &one.conversation.agent,
+    };
+    let more = match one.messages {
+        0 | 1 => String::new(),
+        messages => format!(" ({messages} messages)"),
+    };
+    format!("      {who}: {}{more}", one.text.trim())
 }
 
 async fn list(hub: &mut Connection, limit: u32) -> Result<Vec<Conversation>> {
@@ -74,27 +129,25 @@ fn value(one: &Conversation) -> Value {
     })
 }
 
-/// A conversation a line. What can be long comes last.
-fn text(kept: &[Conversation], now: u64) -> String {
+/// A line for each conversation. What can be long comes last.
+fn lines(kept: &[&Conversation], now: u64) -> Vec<String> {
     let width = |of: fn(&Conversation) -> &str| {
         let widths = kept.iter().map(|one| of(one).chars().count());
         widths.max().unwrap_or(0)
     };
     let (agent, id) = (width(|one| &one.agent), width(|one| &one.id));
-    let mut out = String::new();
-    for one in kept {
+    let line = |one: &&Conversation| {
         let age = age(now.saturating_sub(one.used_at));
-        let _ = write!(
-            out,
+        let mut line = format!(
             "{age:>4}  {:agent$}  {:id$}  {} ({})",
             one.agent, one.id, one.title, one.cwd
         );
         if let Some(session) = &one.session {
-            let _ = write!(out, ", open in session {session}");
+            let _ = write!(line, ", open in session {session}");
         }
-        out.push('\n');
-    }
-    out
+        line
+    };
+    kept.iter().map(line).collect()
 }
 
 fn age(seconds: u64) -> String {
@@ -127,10 +180,12 @@ mod tests {
             one("omp", "c", now - 90 * 86400, None),
         ];
         assert_eq!(
-            text(&kept, now),
-            " now  claude  a-1   Fix the login (/work/web), open in session 3\n  \
-             2h  omp     b-22  Fix the login (/work/web)\n \
-             90d  omp     c     Fix the login (/work/web)\n"
+            lines(&kept.each_ref(), now),
+            [
+                " now  claude  a-1   Fix the login (/work/web), open in session 3",
+                "  2h  omp     b-22  Fix the login (/work/web)",
+                " 90d  omp     c     Fix the login (/work/web)",
+            ]
         );
     }
 }

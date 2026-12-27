@@ -381,8 +381,8 @@ struct Connection {
     channels: Channels,
     following: HashMap<String, Following>,
     unheard: Unheard,
-    /// The search for files and the one for text.
-    finding: [Option<Search>; 2],
+    /// The search for files, the one for text and the one for conversations.
+    finding: [Option<Search>; 3],
     /// Where the hub is found, for a device on another machine.
     address: Option<watch::Receiver<Option<Address>>>,
     /// Introductions to other machines, and the last this device heard of.
@@ -628,6 +628,19 @@ impl Connection {
                     truncated,
                 })
             }),
+            Command::FindConversations { query, limit } => {
+                let terminals = self.hub.terminals.clone();
+                self.search(id, 2, move |given_up| {
+                    let limit = limit.min(MAX_FOUND) as usize;
+                    let (found, truncated) =
+                        terminals.find_conversations(&query, limit, given_up)?;
+                    Ok(ServerMessage::FoundConversations {
+                        id,
+                        found,
+                        truncated,
+                    })
+                });
+            }
             // The port others come to may still have to be opened.
             Command::Invite { control } => {
                 let hub = self.hub.clone();
@@ -784,8 +797,7 @@ impl Connection {
         self.answer(&ServerMessage::Done { id, notice: None });
     }
 
-    /// Searches a session's folder in place of the last search of the same
-    /// `kind`.
+    /// Searches a session's folder.
     fn find(
         &mut self,
         id: u64,
@@ -793,16 +805,26 @@ impl Connection {
         session: &str,
         search: impl FnOnce(&Reader, &str, &AtomicBool) -> Result<ServerMessage> + Send + 'static,
     ) {
-        let given_up = Arc::new(AtomicBool::new(false));
-        self.finding[kind] = Some(Search(given_up.clone()));
         let cwd = match self.hub.terminals.cwd(session) {
             Ok(cwd) => cwd,
             Err(e) => return self.answer(&failed(id, &e)),
         };
         let reader = self.reader.clone();
+        self.search(id, kind, move |given_up| search(&reader, &cwd, given_up));
+    }
+
+    /// Searches in place of the last search of the same `kind`.
+    fn search(
+        &mut self,
+        id: u64,
+        kind: usize,
+        search: impl FnOnce(&AtomicBool) -> Result<ServerMessage> + Send + 'static,
+    ) {
+        let given_up = Arc::new(AtomicBool::new(false));
+        self.finding[kind] = Some(Search(given_up.clone()));
         self.spawn(async move {
             let found = spawn_blocking(move || {
-                let found = search(&reader, &cwd, &given_up)?;
+                let found = search(&given_up)?;
                 if given_up.load(Ordering::Relaxed) {
                     bail!("another search took its place");
                 }
@@ -1165,7 +1187,7 @@ impl Hub {
             channels: Channels::default(),
             following: HashMap::new(),
             unheard: Unheard::default(),
-            finding: [None, None],
+            finding: [None, None, None],
             address,
             introduced: self.peer.introduced(),
             heard: 0,

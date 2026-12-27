@@ -33,7 +33,7 @@ const END: u64 = 64 << 10;
 
 /// The conversations the harnesses of this machine kept.
 pub(crate) struct Past {
-    roots: Roots,
+    pub(super) roots: Roots,
     /// What was read of each file.
     read: Mutex<HashMap<PathBuf, Seen>>,
 }
@@ -81,6 +81,14 @@ impl Note {
         })
     }
 
+    /// Where the conversation itself is.
+    fn transcript(&self) -> PathBuf {
+        match self.kind {
+            Kind::Grok => self.path.with_file_name("session.sqlite"),
+            _ => self.path.clone(),
+        }
+    }
+
     fn read(&self) -> Option<Kept> {
         match self.kind {
             Kind::Claude => transcript("claude", Format::Claude, self),
@@ -102,6 +110,13 @@ impl Past {
     /// Those that can be gone on with, the one used last first, at most
     /// `limit`.
     pub fn list(&self, limit: usize) -> Vec<Conversation> {
+        let kept = self.kept(limit).into_iter();
+        kept.map(|(conversation, _)| conversation).collect()
+    }
+
+    /// Those that [`Self::list`] has, each with the file it is in. Codex may
+    /// have packed that one.
+    pub(super) fn kept(&self, limit: usize) -> Vec<(Conversation, PathBuf)> {
         let mut found = Vec::new();
         for (whose, rows) in [
             ("Codex", codex(&self.roots, limit)),
@@ -120,7 +135,7 @@ impl Past {
         // The times of the `limit` used last. Nothing is said in a file after
         // it was written, so those written before all of them need no look.
         let mut latest: BinaryHeap<Reverse<u64>> =
-            found.iter().map(|one| Reverse(one.used_at)).collect();
+            found.iter().map(|(one, _)| Reverse(one.used_at)).collect();
         for note in &notes {
             while latest.len() > limit {
                 latest.pop();
@@ -133,7 +148,7 @@ impl Past {
                 && !kept.unlisted
             {
                 latest.push(Reverse(kept.conversation.used_at));
-                found.push(kept.conversation);
+                found.push((kept.conversation, note.transcript()));
             }
         }
         // What is gone is forgotten.
@@ -144,7 +159,7 @@ impl Past {
             .collect();
         drop(read);
 
-        found.sort_by(|a, b| b.used_at.cmp(&a.used_at).then_with(|| a.id.cmp(&b.id)));
+        found.sort_by(|(a, _), (b, _)| b.used_at.cmp(&a.used_at).then_with(|| a.id.cmp(&b.id)));
         found.truncate(limit);
         found
     }
@@ -525,25 +540,33 @@ pub(super) fn open(path: &Path) -> Result<Connection> {
     Ok(Connection::open_with_flags(uri, flags)?)
 }
 
-/// Codex's list of its threads, beside the folder of its rollouts:
-/// `state_<version>.sqlite`, the newest where there are several. The rollouts
-/// tell the same, but Codex packs those it did not use for a while.
-fn codex_threads(roots: &Roots) -> Result<Option<Connection>> {
+/// A database Codex has beside the folder of its rollouts:
+/// `<name>_<version>.sqlite`, the newest where there are several.
+pub(super) fn codex_store(roots: &Roots, name: &str) -> Result<Option<Connection>> {
+    let store = codex_file(roots, name);
+    store.map(|path| open(&path)).transpose()
+}
+
+pub(super) fn codex_file(roots: &Roots, name: &str) -> Option<PathBuf> {
     let entries = roots.codex.parent().map(fs::read_dir);
     let version = |path: &PathBuf| -> Option<u32> {
-        let name = path.file_name()?.to_str()?;
-        let version = name.strip_prefix("state_")?.strip_suffix(".sqlite")?;
-        version.parse().ok()
+        let file = path.file_name()?.to_str()?.strip_suffix(".sqlite")?;
+        file.strip_prefix(name)?.strip_prefix('_')?.parse().ok()
     };
-    let newest = entries
+    entries
         .and_then(Result::ok)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| version(path).is_some())
-        .max_by_key(version);
-    newest.map(|path| open(&path)).transpose()
+        .max_by_key(version)
+}
+
+/// Codex's list of its threads. The rollouts tell the same, but Codex packs
+/// those it did not use for a while.
+fn codex_threads(roots: &Roots) -> Result<Option<Connection>> {
+    codex_store(roots, "state")
 }
 
 /// What a thread is read from. `preview` is the user's first message, and
@@ -553,7 +576,7 @@ const THREADS: &str = "SELECT id, coalesce(name, ''), preview, cwd, recency_at, 
      FROM threads WHERE archived = 0 AND preview <> ''";
 
 /// None when there is nothing of the user's in it, or no rollout any more.
-fn codex_row(row: &Row) -> rusqlite::Result<Option<Conversation>> {
+fn codex_row(row: &Row) -> rusqlite::Result<Option<(Conversation, PathBuf)>> {
     let (id, name, preview): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
     let rollout: String = row.get(5)?;
     let there = || Path::new(&rollout).exists() || Path::new(&format!("{rollout}.zst")).exists();
@@ -561,18 +584,19 @@ fn codex_row(row: &Row) -> rusqlite::Result<Option<Conversation>> {
     let Some(title) = title.filter(|_| plain_id(&id) && there()) else {
         return Ok(None);
     };
-    Ok(Some(Conversation {
+    let conversation = Conversation {
         agent: "codex".to_owned(),
         id,
         title,
         cwd: row.get(3)?,
         used_at: u64::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
         session: None,
-    }))
+    };
+    Ok(Some((conversation, rollout.into())))
 }
 
 /// The user's own threads, not those of `codex exec`, reviews and subagents.
-fn codex(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
+fn codex(roots: &Roots, limit: usize) -> Result<Vec<(Conversation, PathBuf)>> {
     let Some(db) = codex_threads(roots)? else {
         return Ok(Vec::new());
     };
@@ -594,6 +618,7 @@ pub(super) fn codex_in(roots: &Roots, cwd: &str) -> Result<Vec<Conversation>> {
     ))?;
     let rows = query.query_map([cwd], codex_row)?;
     let found = rows.filter_map(rusqlite::Result::transpose);
+    let found = found.map(|row| row.map(|(conversation, _)| conversation));
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -602,7 +627,10 @@ fn codex_one(roots: &Roots, id: &str) -> Result<Option<Conversation>> {
         return Ok(None);
     };
     let row = db.query_row(&format!("{THREADS} AND id = ?1"), [id], codex_row);
-    Ok(row.optional()?.flatten())
+    Ok(row
+        .optional()?
+        .flatten()
+        .map(|(conversation, _)| conversation))
 }
 
 /// None when there is nothing of the user's in it.
@@ -618,9 +646,14 @@ fn antigravity_row(row: agy::Listed) -> Option<Conversation> {
 }
 
 /// The user's own conversations, not those of subagents and `agy -p`.
-fn antigravity(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
+fn antigravity(roots: &Roots, limit: usize) -> Result<Vec<(Conversation, PathBuf)>> {
     let rows = agy::all(&roots.agy, limit)?;
-    Ok(rows.into_iter().filter_map(antigravity_row).collect())
+    let found = rows.into_iter().filter_map(antigravity_row);
+    let placed = found.map(|one| {
+        let path = agy::place(&roots.agy, &one.id);
+        (one, path)
+    });
+    Ok(placed.collect())
 }
 
 /// opencode's conversations with when something was last said in them.
@@ -675,7 +708,7 @@ fn asks_nobody(rules: &str) -> bool {
 }
 
 /// The user's own conversations, not those of subagents.
-fn opencode(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
+fn opencode(roots: &Roots, limit: usize) -> Result<Vec<(Conversation, PathBuf)>> {
     if !roots.opencode.is_file() {
         return Ok(Vec::new());
     }
@@ -687,7 +720,7 @@ fn opencode(roots: &Roots, limit: usize) -> Result<Vec<Conversation>> {
     let found = rows
         .filter_map(rusqlite::Result::transpose)
         .filter(|kept| kept.as_ref().map_or(true, |kept| !kept.unlisted))
-        .map(|kept| kept.map(|kept| kept.conversation))
+        .map(|kept| kept.map(|kept| (kept.conversation, roots.opencode.clone())))
         .take(limit);
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }

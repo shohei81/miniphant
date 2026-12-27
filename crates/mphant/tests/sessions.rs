@@ -62,6 +62,25 @@ fn answer(Request { id, command }: Request) -> Vec<Step> {
             ]))
             .unwrap(),
         },
+        Command::FindConversations { query, .. } => {
+            let one = |id: &str, role: &str, messages: u32| {
+                json!({
+                    "conversation": { "agent": "omp", "id": id, "title": "Fix the login",
+                                      "cwd": "/src/web", "used_at": 1_600_000_000 },
+                    "text": format!("  Here is {query}."), "role": role, "messages": messages,
+                })
+            };
+            let found = json!([one("a-1", "user", 3), one("a-2", "agent", 1)]);
+            let nothing = query == "nothing";
+            ServerMessage::FoundConversations {
+                id,
+                found: match nothing {
+                    true => vec![],
+                    false => serde_json::from_value(found).unwrap(),
+                },
+                truncated: !nothing,
+            }
+        }
         Command::StartOptions => {
             // Every other answer is a first one, before the agents were heard.
             static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -315,6 +334,39 @@ async fn an_earlier_conversation_is_listed_and_gone_on_with() {
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(String::from_utf8_lossy(&out.stderr), why);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn earlier_conversations_are_found_by_what_was_said() {
+    let (home, got) = start("found").await;
+    let shown = home.ok(&["history", "the", "login page"]);
+    let find = |query: &str, limit| Command::FindConversations {
+        query: query.into(),
+        limit,
+    };
+    assert_eq!(last(&got), find("the login page", 50));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].ends_with("omp  a-1  Fix the login (/src/web)"),
+        "{shown}"
+    );
+    assert_eq!(lines[1], "      you: Here is the login page. (3 messages)");
+    assert_eq!(lines[3], "      omp: Here is the login page.");
+    assert_eq!(lines[4], "There may be more.");
+    assert_eq!(
+        home.ok(&["history", "nothing"]),
+        "Nobody said that in a conversation an agent kept.\n"
+    );
+
+    let found = home.json(&["history", "--json", "login"]);
+    assert_eq!(last(&got), find("login", 500));
+    assert_eq!(found["truncated"], true);
+    let one = &found["conversations"][0];
+    assert_eq!((&one["id"], &one["role"]), (&json!("a-1"), &json!("user")));
+    assert_eq!(
+        (&one["text"], &one["messages"]),
+        (&json!("  Here is login."), &json!(3))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

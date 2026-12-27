@@ -8,6 +8,7 @@ mod omp;
 mod opencode;
 mod past;
 mod pi;
+mod search;
 mod steps;
 
 use std::fs;

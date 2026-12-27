@@ -8,8 +8,9 @@
 //! [`reader`] follows a transcript, one module for each harness says what
 //! its entries mean, [`messages`] keeps what they made, and [`step`] and
 //! [`patch`] make out what the agent did, [`attached`] which files the user
-//! sent. An answer is written down when it
-//! is complete: [`live`] shows it until then.
+//! sent. [`past`] lists the conversations there are and [`search`] looks through
+//! them. An answer is written down when it is complete: [`live`] shows it until
+//! then.
 
 mod agy;
 mod attached;
@@ -25,6 +26,7 @@ mod opencode;
 mod past;
 mod patch;
 mod reader;
+mod search;
 mod step;
 #[cfg(test)]
 mod tests;

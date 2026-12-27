@@ -326,7 +326,7 @@ impl Sink for Lines<'_> {
 
 /// `line` without its end, and of a very long one the part around the match
 /// at the byte `at`.
-fn cut(line: &[u8], at: usize) -> String {
+pub(crate) fn cut(line: &[u8], at: usize) -> String {
     let (before, after) = line.split_at(at);
     let mut before = String::from_utf8_lossy(before).into_owned();
     let after = String::from_utf8_lossy(after);

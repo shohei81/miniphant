@@ -280,6 +280,7 @@ mph new claude ~/src/api --text "Fix the failing test"
 mph agents                            # which agents there are, with their models
 mph new codex . --model gpt-6-luna --effort high         # for this session only
 mph history                           # what the agents kept of earlier conversations
+mph history login page                # those in which that was said, and where
 mph new --resume <id>                 # go on with one
 mph new claude . --worktree           # in a working tree of its own, on a new branch
 mph sessions --watch

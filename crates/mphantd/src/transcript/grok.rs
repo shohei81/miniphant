@@ -244,7 +244,7 @@ pub(super) fn message_events(key: &str, at: i64, message: &Value, events: &mut V
 }
 
 /// The root of the conversation a Grok Build store holds now.
-fn latest_root(db: &Connection) -> Result<Option<String>> {
+pub(super) fn latest_root(db: &Connection) -> Result<Option<String>> {
     let manifest: Option<Vec<u8>> = db
         .prepare_cached("SELECT value FROM ItemTable WHERE key = 'agentHost:sessionManifest'")?
         .query_row([], |row| Ok(row.get_ref(0)?.as_bytes()?.to_vec()))
@@ -261,7 +261,7 @@ fn latest_root(db: &Connection) -> Result<Option<String>> {
 
 /// A blob of a Grok Build store by its hash, unless it is missing or
 /// too large.
-fn blob(db: &Connection, hash: &str) -> Result<Option<Vec<u8>>> {
+pub(super) fn blob(db: &Connection, hash: &str) -> Result<Option<Vec<u8>>> {
     Ok(db
         .prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1 AND length(value) <= ?2")?
         .query_row(

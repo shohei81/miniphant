@@ -6,12 +6,12 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 
-use mphant_client::{Answered, Folders, Opened, StartOptions, StepDetail};
+use mphant_client::{Answered, Folders, FoundConversations, Opened, StartOptions, StepDetail};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
-    Conversation, EngineUsage, FolderEntry, Harness, InputArea, KnownFolder, MessageFile,
-    NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step, StepKind,
-    TerminalState, Typing, UsageWindow, Viewport,
+    Conversation, EngineUsage, FolderEntry, FoundConversation, Harness, InputArea, KnownFolder,
+    MessageFile, NewSession, Question, QuestionKind, Session, SessionStatus, SetUpStep, Step,
+    StepKind, TerminalState, Typing, UsageWindow, Viewport,
 };
 
 use crate::hub::{Hub, HubError, reply};
@@ -324,6 +324,27 @@ pub struct Conversation {
     pub session: Option<String>,
 }
 
+/// The conversations [`Hub::find_conversations`] found, the one used last
+/// first.
+#[uniffi::remote(Record)]
+pub struct FoundConversations {
+    pub found: Vec<FoundConversation>,
+    /// There are more, or there may be: the time was up.
+    pub truncated: bool,
+}
+
+/// A conversation in which it was said.
+#[uniffi::remote(Record)]
+pub struct FoundConversation {
+    pub conversation: Conversation,
+    /// The line in which it was said last, cut when very long.
+    pub text: String,
+    /// Who said that, the user or the agent.
+    pub role: ChatRole,
+    /// How many messages have it.
+    pub messages: u32,
+}
+
 /// A folder the hub proposes for a new session.
 #[uniffi::remote(Record)]
 pub struct KnownFolder {
@@ -591,6 +612,19 @@ impl Hub {
     /// control access.
     pub async fn conversations(&self, limit: u32) -> Result<Vec<Conversation>, HubError> {
         reply(self.client.conversations(limit).await)
+    }
+
+    /// Those of the earlier conversations in which the user or the agent said
+    /// `query`, in any case unless it has a capital letter, the one used last
+    /// first, at most `limit` of them. Takes two seconds at most and has what
+    /// was found by then. A new search ends the one before, which is refused
+    /// then. Needs control access.
+    pub async fn find_conversations(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<FoundConversations, HubError> {
+        reply(self.client.find_conversations(query, limit).await)
     }
 
     /// Has the session's agent go on with another model, or another effort of

@@ -80,6 +80,8 @@ async fn a_hub_is_not_sent_what_it_is_too_old_for() {
         old(client.set_model("3".into(), model, None).await.unwrap());
         let written = client.write_conversation("3".into()).await;
         old(written.unwrap().map(|_| ()));
+        let found = client.find_conversations("login".into(), 9).await;
+        old(found.unwrap().map(|_| ()));
         // It would open one in the folder itself, and leave the tree there.
         let apart = NewSession {
             worktree: Some(NewWorktree::default()),

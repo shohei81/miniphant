@@ -14,7 +14,7 @@ use super::step::{self, Call, Lines, Record, text};
 use super::{Source, open_read_only, patch};
 
 /// One part of an opencode message, as its row holds it.
-fn part_event(id: &str, created: i64, role: &str, data: &str) -> Option<Event> {
+pub(super) fn part_event(id: &str, created: i64, role: &str, data: &str) -> Option<Event> {
     let part: Value = serde_json::from_str(data).ok()?;
     let at = created / 1000;
     match (part["type"].as_str()?, role) {

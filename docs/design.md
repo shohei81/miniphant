@@ -151,6 +151,10 @@ writes down itself, and its terminal is always one key away.
   there.
 - **Search**: file names loosely, text by line, at most 500 results, stopped
   when the device asks anew.
+- **Earlier conversations**: what the agents of the machine kept, also of sessions
+  that were never in Miniphant, and those of them in which something was said
+  ([session-view.md](session-view.md#earlier-conversations)). There is no index: a
+  search reads the agents' own files, for two seconds at most. Both need control.
 - **Changes**: `git diff` against `HEAD`, untracked files included, or what
   changed during one of the agent's last turns, from snapshots the hub takes
   when a turn begins and ends. How many files and lines differ from `HEAD`

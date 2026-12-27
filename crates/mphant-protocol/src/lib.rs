@@ -29,6 +29,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 20: a session can be pinned ([`Session::pinned`],
 ///   [`Command::PinSession`]).
 /// - 21: a session can have a working tree of its own ([`NewSession::worktree`]).
+///   Conversations are found by what was said in them
+///   ([`Command::FindConversations`]).
 ///   A prompt can have a key, by which it is typed once however often it
 ///   is sent ([`Command::Prompt`]).
 pub const PROTOCOL_VERSION: u32 = 21;
@@ -65,8 +67,9 @@ pub const MAX_CONVERSATIONS: u32 = 1000;
 /// bytes: its end.
 pub const MAX_WRITTEN_BYTES: usize = 200 * 1024;
 
-/// The most entries [`ServerMessage::FoundFiles`] and
-/// [`ServerMessage::FoundText`] name, whatever the device asked for.
+/// The most entries [`ServerMessage::FoundFiles`],
+/// [`ServerMessage::FoundText`] and [`ServerMessage::FoundConversations`] name,
+/// whatever the device asked for.
 pub const MAX_FOUND: u32 = 500;
 
 /// How long the key of a [`Command::Prompt`] stands for it: a device sends
@@ -518,6 +521,18 @@ pub struct Conversation {
     pub session: Option<String>,
 }
 
+/// A conversation [`Command::FindConversations`] found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundConversation {
+    pub conversation: Conversation,
+    /// The line in which it was said last, cut when very long.
+    pub text: String,
+    /// Who said that: [`Role::User`] or [`Role::Agent`].
+    pub role: Role,
+    /// How many messages have it.
+    pub messages: u32,
+}
+
 /// A folder the hub proposes for a new session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownFolder {
@@ -745,6 +760,13 @@ pub enum Command {
     /// [`MAX_CONVERSATIONS`]. Answered with [`ServerMessage::Conversations`].
     /// Needs control access: it looks beyond the sessions there are.
     Conversations { limit: u32 },
+    /// Finds conversations, as [`Command::Conversations`] lists them, in which
+    /// the user or the agent said `query`, in any case unless it has a capital
+    /// letter; the one used last first. A new search ends the one before on
+    /// this connection. Answered with [`ServerMessage::FoundConversations`]
+    /// after two seconds at most, with what was found by then. Needs control
+    /// access.
+    FindConversations { query: String, limit: u32 },
     /// Ends the session: its terminal and every program in it. Its
     /// conversation stays with the harness ([`Session::conversation`]).
     CloseSession {
@@ -1084,6 +1106,14 @@ pub enum ServerMessage {
     Conversations {
         id: u64,
         conversations: Vec<Conversation>,
+    },
+    /// Answers [`Command::FindConversations`], the one used last first.
+    FoundConversations {
+        id: u64,
+        found: Vec<FoundConversation>,
+        /// There are more, or there may be: the time was up.
+        #[serde(default)]
+        truncated: bool,
     },
     /// The state of the terminal shown as `channel`: sent first of all, and
     /// whenever it changes. After another device changed the size, the
@@ -1541,6 +1571,7 @@ impl ServerMessage {
             | Self::StartOptions { id, .. }
             | Self::Folders { id, .. }
             | Self::Conversations { id, .. }
+            | Self::FoundConversations { id, .. }
             | Self::SessionOpened { id, .. }
             | Self::Question { id, .. }
             | Self::SessionHistory { id, .. }

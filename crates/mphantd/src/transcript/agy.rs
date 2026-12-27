@@ -28,8 +28,8 @@ use crate::agents;
 // ── What a step says ───────────────────────────────────────────────────
 
 /// `CortexStepType`, as far as it matters.
-const PROMPT: i64 = 14;
-const ANSWER: i64 = 15;
+pub(super) const PROMPT: i64 = 14;
+pub(super) const ANSWER: i64 = 15;
 const ERROR: i64 = 17;
 const CHECKPOINT: i64 = 23;
 
@@ -218,7 +218,7 @@ fn tool(step: &[u8]) -> Option<&str> {
 
 /// The step `idx`, of the kind and with the status its row says. `asked`: the
 /// user's last words were `/compact`.
-fn events(
+pub(super) fn events(
     idx: i64,
     (kind, status): (i64, i64),
     step: &[u8],

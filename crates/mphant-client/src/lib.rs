@@ -28,8 +28,8 @@ pub use client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Stat
 pub use join::{Joined, Step};
 pub use peer::{Device, DeviceKey, Enrolled, LinkFrom};
 pub use replies::{
-    Answered, Changes, FileText, Folder, Folders, FoundFiles, FoundText, Invited, Opened,
-    StartOptions, StepDetail,
+    Answered, Changes, FileText, Folder, Folders, FoundConversations, FoundFiles, FoundText,
+    Invited, Opened, StartOptions, StepDetail,
 };
 pub use terminals::{Terminal, TerminalSink};
 

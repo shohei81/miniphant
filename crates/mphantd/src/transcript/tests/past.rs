@@ -8,16 +8,16 @@ use super::*;
 use crate::transcript::find::claude_folder;
 
 /// A minute of the day all of this is said on.
-fn minute(minute: u64) -> String {
+pub(super) fn minute(minute: u64) -> String {
     format!("2026-12-20T10:{minute:02}:00.000Z")
 }
 
-const TEN: u64 = 1_797_760_800;
+pub(super) const TEN: u64 = 1_797_760_800;
 
 /// The harnesses' folders in a home of the test's own.
-struct Harnesses {
-    home: PathBuf,
-    roots: Roots,
+pub(super) struct Harnesses {
+    pub(super) home: PathBuf,
+    pub(super) roots: Roots,
 }
 
 impl Drop for Harnesses {
@@ -27,7 +27,7 @@ impl Drop for Harnesses {
 }
 
 impl Harnesses {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let home = scratch(name);
         let roots = Roots {
             claude: home.join("claude/projects"),
@@ -42,7 +42,7 @@ impl Harnesses {
         Self { home, roots }
     }
 
-    fn past(&self) -> Past {
+    pub(super) fn past(&self) -> Past {
         Past::new(self.roots.clone())
     }
 
@@ -52,7 +52,7 @@ impl Harnesses {
 
     /// Claude Code's transcript `id` of a conversation begun in `cwd`, which
     /// each of its lines names.
-    fn claude(&self, id: &str, cwd: &str, lines: &[Value]) -> PathBuf {
+    pub(super) fn claude(&self, id: &str, cwd: &str, lines: &[Value]) -> PathBuf {
         let path = self.roots.claude.join(claude_folder(cwd));
         let path = path.join(format!("{id}.jsonl"));
         let lines = lines.iter().map(|line| {
@@ -67,7 +67,7 @@ impl Harnesses {
         write(&path, lines)
     }
 
-    fn omp(&self, id: &str, lines: &[Value]) -> PathBuf {
+    pub(super) fn omp(&self, id: &str, lines: &[Value]) -> PathBuf {
         let name = format!("2026-12-20T10-00-00-000Z_{id}.jsonl");
         write(
             &self.roots.omp.join("--work--").join(name),
@@ -75,19 +75,19 @@ impl Harnesses {
         )
     }
 
-    fn grok(&self, id: &str, meta: Value) {
+    pub(super) fn grok(&self, id: &str, meta: Value) {
         write(&self.roots.grok.join(id).join("meta.json"), [meta]);
     }
 }
 
-fn write(path: &Path, lines: impl IntoIterator<Item = Value>) -> PathBuf {
+pub(super) fn write(path: &Path, lines: impl IntoIterator<Item = Value>) -> PathBuf {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let lines: Vec<String> = lines.into_iter().map(|line| line.to_string()).collect();
     fs::write(path, lines.join("\n") + "\n").unwrap();
     path.to_owned()
 }
 
-fn said(role: &str, at: u64, content: impl Into<Value>) -> Value {
+pub(super) fn said(role: &str, at: u64, content: impl Into<Value>) -> Value {
     json!({
         "type": role, "uuid": format!("u{at}"), "timestamp": minute(at),
         "message": { "role": role, "content": content.into() },
@@ -101,7 +101,7 @@ fn command(name: &str, at: u64) -> [Value; 2] {
     [said("user", at, named), said("user", at, printed)]
 }
 
-fn omp_said(role: &str, at: u64, text: &str) -> Value {
+pub(super) fn omp_said(role: &str, at: u64, text: &str) -> Value {
     json!({
         "type": "message", "id": format!("m{at}"), "parentId": null, "timestamp": minute(at),
         "message": { "role": role, "content": [{ "type": "text", "text": text }] },
@@ -331,9 +331,9 @@ fn a_conversation_of_pis_has_the_name_the_user_gave_it() {
 }
 
 /// Codex's list of threads: id, name, first message, source, when, archived.
-type Thread<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, u64, bool);
+pub(super) type Thread<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, u64, bool);
 
-fn codex_threads(has: &Harnesses, threads: &[Thread]) {
+pub(super) fn codex_threads(has: &Harnesses, threads: &[Thread]) {
     fs::create_dir_all(&has.roots.codex).unwrap();
     let beside = has.roots.codex.parent().unwrap();
     // One an older Codex left.

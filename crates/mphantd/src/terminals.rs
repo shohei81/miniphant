@@ -20,14 +20,15 @@ mod writes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{
-    Conversation, DiffTurn, FileDiff, Harness, KnownFolder, NewSession, Question, QuestionKind,
-    Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
+    Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, NewSession,
+    Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
 };
 use mphant_term::{Host, HostEvent, Incompatible, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -468,6 +469,29 @@ impl Terminals {
     pub async fn kept_conversations(&self, limit: usize) -> Result<Vec<Conversation>> {
         let this = self.clone();
         let mut kept = spawn_blocking(move || this.0.past.list(limit)).await?;
+        self.note_open(kept.iter_mut());
+        Ok(kept)
+    }
+
+    /// Those in which `query` was said, and whether there may be more: see
+    /// [`mphant_protocol::Command::FindConversations`]. Blocks.
+    pub fn find_conversations(
+        &self,
+        query: &str,
+        limit: usize,
+        given_up: &AtomicBool,
+    ) -> Result<(Vec<FoundConversation>, bool)> {
+        /// The answer has to be there after two seconds.
+        const TIME: Duration = Duration::from_millis(1800);
+        let until = Instant::now() + TIME;
+        let (mut found, more) = self.0.past.search(query, limit, until, given_up)?;
+        self.note_open(found.iter_mut().map(|one| &mut one.conversation));
+        Ok((found, more))
+    }
+
+    /// Notes which of `kept` a session has open.
+    fn note_open<'a>(&self, kept: impl Iterator<Item = &'a mut Conversation>) {
+        let mut kept: Vec<_> = kept.collect();
         for terminal in self.all() {
             let live = terminal.live();
             let has = live.conversation();
@@ -479,7 +503,6 @@ impl Terminals {
                 open.session = Some(terminal.id.to_string());
             }
         }
-        Ok(kept)
     }
 
     /// The folder in which `agent` goes on with the conversation `id`, or why

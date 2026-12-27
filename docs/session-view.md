@@ -318,6 +318,29 @@ opencode 1.19.0, Grok Build 2.0.25 and Antigravity 1.6.4):
   has it open. After that the hub opens it as one that does not change
   (`immutable`), so that nothing is written beside it.
 
+`Command::FindConversations` finds those of them in which something was said
+(`crates/mphantd/src/transcript/search.rs`):
+
+- **What counts** is what the user or the agent said, as the conversation shows it:
+  no tool's input or output, no thoughts, nothing a harness wrote itself, no summary
+  of a compaction, and nothing that a rewind took out.
+- **Bytes first.** Up to four threads read the files piece by piece and look for the
+  words as JSON has them: quotes, backslashes and line breaks escaped, other than
+  ASCII letters as they are or as `\uXXXX`. Only a line that has them is parsed, and
+  one of a tool's result not even then. Once somebody said them, the conversation is
+  gone through from its start, for its rewinds.
+- **Codex**: a packed rollout is not unpacked. What was said in it is read from
+  `~/.codex/thread_history_<n>.sqlite` (`thread_items`), from which Codex shows a
+  thread itself. A Codex from before that file finds only what is not packed.
+- **opencode, Grok Build and Antigravity** are searched row by row, the last two
+  only where something is said: in the messages that Grok's latest root lists, and
+  in Antigravity's steps of kind 14 and 15.
+- **Two seconds** at most, the conversations used last first. What was found by then
+  is the answer, `truncated`. After a restart of the machine, when nothing of the
+  files is in memory, that may leave out old ones; asking again goes further.
+- A command is found by its name or by what follows it, not by both together:
+  Claude Code and pi write `/model haiku` in pieces.
+
 ## What the hub makes of them
 
 A transcript somebody looks at is read at once when something happens in its

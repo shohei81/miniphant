@@ -1580,6 +1580,49 @@ async fn a_device_that_stops_reading_stays_and_hears_only_what_it_would_keep() {
     }
 }
 
+#[tokio::test]
+async fn an_earlier_conversation_is_found_by_what_was_said_in_it() {
+    let home = Home::new("found");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.done(prompt(&session, "where is the loom")).await;
+    transcript(&home).await;
+    laptop
+        .until("the conversation", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.conversation.is_some())
+        })
+        .await;
+
+    let find = |query: &str| Command::FindConversations {
+        query: query.into(),
+        limit: 10,
+    };
+    let ServerMessage::FoundConversations {
+        found, truncated, ..
+    } = laptop.ask(find("the loom")).await
+    else {
+        panic!("nothing found");
+    };
+    let [one] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert!(!truncated);
+    assert_eq!(
+        (one.role, one.text.as_str()),
+        (Role::User, "where is the loom")
+    );
+    assert_eq!(one.conversation.title, "where is the loom");
+    assert_eq!(one.conversation.session.as_ref(), Some(&session));
+    // It looks beyond the sessions there are.
+    assert_eq!(
+        tablet.refused(find("the loom")).await,
+        "this device is paired read-only"
+    );
+}
+
 /// Where the stand-in of this home writes its only conversation.
 async fn transcript(home: &Home) -> PathBuf {
     let projects = home.user().join(".claude/projects");

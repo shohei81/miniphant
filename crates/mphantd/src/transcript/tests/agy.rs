@@ -10,7 +10,7 @@ use crate::transcript::past::Past;
 use crate::transcript::uses::Wrote;
 
 /// The conversation that was recorded.
-fn recorded() -> Value {
+pub(in crate::transcript) fn recorded() -> Value {
     serde_json::from_str(&fixture("agy.json")).unwrap()
 }
 
@@ -21,7 +21,7 @@ fn unhex(text: &Value) -> Vec<u8> {
 }
 
 /// A field of a protobuf message that holds bytes.
-fn field(number: u64, bytes: &[u8]) -> Vec<u8> {
+pub(in crate::transcript) fn field(number: u64, bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for mut value in [number << 3 | 2, bytes.len() as u64] {
         while value > 127 {
@@ -39,7 +39,7 @@ fn number(number: u8, value: u8) -> Vec<u8> {
 }
 
 /// A database as Antigravity makes it, open as that has it.
-fn store(path: &Path, session: &Value) -> Connection {
+pub(in crate::transcript) fn store(path: &Path, session: &Value) -> Connection {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
@@ -49,7 +49,7 @@ fn store(path: &Path, session: &Value) -> Connection {
     db
 }
 
-fn add(db: &Connection, idx: i64, kind: i64, status: i64, step: &[u8]) {
+pub(in crate::transcript) fn add(db: &Connection, idx: i64, kind: i64, status: i64, step: &[u8]) {
     let metadata = crate::transcript::wire::bytes(step, &[5]);
     db.execute(
         "INSERT OR REPLACE INTO steps (idx, step_type, status, metadata, step_payload)
@@ -94,11 +94,11 @@ fn step(at: u8, turn: &str, rest: &[u8]) -> Vec<u8> {
     [field(5, &metadata.concat()), rest.to_vec()].concat()
 }
 
-fn prompt(at: u8, turn: &str, text: &str) -> Vec<u8> {
+pub(super) fn prompt(at: u8, turn: &str, text: &str) -> Vec<u8> {
     step(at, turn, &field(19, &field(2, text.as_bytes())))
 }
 
-fn answer(at: u8, turn: &str, text: &str) -> Vec<u8> {
+pub(super) fn answer(at: u8, turn: &str, text: &str) -> Vec<u8> {
     step(at, turn, &field(20, &field(1, text.as_bytes())))
 }
 

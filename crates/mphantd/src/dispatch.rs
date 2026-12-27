@@ -43,6 +43,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::Folders { .. }
         | Command::NewSession(_)
         | Command::Conversations { .. }
+        | Command::FindConversations { .. }
         | Command::SetUpAgent { .. }
         | Command::CloseSession { .. }
         | Command::RenameSession { .. }
@@ -271,6 +272,7 @@ impl Hub {
             | Command::LeaveSessionChat { .. }
             | Command::FindFiles { .. }
             | Command::FindText { .. }
+            | Command::FindConversations { .. }
             | Command::Download { .. }
             | Command::Upload { .. }
             | Command::Invite { .. }
