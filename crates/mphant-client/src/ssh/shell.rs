@@ -6,8 +6,9 @@ use std::sync::Arc;
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Pty};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
+use tokio::time::timeout;
 
-use super::{Error, Machine, Open, Session, Step, unreachable};
+use super::{ANSWER, Error, Machine, Open, Session, Step, unreachable};
 
 /// Where a shell is shown. Called in order; what it has not taken holds the
 /// program up.
@@ -55,44 +56,57 @@ impl Machine {
         step: &(dyn Fn(Step) + Send + Sync),
     ) -> Result<Opened, Error> {
         let (session, mut channel) = self.open(Open::Session, step).await?;
-        let started = async {
-            // Backspace takes a whole character away, not its last byte.
-            let modes = [(Pty::IUTF8, 1)];
-            channel
-                .request_pty(
-                    true,
-                    "xterm-256color",
-                    cols.into(),
-                    rows.into(),
-                    0,
-                    0,
-                    &modes,
-                )
-                .await?;
-            // As far as the machine takes them. Without a character set, the
-            // shells of macOS take what is not ASCII apart.
-            channel.set_env(false, "COLORTERM", "truecolor").await?;
-            channel.set_env(false, "LC_CTYPE", "C.UTF-8").await?;
-            channel.request_shell(true).await
-        };
-        started.await.map_err(unreachable)?;
-        // One answer for the terminal, one for the shell.
-        for _ in 0..2 {
-            loop {
-                match channel.wait().await {
-                    Some(ChannelMsg::Success) => break,
-                    Some(ChannelMsg::Failure) => {
-                        return Err(Error::Failed(
-                            "the machine opens no terminal for this login".into(),
-                        ));
-                    }
-                    Some(_) => {}
-                    None => return Err(Error::Unreachable("the connection broke off".into())),
-                }
-            }
+        let started = timeout(ANSWER, start(&mut channel, cols, rows))
+            .await
+            .unwrap_or_else(|_| Err(Error::Unreachable("it stopped answering".into())));
+        if let Err(error) = started {
+            // Others may keep the connection, and the shell may start late.
+            let _ = channel.close().await;
+            return Err(error);
         }
         Ok(Opened { session, channel })
     }
+}
+
+/// Has the machine start the user's shell in a terminal on `channel`.
+async fn start(channel: &mut Channel<Msg>, cols: u16, rows: u16) -> Result<(), Error> {
+    let asked = async {
+        // Backspace takes a whole character away, not its last byte.
+        let modes = [(Pty::IUTF8, 1)];
+        channel
+            .request_pty(
+                true,
+                "xterm-256color",
+                cols.into(),
+                rows.into(),
+                0,
+                0,
+                &modes,
+            )
+            .await?;
+        // As far as the machine takes them. Without a character set, the
+        // shells of macOS take what is not ASCII apart.
+        channel.set_env(false, "COLORTERM", "truecolor").await?;
+        channel.set_env(false, "LC_CTYPE", "C.UTF-8").await?;
+        channel.request_shell(true).await
+    };
+    asked.await.map_err(unreachable)?;
+    // One answer for the terminal, one for the shell.
+    for _ in 0..2 {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => break,
+                Some(ChannelMsg::Failure) => {
+                    return Err(Error::Failed(
+                        "the machine opens no terminal for this login".into(),
+                    ));
+                }
+                Some(_) => {}
+                None => return Err(Error::Unreachable("the connection broke off".into())),
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Opened {

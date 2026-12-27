@@ -41,8 +41,9 @@ use crate::{Connection, KeepAlive};
 
 /// The time a machine has to show its key and let the device in.
 pub(crate) const SIGN_IN: Duration = Duration::from_secs(20);
-/// The time it has to open a channel. A connection that was there before and
-/// does not in that time is taken for dead, and another made.
+/// The time it has to open a channel, and to start a shell on it. A connection
+/// that was there before and opens none in that time is taken for dead, and
+/// another made.
 const ANSWER: Duration = Duration::from_secs(5);
 /// The time a command has: a login shell's start-up files, and a hub that is
 /// started.

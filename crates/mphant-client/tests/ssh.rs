@@ -5,6 +5,7 @@
 mod sshd;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,9 +14,9 @@ use mphant_client::ssh::{
 };
 use mphant_client::{KeepAlive, Step};
 use russh::server::{self, Response};
-use russh::{Channel, MethodKind, MethodSet};
+use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use sshd::Sshd;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, timeout};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -352,7 +353,12 @@ async fn a_shell_hears_that_its_connection_is_gone() {
 /// A server that takes a password only by asking for it, as macOS and many
 /// Linux systems do. An `sshd` without root cannot check a real one.
 #[derive(Clone)]
-struct Asking;
+struct Asking {
+    /// How many more shells it starts; it says nothing about those after.
+    shells: Arc<AtomicUsize>,
+    /// The channels closed on it.
+    closed: mpsc::UnboundedSender<ChannelId>,
+}
 
 impl server::Handler for Asking {
     type Error = russh::Error;
@@ -399,15 +405,28 @@ impl server::Handler for Asking {
 
     async fn shell_request(
         &mut self,
-        channel: russh::ChannelId,
+        channel: ChannelId,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        session.channel_success(channel)
+        let left = |shells: usize| shells.checked_sub(1);
+        match self.shells.fetch_update(SeqCst, SeqCst, left) {
+            Ok(_) => session.channel_success(channel),
+            Err(_) => Ok(()),
+        }
+    }
+
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        let _ = self.closed.send(channel);
+        Ok(())
     }
 
     async fn pty_request(
         &mut self,
-        channel: russh::ChannelId,
+        channel: ChannelId,
         _: &str,
         _: u32,
         _: u32,
@@ -420,8 +439,14 @@ impl server::Handler for Asking {
     }
 }
 
-#[tokio::test]
-async fn a_password_is_given_to_a_server_that_asks_for_it() {
+/// Where to sign in to a server that asks, starts this many shells, and says
+/// which channels are closed.
+async fn asking(shells: usize) -> (Target, mpsc::UnboundedReceiver<ChannelId>) {
+    let (closed, closes) = mpsc::unbounded_channel();
+    let handler = Asking {
+        shells: Arc::new(AtomicUsize::new(shells)),
+        closed,
+    };
     let key = mphant_client::ssh::generate_key("host");
     let key = russh::keys::PrivateKey::from_openssh(key.as_str()).unwrap();
     let host_key = HostKey::from(key.public_key().clone());
@@ -434,9 +459,9 @@ async fn a_password_is_given_to_a_server_that_asks_for_it() {
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            let config = config.clone();
+            let (config, handler) = (config.clone(), handler.clone());
             tokio::spawn(async move {
-                if let Ok(session) = server::run_stream(config, stream, Asking).await {
+                if let Ok(session) = server::run_stream(config, stream, handler).await {
                     let _ = session.await;
                 }
             });
@@ -448,9 +473,35 @@ async fn a_password_is_given_to_a_server_that_asks_for_it() {
         user: "shohei".into(),
         host_key: Some(host_key),
     };
+    (target, closes)
+}
+
+#[tokio::test]
+async fn a_password_is_given_to_a_server_that_asks_for_it() {
+    let (target, _closes) = asking(1).await;
     sign_in(target.clone(), Auth::password("right".into()))
         .await
         .unwrap();
     let refused = sign_in(target, Auth::password("wrong".into())).await;
     assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_shell_nobody_answers_for_is_given_up_and_the_connection_goes_on() {
+    let (target, mut closes) = asking(1).await;
+    let machine = machine(target, Auth::password("right".into()));
+    let (_first, screen) = shell(&machine).await;
+    // The connection itself is well: only the shell hears nothing.
+    let second = timeout(WAIT, machine.shell(80, 24, QUIET))
+        .await
+        .expect("it waits for ever");
+    let Err(Error::Unreachable(_)) = second.map(drop) else {
+        panic!("a shell that never started was opened");
+    };
+    // One that starts late is not left running there.
+    timeout(WAIT, closes.recv())
+        .await
+        .expect("it was left open")
+        .unwrap();
+    assert!(screen.0.ended.lock().unwrap().is_none());
 }
