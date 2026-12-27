@@ -30,8 +30,9 @@ pub(super) struct Window {
 struct Queue {
     /// The latest state, if the device did not hear it yet.
     state: Option<TerminalState>,
-    data: VecDeque<Vec<u8>>,
-    /// Bytes in `data`.
+    /// Output in pieces, each with how much of it was sent.
+    data: VecDeque<(Vec<u8>, usize)>,
+    /// Bytes in `data` that were not.
     waiting: usize,
     /// How many of them, at the front, draw the whole terminal. They are
     /// all sent, or the device would be left with half a screen.
@@ -97,7 +98,7 @@ impl Window {
         queue.data.clear();
         queue.waiting = drawing.len();
         queue.drawing = drawing.len();
-        queue.data.push_back(drawing);
+        queue.data.push_back((drawing, 0));
         queue.behind = false;
         queue.waits = false;
         drop(queue);
@@ -151,13 +152,13 @@ impl Queue {
         self.waiting += bytes.len();
         match self.data.back_mut() {
             // Many small pieces go as one message.
-            Some(last)
+            Some((last, _))
                 if self.waiting > self.drawing + bytes.len()
                     && last.len() + bytes.len() <= MAX_DATA =>
             {
                 last.extend_from_slice(bytes);
             }
-            _ => self.data.push_back(bytes.to_vec()),
+            _ => self.data.push_back((bytes.to_vec(), 0)),
         }
     }
 
@@ -172,16 +173,22 @@ impl Queue {
     /// The next bytes, as many as one message holds and the device has room
     /// for.
     fn pop(&mut self) -> Option<Vec<u8>> {
-        let first = self.data.front_mut()?;
+        let (first, sent) = self.data.front_mut()?;
         let room = usize::try_from(self.credit).unwrap_or(usize::MAX);
-        let len = first.len().min(MAX_DATA).min(room);
+        let len = (first.len() - *sent).min(MAX_DATA).min(room);
         if len == 0 {
             return None;
         }
         let bytes = if len == first.len() {
-            self.data.pop_front()?
+            self.data.pop_front()?.0
         } else {
-            first.drain(..len).collect()
+            // What is left of a long drawing stays where it is.
+            let bytes = first[*sent..*sent + len].to_vec();
+            *sent += len;
+            if *sent == first.len() {
+                self.data.pop_front();
+            }
+            bytes
         };
         self.waiting -= len;
         self.drawing = self.drawing.saturating_sub(len);
@@ -213,17 +220,22 @@ mod tests {
     #[test]
     fn output_follows_the_drawing_in_order_and_within_the_credit() {
         let window = Window::new();
-        window.draw(vec![b'd'; 300 * 1024]);
+        let drawing: Vec<u8> = (0..300 * 1024_u32).map(|n| (n % 251) as u8).collect();
+        window.draw(drawing.clone());
         window.output(b"one ");
         window.output(b"two");
         window.state(TerminalState::default());
         assert!(matches!(window.take(), Taken::Shown(Shown::State(_))));
-        assert_eq!(all(&window).len(), WINDOW as usize);
+        let mut shown = all(&window);
+        assert_eq!(shown.len(), WINDOW as usize);
         assert!(matches!(window.take(), Taken::Nothing));
+        // Up to the middle of what follows it, to which more comes.
+        window.credit(300 * 1024 - WINDOW + 5);
+        shown.extend(all(&window));
+        window.output(b" three");
         window.credit(64 * 1024);
-        let rest = all(&window);
-        assert_eq!(rest.len(), 300 * 1024 - WINDOW as usize + 7);
-        assert!(rest.ends_with(b"done two"));
+        shown.extend(all(&window));
+        assert!(shown == [&drawing[..], b"one two three"].concat());
     }
 
     #[test]
