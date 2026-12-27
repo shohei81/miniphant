@@ -256,6 +256,8 @@ pub struct App {
     thumbnails: RefCell<HashMap<(SessionRef, String), gtk::gdk::Texture>>,
     /// The windows on show that are no session's.
     panes: RefCell<HashMap<WindowId, Pane>>,
+    /// The windows that sessions are on their way to, and from which machine.
+    starts: RefCell<HashMap<WindowId, MachineId>>,
     /// The sessions of every tab's windows, on show or not, so that each is
     /// there at once when its turn comes.
     sessions: RefCell<Vec<Rc<SessionPane>>>,
@@ -365,6 +367,7 @@ impl App {
             ghostty: RefCell::new(None),
             thumbnails: RefCell::default(),
             panes: RefCell::default(),
+            starts: RefCell::default(),
             sessions: RefCell::default(),
             handed: RefCell::default(),
             dividers: RefCell::default(),

@@ -773,7 +773,7 @@ impl App {
         let weak = Rc::downgrade(self);
         talk.on_image(move |picture| {
             if let Some(app) = weak.upgrade() {
-                app.give_picture(window, &picture);
+                app.give_picture(window, picture);
             }
         });
         talk

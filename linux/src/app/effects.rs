@@ -282,6 +282,7 @@ impl App {
             viewport: self.viewport(window, chat),
             ..new
         });
+        self.starts.borrow_mut().insert(window, machine.clone());
         self.open_in(window, machine, command);
     }
 
@@ -313,6 +314,7 @@ impl App {
     fn open_in(self: &Rc<Self>, window: WindowId, machine: String, command: Command) {
         let of = machine.clone();
         self.call(&machine, command, move |app, answer| {
+            app.starts.borrow_mut().remove(&window);
             match answer {
                 Ok(ServerMessage::SessionOpened { session, .. }) => {
                     let session = SessionRef {
@@ -463,14 +465,15 @@ impl App {
 
     /// The message that is written in a window now.
     fn message(&self, window: WindowId) -> Option<Message> {
-        let draft = {
-            let shown = self.shown.borrow();
-            let mut windows = shown.iter().flat_map(|shown| &shown.windows);
-            windows.find(|w| w.id == window)?.composer.as_ref()?.draft
+        let shown = self.desk.borrow().shown();
+        let window = shown.windows.iter().find(|w| w.id == window)?;
+        let draft = window.composer.as_ref()?.draft;
+        let starts = self.starts.borrow();
+        let machine = match &window.view {
+            View::Session { session, .. } => &session.machine,
+            _ => starts.get(&window.id)?,
         };
-        let pane = self.session_pane(window)?;
-        let state = self.state.borrow();
-        let client = state.machine(&pane.session.machine)?.client.clone()?;
+        let client = self.state.borrow().machine(machine)?.client.clone()?;
         Some(Message { draft, client })
     }
 
@@ -521,11 +524,19 @@ impl App {
     }
 
     /// A picture that is no file, as a screenshot is pasted.
-    pub(super) fn give_picture(self: &Rc<Self>, window: WindowId, picture: &gdk::Texture) {
-        if let Some(message) = self.message(window) {
-            let name = tr("picture.png", "画像.png").to_owned();
-            self.upload(message, name, picture.save_to_png_bytes().to_vec());
-        }
+    pub(super) fn give_picture(self: &Rc<Self>, window: WindowId, picture: gdk::Texture) {
+        let Some(message) = self.message(window) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // A large one takes long to write.
+            let png = gio::spawn_blocking(move || picture.save_to_png_bytes().to_vec()).await;
+            if let (Some(app), Ok(png)) = (weak.upgrade(), png) {
+                let name = tr("picture.png", "画像.png").to_owned();
+                app.upload(message, name, png);
+            }
+        });
     }
 
     /// Puts a file that goes with a message on the machine of its session,
