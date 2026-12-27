@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use mphant_client::entry::free_name;
+use mphant_client::usage::MachineUsage;
 use mphant_client::{Client, Route};
 use mphant_desk::{Changes as Edits, SessionInfo, SessionRef, Status};
 use mphant_protocol::login::{Login, Reach};
-use mphant_protocol::{DeviceInfo, DeviceKind, EngineUsage, Harness, Session, SessionStatus};
+use mphant_protocol::{DeviceInfo, DeviceKind, Harness, Session, SessionStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::ChatLog;
@@ -209,15 +210,6 @@ fn shorten_home(path: &str) -> String {
     path.to_owned()
 }
 
-/// How long a usage window runs, e.g. `5h` or `7d`.
-pub fn span(minutes: u32) -> String {
-    match minutes {
-        0..60 => format!("{minutes}m"),
-        60..1440 => format!("{}h", minutes / 60),
-        _ => format!("{}d", minutes / 1440),
-    }
-}
-
 /// What changed for the notifications with one update of the sessions.
 #[derive(Debug, Default, PartialEq)]
 pub struct Changes {
@@ -264,8 +256,9 @@ pub struct Machine {
     pub sessions: Vec<Session>,
     /// The agents its hub knows, once it has said so.
     pub agents: Option<Vec<Harness>>,
-    /// How much of its agents' limits is used, as they last recorded it.
-    pub usage: Vec<EngineUsage>,
+    /// How much is left of its agents' limits, as it told last, also while it
+    /// is away.
+    pub usage: Option<MachineUsage>,
     /// The conversations windows show, by session id.
     pub chats: HashMap<String, ChatLog>,
     /// The sessions whose conversation the hub was asked for on this
@@ -299,7 +292,7 @@ impl Machine {
             protocol: 0,
             sessions: Vec::new(),
             agents: None,
-            usage: Vec::new(),
+            usage: None,
             chats: HashMap::new(),
             followed: HashSet::new(),
             known: None,
@@ -739,7 +732,6 @@ mod tests {
         assert_eq!(age(3 * 3600), "3h");
         assert_eq!(age(2 * 86400 + 10), "2d");
         assert_eq!(age(22 * 86400), "3w");
-        assert_eq!([300, 10080].map(span), ["5h", "7d"]);
         assert_eq!(
             [1, 13, 22].map(days_ago),
             ["Yesterday", "13 days ago", "3 weeks ago"]

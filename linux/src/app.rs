@@ -24,6 +24,7 @@ use gtk::{gio, glib};
 use mphant_client::Device;
 use mphant_client::circle::Circle;
 use mphant_client::nearby::{Found, Nearby};
+use mphant_client::usage::UsageOverview;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
     Block, Click, CommandInfo, ConnectState, Desk, HarnessRow, Mode, Part, Response, SessionRef,
@@ -57,8 +58,10 @@ use here::Here;
 use keyboard::{Held, Retyping};
 use windows::{Pane, SessionPane};
 
-/// How often the agents' limits are asked for.
+/// How often the agents' limits are asked for, and how often what was told is
+/// looked at again.
 const USAGE: Duration = Duration::from_secs(300);
+const COUNT: Duration = Duration::from_secs(60);
 
 /// The pages of the settings, and those below them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +255,8 @@ pub struct App {
     pub rt: tokio::runtime::Handle,
     events: async_channel::Sender<Envelope>,
     pub state: RefCell<State>,
+    /// What is left of the limits of all machines' agents.
+    pub usage: RefCell<UsageOverview>,
     desk: RefCell<Desk>,
     /// What [`show`](Self::show) last drew.
     shown: RefCell<Option<Shown>>,
@@ -371,6 +376,7 @@ impl App {
                 settings: None,
                 problems: Vec::new(),
             }),
+            usage: RefCell::default(),
             desk: RefCell::new(desk),
             shown: RefCell::new(None),
             commands: RefCell::default(),
@@ -432,6 +438,14 @@ impl App {
         glib::timeout_add_local(USAGE, move || match weak.upgrade() {
             Some(app) => {
                 app.load_usage();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        let weak = Rc::downgrade(&this);
+        glib::timeout_add_local(COUNT, move || match weak.upgrade() {
+            Some(app) => {
+                app.count_usage();
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,

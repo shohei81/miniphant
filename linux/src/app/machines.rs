@@ -213,6 +213,7 @@ impl App {
             self.set_state(id, state);
         }
         self.save();
+        self.count_usage();
         self.machines_changed();
     }
 
@@ -422,6 +423,7 @@ impl App {
         }
         self.save();
         self.name_own_hub();
+        self.count_usage();
         self.machines_changed();
     }
 

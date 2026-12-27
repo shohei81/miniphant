@@ -344,9 +344,18 @@ mark or the age or, under the pointer, `x`, which ends the session. A second
 line (12 / 16, secondary) makes it 48, only for what matters now: what a waiting
 session asks, what a working one does. The session of the focused window has the
 fill and its mark `ink`; while the sidebar has the keyboard its cursor row has
-`pressed`. At the bottom, for each agent with limits, its mark and one bar for
-each of them, 3 tall, `secondary` on `pressed`, under its name and share; then
-Settings, a row too.
+`pressed`. At the bottom what is left of the limits, on all machines together: a
+row for each account at a provider, whoever spends it, with the mark of Claude
+Code or Codex, else of the agent that read it, and the windows side by side, each
+with its name and what is left (`5h · 72 %`, 12, tertiary) over a bar of that, 3
+tall, `secondary` on `pressed`, `attention` from 20 % down and `danger` from 5. The
+account stands above them only when there are two of one provider. Money the
+provider reports beside them has a line below, *Extra usage $12.40 of $50*, with a
+bar only where there is a limit; what is paid by key has a row without any,
+*Anthropic API · $3.20 today · $41 this month*, or the tokens where nothing has a
+price. A row whose numbers are older than two hours is at 55 % and says how old, at
+the right. Under the pointer stands all of it: the plan, when each window starts
+over, who read it and who else spends it. Then Settings, a row too.
 
 `sidebar = "right"` mirrors it: the hairline at its left, the button that hides
 it at its inner end, the rows as they are. While no sidebar stands at the left,

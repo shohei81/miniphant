@@ -169,13 +169,17 @@ windowcontrols {
   min-height: 0;
 }
 
-/* How much of the agents' limits is used. */
+/* What is left of the agents' limits. */
 .usage {
   padding: 8px 10px 14px 10px;
 }
 
 .usage desk-icon {
   color: var(--tertiary);
+}
+
+.usage .old {
+  opacity: 0.55;
 }
 
 progressbar>trough {
@@ -193,6 +197,14 @@ progressbar>trough>progress {
   border: none;
   border-radius: 2px;
   background: var(--secondary);
+}
+
+progressbar.low>trough>progress {
+  background: var(--attention);
+}
+
+progressbar.out>trough>progress {
+  background: var(--danger);
 }
 
 /* The windows, and the lines between them. */

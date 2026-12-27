@@ -26,6 +26,7 @@ mod sound;
 mod store;
 mod terminal;
 mod texts;
+mod usage;
 mod welcome;
 mod widgets;
 

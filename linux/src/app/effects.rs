@@ -7,6 +7,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mphant_client::Client;
 use mphant_client::diagnostics::{Diagnosis, HubLink};
+use mphant_client::usage::MachineUsage;
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
@@ -18,7 +19,7 @@ use super::windows::is_picture;
 use super::{App, SettingsPage};
 use crate::l10n::{japanese, tr};
 use crate::settings::devices;
-use crate::{config, hub, texts};
+use crate::{config, hub, model, texts, usage};
 
 /// How many results a search asks for.
 const FOUND: u32 = 200;
@@ -925,7 +926,8 @@ impl App {
         }
     }
 
-    /// Asks every machine how much of its agents' limits is used.
+    /// Asks every machine how much is left of its agents' limits, and what they
+    /// paid by use today.
     pub(super) fn load_usage(self: &Rc<Self>) {
         let machines: Vec<String> = self
             .state
@@ -935,21 +937,31 @@ impl App {
             .filter(|m| m.connected())
             .map(|m| m.id.clone())
             .collect();
+        let zone = glib::TimeZone::local().identifier().to_string();
         for machine in machines {
             let of = machine.clone();
-            self.call(
-                &machine,
-                Command::Usage { zone: None },
-                move |app, answer| {
-                    if let Ok(ServerMessage::Usage { engines, .. }) = answer
-                        && let Some(machine) = app.state.borrow_mut().machine_mut(&of)
-                    {
-                        machine.usage = engines;
-                    }
-                    app.changed();
-                },
-            );
+            let zone = Some(zone.clone());
+            self.call(&machine, Command::Usage { zone }, move |app, answer| {
+                let Ok(Ok(Ok(answer))) = answer.map(mphant_client::replies::usage) else {
+                    return;
+                };
+                if let Some(machine) = app.state.borrow_mut().machine_mut(&of) {
+                    machine.usage = Some(MachineUsage {
+                        machine: of,
+                        answer,
+                        received_at: model::now(),
+                    });
+                }
+                app.count_usage();
+            });
         }
+    }
+
+    /// Puts together what the machines told; windows start over in between.
+    pub(super) fn count_usage(self: &Rc<Self>) {
+        let usage = usage::count(&self.state.borrow().machines);
+        self.usage.replace(usage);
+        self.changed();
     }
 
     pub fn open_config(self: &Rc<Self>) {

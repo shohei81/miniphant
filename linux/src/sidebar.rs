@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use mphant_desk::{CommandInfo, SessionRef, Status};
-use mphant_protocol::EngineUsage;
 
 use crate::app::App;
 use crate::desk::icon::{self, Icon};
@@ -14,6 +13,7 @@ use crate::desk::{self, set_class};
 use crate::l10n::tr;
 use crate::model::{self, ConnState, Machine};
 use crate::notify::Target;
+use crate::usage::Usage;
 use crate::widgets::{self, MenuItem, Pill};
 
 pub const DEFAULT: i32 = 280;
@@ -395,9 +395,7 @@ pub struct Sidebar {
     /// The sessions whose rows are drawn as the one on show and as the one
     /// with the cursor.
     marked: RefCell<[Option<SessionRef>; 2]>,
-    /// How much of the agents' limits is used, on one machine.
-    usage: gtk::Grid,
-    used: RefCell<Vec<EngineUsage>>,
+    usage: Usage,
     /// The rows that run a command.
     commands: [CommandRow; 4],
     /// The row last brought into view.
@@ -443,12 +441,8 @@ impl Sidebar {
         scroller.set_child(Some(&list));
         root.append(&scroller);
 
-        let usage = gtk::Grid::new();
-        usage.add_css_class("usage");
-        usage.set_column_spacing(8);
-        usage.set_row_spacing(10);
-        usage.set_visible(false);
-        root.append(&usage);
+        let usage = Usage::new();
+        root.append(&usage.root);
 
         let phone = CommandRow::new(
             app,
@@ -497,7 +491,6 @@ impl Sidebar {
             lines: RefCell::default(),
             marked: RefCell::default(),
             usage,
-            used: RefCell::default(),
             commands: [new, past, phone, settings],
             revealed: RefCell::new(None),
         })
@@ -549,7 +542,8 @@ impl Sidebar {
         if !is_drawn || self.marked.borrow().each_ref().map(Option::as_ref) != marked {
             self.mark(marked);
         }
-        self.show_usage(app, current);
+        self.usage
+            .show(&app.usage.borrow(), &app.state.borrow().machines);
         self.commands[2].button.set_visible(shown.add_phone);
         let wanted = if shown.focused {
             shown.cursor.as_ref()
@@ -573,41 +567,6 @@ impl Sidebar {
             row.button
                 .update_state(&[gtk::accessible::State::Selected(Some(on))]);
         }
-    }
-
-    /// The limits are those of the machine the user works on, else of the
-    /// first one that has any.
-    fn show_usage(&self, app: &App, current: Option<&SessionRef>) {
-        let state = app.state.borrow();
-        let used = current
-            .and_then(|session| state.machine(&session.machine))
-            .into_iter()
-            .chain(&state.machines)
-            .map(|machine| &machine.usage)
-            .find(|usage| !usage.is_empty());
-        let none = Vec::new();
-        let used = used.unwrap_or(&none);
-        if *self.used.borrow() == *used {
-            return;
-        }
-        while let Some(child) = self.usage.first_child() {
-            self.usage.remove(&child);
-        }
-        for (row, engine) in (0..).zip(used) {
-            let mark = Icon::new(&mphant_desk::icon::agent(Some(&engine.engine)), 14);
-            let mark = slot(&mark);
-            mark.set_valign(gtk::Align::Start);
-            self.usage.attach(&mark, 0, row, 1, 1);
-            // The two that say most: the shortest, and the one for a week.
-            for (at, window) in (0..).zip(engine.windows.iter().filter(|w| w.models.is_none())) {
-                if at == 2 {
-                    break;
-                }
-                self.usage.attach(&meter(engine, window), at + 1, row, 1, 1);
-            }
-        }
-        self.usage.set_visible(!used.is_empty());
-        self.used.replace(used.clone());
     }
 
     /// The keys of the rows that run a command, as they are now.
@@ -756,17 +715,6 @@ impl Sidebar {
     }
 }
 
-/// When a usage window starts over, as a date and time here.
-fn starts_over(at: u64) -> String {
-    let when = gtk::glib::DateTime::from_unix_local(at as i64)
-        .and_then(|time| time.format("%m-%d %H:%M"))
-        .unwrap_or_default();
-    tr(
-        format!("It starts over on {when}"),
-        format!("{when}にリセットされます"),
-    )
-}
-
 /// Has a button run one of the desk's commands.
 pub fn runs(app: &Rc<App>, button: &gtk::Button, command: &'static str) {
     button.set_focusable(false);
@@ -776,35 +724,6 @@ pub fn runs(app: &Rc<App>, button: &gtk::Button, command: &'static str) {
             app.run(command);
         }
     });
-}
-
-/// How much of one limit is used: `5h · 42 %` over a bar.
-fn meter(engine: &EngineUsage, window: &mphant_protocol::UsageWindow) -> gtk::Box {
-    let span = match window.minutes {
-        10080 => tr("Week", "週").to_owned(),
-        minutes => model::span(minutes),
-    };
-    let percent = window.used_percent;
-    let meter = widgets::vbox(4);
-    meter.set_hexpand(true);
-    meter.append(&widgets::label(
-        &format!("{span} · {percent} %"),
-        &["quiet"],
-    ));
-    let bar = gtk::ProgressBar::new();
-    bar.set_fraction(f64::from(percent) / 100.0);
-    let says = tr(
-        format!("{percent} % of {}'s {span} limit is used", engine.engine),
-        format!("{}の{span}の上限のうち{percent}%を使用", engine.engine),
-    );
-    widgets::name(&bar, &says);
-    meter.append(&bar);
-    let says = match window.resets_at {
-        Some(at) => format!("{says}\n{}", starts_over(at)),
-        None => says,
-    };
-    meter.set_tooltip_text(Some(&says));
-    meter
 }
 
 /// The machine's name above its sessions. Its menu renames or removes it.

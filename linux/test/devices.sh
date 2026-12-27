@@ -58,6 +58,11 @@ hub() {
 computer() {
     hub "$1"
     printf '[Settings]\ngtk-font-name=Cantarell 11\ngtk-hint-font-metrics=true\n' >"$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+    # One subscription, which Claude Code spends on every computer.
+    printf '{"oauthAccount": {"accountUuid": "ann", "organizationUuid": "home", "organizationType": "claude_max",
+        "emailAddress": "ann@example.com"}, "cachedUsageUtilization": {"accountUuid": "ann", "fetchedAtMs": %s000,
+        "utilization": {"five_hour": {"utilization": 28, "resets_at": "2099-01-01T00:00:00+00:00"},
+        "seven_day": {"utilization": 86, "resets_at": "2099-01-05T00:00:00+00:00"}}}}' "$(date +%s)" >"$HOME/.claude.json"
     [ "$theme" != dark ] || printf '[appearance]\ntheme = "dark"\n' >"$XDG_CONFIG_HOME/miniphant/config.toml"
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile
     Xvfb "$DISPLAY" -screen 0 2560x1640x24 -nolisten tcp >"$HOME/xvfb.log" 2>&1 &
@@ -139,6 +144,8 @@ shot came 0.6
 key Return
 at studio
 shows "studio has air" "air"
+shows "their subscription is one" "$(either "Claude Code on air" "airのClaude Code")"
+is "and stands there once" "$(python3 test/drive.py tree | grep -c "$(either "Also: Claude Code" "ほかに: ")")" 1
 
 # ── A machine, added on one ──────────────────────────────────────────────
 hub build-01

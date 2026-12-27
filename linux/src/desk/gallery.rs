@@ -986,6 +986,7 @@ fn gallery() {
     gallery.shoot("joining", 860, 440, joining_card);
     gallery.shoot("sessions", 860, 560, sessions);
     gallery.shoot("bars", 860, 440, bars);
+    gallery.shoot("usage", 280, 420, || crate::usage::sample().upcast());
     gallery.shoot("empty", 1200, 360, empties);
     type Change = fn(&mut Window);
     let talks: [(&str, Change); 6] = [

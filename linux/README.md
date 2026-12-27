@@ -34,7 +34,8 @@ tried is at the end.
   age. Under the pointer a button in the place of that sign ends the session.
   The row's menu opens the session beside the window with the keyboard, as
   Ctrl and a click do, renames or ends it, and opens again what ended last. At
-  the bottom the agents' usage and the settings. It stands at the left or the
+  the bottom what is left of the agents' limits, of all machines together
+  (`src/usage.rs`), and the settings. It stands at the left or the
   right; hidden, a button in its corner of the window brings it back, with the
   orange dot while a session waits.
 - **Windows**: a session's terminal, its conversation, its steps alone
