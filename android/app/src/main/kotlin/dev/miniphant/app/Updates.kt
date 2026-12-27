@@ -19,6 +19,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -61,6 +62,9 @@ fun newer(own: Release?, machines: List<String?>): Release? {
     return newest.takeIf { own != null && it > own }
 }
 
+/** How much of [size] bytes has [arrived], in percent; 0 while the server does not say how many there are. */
+fun percent(arrived: Long, size: Long): Int = if (size > 0) (arrived * 100 / size).toInt() else 0
+
 /** How far this app is on its way to the version its machines have. */
 sealed interface Update {
     val release: Release
@@ -92,9 +96,10 @@ class Updates(
     private val habits: Habits,
     private val scope: CoroutineScope,
     private val log: ConnectionLog,
+    private val own: Release? = Release.of(context.packageManager.getPackageInfo(context.packageName, 0).versionName),
+    private val allows: () -> Boolean = context.packageManager::canRequestPackageInstalls,
 ) {
-    private val own = Release.of(context.packageManager.getPackageInfo(context.packageName, 0).versionName)
-    private val installer = context.packageManager.packageInstaller
+    private val installer by lazy { context.packageManager.packageInstaller }
     private val now = MutableStateFlow<Update?>(null)
 
     /** Null while the app is as new as its machines. */
@@ -104,7 +109,11 @@ class Updates(
     private val fetching = Mutex()
 
     /** Whether the user lets this app install others, and so itself. */
-    val allowed: Boolean get() = context.packageManager.canRequestPackageInstalls()
+    val allowed: Boolean get() = allows()
+
+    init {
+        scope.launch { habits.updatesAlone.flow.drop(1).collect { on -> if (on && now.value != null) plan() } }
+    }
 
     fun machinesChanged(machines: List<MachineState>) {
         val release = newer(own, machines.filter { it.connected }.map { it.snapshot?.version }) ?: return
@@ -113,6 +122,11 @@ class Updates(
         now.value = Update.There(release)
         // Android may end the app as the user allows it to install: what they asked for goes on.
         if (known == null && asked(release) && allowed) scope.launch { take(release) }
+        plan()
+    }
+
+    /** Has [UpdateJob] take it. Before Android 12 none comes without a question. */
+    private fun plan() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) UpdateJob.schedule(context)
     }
 
@@ -120,7 +134,10 @@ class Updates(
     fun install() {
         val release = now.value?.release ?: return
         habits.updateAsked.value = release.toString()
-        if (allowed) scope.launch { take(release) }
+        if (!allowed) return
+        scope.launch { take(release) }
+        // Should it break off, it comes by itself later.
+        plan()
     }
 
     private fun asked(release: Release) = habits.updateAsked.value == release.toString()
@@ -129,13 +146,15 @@ class Updates(
     suspend fun alone(): Boolean {
         val update = withTimeoutOrNull(ANSWER_MILLIS) { now.filterNotNull().first() } ?: return false
         if (update.release.toString() == habits.updateRefused.value) return false
-        val waits = update is Update.There || update is Update.Failed
-        if (waits && habits.updatesAlone.value && allowed) {
+        // It is planned again once the user changes that.
+        if (!habits.updatesAlone.value || !allowed) return false
+        if (update is Update.There || update is Update.Failed) {
             // Whoever asked for it before they allowed it does not wait for it any more.
             habits.updateAsked.value = null
             take(update.release)
         }
-        return true
+        // What Android has now and may turn down is not fetched over and over.
+        return now.value !is Update.Installing
     }
 
     private suspend fun take(release: Release) {
@@ -165,32 +184,37 @@ class Updates(
         val from = URL("$RELEASES/v$release/Miniphant-$release.apk").openConnection() as HttpURLConnection
         from.connectTimeout = CONNECT_MILLIS
         from.readTimeout = READ_MILLIS
-        from.inputStream.use { arriving ->
-            val size = from.contentLengthLong
-            val wanted = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            wanted.setAppPackageName(context.packageName)
-            wanted.setSize(size)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                wanted.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-            val id = installer.createSession(wanted)
-            installer.openSession(id).use { session ->
-                session.openWrite("app", 0, size).use { to ->
-                    val piece = ByteArray(1 shl 16)
-                    var arrived = 0L
-                    while (true) {
-                        val count = arriving.read(piece)
-                        if (count < 0) break
-                        ensureActive()
-                        to.write(piece, 0, count)
-                        arrived += count
-                        now.value = Update.Loading(release, (arrived * 100 / size).toInt())
-                    }
-                    session.fsync(to)
+        try {
+            from.inputStream.use { arriving ->
+                val size = from.contentLengthLong
+                val wanted = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                wanted.setAppPackageName(context.packageName)
+                wanted.setSize(size)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    wanted.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
-                now.value = Update.Installing(release)
-                session.commit(answer(id).intentSender)
+                val id = installer.createSession(wanted)
+                installer.openSession(id).use { session ->
+                    session.openWrite("app", 0, size).use { to ->
+                        val piece = ByteArray(1 shl 16)
+                        var arrived = 0L
+                        while (true) {
+                            val count = arriving.read(piece)
+                            if (count < 0) break
+                            ensureActive()
+                            to.write(piece, 0, count)
+                            arrived += count
+                            now.value = Update.Loading(release, percent(arrived, size))
+                        }
+                        session.fsync(to)
+                    }
+                    now.value = Update.Installing(release)
+                    session.commit(answer(id).intentSender)
+                }
             }
+        } finally {
+            // Also of an answer that was an error, whose text nobody reads.
+            from.disconnect()
         }
     }
 
