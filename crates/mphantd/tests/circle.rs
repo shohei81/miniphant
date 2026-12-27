@@ -716,6 +716,14 @@ async fn a_machine_can_be_taken_off_one_device_and_from_all() {
     for app in [&air, &mac, &phone] {
         assert_eq!(app.circle().machines().len(), 1, "{}", app.name);
     }
+    // Nor is it promised to who joins next.
+    air.lets_in(&studio, &App::new("pad", None)).await;
+    air.knows(&["Air", "Mac", "pad", "phone"]).await;
+    let promised = air.told().into_iter().rev().find_map(|told| match told {
+        Told::Asks(newcomer) => Some(newcomer.machines.len()),
+        _ => None,
+    });
+    assert_eq!(promised, Some(1));
     // Given again, it is there again.
     assert!(mac.circle().sharing(mini.id).is_some());
     mac.circle().share(mini.id).await.unwrap().unwrap();

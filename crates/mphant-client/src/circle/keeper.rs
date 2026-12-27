@@ -354,7 +354,7 @@ impl State {
     /// The machines this device can give to the user's others and did not yet,
     /// those that are away among them.
     fn unshared(&self) -> Vec<Fingerprint> {
-        let attached = self.attached.iter().filter(|(hub, one)| {
+        let attached = self.had().filter(|(hub, one)| {
             let can = match &one.here {
                 Some(_) => one.knows() && (one.may_share || one.member),
                 // It says so once it answers.
@@ -366,9 +366,16 @@ impl State {
         attached.map(|(hub, _)| *hub).collect()
     }
 
+    /// The machines this device has. One that was taken from it stays attached
+    /// until the app is started again.
+    fn had(&self) -> impl Iterator<Item = (&Fingerprint, &Attached)> {
+        let attached = self.attached.iter();
+        attached.filter(|(hub, _)| self.logins.contains(hub))
+    }
+
     /// Whether the machine can be given to the user's others now.
     fn is_offered(&self, hub: &Fingerprint) -> bool {
-        let one = self.attached.get(hub);
+        let one = self.attached.get(hub).filter(|_| self.logins.contains(hub));
         one.is_some_and(|one| one.knows() && (one.may_share || one.member))
             && !self.is_shared(hub)
             && !self.others().is_empty()
@@ -400,7 +407,7 @@ impl State {
             return self.machines().into_iter().map(|one| one.name).collect();
         }
         let shared = self.machines().into_iter().map(|machine| machine.hub);
-        let old = self.attached.iter().filter(|(_, one)| {
+        let old = self.had().filter(|(_, one)| {
             let here = one.here.as_ref();
             here.is_some_and(|here| here.control && here.protocol < SINCE)
         });
