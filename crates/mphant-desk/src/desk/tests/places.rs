@@ -189,7 +189,7 @@ fn what_one_went_to_says_where_the_way_back_leads() {
     app.does("diff.show");
     assert_eq!(app.back().as_deref(), Some("1 miniphant"));
     app.goes("<CR>");
-    assert_eq!(app.back().as_deref(), Some("changes  mac"));
+    assert_eq!(app.back().as_deref(), Some("changes"));
     let head = app.window().head.unwrap();
     assert_eq!(head.back.unwrap().key, "q");
     let window = app.focus();
@@ -200,7 +200,7 @@ fn what_one_went_to_says_where_the_way_back_leads() {
     // Beside its session it leads there, and closes.
     app.goes("<C-v>");
     assert_eq!(app.views(), ["diff", "file f0.rs*"]);
-    assert_eq!(app.back().as_deref(), Some("changes  mac"));
+    assert_eq!(app.back().as_deref(), Some("changes"));
     app.goes("q");
     assert_eq!(app.views(), ["diff*"]);
 }
@@ -426,7 +426,7 @@ fn a_second_press_never_ends_what_came_there_by_itself() {
     assert_eq!(app.runs("session.close"), []);
     assert_eq!(
         app.message(),
-        "claude  site is what is here now. The same again ends it"
+        "claude  site on mac is what is here now. The same again ends it"
     );
     assert_eq!(app.runs("session.close"), [Effect::Close(mac("3"))]);
 
@@ -503,7 +503,7 @@ fn sessions_are_ended_in_the_sidebar_as_lines_are_and_come_back_together() {
     assert_eq!(card.title, "End 4 sessions?");
     let text = card.text.unwrap();
     assert!(
-        text.ends_with("shell  dotfiles\nOne of them is working."),
+        text.ends_with("shell  dotfiles on mac\nOne of them is working."),
         "{text}"
     );
     assert_eq!(card.choices.len(), 2);
@@ -519,7 +519,7 @@ fn the_other_sessions_at_rest_end_after_a_question() {
         panic!("there is a question");
     };
     // `3` waits, and `7` is on another machine.
-    assert_eq!(card.title, "End shell  dotfiles?");
+    assert_eq!(card.title, "End shell  dotfiles on mac?");
     assert_eq!(app.keys("<Esc>"), []);
     app.runs("session.close_others");
     assert_eq!(app.keys("1"), [Effect::Close(mac("2"))]);
@@ -914,7 +914,7 @@ fn q_leads_from_a_file_to_what_it_was_opened_from() {
     app.goes_to(mac("2"));
     app.does("session.alternate");
     assert_eq!(app.views(), ["file f1.rs*"]);
-    assert_eq!(app.back().as_deref(), Some("changes  mac"));
+    assert_eq!(app.back().as_deref(), Some("changes"));
     app.goes("q");
     assert_eq!(app.here(), place);
     app.goes("q");

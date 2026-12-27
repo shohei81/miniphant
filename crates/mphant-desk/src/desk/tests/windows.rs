@@ -313,7 +313,10 @@ fn ending_a_session_that_works_is_asked_about_once() {
 
     let mut app = App::on(lab("7"), Typing::Normal);
     assert_eq!(app.keys("<Space>ak"), []);
-    assert!(app.message().contains("codex  train is still working"));
+    assert!(
+        app.message()
+            .contains("codex  train on lab is still working")
+    );
     assert_eq!(app.keys("<Space>ak"), [Effect::Close(lab("7"))]);
 
     // Too late.

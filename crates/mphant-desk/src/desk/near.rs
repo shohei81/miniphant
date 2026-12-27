@@ -122,4 +122,36 @@ impl Desk {
         }));
         rows
     }
+
+    /// The name of a machine, as soon as there is more than one.
+    pub(super) fn machine_said(&self, machine: &str) -> Option<&str> {
+        let machine = self.machine(machine).filter(|_| self.machines.len() > 1)?;
+        Some(&machine.name)
+    }
+
+    /// What a session is called, with its machine.
+    pub(super) fn with_machine(&self, session: &SessionRef, name: &str) -> String {
+        match self.machine_said(&session.machine) {
+            Some(machine) => self
+                .tr("{} on {machine}", "{machine}の{}")
+                .replace("{}", name)
+                .replace("{machine}", machine),
+            None => name.into(),
+        }
+    }
+
+    /// The name of a machine that is not this computer.
+    pub(super) fn machine_elsewhere(&self, machine: &str) -> Option<&str> {
+        let is_here = self.machine(machine).is_some_and(|machine| machine.here);
+        self.machine_said(machine).filter(|_| !is_here)
+    }
+
+    /// As [`with_machine`](Self::with_machine), where it is told only of another
+    /// machine than this computer.
+    pub(super) fn with_other_machine(&self, session: &SessionRef, name: &str) -> String {
+        match self.machine_elsewhere(&session.machine) {
+            Some(_) => self.with_machine(session, name),
+            None => name.into(),
+        }
+    }
 }

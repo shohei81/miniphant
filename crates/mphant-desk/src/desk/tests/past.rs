@@ -508,7 +508,10 @@ fn only_the_chosen_session_is_ended_from_the_list() {
     app.desk.open(mac("2"));
     app.runs("session.find");
     assert_eq!(app.keys("<C-x>"), []);
-    assert!(app.message().starts_with("omp  miniphant is still working"));
+    assert!(
+        app.message()
+            .starts_with("omp  miniphant on mac is still working")
+    );
     app.status_of(&mac("3"), Status::Blocked);
     assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("1"))]);
 

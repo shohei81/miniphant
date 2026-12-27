@@ -270,7 +270,7 @@ fn commands_are_about_the_session_under_the_cursor() {
     assert_eq!(app.keys("x"), []);
     assert_eq!(
         app.message(),
-        "codex  train is still working. The same again ends it, or :bd!"
+        "codex  train on lab is still working. The same again ends it, or :bd!"
     );
     assert_eq!(app.keys("x"), [Effect::Close(lab("7"))]);
     app.keys("i");

@@ -1694,7 +1694,10 @@ impl Desk {
             |command: &str| command::find(command).map_or("", |spec| spec.title(self.japanese));
         let icon_of = |command: &str| command::find(command).and_then(Spec::icon);
         let named = |session: &SessionRef| match self.info(session) {
-            Some(info) => format!("{}  {}", self.number_of(session), label(info)),
+            Some(info) => {
+                let name = self.with_machine(session, &label(info));
+                format!("{}  {name}", self.number_of(session))
+            }
             None => self.number_of(session),
         };
         let place = |place: &Where, what: String| match place {

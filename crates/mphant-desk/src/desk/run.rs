@@ -736,6 +736,7 @@ impl Desk {
             && self.shows(&session).is_none()
             && let Some(name) = name
         {
+            let name = self.with_other_machine(&session, &name);
             self.pane_mut().jumps.before = Some(session);
             let text = self.tr(
                 "{} goes on. {keys} shows it again",

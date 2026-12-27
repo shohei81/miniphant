@@ -129,6 +129,7 @@ impl Desk {
             // What was meant for one that has gone is not for the next.
             let is_other = came.is_some() || asked.is_some();
             let name = self.info(session).map(label).unwrap_or_default();
+            let name = self.with_machine(session, &name);
             let text = if works(session) {
                 self.tr(
                     "{} is still working. The same again ends it, or :bd!",
@@ -386,11 +387,13 @@ impl Desk {
         let Some(Over::End(ending)) = &self.over else {
             return None;
         };
-        let infos: Vec<&SessionInfo> = ending
-            .sessions
-            .iter()
-            .filter_map(|session| self.info(session))
-            .collect();
+        let sessions = ending.sessions.iter();
+        let (names, infos): (Vec<String>, Vec<&SessionInfo>) = sessions
+            .filter_map(|session| {
+                let info = self.info(session)?;
+                Some((self.with_machine(session, &label(info)), info))
+            })
+            .unzip();
         let first = *infos.first()?;
         let home = self.home(&ending.sessions[0].machine);
         let answer = |label: &str, detail: Option<String>, kind| CardChoice {
@@ -417,10 +420,9 @@ impl Desk {
         let has_trees = self.has_trees(ending);
         let (title, names) = if is_one {
             let title = self.tr("End {}?", "{}を終了しますか？");
-            (title.replace("{}", &label(first)), None)
+            (title.replace("{}", &names[0]), None)
         } else {
             let title = self.tr("End {} sessions?", "{}件のセッションを終了しますか？");
-            let names: Vec<String> = infos.iter().map(|info| label(info)).collect();
             let title = title.replace("{}", &infos.len().to_string());
             (title, Some(names.join("\n")))
         };

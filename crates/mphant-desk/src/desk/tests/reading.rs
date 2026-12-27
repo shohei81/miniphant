@@ -345,7 +345,7 @@ fn files_open_from_a_folder_and_lead_back() {
     };
     let load = |window, view| Effect::Load { window, view };
     assert_eq!(app.keys("<Space>e"), [load(1, files(""))]);
-    assert_eq!(app.shown().status.detail, "files  mac");
+    assert_eq!(app.shown().status.detail, "mac  files");
     let folder = |targets: Vec<Target>| Text {
         lines: targets
             .into_iter()
@@ -669,9 +669,15 @@ fn enter_on_a_message_with_files_opens_them_beside_it() {
             shown.status.detail,
         ]
     };
-    assert_eq!(titles(app.shown()), ["猫.png  mac"; 3]);
+    assert_eq!(
+        titles(app.shown()),
+        ["猫.png", "mac  猫.png", "mac  猫.png"]
+    );
     let again = App::from(Desk::new(Some(&app.desk.save())));
-    assert_eq!(titles(again.shown()), ["猫.png  mac"; 3]);
+    assert_eq!(
+        titles(again.shown()),
+        ["猫.png", "mac  猫.png", "mac  猫.png"]
+    );
     app.keys("<C-w>h2<CR>");
     assert_eq!(app.views(), ["1 chat", "file /up/b.png*"]);
 }
@@ -965,7 +971,7 @@ fn everything_the_agent_did_is_a_view_of_its_own() {
     );
     assert_eq!(app.views(), ["steps*"]);
     assert_eq!(app.window().step, Some(51), "at the newest");
-    assert_eq!(app.shown().status.detail, "steps  mac");
+    assert_eq!(app.shown().status.detail, "mac  steps");
     assert_eq!(app.keys("2k"), [reveal(33)], "over messages");
     assert_eq!(app.keys("[["), [reveal(3)]);
     assert_eq!(app.keys("}"), [reveal(50)]);

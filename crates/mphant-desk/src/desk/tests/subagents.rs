@@ -211,7 +211,7 @@ fn enter_opens_a_conversation_and_q_leads_back() {
     let mut app = listing();
     app.keys("j<CR>");
     assert_eq!(app.views(), ["subagent b*"]);
-    assert_eq!(app.shown().status.detail, "Read the log  mac");
+    assert_eq!(app.shown().status.detail, "mac  Read the log");
     // To its own subagent, by a step of its conversation.
     let step = Step {
         seq: 9,

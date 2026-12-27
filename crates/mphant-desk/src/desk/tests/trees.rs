@@ -242,7 +242,7 @@ fn every_way_to_end_a_session_asks_about_its_tree() {
         way(&mut app);
         assert_eq!(app.effects, [], "{at}");
         let asked = question(&app);
-        assert_eq!(asked.title, "End omp  miniphant?", "{at}");
+        assert_eq!(asked.title, "End omp  miniphant on mac?", "{at}");
         assert_eq!((asked.text, asked.chosen), (None, Some(2)));
         assert_eq!(app.keys("<Esc>"), [], "{at}");
         assert_eq!(app.shown().sheet, None);
@@ -390,7 +390,7 @@ fn several_sessions_are_ended_one_after_another() {
     app.types("");
     // The one that waits stands first.
     app.keys("<C-x>");
-    assert_eq!(question(&app).title, "End claude  site?");
+    assert_eq!(question(&app).title, "End claude  site on mac?");
     assert_eq!(app.keys("2"), [Effect::CloseAndRemove(mac("3"))]);
     assert_eq!(app.rows().len(), 4, "the list is back");
     app.session(&mac("3"), |_| false);
@@ -400,7 +400,7 @@ fn several_sessions_are_ended_one_after_another() {
     assert_eq!(app.keys("<C-x>"), [Effect::Close(mac("2"))]);
     app.types("miniphant");
     app.keys("<C-x>");
-    assert_eq!(question(&app).title, "End omp  miniphant?");
+    assert_eq!(question(&app).title, "End omp  miniphant on mac?");
     app.keys("<Esc>");
     assert_eq!(app.picker().query, "miniphant");
     app.keys("<C-x>");

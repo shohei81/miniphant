@@ -1546,7 +1546,8 @@ pub struct Head {
     pub name: String,
     /// The number of that session, which `:b` takes: quietly, before the name.
     pub number: Option<String>,
-    /// Quieter: its title, or which file or view of it this is.
+    /// Quieter: its title, or which file or view of it this is; with more than
+    /// one machine the name of its own first.
     pub detail: String,
     pub branch: Option<String>,
     /// The way back from what one went to, a button at the very left:

@@ -192,3 +192,61 @@ fn a_new_session_stays_with_the_machine_of_its_window() {
     app.keys("<CR>");
     assert_eq!(started(&app), Vec::<String>::new());
 }
+
+#[test]
+fn the_machine_is_named_first_and_wherever_one_ends_something() {
+    let mut app = App::on(mac("2"), Typing::Normal);
+    app.runs("window.vsplit");
+    app.keys("<Esc>");
+    app.clicks(Click::Session {
+        session: lab("7"),
+        split: true,
+    });
+    let heads = |app: &App| -> Vec<String> {
+        let windows = app.shown().windows.into_iter();
+        windows.map(|one| one.head.unwrap().detail).collect()
+    };
+    assert_eq!(heads(&app), ["mac", "lab"]);
+    assert_eq!(app.shown().status.detail, "lab");
+    assert_eq!(app.shown().tabs[0].title, "train  lab");
+    app.runs("diff.show");
+    assert_eq!(heads(&app)[1], "lab  changes");
+    app.runs("jump.back");
+    // Also of what is on its way there.
+    app.runs("terminal.new");
+    assert_eq!(heads(&app)[2], "lab  starting…");
+    app.runs("window.close");
+
+    let ends = "codex  train on lab is still working. The same again ends it, or :bd!";
+    app.runs("session.close");
+    assert_eq!(app.message(), ends);
+    app.session(&lab("7"), |_| false);
+    let said = app.window().problem.unwrap_or_default() + &app.message();
+    assert!(said.contains("train"), "{said}");
+
+    // With one there is nothing to tell apart.
+    let mut app = App::on(mac("2"), Typing::Normal);
+    let mut only = machines();
+    only.truncate(1);
+    app.machines(only);
+    app.runs("window.vsplit");
+    app.keys("<Esc>");
+    assert_eq!(app.shown().status.detail, "");
+}
+
+#[test]
+fn earlier_conversations_name_their_machine_also_while_another_is_away() {
+    let mut app = away();
+    app.desk.set_conversations(
+        "m1",
+        vec![Conversation {
+            agent: "omp".into(),
+            id: "c1".into(),
+            title: "Fix it".into(),
+            cwd: "/Users/me/repo/site".into(),
+            ..Conversation::default()
+        }],
+    );
+    app.runs("session.resume");
+    assert!(app.picker().rows[0].detail.ends_with("  mac"));
+}

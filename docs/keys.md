@@ -94,6 +94,10 @@ terminal, the end of a session or its undoing wait for it, too: the status line 
 what waits for which machine, and `Esc` drops it. What opens something waits until you
 are back in the window you asked for it in.
 
+What you start is on the machine of the window you are in, and in an empty one on the
+machine you were on last, connected or not; never on another one because that is there.
+*New session* offers the others by name.
+
 ### Windows
 
 After `<C-w>` as in Vim; `Ctrl` may still be held for the letter. Each also works

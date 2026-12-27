@@ -69,7 +69,7 @@ impl Desk {
                     head: is_headed.then(|| Head {
                         frame: Rect { height, ..whole },
                         back: self.back_shown(id),
-                        ..self.head(pane)
+                        ..self.head_on_machine(pane)
                     }),
                     view: self.view(pane),
                     focused: id == focus,
@@ -346,7 +346,15 @@ impl Desk {
                     number: head.number.clone(),
                     title: match self.layout.tab_name(tab) {
                         Some(name) => name.into(),
-                        None => tab_title(&focused.content, head),
+                        None => {
+                            let title = tab_title(&focused.content, head);
+                            let machine = self.machine_of(focused);
+                            let machine = machine.and_then(|one| self.machine_elsewhere(one));
+                            match machine {
+                                Some(machine) => format!("{title}  {machine}"),
+                                None => title,
+                            }
+                        }
                     },
                     current: tab == self.layout.current(),
                     shown: shown.contains(&tab),
@@ -370,6 +378,29 @@ impl Desk {
     }
 
     /// What a window shows.
+    /// The machine of what a window shows, or of what starts there.
+    fn machine_of<'a>(&'a self, pane: &'a Pane) -> Option<&'a str> {
+        let mut starts = self.starts.iter();
+        let start = starts.find(|start| Some(start.window) == pane.starting);
+        let start = start.map(|start| start.machine.as_str());
+        start.or_else(|| Some(pane.content.session()?.machine.as_str()))
+    }
+
+    /// With more than one machine its name stands first, so that it is there
+    /// however narrow the window is.
+    fn head_on_machine(&self, pane: &Pane) -> Head {
+        let mut head = self.head(pane);
+        let machine = self.machine_of(pane);
+        if let Some(machine) = machine.and_then(|machine| self.machine_said(machine)) {
+            head.detail = if head.detail.is_empty() {
+                machine.into()
+            } else {
+                format!("{machine}  {}", head.detail)
+            };
+        }
+        head
+    }
+
     fn head(&self, pane: &Pane) -> Head {
         let named = |name: &str| Head {
             name: name.into(),
@@ -426,13 +457,6 @@ impl Desk {
             return named("");
         };
         let info = self.info(session);
-        let machine = self.machine(&session.machine);
-        let machine = machine.filter(|_| self.machines.len() > 1);
-        let detail = match machine {
-            Some(machine) if detail.is_empty() => machine.name.clone(),
-            Some(machine) => format!("{detail}  {}", machine.name),
-            None => detail,
-        };
         let agent = info.and_then(|info| info.agent.clone());
         Head {
             icon: info.map(|_| icon::agent(agent.as_deref())),
@@ -457,7 +481,7 @@ impl Desk {
         } else if self.is_free() {
             Head::default()
         } else {
-            self.head(pane)
+            self.head_on_machine(pane)
         };
         let session = pane.content.session().filter(|_| !self.sidebar.focused);
         let info = session.and_then(|session| self.info(session));

@@ -181,7 +181,8 @@ impl Desk {
                 self.push_ended(ended);
             }
             if by_user {
-                said.push((session, label(old)));
+                let name = self.with_other_machine(&session, &label(old));
+                said.push((session, name));
             }
         }
         for known in std::mem::take(&mut self.known) {
@@ -495,7 +496,7 @@ impl Desk {
     /// open are left out.
     pub(super) fn conversation_rows(&self, query: &str, beside_sessions: bool) -> Vec<Row> {
         let now = now();
-        let has_more_machines = self.start_machines().nth(1).is_some();
+        let has_more_machines = self.machines.len() > 1;
         let mut found = Vec::new();
         for machine in self.start_machines() {
             let home = self.home(&machine.id);
@@ -612,7 +613,7 @@ impl Desk {
     pub(super) fn said_rows(&self, said: &Said, query: &str, listed: &[Row]) -> Vec<Row> {
         let now = now();
         let search = Search::new(query.into(), false, false);
-        let has_more_machines = self.start_machines().nth(1).is_some();
+        let has_more_machines = self.machines.len() > 1;
         let group = self.tr("In what was said", "会話の中");
         let rows = said.found.iter().filter_map(|(id, found)| {
             let machine = self.start_machines().find(|machine| machine.id == *id)?;
