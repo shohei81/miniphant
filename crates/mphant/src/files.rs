@@ -58,7 +58,11 @@ pub async fn files(args: &[&str]) -> Result<()> {
             );
         }
         FileBody::Text { text } => print!("{text}"),
-        FileBody::TooLarge => bail!("{} is too large to print: {} bytes", file.path, file.size),
+        FileBody::TooLarge => bail!(
+            "read {} on its machine, e.g. with less: it has {} bytes",
+            file.path,
+            file.size
+        ),
         FileBody::Binary => bail!("{} is not a text file", file.path),
         FileBody::Unknown => bail!("the hub does not send {}", file.path),
     }
@@ -134,12 +138,14 @@ fn patch(files: &[FileDiff], coloured: bool) -> String {
         if file.binary {
             line("", &format!("Binary files a/{old} and b/{new} differ"));
         } else if file.too_large {
+            let first = match file.hunks[..] {
+                [] => "",
+                _ => "The first of ",
+            };
+            let (added, removed) = (file.added, file.removed);
             line(
                 "",
-                &format!(
-                    "Too many changes to show: {} added, {} removed",
-                    file.added, file.removed
-                ),
+                &format!("{first}{added} added and {removed} removed lines"),
             );
         }
         let Some(first) = file.hunks.first() else {
@@ -220,7 +226,7 @@ mod tests {
              diff --git a/logo.png b/logo.png\n\
              Binary files a/logo.png and b/logo.png differ\n\
              diff --git a/lock b/lock\n\
-             Too many changes to show: 1 added, 1 removed\n\
+             1 added and 1 removed lines\n\
              diff --git a/new.rs b/new.rs\n\
              --- /dev/null\n\
              +++ b/new.rs\n\

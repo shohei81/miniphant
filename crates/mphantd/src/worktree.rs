@@ -25,6 +25,10 @@ const MAX_PATCH_BYTES: usize = 384 * 1024;
 
 /// The most lines one file's hunks may hold before it reads as too large.
 const MAX_FILE_LINES: usize = 3000;
+/// How many of the files after a patch that was cut get their changes still.
+const MAX_AGAIN: usize = 200;
+/// What there is of the patch for these at least.
+const MIN_AGAIN_BYTES: usize = MAX_PATCH_BYTES / 8;
 
 /// How many entries of a folder are asked of `git` whether it ignores them.
 const MAX_READ_ENTRIES: usize = 5 * MAX_FOLDER_ENTRIES;
@@ -532,28 +536,66 @@ pub fn changes(cwd: &str, tree: &str) -> Result<Changes> {
 /// What changed under `cwd` from the tree `from` to the tree `to`.
 pub fn diff(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
     let mut files = numstat(cwd, from, to)?;
-    let (patch, cut) = patch(cwd, from, to)?;
-    let mut sections = sections(&patch);
-    // The last section may be cut short.
-    let whole = sections.len() - usize::from(cut && !sections.is_empty());
-    sections.truncate(whole);
-    for (i, file) in files.iter_mut().enumerate() {
-        match sections.get(i) {
-            _ if file.binary => {}
-            Some(section) => match hunks(section) {
-                Some(hunks) => file.hunks = hunks,
-                None => file.too_large = true,
-            },
-            None => file.too_large = true,
-        }
+    let (whole, sent) = {
+        let mut all: Vec<&mut FileDiff> = files.iter_mut().collect();
+        fill(&mut all, &patch(cwd, &[from, to], MAX_PATCH_BYTES)?)
+    };
+    // One that is long does not take the place of the short ones after it.
+    let after = files.iter_mut().skip(whole);
+    let short = after.filter(|file| {
+        let lines = file.added as usize + file.removed as usize;
+        !file.binary && file.hunks.is_empty() && lines <= MAX_FILE_LINES
+    });
+    let mut rest: Vec<&mut FileDiff> = short.take(MAX_AGAIN).collect();
+    if !rest.is_empty() {
+        let paths = rest.iter().flat_map(|file| {
+            let old = file.old_path.iter();
+            old.chain([&file.path])
+                .map(|path| format!(":(literal){path}"))
+        });
+        let paths: Vec<String> = paths.collect();
+        let mut which = vec![from, to, "--"];
+        which.extend(paths.iter().map(String::as_str));
+        let left = MAX_PATCH_BYTES.saturating_sub(sent).max(MIN_AGAIN_BYTES);
+        fill(&mut rest, &patch(cwd, &which, left)?);
     }
     Ok(files)
+}
+
+/// Gives `files` their hunks out of the patch of exactly these, which may be cut.
+/// Returns how many have all of it, and how many bytes were taken.
+fn fill(files: &mut [&mut FileDiff], (patch, cut): &(Vec<u8>, bool)) -> (usize, usize) {
+    let mut sections = sections(patch);
+    // The last section may be cut short, within a line.
+    let whole = match cut {
+        true => sections.len().saturating_sub(1),
+        false => files.len(),
+    };
+    if *cut && let Some(section) = sections.get_mut(whole) {
+        section.pop();
+    }
+    let mut sent = 0;
+    for (i, file) in files.iter_mut().enumerate() {
+        if file.binary {
+            continue;
+        }
+        file.too_large = i >= whole;
+        if let Some(section) = sections.get(i) {
+            let is_all;
+            (file.hunks, is_all) = hunks(section);
+            file.too_large |= !is_all;
+            let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+            sent += lines.map(String::len).sum::<usize>();
+        }
+    }
+    (whole, sent)
 }
 
 /// What the working tree of `cwd` has changed against `HEAD`, as git's patch in
 /// whole lines, and whether more of it is left out.
 pub fn uncommitted(cwd: &str) -> Result<(String, bool)> {
-    let (mut patch, cut) = patch(cwd, &head(cwd)?, &snapshot(cwd)?)?;
+    let (from, to) = (head(cwd)?, snapshot(cwd)?);
+    let (mut patch, cut) = patch(cwd, &[&from, &to], MAX_PATCH_BYTES)?;
     if cut {
         let end = patch.iter().rposition(|b| *b == b'\n');
         patch.truncate(end.map_or(0, |end| end + 1));
@@ -561,12 +603,13 @@ pub fn uncommitted(cwd: &str) -> Result<(String, bool)> {
     Ok((String::from_utf8_lossy(&patch).into_owned(), cut))
 }
 
-/// The patch from the tree `from` to the tree `to`, at most
-/// [`MAX_PATCH_BYTES`] of it, and whether there is more.
-fn patch(cwd: &str, from: &str, to: &str) -> Result<(Vec<u8>, bool)> {
+/// The patch of `which`, two trees and what of them, at most `most` bytes of it,
+/// and whether there is more.
+fn patch(cwd: &str, which: &[&str], most: usize) -> Result<(Vec<u8>, bool)> {
     let mut child = git_in(Path::new(cwd))
         .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"])
-        .args(["-M", "-U3", "--relative", from, to])
+        .args(["-M", "-U3", "--relative"])
+        .args(which)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -576,13 +619,13 @@ fn patch(cwd: &str, from: &str, to: &str) -> Result<(Vec<u8>, bool)> {
         .stdout
         .take()
         .context("git's output")?
-        .take(MAX_PATCH_BYTES as u64 + 1)
+        .take(most as u64 + 1)
         .read_to_end(&mut patch)?;
-    let cut = patch.len() > MAX_PATCH_BYTES;
+    let cut = patch.len() > most;
     let _ = child.kill();
     let _ = child.wait();
     if cut {
-        patch.truncate(MAX_PATCH_BYTES);
+        patch.truncate(most);
     }
     Ok((patch, cut))
 }
@@ -630,8 +673,9 @@ fn sections(patch: &[u8]) -> Vec<Vec<&[u8]>> {
     sections
 }
 
-/// One file's hunks; `None` when they hold too many lines to send.
-fn hunks(section: &[&[u8]]) -> Option<Vec<Hunk>> {
+/// One file's hunks, and whether they are all: the first [`MAX_FILE_LINES`] lines
+/// are sent.
+fn hunks(section: &[&[u8]]) -> (Vec<Hunk>, bool) {
     let mut hunks: Vec<Hunk> = Vec::new();
     let mut lines = 0;
     for line in section {
@@ -651,13 +695,13 @@ fn hunks(section: &[&[u8]]) -> Option<Vec<Hunk>> {
         {
             lines += 1;
             if lines > MAX_FILE_LINES {
-                return None;
+                return (hunks, false);
             }
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             hunk.lines.push(String::from_utf8_lossy(line).into_owned());
         }
     }
-    Some(hunks)
+    (hunks, true)
 }
 
 /// The turns a session's agent took while the hub watched: the tree when
@@ -1067,14 +1111,15 @@ mod tests {
     }
 
     #[test]
-    fn a_large_diff_keeps_its_counts_but_no_hunks() {
+    fn a_large_diff_shows_its_beginning_and_all_of_its_counts() {
         let dir = repo("large");
         let cwd = dir.to_str().unwrap();
         let many: String = (0..MAX_FILE_LINES + 1).map(|n| format!("{n}\n")).collect();
         write(&dir, "many.txt", &many);
         write(&dir, "small.txt", "s\n");
         let files = diff(cwd, &head(cwd).unwrap(), &snapshot(cwd).unwrap()).unwrap();
-        assert!(files[0].too_large && files[0].hunks.is_empty());
+        assert!(files[0].too_large);
+        assert_eq!(files[0].hunks[0].lines.len(), MAX_FILE_LINES);
         assert_eq!(files[0].added as usize, MAX_FILE_LINES + 1);
         assert!(!files[1].too_large);
         let (patch, cut) = uncommitted(cwd).unwrap();
@@ -1082,6 +1127,20 @@ mod tests {
         write(&dir, "huge.txt", &"一二三\n".repeat(MAX_PATCH_BYTES / 10));
         let (patch, cut) = uncommitted(cwd).unwrap();
         assert!(cut && patch.len() <= MAX_PATCH_BYTES && patch.ends_with("一二三\n"));
+        // What is cut within a line, and within a letter, ends before it.
+        std::fs::write(
+            dir.join("huge.txt"),
+            format!("{}\n", "一".repeat(400)).repeat(400),
+        )
+        .unwrap();
+        let files = diff(cwd, &head(cwd).unwrap(), &snapshot(cwd).unwrap()).unwrap();
+        let huge = &files[0];
+        assert!(huge.path == "huge.txt" && huge.too_large, "{}", huge.path);
+        let lines = &huge.hunks[0].lines;
+        assert!(lines.len() > 200 && lines.iter().all(|line| line.len() == 1201));
+        assert!(files[1].too_large && files[1].hunks.is_empty(), "after it");
+        let small = &files[2];
+        assert!(!small.too_large && small.hunks[0].lines == ["+s"], "short");
     }
 
     #[test]

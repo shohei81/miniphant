@@ -209,7 +209,8 @@ pub struct FileDiff {
     pub removed: u32,
     /// Changed, but not as lines: no hunks.
     pub binary: bool,
-    /// Too many changes to show: the counts stand, but no hunks.
+    /// There are more changes than `hunks` has: they are the first, or none. The
+    /// counts are of all.
     pub too_large: bool,
     pub hunks: Vec<DiffHunk>,
 }
