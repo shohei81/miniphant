@@ -55,7 +55,7 @@ fn windows_move_zoom_and_go_to_a_tab_with_their_names() {
     );
     assert_eq!(
         (tabs[1].title.as_str(), tabs[1].current),
-        ("dotfiles", true)
+        ("shell  dotfiles", true)
     );
     assert_eq!(
         tabs[0].held,
@@ -1009,12 +1009,10 @@ fn rows_that_read_alike_are_told_apart_by_their_numbers() {
         .picker()
         .rows
         .into_iter()
-        .map(|row| row.detail)
+        .map(|row| (row.number.unwrap(), row.detail))
         .collect();
-    assert_eq!(
-        details,
-        ["2  ~/repo/dotfiles  mac", "8  ~/repo/dotfiles  mac"]
-    );
+    let detail = || "~/repo/dotfiles  mac".to_string();
+    assert_eq!(details, [("2".into(), detail()), ("8".into(), detail())]);
 }
 
 /// So many tabs, each with a session of its own, in the last of them.
@@ -1143,4 +1141,56 @@ fn the_sidebar_has_keys_for_what_one_does_with_a_session() {
     app.runs("sidebar.focus");
     app.keys("a");
     assert_eq!(app.picker().title, "New session");
+}
+
+#[test]
+fn sessions_are_told_apart_wherever_they_stand() {
+    let mut app = two();
+    let numbers = |app: &App| -> Vec<_> {
+        let windows = app.shown().windows.into_iter();
+        let heads = windows.map(|window| window.head.unwrap());
+        heads
+            .map(|head| (head.number.unwrap(), head.name))
+            .collect()
+    };
+    let named = |number: &str, name: &str| (number.to_string(), name.to_string());
+    assert_eq!(
+        numbers(&app),
+        [named("1", "miniphant"), named("2", "shell  dotfiles")]
+    );
+    // A shell by what runs in it.
+    app.session(&mac("2"), |info| {
+        info.program = Some("vim".into());
+        true
+    });
+    assert_eq!(numbers(&app)[1], named("2", "vim  dotfiles"));
+    let shown = app.shown();
+    assert_eq!(shown.status.number.as_deref(), Some("2"));
+    let listed = shown.sidebar.listed.iter();
+    let listed: Vec<_> = listed.map(|row| (&*row.name, row.on_show)).collect();
+    assert_eq!(
+        listed,
+        [
+            ("miniphant", true),
+            ("vim  dotfiles", true),
+            ("site", false),
+            ("train", false)
+        ]
+    );
+    assert_eq!(
+        shown.tabs[0].number, None,
+        "it is the only one of that title"
+    );
+
+    // Two tabs of the same title.
+    app.lists("9");
+    app.runs("tab.new");
+    app.desk.chats.insert(mac("9"), false);
+    app.desk.open(mac("9"));
+    app.runs("tab.1");
+    app.runs("window.top");
+    let tabs = app.shown().tabs.into_iter();
+    let tabs: Vec<_> = tabs.map(|tab| (tab.number, tab.title)).collect();
+    let one = |number: &str| (Some(number.to_string()), "miniphant".to_string());
+    assert_eq!(tabs, [one("1"), one("9")]);
 }

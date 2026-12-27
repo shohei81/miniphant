@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::read::painted;
 use super::run::Where;
-use super::{Asks, Content, Desk, Land, Over, Pane};
+use super::{Asks, Content, Desk, Land, Over, Pane, runs};
 use crate::{
     Effect, LineKind, Machine, Paint, SessionInfo, SessionRef, Status, Target, Text, TextLine,
     View, WindowId,
@@ -379,7 +379,7 @@ impl Desk {
         [
             info.name.clone(),
             info.id.clone(),
-            info.agent.as_deref().unwrap_or("shell").into(),
+            runs(info).into(),
             if several {
                 machine.name.clone()
             } else {

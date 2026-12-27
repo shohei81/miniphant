@@ -528,6 +528,7 @@ impl Machine {
                     effort: s.effort.clone(),
                     pinned: s.pinned,
                     worktree: s.worktree,
+                    program: s.program.clone(),
                     context: s.context.as_ref().map(|context| mphant_desk::ContextUse {
                         tokens: context.tokens,
                         window: context.window,
@@ -587,6 +588,7 @@ mod tests {
             model: None,
             effort: None,
             worktree: false,
+            program: None,
             subagents: 0,
             context: None,
             pinned: false,

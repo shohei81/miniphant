@@ -103,7 +103,7 @@ fn the_view_follows_the_cursor_and_the_wheel_takes_it_along() {
     app.keys("30j");
     assert_eq!(app.window().top, 6);
     let window = app.focus();
-    app.desk.set_view(window, 4, 20);
+    app.desk.set_view(window, 6, 20);
     assert_eq!(app.window().top, 14, "the cursor stays where it is");
     app.keys("<C-d>");
     assert_eq!((app.window().top, app.at().0), (24, 40));
@@ -115,6 +115,12 @@ fn the_view_follows_the_cursor_and_the_wheel_takes_it_along() {
     assert_eq!((app.window().top, app.at().0), (60, 63));
     app.desk.set_view(window, 0, 20);
     assert_eq!((app.window().top, app.at().0), (0, 16));
+    // Long lines are wrapped there, so that fewer fit.
+    app.desk.set_view(window, 60, 12);
+    assert_eq!((app.window().top, app.at().0), (60, 63));
+    app.desk.set_view(window, 60, 5);
+    assert_eq!((app.window().top, app.at().0), (61, 63));
+    app.desk.set_view(window, 0, 20);
     app.keys("G");
     assert_eq!(app.window().top, 180);
     app.keys("100G");
@@ -599,26 +605,16 @@ fn talking() -> App {
 }
 
 #[test]
-fn a_message_is_marked_where_a_key_led_and_for_a_moment_when_copied() {
+fn the_message_under_the_cursor_is_marked_while_they_have_the_keyboard() {
     let mut app = talking();
-    assert!(!app.window().marked, "nobody went there");
+    assert!(app.window().marked);
     app.keys("k");
-    assert!(!app.window().marked);
-    app.keys("[[");
     assert!(app.window().marked);
-    app.desk.scrolled(1, 1);
-    assert!(!app.window().marked, "the wheel took it along");
-    app.keys("}");
+    app.keys("i");
+    assert!(!app.window().marked, "the composer has it");
+    app.keys("<Esc><C-w>k");
     assert!(app.window().marked);
-    app.clicks(Click::Block {
-        window: 1,
-        seq: 35,
-        fold: false,
-    });
-    assert!(!app.window().marked);
-    app.keys("yy");
-    assert!(app.window().marked);
-    app.waits();
+    app.runs("sidebar.focus");
     assert!(!app.window().marked);
 }
 

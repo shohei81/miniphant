@@ -139,6 +139,7 @@ async fn serve(
             model: None,
             effort: None,
             worktree: false,
+            program: None,
             subagents: 0,
             context: None,
         }],

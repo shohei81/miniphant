@@ -515,6 +515,9 @@ pub struct DeskSession {
     /// Its hub made the working tree it works in, and can take it away again.
     #[uniffi(default = false)]
     pub worktree: bool,
+    /// What runs in a shell now, e.g. `vim`; none at its prompt.
+    #[uniffi(default = None)]
+    pub program: Option<String>,
     /// How full its agent's context is, once its hub knows.
     #[uniffi(default = None)]
     pub context: Option<DeskContextUse>,
@@ -1229,6 +1232,8 @@ pub struct DeskShown {
 #[uniffi::remote(Record)]
 pub struct DeskTab {
     pub title: String,
+    /// The number of that session, when another tab has the same title.
+    pub number: Option<String>,
     /// The mark of the session its focused window is about.
     pub icon: Option<String>,
     pub current: bool,
@@ -1290,8 +1295,8 @@ pub struct DeskWindow {
     /// The step of that block the cursor is on, by its `seq`; none when it is
     /// on the block itself.
     pub step: Option<u64>,
-    /// Whether to draw where the cursor is in a conversation: the user went
-    /// there with a key, or has just copied it.
+    /// Whether to draw where the cursor is in a conversation: its messages have
+    /// the keyboard, or something there was just copied.
     pub marked: bool,
     /// The blocks that are unfolded, by their `seq`. Those that cannot be
     /// folded are not among them.
@@ -1354,6 +1359,8 @@ pub struct DeskHead {
     pub icon: Option<String>,
     /// The session's name.
     pub name: String,
+    /// The number of that session, which `:b` takes: quietly, before the name.
+    pub number: Option<String>,
     /// Quieter: its title, or which file or view of it this is.
     pub detail: String,
     pub branch: Option<String>,
@@ -1526,6 +1533,10 @@ pub struct DeskListed {
     pub pinned: bool,
     /// It is among those `V` selects.
     pub selected: bool,
+    /// A window of the current tab shows it, or something of it.
+    pub on_show: bool,
+    /// What it is called: a shell by what runs in it and its folder.
+    pub name: String,
 }
 
 #[uniffi::remote(Record)]
@@ -1536,6 +1547,8 @@ pub struct DeskStatusLine {
     pub agent: Option<String>,
     pub icon: Option<String>,
     pub name: String,
+    /// See [`DeskHead::number`].
+    pub number: Option<String>,
     pub detail: String,
     pub branch: Option<String>,
     /// Lines changed in its working tree; none when there are none.
@@ -1852,6 +1865,8 @@ pub struct DeskPickerRow {
     /// it changes. Empty for none.
     pub group: String,
     pub text: String,
+    /// A session's number, before it.
+    pub number: Option<String>,
     /// Quieter, at the right.
     pub detail: String,
     /// The keys that do the same, in symbols, at the right end; empty for none.

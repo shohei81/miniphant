@@ -578,7 +578,6 @@ impl Desk {
     pub(super) fn write_here(&mut self) {
         let pane = self.pane_mut();
         pane.reading = false;
-        pane.marked = false;
         if let Some(draft) = self.draft_here() {
             draft.editor.insert_near();
         }

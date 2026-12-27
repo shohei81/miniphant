@@ -60,6 +60,10 @@ pub struct Session {
     /// [`Hub::close_session`] can take it away again.
     #[uniffi(default = false)]
     pub worktree: bool,
+    /// What runs in a shell now, by the name of its file, e.g. `vim`; absent at
+    /// its prompt and for an agent.
+    #[uniffi(default = None)]
+    pub program: Option<String>,
     /// How many agents work for this one now that it started itself, also when
     /// its own turn is over: the session counts as working then. It takes
     /// prompts as ever, and [`Hub::stop`] does not stop them.

@@ -64,6 +64,7 @@ fn machines() -> Vec<Machine> {
         effort: None,
         pinned: false,
         worktree: false,
+        program: None,
         context: None,
     };
     let machine = |id: &str, name: &str, sessions| Machine {

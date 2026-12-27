@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::read::ruler;
-use super::{Asks, Content, Desk, Over, Pane};
+use super::{Asks, Content, Desk, Over, Pane, called};
 use crate::key::{symbols, uncapped};
 use crate::layout::HEAD;
 use crate::motion::Lines;
@@ -89,7 +89,7 @@ impl Desk {
                     problem_keys: problem.map(|(_, keys)| keys).unwrap_or_default(),
                     block,
                     step,
-                    marked: pane.marked || self.copied.is_some_and(|(window, _)| window == id),
+                    marked: self.has_mark(id),
                     opened: pane.opened.clone(),
                     whole: pane.whole.clone(),
                     unfolded: pane.unfolded.clone(),
@@ -121,6 +121,11 @@ impl Desk {
         let alike = self.alike();
         let heard: Vec<_> = self.heard().collect();
         let selected = self.selected_in_sidebar();
+        let here = self.layout.windows_of(self.layout.current());
+        let here = here.iter().map(|window| &self.panes[window]);
+        let here: Vec<_> = here
+            .filter_map(|pane| pane.content.session().or_else(|| self.under(pane)))
+            .collect();
         Shown {
             mode,
             tabs_before: count(before),
@@ -149,6 +154,8 @@ impl Desk {
                             subagents: info.subagents,
                             pinned: info.pinned,
                             selected: selected.contains(&session),
+                            on_show: here.contains(&&session),
+                            name: called(info),
                             session,
                         }
                     })
@@ -164,6 +171,15 @@ impl Desk {
         }
     }
 
+    /// Whether the message under the cursor is marked: they have the keyboard,
+    /// not the composer, or it was just copied.
+    fn has_mark(&self, window: WindowId) -> bool {
+        let pane = &self.panes[&window];
+        let is_here = window == self.layout.focus() && !self.sidebar.focused;
+        let reads = self.talks(pane) && self.part(pane) == Part::Reading;
+        is_here && reads || self.copied.is_some_and(|(copied, _)| copied == window)
+    }
+
     /// A window has a line on top when it is not alone, or when there is a way
     /// back from what it shows.
     pub(super) fn is_headed(&self, window: WindowId) -> bool {
@@ -175,7 +191,7 @@ impl Desk {
         let content = self.way_back(window)?;
         let head = self.head(&Pane::showing(content.clone()));
         let text = match &content {
-            Content::Session(session) => format!("{} {}", session.session, head.name),
+            Content::Session(session) => format!("{} {}", session.main(), head.name),
             Content::Text(View::Overview) => head.name,
             _ if head.detail.is_empty() => head.name,
             _ => head.detail,
@@ -319,7 +335,7 @@ impl Desk {
         let used = self.tabs_used();
         let room = self.tabs_room.unwrap_or(usize::MAX);
         let shown = self.first_tab..self.first_tab.saturating_add(room);
-        (0..self.layout.tab_count())
+        let mut tabs: Vec<Tab> = (0..self.layout.tab_count())
             .map(|tab| {
                 let windows = self.layout.windows_of(tab);
                 let held: Vec<Held> = windows
@@ -345,6 +361,7 @@ impl Desk {
                 let head = self.head(focused);
                 Tab {
                     icon: head.icon.clone(),
+                    number: head.number.clone(),
                     title: match self.layout.tab_name(tab) {
                         Some(name) => name.into(),
                         None => tab_title(&focused.content, head),
@@ -359,7 +376,15 @@ impl Desk {
                     },
                 }
             })
-            .collect()
+            .collect();
+        let mut titles: HashMap<String, u32> = HashMap::new();
+        for tab in &tabs {
+            *titles.entry(tab.title.clone()).or_default() += 1;
+        }
+        for tab in &mut tabs {
+            tab.number.take_if(|_| titles[&tab.title] == 1);
+        }
+        tabs
     }
 
     /// What a window shows.
@@ -430,7 +455,8 @@ impl Desk {
         Head {
             icon: info.map(|_| icon::agent(agent.as_deref())),
             agent,
-            name: info.map_or_else(|| session.session.clone(), |info| info.name.clone()),
+            name: info.map_or_else(|| session.session.clone(), called),
+            number: Some(session.main().into()),
             detail,
             branch: info.and_then(|info| info.branch.clone()),
             ..Head::default()
@@ -458,6 +484,7 @@ impl Desk {
             agent: head.agent,
             icon: head.icon,
             name: head.name,
+            number: head.number,
             detail: head.detail,
             branch: head.branch,
             added,

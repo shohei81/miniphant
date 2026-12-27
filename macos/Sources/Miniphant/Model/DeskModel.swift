@@ -287,7 +287,8 @@ final class DeskModel {
                     activeAt: session.activeAt, subagents: session.subagents,
                     conversation: session.conversation, model: session.model,
                     effort: session.effort, pinned: session.pinned,
-                    worktree: session.worktree, context: session.context)
+                    worktree: session.worktree, program: session.program,
+                    context: session.context)
             }, machineId: machine.machineId)
     }
 

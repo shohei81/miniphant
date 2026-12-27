@@ -658,7 +658,6 @@ impl Desk {
         let current = self.pane().content.session();
         let likely = self.is_split().then(|| self.meant_for_split()).flatten();
         let likely = likely.filter(|_| query.is_empty());
-        let alike = self.alike();
         let mut rows = Vec::new();
         for machine in &self.machines {
             for info in &machine.sessions {
@@ -674,9 +673,6 @@ impl Desk {
                     .cwd
                     .as_deref()
                     .map_or_else(String::new, |cwd| short(cwd, self.home(&machine.id)));
-                if let Some(mark) = alike.mark(machine, info) {
-                    detail = format!("{mark}  {detail}");
-                }
                 if self.machines.len() > 1 {
                     detail = format!("{detail}  {}", machine.name);
                 }
@@ -691,6 +687,7 @@ impl Desk {
                 let row = Row {
                     shown: PickerRow {
                         text,
+                        number: Some(info.id.clone()),
                         detail,
                         matched: found.at,
                         status: Some(info.status),

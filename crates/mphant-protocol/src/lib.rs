@@ -44,7 +44,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   The usage says whose it is ([`UsageReading`]), and what is paid by use
 ///   ([`UsageSpent`]).
 ///   A working tree that went with its session is made once more
-///   ([`NewWorktree::again`]).
+///   ([`NewWorktree::again`]). A shell says what runs in it
+///   ([`Session::program`]).
 pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
@@ -248,6 +249,10 @@ pub struct Session {
     /// [`Command::CloseSession`] can take it away again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
+    /// What runs in a shell now, by the name of its file, e.g. `vim`. Absent at
+    /// its prompt, for an agent, and from hubs before 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// What the working tree of `cwd` has changed against `HEAD`, untracked
     /// files included. Absent outside a repository and before the hub
     /// counted them. It counts when a turn or a shell's command ends and

@@ -324,10 +324,11 @@ impl Reader {
     // ── The view ───────────────────────────────────────────────────────
 
     /// The app laid the window out or the wheel scrolled it. The cursor is
-    /// taken along by the wheel; a new height keeps it where it is.
+    /// taken along by the wheel; a new height keeps it where it is. Where long
+    /// lines are wrapped, each place has a height of its own.
     pub fn set_view(&mut self, top: u32, rows: u32) {
         let rows = rows.max(1);
-        let resized = rows != self.rows;
+        let resized = rows != self.rows && top == self.top;
         self.rows = rows;
         self.top = top.min(self.last_top());
         if resized {

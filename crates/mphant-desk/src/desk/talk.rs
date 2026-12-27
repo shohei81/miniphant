@@ -119,7 +119,6 @@ impl Desk {
     fn go_to_spot(&mut self, spot: Spot, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         self.put(window, spot);
-        self.pane_mut().marked = true;
         if let Some(blocks) = self.talk_blocks(self.pane()) {
             let seq = spot.seq(blocks);
             out.push(Effect::Reveal { window, seq });
@@ -144,12 +143,6 @@ impl Desk {
             return;
         }
         self.put(window, to);
-        // Scrolling took the cursor along: that marks nothing.
-        if here != Some(to)
-            && let Some(pane) = self.panes.get_mut(&window)
-        {
-            pane.marked = false;
-        }
     }
 
     // ── What the hub says ──────────────────────────────────────────────
@@ -273,7 +266,6 @@ impl Desk {
             "read.top" => {
                 let first = self.spots(self.pane()).next();
                 self.put(window, first.unwrap_or(here));
-                self.pane_mut().marked = true;
                 out.push(scroll(Scroll::Top));
             }
             "read.bottom" => self.go_to_end(out),
@@ -282,10 +274,7 @@ impl Desk {
                 let to = starts.filter(|start| *start > here).nth(times as usize - 1);
                 match to {
                     Some(to) => self.go_to_spot(to, out),
-                    None => {
-                        self.go_to_end(out);
-                        self.pane_mut().marked = true;
-                    }
+                    None => self.go_to_end(out),
                 }
             }
             "read.previous_message" | "read.previous_paragraph" => {
@@ -340,7 +329,6 @@ impl Desk {
         let pane = self.pane_mut();
         pane.block = None;
         pane.step = None;
-        pane.marked = false;
         out.push(Effect::Scroll {
             window,
             by: Scroll::Bottom,
@@ -526,7 +514,6 @@ impl Desk {
         pane.reading = true;
         pane.block = Some(seq);
         pane.step = None;
-        pane.marked = false;
         if fold {
             self.fold(None, out);
         }
@@ -535,7 +522,6 @@ impl Desk {
     pub(super) fn click_step(&mut self, seq: u64, open: bool, out: &mut Vec<Effect>) {
         let pane = self.pane_mut();
         pane.reading = true;
-        pane.marked = false;
         let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
         let spot = self
             .spots(self.pane())
@@ -640,7 +626,6 @@ impl Desk {
             self.pane_mut().unfolded.push(seq);
         }
         self.put(self.layout.focus(), to);
-        self.pane_mut().marked = true;
         Some(wrapped)
     }
 }

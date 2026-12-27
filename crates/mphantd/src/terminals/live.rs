@@ -97,6 +97,8 @@ pub(super) struct Live {
     /// Who leads the group in the foreground, and since when.
     front: u32,
     fronted: Instant,
+    /// What that is, when it is not the shell itself.
+    runs: Option<String>,
     probed: Option<Instant>,
     pub name: Option<String>,
     pub pinned: bool,
@@ -384,6 +386,7 @@ impl Live {
             first: held.pid,
             front: held.pid,
             fronted: now,
+            runs: None,
             probed: None,
             name: label(NAME),
             pinned: held.labels.contains_key(PINNED),
@@ -902,6 +905,8 @@ impl Live {
         if self.probed.is_some_and(|at| now.duration_since(at) < PROBE) {
             return false;
         }
+        let is_shell = self.front == self.first;
+        self.runs = (!is_shell).then(|| agents::program(self.front)).flatten();
         // Unless another process came to the foreground, the agent that was
         // found there is all there is to look at.
         let stays = self.probed.replace(now).is_some();
@@ -1146,6 +1151,7 @@ impl Live {
                 .unwrap_or_else(|| id.to_string()),
             pinned: self.pinned,
             worktree: place.is_some_and(|place| place.ours),
+            program: self.runs.clone().filter(|_| agent.is_none()),
             status: self.status.told(),
             title: self
                 .screen

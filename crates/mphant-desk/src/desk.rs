@@ -355,8 +355,6 @@ struct Pane {
     block: Option<u64>,
     /// The step of it the cursor is on.
     step: Option<u64>,
-    /// The user went there with a key.
-    marked: bool,
     unfolded: Vec<u64>,
     /// Steps whose input and output are on show.
     opened: Vec<u64>,
@@ -1428,13 +1426,22 @@ fn info_in<'a>(machines: &'a [Machine], session: &SessionRef) -> Option<&'a Sess
         .find(|info| info.id == session.session)
 }
 
-/// `omp  miniphant`; a shell's name says `shell`.
+/// `omp  miniphant`; of a shell what runs in it, or `shell`.
 fn label(info: &SessionInfo) -> String {
-    format!(
-        "{}  {}",
-        info.agent.as_deref().unwrap_or("shell"),
-        info.name
-    )
+    format!("{}  {}", runs(info), info.name)
+}
+
+fn runs(info: &SessionInfo) -> &str {
+    let runs = info.agent.as_deref().or(info.program.as_deref());
+    runs.unwrap_or("shell")
+}
+
+/// What a session is called beside its icon, which tells the agent.
+fn called(info: &SessionInfo) -> String {
+    match info.agent {
+        Some(_) => info.name.clone(),
+        None => label(info),
+    }
 }
 
 /// The same while an agent runs in it.
