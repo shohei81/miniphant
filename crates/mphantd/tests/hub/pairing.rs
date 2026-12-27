@@ -565,34 +565,21 @@ async fn an_app_takes_a_file_back_while_it_is_sent() {
     let (client, mut seen) = watch(&hub.addr, &home, "phone");
     let connected = |s: &Seen| matches!(s, Seen::Status(Status::Connected));
     wait_for(&mut seen, connected).await;
-    let client = Arc::new(client);
-    let sizes = || -> Vec<u64> {
-        let kept = std::fs::read_dir(home.0.join("uploads")).into_iter();
-        // One may go while the folder is read.
-        let files = kept.flatten().flatten().filter_map(|f| f.metadata().ok());
-        files.map(|meta| meta.len()).collect()
+    let signal = |signal| {
+        // SAFETY: the hub is this test's own and still runs.
+        unsafe { libc::kill(hub.pid() as libc::pid_t, signal) };
     };
-    let whole = 32 << 20;
-    let sent = tokio::spawn({
-        let client = client.clone();
-        async move { client.upload("a.mov".into(), vec![7; whole]).await }
-    });
-    timeout(WAIT, async {
-        while sizes().iter().sum::<u64>() == 0 {
-            sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("nothing arrived");
-    sent.abort();
-    assert!(sent.await.is_err(), "all of it was sent already");
-    timeout(WAIT, async {
-        while !sizes().is_empty() {
-            sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("the file stayed");
+    // The hub takes nothing for now, and the sockets between the two hold
+    // only the beginning.
+    signal(libc::SIGSTOP);
+    let upload = client.upload("a.mov".into(), vec![7; 32 << 20]);
+    let sent = timeout(Duration::from_millis(500), upload).await;
+    signal(libc::SIGCONT);
+    assert!(sent.is_err(), "{sent:?}");
+    let asked = timeout(WAIT, client.call(Command::Usage)).await;
+    asked.unwrap().unwrap();
+    let kept = std::fs::read_dir(home.0.join("uploads")).expect("it had begun");
+    assert_eq!(kept.count(), 0);
 
     // The connection goes on, and brings the next one.
     let next = timeout(WAIT, client.upload("b.txt".into(), b"hi".to_vec()));
