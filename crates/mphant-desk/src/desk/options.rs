@@ -74,15 +74,12 @@ impl Desk {
         let problem = self.written.problems.first().filter(|_| broken);
         Settings {
             broken: problem.map(|problem| problem.text.clone()),
-            pages: self
-                .now(&|key| file::is_set(&self.written.text, key))
-                .pages(),
+            pages: self.now(&file::sets(&self.written.text)).pages(),
         }
     }
 
     fn setting(&self, key: &str) -> Option<Setting> {
-        self.now(&|key| file::is_set(&self.written.text, key))
-            .find(key)
+        self.now(&file::sets(&self.written.text)).find(key)
     }
 
     fn now<'a>(&'a self, is_set: &'a dyn Fn(&str) -> bool) -> Now<'a> {

@@ -28,8 +28,17 @@ fn item<'a>(root: &'a Table, key: &str) -> Option<&'a Item> {
     }
 }
 
-pub(crate) fn is_set(text: &str, key: &str) -> bool {
-    Document::parse(text).is_ok_and(|file| item(file.as_table(), key).is_some())
+/// Whether the file sets a key; it is read once for all of them.
+pub(crate) fn sets(text: &str) -> impl Fn(&str) -> bool {
+    let file = Document::parse(text);
+    move |key| {
+        let file = file.as_ref();
+        file.is_ok_and(|file| item(file.as_table(), key).is_some())
+    }
+}
+
+fn is_set(text: &str, key: &str) -> bool {
+    sets(text)(key)
 }
 
 /// Sets `key` (`appearance.theme`) to a value as TOML writes it: in place

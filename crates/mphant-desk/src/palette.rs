@@ -1,6 +1,8 @@
 //! The colours of the apps, made from those of the terminal, so that panels
 //! and terminals are one. Every colour is `0xRRGGBB`.
 
+use std::sync::LazyLock;
+
 use crate::config::{Colors, Options};
 use crate::themes;
 
@@ -200,15 +202,20 @@ fn mix(from: u32, to: u32, thousandths: u32) -> u32 {
         })
 }
 
-fn luminance(color: u32) -> f64 {
-    let [r, g, b] = channels(color).map(|channel| {
-        let channel = f64::from(channel) / 255.0;
+/// How bright each value of a channel is: a theme asks for thousands.
+static BRIGHT: LazyLock<[f64; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|channel| {
+        let channel = channel as f64 / 255.0;
         if channel <= 0.040_45 {
             channel / 12.92
         } else {
             ((channel + 0.055) / 1.055).powf(2.4)
         }
-    });
+    })
+});
+
+fn luminance(color: u32) -> f64 {
+    let [r, g, b] = channels(color).map(|channel| BRIGHT[channel as usize]);
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
