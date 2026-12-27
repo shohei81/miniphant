@@ -37,6 +37,12 @@ impl Home {
         let claude = user.join("bin/claude");
         fs::write(&claude, include_str!("claude.sh")).unwrap();
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        // A Mac looks into each new program at its first start, one after the
+        // other, which can take longer than the hub waits for an answer.
+        if cfg!(target_os = "macos") {
+            let first = Command::new(&claude).arg("--version").output().unwrap();
+            assert!(first.status.success());
+        }
         Self(dir.canonicalize().unwrap())
     }
 
