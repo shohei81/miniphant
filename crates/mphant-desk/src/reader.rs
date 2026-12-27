@@ -40,9 +40,12 @@
 //! them (grapheme clusters). A wide character takes two cells, and moving by
 //! line keeps the cell.
 
+use std::iter;
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::motion::{Lines, Motion, Size, Span, cell_at, length, script, script_of, slice};
+use crate::motion::{Lines, Motion, Size, Span, cell_at, length, script_of, slice};
 use crate::{Line, LineKind, Position, Target, Text, TextLine, icon};
 
 /// How many lines stay on show around the cursor.
@@ -98,70 +101,141 @@ pub(crate) struct Search {
     pub query: String,
     pub back: bool,
     /// Not as a part of a longer word.
-    pub whole: bool,
+    whole: bool,
+    /// The query, in lower case unless it has a capital letter.
+    letters: String,
+    /// Only the same letters match: it has a capital, or none that has one.
+    exact: bool,
 }
 
 impl Search {
-    /// Where it stands in a line, in characters.
-    pub fn in_line(&self, line: &str) -> Vec<(u32, u32)> {
-        let exact = self.query.chars().any(char::is_uppercase);
-        let mut found = Vec::new();
-        if self.query.is_empty() {
-            return found;
+    pub fn new(query: String, back: bool, whole: bool) -> Self {
+        let has_capital = query.chars().any(char::is_uppercase);
+        let letters: String = if has_capital {
+            query.clone()
+        } else {
+            query.chars().flat_map(char::to_lowercase).collect()
+        };
+        Self {
+            exact: has_capital || !letters.chars().any(char::is_lowercase),
+            query,
+            back,
+            whole,
+            letters,
         }
-        if line.is_ascii() && self.query.is_ascii() {
-            let (line, query) = (line.as_bytes(), self.query.as_bytes());
-            let mut at = 0;
-            while at + query.len() <= line.len() {
-                let here = &line[at..at + query.len()];
-                let same = if exact {
-                    here == query
-                } else {
-                    here.eq_ignore_ascii_case(query)
-                };
-                let alone = |end: Option<&u8>, edge: u8| {
-                    end.is_none_or(|next| script(char::from(*next)) != script(char::from(edge)))
-                };
-                let whole = !self.whole
-                    || alone(line[..at].last(), query[0])
-                        && alone(line.get(at + query.len()), query[query.len() - 1]);
-                if same && whole {
-                    found.push((at as u32, (at + query.len()) as u32));
-                    at += query.len();
-                } else {
-                    at += 1;
+    }
+
+    /// The same, in this direction.
+    pub fn turned(self, back: bool) -> Self {
+        Self { back, ..self }
+    }
+
+    /// Where it stands in a line, in characters.
+    pub fn in_line<'a>(&'a self, line: &'a str) -> impl Iterator<Item = (u32, u32)> + 'a {
+        let mut here = Place::start(line);
+        iter::from_fn(move || {
+            loop {
+                let letters = self.letters_in(&line[here.at..])?;
+                let (start, end) = (here.at + letters.start, here.at + letters.end);
+                if !here.go_to(line, start) {
+                    continue;
+                }
+                let mut after = here;
+                if after.go_to(line, end) && self.stands_alone(&line[..start], &line[end..]) {
+                    let from = here.column;
+                    here = after;
+                    return Some((from, here.column));
+                }
+                here.go_to(line, start + 1);
+            }
+        })
+    }
+
+    /// Where its letters come first, in bytes. What they begin or end with
+    /// may be a part of a character there.
+    fn letters_in(&self, text: &str) -> Option<Range<usize>> {
+        let first = self.letters.chars().next()?;
+        text.char_indices()
+            .filter(|(_, c)| *c == first || !self.exact && becomes(*c, first))
+            .find_map(|(at, _)| Some(at..at + self.length_at(&text[at..])?))
+    }
+
+    /// How many bytes of the text it takes, when the text begins with it.
+    fn length_at(&self, text: &str) -> Option<usize> {
+        if self.exact {
+            return text
+                .starts_with(&self.letters)
+                .then_some(self.letters.len());
+        }
+        let mut letters = self.letters.chars();
+        let mut rest = text.chars();
+        while !letters.as_str().is_empty() {
+            for c in rest.next()?.to_lowercase() {
+                if letters.next() != Some(c) {
+                    return None;
                 }
             }
-            return found;
         }
-        let fold = |text: &str| -> Vec<String> {
-            text.graphemes(true)
-                .map(|c| if exact { c.into() } else { c.to_lowercase() })
-                .collect()
-        };
-        let line = fold(line);
-        let query = fold(&self.query);
-        let alone = |next: Option<&String>, edge: &str| {
-            next.is_none_or(|next| script_of(next) != script_of(edge))
-        };
-        let mut at = 0;
-        while at + query.len() <= line.len() {
-            let end = at + query.len();
-            let whole = !self.whole
-                || alone(line[..at].last(), &query[0])
-                    && alone(line.get(end), &query[query.len() - 1]);
-            if line[at..end] == query[..] && whole {
-                found.push((at as u32, end as u32));
-                at = end;
-            } else {
-                at += 1;
-            }
-        }
-        found
+        Some(text.len() - rest.as_str().len())
+    }
+
+    fn stands_alone(&self, before: &str, after: &str) -> bool {
+        let first = |text: &str| text.graphemes(true).next().map(script_of);
+        let last = |text: &str| text.graphemes(true).next_back().map(script_of);
+        let differ = |a: Option<u8>, b: Option<u8>| a.is_none() || a != b;
+        !self.whole
+            || differ(last(before), first(&self.letters))
+                && differ(first(after), last(&self.letters))
     }
 
     pub fn is_in(&self, text: &str) -> bool {
-        text.lines().any(|line| !self.in_line(line).is_empty())
+        let mut lines = text.lines();
+        lines.any(|line| self.in_line(line).next().is_some())
+    }
+}
+
+/// Whether `c` in lower case begins with `first`. To look that up takes a
+/// while, and only two that are not ASCII become so.
+fn becomes(c: char, first: char) -> bool {
+    if c.is_ascii() || first.is_ascii() && !matches!(c, 'İ' | '\u{212a}') {
+        return c.to_ascii_lowercase() == first;
+    }
+    c.to_lowercase().next() == Some(first)
+}
+
+/// Where a character of a line begins: in bytes, and how many are before it.
+#[derive(Clone, Copy)]
+struct Place {
+    at: usize,
+    column: u32,
+    is_ascii: bool,
+}
+
+impl Place {
+    fn start(line: &str) -> Self {
+        Self {
+            at: 0,
+            column: 0,
+            is_ascii: line.is_ascii(),
+        }
+    }
+
+    /// Goes on to this byte, or behind the character it is within; whether one
+    /// begins there.
+    fn go_to(&mut self, line: &str, to: usize) -> bool {
+        if self.is_ascii {
+            self.column += (to - self.at) as u32;
+            self.at = to;
+            return true;
+        }
+        for character in line[self.at..].graphemes(true) {
+            if self.at >= to {
+                break;
+            }
+            self.at += character.len();
+            self.column += 1;
+        }
+        self.at == to
     }
 }
 
@@ -396,17 +470,14 @@ impl Reader {
             } else {
                 (from.line + step) % count
             };
-            let mut found = search
-                .in_line(self.text(line))
-                .into_iter()
-                .map(|(at, _)| at);
+            let mut found = search.in_line(self.text(line)).map(|(at, _)| at);
             // The line it starts on is looked at twice: what lies ahead
             // first, the rest in the end.
             let column = match (back, step) {
                 (false, 0) => found.find(|at| *at > from.column),
-                (true, 0) => found.rfind(|at| *at < from.column),
+                (true, 0) => found.take_while(|at| *at < from.column).last(),
                 (false, _) => found.next(),
-                (true, _) => found.next_back(),
+                (true, _) => found.last(),
             };
             if let Some(column) = column {
                 let to = Position { line, column };
@@ -611,9 +682,48 @@ impl Reader {
                     gutter: line.gutter.clone(),
                     kind: line.kind,
                     selected,
-                    found: search.map_or_else(Vec::new, |search| search.in_line(&line.text)),
+                    found: search
+                        .map_or_else(Vec::new, |search| search.in_line(&line.text).collect()),
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[track_caller]
+    fn finds(query: &str, whole: bool, line: &str, columns: &[(u32, u32)]) {
+        let search = Search::new(query.into(), false, whole);
+        assert_eq!(search.in_line(line).collect::<Vec<_>>(), columns);
+    }
+
+    #[test]
+    fn a_search_finds_characters_as_people_see_them() {
+        finds("the", false, "入力🙂 The tHE", &[(4, 7), (8, 11)]);
+        finds("The", false, "入力🙂 The tHE", &[(4, 7)]);
+        finds("aa", false, "aaaaa", &[(0, 2), (2, 4)]);
+        // No part of one: of a letter with its mark, a family or a flag.
+        finds("か", false, "か\u{3099}か", &[(1, 2)]);
+        finds("👩", false, "👩\u{200d}👩\u{200d}👧👩", &[(1, 2)]);
+        finds("🇵", false, "🇯🇵", &[]);
+        finds("aba", false, "aba\u{301}ba aba", &[(6, 9)]);
+        finds("入力", true, "入力 入力中 入力した", &[(0, 2), (7, 9)]);
+    }
+
+    #[test]
+    fn a_search_knows_the_small_letter_of_every_capital() {
+        finds("é", false, "É e\u{301} é", &[(0, 1), (4, 5)]);
+        finds("ǆ", false, "ǅǄ", &[(0, 1), (1, 2)]);
+        finds("i", false, "İi", &[(1, 2)]);
+        finds("i\u{307}", false, "İi", &[(0, 1)]);
+        // Why most need not be looked up.
+        for c in '\u{80}'..=char::MAX {
+            let small = c.to_lowercase().next().unwrap();
+            assert!(small == c || small.is_lowercase(), "{c}");
+            assert!(becomes(c, small), "{c}");
+        }
     }
 }

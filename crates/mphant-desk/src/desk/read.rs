@@ -151,11 +151,7 @@ impl Desk {
                 if let Some((start, query)) = text.word_here() {
                     text.go_to(start);
                     self.marks = true;
-                    self.search = Some(Search {
-                        query,
-                        back: false,
-                        whole: true,
-                    });
+                    self.search = Some(Search::new(query, false, true));
                     self.next_match(false, count.unwrap_or(1), out);
                 }
             }

@@ -559,12 +559,23 @@ impl Desk {
 
     // ── Searching ──────────────────────────────────────────────────────
 
-    /// What a search looks in: messages and steps, folded or not.
-    fn found_in_talk(&self, search: &Search) -> Vec<Spot> {
+    /// The messages and steps a search finds, folded or not, of those that
+    /// count.
+    fn found_in_talk<'a>(
+        &'a self,
+        search: &'a Search,
+        counts: impl Fn(Spot) -> bool + 'a,
+    ) -> impl DoubleEndedIterator<Item = Spot> + 'a {
         let pane = self.pane();
         let blocks = self.talk_blocks(pane).unwrap_or_default();
         let only_steps = pane.content.steps_of().is_some();
-        let has = |step: &Step| {
+        let all = (0..blocks.len()).flat_map(move |block| {
+            let steps = (0..blocks[block].steps.len()).map(Some);
+            let line = (!only_steps).then_some(None);
+            let places = line.into_iter().chain(steps);
+            places.map(move |step| Spot { block, step })
+        });
+        let has = move |step: &Step| {
             let detail = self.detail_here(step.seq);
             let texts = [
                 Some(step.title.as_str()),
@@ -574,21 +585,14 @@ impl Desk {
             ];
             texts.into_iter().flatten().any(|text| search.is_in(text))
         };
-        let mut found = Vec::new();
-        for (at, block) in blocks.iter().enumerate() {
-            if !only_steps && search.is_in(&block.text) {
-                found.push(Spot {
-                    block: at,
-                    step: None,
-                });
-            }
-            let steps = block.steps.iter().enumerate();
-            found.extend(steps.filter(|(_, step)| has(step)).map(|(step, _)| Spot {
-                block: at,
-                step: Some(step),
-            }));
-        }
-        found
+        all.filter(move |spot| {
+            let block = &blocks[spot.block];
+            counts(*spot)
+                && match spot.step {
+                    Some(step) => has(&block.steps[step]),
+                    None => search.is_in(&block.text),
+                }
+        })
     }
 
     /// As [`match_here`](crate::reader::Reader::match_here), by messages and
@@ -596,27 +600,34 @@ impl Desk {
     pub(super) fn match_here_in_talk(&self, search: &Search) -> (usize, usize) {
         let spots = self.spots(self.pane());
         let here = self.spot(self.pane(), &spots).map(|at| spots[at]);
-        let found = self.found_in_talk(search);
-        let at = found.iter().filter(|spot| Some(**spot) <= here).count();
-        (at, found.len())
+        let (mut at, mut all) = (0, 0);
+        for spot in self.found_in_talk(search, |_| true) {
+            all += 1;
+            at += usize::from(Some(spot) <= here);
+        }
+        (at, all)
     }
 
     pub(super) fn is_in_talk(&self, search: &Search) -> bool {
-        !self.found_in_talk(search).is_empty()
+        self.found_in_talk(search, |_| true).next().is_some()
     }
 
     /// Goes to the next match and tells whether it went past an end.
     pub(super) fn match_in_talk(&mut self, search: &Search, back: bool) -> Option<bool> {
         let spots = self.spots(self.pane());
         let here = spots[self.spot(self.pane(), &spots)?];
-        let found = self.found_in_talk(search);
-        let ahead = if back {
-            found.iter().rfind(|spot| **spot < here)
-        } else {
-            found.iter().find(|spot| **spot > here)
+        let next = |ahead: bool| {
+            let mut found = self.found_in_talk(search, move |spot| {
+                ahead == if back { spot < here } else { spot > here }
+            });
+            if back {
+                found.next_back()
+            } else {
+                found.next()
+            }
         };
-        let again = if back { found.last() } else { found.first() };
-        let to = *ahead.or(again)?;
+        let ahead = next(true);
+        let to = ahead.or_else(|| next(false))?;
         let wrapped = ahead.is_none();
         if to.step.is_some() && !spots.contains(&to) {
             let seq = self.talk_blocks(self.pane())?[to.block].seq;

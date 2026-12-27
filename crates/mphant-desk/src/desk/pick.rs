@@ -180,11 +180,7 @@ impl Desk {
             } => {
                 self.back_to(*from, place, out);
                 self.marks = true;
-                self.search = Some(Search {
-                    query: prompt.text.clone(),
-                    back: *back,
-                    whole: false,
-                });
+                self.search = Some(Search::new(prompt.text.clone(), *back, false));
                 if !prompt.text.is_empty() {
                     self.next_match(*back, 1, out);
                 }
@@ -234,7 +230,7 @@ impl Desk {
         match prompt.asks {
             Asks::Search { back, before, .. } if prompt.text.is_empty() => {
                 // As Vim does: the last one again.
-                self.search = before.map(|search| Search { back, ..search });
+                self.search = before.map(|search| search.turned(back));
                 self.next_match(back, 1, out);
             }
             Asks::Search { .. } => {
@@ -635,11 +631,7 @@ impl Desk {
             Kind::Text(_) => true,
             _ => return,
         };
-        let search = Search {
-            query: picker.query.clone(),
-            back: false,
-            whole: false,
-        };
+        let search = Search::new(picker.query.clone(), false, false);
         picker.rows = found
             .into_iter()
             .map(|Found { path, line, text }| {
@@ -653,7 +645,6 @@ impl Desk {
                         },
                         matched: search
                             .in_line(text)
-                            .into_iter()
                             .flat_map(|(from, to)| from..to)
                             .collect(),
                         icon: Some(icon::file(&path).into()),
