@@ -148,8 +148,9 @@ it, and in Grok Build when it goes back to one that it has open.
   rollout of `thread_id` (the session's first rollout, or an earlier
   part), which end before the turn rewound to. The hub finds the newest
   rollout of the id and reads that chain of parts as one. While following,
-  it looks for a newer rollout every 2 s. When one appears it sends
-  `SessionCleared` and reads the new chain from the start. Codex also knows
+  it looks for a newer rollout every 2 s, or 2.5 s when nothing happens. When
+  one appears it sends `SessionCleared` and reads the new chain from the
+  start. Codex also knows
   an `event_msg` `thread_rolled_back` with `num_turns` (seen in its binary,
   not in a rollout); the hub takes the last `num_turns` of the user's
   turns out, with everything after them.
@@ -319,8 +320,13 @@ opencode 1.19.0, Grok Build 2.0.25 and Antigravity 1.6.4):
 
 ## What the hub makes of them
 
-A transcript somebody looks at is read every 300 ms. For each entry the hub
-makes at most one message (`ChatMessage`):
+A transcript somebody looks at is read at once when something happens in its
+session: its terminal prints, or the agent's hook tells something. Then it is read
+every 300 ms until nothing has happened for 6 s, as an agent may write down a
+little later what it shows. After that it is read every 2.5 s, for what is
+written without a sign: by another program that has the conversation open, say.
+opencode's and Antigravity's databases are searched only when SQLite says that
+they changed. For each entry the hub makes at most one message (`ChatMessage`):
 
 - what the user typed → `User`; text the agent wrote → `Agent` (Codex
   commentary and Claude's narration between steps included, thinking never);
@@ -485,7 +491,7 @@ asked for, stopping when none does.
 - A line that is not JSON, or one the hub does not know, is skipped; a line
   still being written waits for its end.
 - File not there yet (Claude before its first prompt): empty history; the
-  hub looks again every 2 s.
+  hub looks again every 2 s, or 2.5 s when nothing happens.
 - Unknown entries are skipped; an unreadable file is reported once in the
   hub's log and tried again.
 - Codex's older rollout layout (`event_msg` `user_message` /

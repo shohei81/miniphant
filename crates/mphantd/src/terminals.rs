@@ -152,8 +152,8 @@ enum Link {
 struct Terminal {
     id: u64,
     live: Mutex<Live>,
-    /// Marked whenever the screen was read, for those who wait for it to
-    /// show something.
+    /// Marked whenever the screen was read or the agent told something itself,
+    /// for those who wait for either.
     read: watch::Sender<()>,
     /// Held while text is submitted or its agent is told to use another model,
     /// so that the one does not mix with the other.
@@ -848,6 +848,12 @@ impl Terminals {
             }))
     }
 
+    /// Hears whenever something may have happened in the session: its terminal
+    /// was read, or its agent told something itself. None when it is gone.
+    pub(crate) fn signs(&self, session: &str) -> Option<watch::Receiver<()>> {
+        Some(self.terminal(session).ok()?.read.subscribe())
+    }
+
     /// The texts the session's agent wrote last, one of them perhaps still
     /// on its way, and whether it goes on. None for what has no agent.
     pub(crate) fn writes(&self, session: &str) -> Option<(Vec<Text>, bool)> {
@@ -1196,8 +1202,9 @@ impl Terminals {
                             // It is nothing to remember.
                             host.label(id, SAYS, None);
                         }
-                        _ => {}
+                        _ => continue,
                     }
+                    terminal.read.send_replace(());
                 }
                 Some(HostEvent::Exited { id }) => {
                     due.remove(&id);
@@ -1354,8 +1361,13 @@ impl Terminals {
                     (search, found)
                 });
                 if let Ok((search, found)) = found.await {
-                    terminal.live().found(&search, found);
-                    let _ = self.0.look.send(terminal.id);
+                    let mut live = terminal.live();
+                    let has = |live: &Live| live.agent.as_ref()?.conversation();
+                    let before = has(&live);
+                    live.found(&search, found);
+                    if has(&live) != before {
+                        let _ = self.0.look.send(terminal.id);
+                    }
                 }
             }
             let unsure = terminal.live().unsure();
@@ -1680,7 +1692,7 @@ impl Drop for View {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     impl View {
@@ -1690,7 +1702,7 @@ mod tests {
     }
 
     /// Sessions of a user whose shell is `sh`, on a host of their own.
-    pub(super) async fn sessions(name: &str) -> (Terminals, PathBuf) {
+    pub(crate) async fn sessions(name: &str) -> (Terminals, PathBuf) {
         sessions_in(name, |_| "/bin/sh".to_owned()).await
     }
 
@@ -1931,7 +1943,7 @@ mod tests {
         })
     }
 
-    pub(super) async fn open(
+    pub(crate) async fn open(
         terminals: &Terminals,
         home: &Path,
         viewport: Option<Viewport>,
@@ -2325,13 +2337,14 @@ done
         }
         let heard = async {
             loop {
+                let mut signs = terminals.signs(&id).unwrap();
                 let (texts, _) = terminals.writes(&id).unwrap();
                 if let [text] = &texts[..]
                     && text.over
                 {
                     return text.text.to_string();
                 }
-                sleep(Duration::from_millis(10)).await;
+                signs.changed().await.unwrap();
             }
         };
         let heard = timeout(Duration::from_secs(5), heard).await.unwrap();

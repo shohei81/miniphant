@@ -6,17 +6,27 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use mphant_protocol::{ChatMessage, MAX_MESSAGE_BYTES, ServerMessage};
-use tokio::time::sleep;
+use tokio::sync::watch;
+use tokio::time::{sleep_until, timeout_at};
 
 use crate::Hub;
-use crate::terminals::Text;
+use crate::terminals::{Terminals, Text};
 use crate::transcript::{self, Follower};
 use crate::transfer;
 
-/// How often a followed session's transcript is read, and how often what its
-/// agent is writing.
+/// How often a followed session's transcript is read while something happens in
+/// the session, and how often at most what its agent is writing.
 const POLL: Duration = Duration::from_millis(300);
 const WRITES: Duration = Duration::from_millis(100);
+/// How long after the last sign of life that goes on: what the terminal shows
+/// may be written down a little later.
+const LINGERS: Duration = Duration::from_secs(6);
+/// How often it is read when nothing happens, for what is written without a
+/// sign, as by another program that has the conversation open. More than the two
+/// seconds after which a newer file is looked for again, so that each read does
+/// that too, and less than the three for which a screen is read for whoever
+/// asked, so that its next words are not missed.
+const QUIET: Duration = Duration::from_millis(2500);
 
 /// Why a shell's conversation is not there, nor that of an agent the hub has
 /// no reader for.
@@ -39,6 +49,60 @@ pub(crate) struct Change {
     /// The number of the message; none when all are to be forgotten.
     pub message: Option<u64>,
     pub json: Arc<str>,
+}
+
+/// Tells when a session's conversation may have changed. Its transcript itself
+/// tells nothing, but an agent that writes there shows something as well.
+struct Signs {
+    terminals: Terminals,
+    session: String,
+    heard: Option<watch::Receiver<()>>,
+    /// When something last happened, and when that was last told.
+    stirred: Instant,
+    told: Instant,
+}
+
+impl Signs {
+    fn new(terminals: Terminals, session: String) -> Self {
+        let now = Instant::now();
+        Self {
+            heard: terminals.signs(&session),
+            terminals,
+            session,
+            stirred: now,
+            told: now,
+        }
+    }
+
+    /// Something was found that nothing told of.
+    fn stir(&mut self) {
+        self.stirred = Instant::now();
+    }
+
+    /// Waits until something happens in the session, or it is time to read its
+    /// transcript, which was `read` last, without that.
+    async fn next(&mut self, read: Instant) {
+        let quiet = self.stirred.elapsed() >= LINGERS;
+        let soonest = self.told + WRITES;
+        let due = (read + if quiet { QUIET } else { POLL }).max(soonest);
+        let sign = async {
+            let heard = match &mut self.heard {
+                Some(heard) => heard.changed().await.is_ok(),
+                None => false,
+            };
+            if !heard {
+                // The session is gone.
+                std::future::pending::<()>().await;
+            }
+            self.stirred = Instant::now();
+            sleep_until(soonest.into()).await;
+        };
+        let _ = timeout_at(due.into(), sign).await;
+        self.told = Instant::now();
+        // Before anything is read, so that what happens meanwhile is told next.
+        // The terminal may be another one, after its host was away.
+        self.heard = self.terminals.signs(&self.session);
+    }
 }
 
 /// A session's transcript, read while connections hold this.
@@ -74,11 +138,12 @@ impl Hub {
         let followed = Arc::new(Followed::default());
         followers.insert(session.to_owned(), Arc::downgrade(&followed));
         let (hub, held, session) = (self.clone(), Arc::downgrade(&followed), session.to_owned());
+        let mut signs = Signs::new(self.terminals.clone(), session.clone());
         tokio::spawn(async move {
             let mut read = Instant::now();
             let mut before = (Vec::new(), false);
             loop {
-                sleep(WRITES).await;
+                signs.next(read).await;
                 let Some(followed) = held.upgrade() else {
                     return;
                 };
@@ -93,8 +158,10 @@ impl Hub {
                     read = Instant::now();
                 }
                 if reads || writes != before {
-                    hub.poll_session(&session, followed, reads, writes.clone(), false)
-                        .await;
+                    let polled = hub.poll_session(&session, followed, reads, writes.clone(), false);
+                    if polled.await {
+                        signs.stir();
+                    }
                 }
                 before = writes;
             }
@@ -105,7 +172,7 @@ impl Hub {
     /// Reads what is new in a session's transcript, if it `reads` that now,
     /// and tells the connections that follow it, also of the texts its agent
     /// `writes`. With `gives` a device is given the history next, and hears
-    /// what changes after that.
+    /// what changes after that. Returns whether they were told anything.
     async fn poll_session(
         self: &Arc<Self>,
         session: &str,
@@ -113,7 +180,7 @@ impl Hub {
         reads: bool,
         writes: (Vec<Text>, bool),
         gives: bool,
-    ) {
+    ) -> bool {
         // A session that is gone, or whose agent is, keeps what was read.
         let reference = self.terminals.transcript(session).ok().flatten();
         let hub = self.clone();
@@ -152,17 +219,20 @@ impl Hub {
                 reader.poll(reference.as_ref(), &hub.config.transcripts, &mut publish);
             }
             reader.write(writes.0, writes.1, publish);
-            if !changes.is_empty() {
+            let tells = !changes.is_empty();
+            if tells {
                 let _ = hub.session_events.send(SessionEvent {
                     session,
                     changes: changes.into(),
                 });
             }
             *given |= gives;
+            tells
         });
-        if let Err(e) = polled.await {
+        polled.await.unwrap_or_else(|e| {
             eprintln!("mphd: following a session failed: {e}");
-        }
+            false
+        })
     }
 
     /// Reads one step of a conversation some connection follows: `seq` is
@@ -225,5 +295,51 @@ impl Hub {
             rev,
             messages,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::terminals::tests::{open, sessions};
+
+    /// How long it takes until there is something to look for.
+    async fn waits(signs: &mut Signs) -> Duration {
+        let since = Instant::now();
+        let next = timeout(Duration::from_secs(10), signs.next(since));
+        next.await.expect("it is read without a sign too");
+        since.elapsed()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_left_alone_is_looked_at_seldom_and_at_once_when_it_stirs() {
+        let (terminals, home) = sessions("signs").await;
+        let id = open(&terminals, &home, None).await;
+        let mut signs = Signs::new(terminals.clone(), id.clone());
+        let quiet = async {
+            loop {
+                signs.stirred = Instant::now().checked_sub(LINGERS).unwrap();
+                if waits(&mut signs).await >= QUIET {
+                    return;
+                }
+            }
+        };
+        // Its shell is seen to for a while after it started.
+        let quiet = timeout(Duration::from_secs(30), quiet).await;
+        quiet.expect("it never comes to rest");
+
+        terminals.keys(&id, &["a".to_owned()]).unwrap();
+        let first = waits(&mut signs).await;
+        assert!(first < QUIET / 2, "{first:?}");
+        // What it shows may be written down only now.
+        let next = waits(&mut signs).await;
+        assert!(next < QUIET / 2, "{next:?}");
+        terminals.close(&id).await.unwrap();
+        // One that is gone is no sign after the other.
+        let gone = waits(&mut signs).await;
+        assert!(gone >= WRITES / 2, "{gone:?}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
