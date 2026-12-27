@@ -77,6 +77,8 @@ struct KeptDraft: Codable, Equatable {
     var waiting: [String] = []
     /// The first of them went out, and nobody knows whether it arrived.
     var unsure = false
+    /// Some of it was sent; absent in what older versions kept.
+    var cameBack: Bool?
 
     var isEmpty: Bool { text.isEmpty && waiting.isEmpty }
 }

@@ -52,19 +52,31 @@ final class Draft {
     private(set) var outgoing: [Outgoing] = []
     /// Why messages came back, until the user has seen it.
     var problem: String?
+    /// What is written was sent, and came back by itself: it is not to be lost
+    /// with its session.
+    private var cameBack = false
 
     init() {}
 
     /// What was kept: what waited is written in the composer again.
     init(_ kept: KeptDraft) {
         text = Self.joined(kept.waiting + [kept.text])
+        cameBack = kept.cameBack == true
         if kept.unsure { problem = Unsent.unknown.sentence }
     }
 
     var kept: KeptDraft {
         let waiting = outgoing.filter { !$0.isAnswered }
         return KeptDraft(
-            text: text, waiting: waiting.map(\.message), unsure: waiting.first?.progress == .sent)
+            text: text, waiting: waiting.map(\.message), unsure: waiting.first?.progress == .sent,
+            cameBack: cameBack || !waiting.isEmpty ? true : nil)
+    }
+
+    /// It can go to another session once its own has ended.
+    var isHomeless: Bool {
+        cameBack
+            && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && attachments.isEmpty)
     }
 
     /// Whether there is anything to send, and all of it is on the machine.
@@ -101,6 +113,7 @@ final class Draft {
         text = ""
         attachments = []
         problem = nil
+        cameBack = false
     }
 
     /// What the hub has not answered yet; `last` is the user's last message
@@ -116,7 +129,29 @@ final class Draft {
         outgoing.removeAll { keys.contains($0.id) }
         text = Self.joined(back.map(\.text) + [text])
         attachments = back.flatMap(\.files) + attachments
-        if let why { problem = why.sentence }
+        if let why { (problem, cameBack) = (why.sentence, true) }
+    }
+
+    /// Puts what was written to a session on the machine `old` above what is
+    /// written here. Its files are there: another machine gets them, too.
+    func takeOver(_ other: Draft, from old: UUID, to machine: UUID, upload: @escaping Upload) {
+        text = Self.joined([other.text, text])
+        guard old != machine else {
+            attachments = other.attachments + attachments
+            return
+        }
+        for file in other.attachments {
+            let kept = file.path.flatMap {
+                SentFiles.shared.data(SentFiles.Key(machine: old, path: $0, size: file.size))
+            }
+            if let data = file.data ?? kept {
+                attach(
+                    PickedFile(name: file.name, data: data, picture: file.picture), to: machine,
+                    upload: upload)
+            } else {
+                problem = String(localized: "Choose \(file.name) again. It could not be read.")
+            }
+        }
     }
 
     /// Forgets the messages that were answered once the conversation has all

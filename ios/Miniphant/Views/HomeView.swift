@@ -63,6 +63,9 @@ struct HomeView: View {
                 }
                 NewsCards(model: model).padding(.top, Space.x8)
                 CameAlongCards(model: model).padding(.top, Space.x8)
+                ForEach(model.stranded, id: \.self) { ref in
+                    StrandedCard(model: model, ref: ref).padding(.top, Space.x8)
+                }
                 if showsWaiting { needsYou }
                 if model.shown.isEmpty {
                     Button("Choose machines to show") { model.page = .machines }
@@ -328,6 +331,90 @@ extension View {
 }
 
 /// A session in the list: its agent, its name, what it is about, its mark.
+/// What came back from a session that has ended, and the ways to send it all
+/// the same: to one of the others, or to a new one.
+private struct StrandedCard: View {
+    let model: AppModel
+    let ref: SessionRef
+    @ViewState private var chooses = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x10) {
+            Text("Send it to another session?").type(.contentStrong).foregroundStyle(Theme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: model.draft(for: ref).message).type(.detail)
+                .foregroundStyle(Theme.ink).lineLimit(3)
+            Text("Its session has ended.").type(.caption).foregroundStyle(Theme.secondary)
+            HStack(spacing: Space.x8) {
+                Button("Choose a session") { chooses = true }.buttonStyle(.pill(.primary))
+                Button("Discard") { model.discard(ref) }.buttonStyle(.pill(.danger))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.x16)
+        .panel(Theme.card)
+        .sheet(isPresented: $chooses) {
+            SessionChoice(model: model, ref: ref)
+        }
+    }
+}
+
+/// The sessions that take what came back from `ref`.
+private struct SessionChoice: View {
+    let model: AppModel
+    let ref: SessionRef
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: Space.x12) {
+            SheetHeader(title: String(localized: "Choose a session"), close: { dismiss() }) {
+                Icon(.messageSquare).foregroundStyle(Theme.secondary)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x20) {
+                    CardGroup {
+                        Button {
+                            dismiss()
+                            model.path.append(.newSession(machine: nil, folder: nil))
+                            model.carried = ref
+                        } label: {
+                            CardRow(symbol: .plus, title: String(localized: "New session")) {
+                                Leads()
+                            }
+                        }
+                        .buttonStyle(.cardRow)
+                    }
+                    ForEach(model.ready) { machine in
+                        let sessions = machine.sessions.filter { $0.agent != nil }
+                        if !sessions.isEmpty {
+                            CardSection(title: model.name(of: machine)) {
+                                CardGroup {
+                                    ForEach(sessions) { session in row(session, on: machine) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Space.x16)
+                .padding(.bottom, Space.x24)
+            }
+        }
+        .sheetPage(detents: [.medium, .large])
+    }
+
+    private func row(_ session: Session, on machine: HubSession) -> some View {
+        Button {
+            dismiss()
+            model.move(ref, to: session.id, on: machine)
+            model.path.append(.session(SessionRef(machine: machine.id, session: session.id)))
+        } label: {
+            SessionRow(session: session, mark: Mark.of(session, now: .now))
+                .padding(.horizontal, Space.x16)
+        }
+        .buttonStyle(.cardRow)
+    }
+}
+
 private struct SessionRow: View {
     let session: Session
     let mark: Mark

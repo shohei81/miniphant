@@ -56,6 +56,9 @@ final class SentFiles {
         Task.detached { try? Self.write(data, to: url) }
     }
 
+    /// A file as it is here, if it still is.
+    func data(_ key: Key) -> Data? { try? Data(contentsOf: url(key)) }
+
     /// Makes the tile of a picture, of what is here or else of what
     /// `download` brings.
     func makePicture(_ key: Key, download: @escaping @MainActor () async throws -> Data)

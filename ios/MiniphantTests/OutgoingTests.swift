@@ -90,6 +90,26 @@ struct OutgoingTests {
         #expect(kept.text == "three" && kept.problem == nil)
     }
 
+    @Test func onlyWhatCameBackByItselfOutlivesItsSession() {
+        let taken = draft(sending: "one")
+        taken.putBack([0])
+        #expect(!taken.isHomeless)
+
+        let draft = draft(sending: "two")
+        draft.putBack([0], why: .refused(reason: "gone"))
+        // Also after the user has read why.
+        draft.problem = nil
+        #expect(draft.isHomeless && Draft(draft.kept).isHomeless)
+        let other = Draft()
+        other.text = "three"
+        let machine = UUID()
+        other.takeOver(draft, from: machine, to: machine) { _, _ in "" }
+        #expect(other.text == "two\n\nthree")
+        // Emptied, there is nothing to save.
+        draft.text = ""
+        #expect(!draft.isHomeless)
+    }
+
     @Test func aMessageIsShownUntilTheConversationHasIt() {
         let draft = draft(sending: "one")
         draft.hear([prompt(0, "one", sent: true)], after: 6)

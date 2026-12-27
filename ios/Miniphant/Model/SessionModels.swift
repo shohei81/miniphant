@@ -99,6 +99,10 @@ enum Screen: Hashable {
         }
     }
 
+    var startsSession: Bool {
+        if case .newSession = self { true } else { false }
+    }
+
     /// The session it shows something of.
     var session: SessionRef? {
         switch self {

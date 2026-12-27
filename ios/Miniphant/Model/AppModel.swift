@@ -26,7 +26,10 @@ final class AppModel {
     var page = HomePage.sessions
     /// What was opened over the lists.
     var path: [Screen] = [] {
-        didSet { closeSessions() }
+        didSet {
+            closeSessions()
+            if !path.contains(where: \.startsSession) { carried = nil }
+        }
     }
     /// True while the app is in front; set from the scene's phase.
     var active = true {
@@ -75,6 +78,11 @@ final class AppModel {
     @ObservationIgnored private var asked: [SessionRef: Question] = [:]
     /// What is being written to each session.
     @ObservationIgnored private var drafts: [SessionRef: Draft] = [:]
+    /// Where drafts are that came back from sessions that have ended, to which
+    /// nothing leads any more.
+    private(set) var stranded: [SessionRef] = []
+    /// The one of them the next session that is started is for.
+    @ObservationIgnored var carried: SessionRef?
     @ObservationIgnored private var readers: [SessionRef: QuestionReader] = [:]
     @ObservationIgnored private var opened: [SessionRef: OpenSession] = [:]
     /// The subagents whose conversations are followed.
@@ -607,7 +615,7 @@ final class AppModel {
         withdrawAsk(of: machine.id)
         saveRecords()
         path.removeAll { $0.machine == machine.id }
-        drafts = drafts.filter { $0.key.machine != machine.id }
+        drafts = drafts.filter { $0.key.machine != machine.id || $0.value.isHomeless }
         keepDrafts()
         readers = readers.filter { $0.key.machine != machine.id }
         preferences.mutedMachines.remove(machine.id)
@@ -663,6 +671,7 @@ final class AppModel {
         machine.onChange = { [weak self, weak machine] in
             guard let self, let machine else { return }
             self.updateBadge()
+            self.sortDrafts()
             self.noteAsk(of: machine)
             self.noteWay(to: machine)
             if !self.isOff(machine) {
@@ -852,13 +861,40 @@ final class AppModel {
         keepDrafts()
     }
 
+    /// Puts what came back from the session `ref` into the composer of
+    /// another one.
+    func move(_ ref: SessionRef, to session: String, on machine: HubSession) {
+        let other = SessionRef(machine: machine.id, session: session)
+        guard other != ref, let left = drafts.removeValue(forKey: ref) else { return }
+        draft(for: other).takeOver(
+            left, from: ref.machine, to: machine.id, upload: machine.upload)
+        keepDrafts()
+    }
+
+    func discard(_ ref: SessionRef) {
+        drafts[ref] = nil
+        keepDrafts()
+    }
+
     /// Keeps what is written and what waits for the next start, but for the
-    /// sessions that have ended: no other one gets their number.
+    /// sessions that have ended, unless it was sent and came back.
     private func keepDrafts() {
         preferences.drafts = drafts.mapValues(\.kept).filter { ref, kept in
-            guard !kept.isEmpty, let machine = machine(id: ref.machine) else { return false }
-            return !machine.knowsSessions || machine.session(id: ref.session) != nil
+            !kept.isEmpty && (kept.cameBack == true || mayBeThere(ref))
         }
+        sortDrafts()
+    }
+
+    private func sortDrafts() {
+        let now = drafts.filter { $0.value.isHomeless && !mayBeThere($0.key) }.keys
+            .sorted { ($0.machine.uuidString, $0.session) < ($1.machine.uuidString, $1.session) }
+        if now != stranded { stranded = now }
+    }
+
+    /// Not known to have ended: no other session gets its number.
+    private func mayBeThere(_ ref: SessionRef) -> Bool {
+        guard let machine = machine(id: ref.machine) else { return false }
+        return !machine.knowsSessions || machine.session(id: ref.session) != nil
     }
 
     /// What reads the session's question, shared by the list and its screen.
@@ -911,6 +947,7 @@ final class AppModel {
     /// Shows a session just started, in place of the screen it was started
     /// from.
     func sessionOpened(_ session: String, on machine: HubSession) {
+        if let carried { move(carried, to: session, on: machine) }
         path = [.session(SessionRef(machine: machine.id, session: session))]
     }
 
