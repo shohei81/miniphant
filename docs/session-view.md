@@ -136,6 +136,8 @@ it, and in Grok Build when it goes back to one that it has open.
   after `y`. The question itself is not in the rollout.
 - **Interruption**: esc wrote `turn_aborted`, and nothing of the answer it cut
   short.
+- **Errors**: `error` with its `message` in the `task_complete` that ends the turn
+  (0.155 to 0.178); no `error` event was seen from these.
 - **Compaction** (`/compact`): a `compacted` line with the summary the
   model goes on from, then an `item_completed` `ContextCompaction` item,
   in the same rollout. The item shows as a finished `compact` step; the
@@ -455,7 +457,8 @@ they changed. For each entry the hub makes at most one message (`ChatMessage`):
 - a tool call → `Action` with a [step](#steps), not `done` until its result is
   read, `failed` on an error result or a non-zero exit code;
 - an interruption → `Stopped`; an error the agent wrote (Claude's API error
-  messages, omp `stopReason: error`, Codex `error`, opencode `data.error`) →
+  messages, omp `stopReason: error`, Codex `error` and `task_complete.error`,
+  opencode `data.error`) →
   `Problem`, in its own words;
 - Claude Code's own injections (`<system-reminder>`, `<local-command-…>`,
   `isMeta`, sidechains) are left out; a slash command shows as `/name args`. In a

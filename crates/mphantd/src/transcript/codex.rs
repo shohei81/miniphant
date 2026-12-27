@@ -125,6 +125,11 @@ fn messages(line: &[u8], events: &mut Vec<Event>, turns: &mut Turns) {
         ("event_msg", "error") => {
             events.push(failure(format!("error:{at}"), at, &field("message")))
         }
+        ("event_msg", "task_complete") => {
+            if let Some(said) = payload["error"]["message"].as_str() {
+                events.push(failure(format!("error:{}", field("turn_id")), at, said));
+            }
+        }
         ("response_item", "function_call_output" | "custom_tool_call_output") => {
             let failed = exited_badly(&payload["output"]);
             events.push(ended(&field("call_id"), stamp, failed, None, None));

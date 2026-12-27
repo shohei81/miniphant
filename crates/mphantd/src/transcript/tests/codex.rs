@@ -43,6 +43,25 @@ fn codex_rollout_reads_as_a_chat() {
     assert_eq!(last.role, Role::Stopped);
 }
 
+#[test]
+fn a_codex_turn_that_failed_ends_in_its_error() {
+    // As 0.178.0 writes it, without an `error` event.
+    let lines = [
+        r#"{"timestamp":"2026-12-27T15:33:21.123Z","ordinal":8,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"hello","text_elements":[]}]}}}"#,
+        r#"{"timestamp":"2026-12-27T15:33:21.146Z","ordinal":9,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"No such thing.","codex_error_info":"other"},"duration_ms":99}}"#,
+        r#"{"timestamp":"2026-12-27T15:34:02.004Z","ordinal":15,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t2","item":{"type":"UserMessage","id":"u2","content":[{"type":"text","text":"again","text_elements":[]}]}}}"#,
+        r#"{"timestamp":"2026-12-27T15:34:05.310Z","ordinal":19,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","last_agent_message":"Hi.","error":null,"duration_ms":3306}}"#,
+    ];
+    assert_eq!(
+        shown(&read_all(Format::Codex, &lines.join("\n"))),
+        [
+            line(Role::User, "hello"),
+            line(Role::Problem, "No such thing."),
+            line(Role::User, "again"),
+        ]
+    );
+}
+
 /// Makes the follow look for a newer Codex rollout on its next read.
 fn look_now(follow: &mut Follow) {
     if let Follow::Lines(lines) = follow {
