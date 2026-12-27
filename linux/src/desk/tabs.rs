@@ -45,6 +45,7 @@ struct Item {
     icon: Icon,
     title: gtk::Label,
     slot: gtk::Stack,
+    pointer: gtk::EventControllerMotion,
 }
 
 /// The tabs one side has no room for: `‹ 12`, `57 ›`.
@@ -293,7 +294,7 @@ impl TabBar {
                 item.show(tab);
             }
         });
-        root.add_controller(pointer);
+        root.add_controller(pointer.clone());
         let click = gtk::GestureClick::new();
         click.set_button(0);
         let weak = Rc::downgrade(self);
@@ -316,6 +317,7 @@ impl TabBar {
             icon,
             title,
             slot,
+            pointer,
         }
     }
 }
@@ -325,13 +327,7 @@ impl Item {
         self.icon.set_or_hide(tab.icon.as_deref());
         self.title.set_text(&tab.title);
         set_class(&self.root, "current", tab.current);
-        let pointed = self
-            .root
-            .observe_controllers()
-            .iter::<glib::Object>()
-            .flatten()
-            .filter_map(|controller| controller.downcast::<gtk::EventControllerMotion>().ok())
-            .any(|motion| motion.contains_pointer());
+        let pointed = self.pointer.contains_pointer();
         self.slot.set_visible_child_name(if pointed {
             "close"
         } else if tab.waiting {
