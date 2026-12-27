@@ -147,21 +147,31 @@ impl Screen {
     /// Takes what the program printed. A sequence may be split anywhere
     /// between two calls.
     pub fn feed(&mut self, bytes: &[u8]) -> Fed {
-        let mut fed = Fed {
-            shown: Vec::with_capacity(bytes.len()),
-            ..Fed::default()
-        };
+        let mut shown = Vec::with_capacity(bytes.len());
+        let fed = self.take(bytes, |bytes| shown.extend_from_slice(bytes));
+        Fed { shown, ..fed }
+    }
+
+    /// [`Self::feed`] where no other emulator shows the terminal: returns
+    /// only what it replies to the program.
+    pub fn show(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.take(bytes, |_| {}).answer
+    }
+
+    /// Hands what is no query to `shown` as well.
+    fn take(&mut self, bytes: &[u8], mut shown: impl FnMut(&[u8])) -> Fed {
+        let mut fed = Fed::default();
         let mut input = bytes;
         while let Some(piece) = self.scanner.next(&mut input) {
             match piece {
                 Piece::Text(text) => {
                     self.processor.advance(&mut self.vt, text.as_bytes());
-                    fed.shown.extend_from_slice(text.as_bytes());
+                    shown(text.as_bytes());
                 }
                 Piece::Sequence(sequence) => {
                     let rest = sift(&mut self.vt, sequence, &mut fed.answer);
                     self.processor.advance(&mut self.vt, &rest);
-                    fed.shown.extend_from_slice(&rest);
+                    shown(&rest);
                 }
             }
         }

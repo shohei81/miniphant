@@ -124,9 +124,9 @@ impl Sink {
     /// Shows `bytes` and returns what the terminal answers to what programs
     /// ask in them.
     pub(crate) fn feed(&self, bytes: &[u8]) -> Vec<u8> {
-        let fed = self.shown.lock().expect("screen lock").screen.feed(bytes);
+        let answer = self.shown.lock().expect("screen lock").screen.show(bytes);
         self.changed.notify_one();
-        fed.answer
+        answer
     }
 }
 

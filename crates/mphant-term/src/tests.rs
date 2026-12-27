@@ -395,6 +395,7 @@ fn what_never_ends_is_not_kept() {
 fn split_everywhere(bytes: &[u8]) -> Fed {
     let feed = |chunks: &[&[u8]]| {
         let mut screen = Screen::new(SIZE, 100, true);
+        let mut alone = Screen::new(SIZE, 100, true);
         let mut all = Fed::default();
         for chunk in chunks {
             // What was held back is not lost when the hub restarts here.
@@ -402,10 +403,12 @@ fn split_everywhere(bytes: &[u8]) -> Fed {
             restarted.feed(&screen.checkpoint(100));
             let fed = screen.feed(chunk);
             assert_eq!(restarted.feed(chunk), fed, "{}", chunk.escape_ascii());
+            assert_eq!(alone.show(chunk), fed.answer, "{}", chunk.escape_ascii());
             all.answer.extend(fed.answer);
             all.shown.extend(fed.shown);
             all.bell |= fed.bell;
         }
+        assert_eq!(describe(&alone.vt), describe(&screen.vt));
         (all, describe(&screen.vt))
     };
     let whole = feed(&[bytes]);
