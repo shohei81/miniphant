@@ -46,6 +46,15 @@ struct PageRow: Identifiable {
     var reset: (() -> Void)?
     /// It can have a reset, and keeps the place of it.
     var mayReset = false
+
+    /// It does one thing, which a click anywhere on it does. Beside segments or a
+    /// slider a click means nothing: it must not turn to the next of them.
+    var acts: Bool {
+        switch control {
+        case .toggle, .list, .button, .both, .leads, .keys, .key: !off && !busy
+        case .none, .value, .choice, .tiles, .slider, .stepper: false
+        }
+    }
 }
 
 enum RowControl {
@@ -464,6 +473,7 @@ private struct RowView: View {
     let act: () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.appLanguage) private var lang
+    @ViewState private var hovered = false
 
     var body: some View {
         HStack(spacing: Space.x12) {
@@ -515,24 +525,17 @@ private struct RowView: View {
         .padding(.vertical, Space.x8)
         .frame(minHeight: Size.settingsRow)
         .background {
-            if here {
+            if here || hovered && row.acts {
                 RoundedRectangle(cornerRadius: Radius.field)
-                    .fill(theme.pressed)
+                    .fill(here ? theme.pressed : theme.fill)
                     .padding(Space.x4)
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { if acts { act() } }
+        .onTapGesture { if row.acts { act() } }
+        .onHover { hovered = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(row.title)
-    }
-
-    /// The whole row does what it is for, not only its button.
-    private var acts: Bool {
-        switch row.control {
-        case .leads, .keys: true
-        default: false
-        }
     }
 
     private var leading: some View {

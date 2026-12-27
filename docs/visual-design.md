@@ -666,8 +666,10 @@ Keys, Notifications, Devices, Permissions, About. At the right the page's name,
 18 semibold, and its cards. A section's name stands above its card, 12 in
 secondary. Rows are at least 56 tall: icon, name, a second line where it needs
 one or where the value comes from elsewhere (*From Ghostty*), and the control at
-the right. What can be set back has `rotate-ccw` (14, in 24) left of the control,
-only while the configuration file sets it.
+the right. A row that has one thing to do, a switch, a list, a button, does it on a
+click anywhere and has `fill` under the pointer; one with segments, tiles, a slider or
+a number does nothing beside its control. What can be set back has `rotate-ccw` (14,
+in 24) left of the control, only while the configuration file sets it.
 
 | kind | control |
 |---|---|
