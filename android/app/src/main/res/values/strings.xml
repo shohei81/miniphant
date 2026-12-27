@@ -43,7 +43,7 @@
     <string name="file_too_large">Load %1$s</string>
     <string name="file_beyond">Open it on its machine: it is larger than 32 MB.</string>
     <string name="file_not_text">Open it in another app?</string>
-    <string name="open">Open</string>
+    <string name="open">Open it</string>
     <string name="file_gone">Load it again? The machine did not send it.</string>
     <string name="working_tree">Working tree</string>
     <string name="working_tree_files">Working tree · %1$s</string>
