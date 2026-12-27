@@ -340,9 +340,9 @@ impl Desk {
                 }
             }
             Place::Nobody if self.has_selection() => Scope::Selecting,
-            Place::Nobody if self.is_free() || self.reads_text() || self.talks(self.pane()) => {
-                Scope::Reading
-            }
+            // There is nothing to read, but something to open.
+            Place::Nobody if self.is_free() => Scope::List,
+            Place::Nobody if self.reads_text() || self.talks(self.pane()) => Scope::Reading,
             // A terminal that is on its way, or whose machine is away: letters
             // are text for it.
             Place::Nobody => Scope::Agent,

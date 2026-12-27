@@ -54,24 +54,26 @@
 //!   counts: `<C-w>10>`. Before `<C-w>` it does so only where no agent reads
 //!   it.
 //! - `window.split` and `window.vsplit` show the same text once more; beside
-//!   a session they open an empty window.
+//!   a session the new window asks which one comes there, first the one before.
+//!   One that is on show elsewhere moves.
 //! - `window.left` in the leftmost window goes to the sidebar when it is
 //!   open, `window.right` in the rightmost one where it stands at the right. In a conversation `window.up` and `window.down` first move
 //!   between the messages and the terminal below them.
 //! - `window.next` with a number goes to the window of that number,
 //!   `tab.next` to the tab.
 //! - `file.*`, `diff.show` and `<CR>` on a file open in the focused window.
-//!   Over a session, `q` goes back to it; elsewhere it closes the window.
+//!   `q` goes back one step there; it closes a window only when there was
+//!   nothing before.
 //! - `session.*` and `terminal.kill` are about the session under the
 //!   cursor while the sidebar or the overview has the keyboard.
 //! - `session.overview` opens in the focused window, or goes to where it is
 //!   open already. It has the sidebar's keys; `1` to `5` list one group
 //!   alone, the same again or `<Esc>` all of them.
-//! - `session.close` and `terminal.kill` ask while the session works; the
-//!   same command again within five seconds ends it. What ended comes back with
+//! - `session.close` and `terminal.kill` ask while the session works. Its
+//!   window stays, with what was there before. What ended comes back with
 //!   `session.reopen`, first what the window says has ended there, then the
-//!   last one: an agent goes on with its conversation, a shell starts anew in
-//!   its folder.
+//!   last: in its window, an agent with its conversation, a shell in its
+//!   folder, and its working tree is made again if it went.
 //! - `session.find` lists the sessions there are and below them the earlier
 //!   conversations of all agents, `session.resume` those alone.
 //! - `agent.model` lists the models of the agent here, then the efforts of the

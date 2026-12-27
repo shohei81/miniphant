@@ -76,7 +76,7 @@ fn the_keys_of_the_moment_are_those_that_count_where_the_keyboard_is() {
     app.says(&mac("2"), Typing::Shell);
     assert_eq!(moment(&app), ["esc normal"]);
     let app = App::new();
-    assert_eq!(moment(&app)[0], "␣an new session");
+    assert_eq!(moment(&app)[0], "a new session");
 }
 
 #[test]

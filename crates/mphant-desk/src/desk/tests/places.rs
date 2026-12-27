@@ -37,6 +37,12 @@ impl App {
         }
     }
 
+    /// The hub ends what it was told to.
+    fn loads_all(&mut self) {
+        obeys(self, "", "");
+        self.loads();
+    }
+
     /// Presses keys, and what they ask for comes.
     fn goes(&mut self, keys: &str) {
         self.keys(keys);
@@ -519,12 +525,23 @@ fn the_other_sessions_at_rest_end_after_a_question() {
     assert_eq!(app.keys("1"), [Effect::Close(mac("2"))]);
 }
 
-/// Goes, looks and closes at random.
+/// Goes, splits, ends and closes at random.
 fn walk(seed: u64) -> App {
     let mut dice = Dice(seed);
     let mut app = App::on(mac("1"), Typing::Normal);
     for _ in 0..40 {
-        match dice.roll(8) {
+        match dice.roll(10) {
+            8 => {
+                app.does("window.vsplit");
+                if app.shown().picker.is_some() {
+                    app.keys(["<CR>", "<C-n><CR>", "<Esc>"][dice.roll(3)]);
+                }
+            }
+            9 => {
+                app.does("session.close");
+                app.keys("<CR>");
+                app.loads_all();
+            }
             0..=3 => go_somewhere(&mut app, &mut dice),
             4 => app.does("window.close"),
             5 => app.does("read.close"),
@@ -716,4 +733,98 @@ fn tabs_have_names_and_a_place() {
     app.runs("tab.only");
     assert_eq!(app.views(), ["empty*"]);
     assert_eq!(app.shown().tabs.len(), 1);
+}
+
+/// Everything here is typed as from the composer's Normal mode.
+#[test]
+fn the_flows_of_every_day_go_by_keys_from_the_composer() {
+    // From a file back to the line of the changes, and then on writing.
+    let mut app = App::talk();
+    app.goes("<Space>gd");
+    app.goes("14G");
+    let place = app.here();
+    app.goes("<CR>");
+    assert_eq!(app.views(), ["file f1.rs*"]);
+    app.goes("<C-o>");
+    assert_eq!(app.here(), place);
+
+    // To the one that waits, an answer, and back to the changes.
+    app.desk.chats.insert(mac("3"), true);
+    app.desk
+        .set_question(&mac("3"), Some(super::compose::question("a")));
+    app.goes("<Space>aa");
+    assert_eq!(app.views(), ["3 chat*"]);
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+    app.status_of(&mac("3"), Status::Working);
+    app.goes("<C-o>");
+    assert_eq!(app.here(), place);
+    app.goes("q");
+    assert_eq!(app.views(), ["1 chat*"]);
+
+    // The last two side by side.
+    app.keys("<C-^>");
+    assert_eq!(app.views(), ["3 chat*"]);
+    app.keys("<C-w>v");
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["3 chat", "1 chat*"]);
+
+    // One of them ends, and comes back where it was.
+    app.keys("<Space>bd");
+    obeys(&mut app, "", "");
+    assert_eq!(app.views(), ["3 chat", "empty*"]);
+    app.keys("u");
+    assert_eq!(app.views(), ["3 chat", "starting*"]);
+}
+
+#[test]
+fn an_empty_window_is_left_with_q_too() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("window.new");
+    app.keys("q");
+    assert_eq!(app.views(), ["1*"]);
+    app.runs("tab.new");
+    app.keys("q");
+    assert_eq!(app.views(), ["1*"]);
+}
+
+#[test]
+fn a_mark_leads_to_its_place_from_anywhere() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.goes("<Space>gd");
+    app.goes("20Gma");
+    let place = app.here();
+    app.goes("gg<CR>");
+    app.goes("'a");
+    assert_eq!(app.here(), place);
+    app.goes("<C-o>");
+    assert_eq!(app.views(), ["file f0.rs*"]);
+
+    // From another tab it leads there, or opens it here.
+    app.runs("tab.new");
+    app.goes("'a");
+    assert_eq!(app.here().1, place.1);
+    assert_eq!(app.at(), (19, 0));
+    // Also after the next start, and none there is says so.
+    let mut again = App::from(Desk::new(Some(&app.desk.save())));
+    again.goes("<Space>1");
+    again.goes("'a");
+    assert_eq!(again.at(), (19, 0));
+    again.goes("'x");
+    assert_eq!(again.message(), "There is no mark “x”");
+
+    // A session that ended takes its marks along when it comes back.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.goes("<Space>gd");
+    app.goes("20Gma");
+    app.goes_to(mac("3"));
+    app.runs("sidebar.focus");
+    app.keys("gg");
+    app.runs("session.close");
+    obeys(&mut app, "", "");
+    app.keys("u");
+    obeys(&mut app, "1", "9");
+    app.runs("sidebar.toggle");
+    app.desk.go_to_mark('a', &mut Vec::new());
+    assert_eq!(app.views(), ["diff*"]);
+    assert_eq!(app.shown().status.number.as_deref(), Some("9"));
 }

@@ -32,6 +32,8 @@ impl Desk {
             self.read_text(command, count, out);
         } else if self.talks(self.pane()) {
             self.read_talk(command, count, out);
+        } else if command == "read.close" && self.is_free() {
+            self.close_text(out);
         }
     }
 

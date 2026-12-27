@@ -796,8 +796,9 @@ impl Desk {
     // ── What the app knows ─────────────────────────────────────────────
 
     /// The paired machines and their sessions, whenever something in them
-    /// changed. Windows whose session has ended close or become empty; texts
-    /// of a machine that has just connected are asked for.
+    /// changed. Windows whose session has ended show what was there before,
+    /// or become empty; texts of a machine that has just connected are asked
+    /// for.
     pub fn set_machines(&mut self, machines: Vec<Machine>) -> Response {
         let mut out = Vec::new();
         let here = self.session_here();

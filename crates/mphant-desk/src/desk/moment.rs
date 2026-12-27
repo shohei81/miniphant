@@ -67,6 +67,11 @@ const PICKER: &[Words] = &[
 ];
 
 impl Desk {
+    /// The keyboard is in a window with nothing in it.
+    fn is_here_free(&self) -> bool {
+        !self.sidebar.focused && self.is_free()
+    }
+
     /// The way back comes first; the app leaves out from the end what it has no
     /// room for.
     pub(super) fn moment(&self) -> Vec<MomentKey> {
@@ -107,6 +112,14 @@ impl Desk {
             Scope::Composer => self.keys_for(scope, COMPOSER),
             Scope::ComposerVisual => self.keys_for(scope, SELECTING),
             Scope::Card => self.card_keys(),
+            Scope::List if self.is_here_free() => {
+                let mut keys = self.keys_for(scope, EMPTY);
+                if self.pane().was.is_some() {
+                    let again = ("session.reopen", "u", "open again", "開き直す");
+                    keys.splice(0..0, self.keys_for(scope, &[again]));
+                }
+                keys
+            }
             Scope::List => self.keys_for(scope, LIST),
             Scope::ListSelecting => {
                 let ends = [("session.close", "d", "end", "終了"), CANCELS];
@@ -116,7 +129,6 @@ impl Desk {
                 let copies = ("read.copy", "", "copy", "コピー");
                 self.keys_for(scope, &[copies, COMMENTS, CANCELS])
             }
-            Scope::Reading if self.is_free() => self.keys_for(scope, EMPTY),
             Scope::Reading if self.reads_text() => self.text_keys(),
             Scope::Reading if self.is_chat(self.pane()) => self.keys_for(scope, MESSAGES),
             Scope::Reading => {
