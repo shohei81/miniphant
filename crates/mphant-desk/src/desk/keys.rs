@@ -326,6 +326,7 @@ impl Desk {
             // The rest of a word that was typed when the terminal went away.
             Place::Nobody if self.is_cut_off(key) => Fate::Taken,
             Place::Nobody => {
+                self.uses_normal();
                 if counts(key) {
                     self.follow(Sequence::new(scope), key, event, out);
                 } else {
@@ -459,7 +460,20 @@ impl Desk {
         let Content::Session(session) = &pane.content else {
             return false;
         };
-        !self.is_chat(pane) && (pane.frozen || !self.can_type(session))
+        let is_normal = || self.terminals.get(session).is_some_and(|one| one.normal);
+        !self.is_chat(pane) && (pane.frozen || !self.can_type(session) || is_normal())
+    }
+
+    /// Who uses Normal mode while the terminal here is away finds it when that
+    /// is back.
+    fn uses_normal(&mut self) {
+        let pane = self.pane();
+        if self.sidebar.focused || !self.rests(pane) {
+            return;
+        }
+        if let Some(session) = pane.content.session().cloned() {
+            self.terminals.entry(session).or_default().normal = true;
+        }
     }
 
     /// Whether a letter was meant for a terminal that nobody can type into any

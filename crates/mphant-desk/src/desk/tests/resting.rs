@@ -53,9 +53,15 @@ fn left(keys: &str) -> App {
 type State = (&'static str, fn() -> App);
 
 /// Every way a terminal comes to be in Normal mode.
-const RESTING: [State; 5] = [
+const RESTING: [State; 6] = [
     ("left", || left("<Esc>")),
     ("left for good", || left("<C-\\><C-n>")),
+    ("come back to", || {
+        let mut app = left("<Esc>");
+        line(&mut app, "ls");
+        does(&mut app, "q");
+        app
+    }),
     ("away", || {
         let mut app = shell();
         turns(&mut app, false);
@@ -147,7 +153,7 @@ fn insert_comes_where_one_can_type_and_else_it_is_said_why_not() {
         let mut app = fresh();
         app.got();
         does(&mut app, "i");
-        let types = matches!(name, "left" | "left for good");
+        let types = matches!(name, "left" | "left for good" | "come back to");
         assert_eq!(app.mode() == Mode::Insert, types, "{name}");
         if types {
             does(&mut app, "ls");
@@ -173,11 +179,16 @@ fn a_terminal_that_is_back_is_as_one_was_told_it_is() {
     turns(&mut app, true);
     assert_eq!(app.mode(), Mode::Insert);
     // What is typed on while it goes away is no command, and `:` is one after
-    // a pause.
+    // a pause. The next letters are none for the shell either.
     turns(&mut app, false);
     does(&mut app, "LGx:b");
     assert_eq!((app.mode(), app.views()), (Mode::Normal, vec!["2*".into()]));
     pauses(&mut app);
+    does(&mut app, "gg");
+    turns(&mut app, true);
+    app.got();
+    does(&mut app, "k");
+    assert_eq!((app.mode(), app.got().as_str()), (Mode::Normal, ""));
 }
 
 #[test]
@@ -192,6 +203,90 @@ fn a_shell_on_its_way_has_the_keys_of_normal_mode() {
     assert_eq!(app.message(), "It is still starting");
     line(&mut app, "b 7");
     assert!(app.views().contains(&"7*".to_string()), "{:?}", app.views());
+}
+
+#[test]
+fn a_shell_is_in_the_mode_in_which_one_left_it() {
+    type Way = (&'static str, fn(&mut App));
+    let ways: [Way; 12] = [
+        ("q from the list of sessions", |app| {
+            line(app, "ls");
+            does(app, "q");
+        }),
+        ("^o from that list", |app| {
+            line(app, "ls");
+            does(app, "<C-o>");
+        }),
+        ("q from a list of keys", |app| {
+            line(app, "reg");
+            does(app, "q");
+        }),
+        ("q from a file", |app| {
+            app.runs("file.tree");
+            does(app, "q");
+        }),
+        ("Esc from a picker", |app| {
+            app.runs("session.find");
+            does(app, "<Esc>");
+        }),
+        ("Esc from the line", |app| {
+            app.runs("line.open");
+            does(app, "<Esc>");
+        }),
+        ("a file that is not there", |app| {
+            app.runs("line.open");
+            app.types("e nothing.rs");
+            does(app, "<CR>");
+            let window = app.focus();
+            app.desk.failed(window, "the hub does not say why");
+        }),
+        ("another session and back", |app| {
+            app.runs("session.alternate");
+            app.desk
+                .go_to_session(lab("7"), crate::desk::run::Where::Here, &mut Vec::new());
+            app.runs("session.alternate");
+        }),
+        ("the jump list", |app| {
+            app.desk
+                .go_to_session(lab("7"), crate::desk::run::Where::Here, &mut Vec::new());
+            app.runs("jump.back");
+        }),
+        ("another window", |app| {
+            app.clicks(Click::Session {
+                session: lab("7"),
+                split: true,
+            });
+            app.runs("window.left");
+        }),
+        ("another tab", |app| {
+            app.runs("tab.new");
+            app.runs("tab.previous");
+        }),
+        ("the sidebar", |app| {
+            app.runs("sidebar.focus");
+            does(app, "<Esc>");
+        }),
+    ];
+    for (name, goes) in ways {
+        for normal in [true, false] {
+            // From Insert mode `:` is the shell's.
+            if !normal && name.contains("list") {
+                continue;
+            }
+            let mut app = shell();
+            if normal {
+                does(&mut app, "<Esc>");
+            }
+            goes(&mut app);
+            app.got();
+            assert_eq!(app.desk.session_here(), Some(mac("2")), "{name}");
+            let mode = if normal { Mode::Normal } else { Mode::Insert };
+            assert_eq!(app.mode(), mode, "{name}");
+            does(&mut app, ":");
+            let got = if normal { "" } else { "2: :" };
+            assert_eq!(app.got(), got, "{name}");
+        }
+    }
 }
 
 #[test]

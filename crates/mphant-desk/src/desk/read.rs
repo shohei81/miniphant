@@ -164,6 +164,9 @@ impl Desk {
 
     /// The keyboard goes from a shell to its text.
     pub(super) fn leave_shell(&mut self, out: &mut Vec<Effect>) {
+        if let Some(session) = self.pane().content.session().cloned() {
+            self.terminals.entry(session).or_default().normal = true;
+        }
         self.freeze(out);
     }
 
@@ -178,6 +181,10 @@ impl Desk {
     /// The terminal in the window with the keyboard is live again, and typed
     /// into.
     pub(super) fn thaw(&mut self) {
+        let session = self.pane().content.session().cloned();
+        if let Some(terminal) = session.and_then(|of| self.terminals.get_mut(&of)) {
+            terminal.normal = false;
+        }
         let pane = self.pane_mut();
         if pane.frozen {
             pane.frozen = false;

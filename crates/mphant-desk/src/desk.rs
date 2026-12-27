@@ -457,6 +457,9 @@ struct Terminal {
     /// said so yet.
     assumed: Option<Instant>,
     commands: Commands,
+    /// The user left it for Normal mode, and finds it so whatever he did
+    /// meanwhile: nothing is typed into it until he says so.
+    normal: bool,
     info: TerminalInfo,
     /// Since when the agent shows no place to write, though it does not
     /// work; and whether that lasts.

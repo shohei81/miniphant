@@ -44,11 +44,12 @@ text.
   Neovim: its text stops, scrollback included, the app's keys work, and `i`
   goes back. The first of the two waits for the second; if another key follows,
   the program gets both. An agent without a Vim mode gets every other key.
-- **At a shell's prompt** `Esc` does the same. `Enter` then runs nothing; `i`, `a`,
-  `q` or going to another window return to the live shell. If your shell has a
-  Vi mode you want to keep, set `esc = "program"`.
-- **A terminal you cannot type into** is in Normal mode: while its machine is away or
-  lets you only watch, and while it is still starting.
+- **At a shell's prompt** `Esc` does the same. `Enter` then runs nothing; `i`, `a` or
+  `q` return to the live shell. If your shell has a Vi mode you want to keep, set
+  `esc = "program"`.
+- **You find a terminal in the mode in which you left it**, however you come back to
+  it: from a list with `q`, with `<C-o>`, from another window or tab. While its machine
+  is away, may only be watched, or it is still starting, it is in Normal mode.
 - **Japanese and other input methods**: in Normal mode a key counts as the
   Latin letter on it, whether or not the input method is on, and so do the name
   of a command after `:` and its numbers; what follows its first space can be
