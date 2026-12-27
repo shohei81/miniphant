@@ -27,6 +27,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case circleMinus = "circle-minus"
     case circlePlus = "circle-plus"
     case circleStop = "circle-stop"
+    case circleX = "circle-x"
     case clipboardPaste = "clipboard-paste"
     case clock
     case codeXml = "code-xml"

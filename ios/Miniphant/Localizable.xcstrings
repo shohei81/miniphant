@@ -377,6 +377,74 @@
         }
       }
     },
+    "%lld subagents" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subagent"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subagents"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "サブエージェント %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld subagents at work" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subagent at work"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subagents at work"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "サブエージェント %lld 件が作業中"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld w" : {
       "localizations" : {
         "ja" : {
@@ -2557,6 +2625,16 @@
         }
       }
     },
+    "No subagents" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェントはありません"
+          }
+        }
+      }
+    },
     "Not installed" : {
       "localizations" : {
         "ja" : {
@@ -3357,6 +3435,16 @@
         }
       }
     },
+    "Reading the subagents…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェントを読み込み中…"
+          }
+        }
+      }
+    },
     "Recommended" : {
       "localizations" : {
         "ja" : {
@@ -3973,6 +4061,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止しました"
+          }
+        }
+      }
+    },
+    "Subagent" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェント"
+          }
+        }
+      }
+    },
+    "Subagents" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェント"
           }
         }
       }

@@ -70,6 +70,9 @@ enum Screen: Hashable {
     case session(SessionRef)
     case terminal(SessionRef)
     case execution(SessionRef)
+    case subagents(SessionRef)
+    /// The conversation of one of them.
+    case subagent(SessionRef, id: String)
     case files(SessionRef)
     case changes(SessionRef)
     /// On `machine` and in `folder` where they are given.
@@ -99,7 +102,7 @@ enum Screen: Hashable {
     var session: SessionRef? {
         switch self {
         case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
-            .changes(let ref):
+            .changes(let ref), .subagents(let ref), .subagent(let ref, _):
             ref
         default: nil
         }

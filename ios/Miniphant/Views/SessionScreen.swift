@@ -30,9 +30,14 @@ struct SessionPage: View {
                     ConversationPage(model: model, machine: machine, session: session, open: open)
                 case .execution:
                     ExecutionPage(
-                        machine: machine, session: session,
+                        model: model, session: session, open: open,
                         chat: machine.sessionChat(for: session.id)
                     )
+                case .subagents:
+                    SubagentsPage(model: model, session: session, open: open)
+                case .subagent(_, let id):
+                    SubagentPage(
+                        model: model, machine: machine, session: session, open: open, id: id)
                 case .files:
                     FilesView(machine: machine, session: session)
                 case .changes:
@@ -60,6 +65,8 @@ struct SessionMenu: View {
     let machine: HubSession
     let session: Session
     let dialogs: SessionDialogs
+    /// What its terminal shows.
+    let state: TerminalState?
     /// Looks for words in the conversation, where it is in front.
     var search: (@MainActor @Sendable () -> Void)?
 
@@ -79,6 +86,13 @@ struct SessionMenu: View {
                     // Nothing to count until the conversation was read.
                     if !messages.isEmpty { Text(verbatim: stepCount(messages)) }
                     Image(menu: .activity)
+                }
+                if machine.hubProtocol >= 21 {
+                    Button { model.path.append(.subagents(ref)) } label: {
+                        Text("Subagents")
+                        if session.subagents > 0 { Text(verbatim: "\(session.subagents)") }
+                        Image(menu: .bot)
+                    }
                 }
             }
             Button("Files", symbol: .folder) { model.path.append(.files(ref)) }
@@ -106,7 +120,7 @@ struct SessionMenu: View {
                     Button("Stop", symbol: .circleStop) {
                         dialogs.run { try await machine.stop(session: session.id) }
                     }
-                    .disabled(!controls)
+                    .disabled(!controls || !session.isInTurn(state))
                 }
                 Button("Close", symbol: .x, role: .destructive) {
                     dialogs.close(session, on: machine)
@@ -283,7 +297,9 @@ private struct ConversationPage: View {
             .sheet(item: $step) { step in
                 let steps = machine.sessionChat(for: session.id).messages
                 if let message = steps.first(where: { $0.seq == step.id }) {
-                    StepSheet(machine: machine, session: session.id, step: message)
+                    StepSheet(
+                        model: model, session: session, open: open, conversation: session.id,
+                        step: message)
                 }
             }
             .sheet(isPresented: $showsAgent) {
@@ -302,13 +318,16 @@ private struct ConversationPage: View {
                     state: model.stateText(of: machine), connecting: machine.state == .connecting)
             }
             ConversationView(
-                session: session, chat: machine.sessionChat(for: session.id), search: open.search,
+                runs: session.runs, working: session.status == .working,
+                chat: machine.sessionChat(for: session.id), search: open.search,
                 activity: live.state?.agent?.activity, opensSteps: model.preferences.opensSteps,
                 answers: reader.answers,
                 draft: draft,
                 takeBack: connected
                     ? nil
                     : { message in Task { await model.takeBack(message, to: ref, on: machine) } },
+                subagents: session.subagents == 0
+                    ? nil : (session.subagents, { model.path.append(.subagents(ref)) }),
                 openStep: { step = OpenedStep(id: $0.seq) })
             if let failure = dialogs.failure ?? draft.problem {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
@@ -318,7 +337,8 @@ private struct ConversationPage: View {
             } else {
                 ComposerView(
                     model: model, machine: machine, session: session, draft: draft,
-                    about: live.state?.agent?.about ?? [], send: send, run: run,
+                    about: live.state?.agent?.about ?? [], stops: session.isInTurn(live.state),
+                    send: send, run: run,
                     stop: { dialogs.run { try await machine.stop(session: session.id) } },
                     openAgent: { showsAgent = true })
             }
@@ -330,7 +350,10 @@ private struct ConversationPage: View {
                         dialogs.run { try await model.openShell(beside: session, on: machine) }
                     }
                     .disabled(!controls)
-                    SessionMenu(model: model, machine: machine, session: session, dialogs: dialogs) {
+                    SessionMenu(
+                        model: model, machine: machine, session: session, dialogs: dialogs,
+                        state: live.state
+                    ) {
                         open.search.isOpen = true
                     }
                 }

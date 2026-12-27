@@ -100,8 +100,11 @@ struct StepResult: View {
 
 /// The whole of a step: what went in, what came out, when and how long.
 struct StepSheet: View {
-    let machine: HubSession
-    let session: String
+    let model: AppModel
+    let session: Session
+    let open: OpenSession
+    /// The one it is in: the session's, or a subagent's.
+    let conversation: String
     let step: ChatMessage
     @Environment(\.dismiss) private var dismiss
     @Environment(\.agentWaits) private var waits
@@ -123,6 +126,13 @@ struct StepSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x16) {
                     when
+                    if let ids = step.step?.subagents, !ids.isEmpty {
+                        StartedSubagents(ids: ids, subagents: open.subagents) {
+                            dismiss()
+                            model.path.append(.subagent(open.ref, id: $0))
+                        }
+                        .watchesSubagents(of: session, open, model)
+                    }
                     if let failure {
                         ErrorLine(text: failure)
                     } else if let detail {
@@ -149,7 +159,7 @@ struct StepSheet: View {
         // Again when it ends: then its output is there.
         .task(id: step.done) {
             do {
-                detail = try await machine.stepDetail(session: session, seq: step.seq)
+                detail = try await open.machine.stepDetail(session: conversation, seq: step.seq)
                 failure = nil
             } catch {
                 if !Task.isCancelled { failure = error.userMessage }
@@ -271,8 +281,9 @@ extension View {
 
 /// Everything the agent ran in a session, the newest first.
 struct ExecutionPage: View {
-    let machine: HubSession
+    let model: AppModel
     let session: Session
+    let open: OpenSession
     let chat: ChatLog
     @ViewState private var filter = StepFilter.all
     @ViewState private var opened: OpenedStep?

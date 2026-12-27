@@ -112,7 +112,7 @@ private struct ScreenView: View {
     var body: some View {
         switch screen {
         case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
-            .changes(let ref):
+            .changes(let ref), .subagents(let ref), .subagent(let ref, _):
             if let machine = model.machine(id: ref.machine) {
                 if let session = machine.session(id: ref.session) {
                     SessionPage(model: model, machine: machine, session: session, screen: screen)

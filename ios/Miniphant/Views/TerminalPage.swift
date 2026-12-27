@@ -29,7 +29,9 @@ struct SessionTerminalPage: View {
                     TerminalSizeMenu(preferences: model.preferences, controls: machine.control)
                     TerminalCopyButton(live: live)
                     if !session.chat {
-                        SessionMenu(model: model, machine: machine, session: session, dialogs: dialogs)
+                        SessionMenu(
+                            model: model, machine: machine, session: session, dialogs: dialogs,
+                            state: live.state)
                     }
                 }
             }

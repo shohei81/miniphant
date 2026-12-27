@@ -157,7 +157,9 @@ final class ConversationSearch {
 
 /// A session's conversation, newest at the bottom.
 struct ConversationView: View {
-    let session: Session
+    /// Who works, as people call it, where that is not plain from the page.
+    let runs: String?
+    let working: Bool
     let chat: ChatLog
     @Bindable var search: ConversationSearch
     /// What the agent says it does while it works, in its words.
@@ -171,6 +173,8 @@ struct ConversationView: View {
     /// Puts one that waits for the connection back into the composer; `nil`
     /// while there is one.
     var takeBack: ((Outgoing) -> Void)?
+    /// How many subagents are at work, and the way to them.
+    var subagents: (count: UInt32, open: () -> Void)?
     let openStep: (ChatMessage) -> Void
     /// The folded steps that are not as `opensSteps` has them.
     @ViewState private var turned: Set<ChatEntry.ID> = []
@@ -184,7 +188,6 @@ struct ConversationView: View {
     }
 
     var body: some View {
-        let working = session.status == .working
         let outgoing = Outgoing.missing(draft?.outgoing ?? [], in: chat.messages, working: working)
         let entries = ChatEntry.with(
             answers, in: grouping.entries(chat.messages, running: working))
@@ -216,9 +219,12 @@ struct ConversationView: View {
                         if working {
                             if let activity {
                                 LoadingLine(verbatim: activity)
-                            } else if !Self.showsWork(chat.messages) {
-                                LoadingLine(text: "\(session.runs) is working")
+                            } else if subagents == nil, !Self.showsWork(chat.messages) {
+                                LoadingLine(text: runs.map { "\($0) is working" } ?? "Working")
                             }
+                        }
+                        if let subagents {
+                            SubagentsAtWork(count: subagents.count, open: subagents.open)
                         }
                         ForEach(outgoing) { OutgoingView(message: $0, takeBack: takeBack) }
                     }

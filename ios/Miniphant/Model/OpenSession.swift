@@ -11,6 +11,7 @@ final class OpenSession {
     @ObservationIgnored let machine: HubSession
     let live = LiveTerminal()
     let search = ConversationSearch()
+    let subagents = Subagents()
     /// The agent's field has been gone for longer than a change of screens.
     var lost = false
     /// The user put the agent's dialog away, or asked for it although the

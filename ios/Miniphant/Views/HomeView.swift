@@ -315,7 +315,10 @@ private struct SessionRow: View {
             }
             .lineLimit(1)
             Spacer(minLength: 0)
-            MarkView(mark: mark)
+            HStack(spacing: Space.x8) {
+                if session.subagents > 0 { SubagentCount(count: session.subagents) }
+                MarkView(mark: mark)
+            }
         }
         .frame(minHeight: Size.session)
         .contentShape(Rectangle())

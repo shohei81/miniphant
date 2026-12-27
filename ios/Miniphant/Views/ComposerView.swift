@@ -14,6 +14,8 @@ struct ComposerView: View {
     @Bindable var draft: Draft
     /// What the agent says of itself: its model, its mode.
     var about: [String] = []
+    /// There is something to stop while nothing is written.
+    let stops: Bool
     let send: () -> Void
     /// Sends one of the agent's commands, in place of what is written of it.
     let run: (AgentCommand) -> Void
@@ -230,7 +232,7 @@ struct ComposerView: View {
 
     @ViewBuilder
     private var sendButton: some View {
-        if session.status == .working, draft.text.isEmpty, draft.attachments.isEmpty {
+        if stops, draft.text.isEmpty, draft.attachments.isEmpty {
             SendButton(on: connected, stops: true, action: stop).disabled(!connected)
         } else {
             SendButton(on: draft.isReady, action: send).disabled(!canSend)

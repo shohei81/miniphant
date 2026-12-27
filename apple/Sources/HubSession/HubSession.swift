@@ -502,6 +502,13 @@ public final class HubSession: Identifiable {
         }
     }
 
+    /// The agents that the session's agent started, the latest first. Each
+    /// one's conversation is followed, read and left as that of the session
+    /// `<session>/<id>`. Only for a hub of protocol 21.
+    public func subagents(of session: String) async throws -> [Subagent] {
+        try await liveHub().subagents(session: session)
+    }
+
     /// The whole of a step in the session's conversation: what went into it,
     /// and what came out.
     public func stepDetail(session: String, seq: UInt64) async throws -> StepDetail {

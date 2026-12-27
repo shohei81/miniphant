@@ -69,6 +69,8 @@ final class AppModel {
     @ObservationIgnored private var drafts: [SessionRef: Draft] = [:]
     @ObservationIgnored private var readers: [SessionRef: QuestionReader] = [:]
     @ObservationIgnored private var opened: [SessionRef: OpenSession] = [:]
+    /// The subagents whose conversations are followed.
+    @ObservationIgnored private var followed: Set<Screen> = []
     /// The session an agent is installed or signed in to in, and whether its
     /// machine has listed it yet.
     @ObservationIgnored private var setUp: (ref: SessionRef, listed: Bool)?
@@ -727,8 +729,19 @@ final class AppModel {
         return open
     }
 
+    /// Reads along with a subagent of the session, as long as its page is on
+    /// the way.
+    func follow(_ subagent: String, of ref: SessionRef, on machine: HubSession) {
+        followed.insert(.subagent(ref, id: subagent))
+        machine.follow(session: "\(ref.session)/\(subagent)")
+    }
+
     /// Lets go of the sessions no screen on the way shows any more.
     private func closeSessions() {
+        for case .subagent(let ref, let id) in followed.subtracting(path) {
+            machine(id: ref.machine)?.leave(session: "\(ref.session)/\(id)")
+        }
+        followed.formIntersection(path)
         let wanted = Set(path.compactMap(\.session))
         for (ref, open) in opened where !wanted.contains(ref) {
             open.close()

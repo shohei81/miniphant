@@ -75,6 +75,10 @@ It has the pages, the order and the words of the Android app. One icon family
   tell anyone that it was read, and only up to 32 MB. Its menu has the
   terminal, *Execution*, files, changes, a new shell in the folder, Rename,
   Stop and Close.
+- **Subagents**: how many are at work stands with the session in the list and at
+  the foot of its conversation, which leads to them as a tree, those at work
+  first, also from its menu. Each one's conversation is there to read; a step
+  that started some leads to them as well.
 - **Execution**: every step of the conversation by turn, the newest first and
   what runs now on top, narrowed to commands, edits, reads and other kinds.
 - **The composer**: a field, the agent's model and mode as a chip that opens
@@ -128,6 +132,7 @@ from the hub by themselves. Only this has to be asked for:
 | --- | --- | --- |
 | What a waiting session asks | its card in *Needs you*, open or folded, and its conversation | every 2 seconds, once for all who show it |
 | How much of the agents' usage windows is used | Machines | every minute |
+| What the subagents of a session do | their list, their conversations and the step that started them | every 2 seconds while one is at work, else once and when their number changes |
 | What a session can be started with | New session | every second until the machine has heard from all its agents |
 
 Each is asked for only while it is on show, and at once when it comes back: not
