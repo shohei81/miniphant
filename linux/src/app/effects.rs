@@ -1032,7 +1032,7 @@ fn harness(harness: mphant_protocol::Harness) -> Harness {
     }
 }
 
-/// What an agent asks, as the desk takes it.
+/// One of the agents that another started, as the desk takes it.
 fn subagent(one: mphant_protocol::Subagent) -> Subagent {
     use mphant_protocol::SubagentStatus as Said;
     Subagent {
@@ -1053,6 +1053,7 @@ fn subagent(one: mphant_protocol::Subagent) -> Subagent {
     }
 }
 
+/// What an agent asks, as the desk takes it.
 fn asked(question: mphant_protocol::Question) -> Question {
     use mphant_protocol::{ChoiceKind as Picks, QuestionKind as Asks};
     Question {
