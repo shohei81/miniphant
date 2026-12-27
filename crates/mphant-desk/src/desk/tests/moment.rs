@@ -277,3 +277,18 @@ fn keys_in_a_message_stand_apart() {
     let row = app.picker().rows[0].clone();
     assert_eq!((row.keys.as_str(), row.detail.as_str()), ("^w v", ""));
 }
+
+#[test]
+fn a_letter_marks_a_place_and_leads_there() {
+    let mut app = App::talk();
+    app.runs("diff.show");
+    app.keys("ma<C-o>");
+    assert_eq!(app.views(), ["1 chat*"]);
+    app.keys("'a");
+    assert_eq!(
+        (app.views(), app.message()),
+        (vec!["diff*".into()], String::new())
+    );
+    app.keys("''");
+    assert_eq!(app.views(), ["1 chat*"]);
+}

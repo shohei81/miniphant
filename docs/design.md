@@ -18,7 +18,7 @@ From a phone the same sessions can be read, answered and started, by touch.
 | Hub | `mphd`, one per machine, Rust, one binary, plain files. Everything devices know comes from it. |
 | Keyboard | One model for both desktop apps, in Rust (`crates/mphant-desk`): windows, tabs, keys, commands, pickers, texts with a cursor. The apps draw what it says ([keys.md](keys.md)). |
 | Writing to an agent | One text field in all agents' conversations, with Vim's modes, in the app's own design. The hub puts what is sent into the agent's field. |
-| Whose keys | In an agent's terminal its text field has its own Vim mode. While that is in Normal mode the app takes only what starts with the leader or `Ctrl-w`; everything else is the agent's. |
+| Whose keys | In an agent's terminal its text field has its own Vim mode. While that is in Normal mode the app takes only what starts with the leader or `Ctrl-w`; everything else is the agent's. `Ctrl-\ Ctrl-n` leads out of every terminal. Everywhere else a key means what it means in Neovim, and all of them, by mode, are in one table that the configuration file, the `:` line, the hints and [the list](keys.md) share. |
 | Configuration | `~/.config/miniphant/config.toml`, the same file on macOS and Linux. The agents' own files are never changed. |
 | Conversation | How an agent opens. Read from its own transcript, with its questions, commands and state from its screen ([session-view.md](session-view.md)). |
 | Look | One ground and one set of colours, made from the terminal's theme ([visual-design.md](visual-design.md)). |

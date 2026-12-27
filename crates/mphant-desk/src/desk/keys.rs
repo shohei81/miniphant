@@ -463,6 +463,7 @@ impl Desk {
         if let Some(command) = sequence.mark {
             return match key.text() {
                 Some(name) if command == "mark.set" => self.set_mark(name),
+                Some('\'' | '`') => self.execute("jump.back", None, out),
                 Some(name) => self.go_to_mark(name, out),
                 None => {}
             };

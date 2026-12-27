@@ -314,7 +314,8 @@ drawn at 12 on the middle of the cap, 3 before the next key. It takes the
 glyph's place wherever keys are shown, in the status line too. After a chord
 there is a space. `tertiary` where the key is a reminder, `secondary` where it
 is what one looks for: the empty window, the numbers of answers; `accent` in the
-hints and the list of keys.
+hints and the list of keys. A key inside of a sentence, as in *dotfiles has ended.
+`␣bu` opens it again*, has its cap too.
 Vim's own notation stays in the documents and the configuration file.
 
 ## The desktop window
@@ -380,20 +381,29 @@ name in medium, and quietly (tertiary) what it shows: the branch, `changes`,
 it shows in `secondary`, and in place of the hairline a line of 1 in `accent`;
 the others are `secondary` and `tertiary` on a hairline. Under the pointer its
 right end has split right, split below and close, 24 each with icons of 14. A
-single window has no head: the status line names what it shows. The cursor
+single window has a head only for what one went to; else the status line names what
+it shows. Such a head begins with a button, `‹` and the place `q` leads to, in
+`secondary`, that is never cut. The cursor
 says the same: solid in the focused one, an outline in the others.
 
 **Status line.** One line, 26 tall, under the windows, a hairline above it, in
 segments 14 apart. First the mode, semibold on its own ground over the full
-height, at least 92 wide so that a change moves nothing: Normal, Prompt and
-Pick `accent`, Insert `added`, Visual `magenta`, Program `program`. Then the
+height, at least 92 wide so that a change moves nothing: Normal, Prompt, Pick
+and Command `accent`, Insert `added`, Visual `magenta`, Program `program`. Then the
 mark and the name; `git-branch` and the branch, or the icon and path of the
 text; `+18 −8` of the working tree in `added` and `danger`. At the right the
-keys typed so far, the attention dot with how many sessions wait, the place in
-the text. A message takes the place of the segments, an error with
+keys of the moment, those typed so far, the attention dot with how many sessions
+wait and the keys that lead to the next, the place in the text. A message takes the place of the segments, an error with
 `circle-alert` in danger. A search or a new name is typed in this line.
 
-**Hints.** After a hesitation, a raised panel over the status line, as wide
+**Keys of the moment.** Four or five in the status line, 12 apart: the key in its
+cap, then one word for what it does, both `tertiary`. The way back is first. Where
+there is no room they go from the end, and the way back never does. They are those
+of what has the keyboard, so they also say what that is: `i write` over the messages,
+`⏎ send` in the composer. A click does what the key does. A setting shows them only
+where there is a way back, or not at all.
+
+**Hints.** After 200 ms on a key that others can follow, a raised panel over the status line, as wide
 as the windows: columns 40 apart, read downwards, 24 a row; the key in `accent`,
 an icon, then what it does in ink, or a group's name and `…` in `magenta`.
 
@@ -406,6 +416,11 @@ others secondary, a quiet detail at the right. The chosen row has the pressed
 fill. No dimming behind it; an empty window shows nothing meanwhile. Rows of
 several kinds stand under names (12, tertiary): *Open* sessions and *Earlier*
 conversations, machines nearby and those of the SSH configuration.
+
+**Command line.** The picker once more, opened by `:`, which stands in `secondary`
+before what is typed and cannot be deleted. The first row is what the line would do;
+under it stand the commands that match, each with its keys in their cap at the
+right, or its name in the line where it has none.
 
 **New session.** The picker again, and it asks for a folder. The list keeps the
 room of 8 rows, 268, whatever it holds, so that what stands under it does not
@@ -429,8 +444,9 @@ right. Changes begin with a line of 36: how many files, the counts, the
 branch. A file's heading is 32 between hairlines: the icon, the path semibold,
 its counts in `added` and `danger` at the right. A hunk's head is tertiary on
 the fill, added and removed lines are on their line colours with the sign in
-the text colour. Long lines are not wrapped: they are cut with a tertiary `…`,
-and the text moves sideways with the cursor. The list of keys has three columns:
+the text colour. Long lines are cut with a tertiary `…`, and the text
+moves sideways with the cursor; a switch has them go on below instead, with an empty
+gutter. The list of keys has three columns:
 the keys in `accent`, what they do in ink, the command's name in `tertiary`;
 over each group its name in `magenta`; the headings bold, led by the name of the
 mode in its colour.

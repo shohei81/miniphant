@@ -362,3 +362,36 @@ fn help_leads_to_a_word_among_the_keys() {
     let at = app.desk.lines(app.focus(), line, 1);
     assert!(at[0].text.to_lowercase().contains("rename"), "{at:?}");
 }
+
+#[test]
+fn what_the_page_of_keys_says_of_the_line_is_so() {
+    // Several sessions are ended together.
+    let mut app = App::on(mac("2"), Typing::Shell);
+    app.keys("<Esc>");
+    app.hits(":bd<Space>1<Space>3<CR>");
+    assert_eq!(
+        app.effects,
+        [Effect::Close(mac("1")), Effect::Close(mac("3"))]
+    );
+
+    let mut app = App::talk();
+    app.hits(":New<Space>claude<CR>");
+    let started = &app.effects[..];
+    let is_claude =
+        matches!(started, [Effect::Start { harness: Some(agent), .. }] if agent == "claude");
+    assert!(is_claude, "{started:?}");
+
+    // A command's own name, with a number.
+    let mut app = App::talk();
+    app.runs("tab.new");
+    app.runs("tab.new");
+    app.hits(":1<Space>tab.next<CR>");
+    assert_eq!(app.message(), "");
+    assert!(app.shown().tabs[0].current);
+    // Tabs move and have names.
+    app.hits(":tabrename<Space>first<CR>");
+    app.hits(":tabm<CR>");
+    assert_eq!(app.shown().tabs[2].title, "first");
+    app.hits(":tabm<Space>0<CR>");
+    assert_eq!(app.shown().tabs[0].title, "first");
+}

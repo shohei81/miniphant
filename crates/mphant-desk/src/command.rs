@@ -1,167 +1,19 @@
-//! Everything the apps can do, by name. A name is what the configuration
-//! file binds keys to, what a menu runs and what the palette lists, so it
-//! stays once released.
+//! Everything the apps can do, by name, with its keys. A name is what the
+//! configuration file binds keys to, what a menu runs and what the palette
+//! lists, so it stays once released; one that has to go gets a line in
+//! [`RENAMED`], and keys that move one in [`OLD`].
 //!
-//! | name | default keys (`<C-w>` ones also after `<leader>w`) |
-//! | --- | --- |
-//! | `window.left` `.down` `.up` `.right` | `<C-w>h` `j` `k` `l` |
-//! | `window.next` `window.previous` `window.last` | `<C-w>w` `<C-w>W` `<C-w>p` |
-//! | `window.split` `window.vsplit` | `<C-w>s` `<C-w>v` |
-//! | `window.close` `window.only` | `<C-w>c` and `<C-w>q`, `<C-w>o` |
-//! | `window.move_left` `_down` `_up` `_right` | `<C-w>H` `J` `K` `L` |
-//! | `window.wider` `.narrower` `.taller` `.shorter` | `<C-w>>` `<` `+` `-` |
-//! | `window.equal` `window.zoom` `window.to_tab` | `<C-w>=` `<C-w>z` `<C-w>T` |
-//! | `tab.new` `tab.close` | `<leader><Tab><Tab>` `<leader><Tab>d` |
-//! | `tab.next` `tab.previous` | `<C-w>gt` `<C-w>gT`, `<leader><Tab>]` `[` |
-//! | `tab.1` … `tab.9` | `<leader>1` … `<leader>9` |
-//! | `agent.new` | `<leader>an` |
-//! | `agent.waiting`: the next session that waits | `<leader>aa` |
-//! | `agent.chat`: conversation or terminal | `<leader>ac` |
-//! | `agent.stop` `agent.commands` | `<leader>as` `<leader>a/` |
-//! | `agent.attach` `agent.dialog`: its own screen | `<leader>af` `<leader>ap` |
-//! | `agent.steps`: all it did | `<leader>ax` |
-//! | `agent.subagents`: those it started, as a tree | `<leader>at` |
-//! | `agent.take_back`: a message that waits for its machine | `<leader>ae` |
-//! | `agent.model`: another model, effort or agent | `<leader>am` |
-//! | `agent.compact`: writes the command that shortens its context | `<leader>az` |
-//! | `session.overview`: all of them, in groups | `<leader>ao` |
-//! | `session.find` `session.last` | `<leader>fb` `<leader>al` |
-//! | `session.resume`: an earlier conversation | `<leader>fr` |
-//! | `session.reopen`: what ended last | `<leader>au` |
-//! | `session.next` `session.previous` | `<leader>]` `<leader>[` |
-//! | `session.rename` `session.close` | `<leader>ar` `<leader>ak` |
-//! | `session.pin`: before the others of its machine, or no longer | `<leader>aP` |
-//! | `terminal.new` `terminal.toggle` `terminal.kill` | `<leader>tn` `<leader>tt` `<leader>tk` |
-//! | `file.find` `file.grep` `file.tree` | `<leader>ff` `<leader>fg` `<leader>e` |
-//! | `diff.show` | `<leader>gd` |
-//! | `sidebar.toggle` `sidebar.focus` `sidebar.side` | `<leader>b` `<leader>s` and none |
-//! | `help.commands` `help.keys` | `<leader>fc` `<leader>?` |
-//! | `device.add`: lets a phone or computer in | `<leader>md` |
-//! | `machine.add`: adds one to this app | `<leader>ma` |
-//! | `machine.doctor`: what may be wrong with it | `<leader>mi` |
-//! | `app.settings` `app.config` `app.welcome` `app.quit` | `<leader>,` and none for the rest |
-//! | `read.*`: what moves through a text, see [`crate::reader`] | Vim's |
+//! `docs/keys.md` tells users what each does, by mode. A test holds its tables
+//! against the ones here, so a new command goes into both, and into the names of
+//! the `:` line where Vim has one for it.
 //!
-//! Where nothing else reads letters, that is in a text, the messages, the
-//! sidebar and the composer's Normal mode, `H` and `L` go to the previous and
-//! the next tab ([`READING`]). The sidebar has keys of its own for what one does
-//! with a session ([`SIDEBAR`]).
+//! The first part of a name says for which mode its keys in [`ALL`] are
+//! ([`Spec::table`]): `read.*` for texts, `insert.*` for the composer, `pick.*`
+//! for lists with a field, `card.*` for questions, all others for Normal, those
+//! of the composer (`edit.*`) too. [`MORE`] binds them in other modes as well.
 //!
-//! What the names leave open:
-//!
-//! - After `<C-w>` a letter works with `Ctrl` still held, as in Vim, except
-//!   `<C-w><C-c>`, which gives up. A number between it and the last key
-//!   counts: `<C-w>10>`. Before `<C-w>` it does so only where no agent reads
-//!   it.
-//! - `window.split` and `window.vsplit` show the same text once more; beside
-//!   a session the new window asks which one comes there, first the one before.
-//!   One that is on show elsewhere moves.
-//! - `window.left` in the leftmost window goes to the sidebar when it is
-//!   open, `window.right` in the rightmost one where it stands at the right. In a conversation `window.up` and `window.down` first move
-//!   between the messages and the terminal below them.
-//! - `window.next` with a number goes to the window of that number,
-//!   `tab.next` to the tab.
-//! - `file.*`, `diff.show` and `<CR>` on a file open in the focused window.
-//!   `q` goes back one step there; it closes a window only when there was
-//!   nothing before.
-//! - `session.*` and `terminal.kill` are about the session under the
-//!   cursor while the sidebar or the overview has the keyboard.
-//! - `session.overview` opens in the focused window, or goes to where it is
-//!   open already. It has the sidebar's keys; `1` to `5` list one group
-//!   alone, the same again or `<Esc>` all of them.
-//! - `session.close` and `terminal.kill` ask while the session works. Its
-//!   window stays, with what was there before. What ended comes back with
-//!   `session.reopen`, first what the window says has ended there, then the
-//!   last: in its window, an agent with its conversation, a shell in its
-//!   folder, and its working tree is made again if it went.
-//! - `session.find` lists the sessions there are and below them the earlier
-//!   conversations of all agents, `session.resume` those alone.
-//! - `agent.model` lists the models of the agent here, then the efforts of the
-//!   one taken. `<C-a>` lists the other agents: one of them starts in the same
-//!   folder with the conversation so far as a file.
-//! - `terminal.new` opens below, or in the focused window when it is empty.
-//!   From an empty window it starts, as `agent.new` does, in the folder of
-//!   the session the user was in last.
-//!   `terminal.toggle` shows and hides one shell for each session, below
-//!   it; from an agent `terminal.kill` ends that one.
-//! - `agent.chat` is remembered for the session.
-//! - `agent.commands` opens the offers in the composer, `agent.attach` lets
-//!   the user choose files for it. `agent.dialog` shows the agent's own
-//!   terminal over the conversation until `<Esc>` twice in a row, a click
-//!   beside it, or the command again. `agent.steps` shows its steps alone,
-//!   the newest last; `q` goes back.
-//!
-//! # Connecting
-//!
-//! - The sheet of `device.add` shows a code: `c` copies its link, `w`
-//!   switches between typing and only watching, `n` makes a new code, `r`
-//!   opens the settings for how this machine is reached, `<Esc>` closes it and takes the code
-//!   back. Once a device has come, the sheet says who, and asks whether it
-//!   gets the other machines too: `<CR>` gives them, `<Esc>` does not.
-//! - The picker of `machine.add` lists machines nearby, hosts of the SSH
-//!   configuration and *Paste a link*; a link can also be typed or pasted
-//!   into its field. While it connects `<Esc>` gives up. Once the other side
-//!   has allowed it, `<CR>` says that both screens show the same digits; `b`
-//!   says so too and lets the other machine in to this computer, if it asks
-//!   for that. `<CR>` also opens a terminal where SSH needs one, installs
-//!   Miniphant where there is none, and tries again after a failure.
-//! - When another machine wants in, a card says so over everything: `y`
-//!   allows it, `b` allows both ways where that is on offer, `n` refuses. Its
-//!   answers have numbers too, as have the two of the picker.
-//! - What lets somebody in takes a key or a click only after half a second on
-//!   show, and the card no key while the user types, so that nothing is
-//!   allowed that was not seen.
-//!
-//! # The composer
-//!
-//! The app's own field under a conversation; these keys are not in the
-//! configuration.
-//!
-//! - *Insert*: `<CR>` sends, also with `Ctrl` or `Cmd`, `<S-CR>`, `<A-CR>` and
-//!   `<C-j>` begin a line, `<C-w>` and `<C-u>` delete. `/` in the empty field
-//!   offers the agent's commands, `@` files: `<C-j>`, `<C-k>`, `<C-n>`, `<C-p>`
-//!   and the arrows choose, `<Tab>` writes the chosen one out, `<CR>` does too
-//!   or runs a command. Without offers `<C-p>`, `<Up>`, `<C-n>` and `<Down>` go
-//!   through what was sent before, from the first or the last line. `<C-c>`
-//!   empties the field, or stops the agent when it is empty. `<S-Tab>` and
-//!   chords a text field does not use, such as `<C-o>`, `<C-t>`, `<C-r>`,
-//!   `<C-g>` and `<A-p>`, go to the agent.
-//! - *Normal* and *Visual*: `h j k l w b e W B E 0 ^ $ gg G f F t T ; , { }`
-//!   with numbers; `d c y` with them, doubled, and with the objects `w W p`,
-//!   the three quotes and all brackets after `i` or `a`; `x X s S r ~ J D C Y
-//!   p P u <C-r> .`, `v V o`, `i a I A
-//!   o O`. `<CR>` sends, `j` and `k` past the text go through what was sent,
-//!   `<C-d> <C-u> <C-f> <C-b>` scroll the messages, `/ ? n N` search them.
-//!   `<Esc>` with nothing under way stops a working agent.
-//! - With `[agents] vim = false` there is no Normal mode: `<Esc>` closes the
-//!   offers, else stops a working agent, else goes to the messages, where the
-//!   app's keys work and `i` comes back.
-//! - A question's answer that takes the user's own words opens a field for
-//!   them: `<CR>` answers, `<Esc>` goes back.
-//! - A question: `1` to `9` answer, `j` `k` and the arrows choose, `<CR>`
-//!   answers, `<Tab>` shows the agent's own dialog. For half a second after
-//!   typing it takes no key, so that text does not answer it.
-//!
-//! # The picker
-//!
-//! `<CR>` opens in the focused window, `<C-v>` to the right, `<C-x>` below,
-//! `<C-t>` in a new tab. `<C-j>`, `<C-k>`, `<C-n>`, `<C-p>` and the arrows
-//! choose, `<C-w>` takes the last word away, `<Esc>` and `<C-c>` close it.
-//! Among sessions `<C-d>` ends the chosen one, and the list stays. In the one
-//! for a new agent:
-//!
-//! - `<C-a>` lists the agents, `<C-o>` the models, `<C-e>` the efforts and,
-//!   where there are several, `<C-r>` the machines. The same key again goes
-//!   to the next, `<CR>` takes one, `<Esc>` none; both lead back to the
-//!   folder. What is taken holds for whatever folder is chosen then.
-//! - Else a folder starts with what it ran last, or with what was started
-//!   last; a model and an effort are remembered for each agent. The machine
-//!   is that of the focused session.
-//! - An agent that is not installed or signed in is set up by `<CR>`, in a
-//!   terminal.
-//! - Words are looked for in the folders the machine knows. What has a `/`
-//!   or is `~` is a path, from the session's folder when it does not start
-//!   at `/` or `~`: `<Tab>` completes one folder, `<C-w>` goes one up.
+//! What a sheet with buttons takes, that lets a device in or adds a machine,
+//! stands on its buttons and is not in here.
 
 use crate::key::{self, Key};
 

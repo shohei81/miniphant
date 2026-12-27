@@ -176,6 +176,12 @@ const ALL: &[Ex] = &[
     ex("Settings", Takes::Nothing, "app.settings"),
 ];
 
+/// As the page of keys has them.
+#[cfg(test)]
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|ex| ex.name)
+}
+
 impl Ex {
     /// All of its name.
     fn full(&self) -> String {
@@ -385,8 +391,10 @@ impl Desk {
         if line.trim_start_matches(':') == "$" {
             return Ok(Order::Line(None));
         }
-        if let Some(spec) = command::find(line) {
-            return Ok(Order::Run(spec.name, None));
+        let own = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        if let Some(spec) = command::find(own.trim_start()) {
+            let count = line[..line.len() - own.len()].parse().ok();
+            return Ok(Order::Run(spec.name, count));
         }
         let Typed {
             count,

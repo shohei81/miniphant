@@ -13,11 +13,13 @@
 //! and what starts with `<C-w>`. Every other key goes to the agent. A shell
 //! has no such mode, so `<Esc>` at its prompt gives the keyboard to the app,
 //! and its text to a cursor, until `i`. A program with the whole screen keeps
-//! every key. The keys of `[keys.always]` work everywhere.
+//! every key but `<C-\><C-n>`, which leads out of all of them, and those of
+//! `[keys.terminal]`.
 //!
-//! Everything has a name ([`Desk::commands`]): a key, a menu, a button and
-//! the palette all run the same command. The mouse does nothing the keyboard
-//! cannot.
+//! Everywhere else a key means what it means in Neovim. Everything has a name
+//! ([`Desk::commands`]): a key, a menu, a button, a line after `:` and the
+//! palette all run the same command, from one table of keys by mode
+//! ([`command`]). The mouse does nothing the keyboard cannot.
 //!
 //! ```text
 //! key ──► Desk::key ──► Response { consumed, effects, wait_ms }

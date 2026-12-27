@@ -1,28 +1,35 @@
 # Keys
 
-Everything the desktop apps do has a name, and every name can have keys. This
-page has all of them, how the keys are shared with the agents, and the
-configuration file. In the app, `<leader>?` shows the keys as they are now and
-`<leader>fc` finds a command by its name.
+Everything the desktop apps do has a name, and every name can have keys. The keys
+are those of Neovim wherever there is something like it here, and can be changed
+the way Neovim lets one: in the [configuration file](#the-configuration-file), by
+mode, or with `:map` while the app runs. This page has all of them as they are
+before you change any.
 
-Keys are written as Vim writes them: `<C-w>v` is `Ctrl-w`, then `v`;
-`<leader>` is Space unless you choose another; `<D-l>` is Command-l on a Mac
-and Super-l on Linux. Press the first key and wait, and a panel shows what can
-follow. Numbers count as in Vim: `5j`, `<C-w>10>`.
+You need not learn it. The status line shows the four or five keys that count
+now, Space and a moment's wait show what can follow, `g?` lists the keys of the
+place you are in, `<leader>?` all there are, and `:` finds every command by any
+of its names.
+
+Keys are written as Vim writes them: `<C-w>v` is `Ctrl-w`, then `v`; `<leader>`
+is Space unless you choose another; `<D-k>` is Command-k on a Mac and Super-k on
+Linux. Numbers count as in Vim: `5j`, `<C-w>10>`, `3gt`.
 
 ## Whose keys are they
 
 The status line says which mode the focused window is in, on a ground of the
 mode's own colour. After it come the session, its branch and the lines changed
-in its working tree; at the right the keys typed so far, how many sessions
-wait for you, and the place in a text.
+in its working tree; at the right the keys of the moment, those typed so far, how
+many sessions wait for you with the key that leads to them, and the place in a
+text.
 
 | Mode | When | Who gets the keys |
 | --- | --- | --- |
-| `INSERT` | You write in the composer, in an agent's own text field, or at a shell's prompt | Whoever you write to, but for the keys that send, delete and choose in the [composer](#the-composer) |
-| `NORMAL` | The composer or an agent's text field is in Normal mode; an agent asks something; you left a shell with `Esc`; or the window shows a text, messages or the sidebar | The app takes what starts with `<leader>` or `<C-w>`. The rest edits the composer, or goes to the agent whose field it is |
-| `VISUAL` | You select in a text or the composer | The app |
-| `PROGRAM` | A program has the whole screen: an editor, a pager; or an agent's own screen is open over its conversation | The program, all of them; over a conversation all but `<C-w>` |
+| `INSERT` | You write in the composer, in an agent's own text field, or at a shell's prompt | Whoever you write to, but for the [composer's own](#insert-mode) |
+| `NORMAL` | The composer or an agent's text field is in Normal mode; an agent asks something; you left a terminal; or the window shows a text, messages or the sidebar | The app. In an agent's own text field only what starts with `<leader>` or `<C-w>`; the rest is the agent's |
+| `VISUAL` | You select in a text, a list or the composer | The app |
+| `COMMAND` | You typed `:` | The [line](#the-command-line) |
+| `PROGRAM` | A program has the whole screen: an editor, a pager; or an agent's own screen is open over its conversation | The program, all of them but `<C-\><C-n>`; over a conversation `<C-w>` is the app's, too |
 
 - **Agents** open as conversations, with a text field of the app's own below
   the messages, the same for each of them: the composer. `<leader>ac`
@@ -33,41 +40,90 @@ wait for you, and the place in a text.
   of the agent are not changed: it is on for that start only, and `vim =
   false` turns it off. A command under way is the agent's to its end: after
   `d`, `f` or `3`, a Space or `Ctrl-w` still goes to the agent.
-- **An agent without a Vim mode** gets every key in its terminal. Use the
-  [keys that work everywhere](#keys-that-work-everywhere).
-- **Shells** have no such mode, so `Esc` at the prompt gives the keyboard to
-  the app: the text stops, a cursor moves through it, scrollback included, and
-  `y` copies. `i`, `a`, `q` or going to another window return to the live
-  shell. If your shell has a Vi mode you want
-  to keep, set `esc = "program"`.
+- **Out of any terminal**, whatever runs in it, leads `<C-\><C-n>`, as in
+  Neovim: its text stops, scrollback included, the app's keys work, and `i`
+  goes back. The first of the two waits for the second; if another key follows,
+  the program gets both. An agent without a Vim mode gets every other key.
+- **At a shell's prompt** `Esc` does the same. `Enter` then runs nothing; `i`, `a`,
+  `q` or going to another window return to the live shell. If your shell has a
+  Vi mode you want to keep, set `esc = "program"`.
 - **Japanese and other input methods**: in Normal mode a key counts as the
   Latin letter on it, whether or not the input method is on. While it
   composes, its keys are its own.
 
-## Windows and tabs
+**No reflex does harm.** `Esc` in Normal mode takes back what is begun and
+nothing else: it stops no agent and closes nothing. `:q` and `:w` typed anywhere do
+what you meant or say why there is nothing to do. A key that means nothing here
+does nothing, and is never sent on to the agent. Whoever hesitates sees what can
+follow, and nothing runs by itself.
 
-As in Vim, after `<C-w>`; `Ctrl` may still be held for the letter. Each also
-works after `<leader>w`.
+**To close is not to end.** A window closes and its session goes on; a session
+ends only when you say so, and `u` in the sidebar or `<leader>bu` brings it back.
+
+## Normal mode
+
+These work in the composer's Normal mode, in texts and messages, in the sidebar
+and the overview, and in an empty window. Where a place has a key of its own for
+something, that one counts there.
+
+### The way back
 
 | Keys | Command | |
 | --- | --- | --- |
-| `<C-w>h` `j` `k` `l` | `window.left` `.down` `.up` `.right` | Go to the window there; from the outermost to the sidebar on that side; in a conversation, between the messages and the composer |
-| `<C-w>w`, `<C-w>W` | `window.next`, `window.previous` | The next one, the previous one; `<C-w>3w` the third |
+| `<C-o>` `<A-Left>` | `jump.back` | Back to the place this window showed before, at the line you left; with a number, that many |
+| `<C-i>` `<Tab>` `<A-Right>` | `jump.forward` | Forward again |
+| `<leader>bb` `<C-^>` `<C-6>` | `session.alternate` | The session you were in before this one, and back |
+| `m` | `mark.set` | And a letter: marks this session and place |
+| `'` `` ` `` | `mark.go` | And that letter: goes there; `''` goes back |
+
+`q` leads one step back from whatever you went to, and the head of the window says
+where to: `‹ 1 miniphant`. Every window has its own list of places, with the cursor
+and the scroll of each: conversations, files, changes, the overview. Going somewhere
+new drops what was ahead. A jump that lands in another window or tab counts, too, so
+`<C-o>` comes back from the next session that waits. A mouse's back and forward
+buttons do the same.
+
+### Windows
+
+After `<C-w>` as in Vim; `Ctrl` may still be held for the letter. Each also works
+after `<leader>w`.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<C-w>h` `<C-h>` `<C-w>j` `<C-j>` `<C-w>k` `<C-k>` `<C-w>l` `<C-l>` | `window.left` `.down` `.up` `.right` | Go to the window there; from the outermost to the sidebar on that side; in a conversation, between the messages and the composer |
+| `<C-w>w` `<C-w>W` | `window.next` `.previous` | The next one, the previous one; `<C-w>3w` the third |
 | `<C-w>p` | `window.last` | The one you were in before |
-| `<C-w>s`, `<C-w>v` | `window.split`, `window.vsplit` | Split below, to the right: an empty window beside a session, the same text once more beside a text |
-| `<C-w>c` or `<C-w>q` | `window.close` | Close it; the session goes on |
+| `<C-w>t` `<C-w>b` | `window.top` `.bottom` | The first, the last |
+| `<C-w>s` `<leader>-` `<C-w>v` `<leader>\|` | `window.split` `.vsplit` | Split below, to the right, and choose what comes there ([below](#splitting)) |
+| `<C-w>^` | `window.split_alternate` | Split, with the session you were in before |
+| `<C-w>n` | `window.new` | An empty window |
+| `<C-w>c` `<C-w>q` `<leader>wd` | `window.close` | Close it; the session goes on |
+| `ZZ` `ZQ` | `window.quit` | Back from a screen you went to, else close the window |
 | `<C-w>o` | `window.only` | Close all others |
-| `<C-w>H` `J` `K` `L` | `window.move_left` `_down` `_up` `_right` | Move it to that edge |
-| `<C-w>>` `<` `+` `-` | `window.wider` `.narrower` `.taller` `.shorter` | Resize |
-| `<C-w>=`, `<C-w>z` | `window.equal`, `window.zoom` | Even sizes; this one alone for a while |
+| `<C-w>x` | `window.exchange` | Swap with the next one |
+| `<C-w>r` `<C-w>R` | `window.rotate_down` `.rotate_up` | All go one place on, or back |
+| `<C-w>H` `<C-w>J` `<C-w>K` `<C-w>L` | `window.move_left` `.move_down` `.move_up` `.move_right` | Move it to that edge |
+| `<C-w>>` `<C-Right>` `<C-w><lt>` `<C-Left>` `<C-w>+` `<C-Up>` `<C-w>-` `<C-Down>` | `window.wider` `.narrower` `.taller` `.shorter` | Resize; after one of those with `<C-w>`, `>` `<` `+` `-` alone go on |
+| `<C-w>\|` `<C-w>_` | `window.widest` `.tallest` | As wide, as tall as can be |
+| `<C-w>=` | `window.equal` | Even sizes |
+| `<C-w>z` | `window.zoom` | This one alone for a while |
 | `<C-w>T` | `window.to_tab` | Move it to a tab of its own |
-| `<leader><Tab><Tab>`, `<leader><Tab>d` | `tab.new`, `tab.close` | |
-| `L`, `<C-w>gt` or `<leader><Tab>]` | `tab.next` | `L` where nothing else reads letters: in a text, the messages, the sidebar and the composer's Normal mode |
-| `H`, `<C-w>gT` or `<leader><Tab>[` | `tab.previous` | `H` in the same places |
-| `<leader>1` … `<leader>9` | `tab.1` … `tab.9` | |
 
 With two windows or more in a tab, each has a line on top that says which
-session it is, what it shows and the branch.
+session it is, what it shows and the branch. Closing the last one leaves the app
+open and says so: `:qa` quits it.
+
+### Tabs
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<C-w>gt` `<leader><Tab>]` `L` `gt` `]t` `<C-w>gT` `<leader><Tab>[` `H` `gT` `[t` | `tab.next` `.previous` | `3gt` goes to the third |
+| `<leader><Tab><Tab>` `<leader><Tab>d` | `tab.new` `.close` |  |
+| `<leader><Tab>f` `<leader><Tab>l` | `tab.first` `.last` |  |
+| `<leader><Tab>o` | `tab.only` | Close all others |
+| `<leader><Tab>r` | `tab.rename` | Give it a name of its own |
+|  | `tab.move` | Move it to the end; `:tabmove 0` to the beginning |
+| `<leader>1` `<leader>2` `<leader>3` `<leader>4` `<leader>5` `<leader>6` `<leader>7` `<leader>8` `<leader>9` | `tab.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` |  |
 
 There may be as many tabs as you like. The bar shows as many as can be read
 beside each other, the current one among them, and at its ends how many more
@@ -75,38 +131,412 @@ there are; a click there goes to the nearest, a secondary click lists them all.
 Only the eight you were in last keep their terminals in the app: going to
 another one attaches it again, which takes a moment and loses nothing.
 
-## Agents, sessions and shells
+### Sessions and shells
+
+What Vim calls a buffer is a session here, so they are after `<leader>b`.
 
 | Keys | Command | |
 | --- | --- | --- |
-| `<leader>an` | `agent.new` | Start a session ([below](#starting-a-session)) |
-| `<leader>aa` | `agent.waiting` | Go to the next session that waits for you |
-| `<leader>ac` | `agent.chat` | Conversation or terminal, remembered for the session |
-| `<leader>as` | `agent.stop` | Stop what the agent does |
-| `<leader>a/` | `agent.commands` | Offer the agent's commands in the composer |
-| `<leader>af` | `agent.attach` | Choose files to send along |
-| `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
-| `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
-| `<leader>at` | `agent.subagents` | The subagents of this session, and what each does ([below](#subagents)) |
-| `<leader>ae` | `agent.take_back` | Put the last message that waits for its machine back into the composer |
-| `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
-| `<leader>az` | `agent.compact` | Write the command that shortens the agent's context ([below](#how-full-the-context-is)) |
-| `<leader>ao` | `session.overview` | All sessions of all machines, in groups by what they do ([below](#the-overview)) |
 | `<leader>fb` | `session.find` | Find a session on any machine, or an earlier conversation |
-| `<leader>fr` | `session.resume` | Earlier conversations alone ([below](#ending-and-going-on)) |
-| `<leader>au` | `session.reopen` | Open what ended last again |
-| `<leader>al` | `session.last` | The session you were in before |
-| `<leader>]`, `<leader>[` | `session.next`, `session.previous` | |
-| `<leader>ar` | `session.rename` | |
-| `<leader>aP` | `session.pin` | Pin it, or unpin it: a pinned session stands before the others of its machine, on every device |
-| `<leader>ak` | `session.close` | End it, with every program in it; while it works, press it again to confirm; with a working tree of its own it asks what becomes of that ([below](#ending-and-going-on)) |
+| `<leader>bl` | `session.overview` | All sessions of all machines, in groups by what they do ([below](#the-overview)) |
+| `<leader>b]` `]b` `<leader>b[` `[b` | `session.next` `.previous` | The neighbours in the sidebar |
+| `<leader>aa` `]q` `[q` | `waiting.next` `.previous` | The sessions that wait for you |
+| `<leader>br` | `session.rename` |  |
+| `<leader>bp` | `session.pin` | Pin it, or unpin it: a pinned session stands before the others of its machine, on every device |
+| `<leader>bd` | `session.close` | End it, with every program in it ([below](#ending-and-going-on)) |
+| `<leader>bw` | `session.close_tree` | End it and remove its working tree |
+| `<leader>bo` | `session.close_others` | End the others of this machine that are at rest, after asking |
+| `<leader>bu` | `session.reopen` | Open what ended last again, where it stood |
+| `<leader>fr` | `session.resume` | Earlier conversations alone |
 | `<leader>tn` | `terminal.new` | A new shell in the same folder, below |
 | `<leader>tt` | `terminal.toggle` | Show or hide the session's shell |
 | `<leader>tk` | `terminal.kill` | End the shell |
 
-While the sidebar or the overview has the keyboard, `session.*` and
-`terminal.kill` are about the session under its cursor. Sessions of the same name and agent on one
-machine show their number beside the name.
+While the sidebar or the overview has the keyboard, `session.*` and `terminal.kill`
+are about the session under its cursor. Every session has a number, which stands
+beside its name and is what `:b 3` takes.
+
+### The agent
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<leader>an` `<leader>bn` | `agent.new` | Start a session ([below](#starting-a-session)) |
+| `<C-c>` | `agent.interrupt` | Stop the agent, or take back what is begun; your draft stays |
+| `<leader>as` | `agent.stop` | Stop what the agent does |
+| `<S-Tab>` | `agent.next_mode` | What `Shift-Tab` does in the agent itself: its next mode |
+| `<leader>ac` | `agent.chat` | Conversation or terminal, remembered for the session |
+| `<leader>a/` | `agent.commands` | Offer the agent's commands in the composer |
+| `<leader>af` | `agent.attach` | Choose files to send along |
+| `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
+| `<leader>ax` | `agent.steps` | Everything the agent did in this session |
+| `<leader>at` | `agent.subagents` | The subagents of this session, and what each does ([below](#subagents)) |
+| `<leader>ae` | `agent.take_back` | Put the last message that waits for its machine back into the composer |
+| `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
+| `<leader>az` | `agent.compact` | Write the command that shortens the agent's context ([below](#how-full-the-context-is)) |
+
+### Files and changes
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<leader>ff` `<leader><Space>` | `file.find` | Find a file of the session's folder by name |
+| `<leader>fg` `<leader>/` | `file.grep` | Find text in its files |
+| `<leader>e` | `file.tree` | Its folder |
+| `<leader>gd` | `diff.show` | What changed ([below](#going-through-changes)) |
+
+They open in the window you are in; `q` goes back to the session.
+
+### The app
+
+| Keys | Command | |
+| --- | --- | --- |
+| `:` | `line.open` | The [command line](#the-command-line) |
+| `<leader>fc` | `help.commands` | The same without the colon: all commands, by their titles |
+| `g?` | `help.here` | The keys of the place you are in |
+| `<leader>?` | `help.keys` | All keys |
+| `<leader>s` | `sidebar.focus` | Go to the sidebar |
+| `<leader>ub` | `sidebar.toggle` | Show or hide it |
+|  | `sidebar.side` | Move it to the other side of the window |
+| `<leader>uh` | `hints.toggle` | The keys of the moment in the status line, always or never |
+| `<leader>uw` `<leader>ul` | `text.wrap` `.numbers` | Wrap long lines; line numbers |
+| `<leader>ut` | `app.theme` | Light, dark or as the system |
+| `<leader>,` | `app.settings` | Settings |
+|  | `app.config` | Open the configuration file in your editor |
+|  | `app.welcome` | The page of the first start again |
+| `<leader>md` | `device.add` | Let a phone or computer in ([below](#letting-one-in)) |
+| `<leader>ma` | `machine.add` | Add a machine to this app ([below](#adding-a-machine)) |
+| `<leader>mi` | `machine.doctor` | What may be wrong with the machine of this window ([below](#diagnostics)) |
+| `<leader>qq` | `app.quit` | Quit; sessions go on |
+
+`<leader>u` has the switches. Each is a setting and stays as you leave it.
+
+### In the composer
+
+In its Normal mode the composer is edited as a text in Vim. `d`, `c` and `y` take a
+motion, themselves (`dd`), or `i` and `a` before `w`, `W`, `p`, a quote or a bracket:
+`ciw`, `da"`.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<CR>` `<C-CR>` `<D-CR>` | `insert.send` | Send |
+| `h` `<Left>` `<BS>` `j` `<Down>` `k` `<Up>` `l` `<Right>` `<Space>` | `edit.left` `.down` `.up` `.right` | `k` past the first line and `j` past the last go through what you sent before |
+| `w` `b` `e` | `edit.word` `.word_back` `.word_end` |  |
+| `W` `B` `E` | `edit.big_word` `.big_word_back` `.big_word_end` | The same, by spaces |
+| `0` `<Home>` `^` `$` `<End>` | `edit.line_start` `.line_text` `.line_end` |  |
+| `gg` `G` | `edit.top` `.bottom` |  |
+| `}` `{` | `edit.next_paragraph` `.previous_paragraph` |  |
+| `f` `F` `t` `T` | `edit.find` `.find_back` `.till` `.till_back` | And a letter of the line |
+| `;` `,` | `edit.find_again` `.find_reverse` |  |
+| `d` `c` `y` | `edit.delete` `.change` `.copy` | And a motion |
+| `D` `C` `Y` | `edit.delete_end` `.change_end` `.copy_line` |  |
+| `x` `<Del>` `X` | `edit.delete_char` `.delete_before` |  |
+| `s` `S` | `edit.substitute` `.substitute_line` |  |
+| `r` | `edit.replace` | And a letter |
+| `~` `J` | `edit.case` `.join` |  |
+| `p` `P` | `edit.put` `.put_before` | What `y` and `d` took; `y` copies it to the clipboard, too |
+| `u` `<C-r>` `.` | `edit.undo` `.redo` `.again` |  |
+| `v` `V` | `edit.select` `.select_lines` |  |
+| `i` `a` | `edit.insert` `.append` | To Insert mode |
+| `I` `A` | `edit.insert_line` `.append_line` |  |
+| `o` `O` | `edit.open_below` `.open_above` |  |
+| `<Esc>` | `read.cancel` | Take back a number, an operator, the marks of a search |
+| `<C-d>` `<C-u>` | `read.half_down` `.half_up` | Scroll the messages above |
+| `<C-f>` `<PageDown>` `<C-b>` `<PageUp>` | `read.page_down` `.page_up` |  |
+| `/` `?` `n` `N` | `read.search` `.search_back` `.next_match` `.previous_match` | Search them |
+
+## Insert mode
+
+The composer, the field under a conversation. Every other key writes.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<CR>` `<C-CR>` `<D-CR>` | `insert.send` | Send |
+| `<S-CR>` `<A-CR>` `<C-j>` | `insert.newline` |  |
+| `<Esc>` | `insert.leave` | Normal mode |
+| `<C-w>` `<C-u>` | `insert.delete_word` `.delete_line` | The word, the line up to the cursor |
+| `<C-c>` | `insert.clear` | Empty the field; `u` in Normal mode brings it back. When it is empty, stop the agent |
+| `<C-p>` `<Up>` `<C-n>` `<Down>` | `insert.earlier` `.later` | What you sent before, from the first and the last line; with offers open, choose |
+| `<Tab>` | `insert.complete` | Write the chosen offer out |
+| `<S-Tab>` | `agent.next_mode` | The agent's next mode |
+
+`Ctrl` and `Alt` with letters a text field does not use, such as `Ctrl-o`, `Ctrl-t`
+and `Ctrl-r`, go to the agent, for its own shortcuts.
+
+What you write stays with its session until you send it, also when you go
+elsewhere or quit. You can write to an agent while it starts: `Enter` then sends
+the message as soon as it is there, wherever you are. When it does not start,
+the message waits in the composer of the next one, for you to send.
+
+It sends without a connection, too. The message then stands at the end of the
+conversation and says *Sends once connected*; `<leader>ae` or the button beside it
+puts it back into the composer, the last one first. One that waited for an hour, or
+that the agent did not take, comes back there with the reason. What waits when you
+quit is in the composer the next time.
+
+**Offers.** `/` in the empty field lists the agent's own commands, yours and
+those of its skills included; `@` finds another session of the same machine, by its
+number, name, agent or title, or a file of the session's folder.
+`Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p` and the arrows choose, `Tab` writes the
+chosen one out, `Enter` runs a command or writes the other out. The hub reads
+the commands from the agent's menu while it is at rest, so the first time there
+may be none while it works; type the command and send it as always.
+
+**Another session.** `@session:3` in a message has the agent read what session 3 of
+that machine has changed since the last commit, and what was said in it: to review
+it, or to go on from it. It works in commands such as `/review @session:3` and in
+the first message of a new session, too; between backticks it is only a word.
+
+**Files.** Paste or drop one, or `<leader>af`: it is brought to the session's
+machine and sent with the message. `Backspace` in the empty field takes the last
+one back. A click opens one in a window beside the conversation.
+
+With `vim = false` it is a plain text field without a Normal mode. `Esc` then
+closes the offers, stops a working agent, or goes to the messages, where the
+app's keys work and `i` comes back.
+
+## Visual mode
+
+While something is selected, motions extend it and operators take it. Besides those:
+
+| Keys | Command | |
+| --- | --- | --- |
+| `i` `a` | `edit.inside` `.around` | And `w`, `W`, `p`, a quote or a bracket: select that, in the composer |
+| `o` | `edit.other_end` | To the other end of the selection |
+| `d` | `session.close` | End the selected sessions, in the sidebar and the overview |
+
+## In every terminal
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<C-\><C-n>` | `terminal.leave` | To the app's Normal mode, out of whatever runs there |
+
+What you add to `[keys.terminal]` works in every mode, in an agent's text and in an
+editor too. Such a key must start with Ctrl, Alt, Command or Super, or a function
+key, and is best one no program wants. The apps start with the keys you bound to
+Ghostty's splits (`goto_split`, `new_split` and the like in its configuration), so
+the hands that know them find the same in Miniphant. Yours in this file win.
+
+`window_keys = true` under `[terminal]` lets `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` move
+between windows from terminals, too. A program then no longer gets them: a shell
+clears its screen with `<C-l>`.
+
+**On a Mac** these are there as well:
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<D-n>` | `agent.new` |  |
+| `<D-A-n>` | `terminal.new` |  |
+| `<D-k>` | `session.find` |  |
+| `<D-S-t>` | `session.reopen` |  |
+| `<D-A-Up>` `<D-A-Down>` | `session.previous` `.next` |  |
+| `<D-j>` | `waiting.next` |  |
+| `<D-e>` | `agent.chat` |  |
+| `<D-d>` `<D-S-d>` | `window.vsplit` `.split` |  |
+| `<D-w>` | `window.close` |  |
+| `<D-t>` `<D-S-w>` | `tab.new` `.close` |  |
+| `<D-{>` `<D-}>` | `tab.previous` `.next` |  |
+| `<D-[>` `<D-]>` | `jump.back` `.forward` |  |
+| `<D-p>` `<D-S-f>` | `file.find` `.grep` |  |
+| `<D-S-g>` | `diff.show` |  |
+| `<D-C-s>` | `sidebar.toggle` |  |
+| `<D-S-p>` | `help.commands` |  |
+| `<D-,>` | `app.settings` |  |
+
+## Texts and conversations
+
+Files, changes, a shell's text, the list of keys and conversations are read
+with Vim's motions. Nothing can be edited: ask the agent, or open your editor
+in a shell. To read a conversation, go to its messages with `<C-k>`; `i` returns to
+the composer. The message the keyboard is on is marked.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `h` `<Left>` `j` `<Down>` `k` `<Up>` `l` `<Right>` | `read.left` `.down` `.up` `.right` | A character, a line. In a list of files `h` goes to the folder above and `l` opens. In a conversation `j` and `k` go from step to step where steps are open, else scroll; `l` unfolds, `h` folds |
+| `w` `b` `e` | `read.word` `.word_back` `.word_end` | Words; Japanese by its scripts |
+| `0` `<Home>` `^` `$` `<End>` | `read.line_start` `.line_text` `.line_end` |  |
+| `gg` `G` | `read.top` `.bottom` | First and last line, or the line of that number; the first message, the end |
+| `<C-d>` `<C-u>` | `read.half_down` `.half_up` |  |
+| `<C-f>` `<PageDown>` `<C-b>` `<PageUp>` | `read.page_down` `.page_up` |  |
+| `}` `{` | `read.next_paragraph` `.previous_paragraph` | Empty lines; in a conversation what you said |
+| `]]` `[[` | `read.next_message` `.previous_message` | Messages, or the files of the changes |
+| `]c` `[c` | `read.next_change` `.previous_change` | The hunks |
+| `/` `?` `n` `N` | `read.search` `.search_back` `.next_match` `.previous_match` | Any case, unless you type a capital |
+| `*` | `read.search_word` | The word under the cursor |
+| `v` `V` | `read.select` `.select_lines` |  |
+| `y` | `read.copy` | The selection, or what a motion passes: `yw`, `y3j` |
+| `yy` `Y` | `read.copy_line` | Lines; the message or the step |
+| `yc` | `read.copy_code` | A message's code, with a number that block; what went into a step |
+| `C` | `read.copy_all` | The whole text |
+| `c` | `read.quote` | Say something to the selection, the line or the message, for the agent |
+| `za` `zo` `zc` `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | A turn's steps, or a step's input and output; all steps |
+| `<CR>` `gf` | `read.open` | What the line names; the same as `za` on steps; a message's files, with a number that one |
+| `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere; from a step the file it read or changed, or the subagents it started |
+| `gd` | `read.follow` | The same in this window |
+| `gx` | `read.link` | The link under the cursor, or the next in the line; in a message with a number that one |
+| `K` | `read.peek` | What stands under the cursor: a step's input and output, what changed in a file, a session's facts |
+| `-` | `read.parent` | The folder above |
+| `r` | `read.reload` | Load it again |
+| `q` | `read.close` | One step back |
+| `i` `a` | `read.type` | Back to the live shell; to the composer |
+
+What an agent did, its steps, folds into one line as soon as it is done:
+`Read 2 files, ran 3 commands · 18 s`; what it does now stands below that.
+`Enter` opens the line into one for each step, and `Enter` on a step shows what
+went in and what came out. `<leader>ax` shows the steps of the whole session without
+the talk, the newest last; `q` goes back.
+
+### Going through changes
+
+`c` asks what you have to say to the lines that are selected, or to the line the
+cursor is on, and adds both to your message to the agent, with the file and the line
+numbers. You stay where you are, so one can go through a whole diff that way; then
+`q`, and send the message: an agent that showed its terminal shows the conversation
+then. It works in files, in a folder's list, in the messages and in a shell's text
+too: from a shell it goes to the agent whose shell it is, or to the one in the same
+folder you were with last.
+
+## The sidebar and the overview
+
+Vim's motions move in them, `/` lists only what matches in the sidebar and searches
+in the overview, and `<C-v>`, `<C-x>` and `<C-t>` open to the right, below and in a tab.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<CR>` `l` `<Right>` `o` | `read.open` | Open the session |
+| `a` | `agent.new` | Start one |
+| `r` | `session.rename` |  |
+| `p` | `session.pin` |  |
+| `dd` `x` | `session.close` | End it; `3dd` ends three, and `V`, a motion and `d` those selected |
+| `u` | `session.reopen` | Open what ended last again |
+| `g1` `g2` `g3` `g4` `g5` | `group.1` `.2` `.3` `.4` `.5` | In the overview, only this group; the same again, or `Esc`, shows all |
+| `f` | `group.next` | The next group that has sessions, then all |
+| `q` | `read.close` | Back |
+
+`Esc` in the sidebar goes back to the window, and `q` hides it as well. In a window left
+empty `u` opens the session again that ended there, `a` starts another, and `q` goes back or
+closes it.
+
+### The overview
+
+`<leader>bl` lists the sessions of all machines in groups: those that wait for
+you, those at work, those with subagents at work, those that finished since you
+looked, and those at rest; last the machines that are not connected. A line has
+the session's name and number, its agent, machine and branch, the lines it
+changed, how full its context is, how many subagents work for it, since when it
+is so, and what it asks, does or is about; a narrow window leaves out what
+matters least. It changes by itself, and the cursor stays on its session. `]]` and
+`[[` go from group to group.
+
+When it is open already, in whichever tab, `<leader>bl` goes there.
+
+## Lists with a field
+
+What finds sessions, files, text and commands, chooses a folder, a model or a machine,
+and the command line, too. Every other key writes.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<C-n>` `<C-j>` `<Down>` `<C-p>` `<C-k>` `<Up>` | `pick.next` `.previous` |  |
+| `<C-d>` `<C-u>` | `pick.half_down` `.half_up` | Scroll |
+| `<CR>` | `pick.open` | Take it, in this window |
+| `<C-v>` `<C-s>` `<C-x>` `<C-t>` | `pick.open_right` `.open_below` `.open_tab` | To the right, below, in a new tab |
+| `<C-x>` | `pick.end` | Among sessions: end the one chosen, and the list stays |
+| `<Tab>` | `pick.complete` | Write it out; a path one folder at a time |
+| `<C-w>` | `pick.delete_word` | The last word, or the last folder of a path |
+| `<C-a>` `<C-o>` `<C-e>` `<C-r>` | `pick.agent` `.model` `.effort` `.machine` | When starting a session or changing its model: choose one of these |
+| `<C-g>` `<C-b>` | `pick.worktree` `.branch` | When starting one: a working tree of its own, and the name of its branch |
+| `<Esc>` `<C-c>` | `pick.close` | Never mind |
+
+Among sessions `<C-x>` ends and only `<C-s>` opens below; in all others both open
+below.
+
+## When something is asked
+
+The question stands in the composer's place, with the agent's own answers and
+what it says of each. When the agent asks whether it may do something, the
+card shows the command or the change, and the refusal is red.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `1` `2` `3` `4` `5` `6` `7` `8` `9` | `card.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` | Give that answer |
+| `j` `<Down>` `<C-n>` `k` `<Up>` `<C-p>` | `card.next` `.previous` | Choose one |
+| `<CR>` | `card.answer` | Give the one chosen |
+| `<Tab>` | `card.dialog` | The agent's own dialog instead |
+| `y` `n` | `card.yes` `.no` | Where it is about your devices |
+| `b` `m` | `card.both` `.own` | Where that is offered: let both in; it is one of mine |
+| `<Esc>` `<C-c>` | `card.leave` | Leave it without an answer, where that is possible |
+
+It takes only these keys, `:`, and what starts with `<leader>` or `Ctrl`. For half a
+second after you typed anything else it takes none at all, so neither a sentence you were writing nor
+a `:q` out of habit answers anything.
+
+An answer that takes your own words opens a field of one line for them:
+`Enter` gives them, `Esc` goes back to the answers. When the agent asks several
+things at once, they come one after another. Where several answers may be
+picked, each has a box, `☐` or `☑`: giving one ticks it, and the last row sends
+them.
+
+### What the agent opens itself
+
+A picker such as that of `/model`, settings, a question the hub cannot read:
+the agent's real terminal appears over the conversation, and goes when the
+agent closes it. Every key is the agent's then, except `<C-w>`, which begins
+the app's window commands, and [those of every terminal](#in-every-terminal). A
+click beside it puts it away. `<leader>ap` opens the agent's screen at any time;
+`<C-\><C-n>`, or `Esc` twice in a row, leaves it.
+
+What you type right after the `Esc` or `Enter` that closes it waits for a
+moment until the agent has done so, and then goes to the composer.
+
+## The command line
+
+`:` opens it wherever the app has the keys, on a question, in the sidebar and in an
+empty window too. The commands that match stand below it, found by Vim's names, by
+their own (`session.rename`), by their titles, and by what people call them:
+*kill*, *back*, *dark*. Each row has the command's keys, so they are learnt by the way.
+`Tab` completes, arguments as well; `<C-n>` and `<C-p>` choose, and go through what
+you ran before while the line is empty; `Esc`, or `Backspace` in the empty line,
+closes it. Nothing happens before `Enter`. What is no command is said, with the
+nearest that is.
+
+| Line | |
+| --- | --- |
+| `:q[uit]` `:clo[se]` `:wq` `:x[it]` `:exi[t]` `:hid[e]` | Back from a screen you went to, else close the window |
+| `:qa[ll]` `:quita[ll]` `:wqa[ll]` `:xa[ll]` | Quit; sessions go on |
+| `:w[rite]` `:wa[ll]` `:up[date]` | Says that nothing has to be saved |
+| `:bd[elete]` | End the session, or those named: `:bd 3 api`; `:bd!` also while it works |
+| `:bw[ipeout]` | The same, and remove its working tree |
+| `:b[uffer]` | `:b 3`, `:b api`: go to that session; `:b#` the one before; alone, find one |
+| `:bn[ext]` `:bp[revious]` `:bN[ext]` `:bf[irst]` `:br[ewind]` `:bl[ast]` | The neighbours, the first, the last |
+| `:ls` `:buffers` `:files` | The overview |
+| `:e[dit]` | `:e src/main.rs` opens a file, `:e#` the session before; alone, load this again |
+| `:fin[d]` | Find files by name |
+| `:gr[ep]` `:vim[grep]` | Find text in files |
+| `:vs[plit]` `:vne[w]` `:sp[lit]` `:new` | Split, and choose what comes there, or name it: `:vs 3`, `:sp README.md` |
+| `:on[ly]` | Close the other windows |
+| `:tabnew` `:tabe[dit]` | A new tab, with a session or a file if you name one |
+| `:tabn[ext]` `:tabp[revious]` `:tabN[ext]` `:tabfir[st]` `:tabr[ewind]` `:tabl[ast]` | |
+| `:tabc[lose]` `:tabo[nly]` `:tabm[ove]` `:tabrename` | `:tabm 0` moves it to the beginning, `:tabrename api` names it |
+| `:te[rminal]` | A shell; `:te cargo test` and `:!cargo test` run that in one |
+| `:cope[n]` `:cn[ext]` `:cp[revious]` `:cN[ext]` | The sessions that wait: all, the next, the one before |
+| `:h[elp]` | All keys; `:h split` at that word |
+| `:noh[lsearch]` | Take the marks of the search away |
+| `:se[t]` | `:se` lists the settings, `:se theme=dark` changes one, `:se wrap`, `:se nowrap`, `:se wrap!` switch, `:se theme?` tells |
+| `:colo[rscheme]` | `:colo nord`: the app's colours |
+| `:map` `:nm[ap]` `:vm[ap]` `:xm[ap]` `:im[ap]` `:tma[p]` | [Keys](#while-it-runs) for as long as the app runs; alone, the list of all with where each comes from |
+| `:no[remap]` `:nn[oremap]` `:vn[oremap]` `:xn[oremap]` `:ino[remap]` `:tno[remap]` | The same: what keys stand for is never mapped again |
+| `:unm[ap]` `:nun[map]` `:vu[nmap]` `:xu[nmap]` `:iu[nmap]` `:tunma[p]` | Take one away |
+| `:com[mand]` `:delc[ommand]` | A command of your own: `:com Review :vs<CR>:New claude<CR>`; take it away |
+| `:u[ndo]` | Open what ended last again |
+| `:checkh[ealth]` | [Diagnostics](#diagnostics) |
+| `:New` `:Model` | A session with `:New claude`; `:Model opus` changes the model |
+| `:Stop` `:Compact` `:Chat` `:Steps` `:Subagents` `:Diff` `:Files` `:Settings` | As the commands of these names |
+| `:Attach` | `:Attach shot.png` sends that file along |
+| `:Rename` `:Pin` | `:Rename api` names the session |
+
+`:12` goes to that line of a text and `:$` to the last. A command's own name works,
+too, with a number before it: `:3 tab.next`.
+
+## More about
 
 ### Starting a session
 
@@ -116,21 +546,6 @@ a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time. Below the
 list stands what will be started, each part with its key: the agent, its
 model, the effort and, when you have several, the machine; and in a git
 repository whether the session gets a working tree of its own.
-
-| Key | |
-| --- | --- |
-| `Tab` | Take the completion |
-| `Ctrl-w` | Take the last folder of the path away |
-| `Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p`, `↓`, `↑` | Move in the list |
-| `Enter` | Start it in this window |
-| `Ctrl-v`, `Ctrl-x`, `Ctrl-t` | Start it to the right, below, in a new tab |
-| `Ctrl-a` | Choose the agent |
-| `Ctrl-o` | Choose the model |
-| `Ctrl-e` | Choose the effort, when the model has some |
-| `Ctrl-r` | Choose the machine, when there are several |
-| `Ctrl-g` | A working tree of its own, on or off |
-| `Ctrl-b` | Name its branch, while that is on |
-| `Esc` | Never mind |
 
 `Ctrl-a`, `Ctrl-o`, `Ctrl-e` and `Ctrl-r` list the choices in place of the
 folders, the one in force ticked. The same key again goes to the next one,
@@ -156,29 +571,37 @@ branch as you chose them.
 An agent that is not installed or not signed in stays in the list and says so:
 `Enter` on it opens a terminal that installs it or signs you in.
 
-`Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p`, `Enter`, `Ctrl-v`, `Ctrl-x` and `Ctrl-t`
-do the same when you find a session, a file or text.
+### Splitting
+
+A split asks what comes into it, in the new window itself: first the session you were
+in before, then the others, a new session, a shell and earlier conversations. `Enter`
+fills the window, `Esc` takes the split back, so `<C-w>v` and `Enter` put the last two
+sessions side by side. Beside a text the split shows the same text once more.
+
+`Enter` on a session in any list fills the window you are in when that is empty, also
+when the session was on show elsewhere: it moves here. From a window with something in
+it, `Enter` goes to where the session is on show, and `<C-o>` comes back.
 
 ### Ending and going on
 
 Nothing is lost when you end an agent: it keeps its conversation.
 
-- `<leader>ak` ends the session here, `x` the one under the sidebar's cursor,
-  `Ctrl-d` the one chosen among the sessions, and the button on a row of the
-  sidebar that one. Its window goes too; the last one of all shows the session
-  you were in before.
+- `<leader>bd` and `:bd` end the session here, `dd` the one under the cursor of the
+  sidebar or the overview, `Ctrl-x` the one chosen in the list that finds sessions,
+  and the button on a row of the sidebar that one. The window stays and shows the
+  session that was there before. While it works, the first press says so and the
+  second, for the same session, ends it.
 - A session that got a working tree of its own asks what becomes of that: `1` or
   `Enter` ends it and keeps the tree, `2` ends it and removes the tree, `j` and
   `k` choose, `Esc` ends nothing. A tree with changes that are not committed, or
   where another session works, is not removed; the status line says why, and the
-  session goes on. The branch stays when it has commits of its own. What ended
-  with its tree does not open again.
-- `<leader>au` opens what ended last again, then the one before it, up to 25; in
-  a window that says what has ended there, that one. An agent goes on with its
-  conversation, with the model it had, as long as its harness lists it, and what
-  you had written and not sent; a shell starts anew in its folder. A shell you
-  left with `exit` stays away. What ended while the app was closed comes back
-  too.
+  session goes on. The branch stays when it has commits of its own.
+- `<leader>bu`, `u` in the sidebar and the overview, and `:u` open what ended last again,
+  then the one before it, up to 25; in a window that says what has ended there, that one.
+  It comes back into the window, split and tab where it stood, with its working tree. An
+  agent goes on with its conversation, with the model it had, as long as its harness lists
+  it, and what you had written and not sent; a shell starts anew in its folder. A shell you
+  left with `exit` stays away. What ended while the app was closed comes back too.
 - `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp, pi,
   opencode, Grok Build and Antigravity on your machines, also those you had
   outside of Miniphant, the one used last first. Type what it was about, the folder or the
@@ -189,29 +612,6 @@ Nothing is lost when you end an agent: it keeps its conversation.
   below the others under *In what was said*, each with the line and who said it. The
   words are taken as you type them, spaces too, in any case unless you type a
   capital. *There may be more* means that a machine did not get through all of it.
-
-### The overview
-
-`<leader>ao` lists the sessions of all machines in groups: those that wait for
-you, those at work, those with subagents at work, those that finished since you
-looked, and those at rest; last the machines that are not connected. A line has
-the session's name and number, its agent, machine and branch, the lines it
-changed, how full its context is, how many subagents work for it, since when it
-is so, and what it asks, does or is about; a narrow window leaves out what
-matters least. It changes by itself, and the cursor stays on its session.
-
-It is a text, read with Vim's motions and searched with `/`, and has the keys of
-the sidebar: `Enter`, `l`, `<C-v>`, `<C-x>` and `<C-t>` open the session, `x` ends
-it, `r` renames it, `p` pins it, `a` starts one.
-
-| Key | |
-| --- | --- |
-| `1` … `5` | Only this group; the same again, or `Esc`, shows all |
-| `f` | The next group that has sessions, then all |
-| `]]`, `[[` | The next group, the previous one |
-| `q` | Back to the session it was opened over |
-
-When it is open already, in whichever tab, `<leader>ao` goes there.
 
 ### Subagents
 
@@ -233,13 +633,9 @@ machine needs a Miniphant that tells of them; the status line says when it is to
 
 The row under the composer's text says which agent this is, its model and its
 effort; a click on one of them lists the others. `<leader>am` lists the models,
-and after one with several efforts those:
-
-| Key | |
-| --- | --- |
-| `Enter` | Take the model, then its effort; only then does it change |
-| `Ctrl-o`, `Ctrl-e`, `Ctrl-a` | The models, the efforts of this one, the other agents |
-| `Esc` | Back, then never mind |
+and after one with several efforts those. `Enter` takes the model, then its effort; only
+then does it change. `Ctrl-o`, `Ctrl-e` and `Ctrl-a` list the models, the efforts of
+this one and the other agents.
 
 It counts for this session. Claude Code, Grok Build and Antigravity also take it
 for their new ones, as they do when you type `/model` yourself.
@@ -259,199 +655,13 @@ percentage stands there. A click on it, or `<leader>az` at any time, writes that
 command into the composer, for you to send. When you are writing something, send
 or clear it first.
 
-## The composer
+### Letting one in
 
-The field under a conversation. These keys are not in the configuration file.
-What you write stays with its session until you send it, also when you go
-elsewhere or quit. You can write to an agent while it starts: `Enter` then sends
-the message as soon as it is there, wherever you are. When it does not start,
-the message waits in the composer of the next one, for you to send.
-
-It sends without a connection, too. The message then stands at the end of the
-conversation and says *Sends once connected*; `<leader>ae` or the button beside it
-puts it back into the composer, the last one first. One that waited for an hour, or
-that the agent did not take, comes back there with the reason. What waits when you
-quit is in the composer the next time.
-
-**Insert**, where it starts:
-
-| Key | |
-| --- | --- |
-| `Enter`, also with `Ctrl` or `Cmd` | Send |
-| `Shift-Enter`, `Alt-Enter`, `Ctrl-j` | A new line |
-| `Esc` | Normal mode |
-| `Ctrl-w`, `Ctrl-u` | Delete the word, the line up to the cursor |
-| `Ctrl-c` | Empty the field; when it is empty, stop the agent |
-| `Ctrl-p` or `↑` in the first line, `Ctrl-n` or `↓` in the last | What you sent before |
-| `Shift-Tab`, and `Ctrl` and `Alt` with letters a text field does not use, such as `Ctrl-o`, `Ctrl-t` and `Ctrl-r` | Go to the agent, for its own shortcuts |
-
-**Offers.** `/` in the empty field lists the agent's own commands, yours and
-those of its skills included; `@` finds another session of the same machine, by its
-number, name, agent or title, or a file of the session's folder.
-`Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p` and the arrows choose, `Tab` writes the
-chosen one out, `Enter` runs a command or writes the other out. The hub reads
-the commands from the agent's menu while it is at rest, so the first time there
-may be none while it works; type the command and send it as always.
-
-**Another session.** `@session:3` in a message has the agent read what session 3 of
-that machine has changed since the last commit, and what was said in it: to review
-it, or to go on from it. It works in commands such as `/review @session:3` and in
-the first message of a new session, too; between backticks it is only a word.
-
-**Files.** Paste or drop one, or `<leader>af`: it is brought to the session's
-machine and sent with the message. `Backspace` in the empty field takes the last
-one back. A click opens one in a window beside the conversation.
-
-**Normal and Visual:**
-
-| | |
-| --- | --- |
-| Motions | `h j k l`, `w b e W B E`, `0 ^ $`, `gg G`, `f F t T` with `;` `,`, `{ }`, with numbers |
-| Operators | `d c y` with a motion, doubled, or with `i` and `a` before `w W p`, a quote or a bracket |
-| Changes | `x X s S r ~ J D C Y p P`, `u`, `<C-r>`, `.` |
-| Selecting | `v V`, `o` |
-| To Insert | `i a I A o O` |
-| `Enter` | Send |
-| `k` past the first line, `j` past the last | What you sent before |
-| `<C-d> <C-u> <C-f> <C-b>`, `/ ? n N` | Scroll and search the messages |
-| `<C-w>k` | Go to the messages; `i` comes back |
-| `Esc` with nothing under way | Stop the agent |
-
-What `y` and `d` take is there for `p`; `y` also copies it to the clipboard.
-
-With `vim = false` it is a plain text field without a Normal mode. `Esc` then
-closes the offers, stops a working agent, or goes to the messages, where the
-app's keys work and `i` comes back.
-
-### When the agent asks
-
-The question stands in the composer's place, with the agent's own answers and
-what it says of each. When the agent asks whether it may do something, the
-card shows the command or the change, and the refusal is red.
-
-| Key | |
-| --- | --- |
-| `1` … `9` | Give that answer |
-| `j` `k`, arrows, then `Enter` | Choose one, give it |
-| `Tab` | The agent's own dialog instead |
-| `<C-d> <C-u>` | Scroll the messages |
-
-An answer that takes your own words opens a field of one line for them:
-`Enter` gives them, `Esc` goes back to the answers. When the agent asks several
-things at once, they come one after another. Where several answers may be
-picked, each has a box, `☐` or `☑`: giving one ticks it, and the last row sends
-them.
-
-For half a second after you typed it takes no key, so a sentence you were
-writing answers nothing.
-
-### What the agent opens itself
-
-A picker such as that of `/model`, settings, a question the hub cannot read:
-the agent's real terminal appears over the conversation, and goes when the
-agent closes it. Every key is the agent's then, except `<C-w>`, which begins
-the app's window commands, and the
-[keys that work everywhere](#keys-that-work-everywhere). A click beside it
-puts it away. `<leader>ap` opens the agent's screen at any time; press `Esc`
-twice in a row to leave it.
-
-What you type right after the `Esc` or `Enter` that closes it waits for a
-moment until the agent has done so, and then goes to the composer.
-
-## Files, changes and texts
-
-| Keys | Command | |
-| --- | --- | --- |
-| `<leader>ff` | `file.find` | Find a file of the session's folder by name |
-| `<leader>fg` | `file.grep` | Find text in its files |
-| `<leader>e` | `file.tree` | Its folder |
-| `<leader>gd` | `diff.show` | What changed |
-
-They open in the window you are in; `q` goes back to the session.
-
-**Going through changes.** `c` asks what you have to say to the lines that are
-selected, or to the line the cursor is on, and adds both to your message to the
-agent, with the file and the line numbers. You stay where you are, so one can go
-through a whole diff that way; then `q`, and send the message: an agent that
-showed its terminal shows the conversation then. It works in files, in a
-folder's list, in the messages and in a shell's text too: from a shell it goes
-to the agent whose shell it is, or to the one in the same folder you were with
-last.
-
-Files, changes, a shell's text, the list of keys and conversations are read
-with Vim's motions. Nothing can be edited: ask the agent, or open your editor
-in a shell. To read a conversation, go to its messages with `Esc` and
-`<C-w>k`; `i` returns to the composer. The message you went to with a key is
-marked, and so is one you copy, for a moment.
-
-What an agent did, its steps, folds into one line as soon as it is done:
-`Read 2 files, ran 3 commands · 18 s`; what it does now stands below that.
-`Enter` opens the line into one for each step, and `Enter` on a step shows what
-went in and what came out.
-`<leader>ax` shows the steps of the whole session without the talk, the newest
-last; `q` goes back.
-
-| Keys | Command | In a text | In a conversation |
-| --- | --- | --- | --- |
-| `h` `j` `k` `l`, arrows | `read.left` `.down` `.up` `.right` | A character, a line; in a list of files `h` goes to the folder above and `l` opens | `j` `k` go from step to step where steps are open, else scroll; `l` unfolds, `h` folds |
-| `w` `b` `e` | `read.word` `.word_back` `.word_end` | Words; Japanese by its scripts | |
-| `0` `^` `$` | `read.line_start` `.line_text` `.line_end` | In the line | |
-| `gg` `G` | `read.top` `.bottom` | First and last line, or the line of that number | First message, end |
-| `<C-d>` `<C-u>` | `read.half_down` `.half_up` | Half a page | The same |
-| `<C-f>` `<C-b>` | `read.page_down` `.page_up` | A page | The same |
-| `}` `{` | `read.next_paragraph` `.previous_paragraph` | Empty lines | Your next and previous message |
-| `]]` `[[` | `read.next_message` `.previous_message` | The files of the changes | Messages |
-| `]c` `[c` | `read.next_change` `.previous_change` | The hunks | |
-| `/` `?`, `n` `N` | `read.search` `.search_back` `.next_match` `.previous_match` | Any case, unless you type a capital | The same |
-| `*` | `read.search_word` | The word under the cursor | |
-| `v` `V` | `read.select` `.select_lines` | Select | |
-| `y` | `read.copy` | The selection, or what a motion passes: `yw`, `y3j` | The message |
-| `yy`, `Y` | `read.copy_line` | Lines | The message or the step |
-| `C` | `read.copy_all` | The whole text | |
-| `yc` | `read.copy_code` | | Its code, with a number that block; what went into a step |
-| `c` | `read.quote` | Say something to the selection or the line, for the agent | The same to the message or the step |
-| `za` `zo` `zc`, `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | | A turn's steps, or a step's input and output; all steps |
-| `Enter`, `gf` | `read.open` | What the line names | The same as `za`; on a message with files, opens them beside it, with a number that one |
-| `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed, or the subagents it started |
-| `gd` | `read.follow` | | The same in this window |
-| `-` | `read.parent` | The folder above | |
-| `f` | `read.group` | In the overview, the next group | |
-| `r` | `read.reload` | Load it again | |
-| `q` | `read.close` | Close it, or go back to the session | |
-| `i` `a` | `read.type` | Back to the live shell | To the composer |
-
-## Sidebar and app
-
-| Keys | Command | |
-| --- | --- | --- |
-| `<leader>b` | `sidebar.toggle` | Show or hide the sidebar |
-| `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `l`, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `x` ends, `u` opens what ended last again, `r` renames, `p` pins or unpins, `a` starts one, `q` hides it, `Esc` goes back |
-| | `sidebar.side` | Move it to the other side of the window |
-| `<leader>fc` | `help.commands` | Find a command |
-| `<leader>?` | `help.keys` | All keys |
-| `<leader>,` | `app.settings` | Settings |
-| | `app.config` | Open the configuration file in your editor |
-| | `app.welcome` | The page of the first start again |
-| `<leader>md` | `device.add` | Let a phone or computer in |
-| `<leader>ma` | `machine.add` | Add a machine to this app |
-| `<leader>mi` | `machine.doctor` | What may be wrong with the machine of this window ([below](#diagnostics)) |
-| | `app.quit` | Quit; sessions go on |
-
-**Letting one in** (`<leader>md`) shows a code. `c` copies its link, `w` changes
+`<leader>md` shows a code. `c` copies its link, `w` changes
 between typing and only watching, `n` makes a new code, `r` opens the settings
 at how this machine is reached, and `Esc` closes it and takes the code back. Once
 a device has come, it says which, and asks whether it is yours, and so gets all
 your machines: `Enter` says yes, `Esc` or `n` leaves it at this one.
-
-**Adding a machine** (`<leader>ma`) lists those nearby, the hosts of
-`~/.ssh/config` and *Paste a link*; a link can be pasted into the line as well.
-`Enter` chooses one, and then says yes to what is asked: that both screens show
-the same digits, that a terminal may open, that Miniphant should be installed
-there. If the other machine wants to come in here too, `Enter` connects one way
-only and `b` both ways. If its user said that this computer is theirs, `Enter`
-says so here, too, and `o` only opens its sessions. While macOS keeps Miniphant from the local network,
-`Enter` opens the settings that allow it. `Esc` gives up. A host that is not in
-the list can be typed, such as `ann@build-01`.
 
 **When another machine asks to be let in**, a card says so over everything. Look
 whether its screen shows the same digits: `y` allows it, `b` allows both ways
@@ -467,6 +677,18 @@ where one is marked.
 Wherever a key or a click lets somebody in, it counts only once its button has
 been on show for half a second.
 
+### Adding a machine
+
+`<leader>ma` lists those nearby, the hosts of
+`~/.ssh/config` and *Paste a link*; a link can be pasted into the line as well.
+`Enter` chooses one, and then says yes to what is asked: that both screens show
+the same digits, that a terminal may open, that Miniphant should be installed
+there. If the other machine wants to come in here too, `Enter` connects one way
+only and `b` both ways. If its user said that this computer is theirs, `Enter`
+says so here, too, and `o` only opens its sessions. While macOS keeps Miniphant from the local network,
+`Enter` opens the settings that allow it. `Esc` gives up. A host that is not in
+the list can be typed, such as `ann@build-01`.
+
 ### Diagnostics
 
 `<leader>mi` shows what may be wrong with a machine and the way to it, also of
@@ -478,15 +700,6 @@ other, and is asked for again every five seconds while it is on show, but does
 not change under a selection. `C`, or its button *Copy*, copies all of it. Its
 first line says what is in it, so read that before you send it to somebody.
 
-## Keys that work everywhere
-
-Those of `[keys.always]` work in every mode, in an agent's text and in an
-editor too. They must start with Ctrl, Alt, Command or Super, or a function
-key, and are best ones no program wants. The apps start with the keys you
-bound to Ghostty's splits
-(`goto_split`, `new_split` and the like in its configuration), so the hands
-that know them find the same in Miniphant. Yours in this file win.
-
 ## The configuration file
 
 `~/.config/miniphant/config.toml` (or under `$XDG_CONFIG_HOME`), the same on
@@ -495,7 +708,7 @@ commented out when there is none. A change counts as soon as the file is
 saved. Everything in it is optional; what is wrong is said in the app and
 keeps its default, and the rest counts.
 
-The app's settings (`<leader>,`) change the same file, one line at a time: your
+The app's settings (`<leader>,`) and `:se` change the same file, one line at a time: your
 order, your comments and everything else stay. A setting that stands there
 commented out is uncommented in its place, and taking it back makes it a
 comment again. While the file has a mistake that keeps it from being read,
@@ -503,7 +716,8 @@ nothing is written.
 
 ```toml
 leader = "space"          # any key, or a chord such as "ctrl+a"
-hint_ms = 400             # how long to hesitate before the hints show
+hint_ms = 200             # how long to hesitate before the keys that can follow show
+hints = "always"          # the keys of the moment; or "away", only where q leads back, or "off"
 
 [agents]
 vim = true                # Vim's modes in the composer and in the agents' own text fields
@@ -521,23 +735,84 @@ sidebar = "left"          # or "right"
 [shell]
 esc = "normal"            # or "program": Esc at a shell's prompt goes to the shell
 
+[text]
+wrap = false              # whether long lines go on below
+numbers = true            # line numbers
+
+[terminal]
+window_keys = false       # true: <C-h> <C-j> <C-k> <C-l> move between windows from terminals too
+
 [sound]                   # played when a session waits or is done; none by default
 waiting = "~/sounds/request.mp3"
 done = "~/sounds/done.mp3"
 
-[keys.normal]             # while the app's keys work
+[keys.normal]             # a section for each mode of this page
 "<leader>wl" = "window.right"
+"<leader>r" = ":vs<CR>:New claude<CR>"
 "<C-w>x" = ""             # takes a default away
 
-[keys.always]             # everywhere, in an agent's text and in an editor too
+[keys.insert]
+"jk" = "insert.leave"
+
+[keys.terminal]           # everywhere, in an agent's text and in an editor too
 "cmd+l" = "window.right"
 
-[keys.reading]            # in a text, a conversation or the sidebar
+[keys.text]
 "J" = "read.next_message"
+
+[commands]                # for the line, with a capital
+Review = ":vs<CR>:New claude<CR>"
 ```
 
-A key is written `<C-w>v` or `ctrl+w`; `cmd` is Command on a Mac and Super on
-Linux. The names are those of the tables above.
+### Keys of your own
+
+Every key of the tables above can be moved or taken away. The section is that of the
+mode: `[keys.normal]`, `[keys.insert]`, `[keys.visual]`, `[keys.terminal]`, `[keys.text]`,
+`[keys.list]` for the sidebar and the overview, `[keys.picker]` for lists with a field, and
+`[keys.card]`. What stands in `[keys.normal]` counts in texts, lists and Visual mode too,
+where their own section says nothing else.
+
+A key is written `<C-w>v` or `ctrl+w`; `cmd` is Command on a Mac and Super on Linux.
+What it does is one of three:
+
+- a **command**, by its name: `"window.right"`. `""` takes a default away.
+- **lines**, begun with `:` and ended with `<CR>`: `":vs api<CR>"`.
+- other **keys**, with the meaning they have before you change any: `"<C-w>v<CR>"`.
+
+Five keep their key, however the file has it, because nothing else leads out: `Esc` in
+Normal, Insert, lists and cards, and `<C-\><C-n>` in terminals. The app says so when a line
+would take one. `[keys.always]` and `[keys.reading]`, the names of `[keys.terminal]` and
+`[keys.text]` until 0.1.12, go on working. The keys on the sheet that lets somebody in and
+in the panel that adds a machine stand on their buttons and cannot be moved.
+
+### While it runs
+
+`:map`, `:nmap`, `:imap`, `:vmap` and `:tmap` take a key and what it does, as the file has
+it, until you quit: `:nmap <leader>x session.close`. Alone they list what there is and say of
+each whether it is a default, from the file, from Ghostty or from a `:map`. `:se` writes to the
+file instead.
+
+### Keys of before
+
+These were the defaults until 0.1.12. They go on where you have not given them another
+meaning, are in no list, and once a day the status line says the new one.
+
+| Before | Now |
+| --- | --- |
+| `<leader>ak` | `<leader>bd` |
+| `<leader>ar` | `<leader>br` |
+| `<leader>aP` | `<leader>bp` |
+| `<leader>au` | `<leader>bu` |
+| `<leader>al` | `<leader>bb` |
+| `<leader>ao` | `<leader>bl` |
+| `<leader>]` | `<leader>b]` |
+| `<leader>[` | `<leader>b[` |
+
+A lone `<leader>b` showed and hid the sidebar; that is `<leader>ub`. `<C-d>` in the list of
+sessions scrolls now, and `<C-x>` ends the one chosen. `Esc` no longer stops the agent; `<C-c>`
+does.
+
+### Colours
 
 With `colors = "terminal"` the whole app, not only its terminals, takes the
 colours of your Ghostty configuration and its theme. Without one, or with

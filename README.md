@@ -39,7 +39,9 @@ Coming from 0.1.6 or earlier? That was another product: read
 
 ## A tour by keyboard
 
-Space is the leader. Press it and wait, and a panel shows what can follow.
+Space is the leader. Press it and wait, and a panel shows what can follow. The
+status line always has the keys that count now, and `:` finds every command, by
+Vim's names too.
 
 **Start.** `Space a n` asks for a folder. Type a few letters of its name
 (folders you used last come first, and those `zoxide` and `ghq` know are there
@@ -63,9 +65,9 @@ appears in it as it is written.
 
 **Talk to it.** Write, press `Enter`. `/` offers the agent's own commands and
 `@` files. Press `Esc` and you are in Normal mode: `dw`, `ci"` and `u` edit
-your draft, `Ctrl-w l` goes to the window on the right, and another `Esc` stops
-the agent. When it asks something, the question takes the field's place, with
-the command it is about, and `1` answers it.
+your draft, `Ctrl-l` goes to the window on the right, and `Ctrl-c` stops the
+agent. When it asks something, the question takes the field's place, with the
+command it is about, and `1` answers it.
 
 <p align="center">
 <picture>
@@ -86,26 +88,29 @@ opens over the conversation as its real terminal.
 
 **Read.** Replies come with Markdown, formulas and pictures drawn, and finished
 steps folded into a line. `Ctrl-d` and `/` scroll and search from the field.
-`Ctrl-w k` goes up to the messages: `{` and `}` move from one of yours to the
+`Ctrl-k` goes up to the messages: `{` and `}` move from one of yours to the
 next, `y` copies one, `Enter` opens the steps and then what went into a step
 and came out, and `i` goes back down. `Space a x` shows Execution, everything
 the agent did in the session. `Space a c` turns the conversation into the
 agent's terminal, and back.
 
 **Check.** `Space g d` shows what changed, `]c` the next hunk, `gf` opens the
-file, `q` goes back to the agent. `Space f f` finds a file, `Space f g` text
+file, `q` goes back a step. `Space f f` finds a file, `Space f g` text
 in all of them. There is no staging and no editor: tell the agent, or open
 yours in a shell.
 
 **A shell.** `Space t t` opens one in the same folder. `Esc` at its prompt
 lets you walk through the output with Vim's motions and copy; `i` goes back.
+`Ctrl-\ Ctrl-n` leads out of any program.
 
 **Come back.** `Space a a` goes to the next session that waits for you,
-`Space f b` finds any session on any machine, `H` and `L` go through the tabs
-and `Space Tab Tab` makes a new one.
+`Space f b` finds any session on any machine, `Ctrl-o` goes back to where you
+were, and `Ctrl-w v` with `Enter` puts the last two side by side. `H` and `L` go
+through the tabs and `Space Tab Tab` makes a new one.
 
-**Close without a second thought.** `Space a k` ends a session, `Space a u`
-opens it again with its conversation, its model and what you had not sent.
+**Close without a second thought.** `:q` closes a window and its session goes on.
+`Space b d` ends a session, `Space b u` opens it again where it stood, with its
+conversation, its model and what you had not sent.
 `Space f r` finds every earlier conversation of your agents, those from outside
 Miniphant too.
 
@@ -231,7 +236,7 @@ done = "~/sounds/done.mp3"
 [keys.normal]
 "<leader>wl" = "window.right"
 
-[keys.always]             # also while you type, and in an editor
+[keys.terminal]           # also while you type, and in an editor
 "cmd+l" = "window.right"
 ```
 

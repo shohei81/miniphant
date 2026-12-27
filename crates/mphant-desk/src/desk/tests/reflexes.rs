@@ -137,6 +137,31 @@ fn a_word_typed_on_a_card_answers_nothing() {
 }
 
 #[test]
+fn no_word_answers_a_card() {
+    // Letters that look random, the same in every run.
+    let mut seed = 11_u32;
+    let mut roll = |most: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % most
+    };
+    let mut app = asked();
+    for _ in 0..300 {
+        let length = 2 + roll(8);
+        let word: String = (0..length)
+            .map(|_| char::from(b'a' + roll(26) as u8))
+            .collect();
+        // Those two choose an answer, for Enter to give.
+        if word.chars().all(|c| "jk".contains(c)) {
+            continue;
+        }
+        pauses(&mut app);
+        let effects = app.hits(&format!("{word}<CR>")).to_vec();
+        assert_eq!(effects, [], "{word}");
+        assert!(app.window().question.is_some(), "{word}");
+    }
+}
+
+#[test]
 fn a_moments_thought_runs_nothing() {
     let mut app = App::reading(&["one", "two"]);
     app.keys("y");
