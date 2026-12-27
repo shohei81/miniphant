@@ -25,6 +25,7 @@ struct DeskQuestionView<Words: View>: View {
             pick: onChoice
         ) {
             heading
+            if card.cut { cutNote }
         } matter: {
             if !card.text.isEmpty {
                 // The blank lines of the agent's own dialog only push the
@@ -83,6 +84,32 @@ struct DeskQuestionView<Words: View>: View {
             }
             titled
         }
+    }
+
+    /// It stands over what scrolls, so that nobody answers without it.
+    private var cutNote: some View {
+        HStack(alignment: .top, spacing: Space.x8) {
+            Icon(.triangleAlert)
+                .foregroundStyle(theme.attention)
+                .frame(height: TextStyle.body.lineHeight)
+            Text(
+                lang.t(
+                    "Not all of it is shown: look at the agent's own screen",
+                    "全体は表示されていません。エージェントの画面で確認してください")
+            )
+            .text(.body)
+            .foregroundStyle(theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Space.x12)
+        .padding(.vertical, Space.x8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.row)
+                .strokeBorder(theme.attention, lineWidth: Size.line)
+        }
+        .padding(.top, AskedLayout.gap)
+        .accessibilityElement(children: .combine)
     }
 
     private var titled: some View {

@@ -67,6 +67,7 @@ enum Glyph: String, CaseIterable {
     case tablet
     case terminal
     case trash = "trash-2"
+    case triangleAlert = "triangle-alert"
     case undo = "undo-2"
     case waypoints
     case x

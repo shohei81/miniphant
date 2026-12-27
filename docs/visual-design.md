@@ -570,7 +570,10 @@ of the window, and what it is about scrolls between the title and the answers, w
 stay: it has six lines at least, for which the card grows, and three where the answers
 have to scroll as well. Below it, under a hairline, stands a row of 26 in secondary 12:
 `⌃d` and `34 more lines`, at its end `⌃u` and `The end`; under answers that scroll
-`More answers below`, at their end `More answers above`. It has the
+`More answers below`, at their end `More answers above`. What came without its end says
+so right under the title, where it never scrolls away: `triangle-alert` in `attention`
+and *Not all of it is shown: look at the agent's own screen*, 13 in ink, in a hairline
+of `attention`, radius 8, 8 × 12 inside. It has the
 composer's frame while it has the keyboard. `Recommended` is a tag (18 tall, 12, on the
 fill) when the agent says so. The refusal is in danger, an answer in your own words in
 secondary. The row at the bottom is quiet: `⇥` for the agent's own dialog. The answers
