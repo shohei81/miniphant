@@ -7,6 +7,7 @@ mod compose;
 mod connect;
 mod context;
 mod diagnosis;
+mod docs;
 mod keys;
 mod line;
 mod maps;
