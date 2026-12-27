@@ -625,7 +625,8 @@ private fun ConversationScreen(
                             messages.orEmpty(),
                             search,
                             list,
-                            empty = stringResource(if (live && !machine.readOnly) R.string.session_chat_empty else R.string.session_chat_none),
+                            // Before it was read nobody knows whether there is a first message.
+                            empty = if (messages == null) "" else stringResource(if (live && !machine.readOnly) R.string.session_chat_empty else R.string.session_chat_none),
                             Modifier.weight(1f),
                             below = onTheWay.size + (if (subagents > 0) 1 else 0) + if (turns) 1 else 0,
                             moved = status to answered[key]?.size,
