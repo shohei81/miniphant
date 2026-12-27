@@ -65,6 +65,7 @@ import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
 import uniffi.mphant_ffi.Unsent
+import uniffi.mphant_ffi.agentAbout
 
 /** Where the menu of a session leads. */
 class SessionWays(
@@ -422,7 +423,9 @@ private fun ConversationScreen(
     var sends by remember(key) { mutableIntStateOf(0) }
     val draft = drafts.of(key)
     val agentTitle = session.known?.runs(resources) ?: machine.name
-    val about = terminal?.state?.agent?.about.orEmpty()
+    val used = session.known?.context
+    val said = terminal?.state?.agent?.about
+    val about = remember(said, used) { agentAbout(said.orEmpty(), used) }
     val activity = terminal?.state?.agent?.activity
     // Its subagents go on without it: then there is no turn to stop, and nothing it does itself.
     val turns = working && (subagents == 0 || activity != null)
@@ -492,6 +495,12 @@ private fun ConversationScreen(
         fun write(text: String) {
             draft.text = text
             over = null
+            focus.requestFocus()
+            keyboard?.show()
+        }
+        val notEmpty = stringResource(R.string.context_not_empty)
+        fun shorten(command: String) {
+            if (!draft.begin(command)) return commands.report(notEmpty)
             focus.requestFocus()
             keyboard?.show()
         }
@@ -608,6 +617,8 @@ private fun ConversationScreen(
                             there = session.usable,
                             onStop = { commands.send { hubs.stop(key) } }.takeIf { turns && session.usable },
                             about = about.joinToString(" · "),
+                            context = used,
+                            onShorten = ::shorten,
                             focus = focus,
                         ) { close ->
                             AttachItems(picker, session.usable, close)

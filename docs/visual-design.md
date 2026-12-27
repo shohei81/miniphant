@@ -704,7 +704,10 @@ What is sent along are the desktop's tiles, in the message and in the composer. 
 is sent while the machine is away stands last, with `clock`, *Sends once connected* and
 `undo-2`, which puts it back into the composer. The composer is a panel of two rows,
 under them if there are any: the text; `plus`, the agent's chip (its
-mark and what it says of itself), and send or stop, 36 and round. The menu of
+mark and what it says of itself), how full its context is, `42 %` in secondary, and
+send or stop, 36 and round. A tap on the figure says it in tokens and offers the
+command that shortens it. From 80 % on the figure is in `program`, and over the text
+stands `gauge` in attention with *Context 85 % full · /compact*. The menu of
 `plus` has Camera, Photos, Files, Commands, Quick prompts. A text that begins
 with `/` offers the agent's commands above it, 52 a row. A dialog the agent
 opens is a sheet with its live terminal and the row of keys.

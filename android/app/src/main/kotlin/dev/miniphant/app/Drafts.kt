@@ -97,6 +97,13 @@ class Draft(kept: Kept = Kept("")) {
     val prompt: String
         get() = promptOf(attachments.mapNotNull { (it.state as? Attachment.State.There)?.path }, text)
 
+    /** Writes an agent's [command] into the composer, for the user to send; false when something is there already. */
+    fun begin(command: String): Boolean {
+        if (!empty) return false
+        text = command
+        return true
+    }
+
     /** It was sent as [key], after the user's message [after] of the conversation. */
     fun sent(key: ULong, after: Long?) {
         // An agent's command and a command of the shell are no messages.

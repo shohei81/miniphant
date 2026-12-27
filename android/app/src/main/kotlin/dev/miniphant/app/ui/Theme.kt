@@ -84,6 +84,9 @@ class Palette(
     /** Something waits for the user: a dot, the shield of an approval. */
     val attention = mixed.attention.opaque
 
+    /** The same where it is text. */
+    val attentionText = mixed.modeProgram.opaque
+
     /** Something failed, or a button ends or refuses something. */
     val danger = mixed.danger.opaque
 

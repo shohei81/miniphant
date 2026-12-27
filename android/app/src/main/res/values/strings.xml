@@ -250,6 +250,13 @@
     <string name="quick_prompt_3">Run the tests</string>
     <string name="quick_prompt_4">Commit</string>
 
+    <!-- How full the agent's context is -->
+    <string name="context_full">Context %1$d %% full</string>
+    <string name="context_full_command">Context %1$d %% full · %2$s</string>
+    <string name="context_tokens">%1$s tokens</string>
+    <string name="context_tokens_of">%1$s of %2$s tokens</string>
+    <string name="context_not_empty">Send or clear your message first.</string>
+
     <!-- Terminal -->
     <string name="terminal_connecting">Opening the terminal…</string>
     <string name="terminal_fit">Fit to this phone</string>

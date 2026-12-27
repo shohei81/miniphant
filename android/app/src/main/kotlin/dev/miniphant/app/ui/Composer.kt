@@ -59,7 +59,10 @@ import dev.miniphant.app.Draft
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.R
 import dev.miniphant.app.agentName
+import dev.miniphant.app.isNearlyFull
 import dev.miniphant.app.stepOut
+import uniffi.mphant_ffi.ContextUse
+import uniffi.mphant_ffi.contextPercent
 
 /** The most photos chosen at once. */
 private const val PHOTOS = 10
@@ -154,7 +157,9 @@ fun AttachItems(picker: Picker, enabled: Boolean = true, close: () -> Unit) {
  * ([onAgent]), and the round button. It sends; while a turn runs and there is
  * nothing to send, [onStop] is given and it stops the turn instead, in the
  * same place and size. What is written while the machine is not [there]
- * waits for it; the agent's own dialogs do not.
+ * waits for it; the agent's own dialogs do not. How full the agent's
+ * [context] is stands beside the chip, and once it is nearly full over the
+ * field; [onShorten] is given the command that shortens it.
  */
 @Composable
 fun Composer(
@@ -171,6 +176,8 @@ fun Composer(
     there: Boolean = true,
     onStop: (() -> Unit)? = null,
     about: String = "",
+    context: ContextUse? = null,
+    onShorten: (String) -> Unit = {},
     focus: FocusRequester = remember { FocusRequester() },
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
@@ -186,8 +193,13 @@ fun Composer(
         }
     }
     var open by remember { mutableStateOf(false) }
+    val percent = context?.let(::contextPercent)?.toInt()
+    val nearlyFull = isNearlyFull(percent)
     Box(modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)) {
         Panel(Modifier.alpha(if (enabled) 1f else Theme.DIMMED)) {
+            if (context != null && percent != null && nearlyFull) {
+                NearlyFull(percent, context.compact, onShorten.takeIf { enabled })
+            }
             if (draft.attachments.isNotEmpty()) {
                 AttachedTiles(
                     draft.attachments,
@@ -201,7 +213,7 @@ fun Composer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focus)
-                    .padding(start = Theme.space.x16, end = Theme.space.x16, top = if (draft.attachments.isEmpty()) Theme.space.x14 else Theme.space.x8, bottom = Theme.space.x8)
+                    .padding(start = Theme.space.x16, end = Theme.space.x16, top = if (draft.attachments.isEmpty() && !nearlyFull) Theme.space.x14 else Theme.space.x8, bottom = Theme.space.x8)
                     .semantics { contentDescription = placeholder },
                 enabled = enabled,
                 textStyle = Theme.type.body.copy(color = colors.ink),
@@ -230,10 +242,11 @@ fun Composer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconAction(R.drawable.ic_plus, stringResource(R.string.composer_more), onClick = { open = true }, enabled = enabled)
-                Box(Modifier.weight(1f)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     val name = agent?.let(::agentName).orEmpty()
                     Row(
                         Modifier
+                            .weight(1f, fill = false)
                             .heightIn(min = Theme.size.chip)
                             .clip(Round)
                             .background(colors.fill)
@@ -245,6 +258,7 @@ fun Composer(
                         AgentMark(agent, size = Theme.space.x14)
                         Text(about.ifEmpty { name }, style = Theme.type.second, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (context != null) ContextFigure(context, percent, onShorten.takeIf { enabled })
                 }
                 Box(
                     Modifier

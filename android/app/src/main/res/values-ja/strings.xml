@@ -243,6 +243,13 @@
     <string name="quick_prompt_3">テスト</string>
     <string name="quick_prompt_4">コミット</string>
 
+    <!-- How full the agent's context is -->
+    <string name="context_full">コンテキスト %1$d %%</string>
+    <string name="context_full_command">コンテキスト %1$d %% · %2$s</string>
+    <string name="context_tokens">%1$s トークン</string>
+    <string name="context_tokens_of">%2$s 中 %1$s トークン</string>
+    <string name="context_not_empty">先に入力中のメッセージを送るか消してください。</string>
+
     <!-- Terminal -->
     <string name="terminal_connecting">ターミナルを開いています…</string>
     <string name="terminal_fit">このスマートフォンに合わせる</string>
