@@ -62,13 +62,18 @@ struct Played {
 
 impl Played {
     async fn new() -> Self {
+        Self::of(false).await
+    }
+
+    /// `own` when the app runs on the hub's machine.
+    async fn of(own: bool) -> Self {
         let hub = Hub::start().await;
         let (heard, added) = mpsc::unbounded_channel();
         let client = Client::start(hub.login.clone(), None, Arc::new(Ears(heard)));
         let own = OwnDevice {
             name: "Air".into(),
             kind: DeviceKind::Computer,
-            hub: None,
+            hub: own.then_some(Fingerprint(hub.login.fingerprint)),
         };
         let device = Device::new(DeviceKey::generate());
         let circle = Circle::new(device, own, None, [], Arc::new(Quiet));
@@ -314,4 +319,100 @@ async fn an_earlier_hub_is_shared_with_a_code_and_told_whom_to_forget() {
     let asked = request(&mut ws).await;
     let name = "called otherwise".to_owned();
     assert_eq!(asked.command, Command::RevokeDevice { name });
+}
+
+/// The phone that scanned the first code joins the app's devices.
+async fn joined(app: &mut Played) {
+    let share = app.code(1, true).await;
+    app.circle.attach(&app.client);
+    let (login, phone) = joiner("phone");
+    let said = joining(&share, &app.hub, &login, &phone);
+    assert_eq!(app.asks(1, &said).await.as_deref(), Some("phone"));
+    let hands_over = async {
+        loop {
+            let asked = request(&mut app.ws).await;
+            says(&mut app.ws, &asked).await;
+            if matches!(asked.command, Command::Introduce { .. }) {
+                return;
+            }
+        }
+    };
+    let (joins, ()) = tokio::join!(app.circle.joins(&app.client, 1), hands_over);
+    joins.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn what_is_said_while_a_hub_answers_is_told_next() {
+    let mut app = Played::of(true).await;
+    joined(&mut app).await;
+    let mut known: Vec<Entry> = Vec::new();
+    let own = |name: &str| OwnDevice {
+        name: name.into(),
+        kind: DeviceKind::Computer,
+        hub: Some(Fingerprint(app.hub)),
+    };
+    let told = async {
+        loop {
+            let asked = request(&mut app.ws).await;
+            let Command::Book { entries, .. } = asked.command else {
+                says(&mut app.ws, &asked).await;
+                continue;
+            };
+            let news = entries.unwrap_or_default();
+            let has = |what: &str| news.iter().any(|one| one.said.contains(what));
+            if has("desk") {
+                return;
+            }
+            // First something that is told alone, and more while it is.
+            if has("laptop") {
+                app.circle.set_own(own("desk"));
+            }
+            let has_all = has("machine");
+            known.extend(news);
+            let book = ServerMessage::Book {
+                id: Some(asked.id),
+                entries: known.clone(),
+                member: true,
+                may_share: true,
+                address: None,
+                gone: None,
+            };
+            send(&mut app.ws, &book).await;
+            if has_all {
+                app.circle.set_own(own("laptop"));
+            }
+        }
+    };
+    timeout(WAIT, told).await.expect("the hub never heard it");
+}
+
+#[tokio::test]
+async fn a_hub_that_is_not_the_users_is_told_nothing_of_them() {
+    let mut app = Played::new().await;
+    joined(&mut app).await;
+    let friends = Hub::start().await;
+    let client = Client::start(friends.login.clone(), None, Arc::new(Deaf));
+    let client = Arc::new(client);
+    app.circle.attach(&client);
+    let mut ws = friends.accept().await;
+    let asks = async {
+        loop {
+            let asked = request(&mut ws).await;
+            let Command::Book { entries: None, .. } = asked.command else {
+                panic!("{asked:?}");
+            };
+            let book = ServerMessage::Book {
+                id: Some(asked.id),
+                entries: Vec::new(),
+                member: false,
+                may_share: false,
+                address: None,
+                gone: None,
+            };
+            send(&mut ws, &book).await;
+        }
+    };
+    // It has asked by then, and has nothing more to say.
+    let quiet = std::time::Duration::from_secs(1);
+    assert!(timeout(quiet, asks).await.is_err());
 }

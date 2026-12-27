@@ -579,12 +579,15 @@ impl Book {
         }
     }
 
-    /// Not said again when it is said: it would look as if it came later.
+    /// Not said again when it is said: it would look as if it came later. After
+    /// what the other said of `me`, whichever clock is right.
     fn vouch_with(&mut self, me: &Signer, id: Id, login: LoginKey, now: u64) {
         let what = What::Member { id, login };
         let said = self.entries.get(&(me.id(), Slot::Member(id)));
         if said.is_none_or(|said| said.what != what) {
-            self.say(me, what, now);
+            let first = self.entries.get(&(id, Slot::Member(me.id())));
+            let at = first.map_or(now, |first| now.max(first.at + 1));
+            self.say(me, what, at);
         }
     }
 
@@ -1092,31 +1095,43 @@ impl Book {
             self.count();
         }
 
-        // All at once: two that remove each other are both out.
+        // Members first, as that makes room for the others, and all of them at
+        // once: two that remove each other are both out.
         let say_so = self.counted.members.clone();
-        let mut removals: Vec<(Id, Id, Option<LoginKey>)> = Vec::new();
-        for kept in gone {
-            let by = kept.by();
-            let at = (by, kept.slot());
-            let What::Gone { id, login } = kept.what else {
-                continue;
-            };
-            let there = self.entries.get(&at);
-            let is_new = there.is_none_or(|there| there.order() < kept.order());
-            if !say_so.contains(&by) || !is_new || !self.may_say_gone(&by, &id) {
-                continue;
+        let (first, then): (Vec<Kept>, Vec<Kept>) =
+            gone.into_iter().partition(|kept| match kept.slot() {
+                Slot::Gone(id) => say_so.contains(&id),
+                _ => false,
+            });
+        for gone in [first, then] {
+            let mut removals: Vec<(Id, Id, Option<LoginKey>)> = Vec::new();
+            for kept in gone {
+                let by = kept.by();
+                let at = (by, kept.slot());
+                let What::Gone { id, login } = kept.what else {
+                    continue;
+                };
+                let there = self.entries.get(&at);
+                let is_new = there.is_none_or(|there| there.order() < kept.order());
+                if !say_so.contains(&by) || !is_new || !self.may_say_gone(&by, &id) {
+                    continue;
+                }
+                self.entries.insert(at, kept);
+                removals.push((by, id, login));
             }
-            self.entries.insert(at, kept);
-            removals.push((by, id, login));
-        }
-        if !removals.is_empty() {
-            taken.changed = true;
-            taken.removed = self.put_out(&removals);
+            if !removals.is_empty() {
+                taken.changed = true;
+                taken.removed.extend(self.put_out(&removals));
+                taken.lost.extend(self.lost(&before));
+                self.tidy();
+            }
         }
         if !taken.changed {
             return taken;
         }
-        taken.lost = self.lost(&before);
+        taken.lost.extend(self.lost(&before));
+        let mut lost = BTreeSet::new();
+        taken.lost.retain(|card| lost.insert(card.id));
         self.tidy();
         // What was removed made room.
         for (at, there) in added.into_iter().rev() {

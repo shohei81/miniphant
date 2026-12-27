@@ -301,7 +301,8 @@ fn a_removal_that_comes_before_the_rest_loses_nobody() {
     phone.invites(&mut pad);
     let mut hub = hub(&mac);
     let mut before = pad.book.entries();
-    before.retain(|entry| *entry != pad.vouches(&phone));
+    let vouches = Slot::Member(phone.id());
+    before.retain(|entry| entry.by != pad.id() || Kept::read(entry).unwrap().slot() != vouches);
     hub.take(&before, NOW);
     pad.removes(mac.id(), &[phone.id()]);
     // Without that it keeps the phone, by whose word it is here.
@@ -506,6 +507,43 @@ fn a_thief_cannot_make_the_book_too_big_to_tell_of_its_removal() {
     );
 }
 
+/// Its puppets let in more, and it removes them all, over and over.
+#[test]
+fn what_a_thief_removed_itself_has_an_end() {
+    let (mut mac, _, mut thief, mut hub) = stolen();
+    for _ in 0..12 {
+        let mut puppet = Dev::new("puppet");
+        thief.invites(&mut puppet);
+        let mut said = puppet.book.entries();
+        let mut gone = vec![thief.says_gone(&puppet)];
+        for _ in 0..25 {
+            let one = Dev::new("one");
+            said.extend([puppet.vouches(&one), one.said_card(), one.vouches(&mac)]);
+            gone.push(thief.says_gone(&one));
+        }
+        hub.take(&said, NOW);
+        hub.take(&gone, NOW);
+        thief.book = hub.clone();
+        thief.book.founders = BTreeSet::from([thief.id()]);
+        thief.book.count();
+        mac.book.take(&hub.entries(), NOW);
+        for book in [&hub, &mac.book] {
+            let all = book.entries.keys();
+            let (gone, others): (Vec<&(Id, Slot)>, Vec<&(Id, Slot)>) =
+                all.partition(|(_, slot)| matches!(slot, Slot::Gone(_)));
+            assert!(gone.len() <= MANY_GONE + MAX_GONE_BY_ONE, "{}", gone.len());
+            assert!(
+                others.len() <= MAX_BEFORE + 4 * MAX_MEMBERS,
+                "{}",
+                others.len()
+            );
+        }
+    }
+    mac.removes(thief.id(), &[]);
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac", "phone"]);
+}
+
 /// As many of everything as there can be, as big as it can be.
 #[test]
 fn the_biggest_book_fits_into_a_message() {
@@ -547,9 +585,13 @@ fn the_biggest_book_fits_into_a_message() {
     );
     let size = serde_json::to_string(&taken).unwrap().len();
     assert!(size < mphant_protocol::MAX_MESSAGE_BYTES * 9 / 10, "{size}");
-    let mut late = self::hub(&mac);
-    late.take(&taken, NOW);
-    assert_eq!(late.members().count(), MAX_MEMBERS);
+    let letter = serde_json::to_vec(&hub.vouching()).unwrap();
+    assert!(letter.len() < MAX_LETTER - BESIDE, "{}", letter.len());
+    for said in [taken, hub.vouching()] {
+        let mut late = self::hub(&mac);
+        late.take(&said, NOW);
+        assert_eq!(late.members().count(), MAX_MEMBERS);
+    }
 }
 
 /// At a hub that the thief shared first, nobody else is there without its word.
@@ -609,6 +651,11 @@ fn whoever_removed_a_thief_removes_what_it_left_at_a_hub() {
 fn a_maze_of_puppets_puts_nobody_out_and_takes_no_time() {
     for (layers, wide) in [(12, 2), (4, 8), (2, 15), (30, 1)] {
         let (mut mac, _, mut thief, mut hub) = stolen();
+        for _ in 0..4 {
+            mac.invites(&mut Dev::new("pad"));
+        }
+        hub.take(&mac.book.entries(), NOW);
+        let pads = ["pad"; 4];
         let mut last: Vec<Dev> = Vec::new();
         let mut said = Vec::new();
         let mut gone = Vec::new();
@@ -628,17 +675,32 @@ fn a_maze_of_puppets_puts_nobody_out_and_takes_no_time() {
         let since = std::time::Instant::now();
         hub.take(&said, NOW);
         hub.take(&gone, NOW);
-        assert_eq!(names(&hub), ["mac", "phone", "thief"]);
+        let all = [&["mac"], &pads[..], &["phone", "thief"]].concat();
+        assert_eq!(names(&hub), all, "{layers} × {wide}");
         mac.book.take(&hub.entries(), NOW);
         mac.removes(thief.id(), &[]);
         hub.take(&mac.book.entries(), NOW);
         thief.book.take(&hub.entries(), NOW);
         for book in [&hub, &mac.book, &after_restart(&hub)] {
-            assert_eq!(names(book), ["mac", "phone"], "{layers} × {wide}");
+            assert_eq!(names(book), all[..6], "{layers} × {wide}");
         }
         let took = since.elapsed();
         println!("{layers} × {wide}: {took:?}");
         assert!(took.as_secs() < 10, "{took:?}");
+    }
+}
+
+#[test]
+fn whoever_let_a_device_in_did_so_the_first_time() {
+    let (mut mac, mut phone) = (Dev::new("mac"), Dev::new("phone"));
+    mac.invites(&mut phone);
+    // It scans a second code, later.
+    let card = phone.said_card();
+    mac.book.let_in(&mac.me, &card, NOW + 1000);
+    phone.book.take(&mac.book.entries(), NOW + 1000);
+    for book in [&mac.book, &phone.book] {
+        assert_eq!(book.let_in_by(&phone.id()), Some((mac.id(), NOW)));
+        assert_eq!(book.let_in_by(&mac.id()), None);
     }
 }
 
@@ -822,6 +884,17 @@ fn a_flood_is_bounded_and_leaves_nothing() {
         let by = thief.id();
         Entry { said, by, sig }
     };
+    // Nor what nobody here can read, when it is that long.
+    let said = format!(
+        r#"{{"at":{NOW},"type":"later","x":"{}"}}"#,
+        "x".repeat(MAX_SAID)
+    );
+    let sig = thief.me.pair.sign(&[PURPOSE, said.as_bytes()].concat());
+    let of_later = Entry {
+        said,
+        by: thief.id(),
+        sig: STANDARD.encode(sig),
+    };
     let many: Vec<Entry> = (0..10_000).map(|_| machine("studio", NOW)).collect();
     assert!(!hub.take(&many, NOW).changed);
     for odd in [
@@ -832,6 +905,7 @@ fn a_flood_is_bounded_and_leaves_nothing() {
         machine("", NOW),
         machine("studio", NOW + DAY + 1),
         machine("studio", u64::MAX),
+        of_later,
     ] {
         assert!(!hub.take(&[odd], NOW).changed);
     }
