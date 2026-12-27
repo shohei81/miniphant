@@ -26,11 +26,13 @@ use crate::widgets;
 #[derive(Default)]
 pub struct ChatLog {
     pub messages: Vec<ChatMessage>,
-    /// False until a history arrived, so an empty one is not shown too early.
+    /// False until the conversation arrived, so an empty one is not shown too
+    /// early.
     pub loaded: bool,
     pub failure: Option<String>,
     /// The connection the history was asked for on.
     pub generation: u64,
+    /// While the history is awaited.
     arrived_while_loading: Option<Vec<ChatMessage>>,
     /// What the hub sends again after it had the messages forgotten, until it
     /// is all here.
@@ -83,13 +85,12 @@ impl ChatLog {
         true
     }
 
-    /// The messages are to be forgotten. Those that stay in the conversation
-    /// arrive again one by one, so the old ones are on show until they are in.
-    /// True when [`settle`](Self::settle) is to be called from now on.
+    /// The messages are to be forgotten, and a history that is still on its
+    /// way with them. Those that stay in the conversation arrive again one by
+    /// one, so the old ones are on show until they are in. True when
+    /// [`settle`](Self::settle) is to be called from now on.
     pub fn clear(&mut self) -> bool {
-        if let Some(arrived) = &mut self.arrived_while_loading {
-            arrived.clear();
-        }
+        self.arrived_while_loading = None;
         if let Some(again) = &mut self.again {
             again.messages.clear();
             again.goes_on = true;
@@ -110,17 +111,20 @@ impl ChatLog {
         if let Some(again) = self.again.take() {
             self.change();
             self.messages = again.messages;
+            self.loaded = true;
         }
         true
     }
 
     pub fn finish_loading(&mut self, history: Vec<ChatMessage>) {
+        let Some(arrived) = self.arrived_while_loading.take() else {
+            return;
+        };
         self.change();
-        self.again = None;
         self.messages = history;
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
-        for message in self.arrived_while_loading.take().unwrap_or_default() {
+        for message in arrived {
             let stale = self
                 .messages
                 .iter()
@@ -1197,7 +1201,7 @@ mod tests {
         let all: Vec<Block> = known[..same].iter().cloned().chain(more).collect();
         assert!(same < known.len());
         assert_eq!(all, blocks(&log, false));
-        log.finish_loading(Vec::new());
+        let log = self::log(Vec::new());
         assert_eq!(log.blocks_after(&known, false), (0, Vec::new()));
     }
 
@@ -1240,6 +1244,24 @@ mod tests {
         assert!(!log.settle());
         assert!(log.settle());
         assert!(log.messages.is_empty());
+    }
+
+    #[test]
+    fn a_history_from_before_a_conversation_began_anew_is_out_of_date() {
+        for comes_late in [false, true] {
+            let mut log = ChatLog::loading(1);
+            log.apply(message(8, Role::Agent, "Old"));
+            assert!(log.clear());
+            log.apply(message(1, Role::User, "New"));
+            if comes_late {
+                while !log.settle() {}
+            }
+            log.finish_loading(vec![message(7, Role::User, "Old")]);
+            while !log.settle() {}
+            let texts: Vec<_> = log.messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, ["New"], "late: {comes_late}");
+            assert!(log.loaded);
+        }
     }
 
     #[test]
