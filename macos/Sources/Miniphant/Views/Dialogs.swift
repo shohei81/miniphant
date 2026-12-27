@@ -52,7 +52,10 @@ struct CheckSheet: View {
             failure = nil
             do {
                 let check = try await machine.check()
-                if case .unreached = check { access = await model.access(to: machine) }
+                if case .unreached(_, let detail) = check {
+                    _ = explainFailure(said: detail)
+                    access = await model.access(to: machine)
+                }
                 found = check
             } catch {
                 let kept = isUnreached(error) ? await model.access(to: machine) : .free
@@ -93,7 +96,7 @@ struct CheckSheet: View {
                 )
                 .text(.body)
             }
-        case .unreached(let hints, let detail):
+        case .unreached(let hints, _):
             let advice = CheckAdvice.advice(
                 hints: hints.map(CheckAdvice.init), localNetworkAllowed: access == .free)
             if let said = advice.first, said.isFinal {
@@ -111,7 +114,6 @@ struct CheckSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Well(text: detail, maxLines: 4, wraps: true)
         }
     }
 

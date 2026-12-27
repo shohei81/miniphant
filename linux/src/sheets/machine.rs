@@ -8,6 +8,7 @@ use mphant_client::Route;
 use mphant_client::check::{Checked, Hint};
 
 use crate::app::App;
+use crate::hub;
 use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
 
@@ -125,7 +126,7 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
         }
         Checked::Unreached(unreached) => {
             let hints = &unreached.hints;
-            let mut lines = if let [hint @ (Hint::Revoked | Hint::Outdated)] = hints[..] {
+            let lines = if let [hint @ (Hint::Revoked | Hint::Outdated)] = hints[..] {
                 vec![widgets::error_line(&hint_text(hint, name)).upcast()]
             } else {
                 let mut lines: Vec<gtk::Widget> = vec![
@@ -142,7 +143,7 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
                 );
                 lines
             };
-            lines.push(wrapped(&unreached.detail, &["detail"]));
+            hub::other(&unreached.detail);
             lines
         }
     }
