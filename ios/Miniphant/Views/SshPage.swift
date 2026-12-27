@@ -241,6 +241,7 @@ struct SshPage: View {
     @ViewBuilder
     private var passwordField: some View {
         SecureField(text: $password) { Text("Password").foregroundStyle(Theme.tertiary) }
+            .accessibilityLabel("Password")
             .type(.content)
             .foregroundStyle(Theme.ink)
             .textContentType(.password)

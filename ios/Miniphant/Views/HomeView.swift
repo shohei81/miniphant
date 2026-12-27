@@ -126,7 +126,9 @@ struct HomeView: View {
                     ChipLabel(symbol: .server, leads: .chevronDown, selected: only != nil)
                 }
                 .plainMenu()
-                .accessibilityLabel("Machines")
+                .accessibilityLabel(
+                    only.flatMap(model.machine(id:)).map(model.name(of:))
+                        ?? String(localized: "All machines"))
             }
         }
         .sensoryFeedback(.selection, trigger: filter)

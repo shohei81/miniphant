@@ -226,6 +226,7 @@ struct QuestionCard: View {
             TextField(text: $words, axis: .vertical) {
                 Text("Your answer").foregroundStyle(Theme.tertiary)
             }
+            .accessibilityLabel("Your answer")
             .type(.content)
             .foregroundStyle(Theme.ink)
             .lineLimit(2...6)

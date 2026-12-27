@@ -722,6 +722,7 @@ struct FieldBox: View {
         HStack(spacing: Space.x10) {
             if searches { Icon(.search, size: 18).foregroundStyle(Theme.tertiary) }
             TextField(text: $text) { Text(placeholder).foregroundStyle(Theme.tertiary) }
+                .accessibilityLabel(placeholder)
                 .type(.content)
                 .foregroundStyle(Theme.ink)
                 .textInputAutocapitalization(.never)
