@@ -1,0 +1,19 @@
+# agy 1.6.4, low: the list of conversations
+reads Plain, input 2-11 dialog
+holds [null,null]
+cursor 11 41 default hidden faint
+alternate false
+title 
+---
+>
+────────────────────────────────────────────────────────────
+   CLI    Other   (tab to cycle)
+
+  Conversations
+  Type to search conversations...
+> [CURRENT] hello                      2 steps      just now
+
+Keyboard: enter Select  f2 Rename  f4 Delete  tab Switch Tab
+  esc Go back / Clear search
+
+                                        Gemini 4 Neon · high

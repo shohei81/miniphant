@@ -1,0 +1,19 @@
+# agy 1.6.4, low: asks whether a command may run
+reads Plain, input 0-11 dialog
+holds [null,null]
+cursor 10 55 default hidden
+alternate false
+title 
+---
+   touch made.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands
+that start with 'touch'
+  3. Yes, and always allow for commands that start with
+'touch' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                           Gemini 4 Neon · high

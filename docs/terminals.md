@@ -170,8 +170,11 @@ Vim mode the cursor is the terminal's own. That row has the model and its effort
 at the right. A `statusLine` command of your own takes the row's place; then the
 model comes from the conversation alone. How full the context is stands on the
 screen only when you have set it so. Its
-questions and lists take the field's place. Its first pages, for the colours and
-the terms, read as questions without choices: answer them in the terminal.
+questions take the field's place, its lists stand below it, and what it shows of
+your changes (`/diff`) has the whole screen. On a low one a list or a question
+leaves no room for the rest: then the keys it names tell it. Its first pages, for
+the colours and the terms, read as questions without choices: answer them in the
+terminal.
 
 **The input area** (`InputArea`) is the rows where the agent takes input, with
 whatever menu, picker or question is open there. It is `open` with any of

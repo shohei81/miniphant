@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the hooks there are
+reads Plain, input 10-20 dialog
+holds [null,null]
+cursor 20 0 default hidden faint
+alternate false
+title 
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Hooks
+   5 hook types
+
+ > PreToolUse      Before tool execution
+   PostToolUse     After tool execution
+   PreInvocation   Before each LLM invocation
+   PostInvocation  After each LLM invocation
+   Stop            When agent tries to exit
+
+   ↑/↓ Navigate · enter Select
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+

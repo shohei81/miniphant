@@ -2,7 +2,7 @@
 """Records the screens of an Antigravity CLI as fixtures of the hub's rules
 (`src/typing/agy.rs`), and a conversation of its (`src/transcript/agy.rs`):
 
-    AGY=…/agy crates/mphantd/tests/record-agy.py [look ... | session]
+    AGY=…/agy crates/mphantd/tests/record-agy.py [look | look/state ... | session]
 
 agy tidies up beside its own program and renews it, so a copy of it runs, with
 a home of its own, a key that is none, and a model that is scripted here: what
@@ -219,6 +219,12 @@ STATES = {
     "settings": ("the settings", sends("/config") + "until Agent Mode\nstill 400\n"),
     "rewind": ("the list of prompts to go back to", HELLO + sends("/rewind") + "until (current)\nstill 400\n"),
     "help": ("the keys there are", "type ?\nuntil Close\nstill 400\n"),
+    "resume": (
+        "the list of conversations",
+        HELLO + sends("/resume") + "until to search\nstill 500\n",
+    ),
+    "diff": ("what has changed", sends("/diff") + "until dismiss\nstill 400\n"),
+    "hooks": ("the hooks there are", sends("/hooks") + "until PreToolUse\nstill 400\n"),
 }
 INSERT = "until -- INSERT --\nstill 300\n"
 VIM = {
@@ -252,6 +258,7 @@ LOOKS = {
     "main": ({}, "100 30", STATES, list(STATES)),
     "full": ({"altScreenMode": "always"}, "100 30", STATES, FEW + ["done"]),
     "narrow": ({}, "46 34", STATES, FEW),
+    "low": ({}, "60 12", STATES, ["resume", "models", "permission"]),
     "vim": ({"editorMode": "vim", "vimInsertFirst": True}, "100 30", VIM, list(VIM)),
     "own": (OWN, "100 30", STATES, ["done", "permission"]),
     "first": ({}, "100 30", FIRST, list(FIRST)),
@@ -457,8 +464,9 @@ def main():
         OUT.write_text("one\n")
         subprocess.run(["git", "-C", HOME / "work", "init", "-q", "-b", "main"], check=True)
         jobs = []
-        for look in looks:
-            states = [None] if look == "session" else LOOKS[look][3]
+        for wanted in looks:
+            look, _, state = wanted.partition("/")
+            states = [None] if look == "session" else [state] if state else LOOKS[look][3]
             jobs += [(look, state) for state in states]
         with ThreadPoolExecutor(5) as pool:
             codes = list(pool.map(record, jobs))

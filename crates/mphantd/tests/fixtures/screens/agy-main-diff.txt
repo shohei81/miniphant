@@ -1,0 +1,37 @@
+# agy 1.6.4, main: what has changed
+reads Plain, input 0-8 dialog
+holds [null,null]
+cursor 7 80 default hidden
+alternate true
+title 
+---
+ Diff (git)  All Changes  Per Turn  Commit Tree
+   3 file(s) changed
+
+ > ? [Untracked] long.txt  +17
+   ? [Untracked] notes.txt  +1
+   ? [Untracked] other.txt  +1
+
+   ←/→ switch view · ↑/↓/j/k navigate · enter view diff · / search · esc dismiss
+                                                                                Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

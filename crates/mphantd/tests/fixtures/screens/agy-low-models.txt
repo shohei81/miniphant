@@ -1,0 +1,19 @@
+# agy 1.6.4, low: the list of models
+reads Plain, input 0-11 dialog
+holds [null,null]
+cursor 11 41 default hidden faint
+alternate false
+title 
+---
+          ────────────────────
+
+> Gemini 4 Neon     (current · 512K)
+
+  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸
+                low      medium      high       xhigh
+  [1-1 of 8 items]
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select
+  esc Go Back
+
+                                        Gemini 4 Neon · high

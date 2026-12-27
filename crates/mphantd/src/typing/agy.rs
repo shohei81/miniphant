@@ -84,14 +84,25 @@ pub(super) fn read(look: &Look) -> Field {
             return Field::dialog(last + 1, end);
         }
     }
-    // What it asks before it starts, and its help, have the screen for
-    // themselves.
-    let navigates = |row: &String| row.contains("↑/↓ Navigate");
-    if !cursor.visible && look.alternate && look.rows[..=end].iter().any(navigates) {
-        let top = look.rows.iter().position(|row| !row.is_empty());
+    // What it asks before it starts, its help and its changes have the screen
+    // for themselves. So has a list, where that leaves no room for the field:
+    // the rule below it may still be there.
+    let last = &look.rows[end.saturating_sub(HINTS)..=end];
+    if !cursor.visible && last.iter().any(|row| names_keys(row)) {
+        let first = || look.rows.iter().position(|row| !row.is_empty());
+        let top = rules().next().map(|rule| rule + 1).or_else(first);
         return Field::dialog(top.unwrap_or(0), end);
     }
     Field::unknown()
+}
+
+/// How far above the last row the keys may begin that work in a list.
+const HINTS: usize = 5;
+
+/// Whether `row` says which keys work in what has the place of the text field.
+fn names_keys(row: &str) -> bool {
+    let says = ["↑/↓ Navigate", "esc dismiss"];
+    row.starts_with("Keyboard:") || says.iter().any(|keys| row.contains(keys))
 }
 
 fn field(look: &Look, upper: usize, lower: usize, end: usize) -> Field {
@@ -135,16 +146,26 @@ fn field(look: &Look, upper: usize, lower: usize, end: usize) -> Field {
     }
 }
 
-/// Whether the dialog in `rows` is one in which it asks something. The user's
-/// own pickers have no title above a rule, and say which keys they take behind
-/// a word of their own.
-pub(crate) fn asks(rows: &[String]) -> bool {
+/// Whether the dialog that `field` is asks something. The user's own lists have
+/// no title above a rule: they stand below the text field, or say which keys
+/// they take behind a word of their own.
+pub(crate) fn asks(look: &Look, field: &Field) -> bool {
     const KEYS: &[&str] = &["enter Confirm", "enter Toggle", "enter Select"];
-    let titled = rows.get(1).is_some_and(|row| rule(row));
-    let keys = |row: &String| {
-        row.starts_with("  ") && !row.contains("Keyboard:") && KEYS.iter().any(|k| row.contains(k))
+    let Some(area) = field.area.filter(|area| area.dialog) else {
+        return false;
     };
-    titled || !rows.iter().any(|row| row.starts_with("Keyboard:")) && rows.iter().any(keys)
+    let (top, end) = (usize::from(area.top), usize::from(area.bottom));
+    let rows = &look.rows[top..=end];
+    if rows.get(1).is_some_and(|row| rule(row)) {
+        return true;
+    }
+    let lists =
+        top > 1 && across(look, top - 1) || rows.iter().any(|row| row.starts_with("Keyboard:"));
+    let keys = |row: &String| row.starts_with("  ") && KEYS.iter().any(|k| row.contains(k));
+    // What it asks before it starts has a screen of its own. On a low one the
+    // title is cut off, and only the turn that waits tells.
+    !lists
+        && (look.alternate && rows.iter().any(keys) || look.row(end).starts_with("esc to cancel"))
 }
 
 /// Where in a menu's row a command's name begins, if one does.

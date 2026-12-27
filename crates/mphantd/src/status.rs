@@ -173,7 +173,7 @@ fn pi(look: &Look, field: &Field, working: bool) -> (bool, bool) {
 
 /// Its title counts what other conversations of its ask, too.
 fn agy(look: &Look, field: &Field) -> (bool, bool) {
-    let asks = field.has_dialog() && agy_asks(dialog(look, field));
+    let asks = agy_asks(look, field);
     let does = |field: &AgentField| field.activity.is_some();
     (asks, field.agent.as_ref().is_some_and(does))
 }

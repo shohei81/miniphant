@@ -617,7 +617,7 @@ fn agy(rows: &[String]) -> Question {
             let file = above.iter().position(|line| !line.trim().is_empty());
             file.map(|file| (file + 1, hint))
         }
-        (Some(from), _) if title == Some("Command") => {
+        (Some(from), _) if title.is_none_or(|title| title == "Command") => {
             let to = above[from..].iter().position(|line| !quoted(line));
             Some((from, to.map_or(top, |len| from + len)))
         }
@@ -1328,6 +1328,19 @@ mod tests {
         for look in ["main", "full", "narrow", "own"] {
             approves(&format!("agy-{look}-permission"));
         }
+        // The title has no room.
+        reads(
+            "agy-low-permission",
+            &[
+                "Approval",
+                "text Run this command?",
+                "code touch made.txt",
+                "Allow Yes, run command: 1",
+                "AllowMore Yes, and always allow in this conversation for commands that start with 'touch': 2",
+                "AllowMore Yes, and always allow for commands that start with 'touch' (Persist to settings.json): 3",
+                "Deny No, cancel: 4",
+            ],
+        );
         reads(
             "agy-main-edit-permission",
             &[
