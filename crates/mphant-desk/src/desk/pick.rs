@@ -7,7 +7,7 @@ use super::connect::PAUSE;
 use super::run::Where;
 use super::start::{PARTS, part_of};
 use super::{Asks, Content, Desk, Land, Over, Prompt, label};
-use crate::command::Does;
+use crate::command::{self, Does, Spec};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
 use crate::picker::{Go, Kind, Line, Picker, Row, Said, Start, by_name, clean, short, shorter};
@@ -260,7 +260,7 @@ impl Desk {
                 self.sidebar.filter = prompt.text.clone();
                 self.keep_sidebar_cursor(0);
             }
-            Asks::Name(_) | Asks::Comment { .. } => {}
+            Asks::Name(_) | Asks::Tab | Asks::Comment { .. } => {}
         }
     }
 
@@ -293,7 +293,7 @@ impl Desk {
                 self.sidebar.filter = before;
                 self.keep_sidebar_cursor(0);
             }
-            Asks::Name(_) | Asks::Comment { .. } => {}
+            Asks::Name(_) | Asks::Tab | Asks::Comment { .. } => {}
         }
     }
 
@@ -310,6 +310,7 @@ impl Desk {
                 }
             }
             Asks::Filter { .. } => {}
+            Asks::Tab => self.name_tab(&prompt.text),
             Asks::Name(session) => {
                 let name = prompt.text.trim();
                 out.push(Effect::Rename {
@@ -545,8 +546,14 @@ impl Desk {
                 } else {
                     Vec::new()
                 };
+                let is_split = has_sessions && self.is_split();
+                if is_split {
+                    rows.extend(self.rows_for_split(&picker.query));
+                }
                 let open = rows.len();
-                rows.extend(self.conversation_rows(&picker.query, has_sessions));
+                if !is_split || !picker.query.is_empty() {
+                    rows.extend(self.conversation_rows(&picker.query, has_sessions));
+                }
                 let said = self.said_rows(&picker.said, &picker.query, &rows);
                 rows.extend(said);
                 if rows.len() > open {
@@ -620,6 +627,8 @@ impl Desk {
     /// Those that wait, then the ones the user was in last.
     fn session_rows(&self, query: &str) -> Vec<Row> {
         let current = self.pane().content.session();
+        let likely = self.is_split().then(|| self.meant_for_split()).flatten();
+        let likely = likely.filter(|_| query.is_empty());
         let alike = self.alike();
         let mut rows = Vec::new();
         for machine in &self.machines {
@@ -644,6 +653,7 @@ impl Desk {
                 }
                 let last_used = self.recent.iter().position(|other| *other == session);
                 let order = (
+                    likely != Some(&session),
                     info.status != Status::Blocked,
                     Reverse(found.score),
                     current == Some(&session),
@@ -665,6 +675,30 @@ impl Desk {
         }
         rows.sort_by_key(|(order, _)| *order);
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// What else can come into a window that was just split off.
+    fn rows_for_split(&self, query: &str) -> impl Iterator<Item = Row> {
+        let all = [
+            ("agent.new", "New session here", "ここで新しいセッション"),
+            ("terminal.new", "Shell here", "ここでシェル"),
+            ("session.resume", "Earlier conversations", "以前の会話"),
+        ];
+        all.into_iter()
+            .filter_map(move |(name, english, japanese)| {
+                let text = self.tr(english, japanese);
+                let found = fuzzy::find(query, text).or_else(|| fuzzy::find(query, english))?;
+                Some(Row {
+                    shown: PickerRow {
+                        text: text.into(),
+                        detail: self.keys_of(name).unwrap_or_default(),
+                        matched: found.at,
+                        icon: command::find(name).and_then(Spec::icon).map(Into::into),
+                        ..PickerRow::default()
+                    },
+                    go: Go::Command(name),
+                })
+            })
     }
 
     /// Searches the files for the query as it is now.
@@ -777,9 +811,15 @@ impl Desk {
             return;
         };
         self.find_since = None;
+        // The list is in the window it is for.
+        let place = match place {
+            Where::Right | Where::Below if self.is_split() => Where::Here,
+            place => place,
+        };
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
             (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),
+            (Go::Command(command), _) => self.execute(command, None, out),
             (Go::Session(session), _) => self.go_to_session(session, place, out),
             (Go::Conversation(machine, conversation), _) => {
                 self.resume(picker, machine, conversation, place, out);

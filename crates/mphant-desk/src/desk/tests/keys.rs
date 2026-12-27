@@ -352,9 +352,9 @@ fn a_sequence_that_leads_nowhere_is_dropped_whole() {
 #[test]
 fn control_may_still_be_held_after_ctrl_w() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    app.keys("<C-w><C-v>");
+    app.keys("<C-w><C-n>");
     assert_eq!(app.views(), ["1", "empty*"]);
-    app.keys("<C-w><C-h>");
+    app.keys("<C-w><C-k>");
     assert_eq!(app.views(), ["1*", "empty"]);
     app.keys("<C-w><C-c>");
     assert_eq!(app.views(), ["1*", "empty"], "as in Vim it closes nothing");
@@ -363,7 +363,7 @@ fn control_may_still_be_held_after_ctrl_w() {
 #[test]
 fn numbers_count_within_a_sequence() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    app.keys("<C-w>v<C-w>h");
+    app.keys("<C-w>n<C-w>L<C-w>h");
     let before = app.window().frame.width;
     app.keys("<C-w>10>");
     assert_eq!(app.window().frame.width, before + 100.0);

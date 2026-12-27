@@ -158,13 +158,15 @@ fn a_jump_to_another_window_leads_back_there() {
     assert_eq!(app.views(), ["1", "3*"]);
 
     // From another tab, too; and going there by hand is no jump.
+    app.runs("window.left");
     app.runs("tab.new");
+    app.goes_to(lab("7"));
     app.goes_to(mac("1"));
     assert_eq!(app.views(), ["1*", "3"]);
     app.runs("window.right");
     app.runs("window.left");
     app.runs("jump.back");
-    assert_eq!(app.views(), ["empty*"]);
+    assert_eq!(app.views(), ["7*"]);
     // A window that has closed is passed over.
     app.goes_to(mac("1"));
     app.runs("tab.2");
@@ -247,8 +249,16 @@ fn a_text_kept_by_an_older_version_leads_back_to_its_session() {
 /// Goes somewhere, one way or another. Some of them lead nowhere.
 fn go_somewhere(app: &mut App, dice: &mut Dice) {
     let sessions = [mac("1"), mac("2"), mac("3"), lab("7")];
+    let is_empty = app.window().view == View::Empty;
     match dice.roll(10) {
-        0..=2 => app.goes_to(sessions[dice.roll(4)].clone()),
+        0..=2 => {
+            let session = sessions[dice.roll(4)].clone();
+            // An empty window would take it from another one.
+            if !is_empty || app.desk.shows(&session).is_none() {
+                app.goes_to(session);
+            }
+        }
+        6 | 7 if is_empty => {}
         3 => app.does("diff.show"),
         4 => app.does("file.tree"),
         5 => app.does("session.overview"),
@@ -544,4 +554,166 @@ fn no_walk_ends_where_there_is_no_way_on() {
         let is_first = app.desk.panes.len() == 1;
         assert!(leads_on || is_first, "seed {seed}: {:?}", app.views());
     }
+}
+
+#[test]
+fn a_split_and_enter_put_the_last_two_side_by_side() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.goes_to(mac("2"));
+    app.says(&mac("2"), Typing::Normal);
+    app.runs("window.vsplit");
+    assert_eq!(app.views(), ["2", "empty*"]);
+    let picker = app.picker();
+    assert_eq!(picker.window, Some(app.focus()), "the list is in it");
+    let rows = app.rows();
+    assert_eq!(rows[0], "omp  miniphant", "though `3` waits");
+    assert_eq!(
+        rows[4..],
+        ["New session here", "Shell here", "Earlier conversations"]
+    );
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["2", "1*"]);
+    app.runs("jump.back");
+    assert_eq!(app.views(), ["2*", "1"]);
+}
+
+#[test]
+fn a_split_goes_again_when_nothing_is_chosen() {
+    let mut app = beside();
+    let frames = |app: &App| -> Vec<_> {
+        let windows = app.shown().windows.into_iter();
+        windows.map(|window| (window.id, window.frame)).collect()
+    };
+    let before = frames(&app);
+    app.runs("window.split");
+    assert_eq!(app.views(), ["1", "2", "empty*"]);
+    app.keys("<Esc>");
+    assert_eq!(
+        (app.views(), frames(&app)),
+        (vec!["1".into(), "2*".into()], before.clone())
+    );
+    // By the mouse, too, wherever it clicks.
+    app.runs("window.vsplit");
+    app.clicks(Click::Window {
+        window: 1,
+        part: Part::Terminal,
+    });
+    assert_eq!(app.views(), ["1*", "2"]);
+    app.runs("window.vsplit");
+    app.clicks(Click::Away);
+    assert_eq!(app.views(), ["1*", "2"]);
+    // One for a tab of its own leaves none here.
+    app.runs("window.vsplit");
+    app.types("train");
+    app.keys("<C-t>");
+    assert_eq!(app.views(), ["7*"]);
+    app.runs("tab.previous");
+    assert_eq!(app.views(), ["1*", "2"]);
+}
+
+#[test]
+fn what_is_chosen_for_a_window_comes_there_from_wherever_it_was() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("tab.new");
+    app.goes_to(mac("2"));
+    app.goes_to(mac("3"));
+    app.runs("tab.1");
+    app.runs("window.vsplit");
+    app.types("site");
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["1", "3*"]);
+    app.runs("tab.2");
+    assert_eq!(app.views(), ["2*"], "there is what was before");
+    app.runs("tab.1");
+    app.runs("window.vsplit");
+    app.types("dotfiles");
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["1", "3", "2*"]);
+    // That window began empty, so nothing is left of it.
+    assert_eq!(app.shown().tabs.len(), 1);
+
+    // A window with something in it goes where the session is.
+    app.runs("window.top");
+    app.goes_to(mac("3"));
+    assert_eq!(app.views(), ["1", "3*", "2"]);
+}
+
+#[test]
+fn a_split_takes_a_new_session_or_a_shell() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("window.vsplit");
+    app.types("shell here");
+    app.keys("<CR>");
+    assert!(matches!(
+        app.effects[..],
+        [Effect::Start { harness: None, .. }]
+    ));
+    assert_eq!(app.views(), ["1", "starting*"]);
+    app.runs("window.close");
+
+    app.runs("window.vsplit");
+    app.types("new session");
+    app.keys("<CR>");
+    assert_eq!(app.picker().title, "New session");
+    assert_eq!(app.views(), ["1", "empty*"]);
+    app.keys("<Esc>");
+    assert_eq!(app.views(), ["1*"], "that was all it was for");
+}
+
+#[test]
+fn windows_take_turns_and_grow_as_in_vim() {
+    let mut app = beside();
+    app.runs("window.vsplit");
+    app.types("train");
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["1", "2", "7*"]);
+    app.runs("window.exchange");
+    assert_eq!(app.views(), ["1", "7", "2*"]);
+    app.runs("window.rotate_down");
+    assert_eq!(app.views(), ["2*", "1", "7"]);
+    app.runs("window.rotate_up");
+    app.runs("window.top");
+    assert_eq!(app.views(), ["1*", "7", "2"]);
+    app.runs("window.bottom");
+    app.runs("window.widest");
+    let widths: Vec<_> = app.shown().windows.iter().map(|w| w.frame.width).collect();
+    assert_eq!(widths[..2], [120.0, 120.0]);
+    app.runs("window.new");
+    assert_eq!(app.views(), ["1", "7", "2", "empty*"]);
+    app.runs("window.rotate_down");
+    app.runs("window.top");
+    app.runs("window.rotate_down");
+    assert!(app.message().starts_with("There is nothing beside"));
+}
+
+#[test]
+fn a_split_with_the_session_before() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.goes_to(mac("2"));
+    app.runs("window.split_alternate");
+    assert_eq!(app.views(), ["2", "1*"]);
+}
+
+#[test]
+fn tabs_have_names_and_a_place() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("tab.new");
+    app.runs("tab.rename");
+    app.types("review");
+    app.keys("<CR>");
+    app.runs("tab.new");
+    let titles = |app: &App| -> Vec<String> {
+        let tabs = app.shown().tabs.into_iter();
+        tabs.map(|tab| tab.title).collect()
+    };
+    assert_eq!(titles(&app), ["miniphant", "review", "Empty"]);
+    app.runs("tab.2");
+    app.desk.move_tab(0);
+    let again = App::from(Desk::new(Some(&app.desk.save())));
+    assert_eq!(titles(&again), ["review", "miniphant", "Empty"]);
+    app.desk.name_tab("");
+    assert_eq!(titles(&app), ["Empty", "miniphant", "Empty"]);
+    app.runs("tab.only");
+    assert_eq!(app.views(), ["empty*"]);
+    assert_eq!(app.shown().tabs.len(), 1);
 }

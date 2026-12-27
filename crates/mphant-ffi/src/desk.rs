@@ -1560,6 +1560,9 @@ pub struct DeskPrompt {
 
 #[uniffi::remote(Record)]
 pub struct DeskPicker {
+    /// It is for this window, which was just split off: drawn in it, and the
+    /// window goes again when nothing is chosen.
+    pub window: Option<u32>,
     pub title: String,
     /// Stands right before the field, in its font: `:` for the command line,
     /// else empty.

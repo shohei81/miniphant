@@ -119,6 +119,35 @@ impl Node {
         }
     }
 
+    /// Moves the windows beside this one, and itself, on by one, the last to
+    /// the place of the first, or the other way. False when it stands alone or
+    /// when one of them is split.
+    fn rotate(&mut self, window: WindowId, back: bool) -> bool {
+        let Self::Split { parts, .. } = self else {
+            return false;
+        };
+        let is_it = |part: &Part| matches!(part.node, Self::Window(id) if id == window);
+        if !parts.iter().any(is_it) {
+            return parts.iter_mut().any(|part| part.node.rotate(window, back));
+        }
+        let nodes = parts.iter().map(|part| match part.node {
+            Self::Window(id) => Some(id),
+            Self::Split { .. } => None,
+        });
+        let Some(mut windows) = nodes.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        if back {
+            windows.rotate_left(1);
+        } else {
+            windows.rotate_right(1);
+        }
+        for (part, window) in parts.iter_mut().zip(windows) {
+            part.node = Self::Window(window);
+        }
+        true
+    }
+
     /// How many windows stand beside each other in it, or one below the
     /// other.
     fn span(&self, across: bool) -> usize {
@@ -545,6 +574,9 @@ fn rects(beside: bool, parts: &[Part], rect: Rect, space: &Space) -> Vec<Rect> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Tab {
     root: Node,
+    /// What the user calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     /// Its windows, the one that had the keyboard last first.
     recent: Vec<WindowId>,
     zoomed: bool,
@@ -554,6 +586,7 @@ impl Tab {
     fn new(window: WindowId) -> Self {
         Self {
             root: Node::Window(window),
+            name: None,
             recent: vec![window],
             zoomed: false,
         }
@@ -734,6 +767,21 @@ impl Layout {
         window
     }
 
+    /// Puts the current tab at this place among all.
+    pub fn move_tab(&mut self, to: usize) {
+        let tab = self.tabs.remove(self.current);
+        self.current = to.min(self.tabs.len());
+        self.tabs.insert(self.current, tab);
+    }
+
+    pub fn tab_name(&self, tab: usize) -> Option<&str> {
+        self.tabs[tab].name.as_deref()
+    }
+
+    pub fn name_tab(&mut self, name: Option<String>) {
+        self.tab_mut().name = name;
+    }
+
     /// Not for the only one.
     pub fn close_tab(&mut self, tab: usize) {
         if self.tabs.len() > 1 && tab < self.tabs.len() {
@@ -904,6 +952,63 @@ impl Layout {
                 },
             );
         });
+    }
+
+    /// The focused window and another one of its tab take each other's place.
+    /// The keyboard stays where it is, in the other one then.
+    pub fn exchange(&mut self, other: WindowId) {
+        let tab = self.tab_mut();
+        let window = tab.focus();
+        // No window has this number.
+        tab.root.renumber(window, 0);
+        tab.root.renumber(other, window);
+        tab.root.renumber(0, other);
+        tab.set_focus(other);
+    }
+
+    /// Moves the focused window and those beside it on by one. False when they
+    /// cannot.
+    pub fn rotate(&mut self, back: bool) -> bool {
+        let tab = self.tab_mut();
+        let window = tab.focus();
+        tab.zoomed = false;
+        tab.root.rotate(window, back)
+    }
+
+    /// Makes the focused window so many characters wide, or lines high; as many
+    /// as there is room for without a number.
+    pub fn resize(&mut self, wide: bool, to: Option<u32>) {
+        let (cell, head) = if wide {
+            (self.space.cell_width, 0.0)
+        } else {
+            (self.space.cell_height, HEAD)
+        };
+        let now = along(self.frame(self.focus()), wide) - head;
+        let to = to.map_or(f64::from(u16::MAX), f64::from);
+        self.grow(wide, to - now / cell);
+    }
+
+    /// The same windows as `before` had, and this one too.
+    pub fn is_only_split(&self, before: &Self, window: WindowId) -> bool {
+        let all = |layout: &Self| -> Vec<Vec<WindowId>> {
+            let tabs = layout.tabs.iter().map(Tab::windows);
+            tabs.map(|mut windows| {
+                windows.retain(|id| *id != window);
+                windows
+            })
+            .collect()
+        };
+        all(self) == all(before)
+    }
+
+    /// Goes back to how it was before a split. What was given a number since
+    /// keeps it for itself.
+    pub fn take_back(&mut self, before: Self) {
+        *self = Self {
+            last_id: self.last_id,
+            space: self.space,
+            ..before
+        };
     }
 
     /// Moves the focused window to a tab of its own, after this one.

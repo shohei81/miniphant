@@ -1041,7 +1041,7 @@ fn a_dialog_that_is_no_question_is_a_popup() {
     app.keys("j<Space><Esc>");
     app.waits();
     assert_eq!(app.got(), "1: j<Space><Esc>");
-    app.keys("<C-w>v");
+    app.keys("<C-w>n<C-w>L");
     assert_eq!(app.views(), ["1 chat", "empty*"]);
     app.keys("<C-w>h");
     assert_eq!(app.views(), ["1 chat*", "empty"]);
@@ -1376,7 +1376,7 @@ fn keys_are_not_held_for_good_when_nobody_says_what_the_agent_asks() {
         assert_eq!(app.views(), ["1 chat*"]);
         app.waits();
         assert_eq!(app.views(), ["1 chat", "empty*"], "it works everywhere");
-        app.keys("<C-w>h");
+        app.keys("<Esc>");
         assert_eq!(app.field(), "", "it was not meant for the composer");
         assert_eq!(app.got(), "", "nor is it known that it was for the agent");
         app.keys("x");

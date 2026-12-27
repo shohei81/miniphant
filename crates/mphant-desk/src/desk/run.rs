@@ -4,7 +4,7 @@ use super::compose::Draft;
 use super::end::End;
 use super::help::Listing;
 use super::past::Ended;
-use super::{Content, Desk, Land, Pane, Start, label};
+use super::{Asks, Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
@@ -250,16 +250,47 @@ impl Desk {
             "window.move_down" => self.layout.move_to(Side::Down),
             "window.move_up" => self.layout.move_to(Side::Up),
             "window.move_right" => self.layout.move_to(Side::Right),
-            "window.top"
-            | "window.bottom"
-            | "window.exchange"
-            | "window.rotate_down"
-            | "window.rotate_up"
-            | "window.tallest"
-            | "window.widest"
-            | "window.split_alternate"
-            | "window.new" => {}
-            "tab.first" | "tab.last" | "tab.only" | "tab.rename" | "tab.move" => {}
+            "window.top" => self.cycle(true, Some(1)),
+            "window.bottom" => self.cycle(true, Some(u32::MAX)),
+            "window.exchange" => self.exchange(count),
+            "window.rotate_down" | "window.rotate_up" => {
+                let back = command == "window.rotate_up";
+                if !(0..times.min(99)).all(|_| self.layout.rotate(back)) {
+                    let text = self.tr(
+                        "There is nothing beside this window alone to take turns with",
+                        "このウィンドウと入れ替えられるウィンドウが隣にありません",
+                    );
+                    self.say(text, false);
+                }
+            }
+            "window.tallest" => self.layout.resize(false, count),
+            "window.widest" => self.layout.resize(true, count),
+            "window.split_alternate" => match self.session_before() {
+                Some(before) => {
+                    if self.window_for(Where::Below).is_some() {
+                        self.go_to_session(before, Where::Here, out);
+                    }
+                }
+                None => self.no_alternate(),
+            },
+            "window.new" => {
+                if self.window_for(Where::Below).is_some() {
+                    self.pane_mut().split = false;
+                }
+            }
+            "tab.first" => self.select_tab(0),
+            "tab.last" => self.select_tab(self.layout.tab_count() - 1),
+            "tab.only" => {
+                let current = self.layout.current();
+                let tabs = (0..self.layout.tab_count()).rev();
+                tabs.filter(|tab| *tab != current)
+                    .for_each(|tab| self.close_tab(tab));
+            }
+            "tab.rename" => {
+                let name = self.layout.tab_name(self.layout.current());
+                self.prompt(Asks::Tab, name.unwrap_or_default().into());
+            }
+            "tab.move" => self.move_tab(count.map_or(usize::MAX, |to| to as usize)),
             "jump.back" | "jump.forward" => self.walk(command == "jump.forward", times, out),
             "mark.set" | "mark.go" => self.await_mark(command),
             "window.wider" => self.layout.grow(true, f64::from(times)),
@@ -528,28 +559,91 @@ impl Desk {
         window
     }
 
-    /// The same text once more; a session is not shown twice.
-    fn split_view(&mut self, place: Where, out: &mut Vec<Effect>) {
+    /// `<C-w>x`: this window and the next one, or the one of that number, take
+    /// each other's place.
+    fn exchange(&mut self, count: Option<u32>) {
+        let windows = self.layout.windows_of(self.layout.current());
+        let focus = self.layout.focus();
+        let at = windows.iter().position(|id| *id == focus).unwrap_or(0);
+        let last = windows.len() - 1;
+        let other = match count {
+            Some(number) => (number.max(1) as usize - 1).min(last),
+            None if at < last => at + 1,
+            None => at.saturating_sub(1),
+        };
+        if other != at {
+            self.layout.exchange(windows[other]);
+        }
+    }
+
+    /// Puts the current tab at this place, from 0.
+    pub(super) fn move_tab(&mut self, to: usize) {
+        self.layout.move_tab(to);
+    }
+
+    /// Names the current tab; without a name it is called after what is in it.
+    pub(super) fn name_tab(&mut self, name: &str) {
+        let name = name.trim();
+        let name = (!name.is_empty()).then(|| name.to_string());
+        self.layout.name_tab(name);
+    }
+
+    /// The window with the keyboard was split off, and nothing is in it yet.
+    pub(super) fn is_split(&self) -> bool {
+        self.is_free() && self.pane().split && self.pane().problem.is_none()
+    }
+
+    /// A window that was split off goes again when nothing was chosen for it.
+    pub(super) fn take_back_split(&mut self) {
+        if self.over.is_some() {
+            return;
+        }
+        let before = self.unsplit.take();
+        let is_idle = |pane: &Pane| {
+            pane.split
+                && pane.content == Content::Empty
+                && pane.starting.is_none()
+                && pane.problem.is_none()
+        };
+        let idle = self.panes.iter().filter(|(_, pane)| is_idle(pane));
+        let idle: Vec<WindowId> = idle.map(|(window, _)| *window).collect();
+        for window in idle {
+            match &before {
+                Some((split, layout))
+                    if *split == window
+                        && self.layout.focus() == window
+                        && self.layout.is_only_split(layout, window) =>
+                {
+                    self.layout.take_back(layout.clone());
+                    self.panes.remove(&window);
+                }
+                _ => self.close_window(window),
+            }
+        }
+    }
+
+    /// Splits the window: the same text once more, or beside anything else a list
+    /// of what can come there.
+    pub(super) fn split_view(&mut self, place: Where, out: &mut Vec<Effect>) {
         let pane = self.pane();
         let copy = match &pane.content {
             Content::Text(view) => Some((view.clone(), pane.text.clone(), pane.name.clone())),
             _ => None,
         };
+        let before = self.layout.clone();
         let Some(window) = self.window_for(place) else {
             return;
         };
-        if let Some((view, text, name)) = copy {
-            if text.is_none() && Content::Text(view.clone()).is_loaded() {
-                out.push(Effect::Load {
-                    window,
-                    view: view.clone(),
-                });
-            }
-            let pane = self.pane_mut();
-            pane.text = text;
-            pane.name = name;
-            pane.content = Content::Text(view);
+        let Some((view, text, name)) = copy else {
+            self.unsplit = Some((window, before));
+            return self.pick_session(out);
+        };
+        let content = Content::Text(view.clone());
+        if text.is_none() && content.is_loaded() {
+            out.push(Effect::Load { window, view });
         }
+        let pane = self.pane_mut();
+        (pane.content, pane.text, pane.name) = (content, text, name);
     }
 
     /// `<C-w>c`: closes what has the keyboard.
@@ -797,16 +891,17 @@ impl Desk {
             .map(|(machine, info)| SessionRef::of(machine, info))
     }
 
-    /// Goes to the window that shows the session, or shows it. Never starts
-    /// one.
+    /// Goes to the window that shows the session, or shows it. An empty window,
+    /// or one that was just split off, takes it from there. Never starts one.
     pub(super) fn go_to_session(
         &mut self,
         session: SessionRef,
         place: Where,
-        _out: &mut Vec<Effect>,
+        out: &mut Vec<Effect>,
     ) {
         self.sidebar.focused = false;
         let content = Content::Session(session);
+        let focus = self.layout.focus();
         let shows = |window: &WindowId| self.panes[window].content == content;
         let open = match place {
             Where::Here => self.windows_from_here().find(shows),
@@ -817,7 +912,12 @@ impl Desk {
             }
             Where::Tab => None,
         };
-        if let Some(window) = open {
+        // What is chosen for a window comes there, wherever it was.
+        let fills = place == Where::Here && (self.is_free() || self.pane().split);
+        if let Some(window) = open.filter(|window| fills && *window != focus) {
+            self.give_up(window, out);
+            self.go_in(focus, content);
+        } else if let Some(window) = open {
             self.jump_to(window);
         } else if let Some(window) = self.window_for(place) {
             self.go_in(window, content);

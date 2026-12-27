@@ -17,9 +17,9 @@ fn two() -> App {
 #[test]
 fn the_keyboard_moves_as_in_vim() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    app.keys("<C-w>v");
+    app.keys("<C-w>n<C-w>L");
     assert_eq!(app.views(), ["1", "empty*"]);
-    app.keys("<C-w>s");
+    app.keys("<C-w>n");
     assert_eq!(app.views(), ["1", "empty", "empty*"]);
     app.keys("<C-w>k");
     assert_eq!(app.views(), ["1", "empty*", "empty"]);
@@ -369,7 +369,7 @@ fn a_shell_starts_in_the_folder_of_the_session() {
 #[test]
 fn an_empty_window_starts_things_where_the_user_was_last() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    app.keys("<C-w>v<Space>tn");
+    app.keys("<C-w>n<Space>tn");
     assert!(matches!(
         &app.effects[..],
         [Effect::Start { cwd, .. }] if cwd == "/Users/me/repo/miniphant"
@@ -517,7 +517,7 @@ fn a_conversation_is_chosen_for_each_session() {
 #[test]
 fn the_keyboard_moves_between_a_conversation_and_its_field_first() {
     let mut app = App::on(mac("1"), Typing::Normal);
-    app.keys("<C-w>s<C-w>k<Space>ac");
+    app.keys("<C-w>n<C-w>k<Space>ac");
     assert_eq!(app.window().part, Part::Composer);
     app.keys("<C-w>k");
     assert_eq!(app.window().part, Part::Reading);
@@ -564,7 +564,7 @@ fn a_sidebar_at_the_right_is_right_of_all_windows() {
     };
     assert!(written.contains("\nsidebar = \"right\"\n"), "{written}");
     assert!(app.shown().sidebar.right);
-    app.keys("<C-w>v<C-w>h<C-w>h");
+    app.keys("<C-w>n<C-w>L<C-w>h<C-w>h");
     assert!(!app.shown().sidebar.focused);
     app.keys("<C-w>l<C-w>l");
     assert!(app.shown().sidebar.focused);

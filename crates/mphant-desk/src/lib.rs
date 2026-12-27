@@ -1714,6 +1714,9 @@ pub struct Prompt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picker {
+    /// It is for this window, which was just split off: drawn in it, and the
+    /// window goes again when nothing is chosen.
+    pub window: Option<WindowId>,
     pub title: String,
     /// Stands right before the field, in its font: `:` for the command line,
     /// else empty.

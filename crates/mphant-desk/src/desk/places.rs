@@ -458,22 +458,41 @@ impl Desk {
     /// The session that was in this window before the one that is, else the one
     /// the user was in last.
     pub(super) fn session_before(&self) -> Option<SessionRef> {
-        let pane = self.pane();
+        self.sessions_before(self.layout.focus()).next().cloned()
+    }
+
+    fn sessions_before(&self, window: WindowId) -> impl Iterator<Item = &SessionRef> {
+        let pane = &self.panes[&window];
         let here = pane.content.session();
         let before = pane.jumps.before.iter().chain(&self.recent);
-        let mut before = before.filter(|session| Some(*session) != here);
-        before.find(|of| self.info(of).is_some()).cloned()
+        before.filter(move |of| Some(*of) != here && self.info(of).is_some())
+    }
+
+    /// What likely comes into a window that was just split off: the session that
+    /// was in the one beside it before, if it is not on show here.
+    pub(super) fn meant_for_split(&self) -> Option<&SessionRef> {
+        let from = self.came_from(self.layout.focus())?;
+        let mut before = self.sessions_before(from);
+        before.find(|session| {
+            let window = self.layout.focus();
+            self.beside(window, &Content::Session((*session).clone()))
+                .is_none()
+        })
+    }
+
+    pub(super) fn no_alternate(&mut self) {
+        let text = self.tr(
+            "No other session was here",
+            "ほかのセッションはまだ開いていません",
+        );
+        self.say(text, false);
     }
 
     /// `<C-^>`: to the session that was here before, at the place it was left.
     pub(super) fn alternate(&mut self, out: &mut Vec<Effect>) {
         self.sidebar.focused = false;
         let Some(session) = self.session_before() else {
-            let text = self.tr(
-                "No other session was here",
-                "ほかのセッションはまだ開いていません",
-            );
-            return self.say(text, false);
+            return self.no_alternate();
         };
         let window = self.layout.focus();
         let jumps = &self.pane().jumps;

@@ -984,7 +984,8 @@ impl Desk {
                     out.push(Effect::Rename { session, name });
                 }
             }
-            Order::NameTab(_) | Order::MoveTab(_) => {}
+            Order::NameTab(name) => self.name_tab(&name),
+            Order::MoveTab(to) => self.move_tab(to as usize),
             Order::Help(word) => self.help_with(&word, out),
             Order::Line(number) => self.execute("read.bottom", number, out),
             Order::NoMarks => self.marks = false,

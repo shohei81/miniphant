@@ -132,6 +132,9 @@ pub struct Desk {
     recent: Vec<SessionRef>,
     /// The windows the user was in, the last one first.
     visited: Vec<WindowId>,
+    /// A window that was split off for what is chosen now, and how the windows
+    /// stood before.
+    unsplit: Option<(WindowId, Layout)>,
     /// What the user has marked, by the letter.
     places: BTreeMap<char, Spot>,
     /// How many tabs there is room for, and the first one on show.
@@ -503,6 +506,8 @@ enum Asks {
         before: String,
     },
     Name(SessionRef),
+    /// The name of the current tab.
+    Tab,
     /// What the user says to a quote, both for the message to this agent.
     Comment {
         to: SessionRef,
@@ -646,6 +651,7 @@ impl Desk {
             starts: Vec::new(),
             recent: saved.recent,
             visited: Vec::new(),
+            unsplit: None,
             places: saved.places,
             tabs_room: None,
             first_tab: 0,
@@ -1338,6 +1344,7 @@ impl Desk {
 
     /// What follows from where the keyboard is now.
     fn tidy(&mut self) {
+        self.take_back_split();
         self.watch_card();
         self.tidy_composers();
         if !self.sidebar.focused {
@@ -1358,6 +1365,7 @@ impl Desk {
                 if let Some(text) = &mut pane.text {
                     text.unselect();
                 }
+                pane.split &= window == focus;
             }
         }
         self.focused = focus;

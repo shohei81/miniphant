@@ -342,7 +342,10 @@ impl Desk {
                 let head = self.head(focused);
                 Tab {
                     icon: head.icon.clone(),
-                    title: tab_title(&focused.content, head),
+                    title: match self.layout.tab_name(tab) {
+                        Some(name) => name.into(),
+                        None => tab_title(&focused.content, head),
+                    },
                     current: tab == self.layout.current(),
                     shown: shown.contains(&tab),
                     waiting: held.iter().any(waits),
@@ -523,6 +526,7 @@ impl Desk {
                 Asks::Search { back: true, .. } => "?",
                 Asks::Search { .. } | Asks::Filter { .. } => "/",
                 Asks::Name(_) => self.tr("Name", "名前"),
+                Asks::Tab => self.tr("Name of the tab", "タブの名前"),
                 Asks::Comment { .. } => self.tr("Comment", "コメント"),
             }
             .into(),
@@ -605,6 +609,7 @@ impl Desk {
             row.detail = self.tr("Connecting…", "接続中…").into();
         }
         Some(Picker {
+            window: self.is_split().then(|| self.layout.focus()),
             title,
             prefix: if matches!(picker.kind, Kind::Line(_)) {
                 ":"

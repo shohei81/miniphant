@@ -96,9 +96,8 @@ fn what_was_typed_out_of_habit_runs_what_it_says() {
     // On a card that asks, it answered; in the composer, it sent.
     for keys in [":q<CR>", ":wq<CR>", ":x<CR>"] {
         let mut app = App::talk();
-        app.runs("window.vsplit");
-        app.keys("<Esc>");
-        app.desk.open(mac("1"));
+        app.runs("window.new");
+        app.runs("window.up");
         app.terminal(&mac("1"), info(input(20, 28, true)));
         app.desk.set_question(&mac("1"), Some(question("a")));
         assert_eq!(app.hits(keys), [], "{keys}");
