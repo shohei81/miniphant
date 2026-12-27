@@ -43,7 +43,8 @@ struct SessionPage: View {
                 case .changes:
                     DiffView(machine: machine, session: session)
                 default:
-                    SessionTerminalPage(model: model, machine: machine, session: session, open: open)
+                    SessionTerminalPage(
+                        model: model, machine: machine, session: session, open: open)
                 }
             } else {
                 Color.clear
@@ -81,14 +82,18 @@ struct SessionMenu: View {
                 .disabled(!controls)
                 Button("Agent’s screen", symbol: .appWindow) { model.path.append(.terminal(ref)) }
                 let messages = machine.sessionChat(for: session.id).messages
-                Button { model.path.append(.execution(ref)) } label: {
+                Button {
+                    model.path.append(.execution(ref))
+                } label: {
                     Text("Execution")
                     // Nothing to count until the conversation was read.
                     if !messages.isEmpty { Text(verbatim: stepCount(messages)) }
                     Image(menu: .activity)
                 }
                 if machine.hubProtocol >= 21 {
-                    Button { model.path.append(.subagents(ref)) } label: {
+                    Button {
+                        model.path.append(.subagents(ref))
+                    } label: {
                         Text("Subagents")
                         if session.subagents > 0 { Text(verbatim: "\(session.subagents)") }
                         Image(menu: .bot)
@@ -96,7 +101,9 @@ struct SessionMenu: View {
                 }
             }
             Button("Files", symbol: .folder) { model.path.append(.files(ref)) }
-            Button { model.path.append(.changes(ref)) } label: {
+            Button {
+                model.path.append(.changes(ref))
+            } label: {
                 Text("Changes")
                 if let changes = session.changes, changes.files > 0 {
                     Text(verbatim: "+\(changes.added) −\(changes.removed)")
@@ -325,6 +332,7 @@ private struct ConversationPage: View {
                 activity: live.state?.agent?.activity, opensSteps: model.preferences.opensSteps,
                 answers: reader.answers,
                 draft: draft,
+                writes: machine.control,
                 takeBack: connected
                     ? nil
                     : { message in Task { await model.takeBack(message, to: ref, on: machine) } },
@@ -367,7 +375,8 @@ private struct ConversationPage: View {
         .measuresTerminal(live, fontSize: model.preferences.terminalFontSize, room: $room)
         .showsLive(
             open, colors: ground.terminal, connected: connected,
-            renewals: model.renewals[machine.id] ?? 0)
+            renewals: model.renewals[machine.id] ?? 0
+        )
         .onAppear { live.fit(false) }
     }
 
@@ -408,7 +417,9 @@ private struct ConversationPage: View {
     private var sheetShown: Binding<Bool> {
         Binding(
             get: {
-                guard dialog != nil, !open.hidesDialog, !showsAgent, step == nil else { return false }
+                guard dialog != nil, !open.hidesDialog, !showsAgent, step == nil else {
+                    return false
+                }
                 return showsCard ? open.wantsDialog : true
             },
             set: { shown in

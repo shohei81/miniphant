@@ -2951,6 +2951,16 @@
         }
       }
     },
+    "No messages" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージなし"
+          }
+        }
+      }
+    },
     "No output" : {
       "localizations" : {
         "ja" : {

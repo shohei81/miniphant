@@ -264,7 +264,7 @@ fun SubagentScreen(
                         messages.orEmpty(),
                         search,
                         rememberLazyListState(),
-                        empty = stringResource(R.string.session_chat_empty),
+                        empty = stringResource(R.string.session_chat_none),
                         Modifier.weight(1f),
                         below = if (says) 1 else 0,
                         running = working,

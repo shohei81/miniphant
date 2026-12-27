@@ -30,6 +30,7 @@
     <string name="prompt_hint">Message %1$s</string>
     <string name="session_chat_loading">Reading the conversation…</string>
     <string name="session_chat_empty">Write the first message</string>
+    <string name="session_chat_none">No messages</string>
     <string name="session_working">%1$s is working</string>
     <string name="send">Send</string>
     <string name="composer_more">More</string>

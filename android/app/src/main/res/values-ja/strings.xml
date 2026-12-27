@@ -30,6 +30,7 @@
     <string name="prompt_hint">%1$sへのメッセージ</string>
     <string name="session_chat_loading">会話を読み込んでいます…</string>
     <string name="session_chat_empty">最初のメッセージをどうぞ</string>
+    <string name="session_chat_none">メッセージなし</string>
     <string name="session_working">%1$sが作業中</string>
     <string name="send">送信</string>
     <string name="composer_more">その他</string>

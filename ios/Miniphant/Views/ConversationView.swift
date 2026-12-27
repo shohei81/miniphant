@@ -171,6 +171,8 @@ struct ConversationView: View {
     var answers: [Answer] = []
     /// What is on its way into the conversation.
     var draft: Draft?
+    /// The user can write into it from here.
+    var writes = false
     /// Puts one that waits for the connection back into the composer; `nil`
     /// while there is one.
     var takeBack: ((Outgoing) -> Void)?
@@ -207,7 +209,7 @@ struct ConversationView: View {
                                 LoadingLine(text: "Reading the conversation…")
                             }
                         } else if chat.messages.isEmpty, outgoing.isEmpty {
-                            Text("Write the first message")
+                            Text(writes ? "Write the first message" : "No messages")
                                 .type(.control).foregroundStyle(Theme.secondary)
                         }
                         ForEach(entries) { entry in
