@@ -62,6 +62,22 @@ class DraftTest {
     }
 
     @Test
+    fun an_app_that_ends_keeps_what_was_attached() {
+        val there = KeptFile("1", "plan.png", "/tmp/plan.png")
+        val onItsWay = KeptFile("2", "notes.txt", null)
+        val again = Draft(Kept("look", files = listOf(there, onItsWay)))
+        assertEquals("/tmp/plan.png\nlook", again.prompt)
+        // The second has yet to arrive.
+        assertFalse(again.complete)
+        assertEquals(Kept("look", files = listOf(there, onItsWay)), again.kept())
+        // What waits for its machine has its files with it, and not as words.
+        again.attachments.removeAt(1)
+        again.sent(1uL, null)
+        assertEquals(Kept("look", cameBack = true, files = listOf(there)), again.kept())
+        assertFalse(Kept("", files = listOf(there)).empty)
+    }
+
+    @Test
     fun a_connection_that_is_given_up_gives_back_what_it_was_to_send() {
         send(1, "one")
         draft.giveUp()

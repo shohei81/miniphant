@@ -523,6 +523,7 @@ private fun ConversationScreen(
             }
             covered.value = covers
         }
+        LaunchedEffect(key) { drafts.keepWhileWriting(key) }
         val asksFirst = stringResource(R.string.session_asks_first)
         val late = stringResource(R.string.unsent_late)
         val unknown = stringResource(R.string.unsent_unknown)

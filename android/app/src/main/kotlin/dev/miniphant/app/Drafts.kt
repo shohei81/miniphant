@@ -9,13 +9,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -31,9 +36,12 @@ private const val MAX_BYTES = 32 * 1024 * 1024
 
 private const val PREVIEW_PX = 384
 
-/** A file of this phone on its way to a machine, for an agent to read there. */
+/** How long what is typed may wait to be on the disk. */
+private const val KEEP_MILLIS = 1_000L
+
+/** A file of this phone on its way to a machine, for an agent to read there. The app has a copy of it, under its [id], until it was sent. */
 @Stable
-class Attachment(val id: Long, val uri: Uri, val name: String) {
+class Attachment(val id: String, name: String, there: String? = null) {
     sealed interface State {
         data object Sending : State
 
@@ -44,7 +52,9 @@ class Attachment(val id: Long, val uri: Uri, val name: String) {
         data object Failed : State
     }
 
-    var state by mutableStateOf<State>(State.Sending)
+    var name by mutableStateOf(name)
+        internal set
+    var state by mutableStateOf(there?.let(State::There) ?: State.Sending)
     var preview by mutableStateOf<Bitmap?>(null)
 
     /** In bytes, once it was read. */
@@ -68,14 +78,19 @@ data class Outgoing(
     val sent: Boolean = false,
 )
 
-/** What is kept of a draft over the end of the app: the text, whether it [cameBack], and why if the user was not told yet. */
-data class Kept(val text: String, val why: Unsent? = null, val cameBack: Boolean = why != null)
+/** An [Attachment] as it is kept: [there] is where it is on its machine, once it is. */
+data class KeptFile(val id: String, val name: String, val there: String?)
+
+/** What is kept of a draft over the end of the app: the text and the files, whether it [cameBack], and why if the user was not told yet. */
+data class Kept(val text: String, val why: Unsent? = null, val cameBack: Boolean = why != null, val files: List<KeptFile> = emptyList()) {
+    val empty: Boolean get() = text.isBlank() && files.isEmpty()
+}
 
 /** What the user is about to send to one session, and what they sent that the hub has not answered yet. */
 @Stable
 class Draft(kept: Kept = Kept("")) {
     var text by mutableStateOf(kept.text)
-    val attachments = mutableStateListOf<Attachment>()
+    val attachments = mutableStateListOf<Attachment>().apply { addAll(kept.files.map { Attachment(it.id, it.name, it.there) }) }
 
     /** What was sent and the hub has not answered yet, in order. */
     var waiting by mutableStateOf(emptyList<Outgoing>())
@@ -155,10 +170,14 @@ class Draft(kept: Kept = Kept("")) {
 
     /** What the draft is when the app starts again now. */
     fun kept() = Kept(
-        joined(waiting.map { it.prompt } + prompt),
+        joined(waiting.map { it.text } + text),
         if (waiting.any { it.sent }) Unsent.Unknown else returned,
         cameBack || waiting.isNotEmpty(),
+        files.map { KeptFile(it.id, it.name, (it.state as? Attachment.State.There)?.path) },
     )
+
+    /** All that may be sent from here yet. */
+    val files: List<Attachment> get() = waiting.flatMap { it.files } + attachments
 
     /**
      * What was sent and is not in the conversation [messages], in order: each
@@ -201,8 +220,9 @@ fun promptOf(paths: List<String>, text: String): String =
 /**
  * The drafts of all sessions. They belong to the process: leaving a session
  * keeps what was typed, and a file goes on to its machine meanwhile. Their
- * text, and what waits for a machine that is away, is on the disk as well, as
- * Android ends the app without a word. Used on the main thread alone.
+ * text and files, and what waits for a machine that is away, are on the disk
+ * as well, as Android ends the app without a word. Used on the main thread
+ * alone.
  */
 class Drafts(
     private val context: Context,
@@ -217,13 +237,20 @@ class Drafts(
     )
     private val drafts = saved.value.mapValuesTo(HashMap()) { (_, kept) -> Draft(kept) }
     private val listeners = HashMap<SessionKey, Listener>()
-    private val ids = AtomicLong()
+
+    /** The copies of the files, each under the id of its attachment: Android lets the app read what was picked only while it runs. */
+    private val copies = File(context.noBackupFilesDir, "attached").apply { mkdirs() }
 
     /** What came back from sessions that have ended, to which nothing leads any more. */
     var stranded by mutableStateOf(emptyMap<SessionKey, Draft>())
         private set
 
     init {
+        for ((session, draft) in drafts) {
+            for (file in draft.attachments) {
+                send(file, session.machineId, from = null) { if (file.state == Attachment.State.Sending) file.state = Attachment.State.Failed }
+            }
+        }
         scope.launch(Dispatchers.Main) { hubs.machines.collect(::sort) }
     }
 
@@ -262,9 +289,24 @@ class Drafts(
     /** Has on the disk what is written and what waits now. */
     fun keep() {
         val machines = hubs.machines.value
-        val kept = drafts.mapValues { it.value.kept() }.filter { (session, kept) -> kept.text.isNotBlank() && (kept.cameBack || machines.mayHave(session)) }
+        val kept = drafts.mapValues { it.value.kept() }.filter { (session, kept) -> !kept.empty && (kept.cameBack || machines.mayHave(session)) }
         if (kept != saved.value) saved.value = kept
+        val used = drafts.values.flatMapTo(HashSet()) { draft -> draft.files.map { it.id } }
+        for (copy in copies.list().orEmpty()) if (copy !in used) File(copies, copy).delete()
         sort(machines)
+    }
+
+    /** Has what is written to [session] on the disk while it is being written: the app may end in the middle of it. */
+    suspend fun keepWhileWriting(session: SessionKey) {
+        val draft = of(session)
+        try {
+            snapshotFlow { draft.kept() }.drop(1).conflate().collect {
+                keep()
+                delay(KEEP_MILLIS)
+            }
+        } finally {
+            keep()
+        }
     }
 
     /** Writes what was written to the session [from] into the composer of [to]. */
@@ -273,11 +315,10 @@ class Drafts(
         val left = drafts.remove(from) ?: return
         val draft = of(to)
         draft.takeOver(left.text)
-        if (from.machineId == to.machineId) {
-            draft.attachments.addAll(0, left.attachments)
-        } else {
+        draft.attachments.addAll(0, left.attachments)
+        if (from.machineId != to.machineId) {
             // They are on the other machine: this one gets them, too.
-            for (file in left.attachments) attach(draft, to.machineId, file.uri) {}
+            for (file in left.attachments) retry(draft, file, to.machineId) {}
         }
         keep()
     }
@@ -306,9 +347,9 @@ class Drafts(
 
     /** Attaches the file [uri] to [draft] and sends it to the machine. [refused] hears why it cannot be. */
     fun attach(draft: Draft, machineId: String, uri: Uri, refused: (String) -> Unit) {
-        val attachment = Attachment(ids.incrementAndGet(), uri, nameOf(uri))
+        val attachment = Attachment(UUID.randomUUID().toString(), nameOf(uri))
         draft.attachments += attachment
-        send(attachment, machineId) { problem ->
+        send(attachment, machineId, uri) { problem ->
             draft.attachments -= attachment
             refused(problem)
         }
@@ -319,11 +360,14 @@ class Drafts(
         draft.attachments -= attachment
     }
 
-    fun retry(draft: Draft, attachment: Attachment, machineId: String, refused: (String) -> Unit) =
-        send(attachment, machineId) { problem ->
+    fun retry(draft: Draft, attachment: Attachment, machineId: String, refused: (String) -> Unit) {
+        attachment.job?.cancel()
+        attachment.state = Attachment.State.Sending
+        send(attachment, machineId, from = null) { problem ->
             draft.attachments -= attachment
             refused(problem)
         }
+    }
 
     /** Puts the file [uri] on the machine and returns where it is there. */
     @Throws(HubException::class, IOException::class)
@@ -333,13 +377,23 @@ class Drafts(
         return hubs.upload(machineId, called, bytes)
     }
 
-    private fun send(attachment: Attachment, machineId: String, refused: (String) -> Unit) {
-        attachment.state = Attachment.State.Sending
+    /** Copies the file [from] where it was picked, or takes the copy there is, and has it on the machine unless it is there. */
+    private fun send(attachment: Attachment, machineId: String, from: Uri?, refused: (String) -> Unit) {
         attachment.job = scope.launch(Dispatchers.Main) {
             try {
-                val (name, bytes) = withContext(Dispatchers.IO) { read(attachment.uri, attachment.name) }
+                val copy = File(copies, attachment.id)
+                val (name, bytes) = withContext(Dispatchers.IO) {
+                    if (from == null) {
+                        read(Uri.fromFile(copy), attachment.name)
+                    } else {
+                        read(from, attachment.name).also { (_, bytes) -> copy.writeBytes(bytes) }
+                    }
+                }
+                attachment.name = name
                 attachment.size = bytes.size.toLong()
                 attachment.preview = withContext(Dispatchers.Default) { if (isPicture(name)) decodePicture(bytes, PREVIEW_PX) else null }
+                if (attachment.state is Attachment.State.There) return@launch
+                hubs.machines.first { machines -> machines.any { it.id == machineId && it.connected } }
                 val path = hubs.upload(machineId, name, bytes)
                 // The message it goes with shows it, too.
                 withContext(Dispatchers.IO) { sent.keep(machineId, path, name, bytes) }
@@ -409,13 +463,15 @@ class Drafts(
 
         fun encode(drafts: Map<SessionKey, Kept>): String = JSONArray(
             drafts.map { (session, kept) ->
-                val why = when (val why = kept.why) {
-                    null -> if (kept.cameBack) listOf(TOLD) else emptyList()
-                    Unsent.Late -> listOf(LATE)
-                    Unsent.Unknown -> listOf(UNKNOWN)
-                    is Unsent.Refused -> listOf(REFUSED, why.reason)
+                val why = when (kept.why) {
+                    null -> if (kept.cameBack) TOLD else ""
+                    Unsent.Late -> LATE
+                    Unsent.Unknown -> UNKNOWN
+                    is Unsent.Refused -> REFUSED
                 }
-                JSONArray(listOf(session.machineId, session.sessionId, kept.text) + why)
+                val reason = (kept.why as? Unsent.Refused)?.reason.orEmpty()
+                val files = JSONArray(kept.files.map { JSONArray(listOf(it.id, it.name, it.there.orEmpty())) })
+                JSONArray(listOf(session.machineId, session.sessionId, kept.text, why, reason, files))
             },
         ).toString()
 
@@ -428,7 +484,13 @@ class Drafts(
                     REFUSED -> Unsent.Refused(it.getString(4))
                     else -> null
                 }
-                SessionKey(it.getString(0), it.getString(1)) to Kept(it.getString(2), why, cameBack = it.length() > 3)
+                val files = it.optJSONArray(5) ?: JSONArray()
+                SessionKey(it.getString(0), it.getString(1)) to Kept(
+                    it.getString(2),
+                    why,
+                    cameBack = it.optString(3).isNotEmpty(),
+                    List(files.length(), files::getJSONArray).map { file -> KeptFile(file.getString(0), file.getString(1), file.getString(2).ifEmpty { null }) },
+                )
             }
         }
     }
