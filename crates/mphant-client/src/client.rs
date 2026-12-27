@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use mphant_protocol::login::{Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
@@ -288,11 +289,11 @@ impl Client {
         }
     }
 
-    /// Ends the wait before the next connection attempt, e.g. when the
-    /// device's network came back. While connected, checks at once whether
-    /// the hub still answers. Asked while the client is between those, as
-    /// just after connecting, it is kept for the next of them rather than
-    /// lost.
+    /// Connects now, e.g. when the device's network came back: ends the wait
+    /// before the next attempt, or makes the one under way anew. While
+    /// connected, checks at once whether the hub still answers. Asked while
+    /// the client is between those, as just after connecting, it is kept for
+    /// the next of them rather than lost.
     pub fn reconnect(&self) {
         self.shared.retry_now.notify_one();
     }
@@ -451,6 +452,10 @@ fn asleep(pulse: &Option<watch::Receiver<Pulse>>) -> bool {
     pulse.as_ref().is_some_and(|pulse| pulse.borrow().asleep)
 }
 
+fn sleeps() -> Error {
+    Error::Closed("this device sleeps".into())
+}
+
 /// What goes on from one connection to the next.
 struct Lasting {
     way: Way,
@@ -489,6 +494,7 @@ async fn run(
         if let Some(pulse) = &mut pulse {
             pulse.mark_unchanged();
         }
+        let _ = shared.retry_now.notified().now_or_never();
         if hurried {
             observer.status_changed(Status::Connecting);
         }
@@ -497,7 +503,12 @@ async fn run(
             tokio::pin!(open);
             loop {
                 tokio::select! {
-                    opened = &mut open => break opened,
+                    opened = &mut open => break Some(opened),
+                    // It may wait for an answer on a network that is gone.
+                    () = shared.retry_now.notified() => break None,
+                    pulse = beat(&mut pulse) => {
+                        break pulse.asleep.then(|| Err(sleeps()));
+                    }
                     ask = queue.recv() => match ask {
                         // Keys do not wait: they would arrive late.
                         Some(Ask::Terminal(key, what)) => {
@@ -508,6 +519,11 @@ async fn run(
                     },
                 }
             }
+        };
+        let Some(attempt) = attempt else {
+            hurried = true;
+            (retry, unsteady) = (FIRST_RETRY, FIRST_RETRY);
+            continue;
         };
         let error = match attempt {
             Ok(hub) => {
@@ -790,7 +806,7 @@ async fn pump(
                 }
             } => {
                 if asleep {
-                    return Error::Closed("this device sleeps".into());
+                    return sleeps();
                 }
                 // Whether it still answers is asked now rather than later.
                 if pinged.is_none() {

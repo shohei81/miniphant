@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use mphant_client::{DeviceAdded, Machine, Notice, Observer, Route, Status};
-use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{ChatMessage, Introduced, PROTOCOL_VERSION, Request, ServerMessage};
 use rustls::ServerConfig;
@@ -79,6 +79,30 @@ impl Hub {
         };
         send(&mut ws, &welcome).await;
         ws
+    }
+
+    /// The login of a device on another machine, as far as this one plays it:
+    /// up to its first words.
+    pub fn login_from_afar(&self) -> Login {
+        let addr = self.listener.local_addr().unwrap();
+        let address = Address {
+            port: addr.port(),
+            name: None,
+            ips: vec![addr.ip()],
+        };
+        Login {
+            reach: Reach::Peer(address),
+            ..self.login.clone()
+        }
+    }
+
+    /// The client's next connection, left without an answer.
+    pub async fn ignore(&self) -> TcpStream {
+        let (tcp, _) = timeout(WAIT, self.listener.accept())
+            .await
+            .expect("the client never came")
+            .unwrap();
+        tcp
     }
 }
 

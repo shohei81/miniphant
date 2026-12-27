@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use common::{Deaf, Hub, Sent, WAIT, Ws, done, request, send, send_data, sent};
 use mphant_client::{
-    Client, Connection, DeviceAdded, Error, KeepAlive, Machine, Notice, Observer, Route, Status,
-    Terminal, TerminalSink,
+    Client, Connection, Device, DeviceAdded, DeviceKey, Error, KeepAlive, Machine, Notice,
+    Observer, Route, Status, Terminal, TerminalSink,
 };
 use mphant_protocol::login::{Login, Reach};
 use mphant_protocol::stream::{GRANT, MAX_DATA};
@@ -483,6 +483,78 @@ async fn an_attempt_nobody_asked_for_is_not_told() {
     client.reconnect();
     assert!(matches!(next().await, Status::Connecting));
     assert!(matches!(next().await, Status::Retrying(_)));
+}
+
+/// Shorter than an attempt that gets no answer lasts by itself.
+const SOON: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn an_attempt_without_an_answer_is_made_anew_when_asked() {
+    let hub = Hub::start().await;
+    let (statuses, mut status) = mpsc::unbounded_channel();
+    let client = Client::start(hub.login.clone(), None, Arc::new(Statuses(statuses)));
+    let _first = hub.ignore().await;
+    // What is asked for meanwhile waits for the attempt that gets through.
+    let (answer, _ws) = tokio::join!(client.call(Command::Devices), async {
+        client.reconnect();
+        let mut ws = timeout(SOON, hub.accept()).await.expect("it did not try");
+        let asked = request(&mut ws).await;
+        assert_eq!(asked.command, Command::Devices);
+        send(&mut ws, &done(asked.id)).await;
+        ws
+    });
+    assert!(
+        matches!(answer, Ok(ServerMessage::Done { .. })),
+        "{answer:?}"
+    );
+    loop {
+        match status.recv().await.unwrap() {
+            Status::Connecting => {}
+            Status::Connected => break,
+            other => panic!("{other:?}, though no attempt failed"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_attempt_from_the_network_before_is_made_anew_on_this_one() {
+    let hub = Hub::start().await;
+    let phone = Device::new(DeviceKey::generate());
+    let _client = Client::start(hub.login_from_afar(), Some(phone.clone()), Arc::new(Deaf));
+    let _first = hub.ignore().await;
+    phone.network_changed();
+    let second = timeout(SOON, hub.ignore()).await;
+    second.expect("it held on to the network from before");
+}
+
+#[tokio::test]
+async fn a_device_put_to_sleep_as_it_connects_lets_go_at_once() {
+    let hub = Hub::start().await;
+    let phone = Device::new(DeviceKey::generate());
+    let (statuses, mut status) = mpsc::unbounded_channel();
+    let client = Client::start(
+        hub.login_from_afar(),
+        Some(phone.clone()),
+        Arc::new(Statuses(statuses)),
+    );
+    let mut first = hub.ignore().await;
+    phone.sleep();
+    let ended = timeout(SOON, first.read_to_end(&mut Vec::new())).await;
+    ended.expect("it went on connecting").unwrap();
+    assert!(matches!(status.recv().await, Some(Status::Connecting)));
+    let slept = status.recv().await;
+    assert!(
+        matches!(slept, Some(Status::Retrying(Error::Closed(_)))),
+        "{slept:?}"
+    );
+    // Not even when asked.
+    client.reconnect();
+    let again = timeout(Duration::from_millis(300), hub.ignore()).await;
+    assert!(again.is_err(), "it connected in its sleep");
+    phone.wake();
+    let awake = timeout(SOON, hub.ignore()).await;
+    awake.expect("it did not connect as it woke");
+    assert!(matches!(status.recv().await, Some(Status::Connecting)));
 }
 
 #[tokio::test]

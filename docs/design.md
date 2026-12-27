@@ -250,7 +250,8 @@ to 10 s, or 30 s over SSH, and attaches every terminal on show anew. The same wa
 grows when connections are made and do not last. Any byte counts as a word: a long
 answer on a slow line is not taken for silence. When the network changes or a
 computer woke from sleep, it pings at once, and a client that waits tries at once.
-The core sees by the clock that a computer slept; a phone's app says when it
+An attempt under way then begins anew, as it may wait for an answer on the network
+before. The core sees by the clock that a computer slept; a phone's app says when it
 goes to the background and when the network changes, as the system tells only the
 app. A refused key or secret is final: the device has to be paired again. So is a
 certificate that does not match over SSH; on a network it only means that another
