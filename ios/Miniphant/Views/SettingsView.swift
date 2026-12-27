@@ -494,8 +494,12 @@ private struct QuickPromptsPage: View {
                 .onDelete { preferences.quickPrompts.remove(atOffsets: $0) }
                 .onMove { preferences.quickPrompts.move(fromOffsets: $0, toOffset: $1) }
             } footer: {
-                Text("Tap one to change it, swipe to delete it, hold and drag to put it elsewhere.")
+                if !preferences.quickPrompts.isEmpty {
+                    Text(
+                        "Tap one to change it, swipe to delete it, hold and drag to put it elsewhere."
+                    )
                     .type(.caption).foregroundStyle(Theme.secondary)
+                }
             }
         }
         .page(String(localized: "Quick prompts"))
@@ -945,6 +949,7 @@ private struct SshKeysPage: View {
             if model.keys.keys.isEmpty {
                 Text("Sign in to servers with a key of this phone").type(.control)
                     .foregroundStyle(Theme.secondary)
+                Button("Make a new key", action: make).buttonStyle(.pill(.primary))
             }
             if !made.isEmpty {
                 CardSection(
@@ -974,14 +979,7 @@ private struct SshKeysPage: View {
             HeaderItem(.topBarTrailing) {
                 Capsules {
                     Menu {
-                        Button("Make a new key", symbol: .plus) {
-                            do {
-                                try model.keys.make(for: model.preferences.deviceName)
-                                failure = nil
-                            } catch {
-                                failure = error.userMessage
-                            }
-                        }
+                        Button("Make a new key", symbol: .plus, action: make)
                         Button("Import a key", symbol: .file) { imports = true }
                     } label: {
                         IconSpot(symbol: .plus)
@@ -992,6 +990,15 @@ private struct SshKeysPage: View {
             }
         }
         .sheet(isPresented: $imports) { ImportKeySheet(keys: model.keys) { _ in } }
+    }
+
+    private func make() {
+        do {
+            try model.keys.make(for: model.preferences.deviceName)
+            failure = nil
+        } catch {
+            failure = error.userMessage
+        }
     }
 
     private func row(_ key: SshKey) -> some View {

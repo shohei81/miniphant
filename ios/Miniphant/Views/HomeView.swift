@@ -358,7 +358,7 @@ private struct StrandedCard: View {
             Text(verbatim: model.draft(for: ref).message).type(.detail)
                 .foregroundStyle(Theme.ink).lineLimit(3)
             Text("Its session has ended.").type(.caption).foregroundStyle(Theme.secondary)
-            HStack(spacing: Space.x8) {
+            VStack(spacing: Space.x8) {
                 Button("Choose a session") { chooses = true }.buttonStyle(.pill(.primary))
                 Button("Discard") { model.discard(ref) }.buttonStyle(.pill(.danger))
             }
