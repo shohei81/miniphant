@@ -450,6 +450,7 @@ impl Desk {
                 Mode::Program => "PROGRAM",
                 Mode::Prompt if self.searches() => "SEARCH",
                 Mode::Prompt => "PROMPT",
+                Mode::Pick if self.in_line() => "COMMAND",
                 Mode::Pick => "PICK",
             }
             .into(),
@@ -576,7 +577,7 @@ impl Desk {
                 self.tr("Add a machine", "マシンを追加").into(),
                 self.tr("Search, or paste a link", "検索、またはリンクを貼り付け"),
             ),
-            Kind::Commands => (
+            Kind::Line(_) => (
                 self.tr("Commands", "コマンド").into(),
                 self.tr("Command", "コマンド名"),
             ),
@@ -591,6 +592,12 @@ impl Desk {
         }
         Some(Picker {
             title,
+            prefix: if matches!(picker.kind, Kind::Line(_)) {
+                ":"
+            } else {
+                ""
+            }
+            .into(),
             query: picker.query.clone(),
             ghost: picker.ghost.clone(),
             placeholder: placeholder.into(),

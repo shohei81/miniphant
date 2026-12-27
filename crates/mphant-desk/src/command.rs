@@ -249,6 +249,11 @@ impl Spec {
         })
     }
 
+    /// It counts only where the keyboard is, and is in no list of commands.
+    pub fn is_local(&self) -> bool {
+        self.reads()
+    }
+
     /// It moves through a text or does something with it.
     pub fn reads(&self) -> bool {
         self.name.starts_with("read.")
@@ -259,6 +264,52 @@ pub(crate) fn find(name: &str) -> Option<&'static Spec> {
     let renamed = RENAMED.iter().find(|(old, _)| *old == name);
     let name = renamed.map_or(name, |(_, now)| now);
     ALL.iter().find(|spec| spec.name == name)
+}
+
+/// What people call things, and the commands that may be meant, the likeliest
+/// first. Ending stands before closing only where nothing else can be meant.
+#[rustfmt::skip]
+const WORDS: &[(&str, &[&str])] = &[
+    ("kill", &["session.close", "terminal.kill", "session.close_others", "window.close", "agent.stop"]),
+    ("delete", &["session.close", "session.close_tree", "window.close", "tab.close"]),
+    ("close", &["window.close", "tab.close", "window.only", "session.close"]),
+    ("quit", &["window.close", "app.quit", "session.close"]),
+    ("exit", &["window.close", "app.quit", "session.close"]),
+    ("remove", &["window.close", "tab.close", "session.close", "session.close_tree"]),
+    ("buffer", &["session.find", "session.overview", "session.alternate", "session.next", "session.previous", "session.close"]),
+    ("back", &["jump.back", "session.alternate", "window.last"]),
+    ("return", &["jump.back", "session.alternate"]),
+    ("archive", &["session.close", "session.resume"]),
+    ("restore", &["session.reopen", "session.resume"]),
+    ("undo", &["session.reopen"]),
+    ("history", &["session.resume", "jump.back"]),
+    ("shell", &["terminal.new", "terminal.toggle"]),
+    ("shortcuts", &["help.keys", "help.here"]),
+    ("bindings", &["help.keys", "app.config"]),
+    ("preferences", &["app.settings", "app.config"]),
+    ("options", &["app.settings", "app.config"]),
+    ("maximize", &["window.zoom", "window.only"]),
+    ("fullscreen", &["window.zoom"]),
+    ("worktree", &["agent.new", "session.close_tree"]),
+    ("interrupt", &["agent.stop"]),
+    ("cancel", &["agent.stop"]),
+    ("dark", &["app.theme"]),
+    ("消す", &["window.close", "tab.close", "session.close"]),
+    ("削除", &["window.close", "session.close", "session.close_tree"]),
+    ("閉じる", &["window.close", "tab.close", "window.only", "session.close"]),
+    ("終了", &["app.quit", "window.close", "session.close", "terminal.kill"]),
+    ("戻る", &["jump.back", "session.alternate", "window.last"]),
+    ("元に戻す", &["session.reopen"]),
+    ("止める", &["agent.stop"]),
+    ("ショートカット", &["help.keys", "help.here"]),
+];
+
+/// The commands people may mean by a word, or by its beginning.
+pub(crate) fn called(word: &str) -> &'static [&'static str] {
+    let is_enough = !word.is_ascii() || word.len() > 2;
+    let mut all = WORDS.iter().filter(|_| is_enough);
+    all.find(|(known, _)| known.starts_with(word))
+        .map_or(&[], |(_, commands)| commands)
 }
 
 /// What the commands before the dot of their names have in common, for the

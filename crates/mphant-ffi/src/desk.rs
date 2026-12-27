@@ -100,6 +100,7 @@ pub type DeskTerminalLook = mphant_desk::TerminalLook;
 pub type DeskText = mphant_desk::Text;
 pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
+pub type DeskHints = mphant_desk::config::Hints;
 pub type DeskThemeChoice = mphant_desk::ThemeChoice;
 pub type DeskView = mphant_desk::View;
 pub type DeskWindow = mphant_desk::Window;
@@ -1558,6 +1559,9 @@ pub struct DeskPrompt {
 #[uniffi::remote(Record)]
 pub struct DeskPicker {
     pub title: String,
+    /// Stands right before the field, in its font: `:` for the command line,
+    /// else empty.
+    pub prefix: String,
     /// The field's text. The app sets it when it differs from what the
     /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
     pub query: String,
@@ -1907,6 +1911,8 @@ pub enum DeskCode {
 pub struct DeskOptions {
     /// How long the user hesitates before the hints show, in milliseconds.
     pub hint_ms: u32,
+    /// Where the keys of the moment show.
+    pub hints: DeskHints,
     /// Whether agents start with their text field's Vim mode on, and the
     /// app's own field has one.
     pub vim: bool,
@@ -1914,6 +1920,13 @@ pub struct DeskOptions {
     pub chat: bool,
     /// Whether `<Esc>` at a shell's prompt gives the keyboard to the app.
     pub shell_esc: bool,
+    /// Whether a long line of a text goes on below.
+    pub text_wrap: bool,
+    /// Whether lines of a text have their numbers.
+    pub text_numbers: bool,
+    /// Whether `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` change windows from a
+    /// terminal, too.
+    pub window_keys: bool,
     /// Files to play, as written, `~` included.
     pub sound_waiting: Option<String>,
     pub sound_done: Option<String>,
@@ -1931,6 +1944,14 @@ pub struct DeskOptions {
     pub font_size: Option<f64>,
     /// The sidebar stands at the right.
     pub sidebar_right: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskHints {
+    Always,
+    /// Only on screens one went to and comes back from.
+    Away,
+    Off,
 }
 
 #[uniffi::remote(Enum)]

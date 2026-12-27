@@ -326,6 +326,7 @@ fn picker(
 ) -> gtk::Widget {
     picks(mphant_desk::Picker {
         title: "New session".into(),
+        prefix: String::new(),
         query: query.into(),
         ghost: ghost.into(),
         placeholder: "Folder".into(),
@@ -462,6 +463,7 @@ fn trees(on: bool) -> gtk::Widget {
     }
     picks(mphant_desk::Picker {
         title: "New session".into(),
+        prefix: String::new(),
         query: String::new(),
         ghost: String::new(),
         placeholder: "Search, or type a path".into(),

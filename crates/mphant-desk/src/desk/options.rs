@@ -78,7 +78,7 @@ impl Desk {
         }
     }
 
-    fn setting(&self, key: &str) -> Option<Setting> {
+    pub(super) fn setting(&self, key: &str) -> Option<Setting> {
         self.now(&file::sets(&self.written.text)).find(key)
     }
 

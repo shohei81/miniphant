@@ -227,6 +227,10 @@ impl Desk {
         self.attach_file(draft, Attachment::new(name, path.into(), None));
     }
 
+    pub(super) fn attach_named_file(&mut self, number: u64, name: String, path: String) {
+        self.attach_file(number, Attachment::new(name, path, None));
+    }
+
     fn attach_file(&mut self, number: u64, file: Attachment) {
         let own = self.terminals.values_mut();
         let mut own = own.filter_map(|terminal| terminal.own.as_deref_mut());
@@ -543,7 +547,7 @@ impl Desk {
         self.drafts.get(pane.content.session()?)
     }
 
-    fn draft_mut(&mut self, window: WindowId) -> Option<&mut Draft> {
+    pub(super) fn draft_mut(&mut self, window: WindowId) -> Option<&mut Draft> {
         let pane = self.panes.get(&window)?;
         if !self.has_composer(pane) {
             return None;
@@ -1272,7 +1276,13 @@ impl Desk {
             self.typed_at = Some(Instant::now());
             return;
         }
-        if self.is_mistyped() || self.begins(Scope::Normal, key, out) {
+        if self.is_mistyped() {
+            return;
+        }
+        if key.is(Code::Char(':')) {
+            return self.open_line(out);
+        }
+        if self.begins(Scope::Normal, key, out) {
             return;
         }
         let is_answered = |terminal: &super::Terminal| terminal.answered.is_some();

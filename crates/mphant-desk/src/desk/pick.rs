@@ -7,12 +7,12 @@ use super::connect::PAUSE;
 use super::run::Where;
 use super::start::part_of;
 use super::{Asks, Content, Desk, Land, Over, Prompt, label};
-use crate::key::{Code, Key, symbols};
-use crate::picker::{Go, Kind, Picker, Row, Said, Start, by_name, clean, short, shorter};
+use crate::key::{Code, Key};
+use crate::picker::{Go, Kind, Line, Picker, Row, Said, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
     Effect, Found, ListedFolder, PickerRow, Position, Response, SessionRef, StartOptions, Status,
-    StripPart, Target, View, command, fuzzy, icon,
+    StripPart, Target, View, fuzzy, icon,
 };
 
 impl Desk {
@@ -24,7 +24,7 @@ impl Desk {
         self.respond(true, out)
     }
 
-    fn type_in(&mut self, text: &str, out: &mut Vec<Effect>) {
+    pub(super) fn type_in(&mut self, text: &str, out: &mut Vec<Effect>) {
         match self.over.take() {
             Some(Over::Prompt(mut prompt)) => {
                 if prompt.text != text {
@@ -92,6 +92,17 @@ impl Desk {
                     self.over = Some(Over::Picker(picker));
                     return true;
                 }
+                if let Kind::Line(_) = picker.kind {
+                    if key.is(Code::Enter) {
+                        self.enter_line(picker, out);
+                        return true;
+                    }
+                    // As in Vim, there is no line any more.
+                    if key.is(Code::Backspace) && picker.query.is_empty() {
+                        self.find_since = None;
+                        return true;
+                    }
+                }
                 let ends = matches!(picker.kind, Kind::Sessions);
                 let place = match key.code {
                     Code::Enter if key.is(Code::Enter) => Some(Where::Here),
@@ -108,10 +119,14 @@ impl Desk {
                 let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
                 let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
                 let taken = if down.contains(&key) {
-                    self.choose(&mut picker, 1);
+                    if !self.walk_lines(&mut picker, false, out) {
+                        self.choose(&mut picker, 1);
+                    }
                     true
                 } else if up.contains(&key) {
-                    self.choose(&mut picker, -1);
+                    if !self.walk_lines(&mut picker, true, out) {
+                        self.choose(&mut picker, -1);
+                    }
                     true
                 } else if key == Key::ctrl('d') || key == Key::ctrl('u') {
                     picker.scroll(key == Key::ctrl('d'));
@@ -268,7 +283,7 @@ impl Desk {
 
     // ── The picker ─────────────────────────────────────────────────────
 
-    fn open_picker(&mut self, kind: Kind, out: &mut Vec<Effect>) {
+    pub(super) fn open_picker(&mut self, kind: Kind, out: &mut Vec<Effect>) {
         let mut picker = Picker::new(kind);
         self.list(&mut picker, Some(out));
         self.over = Some(Over::Picker(Box::new(picker)));
@@ -294,10 +309,6 @@ impl Desk {
     pub(super) fn pick_past(&mut self, out: &mut Vec<Effect>) {
         self.open_picker(Kind::Past, out);
         self.ask_conversations(out);
-    }
-
-    pub(super) fn pick_command(&mut self, out: &mut Vec<Effect>) {
-        self.open_picker(Kind::Commands, out);
     }
 
     pub(super) fn pick_machine(&mut self, out: &mut Vec<Effect>) {
@@ -425,7 +436,10 @@ impl Desk {
         self.over = Some(Over::Picker(picker));
     }
 
-    fn query(&mut self, picker: &mut Picker, query: String, out: &mut Vec<Effect>) {
+    pub(super) fn query(&mut self, picker: &mut Picker, query: String, out: &mut Vec<Effect>) {
+        if let Kind::Line(line) = &mut picker.kind {
+            *line = Line::default();
+        }
         picker.query = query;
         picker.chosen = 0;
         self.list(picker, Some(out));
@@ -497,7 +511,13 @@ impl Desk {
                     || self.find_since.is_some()
                     || !picker.said.asked.is_empty();
             }
-            Kind::Commands => picker.rows = self.command_rows(&picker.query),
+            Kind::Line(_) => {
+                if out.is_none() {
+                    return;
+                }
+                picker.rows = self.line_rows(&picker.query);
+                self.line_changed(&picker.query);
+            }
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
             Kind::Files(_) | Kind::Text(_) => {
                 if out.is_none() {
@@ -534,6 +554,9 @@ impl Desk {
     }
 
     fn complete(&mut self, picker: &mut Picker, out: &mut Vec<Effect>) {
+        if let Kind::Line(_) = &picker.kind {
+            return self.complete_line(picker, out);
+        }
         if let Kind::Start(start) = &picker.kind
             && start.choosing.is_none()
             && let Some(options) = self.start_options.get(&start.machine)
@@ -595,39 +618,6 @@ impl Desk {
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
-    fn command_rows(&self, query: &str) -> Vec<Row> {
-        let mut rows: Vec<(i32, Row)> = command::ALL
-            .iter()
-            .filter(|spec| !spec.reads())
-            .filter_map(|spec| {
-                let title = spec.title(self.japanese);
-                // Also by its name, which is English in every language.
-                let by_title = fuzzy::find(query, title);
-                let by_name = fuzzy::find(query, spec.name);
-                let score = by_title.iter().chain(&by_name).map(|found| found.score);
-                let score = score.max()?;
-                let row = Row {
-                    shown: PickerRow {
-                        text: title.into(),
-                        detail: self
-                            .keymap
-                            .bound(spec.name)
-                            .first()
-                            .map(|keys| symbols(keys, self.mac))
-                            .unwrap_or_default(),
-                        matched: by_title.map(|found| found.at).unwrap_or_default(),
-                        icon: spec.icon().map(Into::into),
-                        ..PickerRow::default()
-                    },
-                    go: Go::Command(spec.name),
-                };
-                Some((score, row))
-            })
-            .collect();
-        rows.sort_by_key(|(score, _)| Reverse(*score));
-        rows.into_iter().map(|(_, row)| row).collect()
-    }
-
     /// Searches the files for the query as it is now.
     pub(super) fn find(&mut self, out: &mut Vec<Effect>) {
         self.find_since = None;
@@ -638,6 +628,7 @@ impl Desk {
             Kind::Files(session) => (session.clone(), false),
             Kind::Text(session) => (session.clone(), true),
             Kind::Sessions | Kind::Past => return self.find_said(out),
+            Kind::Line(_) => return self.find_for_line(out),
             _ => return,
         };
         self.asks += 1;
@@ -653,6 +644,17 @@ impl Desk {
         let Some(Over::Picker(picker)) = &mut self.over else {
             return self.offer_files(found);
         };
+        if let Kind::Line(_) = picker.kind {
+            let query = picker.query.clone();
+            let rows = self.files_for_line(&query, found);
+            if let Some(Over::Picker(picker)) = &mut self.over {
+                let chosen = picker.rows.get(picker.chosen).map(|row| row.go.clone());
+                let at = rows.iter().position(|row| Some(&row.go) == chosen.as_ref());
+                picker.chosen = at.unwrap_or(0);
+                picker.rows = rows;
+            }
+            return;
+        }
         let is_text = match picker.kind {
             Kind::Files(_) => false,
             Kind::Text(_) => true,
@@ -710,6 +712,7 @@ impl Desk {
                     && picker.came_at.is_none_or(|at| at.elapsed() >= PAUSE) =>
             {
                 picker.chosen = index as usize;
+                picker.moved();
                 self.pick(picker, Where::Here, out);
             }
             over => self.over = over,
@@ -722,6 +725,9 @@ impl Desk {
             return;
         };
         self.find_since = None;
+        if let Kind::Line(_) = &picker.kind {
+            return self.enter_line(picker, out);
+        }
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
             (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),
@@ -736,7 +742,6 @@ impl Desk {
                 };
                 self.open_view(view, line.map(Land::at), place, out);
             }
-            (Go::Command(command), _) => self.execute(command, None, out),
             (Go::Add(candidate), _) => {
                 self.over = Some(Over::Picker(picker));
                 self.add_machine(candidate, out);

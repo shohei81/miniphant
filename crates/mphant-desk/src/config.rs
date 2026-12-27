@@ -3,7 +3,8 @@
 //!
 //! ```toml
 //! leader = "space"          # any key, or a chord such as "ctrl+a"
-//! hint_ms = 400             # how long to hesitate before the hints show
+//! hint_ms = 200             # how long to hesitate before the keys that may follow show
+//! hints = "always"          # the keys of the moment: or "away", on screens one went to, or "off"
 //!
 //! [agents]
 //! vim = true                # Vim's modes in the text field, the app's and the agents' own
@@ -20,6 +21,13 @@
 //!
 //! [shell]
 //! esc = "normal"            # or "program": <Esc> at a shell's prompt goes to the shell
+//!
+//! [text]
+//! wrap = false              # long lines go on below
+//! numbers = true            # the lines of a file have their numbers
+//!
+//! [terminal]
+//! window_keys = false       # <C-h>, <C-j>, <C-k> and <C-l> go to other windows from a terminal, too
 //!
 //! [sound]                   # played when a session waits or is done; none by default
 //! waiting = "~/sounds/request.mp3"
@@ -50,6 +58,8 @@ pub const TEMPLATE: &str = include_str!("config.toml");
 pub struct Options {
     /// How long the user hesitates before the hints show, in milliseconds.
     pub hint_ms: u32,
+    /// Where the keys of the moment show.
+    pub hints: Hints,
     /// Whether agents start with their text field's Vim mode on, and the
     /// app's own field has one.
     pub vim: bool,
@@ -57,6 +67,13 @@ pub struct Options {
     pub chat: bool,
     /// Whether `<Esc>` at a shell's prompt gives the keyboard to the app.
     pub shell_esc: bool,
+    /// Whether a long line of a text goes on below.
+    pub text_wrap: bool,
+    /// Whether lines of a text have their numbers.
+    pub text_numbers: bool,
+    /// Whether `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` change windows from a
+    /// terminal, too.
+    pub window_keys: bool,
     /// Files to play, as written, `~` included.
     pub sound_waiting: Option<String>,
     pub sound_done: Option<String>,
@@ -88,6 +105,16 @@ pub enum Colors {
     Family(String),
 }
 
+/// Where the status line has the keys that count now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Hints {
+    #[default]
+    Always,
+    /// Only on screens one went to and comes back from.
+    Away,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Theme {
     /// As the system is.
@@ -100,10 +127,14 @@ pub enum Theme {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            hint_ms: 400,
+            hint_ms: 200,
+            hints: Hints::Always,
             vim: true,
             chat: true,
             shell_esc: true,
+            text_wrap: false,
+            text_numbers: true,
+            window_keys: false,
             sound_waiting: None,
             sound_done: None,
             colors: Colors::Terminal,
@@ -260,7 +291,20 @@ impl Reader {
                     "60000までの整数（ミリ秒）",
                 ),
             },
-            ("agents" | "appearance" | "shell" | "sound", Value::Table(table)) => {
+            ("hints", value) => match value.as_str() {
+                Some("always") => self.config.options.hints = Hints::Always,
+                Some("away") => self.config.options.hints = Hints::Away,
+                Some("off") => self.config.options.hints = Hints::Off,
+                _ => self.wrong(
+                    name,
+                    "\"always\", \"away\" or \"off\"",
+                    "\"always\"、\"away\"、\"off\"のどれか",
+                ),
+            },
+            (
+                "agents" | "appearance" | "shell" | "sound" | "terminal" | "text",
+                Value::Table(table),
+            ) => {
                 for (key, value) in table {
                     self.setting(&format!("{name}.{key}"), value);
                 }
@@ -270,11 +314,12 @@ impl Reader {
                     self.keys(scope, value);
                 }
             }
-            ("agents" | "appearance" | "shell" | "sound" | "keys", _) => self.wrong(
-                name,
-                &format!("a section, [{name}]"),
-                &format!("[{name}]というセクション"),
-            ),
+            ("agents" | "appearance" | "shell" | "sound" | "terminal" | "text" | "keys", _) => self
+                .wrong(
+                    name,
+                    &format!("a section, [{name}]"),
+                    &format!("[{name}]というセクション"),
+                ),
             _ => self.unknown(name),
         }
     }
@@ -350,6 +395,12 @@ impl Reader {
                 Some("program") => options.shell_esc = false,
                 _ => self.wrong(name, "\"normal\" or \"program\"", "\"normal\"か\"program\""),
             },
+            ("text.wrap", Value::Boolean(on)) => options.text_wrap = *on,
+            ("text.numbers", Value::Boolean(on)) => options.text_numbers = *on,
+            ("terminal.window_keys", Value::Boolean(on)) => options.window_keys = *on,
+            ("text.wrap" | "text.numbers" | "terminal.window_keys", _) => {
+                self.wrong(name, "true or false", "trueかfalse");
+            }
             ("sound.waiting", Value::String(path)) => {
                 options.sound_waiting = Some(path.clone()).filter(|path| !path.is_empty());
             }
@@ -463,6 +514,11 @@ mod tests {
             sidebar = "right"
             [shell]
             esc = "program"
+            [text]
+            wrap = true
+            numbers = false
+            [terminal]
+            window_keys = true
             [sound]
             waiting = "~/a.mp3"
             "#,
@@ -470,10 +526,14 @@ mod tests {
         assert_eq!(
             config.options,
             Options {
-                hint_ms: 400,
+                hint_ms: 200,
+                hints: Hints::Always,
                 vim: false,
                 chat: false,
                 shell_esc: false,
+                text_wrap: true,
+                text_numbers: false,
+                window_keys: true,
                 sound_waiting: Some("~/a.mp3".into()),
                 sound_done: None,
                 colors: Colors::Family("Rosé Pine".into()),
@@ -550,7 +610,7 @@ mod tests {
             false,
         );
         let config = config.expect("the file is read");
-        assert_eq!(config.options.hint_ms, 400);
+        assert_eq!(config.options.hint_ms, 200);
         assert!(!config.options.vim);
         assert_eq!(config.normal.len(), 1);
         assert_eq!(config.always, []);

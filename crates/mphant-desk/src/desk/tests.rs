@@ -8,6 +8,7 @@ mod connect;
 mod context;
 mod diagnosis;
 mod keys;
+mod line;
 mod outbox;
 mod overview;
 mod past;

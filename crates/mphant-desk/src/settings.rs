@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use crate::config::{Colors, Config, LARGEST, Options, Problem, SMALLEST, Theme};
+use crate::config::{Colors, Config, Hints, LARGEST, Options, Problem, SMALLEST, Theme};
 use crate::key::{self, Key, symbols};
 use crate::palette::{self, TerminalLook, their_opacity};
 use crate::{ThemeChoice, themes};
@@ -170,7 +170,7 @@ const NO_DETAIL: Words = ("", "");
 
 /// Vim's modes stand on two pages.
 #[rustfmt::skip]
-const ALL: [Spec; 15] = [
+const ALL: [Spec; 19] = [
     Spec { key: "agents.view", page: "agents", group: ("Sessions", "セッション"), icon: "message-square", title: ("Open as", "表示方法"), detail: NO_DETAIL },
     Spec { key: "agents.vim", page: "agents", group: ("Sessions", "セッション"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
     Spec { key: "appearance.theme", page: "appearance", group: ("Theme", "テーマ"), icon: "sun-moon", title: ("Theme", "テーマ"), detail: NO_DETAIL },
@@ -180,16 +180,25 @@ const ALL: [Spec; 15] = [
     Spec { key: "appearance.sidebar", page: "appearance", group: ("Window", "ウィンドウ"), icon: "panel-left", title: ("Sidebar", "サイドバー"), detail: NO_DETAIL },
     Spec { key: "appearance.font", page: "appearance", group: ("Terminals and code", "ターミナルとコード"), icon: "type", title: ("Font", "フォント"), detail: NO_DETAIL },
     Spec { key: "appearance.font_size", page: "appearance", group: ("Terminals and code", "ターミナルとコード"), icon: "a-large-small", title: ("Font size", "文字サイズ"), detail: NO_DETAIL },
+    Spec { key: "text.wrap", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "corner-down-left", title: ("Wrap long lines", "長い行を折り返す"), detail: NO_DETAIL },
+    Spec { key: "text.numbers", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "file-text", title: ("Line numbers", "行番号"), detail: NO_DETAIL },
     Spec { key: "agents.vim", page: "keys", group: ("Vim", "Vim"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
     Spec { key: "shell.esc", page: "keys", group: ("Vim", "Vim"), icon: "square-terminal", title: ("Esc at a shell's prompt", "シェルでのEscキー"), detail: NO_DETAIL },
+    Spec { key: "terminal.window_keys", page: "keys", group: ("Vim", "Vim"), icon: "columns-2", title: ("Ctrl-h, j, k and l in terminals", "ターミナルでのCtrl-h・j・k・l"), detail: ("They go to the window on that side, as everywhere else", "ほかの場所と同じように、その方向のウィンドウへ移ります") },
+    Spec { key: "hints", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Keys of the moment", "使えるキーの表示"), detail: ("At the right of the status line", "ステータスラインの右端に表示します") },
     Spec { key: "leader", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Leader", "リーダーキー"), detail: ("Begins the app's own commands", "アプリのコマンドの最初に押すキー") },
-    Spec { key: "hint_ms", page: "keys", group: ("Commands", "コマンド"), icon: "timer", title: ("Hints after", "キー候補を表示するまでの時間"), detail: ("How long to wait before the keys that may follow show", "続きのキーを待つ長さ") },
+    Spec { key: "hint_ms", page: "keys", group: ("Commands", "コマンド"), icon: "timer", title: ("Keys that may follow after", "続きのキーを表示するまでの時間"), detail: ("How long to wait before the keys that may follow show", "続きのキーを待つ長さ") },
     Spec { key: "sound.waiting", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one waits", "回答待ちのとき"), detail: NO_DETAIL },
     Spec { key: "sound.done", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one is done", "完了したとき"), detail: NO_DETAIL },
 ];
 
 pub(crate) fn is_known(key: &str) -> bool {
-    ALL.iter().any(|spec| spec.key == key)
+    keys().any(|known| known == key)
+}
+
+/// All settings by their names; one may come twice.
+pub(crate) fn keys() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|spec| spec.key)
 }
 
 /// What is needed to tell the settings.
@@ -349,6 +358,11 @@ impl Now<'_> {
                 max: 5000.0,
                 step: 100.0,
             },
+            "hints" => choices(&[
+                ("always", ("Always", "常に表示")),
+                ("away", ("On screens you went to", "移動した先の画面だけ")),
+                ("off", ("Never", "表示しない")),
+            ]),
             "shell.esc" => choices(&[
                 ("normal", ("To the app", "アプリへ")),
                 ("program", ("To the shell", "シェルへ")),
@@ -430,6 +444,14 @@ fn value(options: &Options, leader: Key, key: &str) -> Option<SettingValue> {
     Some(match key {
         "leader" => SettingValue::text(leader.to_string()),
         "hint_ms" => SettingValue::Number(options.hint_ms.into()),
+        "hints" => SettingValue::text(match options.hints {
+            Hints::Always => "always",
+            Hints::Away => "away",
+            Hints::Off => "off",
+        }),
+        "text.wrap" => SettingValue::Bool(options.text_wrap),
+        "text.numbers" => SettingValue::Bool(options.text_numbers),
+        "terminal.window_keys" => SettingValue::Bool(options.window_keys),
         "agents.vim" => SettingValue::Bool(options.vim),
         "agents.view" => either(options.chat, "chat", "terminal"),
         "shell.esc" => either(options.shell_esc, "normal", "program"),

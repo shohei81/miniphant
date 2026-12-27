@@ -23,9 +23,18 @@ pub(crate) enum Kind {
     Files(SessionRef),
     /// Lines in the files.
     Text(SessionRef),
-    Commands,
+    /// What is typed after `:`, and all commands.
+    Line(Line),
     /// What can be added.
     Machines,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Line {
+    /// Which of the lines before it shows, from the last one; 0 for none.
+    pub back: usize,
+    /// The user went to a row himself.
+    pub moved: bool,
 }
 
 /// What choosing a row does.
@@ -41,6 +50,10 @@ pub(crate) enum Go {
         line: Option<u32>,
     },
     Command(&'static str),
+    /// Runs this line.
+    Line(String),
+    /// The line has this now, and goes on.
+    Fill(String),
     Add(Candidate),
     /// Something a new session starts with.
     Choose(Choice),
@@ -115,14 +128,22 @@ impl Picker {
     }
 
     pub fn choose(&mut self, by: i32) {
+        self.moved();
         let count = self.rows.len() as i32;
         if count > 0 {
             self.chosen = (self.chosen as i32 + by).rem_euclid(count) as usize;
         }
     }
 
+    pub fn moved(&mut self) {
+        if let Kind::Line(line) = &mut self.kind {
+            line.moved = true;
+        }
+    }
+
     /// Half a page on, or back, as far as the list goes.
     pub fn scroll(&mut self, down: bool) {
+        self.moved();
         let last = self.rows.len().saturating_sub(1);
         self.chosen = if down {
             (self.chosen + HALF_PAGE).min(last)

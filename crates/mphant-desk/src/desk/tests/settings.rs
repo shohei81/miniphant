@@ -46,6 +46,10 @@ fn every_setting_is_written_and_taken_back() {
     for (key, value) in [
         ("leader", text("<C-a>")),
         ("hint_ms", SettingValue::Number(700.0)),
+        ("hints", text("away")),
+        ("text.wrap", SettingValue::Bool(true)),
+        ("text.numbers", SettingValue::Bool(false)),
+        ("terminal.window_keys", SettingValue::Bool(true)),
         ("agents.vim", SettingValue::Bool(false)),
         ("agents.view", text("terminal")),
         ("appearance.colors", text("Rosé Pine")),

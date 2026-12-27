@@ -381,7 +381,7 @@ fn numbers_count_within_a_sequence() {
 fn hints_show_after_a_moment_and_stay_with_the_sequence() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.keys("<Space>");
-    assert!(app.wait_ms.is_some_and(|ms| (300..=400).contains(&ms)));
+    assert!(app.wait_ms.is_some_and(|ms| (100..=200).contains(&ms)));
     assert_eq!(app.shown().hints, []);
     app.waits();
     let hints = app.shown().hints;

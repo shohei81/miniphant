@@ -387,8 +387,12 @@ impl Desk {
                 let side = SettingValue::Text(side.into());
                 self.write_setting("appearance.sidebar", &side, out);
             }
-            "hints.toggle" | "text.wrap" | "text.numbers" | "app.theme" | "help.here" => {}
-            "help.commands" | "line.open" => self.pick_command(out),
+            "hints.toggle" => self.turn_setting("hints!", out),
+            "text.wrap" => self.turn_setting("text.wrap!", out),
+            "text.numbers" => self.turn_setting("text.numbers!", out),
+            "app.theme" => self.turn_theme(out),
+            "help.here" => {}
+            "help.commands" | "line.open" => self.open_line(out),
             "help.keys" => self.show_help(),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => out.push(Effect::OpenConfig),
@@ -839,6 +843,7 @@ impl Desk {
             draft,
             ended: None,
             worktree: None,
+            runs: None,
         });
         self.starts.last_mut().expect("one was put there")
     }

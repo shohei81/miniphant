@@ -6,7 +6,11 @@
 # leader = "space"
 
 # How long to hesitate, in milliseconds, before the keys that may follow show.
-# hint_ms = 400
+# hint_ms = 200
+
+# The keys that count now, at the right of the status line: "always", "away" for
+# only on screens you went to and come back from, or "off".
+# hints = "always"
 
 [agents]
 # Vim's modes in the text field, the app's and the agents' own. Agents get
@@ -42,6 +46,16 @@
 # What <Esc> does at a shell's prompt: "normal" gives the keyboard to the app,
 # "program" passes the key on to the shell.
 # esc = "normal"
+
+[text]
+# Whether a long line of a file goes on below, and whether lines have numbers.
+# wrap = false
+# numbers = true
+
+[terminal]
+# Whether <C-h>, <C-j>, <C-k> and <C-l> go to the window on that side from a
+# terminal, too. A program in it does not get them then.
+# window_keys = false
 
 [sound]
 # Sounds to play when a session waits for an answer and when one is done.

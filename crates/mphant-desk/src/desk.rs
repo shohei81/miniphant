@@ -7,6 +7,7 @@ mod context;
 mod diagnosis;
 mod end;
 mod keys;
+mod line;
 mod options;
 mod outbox;
 mod overview;
@@ -96,6 +97,10 @@ pub struct Desk {
     asks: u32,
     /// When the picker's query changed, until it is searched for.
     find_since: Option<Instant>,
+    /// The lines typed after `:`, the last one last.
+    history: Vec<String>,
+    /// Commands for shells that are not listed yet.
+    errands: Vec<(SessionRef, String)>,
 
     /// The only group the overview lists; none for all.
     group: Option<Group>,
@@ -433,6 +438,8 @@ struct Start {
     ended: Option<Ended>,
     /// The machine it is on, and the working tree it was to get there.
     worktree: Option<(String, NewWorktree)>,
+    /// The command line a shell runs once it is there.
+    runs: Option<String>,
 }
 
 #[derive(Debug)]
@@ -596,6 +603,8 @@ impl Desk {
             confirm: None,
             asks: 0,
             find_since: None,
+            history: Vec::new(),
+            errands: Vec::new(),
             group: None,
             changed: None,
             crews: HashMap::new(),
@@ -1072,7 +1081,12 @@ impl Desk {
         let Some(at) = self.starts.iter().position(|start| start.window == window) else {
             return;
         };
-        let Start { parent, draft, .. } = self.starts.remove(at);
+        let Start {
+            parent,
+            draft,
+            runs,
+            ..
+        } = self.starts.remove(at);
         if let Some(parent) = parent {
             self.shells.insert(parent, session.clone());
         }
@@ -1083,6 +1097,9 @@ impl Desk {
                 self.chats.insert(session.clone(), true);
             }
             self.drafts.insert(session.clone(), draft);
+        }
+        if let Some(line) = runs {
+            self.errands.push((session.clone(), line));
         }
         if self.info(&session).is_none() {
             self.fresh.insert(session.clone());
@@ -1236,6 +1253,7 @@ impl Desk {
     fn respond(&mut self, consumed: bool, mut effects: Vec<Effect>) -> Response {
         self.ask_questions(&mut effects);
         self.send_waiting(&mut effects);
+        self.run_errands(&mut effects);
         self.ask_subagents(&mut effects);
         self.settle_posted();
         self.ask_diagnosis(&mut effects);

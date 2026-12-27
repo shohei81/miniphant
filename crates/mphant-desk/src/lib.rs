@@ -1711,6 +1711,9 @@ pub struct Prompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picker {
     pub title: String,
+    /// Stands right before the field, in its font: `:` for the command line,
+    /// else empty.
+    pub prefix: String,
     /// The field's text. The app sets it when it differs from what the
     /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
     pub query: String,
