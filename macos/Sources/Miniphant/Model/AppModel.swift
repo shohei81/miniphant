@@ -160,10 +160,15 @@ final class AppModel {
         let message: String
         let id = UUID()
     }
-    /// False while the main window is closed.
-    var windowOpen = true {
-        didSet { frontChanged() }
+    /// Whether any of the main window can be seen: it is not closed, hidden,
+    /// minimized or covered. What only keeps it up to date rests until it is.
+    var windowShown = true {
+        didSet { if oldValue != windowShown { frontChanged() } }
     }
+    /// The time as the window tells it, by the minute.
+    private(set) var now = Date()
+    /// When the machines are asked for the usage in the sidebar.
+    @ObservationIgnored let usage = UsageRounds()
     /// The kinds of notification switched on, on this device.
     private(set) var notified = Set(NotificationKind.allCases)
     /// Whether the user let the app notify them, as last looked at; `nil`
@@ -288,6 +293,15 @@ final class AppModel {
         localConnection?.reconnect()
         await joinAgainIfNeeded()
         await updates.checkIfDue()
+    }
+
+    /// Has `now` go on with every minute while the window can be seen.
+    func keepTime() async {
+        while windowShown, !Task.isCancelled {
+            now = Date()
+            let into = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
+            try? await Task.sleep(for: .seconds(60 - into))
+        }
     }
 
     // MARK: - Machines
@@ -856,7 +870,7 @@ final class AppModel {
 
     /// The sessions the user has in front of them, if the app is in front.
     private var inFront: Set<NotificationTarget> {
-        guard windowOpen, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
+        guard windowShown, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
             return []
         }
         return Set(

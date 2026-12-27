@@ -128,7 +128,8 @@ private struct SessionList: View {
                                 let ref = row.session
                                 if let session = machine.session(id: ref.session) {
                                     SessionRow(
-                                        session: session, row: row, selected: ref == front,
+                                        model: model, session: session, row: row,
+                                        selected: ref == front,
                                         here: sidebar.focused && ref == sidebar.cursor,
                                         dimmed: machine.state != .connected,
                                         end: machine.state == .connected && machine.control
@@ -265,6 +266,7 @@ struct MachineActions: View {
 /// did. A second line only for what matters now: what it asks, or what it
 /// does.
 private struct SessionRow: View {
+    let model: AppModel
     let session: Session
     let row: DeskListed
     /// The focused window shows it.
@@ -372,14 +374,24 @@ private struct SessionRow: View {
         } else if mark != .none {
             MarkView(mark: mark)
         } else if let at = session.activeAt {
-            TimelineView(.everyMinute) { context in
-                Text(Age.text(seconds: context.date.timeIntervalSince1970 - Double(at)))
-                    .text(.detail)
-                    .foregroundStyle(theme.tertiary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            AgeText(model: model, at: at)
         }
+    }
+}
+
+/// How long ago that was. A view of its own, so that a minute draws nothing
+/// else of its row.
+private struct AgeText: View {
+    let model: AppModel
+    let at: UInt64
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(Age.text(seconds: model.now.timeIntervalSince1970 - Double(at)))
+            .text(.detail)
+            .foregroundStyle(theme.tertiary)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -402,7 +414,7 @@ extension AppModel {
         let name = machine.name
         if isSilent(machine) {
             return noAnswerText(
-                since: answeredAt[machine.id], now: Date(), japanese: lang == .ja)
+                since: answeredAt[machine.id], now: now, japanese: lang == .ja)
         }
         return switch machine.state {
         case .connected, .connecting, .retrying: nil
@@ -520,10 +532,7 @@ private struct UsageFooter: View {
 
     var body: some View {
         let connected = model.machines.filter { $0.state == .connected }
-        let working = Dictionary(
-            uniqueKeysWithValues: connected.map { machine in
-                (machine.id, machine.sessions.filter { $0.status == .working }.count)
-            })
+        let asked = model.windowShown ? connected : []
         VStack(alignment: .leading, spacing: Space.x10) {
             ForEach(connected) { machine in
                 ForEach(machine.usage, id: \.engine) { engine in
@@ -543,15 +552,7 @@ private struct UsageFooter: View {
         }
         .foregroundStyle(theme.tertiary)
         .padding(.horizontal, Space.x10)
-        .task(id: working) {
-            while !Task.isCancelled && !connected.isEmpty {
-                for machine in connected {
-                    guard !Task.isCancelled else { return }
-                    await machine.refreshUsage()
-                }
-                try? await Task.sleep(for: .seconds(45))
-            }
-        }
+        .task(id: asked.map(\.id)) { await model.usage.watch(asked) }
     }
 
     private func usage(of meter: UsageMeter) -> some View {

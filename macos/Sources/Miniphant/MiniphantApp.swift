@@ -78,17 +78,13 @@ private struct RootView: View {
         )
         .environment(\.appLanguage, lang)
         .task { await model.start() }
+        .task(id: model.windowShown) { await model.keepTime() }
         .onOpenURL { model.open($0) }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) {
-            if isMainWindow($0.object) { model.windowOpen = false }
-        }
         .onReceive(
             NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
         ) {
-            if isMainWindow($0.object),
-                ($0.object as? NSWindow)?.occlusionState.contains(.visible) == true
-            {
-                model.windowOpen = true
+            if isMainWindow($0.object), let window = $0.object as? NSWindow {
+                model.windowShown = window.occlusionState.contains(.visible)
             }
         }
         // A sheet had the keyboard; what had it before has it again.
