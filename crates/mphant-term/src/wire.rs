@@ -70,10 +70,10 @@ pub(crate) fn welcome() -> [u8; WELCOME] {
 
 /// The host's version and process.
 pub(crate) fn read_welcome(bytes: &[u8; WELCOME]) -> Result<(u32, u32)> {
-    let Some(rest) = bytes.strip_prefix(&MAGIC) else {
+    let Some(mut rest) = bytes.strip_prefix(&MAGIC) else {
         bail!("what answers is no terminal host");
     };
-    Ok((number(rest)?, number(&rest[4..])?))
+    Ok((take(&mut rest)?, take(&mut rest)?))
 }
 
 /// What the hub tells the host.
@@ -157,8 +157,8 @@ const EXITED: u8 = 6;
 /// The kind of a [`Request`] and a [`Reply`].
 const MESSAGE: u8 = 0;
 
-/// A frame as it was read.
-pub(crate) type Frame = (u8, Vec<u8>);
+/// A frame as it was read: the kind, and the body behind it.
+pub(crate) type Frame = Vec<u8>;
 
 fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
     let length = 1 + parts.iter().map(|part| part.len()).sum::<usize>();
@@ -185,8 +185,8 @@ pub(crate) fn message(value: &impl Serialize) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn read_message<T: for<'a> Deserialize<'a>>(frame: Option<Frame>) -> Result<T> {
-    let (_, body) = frame.context("the connection closed")?;
-    serde_json::from_slice(&body).context("not understood")
+    let frame = frame.context("the connection closed")?;
+    serde_json::from_slice(&frame[1..]).context("not understood")
 }
 
 impl Order {
@@ -211,11 +211,12 @@ impl Order {
     }
 
     /// None for a kind added after this version.
-    pub(crate) fn read((kind, mut body): Frame) -> Result<Option<Self>> {
-        Ok(Some(match kind {
+    pub(crate) fn read(frame: Frame) -> Result<Option<Self>> {
+        let mut body = &frame[1..];
+        Ok(Some(match frame[0] {
             WRITE => Self::Write {
                 id: take(&mut body)?,
-                bytes: body,
+                bytes: last(body.len(), frame),
             },
             RESIZE => Self::Resize {
                 id: take(&mut body)?,
@@ -227,11 +228,11 @@ impl Order {
             CLOSE => Self::Close {
                 id: take(&mut body)?,
             },
-            LABEL => Self::Label(serde_json::from_slice(&body)?),
+            LABEL => Self::Label(serde_json::from_slice(body)?),
             CHECKPOINT => Self::Checkpoint {
                 id: take(&mut body)?,
                 offset: take(&mut body)?,
-                state: body,
+                state: last(body.len(), frame),
             },
             _ => return Ok(None),
         }))
@@ -275,15 +276,13 @@ pub(crate) fn event_frame(event: &HostEvent) -> Result<Option<Vec<u8>>> {
 }
 
 /// None for a kind added after this version.
-pub(crate) fn read_event((kind, mut body): Frame) -> Result<Option<HostEvent>> {
-    Ok(Some(match kind {
+pub(crate) fn read_event(frame: Frame) -> Result<Option<HostEvent>> {
+    let mut body = &frame[1..];
+    Ok(Some(match frame[0] {
         HELD => {
             let length = take::<4, u32>(&mut body)? as usize;
-            if length > body.len() {
-                bail!("a frame is cut short");
-            }
-            let replay = body.split_off(length);
-            let head: HeldHead = serde_json::from_slice(&body)?;
+            let (head, replay) = body.split_at_checked(length).context(CUT)?;
+            let head: HeldHead = serde_json::from_slice(head)?;
             HostEvent::Held(Held {
                 id: head.id,
                 pid: head.pid,
@@ -291,7 +290,7 @@ pub(crate) fn read_event((kind, mut body): Frame) -> Result<Option<HostEvent>> {
                 labels: head.labels,
                 started_at: head.started_at,
                 fresh: head.fresh.min(replay.len()),
-                replay,
+                replay: last(replay.len(), frame),
                 offset: head.offset,
             })
         }
@@ -299,14 +298,14 @@ pub(crate) fn read_event((kind, mut body): Frame) -> Result<Option<HostEvent>> {
         OUTPUT => HostEvent::Output {
             id: take(&mut body)?,
             offset: take(&mut body)?,
-            bytes: body,
+            bytes: last(body.len(), frame),
         },
         FOREGROUND => HostEvent::Foreground {
             id: take(&mut body)?,
             pid: take(&mut body)?,
         },
         LABELLED => {
-            let label: Label = serde_json::from_slice(&body)?;
+            let label: Label = serde_json::from_slice(body)?;
             HostEvent::Labelled {
                 id: label.id,
                 key: label.key,
@@ -336,19 +335,22 @@ macro_rules! numbers {
 
 numbers!(u16: 2, u32: 4, u64: 8);
 
-fn number<const N: usize, T: Number<N>>(bytes: &[u8]) -> Result<T> {
-    let first = bytes.first_chunk().context("a frame is cut short")?;
+const CUT: &str = "a frame is cut short";
+
+/// Takes a number from the front.
+fn take<const N: usize, T: Number<N>>(body: &mut &[u8]) -> Result<T> {
+    let (first, rest) = body.split_first_chunk().context(CUT)?;
+    *body = rest;
     Ok(T::from_bytes(*first))
 }
 
-/// Takes a number from the front.
-fn take<const N: usize, T: Number<N>>(body: &mut Vec<u8>) -> Result<T> {
-    let value = number(body)?;
-    body.drain(..N);
-    Ok(value)
+/// The last bytes of a frame, which may be megabytes: they move only here.
+fn last(length: usize, mut frame: Frame) -> Vec<u8> {
+    frame.drain(..frame.len() - length);
+    frame
 }
 
-/// How long the rest of a frame is.
+/// How long the rest of a frame is, which has a kind at least.
 fn length(head: [u8; 4]) -> io::Result<usize> {
     let length = u32::from_be_bytes(head) as usize;
     if length == 0 || length > LONGEST {
@@ -358,12 +360,6 @@ fn length(head: [u8; 4]) -> io::Result<usize> {
         ));
     }
     Ok(length)
-}
-
-fn split(mut frame: Vec<u8>) -> Frame {
-    // `length` lets no empty one through.
-    let kind = frame.remove(0);
-    (kind, frame)
 }
 
 /// The next frame, or None when the other side closed the connection.
@@ -376,7 +372,7 @@ pub(crate) async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> io::Resul
     }
     let mut frame = vec![0; length(head)?];
     from.read_exact(&mut frame).await?;
-    Ok(Some(split(frame)))
+    Ok(Some(frame))
 }
 
 /// [`read_frame`] for a program without a runtime.
@@ -389,7 +385,7 @@ pub(crate) fn read_frame_blocking(from: &mut impl Read) -> io::Result<Option<Fra
     }
     let mut frame = vec![0; length(head)?];
     from.read_exact(&mut frame)?;
-    Ok(Some(split(frame)))
+    Ok(Some(frame))
 }
 
 #[cfg(test)]
@@ -467,10 +463,10 @@ mod tests {
         assert!(read(&[0; 4]).is_err(), "without a kind");
         assert!(read(&[0, 0, 0, 9, 1]).is_err(), "cut short");
         assert!(read(b"").unwrap().is_none());
-        assert_eq!(Order::read((99, vec![1])).unwrap(), None);
-        assert!(read_event((99, vec![1])).unwrap().is_none());
-        assert!(Order::read((WRITE, vec![1])).is_err());
-        assert!(read_event((HELD, vec![0, 0, 1, 0, b'{'])).is_err());
+        assert_eq!(Order::read(vec![99, 1]).unwrap(), None);
+        assert!(read_event(vec![99, 1]).unwrap().is_none());
+        assert!(Order::read(vec![WRITE, 1]).is_err());
+        assert!(read_event(vec![HELD, 0, 0, 1, 0, b'{']).is_err());
     }
 
     #[test]
