@@ -376,7 +376,10 @@ impl Settings {
                             "config",
                             "file-text",
                             tr("Your own keys", "キーの変更"),
-                            tr("In the configuration file", "設定ファイルで変更します"),
+                            tr(
+                                "Each mode has a section in the configuration file",
+                                "設定ファイルに、モードごとのセクションがあります",
+                            ),
                             Control::Button(tr("Open", "開く").into()),
                         ),
                     ]);

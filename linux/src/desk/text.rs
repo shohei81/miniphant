@@ -28,9 +28,10 @@ impl TextView {
         self.imp().set_metrics(font, cell_width, cell_height);
     }
 
-    /// Draws the window anew, with its lines as the desk has them now.
-    pub fn show(&self, window: &Window) {
-        self.imp().show(window);
+    /// Draws the window anew, with its lines as the desk has them now. `keyed`:
+    /// it has the keyboard.
+    pub fn show(&self, window: &Window, keyed: bool) {
+        self.imp().show(window, keyed);
     }
 
     /// The pointer went down on a character, or was dragged to one: then
@@ -87,10 +88,10 @@ impl Geometry {
         self.text_x() + (f64::from(cell) - f64::from(self.left)) * self.cell_width
     }
 
-    /// The line under a height, also above and below what is on show, in a
-    /// text of `lines`.
-    fn line(&self, y: f64, lines: u32) -> u32 {
-        let line = f64::from(self.top) + (y / self.cell_height).floor();
+    /// The line at a height below `line`, or above it, when each is as high as
+    /// a cell, in a text of `lines`.
+    fn line(&self, line: u32, y: f64, lines: u32) -> u32 {
+        let line = f64::from(line) + (y / self.cell_height).floor();
         line.clamp(0.0, f64::from(lines.saturating_sub(1))) as u32
     }
 
@@ -114,6 +115,8 @@ mod imp {
 
     /// Lines longer than this are shaped only around what is on show.
     const LONG: u32 = 512;
+    /// The cells what stands at the right edge leaves a text at least.
+    const FEW: u32 = 12;
     /// The lines of one click of a wheel.
     const WHEEL: f64 = 3.0;
 
@@ -140,6 +143,11 @@ mod imp {
         gutter_width: u32,
         /// What stands at the right edge, from the left.
         asides: Vec<Aside>,
+        /// The cells of the text on each of its lines on the screen: more than
+        /// one when it goes on below.
+        parts: Vec<(u32, u32)>,
+        /// Where the first of them is.
+        y: f64,
     }
 
     /// Something at the right edge of a line: how many lines came and went,
@@ -169,7 +177,15 @@ mod imp {
                 marker: Vec::new(),
                 gutter_width: 0,
                 asides: Vec::new(),
+                parts: Vec::new(),
+                y: 0.0,
             }
+        }
+
+        /// The cells what stands at the right edge takes from the text.
+        fn taken(&self) -> u32 {
+            let cells: u32 = self.asides.iter().map(|aside| aside.cells + 1).sum();
+            if cells == 0 { 0 } else { cells + 2 }
         }
 
         /// What is drawn of the line is the same, but for what is selected
@@ -199,6 +215,7 @@ mod imp {
 
     pub struct State {
         window: Option<Window>,
+        keyed: bool,
         geometry: Geometry,
         baseline: f64,
         rows: Vec<Row>,
@@ -247,6 +264,7 @@ mod imp {
         fn default() -> Self {
             Self {
                 window: None,
+                keyed: false,
                 geometry: Geometry {
                     cell_width: 8.0,
                     cell_height: 20.0,
@@ -344,13 +362,17 @@ mod imp {
             self.obj().queue_draw();
         }
 
-        pub fn show(&self, window: &Window) {
-            if self.is_shown(window) {
+        pub fn show(&self, window: &Window, keyed: bool) {
+            if self.state.borrow().keyed == keyed && self.is_shown(window) {
                 return;
             }
             let mut state = self.state.borrow_mut();
+            state.keyed = keyed;
             let same_text = state.window.as_ref().is_some_and(|old| {
-                old.id == window.id && old.view == window.view && old.frozen == window.frozen
+                old.id == window.id
+                    && old.view == window.view
+                    && old.frozen == window.frozen
+                    && old.wrap == window.wrap
             });
             if !same_text {
                 state.geometry.left = 0;
@@ -385,10 +407,23 @@ mod imp {
             now.iter().eq(state.rows.iter().map(|row| &row.line))
         }
 
-        /// How many whole lines fit.
+        /// How many whole lines fit; of those that go on below, from the top
+        /// one on.
         fn rows(&self) -> u32 {
-            let cell = self.state.borrow().geometry.cell_height;
-            ((f64::from(self.obj().height()) / cell).floor() as u32).max(1)
+            let height = f64::from(self.obj().height());
+            let fit = |height: f64, cell: f64| (height / cell).floor().max(0.0) as u32;
+            let wraps = |state: &State| state.window.as_ref().is_some_and(|window| window.wrap);
+            if !wraps(&self.state.borrow()) {
+                return fit(height, self.state.borrow().geometry.cell_height).max(1);
+            }
+            self.refresh();
+            let state = self.state.borrow();
+            let cell = state.geometry.cell_height;
+            let bottom = |row: &Row| row.y + row.parts.len() as f64 * cell;
+            let whole = state.rows.iter().take_while(|row| bottom(row) <= height);
+            let below = state.rows.last().map_or(height, |row| height - bottom(row));
+            // Below the last line there is room for more.
+            (whole.count() as u32 + fit(below, cell)).max(1)
         }
 
         /// Says so when another number of lines fits, once GTK is done with
@@ -473,12 +508,18 @@ mod imp {
             }
 
             let on_show = state.geometry.cells(f64::from(view.width()));
+            let wraps = state.window.as_ref().is_some_and(|window| window.wrap);
+            if wraps {
+                state.geometry.left = 0;
+            }
             if std::mem::take(&mut state.follow)
                 && let Some(cursor) = state.window.as_ref().and_then(|window| window.cursor)
                 && let Some(row) = state.rows.iter().find(|row| row.number == cursor.line)
             {
-                state.geometry.left =
-                    reveal(state.geometry.left, on_show, row.cells.span(cursor.column));
+                if !wraps {
+                    state.geometry.left =
+                        reveal(state.geometry.left, on_show, row.cells.span(cursor.column));
+                }
                 // A screen reader has only this to know the text by.
                 if state.spoken != Some(cursor.line) && view.has_focus() {
                     state.spoken = Some(cursor.line);
@@ -488,9 +529,45 @@ mod imp {
 
             let left = state.geometry.left;
             for row in &mut state.rows {
+                // What the line says comes first.
+                if row.taken() + FEW > on_show {
+                    row.asides.clear();
+                }
+                row.parts = if wraps {
+                    // Not under the sign of how far down this is.
+                    row.cells
+                        .parts(on_show.saturating_sub(row.taken() + 1).max(2))
+                } else {
+                    vec![(left, u32::MAX)]
+                };
+            }
+            // A line that is higher than the window is on show where the cursor
+            // is.
+            let cursor = state.window.as_ref().and_then(|window| window.cursor);
+            let hidden = match (state.rows.first(), cursor) {
+                (Some(row), Some(cursor)) if wraps && row.number == cursor.line => {
+                    let cell = row.cells.cell(cursor.column);
+                    let part = row.parts.partition_point(|(_, end)| *end <= cell);
+                    let fit = (height / state.geometry.cell_height).floor() as usize;
+                    (part + 1).saturating_sub(fit.max(1))
+                }
+                _ => 0,
+            };
+            let mut y = -(hidden as f64) * state.geometry.cell_height;
+            for row in &mut state.rows {
+                row.y = y;
+                y += row.parts.len() as f64 * state.geometry.cell_height;
+            }
+            state.rows.retain(|row| row.y < height);
+
+            for row in &mut state.rows {
                 let all = row.cells.len();
                 let wanted = if all <= LONG {
                     (0, all)
+                } else if wraps {
+                    let last = (hidden + count as usize).min(row.parts.len()) - 1;
+                    let end = row.parts[last].1.min(row.cells.width());
+                    (0, (row.cells.column(end) + 2).min(all))
                 } else {
                     let from = row.cells.column(left);
                     let to = (row.cells.column(left + on_show) + 2).min(all);
@@ -542,12 +619,12 @@ mod imp {
             let now = theme::now();
             let theme = &*now;
             let at = &state.geometry;
-            let (width, height) = (self.obj().width() as f32, self.obj().height() as f32);
+            let width = self.obj().width() as f32;
             let cell = at.cell_height as f32;
 
-            for (index, row) in state.rows.iter().enumerate() {
-                let y = index as f32 * cell;
-                let whole = graphene::Rect::new(0.0, y, width, cell);
+            for row in &state.rows {
+                let y = row.y as f32;
+                let whole = graphene::Rect::new(0.0, y, width, row.parts.len() as f32 * cell);
                 match row.line.kind {
                     LineKind::Added => snapshot.append_color(&theme.added_line, &whole),
                     LineKind::Removed => snapshot.append_color(&theme.removed_line, &whole),
@@ -593,96 +670,120 @@ mod imp {
                 }
             }
 
-            let text = graphene::Rect::new(
-                at.text_x() as f32,
-                0.0,
-                (width - at.text_x() as f32).max(0.0),
-                height,
-            );
-            snapshot.push_clip(&text);
-            for (index, row) in state.rows.iter().enumerate() {
-                let y = index as f32 * cell;
-                let cells = |from: u32, to: u32| {
-                    let (x, end) = (at.x(from) as f32, at.x(to) as f32);
-                    graphene::Rect::new(x, y, end - x, cell)
+            let left = at.text_x() as f32;
+            let lines = state.rows.iter().flat_map(|row| {
+                let parts = (0..).zip(&row.parts);
+                parts.map(move |(below, part)| (row, below as f32 * cell + row.y as f32, *part))
+            });
+            for (row, y, (first, end)) in lines {
+                let at = &Geometry {
+                    left: first,
+                    ..state.geometry
                 };
-                if let Some((from, to)) = row.line.selected {
-                    let from = row.cells.cell(from);
-                    // An empty line shows that it is selected, too.
-                    let to = row.cells.cell(to).max(from + 1);
-                    snapshot.append_color(&theme.accent_soft, &cells(from, to));
-                }
-                for (from, to) in &row.line.found {
-                    let place = cells(row.cells.cell(*from), row.cells.cell(*to));
-                    snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(place, 3.0));
-                    snapshot.append_color(&theme.pressed, &place);
-                    snapshot.pop();
-                }
-                let colour = match row.line.kind {
-                    LineKind::Hunk | LineKind::Quiet => &theme.tertiary,
-                    _ => &theme.ink,
-                };
-                let place = (at.x(0), f64::from(y) + state.baseline);
-                if row.line.spans.is_empty() {
-                    append(snapshot, &row.runs, colour, place, at.cell_width);
-                }
-                // Each piece in its colour, and what is between them.
-                let mut done = 0;
-                for span in &row.line.spans {
-                    let ends = (row.cells.cell(span.start), row.cells.cell(span.end));
-                    for (from, to, colour) in [
-                        (done, ends.0, colour),
-                        (ends.0, ends.1, paint(theme, span.paint)),
-                    ] {
-                        if from < to {
-                            snapshot.push_clip(&cells(from, to));
-                            append(snapshot, &row.runs, colour, place, at.cell_width);
-                            snapshot.pop();
-                        }
-                    }
-                    done = ends.1;
-                }
-                if done > 0 && done < row.cells.width() {
-                    snapshot.push_clip(&cells(done, row.cells.width()));
-                    append(snapshot, &row.runs, colour, place, at.cell_width);
-                    snapshot.pop();
-                }
-
-                let Some(cursor) = window.cursor.filter(|cursor| cursor.line == row.number) else {
-                    continue;
-                };
-                let (from, to) = row.cells.span(cursor.column);
-                // On a tab, only its first cell.
-                let to = if to - from > 2 { from + 1 } else { to };
-                let block = cells(from, to);
-                if window.focused {
-                    snapshot.append_color(&theme.ink, &block);
-                    snapshot.push_clip(&block);
-                    append(snapshot, &row.runs, &theme.background, place, at.cell_width);
-                    snapshot.pop();
+                let right = if end == u32::MAX {
+                    width
                 } else {
-                    snapshot.append_border(
-                        &gsk::RoundedRect::from_rect(block, 0.0),
-                        &[1.0; 4],
-                        &[theme.tertiary; 4],
-                    );
-                }
+                    at.x(end) as f32
+                };
+                let part = graphene::Rect::new(left, y, (right - left).max(0.0), cell);
+                snapshot.push_clip(&part);
+                self.draw_part(snapshot, &state, (row, y), at, theme);
+                snapshot.pop();
             }
-            snapshot.pop();
-            self.draw_cuts(snapshot, &state, theme);
+            if !window.wrap {
+                self.draw_cuts(snapshot, &state, theme);
+            }
             self.draw_asides(snapshot, &state, theme);
             self.draw_place(snapshot, &state, window.lines, theme);
+        }
+
+        /// The text of a line from `at.left` on, at a height.
+        fn draw_part(
+            &self,
+            snapshot: &gtk::Snapshot,
+            state: &State,
+            (row, y): (&Row, f32),
+            at: &Geometry,
+            theme: &Theme,
+        ) {
+            let cell = at.cell_height as f32;
+            let cells = |from: u32, to: u32| {
+                let (x, end) = (at.x(from) as f32, at.x(to) as f32);
+                graphene::Rect::new(x, y, end - x, cell)
+            };
+            if let Some((from, to)) = row.line.selected {
+                let from = row.cells.cell(from);
+                // An empty line shows that it is selected, too.
+                let to = row.cells.cell(to).max(from + 1);
+                snapshot.append_color(&theme.accent_soft, &cells(from, to));
+            }
+            for (from, to) in &row.line.found {
+                let place = cells(row.cells.cell(*from), row.cells.cell(*to));
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(place, 3.0));
+                snapshot.append_color(&theme.pressed, &place);
+                snapshot.pop();
+            }
+            let colour = match row.line.kind {
+                LineKind::Hunk | LineKind::Quiet => &theme.tertiary,
+                _ => &theme.ink,
+            };
+            let place = (at.x(0), f64::from(y) + state.baseline);
+            if row.line.spans.is_empty() {
+                append(snapshot, &row.runs, colour, place, at.cell_width);
+            }
+            // Each piece in its colour, and what is between them.
+            let mut done = 0;
+            for span in &row.line.spans {
+                let ends = (row.cells.cell(span.start), row.cells.cell(span.end));
+                for (from, to, colour) in [
+                    (done, ends.0, colour),
+                    (ends.0, ends.1, paint(theme, span.paint)),
+                ] {
+                    if from < to {
+                        snapshot.push_clip(&cells(from, to));
+                        append(snapshot, &row.runs, colour, place, at.cell_width);
+                        snapshot.pop();
+                    }
+                }
+                done = ends.1;
+            }
+            if done > 0 && done < row.cells.width() {
+                snapshot.push_clip(&cells(done, row.cells.width()));
+                append(snapshot, &row.runs, colour, place, at.cell_width);
+                snapshot.pop();
+            }
+
+            let cursor = state.window.as_ref().and_then(|window| window.cursor);
+            let Some(cursor) = cursor.filter(|cursor| cursor.line == row.number) else {
+                return;
+            };
+            let (from, to) = row.cells.span(cursor.column);
+            // On a tab, only its first cell.
+            let to = if to - from > 2 { from + 1 } else { to };
+            let block = cells(from, to);
+            if state.keyed {
+                snapshot.append_color(&theme.ink, &block);
+                snapshot.push_clip(&block);
+                append(snapshot, &row.runs, &theme.background, place, at.cell_width);
+                snapshot.pop();
+            } else {
+                snapshot.append_border(
+                    &gsk::RoundedRect::from_rect(block, 0.0),
+                    &[1.0; 4],
+                    &[theme.tertiary; 4],
+                );
+            }
         }
 
         /// What stands at the right edge, over a long line's end.
         fn draw_asides(&self, snapshot: &gtk::Snapshot, state: &State, theme: &Theme) {
             let at = &state.geometry;
             let width = f64::from(self.obj().width());
-            for (index, row) in state.rows.iter().enumerate() {
+            for row in &state.rows {
                 if row.asides.is_empty() {
                     continue;
                 }
-                let y = index as f64 * at.cell_height;
+                let y = row.y;
                 // One cell between them, two behind the last one.
                 let cells: u32 = row.asides.iter().map(|aside| aside.cells + 1).sum();
                 let mut x = width - f64::from(cells + 1) * at.cell_width;
@@ -713,11 +814,7 @@ mod imp {
             let at = &state.geometry;
             let width = f64::from(self.obj().width());
             // The last cell of a line before what stands at the right edge.
-            let last = |row: &Row| {
-                let cells: u32 = row.asides.iter().map(|aside| aside.cells + 1).sum();
-                let taken = if cells == 0 { 0 } else { cells + 2 };
-                (at.left + at.cells(width)).saturating_sub(taken + 1)
-            };
+            let last = |row: &Row| (at.left + at.cells(width)).saturating_sub(row.taken() + 1);
             let cut = |row: &Row| row.cells.width() > last(row) + 1;
             if !state.rows.iter().any(cut) {
                 return;
@@ -725,8 +822,8 @@ mod imp {
             let context = self.obj().create_pango_context();
             context.set_font_description(&self.font.borrow());
             let dots = shape(&context, "…", &Cells::new("…"), (0, 1), at.cell_width);
-            for (index, row) in state.rows.iter().enumerate().filter(|(_, row)| cut(row)) {
-                let y = index as f64 * at.cell_height;
+            for row in state.rows.iter().filter(|row| cut(row)) {
+                let y = row.y;
                 let x = at.x(last(row));
                 let ground = graphene::Rect::new(
                     x as f32,
@@ -752,7 +849,14 @@ mod imp {
                 f64::from(self.obj().width()),
                 f64::from(self.obj().height()),
             );
-            let on_show = height / state.geometry.cell_height;
+            let on_show = match state.rows.last() {
+                // Lines that go on below are fewer.
+                Some(last) if last.parts.len() > 1 || state.rows.len() > 1 => {
+                    let end = last.y + last.parts.len() as f64 * state.geometry.cell_height;
+                    height * state.rows.len() as f64 / end.max(1.0)
+                }
+                _ => height / state.geometry.cell_height,
+            };
             let lines = f64::from(lines);
             if lines <= on_show {
                 return;
@@ -836,10 +940,27 @@ mod imp {
             self.refresh();
             let state = self.state.borrow();
             let window = state.window.as_ref()?;
-            let line = state.geometry.line(y, window.lines);
+            let tall = state.geometry.cell_height;
+            let part = |row: &Row| ((y - row.y) / tall).floor();
+            let on = state.rows.iter().find(|row| {
+                let part = part(row);
+                part >= 0.0 && (part as usize) < row.parts.len()
+            });
+            let line = match (on, state.rows.last()) {
+                (Some(row), _) => row.number,
+                (None, Some(last)) if y > 0.0 => {
+                    let end = last.y + last.parts.len() as f64 * tall;
+                    state.geometry.line(last.number + 1, y - end, window.lines)
+                }
+                _ => state.geometry.line(window.top, y, window.lines),
+            };
             let cell = state.geometry.cell(x);
-            let column = match state.rows.iter().find(|row| row.number == line) {
-                Some(row) => row.cells.column(cell),
+            let column = match on {
+                Some(row) => {
+                    let (first, end) = row.parts[part(row) as usize];
+                    let cell = first + cell.saturating_sub(state.geometry.left);
+                    row.cells.column(cell.min(end - 1))
+                }
                 // Above or below what is on show, where a drag scrolls to.
                 None => {
                     let lines = self.lines.get()?;
@@ -897,9 +1018,10 @@ mod imp {
             let (cells, lines) = (rest_x + cells, rest_y + lines);
             self.turned.set((cells.fract(), lines.fract()));
             if lines.trunc() != 0.0 {
+                let rows = self.rows();
                 let state = self.state.borrow();
                 let all = state.window.as_ref().map_or(0, |window| window.lines);
-                let last = i64::from(all.saturating_sub(self.rows()));
+                let last = i64::from(all.saturating_sub(rows));
                 let top = i64::from(state.geometry.top) + lines.trunc() as i64;
                 drop(state);
                 self.ask(top.clamp(0, last) as u32);
@@ -1056,7 +1178,7 @@ mod tests {
             8.0,
             20.0,
         );
-        view.show(shown);
+        view.show(shown, true);
         let window = gtk::Window::new();
         window.set_default_size(400, 60);
         window.set_child(Some(&view));
@@ -1075,13 +1197,12 @@ mod tests {
         let picture = gtk::WidgetPaintable::new(Some(&view));
         let drawn = draws.clone();
         picture.connect_invalidate_contents(move |_| drawn.set(drawn.get() + 1));
-        view.show(shown);
+        view.show(shown, true);
         assert_eq!(settle(0), 0);
         lines.borrow_mut()[1].selected = Some((0, 1));
-        view.show(shown);
+        view.show(shown, true);
         assert!(settle(1) > 0);
-        shown.focused = !shown.focused;
-        view.show(shown);
+        view.show(shown, false);
         assert!(settle(1) > 0);
         window.destroy();
     }
@@ -1096,7 +1217,7 @@ mod tests {
 
     #[test]
     fn a_place_is_a_line_and_a_cell() {
-        assert_eq!(GEOMETRY.line(59.0, 1000), 102);
+        assert_eq!(GEOMETRY.line(100, 59.0, 1000), 102);
         assert_eq!(GEOMETRY.cell(48.0), 0);
         assert_eq!(GEOMETRY.cell(64.5), 2);
         // On the gutter: the line's start.
@@ -1111,10 +1232,10 @@ mod tests {
 
     #[test]
     fn a_drag_beyond_the_edge_names_lines_that_are_not_on_show() {
-        assert_eq!(GEOMETRY.line(-30.0, 1000), 98);
-        assert_eq!(GEOMETRY.line(-9000.0, 1000), 0);
-        assert_eq!(GEOMETRY.line(700.0, 120), 119);
-        assert_eq!(GEOMETRY.line(5.0, 0), 0);
+        assert_eq!(GEOMETRY.line(100, -30.0, 1000), 98);
+        assert_eq!(GEOMETRY.line(100, -9000.0, 1000), 0);
+        assert_eq!(GEOMETRY.line(100, 700.0, 120), 119);
+        assert_eq!(GEOMETRY.line(100, 5.0, 0), 0);
     }
 
     #[test]

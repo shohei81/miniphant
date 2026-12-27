@@ -9,6 +9,7 @@ use mphant_desk::{CommandInfo, SessionRef, Status};
 
 use crate::app::App;
 use crate::desk::icon::{self, Icon};
+use crate::desk::moment::Saying;
 use crate::desk::{self, set_class};
 use crate::l10n::tr;
 use crate::model::{self, ConnState, Machine};
@@ -139,6 +140,10 @@ struct Session {
     pinned: bool,
     /// How many agents work for it that its agent started.
     subagents: u32,
+    /// A window of the current tab shows it.
+    on_show: bool,
+    /// It is among those the user selected.
+    selected: bool,
 }
 
 /// What draws a session, for as long as it is listed: its menu hangs from it,
@@ -159,6 +164,7 @@ struct Row {
     dot: gtk::Box,
     age: gtk::Label,
     note: gtk::Label,
+    on_show: gtk::Box,
     end: gtk::Button,
     /// It can be ended now.
     ends: Cell<bool>,
@@ -180,11 +186,11 @@ impl Row {
         first.append(&number);
         let name = widgets::label("", &["name"]);
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        first.append(&name);
         let title = widgets::label("", &["quiet"]);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        title.set_hexpand(true);
-        first.append(&title);
+        let says = Saying::new(&[name.upcast_ref(), title.upcast_ref()], 8, 36);
+        says.set_hexpand(true);
+        first.append(&says);
         if item.pinned {
             let pin = Icon::new("pin", 14);
             pin.add_css_class("pin");
@@ -242,6 +248,12 @@ impl Row {
             });
         });
         over.add_overlay(&end);
+        let on_show = widgets::hbox(0);
+        on_show.add_css_class("on-show");
+        on_show.set_halign(gtk::Align::Start);
+        on_show.set_valign(gtk::Align::Center);
+        on_show.set_can_target(false);
+        over.add_overlay(&on_show);
         widgets::context_menu(&whole, session_menu(item));
 
         let pointer = gtk::EventControllerMotion::new();
@@ -261,6 +273,7 @@ impl Row {
             dot,
             age,
             note,
+            on_show,
             end,
             ends: Cell::new(false),
             pointer,
@@ -306,12 +319,19 @@ impl Row {
         let note = item.note.as_deref().unwrap_or_default();
         desk::set_or_hide(&self.note, note);
         set_class(&self.button, "two", !note.is_empty());
+        self.on_show.set_visible(item.on_show);
+        set_class(&self.button, "marked", item.selected);
         set_class(&self.content, "dimmed", item.offline);
         if self.button.tooltip_text().as_deref() != Some(&item.detail) {
             self.button.set_tooltip_text(Some(&item.detail));
         }
         let pinned = if item.pinned {
             icon::meaning("pin")
+        } else {
+            ""
+        };
+        let on_show = if item.on_show {
+            tr("on show", "表示中")
         } else {
             ""
         };
@@ -322,6 +342,7 @@ impl Row {
             says,
             &crew,
             note,
+            on_show,
         ];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         widgets::name(&self.button, &parts.join(", "));
@@ -858,8 +879,8 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 session: row.session.clone(),
                 icon: row.icon.clone(),
                 number: row.mark.clone(),
-                name: session.name.clone(),
-                title: if title == session.name { "" } else { title }.to_owned(),
+                name: row.name.clone(),
+                title: if title == row.name { "" } else { title }.to_owned(),
                 note: row.note.clone(),
                 detail: format!("{}  {place}", session.id),
                 status: model::status(session.status),
@@ -868,6 +889,8 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 control: machine.control,
                 pinned: row.pinned,
                 subagents: row.subagents,
+                on_show: row.on_show,
+                selected: row.selected,
             }))
         }));
     }
@@ -896,6 +919,8 @@ mod tests {
             control: true,
             pinned: false,
             subagents: 0,
+            on_show: false,
+            selected: false,
         }
     }
 

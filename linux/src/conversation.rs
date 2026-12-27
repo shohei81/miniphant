@@ -509,6 +509,8 @@ pub struct Conversation {
     /// was laid out.
     extent: Cell<(f64, f64)>,
     acts: Acts,
+    /// To bring into view once there are messages.
+    wanted: Cell<Option<u64>>,
     /// The block and the step of it the desk's cursor is on.
     cursor: Cell<(Option<u64>, Option<u64>)>,
 }
@@ -613,6 +615,7 @@ impl Conversation {
             told: Cell::new(None),
             extent: Cell::new((0.0, 0.0)),
             acts: Rc::new(acts),
+            wanted: Cell::new(None),
             cursor: Cell::new((None, None)),
         });
         let rows = view.root.vadjustment();
@@ -696,7 +699,7 @@ impl Conversation {
                 self.following.set(false);
             }
         }
-        if let Some(step) = reveals {
+        if let Some(step) = reveals.or(self.wanted.take()) {
             self.reveal(step);
         }
     }
@@ -962,6 +965,10 @@ impl Conversation {
         const AROUND: f64 = 16.0;
         let rows = self.root.vadjustment();
         let spots = self.spots();
+        if spots.is_empty() {
+            self.wanted.set(Some(seq));
+            return;
+        }
         // The line over the steps and the first of them have one number; the
         // cursor knows which it is.
         let at = self

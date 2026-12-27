@@ -43,6 +43,7 @@ pub struct TabBar {
 struct Item {
     root: gtk::Box,
     icon: Icon,
+    number: gtk::Label,
     title: gtk::Label,
     slot: gtk::Stack,
     pointer: gtk::EventControllerMotion,
@@ -219,7 +220,7 @@ impl TabBar {
             .into_iter()
             .map(|(index, tab)| {
                 let item = list::Item {
-                    title: tab.title,
+                    title: name(&tab),
                     icon: tab.icon,
                     ..list::Item::default()
                 };
@@ -257,6 +258,8 @@ impl TabBar {
         middle.set_halign(gtk::Align::Center);
         let icon = Icon::new("agent-shell", 14);
         middle.append(&icon);
+        let number = label(&["desk-number"], pango::EllipsizeMode::None);
+        middle.append(&number);
         let title = label(&[], pango::EllipsizeMode::End);
         title.set_max_width_chars(20);
         middle.append(&title);
@@ -315,6 +318,7 @@ impl TabBar {
         Item {
             root,
             icon,
+            number,
             title,
             slot,
             pointer,
@@ -325,6 +329,7 @@ impl TabBar {
 impl Item {
     fn show(&self, tab: &Tab) {
         self.icon.set_or_hide(tab.icon.as_deref());
+        super::set_or_hide(&self.number, tab.number.as_deref().unwrap_or(""));
         self.title.set_text(&tab.title);
         set_class(&self.root, "current", tab.current);
         let pointed = self.pointer.contains_pointer();
@@ -337,11 +342,19 @@ impl Item {
         });
         self.root
             .update_property(&[gtk::accessible::Property::Label(&says(
-                &tab.title,
+                &name(tab),
                 tab.waiting,
             ))]);
         self.root
             .update_state(&[gtk::accessible::State::Selected(Some(tab.current))]);
+    }
+}
+
+/// Its title, after its session's number where another has the same.
+fn name(tab: &Tab) -> String {
+    match &tab.number {
+        Some(number) => format!("{number} {}", tab.title),
+        None => tab.title.clone(),
     }
 }
 

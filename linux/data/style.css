@@ -146,6 +146,11 @@ paned.sidebar-split>separator {
   box-shadow: none;
 }
 
+/* The sidebar has the keyboard. */
+paned.sidebar-split.keyed>separator {
+  background: var(--accent);
+}
+
 .strip {
   min-height: 44px;
 }
@@ -273,6 +278,19 @@ vte-terminal {
   box-shadow: -4px 0 0 8px var(--fill), 4px 0 0 8px var(--fill);
 }
 
+/* While the messages have the keyboard, the frame the field has else. */
+.conversation.keyed .block.cursor {
+  /* GTK draws the last one on top. */
+  box-shadow: -4px 0 0 9px var(--accent), 4px 0 0 9px var(--accent),
+    -4px 0 0 8px var(--fill), 4px 0 0 8px var(--fill);
+}
+
+.conversation.keyed .desk-step.cursor,
+.conversation.keyed button.fold.cursor {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .row .slot {
   min-width: 28px;
 }
@@ -373,6 +391,19 @@ button.row.two {
   font-size: 12px;
   color: var(--secondary);
   margin: 0 0 2px 28px;
+}
+
+/* The rows `V` selects in the sidebar. */
+button.row.marked {
+  background: var(--accent-soft);
+}
+
+/* A bar for the sessions in the windows of this tab. */
+.session-row .on-show {
+  min-width: 2px;
+  min-height: 16px;
+  border-radius: 1px;
+  background: var(--tertiary);
 }
 
 /* The keyboard's place in the sidebar. */

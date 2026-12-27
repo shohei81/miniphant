@@ -27,8 +27,8 @@ use mphant_client::nearby::{Found, Nearby};
 use mphant_client::usage::UsageOverview;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
-    Block, Click, CommandInfo, ConnectState, Desk, HarnessRow, Mode, Part, Response, SessionRef,
-    Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
+    Block, Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response,
+    SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
@@ -644,6 +644,12 @@ impl App {
             }
         }
         let weak = Rc::downgrade(self);
+        status.on_run(move |command| {
+            if let Some(app) = weak.upgrade() {
+                app.run(command);
+            }
+        });
+        let weak = Rc::downgrade(self);
         status.on_waiting(move || {
             if let Some(app) = weak.upgrade() {
                 app.run("waiting.next");
@@ -707,10 +713,19 @@ impl App {
             });
             self.waiting.replace(Some(source));
         }
-        for effect in response.effects {
+        // What is brought into view may stand in a conversation that is only
+        // now on show.
+        let (after, now): (Vec<_>, Vec<_>) = response
+            .effects
+            .into_iter()
+            .partition(|effect| matches!(effect, Effect::Reveal { .. }));
+        for effect in now {
             self.carry_out(effect);
         }
         self.show();
+        for effect in after {
+            self.carry_out(effect);
+        }
     }
 
     /// Runs one of the desk's commands, for buttons.
@@ -807,6 +822,7 @@ impl App {
 
         self.set_side(shown.sidebar.right);
         ui.sidebar.root.set_visible(shown.sidebar.visible);
+        set_class(&ui.split, "keyed", shown.sidebar.focused);
         let hidden = !shown.sidebar.visible;
         ui.unfold.root.set_visible(hidden);
         if hidden {
@@ -875,7 +891,11 @@ impl App {
             // Nobody looks for them.
             picker.looking = None;
         }
-        ui.picker.show(shown.picker.as_ref());
+        let within = shown.picker.as_ref().and_then(|picker| {
+            let window = shown.windows.iter().find(|w| Some(w.id) == picker.window)?;
+            Some(window.frame)
+        });
+        ui.picker.show(shown.picker.as_ref(), within);
         ui.hints.show(&shown.hints);
         let (invite, ending) = match &shown.sheet {
             Some(Sheet::Invite(invite)) => (Some(invite), None),

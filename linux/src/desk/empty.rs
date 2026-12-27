@@ -28,9 +28,30 @@ pub struct EmptyWindow {
     mark: Icon,
     starting: gtk::Box,
     problem: gtk::Label,
+    /// The same with keys in it, a sentence on each line.
+    told: gtk::Box,
+    tells: RefCell<String>,
     commands: gtk::Grid,
     shown: RefCell<Vec<CommandInfo>>,
     on_run: Callback<dyn Fn(&str)>,
+}
+
+/// A text by its sentences. A name may have a dot in it.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut sentences = Vec::new();
+    let mut rest = text;
+    while let Some(end) = [". ", "。"]
+        .iter()
+        .filter_map(|end| Some(rest.find(end)? + end.len()))
+        .min()
+        .filter(|end| *end < rest.len())
+    {
+        let (sentence, after) = rest.split_at(end);
+        sentences.push(sentence);
+        rest = after;
+    }
+    sentences.push(rest);
+    sentences
 }
 
 impl EmptyWindow {
@@ -58,6 +79,10 @@ impl EmptyWindow {
         problem.set_selectable(true);
         problem.set_focusable(false);
         root.append(&problem);
+        let told = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        told.add_css_class("desk-empty-told");
+        told.set_visible(false);
+        root.append(&told);
         let commands = gtk::Grid::new();
         commands.set_halign(gtk::Align::Center);
         commands.set_column_spacing(4);
@@ -68,6 +93,8 @@ impl EmptyWindow {
             mark,
             starting,
             problem,
+            told,
+            tells: RefCell::default(),
             commands,
             shown: RefCell::default(),
             on_run: RefCell::default(),
@@ -79,6 +106,28 @@ impl EmptyWindow {
         *self.on_run.borrow_mut() = Some(Box::new(action));
     }
 
+    fn show_problem(&self, text: &str, keys: &[(u32, u32)]) {
+        let has_keys = !keys.is_empty();
+        super::set_or_hide(&self.problem, if has_keys { "" } else { text });
+        self.told.set_visible(has_keys);
+        if !has_keys || *self.tells.borrow() == text {
+            return;
+        }
+        crate::widgets::clear(&self.told);
+        let mut first = 0;
+        for sentence in sentences(text) {
+            let end = first + sentence.chars().count() as u32;
+            let within = keys.iter().filter(|key| first <= key.0 && key.1 <= end);
+            let within: Vec<_> = within.map(|key| (key.0 - first, key.1 - first)).collect();
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            line.set_halign(gtk::Align::Center);
+            super::sentence(&line, sentence, &within);
+            self.told.append(&line);
+            first = end;
+        }
+        self.tells.replace(text.to_owned());
+    }
+
     /// `commands` is all of `Desk::commands`. Nothing but a problem is said
     /// under the open picker (`picking`).
     pub fn show(self: &Rc<Self>, window: &Window, commands: &[CommandInfo], picking: bool) {
@@ -86,7 +135,8 @@ impl EmptyWindow {
         let offers = !window.starting && !picking;
         self.mark.set_visible(offers);
         self.commands.set_visible(offers);
-        super::set_or_hide(&self.problem, window.problem.as_deref().unwrap_or(""));
+        let problem = window.problem.as_deref().unwrap_or("");
+        self.show_problem(problem, &window.problem_keys);
         let offered: Vec<CommandInfo> = COMMANDS
             .iter()
             .filter_map(|name| commands.iter().find(|command| command.name == *name))
@@ -125,5 +175,22 @@ impl EmptyWindow {
             }
         });
         button
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_sentence_has_a_line() {
+        assert_eq!(
+            sentences("site.org has ended. ␣bu opens it again"),
+            ["site.org has ended. ", "␣bu opens it again"]
+        );
+        assert_eq!(
+            sentences("終了しました。␣bu で開き直せます。"),
+            ["終了しました。", "␣bu で開き直せます。"]
+        );
     }
 }

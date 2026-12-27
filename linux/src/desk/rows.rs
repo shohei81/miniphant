@@ -13,6 +13,10 @@ use super::icon::{self, Icon};
 use super::{Callback, Mark, label, set_class, theme};
 use crate::l10n::tr;
 
+/// Narrower than this, a session's row is its name alone; and narrower than
+/// that, no row has its keys.
+const NARROW: i32 = 480;
+const NARROWER: i32 = 290;
 /// The rows of one click of a wheel.
 const WHEEL: f64 = 3.0;
 
@@ -34,6 +38,8 @@ pub struct Rows {
     room: Cell<usize>,
     first: Cell<usize>,
     turned: Cell<f64>,
+    /// How wide the rows are, once somebody has said.
+    width: Cell<i32>,
     on_pick: Callback<dyn Fn(u32)>,
 }
 
@@ -54,6 +60,8 @@ struct Row {
     root: gtk::Box,
     spinner: Icon,
     icon: Icon,
+    /// A session's, in a column of its own.
+    number: gtk::Label,
     text: gtk::Label,
     why: gtk::Label,
     detail: gtk::Label,
@@ -62,6 +70,9 @@ struct Row {
     tick: Icon,
     /// In its place, on one that has to be set up first.
     enter: gtk::Box,
+    /// What does the same, at the right end.
+    keys: gtk::Box,
+    drawn: RefCell<String>,
 }
 
 impl Rows {
@@ -70,10 +81,12 @@ impl Rows {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_accessible_role(gtk::AccessibleRole::ListBox);
         let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        let numbers = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let rows: Vec<Row> = (0..most).map(|_| Row::new(kind)).collect();
         for row in &rows {
             root.append(&row.group);
             root.append(&row.root);
+            numbers.add_widget(&row.number);
             if kind == Kind::Offer {
                 names.add_widget(&row.text);
             }
@@ -86,6 +99,7 @@ impl Rows {
             room: Cell::new(most),
             first: Cell::new(0),
             turned: Cell::new(0.0),
+            width: Cell::new(i32::MAX),
             on_pick: RefCell::default(),
         });
         list.listen();
@@ -95,6 +109,14 @@ impl Rows {
     /// A row was clicked: its index.
     pub fn on_pick(&self, action: impl Fn(u32) + 'static) {
         *self.on_pick.borrow_mut() = Some(Box::new(action));
+    }
+
+    /// Rows with little room leave out where a session is, and then the keys.
+    pub fn set_width(&self, width: i32) {
+        let fits = |width: i32| (width >= NARROW, width >= NARROWER);
+        if fits(self.width.replace(width)) != fits(width) {
+            self.draw();
+        }
     }
 
     pub fn show(&self, rows: &[PickerRow], chosen: u32, room: usize) {
@@ -142,6 +164,8 @@ impl Rows {
         let first = self.first.get();
         // One slot for all rows, so that names stay on one line.
         let marks = rows.iter().any(|row| row.status.is_some());
+        let numbers = rows.iter().any(|row| row.number.is_some());
+        let icons = rows.iter().any(|row| row.icon.is_some());
         let ticks = rows.iter().any(|row| row.current || row.action.is_some());
         for (index, row) in self.rows.iter().enumerate() {
             let content = rows.get(first + index).filter(|_| index < self.room.get());
@@ -155,6 +179,15 @@ impl Rows {
             if let Some(content) = content {
                 let is_chosen = first + index == chosen;
                 row.show(content, self.kind, marks, is_chosen);
+                row.number.set_visible(numbers);
+                let width = self.width.get();
+                let is_session = content.number.is_some();
+                row.detail.set_visible(!is_session || width >= NARROW);
+                row.keys
+                    .set_visible(!content.keys.is_empty() && width >= NARROWER);
+                // One without an icon keeps the slot.
+                row.icon
+                    .set_or_hide(content.icon.as_deref().or(icons.then_some("")));
                 let acts = content.action.is_some() && is_chosen;
                 row.tick.set_visible(ticks && !acts);
                 row.tick
@@ -237,6 +270,10 @@ impl Row {
         root.append(&spinner);
         let icon = Icon::new("file", icon::SMALL);
         root.append(&icon);
+        let number = label(&["desk-number"], pango::EllipsizeMode::None);
+        number.set_xalign(1.0);
+        number.set_visible(false);
+        root.append(&number);
         let cut = match kind {
             Kind::Found => pango::EllipsizeMode::Middle,
             Kind::Offer => pango::EllipsizeMode::End,
@@ -264,26 +301,35 @@ impl Row {
         root.append(&enter);
         let tick = Icon::new("check", icon::SMALL);
         root.append(&tick);
+        let keys = super::keys("");
+        root.append(&keys);
         Self {
             group,
             root,
             spinner,
             icon,
+            number,
             text,
             why,
             detail,
             mark,
             tick,
             enter,
+            keys,
+            drawn: RefCell::default(),
         }
     }
 
     fn show(&self, row: &PickerRow, kind: Kind, marks: bool, chosen: bool) {
-        self.icon.set_or_hide(row.icon.as_deref());
         self.text.set_ellipsize(match kind {
-            Kind::Found if !row.prose => pango::EllipsizeMode::Middle,
+            Kind::Found if !row.prose && row.number.is_none() => pango::EllipsizeMode::Middle,
             _ => pango::EllipsizeMode::End,
         });
+        self.number.set_text(row.number.as_deref().unwrap_or(""));
+        if *self.drawn.borrow() != row.keys {
+            super::set_keys(&self.keys, &row.keys);
+            self.drawn.replace(row.keys.clone());
+        }
         self.text.set_text(&row.text);
         self.text
             .set_attributes(Some(&matched(&row.text, &row.matched, theme::now().ink)));
@@ -306,10 +352,15 @@ impl Row {
         self.enter.set_visible(row.action.is_some() && chosen);
         self.root
             .update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
+        let number = row.number.iter().map(String::as_str);
+        let says: Vec<&str> = number.chain([row.text.as_str()]).collect();
         self.root
-            .update_property(&[gtk::accessible::Property::Label(&row.text)]);
+            .update_property(&[gtk::accessible::Property::Label(&says.join(" "))]);
+        let keys = super::spoken(&row.keys);
         let detail = if row.current {
             tr("in force", "現在の設定")
+        } else if row.detail.is_empty() {
+            &keys
         } else {
             &row.detail
         };

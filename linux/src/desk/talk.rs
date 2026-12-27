@@ -14,7 +14,7 @@ use super::composer::{Composer, Given};
 use super::icon::{self, Icon};
 use super::question::QuestionCard;
 use super::rows::{Kind, Rows};
-use super::{Callback, label};
+use super::{Callback, label, set_class};
 use crate::l10n::tr;
 use crate::markdown::LoadImage;
 
@@ -58,6 +58,9 @@ pub struct Talk {
     crew: gtk::Label,
     mark: Icon,
     title: gtk::Label,
+    /// The keys that lead out of the agent's terminal.
+    leave: gtk::Box,
+    leaves: RefCell<String>,
     window: Cell<WindowId>,
     on_click: Callback<dyn Fn(Click)>,
     on_written: Callback<super::Written>,
@@ -107,8 +110,11 @@ impl Talk {
         let title = label(&["desk-popup-title"], pango::EllipsizeMode::End);
         title.set_hexpand(true);
         top.append(&title);
-        let leave = super::keys("^w k");
-        leave.set_tooltip_text(Some(tr("Back to the messages", "メッセージに戻る")));
+        let leave = super::keys("");
+        leave.set_tooltip_text(Some(tr(
+            "Leave the agent’s screen",
+            "エージェントの画面から抜ける",
+        )));
         top.append(&leave);
         popup.append(&top);
 
@@ -139,6 +145,8 @@ impl Talk {
             crew,
             mark,
             title,
+            leave,
+            leaves: RefCell::default(),
             window: Cell::new(0),
             on_click: RefCell::default(),
             on_written: RefCell::default(),
@@ -195,8 +203,17 @@ impl Talk {
         self.composer.paste();
     }
 
-    /// `agent` is the mark of who the conversation is with.
-    pub fn show(&self, window: &Window, agent: Option<&str>) {
+    pub fn show_leave(&self, keys: &str) {
+        if *self.leaves.borrow() != keys {
+            super::set_keys(&self.leave, keys);
+            self.leaves.replace(keys.to_owned());
+        }
+        self.leave.set_visible(!keys.is_empty());
+    }
+
+    /// `agent` is the mark of who the conversation is with. `keyed`: something
+    /// in this window has the keyboard.
+    pub fn show(&self, window: &Window, agent: Option<&str>, keyed: bool) {
         self.window.set(window.id);
         let Some(parts) = self.place.imp().parts.get() else {
             return;
@@ -217,10 +234,14 @@ impl Talk {
         parts.question.set_visible(window.question.is_some());
         let composer = window.composer.as_ref();
         if let Some(composer) = composer {
-            let solid = window.focused && window.part == Part::Composer;
+            let solid = keyed && window.part == Part::Composer;
             self.composer.show(composer, agent, solid);
         }
         let writes = composer.is_some() && window.question.as_ref().is_none_or(|q| q.writing);
+        let has = |part| keyed && window.part == part;
+        set_class(&parts.composer, "keyed", has(Part::Composer));
+        set_class(&parts.question, "keyed", has(Part::Composer) && !writes);
+        set_class(&parts.popup, "keyed", has(Part::Terminal));
         parts.composer.set_visible(writes);
         let offers = composer.and_then(|composer| composer.offers.as_ref());
         if let Some(offers) = offers {

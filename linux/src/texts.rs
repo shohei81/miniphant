@@ -148,7 +148,11 @@ pub fn diff(files: &[FileDiff], turns: &[DiffTurn], turn: Option<u32>) -> Text {
             summary,
             "  ({})",
             tr(
-                format!("{} turns so far", last.number),
+                format!(
+                    "{} turn{} so far",
+                    last.number,
+                    if last.number == 1 { "" } else { "s" }
+                ),
                 format!("これまでに{}ターン", last.number)
             )
         );

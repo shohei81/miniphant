@@ -15,9 +15,9 @@ use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
     AskCard, Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, ContextShown, Head, Hint,
-    Line, LineKind, Message, Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt,
-    QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
-    StripItem, StripPart, Tab, View, Window,
+    Line, LineKind, Message, Mode, MomentKey, MoreTabs, Offers, Part, PickerRow, Popup, Position,
+    Prompt, QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
+    StripItem, StripPart, Tab, View, WayBack, Window,
 };
 
 use super::steps::Timeline;
@@ -119,6 +119,7 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         part: Part::Reading,
         starting: false,
         problem: None,
+        problem_keys: Vec::new(),
         block: None,
         step: None,
         marked: false,
@@ -126,6 +127,7 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         whole: Vec::new(),
         unfolded: Vec::new(),
         frozen: false,
+        wrap: false,
         lines,
         top,
         cursor,
@@ -166,6 +168,7 @@ fn heading(path: &str, added: u32, removed: u32) -> Line {
 
 /// A text view on some lines, of which `total` are said to exist.
 fn view(lines: Vec<Line>, window: Window) -> gtk::Widget {
+    let keyed = window.focused;
     let first = window.top;
     let view = text::TextView::new(move |_, from, count| {
         let skip = from.saturating_sub(first) as usize;
@@ -178,7 +181,7 @@ fn view(lines: Vec<Line>, window: Window) -> gtk::Widget {
     });
     let font = pango::FontDescription::from_string("DejaVu Sans Mono 9");
     view.set_metrics(&font, 7.0, 20.0);
-    view.show(&window);
+    view.show(&window, keyed);
     view.upcast()
 }
 
@@ -250,6 +253,39 @@ fn diff() -> gtk::Widget {
             column: 10,
         }),
     );
+    view(lines, shown)
+}
+
+/// Lines that go on below.
+fn wrapped() -> gtk::Widget {
+    let mut lines = vec![
+        line("7", LineKind::Plain, "    pub fn short(&self) {}"),
+        line(
+            "8",
+            LineKind::Plain,
+            "    /// 長い行は端で折り返して下に続き、全角の文字が途中で切れることはありません。行番号は最初の行だけに付きます。",
+        ),
+        line(
+            "9",
+            LineKind::Plain,
+            "    let sentence = \"a line that goes on for much longer than the window is wide, twice\";",
+        ),
+        line("10", LineKind::Plain, "}"),
+    ];
+    lines[2].found = vec![(28, 60)];
+    let mut shown = window(
+        View::File {
+            session: session(),
+            path: "a.rs".into(),
+        },
+        40,
+        6,
+        Some(Position {
+            line: 7,
+            column: 40,
+        }),
+    );
+    shown.wrap = true;
     view(lines, shown)
 }
 
@@ -326,6 +362,7 @@ fn picker(
 ) -> gtk::Widget {
     picks(mphant_desk::Picker {
         title: "New session".into(),
+        window: None,
         prefix: String::new(),
         query: query.into(),
         ghost: ghost.into(),
@@ -346,7 +383,13 @@ fn picks(shown: mphant_desk::Picker) -> gtk::Widget {
     let over = gtk::Overlay::new();
     over.set_child(Some(&file()));
     over.add_overlay(&picker.root);
-    picker.show(Some(&shown));
+    let within = shown.window.map(|_| mphant_desk::Rect {
+        x: 480.0,
+        y: 28.0,
+        width: 480.0,
+        height: 480.0,
+    });
+    picker.show(Some(&shown), within);
     picker.field().connect_map(|field| {
         field.grab_focus_without_selecting();
     });
@@ -463,6 +506,7 @@ fn trees(on: bool) -> gtk::Widget {
     }
     picks(mphant_desk::Picker {
         title: "New session".into(),
+        window: None,
         prefix: String::new(),
         query: String::new(),
         ghost: String::new(),
@@ -524,28 +568,78 @@ fn asked(question: AskCard) -> gtk::Widget {
 }
 
 fn sessions() -> gtk::Widget {
-    picker(
-        "",
-        "",
-        0,
-        vec![
-            row(
-                "3 omp  miniphant",
-                "Pivot the Linux app",
-                &[],
-                Some(Status::Working),
-            ),
-            row(
-                "5 claude  dotfiles",
-                "リリースノートを書く",
-                &[],
-                Some(Status::Blocked),
-            ),
-            row("6 codex  site", "Fix the build", &[], Some(Status::Done)),
-            row("7 shell  ~", "", &[], Some(Status::Idle)),
-        ],
-        Vec::new(),
-    )
+    picker("", "", 0, some_sessions(), Vec::new())
+}
+
+fn some_sessions() -> Vec<PickerRow> {
+    let session = |number: &str, name: &str, title: &str, status| PickerRow {
+        number: Some(number.into()),
+        ..row(name, title, &[], Some(status))
+    };
+    vec![
+        session("3", "miniphant", "Pivot the Linux app", Status::Working),
+        session("5", "dotfiles", "リリースノートを書く", Status::Blocked),
+        session("6", "site", "Fix the build", Status::Done),
+        session("12", "npm run dev  ~/site", "", Status::Idle),
+    ]
+}
+
+/// What a window is asked that was just split off.
+fn split() -> gtk::Widget {
+    let action = |text: &str, icon: &str, keys: &str| PickerRow {
+        icon: Some(icon.into()),
+        keys: keys.into(),
+        ..row(text, "", &[], None)
+    };
+    let mut rows = some_sessions();
+    rows.push(action("New session here", "plus", "␣an"));
+    rows.push(action("Shell here", "square-terminal", "␣tn"));
+    rows.push(action("以前の会話", "history", "␣fr"));
+    picks(mphant_desk::Picker {
+        window: Some(2),
+        title: "Show here".into(),
+        placeholder: "Session".into(),
+        ..plain(rows)
+    })
+}
+
+/// The line after `:`.
+fn line_open() -> gtk::Widget {
+    let command = |text: &str, detail: &str, keys: &str, matched: &[u32]| PickerRow {
+        icon: Some("x".into()),
+        keys: keys.into(),
+        ..row(text, detail, matched, None)
+    };
+    picks(mphant_desk::Picker {
+        prefix: ":".into(),
+        title: "Command".into(),
+        query: "bd".into(),
+        ghost: "elete".into(),
+        ..plain(vec![
+            command("End session", "", "␣bd", &[]),
+            command("End session and its working tree", ":bwipeout", "", &[]),
+            command("セッションを切り替える", "", "␣bb", &[]),
+        ])
+    })
+}
+
+fn plain(rows: Vec<PickerRow>) -> mphant_desk::Picker {
+    mphant_desk::Picker {
+        window: None,
+        title: String::new(),
+        prefix: String::new(),
+        query: String::new(),
+        ghost: String::new(),
+        placeholder: String::new(),
+        rows,
+        chosen: 0,
+        busy: false,
+        looking: None,
+        connect: None,
+        strip: Vec::new(),
+        tree: Vec::new(),
+        footnote: String::new(),
+    }
 }
 
 fn bars() -> gtk::Widget {
@@ -553,6 +647,7 @@ fn bars() -> gtk::Widget {
     let bar = tabs::TabBar::new();
     let tab = |title: &str, current, waiting| Tab {
         title: title.into(),
+        number: title.starts_with("mini").then(|| "3".into()),
         icon: Some("agent-codex".into()),
         current,
         shown: true,
@@ -584,6 +679,17 @@ fn bars() -> gtk::Widget {
         keys: Vec::new(),
         error,
     };
+    let moment = |shown: &str, text: &str, back| MomentKey {
+        shown: shown.into(),
+        text: text.into(),
+        command: "read.close".into(),
+        back,
+    };
+    let ended = Message {
+        text: "miniphant has ended. ␣bu opens it again with its working tree".into(),
+        keys: vec![(21, 24)],
+        error: false,
+    };
     let line = |mode: &str, message| StatusLine {
         mode: mode.into(),
         icon: Some("agent-omp".into()),
@@ -591,22 +697,43 @@ fn bars() -> gtk::Widget {
         branch: Some("main".into()),
         added: Some(18),
         removed: Some(4),
+        number: Some("3".into()),
         pending: "␣a".into(),
         ruler: "12,4  38%".into(),
         waiting: 2,
+        waiting_key: "␣aa".into(),
+        moment: vec![
+            moment("q", "back", true),
+            moment("⏎", "open", false),
+            moment("c", "comment", false),
+            moment("/", "search", false),
+            moment("g?", "keys", false),
+        ],
         message,
         ..StatusLine::default()
     };
     let quiet = StatusLine {
         mode: "INSERT".into(),
         icon: Some("agent-goose".into()),
+        number: Some("12".into()),
         name: "ドキュメントの整理".into(),
+        moment: vec![
+            moment("⏎", "送信", false),
+            moment("esc", "ノーマル", false),
+            moment("/", "コマンド", false),
+            moment("@", "ファイル", false),
+        ],
         ..StatusLine::default()
     };
     let program = StatusLine {
         mode: "PROGRAM".into(),
         icon: Some("agent-shell".into()),
-        name: "dotfiles".into(),
+        name: "vim dotfiles".into(),
+        number: Some("7".into()),
+        moment: vec![MomentKey {
+            command: "terminal.leave".into(),
+            ..moment("^\\ ^n", "leave", true)
+        }],
         ..StatusLine::default()
     };
     let here = View::Session {
@@ -631,6 +758,7 @@ fn bars() -> gtk::Widget {
             Mode::Normal,
             None,
         ),
+        (line("NORMAL", Some(ended)), Mode::Normal, None),
         (line("NORMAL", None), Mode::Prompt, Some(&search)),
     ] {
         let bar = status::StatusBar::new();
@@ -638,14 +766,30 @@ fn bars() -> gtk::Widget {
         root.append(&bar.root);
         keep(&root, bar);
     }
-    for (focused, view, detail) in [
-        (true, here.clone(), "Close idle links"),
+    let way = |text: &str, key: &str| {
+        Some(WayBack {
+            text: text.into(),
+            key: key.into(),
+        })
+    };
+    for (focused, view, back, detail) in [
+        (true, here.clone(), None, "Close idle links"),
+        (
+            true,
+            View::File {
+                session: session(),
+                path: "crates/mphantd/src/terminals.rs".into(),
+            },
+            way("changes", "q"),
+            "crates/mphantd/src/terminals.rs",
+        ),
         (
             false,
             View::Diff {
                 session: session(),
                 turn: None,
             },
+            way("3 a session with a name longer than its head", "q"),
             "changes",
         ),
     ] {
@@ -656,11 +800,18 @@ fn bars() -> gtk::Widget {
             &shown,
             &Head {
                 icon: Some("agent-claude".into()),
+                number: Some("3".into()),
                 name: "miniphant".into(),
                 detail: detail.into(),
                 branch: Some("main".into()),
+                back,
+                frame: mphant_desk::Rect {
+                    width: 720.0,
+                    ..mphant_desk::Rect::default()
+                },
                 ..Head::default()
             },
+            focused,
         );
         root.append(&line.root);
         keep(&root, line);
@@ -798,7 +949,8 @@ fn conversation(change: impl Fn(&mut Window) + 'static, rows: &'static [&str]) -
     });
     change(&mut shown);
     talk.set_images(pictures());
-    talk.show(&shown, Some("agent-claude"));
+    talk.show_leave("^\\ ^n");
+    talk.show(&shown, Some("agent-claude"), true);
     let root = talk.root.clone();
     keep(&root, talk);
     root
@@ -988,7 +1140,11 @@ fn gallery() {
     gallery.shoot("ending", 860, 440, ending_card);
     gallery.shoot("joining", 860, 440, joining_card);
     gallery.shoot("sessions", 860, 560, sessions);
-    gallery.shoot("bars", 860, 440, bars);
+    gallery.shoot("split", 960, 560, split);
+    gallery.shoot("line", 860, 400, line_open);
+    gallery.shoot("bars", 860, 540, bars);
+    gallery.shoot("bars-narrow", 480, 540, bars);
+    gallery.shoot("wrapped", 420, 300, wrapped);
     gallery.shoot("usage", 280, 420, || crate::usage::sample().upcast());
     gallery.shoot("empty", 1200, 360, empties);
     type Change = fn(&mut Window);

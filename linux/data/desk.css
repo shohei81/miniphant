@@ -130,7 +130,23 @@ desk-hints .desk-keys {
 }
 
 .desk-picker-glass {
+  margin-right: 8px;
   color: var(--tertiary);
+}
+
+/* The line after `:`, which stands right before the text, where that always
+   begins. */
+.desk-picker-prefix {
+  min-width: 24px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.desk-picker-top.line text,
+.desk-picker-top.line .desk-picker-ghost {
+  font-family: var(--mono);
+  font-size: 13px;
 }
 
 .desk-picker-title {
@@ -150,7 +166,9 @@ desk-hints .desk-keys {
   color: var(--ink);
 }
 
-.desk-row.chosen .desk-row-detail {
+.desk-row.chosen .desk-row-detail,
+.desk-row.chosen .desk-number,
+.desk-row.chosen .desk-keys {
   color: var(--secondary);
 }
 
@@ -462,6 +480,16 @@ button.desk-crew:hover {
   padding: 14px 14px 8px 14px;
 }
 
+/* One frame says where the keyboard is. */
+.desk-composer.keyed,
+.desk-question.keyed {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.desk-popup.keyed {
+  box-shadow: 0 0 0 1px var(--accent), 0 10px 24px var(--shadow);
+}
+
 .desk-composer textview,
 .desk-composer textview text,
 .desk-composer-placeholder {
@@ -740,8 +768,56 @@ desk-hints desk-icon {
   font-weight: 500;
 }
 
-.desk-head.focused {
+.desk-head.keyed {
   border-bottom-color: var(--accent);
+}
+
+/* The way back begins where a head without one has its icon. */
+.desk-head.away {
+  padding-left: 6px;
+}
+
+button.desk-head-back {
+  min-width: 0;
+  min-height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--secondary);
+}
+
+button.desk-head-back desk-icon {
+  color: inherit;
+}
+
+button.desk-head-back .desk-keys {
+  margin-left: 2px;
+}
+
+button.desk-head-back:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+button.desk-head-back:hover .desk-keys {
+  background: var(--raised);
+}
+
+.desk-head-line {
+  min-width: 1px;
+  min-height: 12px;
+  margin: 0 4px 0 2px;
+  background: var(--line);
+}
+
+/* A session's number, which `:b` takes. */
+.desk-number {
+  font-size: 12px;
+  font-feature-settings: "tnum";
+  color: var(--tertiary);
 }
 
 .desk-head.focused .desk-head-name,
@@ -757,6 +833,15 @@ desk-hints desk-icon {
   color: var(--secondary);
 }
 
+/* It has the place of the name. */
+.desk-head .desk-head-detail.alone {
+  font-weight: 500;
+}
+
+.desk-head.focused .desk-head-detail.alone {
+  color: var(--ink);
+}
+
 button.desk-head-button {
   min-width: 24px;
   min-height: 24px;
@@ -765,11 +850,6 @@ button.desk-head-button {
   background: none;
   box-shadow: none;
   color: var(--secondary);
-  opacity: 0;
-}
-
-.desk-head:hover button.desk-head-button {
-  opacity: 1;
 }
 
 button.desk-head-button:hover {
@@ -832,6 +912,23 @@ button.desk-head-button:hover {
   font-feature-settings: "tnum";
 }
 
+/* The keys that count now. */
+button.desk-moment {
+  min-width: 0;
+  min-height: 20px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--tertiary);
+}
+
+button.desk-moment:hover,
+button.desk-moment:hover .desk-keys {
+  color: var(--ink);
+}
+
 button.desk-status-waiting {
   background: none;
   box-shadow: none;
@@ -892,6 +989,10 @@ button.desk-more-tabs:hover {
   color: var(--ink);
 }
 
+.desk-tab.current .desk-number {
+  font-weight: 400;
+}
+
 .desk-tab.current {
   background: var(--fill);
   color: var(--ink);
@@ -932,6 +1033,11 @@ desk-icon.desk-empty-mark {
 .desk-empty-problem {
   font-size: 13px;
   padding: 0 12px;
+}
+
+.desk-empty-told {
+  font-size: 13px;
+  color: var(--secondary);
 }
 
 button.desk-empty-command {
@@ -1071,6 +1177,6 @@ button.md-copy:hover {
   color: var(--ink);
 }
 
-.desk-diagnosis > button.pill {
+.desk-diagnosis>button.pill {
   margin: 8px 12px;
 }

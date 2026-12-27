@@ -16,6 +16,8 @@ use crate::widgets;
 
 /// How wide the text gets, in characters.
 const WIDTH: i32 = 46;
+/// More lines than these scroll: the names of many sessions.
+const LINES: usize = 10;
 
 pub struct AskCard {
     /// Covers the window; hidden while nothing is asked.
@@ -93,9 +95,18 @@ impl AskCard {
         title.append(&line);
         self.card.append(&title);
         if let Some(text) = &sheet.text {
+            let lines = text.lines().count();
             let text = words(text);
             text.set_max_width_chars(WIDTH);
-            self.card.append(&text);
+            if lines > LINES {
+                let rows = gtk::ScrolledWindow::new();
+                rows.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                rows.set_min_content_height(LINES as i32 * 22);
+                rows.set_child(Some(&text));
+                self.card.append(&rows);
+            } else {
+                self.card.append(&text);
+            }
         }
         if before.is_none_or(|before| before.title != sheet.title) {
             let text = sheet.text.as_deref().unwrap_or_default();

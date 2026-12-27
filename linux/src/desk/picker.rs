@@ -1,5 +1,6 @@
-//! The picker over the windows: one line to type in and what it finds. The
-//! field is a native one, so input methods work in it.
+//! The picker over the windows, or in the one that was just split: one line to
+//! type in and what it finds. The field is a native one, so input methods work
+//! in it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,7 +8,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, pango};
-use mphant_desk::{ConnectAnswer, ConnectState, PickerRow, StripItem, StripPart};
+use mphant_desk::{ConnectAnswer, ConnectState, PickerRow, Rect, StripItem, StripPart};
 
 use super::icon::{self, Icon};
 use super::rows::{Kind, Rows};
@@ -24,6 +25,10 @@ const HELD: usize = 8;
 pub struct Picker {
     /// Covers the windows; hidden while nothing is picked.
     pub root: gtk::Widget,
+    area: Area,
+    glass: Icon,
+    /// The `:` before the field.
+    prefix: gtk::Label,
     field: gtk::Text,
     title: gtk::Label,
     ghost: gtk::Label,
@@ -57,11 +62,14 @@ impl Picker {
 
         let title = label(&["desk-picker-title"], pango::EllipsizeMode::End);
         card.append(&title);
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         top.add_css_class("desk-picker-top");
         let glass = Icon::new("search", icon::SMALL);
         glass.add_css_class("desk-picker-glass");
         top.append(&glass);
+        let prefix = label(&["desk-picker-prefix"], pango::EllipsizeMode::None);
+        prefix.set_xalign(1.0);
+        top.append(&prefix);
         let field = gtk::Text::new();
         field.set_hexpand(true);
         let ghost = label(&["desk-picker-ghost"], pango::EllipsizeMode::End);
@@ -101,7 +109,10 @@ impl Picker {
         area.set_visible(false);
 
         let picker = Rc::new(Self {
-            root: area.upcast(),
+            root: area.clone().upcast(),
+            area,
+            glass,
+            prefix,
             field,
             title,
             ghost,
@@ -250,8 +261,13 @@ impl Picker {
         self.connect.append(&super::connect::view(connect, &go));
     }
 
-    pub fn show(&self, picker: Option<&mphant_desk::Picker>) {
-        if self.shown.borrow().as_ref() == picker {
+    /// `within`: where its window stands, if it is for one.
+    pub fn show(&self, picker: Option<&mphant_desk::Picker>, within: Option<Rect>) {
+        let is_moved = self.area.imp().within.replace(within) != within;
+        if is_moved {
+            self.root.queue_allocate();
+        }
+        if !is_moved && self.shown.borrow().as_ref() == picker {
             return;
         }
         let before = self.shown.borrow().as_ref().map(|p| p.connect.clone());
@@ -266,6 +282,10 @@ impl Picker {
             return;
         };
         self.show_strips(picker);
+        self.prefix.set_text(&picker.prefix);
+        self.prefix.set_visible(!picker.prefix.is_empty());
+        self.glass.set_visible(picker.prefix.is_empty());
+        set_class(&self.top, "line", !picker.prefix.is_empty());
         self.title.set_text(&picker.title);
         self.field.set_placeholder_text(Some(&picker.placeholder));
         self.field
@@ -275,7 +295,15 @@ impl Picker {
             self.fill(&picker.query);
         }
         self.shown.replace(Some(picker.clone()));
-        let height = self.root.parent().map_or(0, |area| area.height());
+        let height = within.map_or_else(
+            || self.root.parent().map_or(0, |area| area.height()),
+            |window| window.height as i32,
+        );
+        self.rows.set_width(match (within, self.root.width()) {
+            // Not laid out yet.
+            (None, 0) => area::WIDTH,
+            (within, width) => area::wide(within, width),
+        });
         let all = picker.looking.iter().chain(&picker.rows);
         let mut groups: Vec<&str> = all.map(|row| row.group.as_str()).collect();
         groups.dedup();
@@ -465,8 +493,13 @@ glib::wrapper! {
 mod area {
     use super::*;
 
-    const WIDTH: i32 = 640;
+    pub const WIDTH: i32 = 640;
     const MARGIN: i32 = 24;
+    /// Between the card and the edges of the window it is for.
+    const INSIDE: i32 = 12;
+    /// With less than this no name can be read: then it is wider than its
+    /// window.
+    const LEAST: i32 = 280;
     /// What stands over the rows and around the card, as `desk.css` sizes
     /// it, and a row.
     pub const HEAD: i32 = 110;
@@ -481,8 +514,20 @@ mod area {
         (height * 14 / 100).max(MARGIN)
     }
 
+    /// How wide the card is in windows of a width, or for one of them.
+    pub fn wide(within: Option<Rect>, width: i32) -> i32 {
+        let whole = width - 2 * MARGIN;
+        let room = within.map_or(whole, |window| {
+            (window.width as i32 - 2 * INSIDE).max(LEAST.min(width))
+        });
+        room.min(WIDTH)
+    }
+
     #[derive(Default)]
-    pub struct Area;
+    pub struct Area {
+        /// The window the card is for.
+        pub within: Cell<Option<Rect>>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for Area {
@@ -513,11 +558,21 @@ mod area {
                 return;
             };
             let (least, ..) = card.measure(gtk::Orientation::Horizontal, -1);
-            let wide = WIDTH.min(width - 2 * MARGIN).max(least);
+            let within = self.within.get();
+            let wide = wide(within, width).max(least);
+            let window = within.unwrap_or(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: width.into(),
+                height: height.into(),
+            });
+            let height = window.height as i32;
             let (short, tall, ..) = card.measure(gtk::Orientation::Vertical, wide);
             let y = top(height);
             let tall = tall.min(height - y).max(short);
-            let place = gtk::Allocation::new((width - wide) / 2, y, wide, tall);
+            let x = (window.x + (window.width - f64::from(wide)) / 2.0) as i32;
+            let x = x.min(width - wide - INSIDE).max(0);
+            let place = gtk::Allocation::new(x, window.y as i32 + y, wide, tall);
             card.size_allocate(&place, -1);
         }
     }

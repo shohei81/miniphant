@@ -46,6 +46,24 @@ impl Cells {
         self.starts[column.min(self.len()) as usize].1
     }
 
+    /// The cells on each line of the screen when the text goes on below after so
+    /// many: no character is cut. The last one goes on to the edge.
+    pub fn parts(&self, most: u32) -> Vec<(u32, u32)> {
+        let mut parts = Vec::new();
+        let mut first = 0;
+        while self.width() > first + most {
+            // The first character that does not end within it.
+            let next = self
+                .starts
+                .partition_point(|(_, start)| *start <= first + most);
+            let end = self.starts[next - 1].1.max(first + 1);
+            parts.push((first, end));
+            first = end;
+        }
+        parts.push((first, u32::MAX));
+        parts
+    }
+
     /// The cells the cursor covers on a character: one behind the line's end.
     pub fn span(&self, column: u32) -> (u32, u32) {
         let from = self.cell(column);
@@ -104,6 +122,16 @@ mod tests {
         assert_eq!(cells.cell(4), 7);
         // Either half of a wide character is that character.
         assert_eq!([1, 2, 3, 4].map(|cell| cells.column(cell)), [1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn a_long_line_goes_on_below_between_two_characters() {
+        let cells = Cells::new("abcdefgh");
+        assert_eq!(cells.parts(8), [(0, u32::MAX)]);
+        assert_eq!(cells.parts(3), [(0, 3), (3, 6), (6, u32::MAX)]);
+        // A wide one that would be cut begins the next line.
+        assert_eq!(Cells::new("aあい").parts(4), [(0, 3), (3, u32::MAX)]);
+        assert_eq!(Cells::new("").parts(4), [(0, u32::MAX)]);
     }
 
     #[test]

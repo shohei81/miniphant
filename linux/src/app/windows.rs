@@ -161,6 +161,7 @@ impl App {
 
     /// Makes, changes and lets go of the windows' widgets.
     pub(super) fn show_windows(self: &Rc<Self>, shown: &Shown) {
+        let keyed = |window: &Window| window.focused && has_keys(shown);
         let held: HashSet<(WindowId, &SessionRef)> = shown
             .tabs
             .iter()
@@ -192,18 +193,23 @@ impl App {
                         self.sessions.borrow_mut().push(pane.clone());
                         pane
                     });
-                    self.show_session(&pane, window, *chat);
+                    self.show_session(&pane, window, *chat, keyed(window));
                 }
-                View::Empty if window.composer.is_some() => self.show_starting(window),
+                View::Empty if window.composer.is_some() => {
+                    self.show_starting(window, keyed(window));
+                }
                 View::Empty => self.show_empty(window, shown.picker.is_some()),
                 View::Execution { session } if window.problem.is_none() => {
-                    self.show_steps(window, session, session, true);
+                    self.show_steps(window, session, session, true, keyed(window));
                 }
                 View::Subagent { session, id } if window.problem.is_none() => {
-                    self.show_steps(window, session, &session.subagent(id), false);
+                    let of = session.subagent(id);
+                    self.show_steps(window, session, &of, false, keyed(window));
                 }
                 View::Execution { .. } | View::Subagent { .. } => self.show_empty(window, false),
-                View::Diagnosis { .. } if window.problem.is_none() => self.show_diagnosis(window),
+                View::Diagnosis { .. } if window.problem.is_none() => {
+                    self.show_diagnosis(window, keyed(window));
+                }
                 View::Diagnosis { .. } => self.show_empty(window, false),
                 View::Files { .. }
                 | View::File { .. }
@@ -218,7 +224,7 @@ impl App {
                     } else if picture {
                         self.show_picture(window.id);
                     } else {
-                        self.show_text(window);
+                        self.show_text(window, keyed(window));
                     }
                 }
             }
@@ -233,7 +239,9 @@ impl App {
                 heads.push((window.id, self.new_head()));
                 heads.len() - 1
             });
-            heads[at].1.show(window, head);
+            // One alone has no other to be told from.
+            let is_told = keyed(window) && shown.windows.len() > 1;
+            heads[at].1.show(window, head, is_told);
         }
     }
 
@@ -283,6 +291,7 @@ impl App {
         session: &SessionRef,
         conversation: &SessionRef,
         only_steps: bool,
+        keyed: bool,
     ) {
         self.follow(conversation);
         let mut panes = self.panes.borrow_mut();
@@ -300,7 +309,7 @@ impl App {
             steps
         });
         drop(panes);
-        self.show_log(&steps, conversation, window);
+        self.show_log(&steps, conversation, window, keyed);
     }
 
     fn show_empty(self: &Rc<Self>, window: &Window, picking: bool) {
@@ -325,7 +334,7 @@ impl App {
         empty.show(window, &self.commands.borrow(), picking);
     }
 
-    fn show_starting(self: &Rc<Self>, window: &Window) {
+    fn show_starting(self: &Rc<Self>, window: &Window, keyed: bool) {
         let mut panes = self.panes.borrow_mut();
         let known = match panes.get(&window.id) {
             Some(Pane::Starting(talk)) => Some(talk.clone()),
@@ -342,7 +351,7 @@ impl App {
             talk
         });
         drop(panes);
-        talk.show(window, None);
+        talk.show(window, None, keyed);
     }
 
     /// The conversation on show in a window, or the one that begins there.
@@ -353,7 +362,7 @@ impl App {
         Some(self.session_pane(window)?.talk()?.0.clone())
     }
 
-    fn show_text(self: &Rc<Self>, window: &Window) {
+    fn show_text(self: &Rc<Self>, window: &Window, keyed: bool) {
         let mut panes = self.panes.borrow_mut();
         let known = match panes.get(&window.id) {
             Some(Pane::Text(text)) => Some(text.clone()),
@@ -365,10 +374,10 @@ impl App {
             text
         });
         drop(panes);
-        text.show(window);
+        text.show(window, keyed);
     }
 
-    fn show_diagnosis(self: &Rc<Self>, window: &Window) {
+    fn show_diagnosis(self: &Rc<Self>, window: &Window, keyed: bool) {
         let mut panes = self.panes.borrow_mut();
         let known = match panes.get(&window.id) {
             Some(Pane::Diagnosis(_, text)) => Some(text.clone()),
@@ -399,7 +408,7 @@ impl App {
             text
         });
         drop(panes);
-        text.show(window);
+        text.show(window, keyed);
     }
 
     fn show_picture(self: &Rc<Self>, window: WindowId) {
@@ -649,7 +658,13 @@ impl App {
         self.metrics.borrow().size(width, height)
     }
 
-    fn show_session(self: &Rc<Self>, pane: &Rc<SessionPane>, window: &Window, chat: bool) {
+    fn show_session(
+        self: &Rc<Self>,
+        pane: &Rc<SessionPane>,
+        window: &Window,
+        chat: bool,
+        keyed: bool,
+    ) {
         let terminal = pane.terminal();
         let (chat, note, comes) = {
             let state = self.state.borrow();
@@ -706,7 +721,7 @@ impl App {
                 (first, rows.bottom as i32 + 1 - first)
             }));
             self.set_grid(pane);
-            self.show_conversation(pane, window);
+            self.show_conversation(pane, window, keyed);
         } else {
             if let Some(card) = parent.and_downcast::<gtk::Box>() {
                 card.remove(&pane.clip);
@@ -730,7 +745,7 @@ impl App {
                     text
                 })
                 .clone();
-            frozen.show(window);
+            frozen.show(window, keyed);
             pane.stage.set_cover(Some(frozen.upcast_ref()));
         } else if pane.frozen.take().is_some() {
             pane.stage.set_cover(None);
@@ -762,7 +777,7 @@ impl App {
         });
     }
 
-    fn show_conversation(self: &Rc<Self>, pane: &Rc<SessionPane>, window: &Window) {
+    fn show_conversation(self: &Rc<Self>, pane: &Rc<SessionPane>, window: &Window, keyed: bool) {
         self.follow(&pane.session);
         let (talk, conversation) = pane.talk.get_or_init(|| {
             let conversation = self.new_conversation(pane.window, &pane.session, false);
@@ -777,12 +792,19 @@ impl App {
             .session(&pane.session)
             .and_then(|(_, session)| session.agent.as_deref())
             .map(|harness| mphant_desk::icon::agent(Some(harness)));
-        talk.show(window, mark.as_deref());
-        self.show_log(conversation, &pane.session, window);
+        talk.show_leave(&self.keys_of("terminal.leave"));
+        talk.show(window, mark.as_deref(), keyed);
+        self.show_log(conversation, &pane.session, window, keyed);
     }
 
     /// Draws a session's conversation, or its steps, as far as it is read.
-    fn show_log(&self, conversation: &Rc<Conversation>, session: &SessionRef, window: &Window) {
+    fn show_log(
+        &self,
+        conversation: &Rc<Conversation>,
+        session: &SessionRef,
+        window: &Window,
+        keyed: bool,
+    ) {
         let state = self.state.borrow();
         let Some(machine) = state.machine(&session.machine) else {
             return;
@@ -792,6 +814,7 @@ impl App {
         };
         let running = self.turn_runs(session);
         let reading = window.focused && window.part == Part::Reading;
+        set_class(&conversation.root, "keyed", keyed && reading);
         let desk = self.desk.borrow();
         let detail = |seq| desk.step_detail(session, seq);
         conversation.show(log, running, window, reading, &detail);
@@ -1219,6 +1242,15 @@ impl App {
             input.set_cursor(&pane.clip.cursor());
         }
     }
+}
+
+/// Whether the keyboard is in a window: not in the sidebar, nor in anything
+/// that is typed or asked over them.
+fn has_keys(shown: &Shown) -> bool {
+    !shown.sidebar.focused
+        && shown.picker.is_none()
+        && shown.prompt.is_none()
+        && shown.sheet.is_none()
 }
 
 /// Whether the app shows a file as a picture, by its name.

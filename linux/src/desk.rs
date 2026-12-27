@@ -16,6 +16,7 @@ pub mod head;
 pub mod hints;
 pub mod icon;
 pub mod invite;
+pub mod moment;
 pub mod picker;
 mod question;
 mod rows;
@@ -91,8 +92,50 @@ pub fn set_keys(cap: &gtk::Box, keys: &str) {
             cap.append(&space);
         }
     }
-    let says = keys.replace(SPACE, &format!("{} ", tr("Space", "スペース")));
-    cap.update_property(&[gtk::accessible::Property::Label(says.trim_end())]);
+    cap.update_property(&[gtk::accessible::Property::Label(&spoken(keys))]);
+}
+
+/// A sentence in one line with the keys it names on caps. `keys` tells where
+/// they are, from and up to, in characters.
+pub fn sentence(line: &gtk::Box, text: &str, keys: &[(u32, u32)]) {
+    crate::widgets::clear(line);
+    for (piece, is_key) in pieces(text, keys) {
+        if is_key {
+            line.append(&self::keys(piece));
+        } else {
+            let words = label(&[], gtk::pango::EllipsizeMode::End);
+            words.set_text(piece.trim());
+            line.append(&words);
+        }
+    }
+    line.update_property(&[gtk::accessible::Property::Label(&spoken(text))]);
+}
+
+/// Keys as they are read out.
+pub fn spoken(keys: &str) -> String {
+    let space = format!("{} ", tr("Space", "スペース"));
+    keys.replace('␣', &space).trim_end().to_owned()
+}
+
+/// A text by its keys and what stands between them.
+fn pieces<'a>(text: &'a str, keys: &[(u32, u32)]) -> Vec<(&'a str, bool)> {
+    let byte = |at: u32| {
+        let mut characters = text.char_indices();
+        characters
+            .nth(at as usize)
+            .map_or(text.len(), |(byte, _)| byte)
+    };
+    let mut pieces = Vec::new();
+    let mut done = 0;
+    for (from, to) in keys {
+        let (from, to) = (byte(*from), byte(*to));
+        pieces.push((&text[done..from], false));
+        pieces.push((&text[from..to], true));
+        done = to;
+    }
+    pieces.push((&text[done..], false));
+    pieces.retain(|(piece, _)| !piece.trim().is_empty());
+    pieces
 }
 
 /// An icon on a ground of its own, over what stands in the middle.
@@ -228,5 +271,24 @@ impl Mark {
         set_class(&self.dot, "unseen", status == Some(Status::Done));
         self.root
             .update_property(&[gtk::accessible::Property::Description(says)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_is_split_where_its_keys_are() {
+        assert_eq!(
+            pieces("設定 has ended. ␣bu opens it again", &[(14, 17)]),
+            [
+                ("設定 has ended. ", false),
+                ("␣bu", true),
+                (" opens it again", false)
+            ]
+        );
+        assert_eq!(pieces("^c stops", &[(0, 2)])[0], ("^c", true));
+        assert_eq!(pieces("Saved", &[]), [("Saved", false)]);
     }
 }
