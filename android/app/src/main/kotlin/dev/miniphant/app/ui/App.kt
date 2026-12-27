@@ -65,6 +65,9 @@ private sealed interface Screen {
 
     data class Setting(val page: SettingsPage) : Screen
 
+    /** One of the user's other devices. */
+    data class Device(val id: String) : Screen
+
     /** Also the screen's key for saved state. What a hub chose comes last, as it may hold anything. */
     fun encode(): String =
         when (this) {
@@ -73,6 +76,7 @@ private sealed interface Screen {
             is Earlier -> "earlier|$query"
             Settings -> "settings"
             is Setting -> "setting|${page.key}"
+            is Device -> "device|$id"
             is Machine -> "machine|$id"
             is Diagnostics -> "diagnostics|$id"
             is AddMachine -> "add-machine|${again.orEmpty()}"
@@ -94,6 +98,7 @@ private sealed interface Screen {
                 "earlier" -> Earlier(text.substringAfter('|'))
                 "settings" -> Settings
                 "setting" -> SettingsPage.entries.find { it.key == parts[1] }?.let(::Setting) ?: Settings
+                "device" -> Device(parts[1])
                 "machine" -> Machine(parts[1])
                 "diagnostics" -> Diagnostics(parts[1])
                 "add-machine" -> AddMachine(parts.getOrNull(1)?.ifEmpty { null })
@@ -313,9 +318,19 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
 
             is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onDone = { leave() })
 
-            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
+            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
 
-            is Screen.Setting -> SettingPage(app, machines, screen.page, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
+            is Screen.Setting -> SettingPage(
+                app,
+                machines,
+                screen.page,
+                onPage = { open(Screen.Setting(it)) },
+                onDevice = { open(Screen.Device(it)) },
+                onAddMachine = { open(Screen.AddMachine()) },
+                onBack = { leave() },
+            )
+
+            is Screen.Device -> DeviceScreen(hubs, screen.id, onBack = { leave() })
         }
     }
 
@@ -330,7 +345,17 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
             answer = { hubs.answerAsk(now, it) },
             onDismiss = { putAway = putAway.filter { it in asks }.toSet() + now },
         )
+        return
     }
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
+    fun nameOf(hub: String) = machines.find { it.hub == hub }?.name
+    val joining = yours.joining.firstOrNull()
+    if (joining != null) {
+        JoiningSheet(joining, nameOf(joining.machineId), onJoin = { hubs.yours.join(joining) }, onDecline = { hubs.yours.decline(joining) })
+        return
+    }
+    val (hub, sharing) = yours.unasked ?: return
+    SharingSheet(hubs, hub, nameOf(hub).orEmpty(), sharing, onDone = {})
 }
 
 @Composable
@@ -361,7 +386,15 @@ private fun SetUpScreen(app: MiniphantApp, machines: List<MachineState>, key: Se
 }
 
 @Composable
-private fun SettingPage(app: MiniphantApp, machines: List<MachineState>, page: SettingsPage, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+private fun SettingPage(
+    app: MiniphantApp,
+    machines: List<MachineState>,
+    page: SettingsPage,
+    onPage: (SettingsPage) -> Unit,
+    onDevice: (String) -> Unit,
+    onAddMachine: () -> Unit,
+    onBack: () -> Unit,
+) {
     val habits = app.habits
     when (page) {
         SettingsPage.Look -> LookPage(app.appearance, onPage, onBack)
@@ -373,6 +406,7 @@ private fun SettingPage(app: MiniphantApp, machines: List<MachineState>, page: S
         SettingsPage.Terminal -> TerminalPage(habits, onPage, onBack)
         SettingsPage.Keys -> KeysPage(habits, onBack)
         SettingsPage.Notifications -> NotificationsPage(habits, app.notifier, machines, onBack)
+        SettingsPage.Devices -> DevicesPage(app.hubs, onDevice, onAddMachine, onBack)
         SettingsPage.Security -> SecurityPage(habits, app.sshKeys, app.lock, onPage, onBack)
         SettingsPage.SshKeys -> SshKeysPage(app.sshKeys, app.hubs, machines, onPage, onBack)
         SettingsPage.ImportKey -> ImportKeyPage(app.sshKeys, onBack)

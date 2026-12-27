@@ -11,6 +11,7 @@ import dev.miniphant.app.Appearance
 import dev.miniphant.app.Habits
 import dev.miniphant.app.R
 import dev.miniphant.app.SshKeys
+import dev.miniphant.app.UserDevices
 import kotlin.math.roundToInt
 
 /** The pages behind Settings; [key] is how the back stack writes them down. */
@@ -24,6 +25,7 @@ enum class SettingsPage(val key: String) {
     Terminal("terminal"),
     Keys("keys"),
     Notifications("notifications"),
+    Devices("devices"),
     Security("security"),
     SshKeys("ssh-keys"),
     ImportKey("import-key"),
@@ -34,7 +36,7 @@ enum class SettingsPage(val key: String) {
 
 /** The settings by what they are about, each with what is chosen there. */
 @Composable
-fun SettingsScreen(appearance: Appearance, habits: Habits, keys: SshKeys, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(appearance: Appearance, habits: Habits, keys: SshKeys, yours: UserDevices, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     Page(top = { DetailBar(stringResource(R.string.settings), onBack) }) { padding ->
         Form(padding) {
             SettingsGroup(label = null) {
@@ -57,6 +59,14 @@ fun SettingsScreen(appearance: Appearance, habits: Habits, keys: SshKeys, onPage
                         icon = R.drawable.ic_bell,
                         second = notificationsNow(habits),
                         onClick = { onPage(SettingsPage.Notifications) },
+                    )
+                }
+                row {
+                    SettingsRow(
+                        stringResource(R.string.your_devices),
+                        icon = R.drawable.ic_monitor_smartphone,
+                        second = devicesNow(yours),
+                        onClick = { onPage(SettingsPage.Devices) },
                     )
                 }
                 row { SettingsRow(stringResource(R.string.settings_security), icon = R.drawable.ic_lock, second = securityNow(habits, keys), onClick = { onPage(SettingsPage.Security) }) }
@@ -121,6 +131,13 @@ private fun notificationsNow(habits: Habits): String {
             else -> R.string.notifications_kind_off
         },
     )
+}
+
+@Composable
+private fun devicesNow(yours: UserDevices): String {
+    val others = yours.state.collectAsStateWithLifecycle().value.others
+    if (others.isEmpty()) return stringResource(R.string.only_this_phone)
+    return joined(*others.map { it.name }.toTypedArray())
 }
 
 @Composable

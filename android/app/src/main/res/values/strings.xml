@@ -612,4 +612,59 @@
     <string name="camera_denied">Camera access is off. Allow it in the system settings.</string>
     <string name="connected_other">This is another machine than %1$s, whose entry stays as it was.</string>
     <string name="answer_in_app">Open Miniphant to answer</string>
+    <string name="list_and">" and "</string>
+    <string name="your_devices">Your devices</string>
+    <string name="your_devices_hint">Each of them opens the sessions of %1$s.</string>
+    <string name="only_this_phone">Only this phone</string>
+    <string name="only_this_phone_hint">Scan the code of Add a phone on a computer of yours and say there that this phone is yours. A machine added on one of your devices is then on all of them.</string>
+    <string name="let_in_by">Added by %1$s</string>
+    <string name="device_seen">Last seen %1$s</string>
+    <string name="its_machine">Its machine</string>
+    <string name="its_machine_too">Its machine, too</string>
+    <string name="let_these_in">It let these in. Keep those you know:</string>
+    <string name="remove_everywhere">Remove from everywhere</string>
+    <string name="remove_everywhere_title">Remove %1$s from everywhere?</string>
+    <string name="remove_everywhere_body">%1$s loses access to all your machines at once. One that is off hears of it as soon as one of your devices connects to it.</string>
+    <string name="remove_everywhere_confirm">Remove</string>
+    <string name="leave">Leave</string>
+    <string name="leave_title">Leave your devices?</string>
+    <string name="leave_body">This phone loses the machines it shares with them. They keep theirs.</string>
+    <string name="leave_confirm">Leave</string>
+    <string name="remove_hint_shared">Its sessions go on. Removed from this phone alone, it does not come back by itself.</string>
+    <string name="remove_machine_body_shared">Your other devices keep it. To have it here again, add it with a code.</string>
+    <string name="remove_machine_everywhere">Remove from all my devices</string>
+    <string name="remove_machine_everywhere_title">Remove %1$s from all your devices?</string>
+    <string name="remove_machine_everywhere_body">None of them opens its sessions any more, which go on there.</string>
+    <string name="share_machine">Give it to your other devices</string>
+    <string name="share_title">Give %1$s to your other devices too?</string>
+    <string name="share_first_title">Are these your devices?</string>
+    <string name="share_first_body">They open the sessions of %1$s then: %2$s</string>
+    <string name="share_give">Give</string>
+    <string name="only_here">Only here</string>
+    <string name="join_title">Join your devices with those of %1$s?</string>
+    <plurals name="join_both">
+        <item quantity="one">%1$s then opens the sessions of %2$s, and you those of %3$s.</item>
+        <item quantity="other">%1$s then open the sessions of %2$s, and you those of %3$s.</item>
+    </plurals>
+    <plurals name="join_give">
+        <item quantity="one">%1$s then opens the sessions of %2$s.</item>
+        <item quantity="other">%1$s then open the sessions of %2$s.</item>
+    </plurals>
+    <string name="join_get">You then open the sessions of %1$s.</string>
+    <string name="join_ours">%1$s Your other devices do the same: %2$s.</string>
+    <string name="join">Join</string>
+    <string name="only_machine">Only %1$s</string>
+    <plurals name="added_by">
+        <item quantity="one">%1$s was added by %2$s</item>
+        <item quantity="other">%1$s were added by %2$s</item>
+    </plurals>
+    <plurals name="added_elsewhere">
+        <item quantity="one">%1$s was added by another of your devices</item>
+        <item quantity="other">%1$s were added by another of your devices</item>
+    </plurals>
+    <string name="removed_by">This phone was removed by %1$s.</string>
+    <string name="removed">This phone was removed from your devices.</string>
+    <string name="removed_hint">The machines it shared with them are gone from here. To have them again, scan a code on one of your devices.</string>
+    <string name="shut_out_by">%1$s no longer lets this phone in: %2$s removed it there. On %1$s, run mphd distrust, then add it again.</string>
+    <string name="shut_out">%1$s no longer lets this phone in: it was removed there. On %1$s, run mphd distrust, then add it again.</string>
 </resources>

@@ -601,4 +601,55 @@
     <string name="camera_denied">カメラへのアクセスがオフです。システム設定で許可してください。</string>
     <string name="connected_other">%1$sとは別のマシンです。%1$sの登録はそのまま残っています。</string>
     <string name="answer_in_app">回答するには Miniphant を開いてください</string>
+    <string name="list_and">と</string>
+    <string name="your_devices">自分のデバイス</string>
+    <string name="your_devices_hint">どのデバイスからも%1$sのセッションを開けます。</string>
+    <string name="only_this_phone">このスマートフォンだけ</string>
+    <string name="only_this_phone_hint">パソコンの「スマートフォンを追加」のコードを読み取り、パソコン側で自分のデバイスだと答えてください。以後、どれか1台で追加したマシンはすべてのデバイスで使えます。</string>
+    <string name="let_in_by">%1$sが追加</string>
+    <string name="device_seen">最後の接続: %1$s</string>
+    <string name="its_machine">このデバイスのマシン</string>
+    <string name="its_machine_too">このマシンも外す</string>
+    <string name="let_these_in">このデバイスが追加したデバイスです。知っているものだけ残してください:</string>
+    <string name="remove_everywhere">すべてのマシンから外す</string>
+    <string name="remove_everywhere_title">%1$sをすべてのマシンから外しますか？</string>
+    <string name="remove_everywhere_body">%1$sはすべてのマシンに接続できなくなります。電源が入っていないマシンには、あなたのデバイスのどれかが次に接続したときに伝わります。</string>
+    <string name="remove_everywhere_confirm">外す</string>
+    <string name="leave">自分のデバイスから抜ける</string>
+    <string name="leave_title">自分のデバイスから抜けますか？</string>
+    <string name="leave_body">ほかのデバイスと一緒に使っていたマシンは、このスマートフォンから消えます。ほかのデバイスではそのまま使えます。</string>
+    <string name="leave_confirm">抜ける</string>
+    <string name="remove_hint_shared">セッションは続きます。このスマートフォンからだけ削除した場合、自動では戻りません。</string>
+    <string name="remove_machine_body_shared">ほかのデバイスではそのまま使えます。このスマートフォンでまた使うには、コードで追加してください。</string>
+    <string name="remove_machine_everywhere">すべてのデバイスから外す</string>
+    <string name="remove_machine_everywhere_title">%1$sをすべてのデバイスから外しますか？</string>
+    <string name="remove_machine_everywhere_body">どのデバイスからもセッションを開けなくなります。セッションはマシンで続きます。</string>
+    <string name="share_machine">ほかのデバイスでも使えるようにする</string>
+    <string name="share_title">%1$sをほかのデバイスでも使えるようにしますか？</string>
+    <string name="share_first_title">これらは自分のデバイスですか？</string>
+    <string name="share_first_body">%1$sのセッションを開けるようになります: %2$s</string>
+    <string name="share_give">使えるようにする</string>
+    <string name="only_here">このデバイスだけ</string>
+    <string name="join_title">%1$sのデバイスと一緒に使いますか？</string>
+    <plurals name="join_both">
+        <item quantity="other">%1$sから%2$sのセッションを開けるようになり、このデバイスからは%3$sを開けるようになります。</item>
+    </plurals>
+    <plurals name="join_give">
+        <item quantity="other">%1$sから%2$sのセッションを開けるようになります。</item>
+    </plurals>
+    <string name="join_get">このデバイスから%1$sのセッションを開けるようになります。</string>
+    <string name="join_ours">%1$sほかのデバイス（%2$s）も同じです。</string>
+    <string name="join">一緒に使う</string>
+    <string name="only_machine">%1$sだけ</string>
+    <plurals name="added_by">
+        <item quantity="other">%2$sが%1$sを追加しました</item>
+    </plurals>
+    <plurals name="added_elsewhere">
+        <item quantity="other">自分の別のデバイスが%1$sを追加しました</item>
+    </plurals>
+    <string name="removed_by">このスマートフォンは%1$sから外されました。</string>
+    <string name="removed">このスマートフォンは自分のデバイスから外されました。</string>
+    <string name="removed_hint">ほかのデバイスと一緒に使っていたマシンは、ここから消えました。また使うには、自分のデバイスのコードを読み取ってください。</string>
+    <string name="shut_out_by">%1$sはこのスマートフォンを受け付けなくなりました（%2$sが外しました）。%1$sで mphd distrust を実行してから、もう一度追加してください。</string>
+    <string name="shut_out">%1$sはこのスマートフォンを受け付けなくなりました（%1$sで外されています）。%1$sで mphd distrust を実行してから、もう一度追加してください。</string>
 </resources>

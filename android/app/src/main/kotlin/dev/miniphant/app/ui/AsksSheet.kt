@@ -28,11 +28,25 @@ import dev.miniphant.app.grouped
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.AskAnswer
-import uniffi.mphant_ffi.DeviceKind
 import uniffi.mphant_ffi.HubException
 
 /** How long a card is on screen before it takes a yes. */
 private const val SETTLE_MILLIS = 500L
+
+/**
+ * Whether what asks [about] something has been on screen for a moment: a tap
+ * meant for what was there before, or for the question before this one, gives
+ * nothing away.
+ */
+@Composable
+fun rememberSettled(about: Any): Boolean {
+    var settled by remember(about) { mutableStateOf(false) }
+    LaunchedEffect(about) {
+        delay(SETTLE_MILLIS)
+        settled = true
+    }
+    return settled
+}
 
 /**
  * Another machine wants to be let in to [machine], over whatever is open: who
@@ -47,12 +61,7 @@ fun AsksSheet(asks: Asks, machine: String, answer: suspend (AskAnswer) -> Unit, 
     var busy by remember(asks) { mutableStateOf(false) }
     var problem by remember(asks) { mutableStateOf<String?>(null) }
     val other = asks.wants.name
-    // A tap meant for what was here before the card, or for the request before this one, lets nobody in.
-    var settled by remember(asks) { mutableStateOf(false) }
-    LaunchedEffect(asks) {
-        delay(SETTLE_MILLIS)
-        settled = true
-    }
+    val settled = rememberSettled(asks)
     fun say(what: AskAnswer) {
         if (!settled && what != AskAnswer.REFUSE) return
         busy = true
@@ -76,13 +85,7 @@ fun AsksSheet(asks: Asks, machine: String, answer: suspend (AskAnswer) -> Unit, 
             verticalArrangement = Arrangement.spacedBy(Theme.space.x12),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Badge(
-                when (asks.wants.kind) {
-                    DeviceKind.PHONE -> R.drawable.ic_smartphone
-                    DeviceKind.TABLET -> R.drawable.ic_tablet
-                    DeviceKind.COMPUTER -> R.drawable.ic_monitor
-                },
-            )
+            Badge(asks.wants.kind.icon)
             Titled(stringResource(R.string.asks_title, other), stringResource(R.string.asks_where, machine))
             Text(
                 grouped(asks.wants.number),

@@ -57,6 +57,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.News
 import dev.miniphant.app.R
 import dev.miniphant.app.permissionsToRequestOnPairing
 import dev.miniphant.app.state
@@ -394,6 +395,14 @@ fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: Strin
     val along by hubs.cameAlong.collectAsStateWithLifecycle()
     val came = along[id].orEmpty()
     LaunchedEffect(along) { hubs.told(id) }
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
+    val added = yours.news.filterIsInstance<News.Added>()
+    // Listed here they are told of, and stay as long as the page does.
+    var shown by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(added) {
+        shown = (shown + added.map { it.about }).distinct()
+        hubs.yours.told(added)
+    }
     Page(top = {}) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(
@@ -408,12 +417,15 @@ fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: Strin
                 Badge(R.drawable.ic_check, large = true, tint = Theme.colors.added)
                 Titled(
                     stringResource(R.string.connected_to, machine.name),
-                    if (came.any { it.id != null }) stringResource(R.string.came_along, machine.name) else null,
+                    if (shown.isNotEmpty() || came.any { it.id != null }) stringResource(R.string.came_along, machine.name) else null,
                     Modifier.padding(bottom = Theme.space.x6),
                 )
                 machines.find { it.id == other }?.let { FormText(stringResource(R.string.connected_other, it.name)) }
                 SettingsGroup(label = null) {
                     row { Added(machine) }
+                    for (one in machines) {
+                        if (one.hub in shown && one.id != id) row { Added(one) }
+                    }
                     for (brought in came) {
                         val added = machines.find { it.id == brought.id }
                         if (added != null) {

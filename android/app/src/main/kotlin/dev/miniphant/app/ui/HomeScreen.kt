@@ -107,6 +107,7 @@ fun HomeScreen(
     ways: HomeWays,
 ) {
     val commands = rememberCommands()
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
     Page(
         top = {
             Header(
@@ -133,13 +134,16 @@ fun HomeScreen(
         commands = commands,
     ) { padding ->
         when {
-            machines.isEmpty() -> EmptyState(
-                stringResource(R.string.no_machines_title),
-                Modifier.padding(padding),
-                hint = stringResource(R.string.no_machines_hint),
-                icon = R.drawable.ic_server,
-            ) {
-                PillButton(stringResource(R.string.add_machine), ways.addMachine, kind = ButtonKind.Primary, icon = R.drawable.ic_plus)
+            machines.isEmpty() -> Column(Modifier.fillMaxSize().padding(padding)) {
+                NewsCards(hubs, yours.untold, Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x8))
+                EmptyState(
+                    stringResource(R.string.no_machines_title),
+                    Modifier.weight(1f),
+                    hint = stringResource(R.string.no_machines_hint),
+                    icon = R.drawable.ic_server,
+                ) {
+                    PillButton(stringResource(R.string.add_machine), ways.addMachine, kind = ButtonKind.Primary, icon = R.drawable.ic_plus)
+                }
             }
             page == HomePage.Machines -> MachineCards(hubs, updates, machines, ways, padding)
             else -> Sessions(hubs, questions, updates, machines.filter { it.on }, commands, ways, padding)
@@ -204,10 +208,16 @@ private fun Sessions(
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
     val arrived = rememberArrived(hubs)
     val update by updates.state.collectAsStateWithLifecycle()
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         update?.let {
             item(key = "update") {
                 UpdateCard(updates, it, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+            }
+        }
+        if (yours.untold.isNotEmpty()) {
+            item(key = "news") {
+                NewsCards(hubs, yours.untold, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
             }
         }
         items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) ->

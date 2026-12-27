@@ -187,3 +187,9 @@ fun reachedBy(route: Route, resources: Resources): String = resources.getString(
 
 /** Six digits as two groups of three, which are easier to compare. */
 fun grouped(number: String): String = number.chunked(3).joinToString(" ")
+
+/** `iPhone, iPad and mini`. */
+fun Resources.listed(names: List<String>): String {
+    if (names.size < 2) return names.firstOrNull().orEmpty()
+    return names.dropLast(1).joinToString(getString(R.string.list_comma)) + getString(R.string.list_and) + names.last()
+}

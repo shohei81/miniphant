@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.News
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.age
@@ -22,6 +24,7 @@ import dev.miniphant.app.SshSignIn
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.reached
 import dev.miniphant.app.folderName
+import dev.miniphant.app.listed
 import dev.miniphant.app.shortPath
 import dev.miniphant.app.state
 import uniffi.mphant_ffi.HubException
@@ -52,6 +55,11 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     val commands = rememberCommands()
     var renaming by rememberSaveable { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf(false) }
+    var removingAll by rememberSaveable { mutableStateOf(false) }
+    var sharing by rememberSaveable { mutableStateOf(false) }
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
+    val shared = yours.isShared(machine.hub)
+    val to = yours.sharing[machine.hub]
     var checking by rememberSaveable { mutableStateOf(false) }
     var answered by remember(machine.id) { mutableLongStateOf(-1L) }
 
@@ -68,7 +76,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     val reached = machine.reached(LocalResources.current)
     Page(top = { DetailBar(machine.name, ways.back, second = machine.state(LocalResources.current)) }, commands = commands) { padding ->
         Form(padding) {
-            Trouble(machine, ways)
+            Trouble(machine, yours.shutOut(machine.hub), ways)
             SettingsGroup(label = null) {
                 row {
                     SettingsRow(
@@ -108,9 +116,24 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                     }
                 }
             }
-            SettingsGroup(stringResource(R.string.this_machine), footer = stringResource(R.string.remove_hint)) {
+            SettingsGroup(stringResource(R.string.this_machine), footer = stringResource(if (shared) R.string.remove_hint_shared else R.string.remove_hint)) {
                 row { SettingsRow(stringResource(R.string.rename), icon = R.drawable.ic_pencil, onClick = { renaming = true }) {} }
+                if (to != null) {
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.share_machine),
+                            icon = R.drawable.ic_monitor_smartphone,
+                            second = LocalResources.current.listed(to.others.map { it.name }),
+                            onClick = { sharing = true },
+                        ) {}
+                    }
+                }
                 row { SettingsRow(stringResource(R.string.remove_machine), icon = R.drawable.ic_trash_2, danger = true, onClick = { removing = true }) }
+                if (shared) {
+                    row {
+                        SettingsRow(stringResource(R.string.remove_machine_everywhere), icon = R.drawable.ic_trash_2, danger = true, onClick = { removingAll = true })
+                    }
+                }
             }
         }
     }
@@ -131,7 +154,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     if (removing) {
         ConfirmDialog(
             title = stringResource(R.string.remove_title, machine.name),
-            text = stringResource(R.string.remove_machine_body),
+            text = stringResource(if (shared) R.string.remove_machine_body_shared else R.string.remove_machine_body),
             confirm = stringResource(R.string.remove),
             onConfirm = {
                 hubs.remove(machine.id)
@@ -139,6 +162,22 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
             },
             onDismiss = { removing = false },
         )
+    }
+    if (removingAll) {
+        ConfirmDialog(
+            title = stringResource(R.string.remove_machine_everywhere_title, machine.name),
+            text = stringResource(R.string.remove_machine_everywhere_body),
+            confirm = stringResource(R.string.remove_everywhere_confirm),
+            onConfirm = {
+                removingAll = false
+                // The page leaves once the machine is gone.
+                machine.hub?.let(hubs.yours::removeMachine)
+            },
+            onDismiss = { removingAll = false },
+        )
+    }
+    if (sharing && to != null && machine.hub != null) {
+        SharingSheet(hubs, machine.hub, machine.name, to, onDone = { sharing = false })
     }
 }
 
@@ -156,7 +195,7 @@ private fun ReachedRow(machine: MachineState, reached: String, ssh: SshSignIn?, 
 
 /** What keeps the machine from being used, in a sentence, and the button that helps where one does. */
 @Composable
-private fun Trouble(machine: MachineState, ways: MachineWays) {
+private fun Trouble(machine: MachineState, shutOut: News.ShutOut?, ways: MachineWays) {
     val status = machine.status
     if (!machine.on || (status is Status.Connecting && !machine.pairAgain)) return
     if (status is Status.Connected) {
@@ -164,7 +203,8 @@ private fun Trouble(machine: MachineState, ways: MachineWays) {
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
-        FormText(machine.describeStatus(LocalResources.current), problem = true)
+        val resources = LocalResources.current
+        FormText(shutOut?.let(resources::shutOut) ?: machine.describeStatus(resources), problem = true)
         when {
             status is Status.HubStopped -> PillButton(stringResource(R.string.start_hub), ways.connectAgain, kind = ButtonKind.Primary, small = true)
             // Not for a certificate that changed: that needs a look at the machine first.

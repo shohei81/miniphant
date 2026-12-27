@@ -61,6 +61,7 @@ fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineSt
     val usage = rememberUsage(hubs, machines)
     val arrived = rememberArrived(hubs)
     val update by updates.state.collectAsStateWithLifecycle()
+    val yours by hubs.yours.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
             Modifier.weight(1f),
@@ -68,6 +69,7 @@ fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineSt
             verticalArrangement = Arrangement.spacedBy(Theme.space.x12),
         ) {
             update?.let { item(key = "update") { UpdateCard(updates, it) } }
+            if (yours.untold.isNotEmpty()) item(key = "news") { NewsCards(hubs, yours.untold) }
             items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) -> ArrivedCard(hubs, from, came) }
             items(machines, key = { it.id }) { machine ->
                 MachineCard(machine, usage[machine.id].orEmpty(), { hubs.setOn(machine.id, it) }) { ways.machine(machine.id) }
@@ -101,15 +103,12 @@ fun rememberArrived(hubs: HubRepository): Map<String, List<Came>> {
 fun ArrivedCard(hubs: HubRepository, from: String, came: List<Came>, modifier: Modifier = Modifier) {
     val machines by hubs.machines.collectAsStateWithLifecycle()
     val names = came.map { new -> machines.find { it.id == new.id }?.name ?: new.name }
-    CardOf(modifier) {
-        Row(Modifier.padding(start = Theme.space.x16), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = Theme.space.x12)) {
-                machines.find { it.id == from }?.let { Text(stringResource(R.string.came_along, it.name), style = Theme.type.body) }
-                Text(names.joinToString(stringResource(R.string.list_comma)), style = Theme.type.second, color = Theme.colors.secondary)
-            }
-            IconAction(R.drawable.ic_x, stringResource(R.string.close), { hubs.told(from) }, tint = Theme.colors.secondary)
-        }
-    }
+    ToldCard(
+        machines.find { it.id == from }?.let { stringResource(R.string.came_along, it.name) },
+        names.joinToString(stringResource(R.string.list_comma)),
+        onClose = { hubs.told(from) },
+        modifier,
+    )
 }
 
 /** A machine: how it is reached, its sessions, what its agents have used, and the switch that leaves it out. Its page is behind it. */

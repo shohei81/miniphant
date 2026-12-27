@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
+import uniffi.mphant_ffi.Joining
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.QuestionKind
@@ -126,6 +127,9 @@ class Notifier(
 
     /** The machines that want to be let in. */
     private var asks = emptyList<Asks>()
+
+    /** The devices this phone may join. */
+    private var joining = emptyList<Joining>()
 
     // Notices do not replace each other, so each gets an id of its own;
     // starting from the clock keeps a restarted process from reusing the
@@ -280,6 +284,24 @@ class Notifier(
             show(new.tag, ASKS_ID, notification)
         }
         this.asks = asks
+    }
+
+    /** Tells that the user may join their devices with others, which the other side allows only after its code was read here. */
+    @Synchronized
+    fun joiningChanged(joining: List<Joining>) {
+        for (gone in this.joining - joining.toSet()) manager.cancel(gone.tag, JOINING_ID)
+        for (new in joining - this.joining.toSet()) {
+            val machine = machines.find { it.hub == new.machineId }?.id.orEmpty()
+            if (inFront || !wants(NotificationKind.Waiting, machine)) continue
+            val notification = builder(NotificationKind.Waiting)
+                .setContentTitle(context.getString(R.string.join_title, new.from))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(activity(Intent(context, MainActivity::class.java), requestCode = 0))
+                .setAutoCancel(true)
+                .build()
+            show(new.tag, JOINING_ID, notification)
+        }
+        this.joining = joining
     }
 
     /** These notices from [machineId] were seen on some device. */
@@ -462,10 +484,13 @@ class Notifier(
 
     private val Asks.tag: String get() = "asks/$machineId"
 
+    private val Joining.tag: String get() = "joining/$number"
+
     private companion object {
         const val WAITING_ID = 1
         const val FINISHED_ID = 5
         const val ASKS_ID = 6
+        const val JOINING_ID = 7
         const val TEST_TAG = "test"
         const val UPDATED_TAG = "updated"
         const val NOTICE_TAG = "notice"
