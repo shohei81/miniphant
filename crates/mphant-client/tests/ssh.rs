@@ -5,7 +5,8 @@
 mod sshd;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -287,6 +288,88 @@ async fn a_flood_does_not_keep_a_key_from_the_shell() {
     shell.write(vec![3]);
     shell.write(b"echo st''opped\r".to_vec());
     screen.shows("stopped").await;
+}
+
+/// A screen that takes longer to draw than the machine to print.
+struct Slow(Screen);
+
+impl ShellSink for Slow {
+    fn output(&self, bytes: &[u8]) -> Vec<u8> {
+        std::thread::sleep(Duration::from_millis(100));
+        // The end is enough to see what a flood came to.
+        self.0.output(&bytes[bytes.len().saturating_sub(4096)..])
+    }
+
+    fn ended(&self, reason: Option<String>) {
+        self.0.ended(reason);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_the_screen_cannot_keep_up_with_is_stopped_by_a_key() {
+    let test = Test::new("slow");
+    let machine = machine(test.sshd.target(), test.sshd.key());
+    let screen = Screen::default();
+    let opened = machine.shell(80, 24, QUIET).await.unwrap();
+    let shell = opened.show(Slow(screen.clone()));
+    shell.write(b"yes flooding\r".to_vec());
+    screen.shows("flooding\r\nflooding").await;
+    shell.write(vec![3]);
+    shell.write(b"echo st''opped\r".to_vec());
+    screen.shows("stopped").await;
+}
+
+/// A screen that takes nothing until it is let.
+struct Held {
+    reached: Arc<Notify>,
+    until: Mutex<std::sync::mpsc::Receiver<()>>,
+    gave_up: Arc<AtomicBool>,
+}
+
+impl ShellSink for Held {
+    fn output(&self, _: &[u8]) -> Vec<u8> {
+        self.reached.notify_one();
+        let waited = self.until.lock().unwrap().recv_timeout(WAIT / 3);
+        if waited == Err(RecvTimeoutError::Timeout) {
+            self.gave_up.store(true, SeqCst);
+        }
+        Vec::new()
+    }
+
+    fn ended(&self, _: Option<String>) {}
+}
+
+#[tokio::test]
+async fn a_screen_that_is_busy_keeps_nobody_else_waiting() {
+    let test = Test::new("busy");
+    let machine = machine(test.sshd.target(), test.sshd.key());
+    let (reached, gave_up) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    let (let_go, until) = std::sync::mpsc::channel();
+    let opened = machine.shell(80, 24, QUIET).await.unwrap();
+    let _busy = opened.show(Held {
+        reached: reached.clone(),
+        until: Mutex::new(until),
+        gave_up: gave_up.clone(),
+    });
+    reached.notified().await;
+    let (_other, screen) = shell(&machine).await;
+    screen.shows("hello").await;
+    assert!(!gave_up.load(SeqCst), "the other waited for it");
+    drop(let_go);
+}
+
+#[tokio::test]
+async fn a_shell_that_reads_nothing_ends_when_it_is_let_go_of() {
+    let test = Test::new("stuck");
+    let machine = machine(test.sshd.target(), test.sshd.key());
+    let (shell, screen) = shell(&machine).await;
+    shell.write(b"stty raw -echo; echo dea''f; exec sleep 600\r".to_vec());
+    screen.shows("deaf").await;
+    // More than the machine takes before a program reads it.
+    shell.write(vec![b'x'; 8 << 20]);
+    drop(shell);
+    until(|| test.sshd.open() == 0).await;
+    assert!(screen.0.ended.lock().unwrap().is_none());
 }
 
 #[tokio::test]

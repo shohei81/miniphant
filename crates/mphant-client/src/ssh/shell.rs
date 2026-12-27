@@ -2,16 +2,21 @@
 //! terminal that `sshd` keeps for as long as the connection lasts.
 
 use std::sync::Arc;
+use std::thread;
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Pty};
+use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
+use tokio::sync::oneshot;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 
 use super::{ANSWER, Error, Machine, Open, Session, Step, unreachable};
 
-/// Where a shell is shown. Called in order; what it has not taken holds the
-/// program up.
+/// Where a shell is shown. Called in order on a thread of the shell's own, so
+/// a call may block, and only this shell waits: what the sink has not taken
+/// holds the program up.
 pub trait ShellSink: Send + Sync + 'static {
     /// Shows what the program printed, and returns what the terminal answers
     /// to what it asked in it: here nobody else does.
@@ -27,16 +32,20 @@ enum Ask {
 }
 
 /// A shell shown and typed into. Dropping it ends the shell.
-pub struct Shell(UnboundedSender<Ask>);
+pub struct Shell {
+    asks: UnboundedSender<Ask>,
+    /// Heard as it is dropped, also while the machine takes nothing typed.
+    _shown: oneshot::Sender<()>,
+}
 
 impl Shell {
     pub fn write(&self, bytes: Vec<u8>) {
         // Fails when the shell has ended, which its sink heard.
-        let _ = self.0.send(Ask::Type(bytes));
+        let _ = self.asks.send(Ask::Type(bytes));
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        let _ = self.0.send(Ask::Resize(cols, rows));
+        let _ = self.asks.send(Ask::Resize(cols, rows));
     }
 }
 
@@ -115,18 +124,30 @@ impl Opened {
     pub fn show(self, sink: impl ShellSink) -> Shell {
         let Self { session, channel } = self;
         let (asks, asked) = mpsc::unbounded_channel();
+        let (shown, dropped) = oneshot::channel();
         let answers = asks.downgrade();
         let (output, input) = channel.split();
-        tokio::spawn(async move {
+        let shows = async move {
             tokio::select! {
-                reason = show(output, &sink, &answers) => sink.ended(reason),
+                // What was typed before the end is still sent if it can be.
+                biased;
                 () = types(asked, &input) => {}
+                _ = dropped => {}
+                reason = show(output, &sink, &answers) => sink.ended(reason),
             }
             // Ends the shell when it is only not shown any more.
             let _ = input.close().await;
             drop(session);
-        });
-        Shell(asks)
+        };
+        let runtime = Handle::current();
+        thread::Builder::new()
+            .name("mphant-terminal".into())
+            .spawn(move || runtime.block_on(shows))
+            .expect("a thread for the terminal starts");
+        Shell {
+            asks,
+            _shown: shown,
+        }
     }
 }
 
@@ -145,6 +166,8 @@ async fn show(
                 {
                     let _ = answers.send(Ask::Type(answer));
                 }
+                // In a flood there is always more: typing has its turn first.
+                yield_now().await;
             }
             ChannelMsg::Close => return None,
             _ => {}
