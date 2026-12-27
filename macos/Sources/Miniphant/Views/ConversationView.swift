@@ -28,14 +28,10 @@ struct ConversationView: View {
                 EmptyNote(failure)
             } else if execution, chat.loaded, shown.isEmpty {
                 EmptyNote(
-                    lang.t(
-                        "The agent has not done anything in this session yet",
-                        "このセッションではまだ何も実行されていません"))
+                    lang.t("No steps", "手順なし"))
             } else if chat.loaded, chat.messages.isEmpty, window.outgoing.isEmpty, !running {
                 EmptyNote(
-                    lang.t(
-                        "Nothing was said in this session yet", "このセッションではまだ何も発言されていません"
-                    ))
+                    lang.t("Write the first message", "最初のメッセージをどうぞ"))
             } else {
                 ConversationColumn(
                     entries: shown, sent: window.outgoing,
@@ -77,7 +73,7 @@ struct ConversationView: View {
     private func open(_ url: URL) -> OpenURLAction.Result {
         guard url.scheme == nil || url.isFileURL else {
             if WebLink.allows(url) { return .systemAction }
-            model.desk.say(WebLink.refusal(of: url), error: true)
+            model.desk.say(WebLink.copy(url))
             return .handled
         }
         let name = url.isFileURL ? url.path : url.relativeString.removingPercentEncoding ?? ""
@@ -87,10 +83,12 @@ struct ConversationView: View {
         var path = line == nil ? name : String(parts[0])
         if !folder.isEmpty, path.hasPrefix(folder) { path.removeFirst(folder.count) }
         guard !path.isEmpty, !path.hasPrefix("/") else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
             model.desk.say(
                 lang.t(
-                    "“\(path)” is not in the session's folder",
-                    "「\(path)」はセッションのフォルダの外にあります"), error: true)
+                    "Copied: “\(path)” is outside of the session's folder",
+                    "コピーしました。「\(path)」はセッションのフォルダの外にあります"))
             return .handled
         }
         model.desk.click(.file(window: window.id, path: path, line: line))
@@ -242,7 +240,10 @@ struct ConversationColumn: View, Equatable {
         }
         .onChange(of: DrawnRows(rows: rows, open: open)) { old, now in
             // At the end the rows that went out of sight are let go.
-            guard !scroll.atEnd else { return part = nil }
+            guard !scroll.atEnd else {
+                part = nil
+                return
+            }
             guard !drawn.suits(rows) else { return }
             let centre = old.open == now.open ? scroll.centre : chosen?.seq
             part = .around(centre ?? drawn.from, in: rows)

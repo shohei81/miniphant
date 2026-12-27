@@ -108,11 +108,20 @@ struct DeskStatusView: View {
                 .id(prompt.label)
             }
         } else if let message = status.message {
-            HStack(spacing: Space.x6) {
-                if message.error { Icon(.circleAlert, size: Size.smallIcon) }
-                KeyedText(text: message.text, keys: message.keys)
+            // A click on what it offers does it.
+            Button {
+                onRun(message.command)
+            } label: {
+                HStack(spacing: Space.x6) {
+                    if message.error { Icon(.circleAlert, size: Size.smallIcon) }
+                    KeyedText(text: message.text, keys: message.keys)
+                }
+                .foregroundStyle(message.error ? theme.danger : theme.ink)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(message.error ? theme.danger : theme.ink)
+            .buttonStyle(.plain)
+            .focusable(false)
+            .allowsHitTesting(!message.command.isEmpty)
             .help(message.text)
         } else {
             HStack(spacing: Space.x14) {

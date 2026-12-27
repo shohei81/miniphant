@@ -189,9 +189,9 @@ fn a_list_that_cannot_be_read_says_so_and_one_that_was_read_stays() {
     assert_eq!(app.runs("agent.subagents"), asks());
     let none = app.desk.set_subagents(&mac("1"), None);
     app.take(none);
-    assert_eq!(app.listed(), ["The subagents could not be read*"]);
+    assert_eq!(app.listed(), ["Read the subagents again*"]);
     app.crew(Vec::new());
-    assert_eq!(app.listed(), ["This session has started no subagents*"]);
+    assert_eq!(app.listed(), ["No subagents*"]);
     app.crew(two());
     let none = app.desk.set_subagents(&mac("1"), None);
     app.take(none);
@@ -247,7 +247,7 @@ fn one_without_a_conversation_says_so() {
     app.crew(all);
     app.keys("<CR>");
     assert_eq!(app.views(), ["subagents*"]);
-    assert_eq!(app.message(), "This agent writes down no conversation");
+    assert_eq!(app.message(), "This list has all there is of this one");
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn a_hub_that_knows_of_none_is_not_asked() {
     app.machines(machines);
     assert_eq!(app.runs("agent.subagents"), []);
     assert_eq!(app.views(), ["1*"]);
-    let old = "Miniphant on mac is too old to tell of subagents";
+    let old = "Update Miniphant on mac to see its subagents";
     assert_eq!(app.message(), old);
 }
 

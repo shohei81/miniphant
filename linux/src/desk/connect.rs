@@ -129,8 +129,8 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
             root.append(&title(
                 "square-terminal",
                 &tr(
-                    format!("{name} wants you to sign in"),
-                    format!("{name}へのサインインが必要です"),
+                    format!("Sign in to {name}?"),
+                    format!("{name}にサインインしますか？"),
                 ),
                 "",
             ));
@@ -148,14 +148,14 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
             root.append(&title(
                 "download",
                 &tr(
-                    format!("There is no Miniphant on {name}"),
-                    format!("{name}にMiniphantがありません"),
+                    format!("Install Miniphant on {name}?"),
+                    format!("{name}にMiniphantをインストールしますか？"),
                 ),
                 "",
             ));
             root.append(&words(tr(
-                "Install it there? This line runs in a terminal, where you can watch it.",
-                "インストールしますか？次のコマンドをターミナルで実行します。",
+                "This line runs in a terminal, where you can watch it.",
+                "次のコマンドをターミナルで実行します。",
             )));
             line(command);
             answers(tr("Install", "インストール"), tr("Not now", "あとで"));
@@ -164,8 +164,8 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
             root.append(&title(
                 "circle-alert",
                 &tr(
-                    format!("{name} was not added"),
-                    format!("{name}を追加できませんでした"),
+                    format!("Connect to {name} again?"),
+                    format!("{name}にもう一度接続しますか？"),
                 ),
                 "error",
             ));

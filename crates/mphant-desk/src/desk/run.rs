@@ -64,15 +64,12 @@ impl Desk {
         }
         self.interrupt(&mut out);
         match command::find(command) {
-            Some(spec) => self.execute(spec.name, None, &mut out),
-            None => {
-                let problem = if self.japanese {
-                    format!("「{command}」というコマンドはありません")
-                } else {
-                    format!("There is no command “{command}”")
-                };
-                self.say(&problem, true);
+            Some(spec) => {
+                // What was said may have offered it.
+                self.message.take_if(|(said, _)| said.command == spec.name);
+                self.execute(spec.name, None, &mut out);
             }
+            None => self.say(&self.no_such(command), true),
         }
         self.respond(true, out)
     }
@@ -296,10 +293,10 @@ impl Desk {
                 let back = command == "window.rotate_up";
                 if !(0..times.min(99)).all(|_| self.layout.rotate(back)) {
                     let text = self.tr(
-                        "There is nothing beside this window alone to take turns with",
-                        "このウィンドウと入れ替えられるウィンドウが隣にありません",
+                        "Windows side by side take turns: {keys} splits this one",
+                        "並んだウィンドウどうしを入れ替えます。{keys} で分割できます",
                     );
-                    self.say(text, false);
+                    self.propose("window.vsplit", text);
                 }
             }
             "window.tallest" => self.layout.resize(false, count),
@@ -432,10 +429,10 @@ impl Desk {
                         Some(shell) => self.end_all(vec![shell.clone()], End::default(), out),
                         None if is_agent => {
                             let text = self.tr(
-                                "This session has no terminal",
-                                "このセッションにターミナルはありません",
+                                "{keys} opens a terminal for this session",
+                                "{keys} でこのセッションのターミナルを開けます",
                             );
-                            self.say(text, false);
+                            self.propose("terminal.toggle", text);
                         }
                         None => self.end_all(vec![session], End::default(), out),
                     }
@@ -594,10 +591,10 @@ impl Desk {
             }
             None => {
                 let text = self.tr(
-                    "There is no room for another window",
-                    "ウィンドウを増やす場所がありません",
+                    "Two of them need more room: {keys} opens a tab",
+                    "分割するには狭いので、{keys} でタブを開けます",
                 );
-                self.say(text, true);
+                self.propose("tab.new", text);
             }
         }
         window
@@ -726,13 +723,11 @@ impl Desk {
             && let Some(name) = name
         {
             self.pane_mut().jumps.before = Some(session);
-            let keys = self.keys_said("session.alternate").unwrap_or_default();
             let text = self.tr(
                 "{} goes on. {keys} shows it again",
                 "{}は動き続けています。{keys} でまた表示できます",
             );
-            let text = text.replace("{}", &name).replace("{keys}", &keys);
-            self.say(&text, false);
+            self.propose("session.alternate", &text.replace("{}", &name));
         }
     }
 
@@ -848,7 +843,8 @@ impl Desk {
         }
         let text = self.tr("“{}”: ", "「{}」：").replace("{}", &tried.wanted);
         let near = self.similar(&tried.wanted, tried.near.into_iter());
-        self.say(&format!("{text}{problem}{near}"), true);
+        let near = near.map_or_else(String::new, |near| format!("{near} "));
+        self.say(&format!("{near}{text}{problem}"), true);
     }
 
     fn select_tab(&mut self, tab: usize) {
@@ -952,10 +948,25 @@ impl Desk {
     pub(super) fn some_session(&mut self) -> Option<SessionRef> {
         let session = self.session_here();
         if session.is_none() {
-            let text = self.tr("There is no session here", "ここにセッションはありません");
-            self.say(text, false);
+            self.offer_session();
         }
         session
+    }
+
+    /// What needs a session has none here.
+    pub(super) fn offer_session(&mut self) {
+        if self.sessions().next().is_none() {
+            let text = self.tr(
+                "{keys} starts the first session",
+                "{keys} で最初のセッションを始められます",
+            );
+            return self.propose("agent.new", text);
+        }
+        let text = self.tr(
+            "Choose a session first: {keys}",
+            "先にセッションを選んでください: {keys}",
+        );
+        self.propose("session.find", text);
     }
 
     fn pin(&self, session: SessionRef, out: &mut Vec<Effect>) {
@@ -1125,16 +1136,15 @@ impl Desk {
 
     pub(super) fn no_conversation(&mut self) {
         let text = self.tr(
-            "This session has no conversation to show",
-            "このセッションには表示できる会話がありません",
+            "Its terminal shows all of this session",
+            "このセッションはターミナルですべて表示しています",
         );
         self.say(text, false);
     }
 
     fn flip_chat(&mut self) {
         let Content::Session(session) = &self.pane().content else {
-            let text = self.tr("There is no session here", "ここにセッションはありません");
-            return self.say(text, false);
+            return self.offer_session();
         };
         let session = session.clone();
         if !self.info(&session).is_some_and(|info| info.chat) {
@@ -1153,7 +1163,7 @@ impl Desk {
 
     fn new_terminal(&mut self, out: &mut Vec<Effect>) {
         let here = self.session_near();
-        let Some(machine) = self.start_machine(here.as_ref()) else {
+        let Some(machine) = self.start_machine(here.as_ref(), out) else {
             return;
         };
         let cwd = self.folder_of(here.as_ref(), &machine);
@@ -1258,20 +1268,89 @@ impl Desk {
         self.new_window(window, from)
     }
 
-    /// Says so when nothing can be started where this session is.
+    /// Whether nothing can be started where this session is. Then says what helps.
     pub(super) fn machine_problem(&mut self, session: &SessionRef) -> bool {
-        let Some(machine) = self.machine(&session.machine) else {
-            return true;
-        };
-        let (name, connected, control) = (&machine.name, machine.connected, machine.control);
-        let problem = match (connected, control, self.japanese) {
-            (true, true, _) => return false,
-            (false, _, false) => format!("{name} is not connected"),
-            (false, _, true) => format!("{name}に接続していません"),
-            (true, false, false) => format!("This device may only watch {name}"),
-            (true, false, true) => format!("このデバイスは{name}を見ることしかできません"),
-        };
-        self.say(&problem, true);
+        match self.machine(&session.machine) {
+            Some(machine) if machine.connected && machine.control => return false,
+            Some(_) => self.want(&session.machine.clone()),
+            None => {}
+        }
         true
     }
+
+    /// The user wants something of a machine that is away, or that only lets
+    /// this device watch.
+    fn want(&mut self, id: &str) {
+        let Some(machine) = self.machine(id) else {
+            return;
+        };
+        let text = match &machine.needs {
+            _ if machine.connected => self
+                .tr(
+                    "Add this device to {} again with “May type”: until then it watches",
+                    "{}で「操作」を選んで、このデバイスを追加し直してください。今は表示のみです",
+                )
+                .replace("{}", &machine.name),
+            Some(needs) => needs.clone(),
+            None => {
+                let text = self.tr("Connecting to {}…", "{}に接続しています…");
+                let text = text.replace("{}", &machine.name);
+                self.say(&text, false);
+                self.wanted = Some(Wanted {
+                    machine: id.into(),
+                    text,
+                    asked: false,
+                });
+                return;
+            }
+        };
+        self.say(&text, true);
+    }
+
+    pub(super) fn reach_wanted(&mut self, out: &mut Vec<Effect>) {
+        if let Some(wanted) = &mut self.wanted
+            && !std::mem::replace(&mut wanted.asked, true)
+        {
+            let machine = wanted.machine.clone();
+            out.push(Effect::Reconnect { machine });
+        }
+    }
+
+    /// Says so once the machine is there, if that is still what is on show.
+    pub(super) fn wanted_is_there(&mut self) {
+        let is_there = |wanted: &mut Wanted| {
+            let mut machines = self.machines.iter();
+            machines.any(|machine| machine.id == wanted.machine && machine.connected)
+        };
+        let Some(wanted) = self.wanted.take_if(is_there) else {
+            return;
+        };
+        let said = self.message.as_ref().map(|(message, _)| &message.text);
+        if said == Some(&wanted.text) {
+            let name = self.machine(&wanted.machine).map(|one| one.name.clone());
+            let text = self.tr("Connected to {}", "{}に接続しました");
+            self.say(&text.replace("{}", &name.unwrap_or_default()), false);
+        }
+    }
+
+    /// Something starts on some machine, and none can be used now: the one that
+    /// could is connected, and without any the first is added.
+    pub(super) fn want_a_machine(&mut self, out: &mut Vec<Effect>) {
+        let mut machines = self.machines.iter();
+        let away = machines.find(|machine| machine.control && !machine.connected);
+        match away.or(self.machines.first()).map(|one| one.id.clone()) {
+            Some(machine) => self.want(&machine),
+            None => self.pick_machine(out),
+        }
+    }
+}
+
+/// A machine that is being connected as the user wants something there.
+#[derive(Debug)]
+pub(super) struct Wanted {
+    machine: String,
+    /// What was said of it.
+    text: String,
+    /// [`Effect::Reconnect`] went out.
+    asked: bool,
 }

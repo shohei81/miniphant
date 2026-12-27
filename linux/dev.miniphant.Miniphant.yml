@@ -30,6 +30,8 @@ finish-args:
   - --socket=pulseaudio
   # Those sounds' files, and Ghostty's key bindings.
   - --filesystem=home:ro
+  # Files of the sessions that the user saves on this computer.
+  - --filesystem=xdg-download
   # The configuration file, shared with everything outside the sandbox.
   - --filesystem=xdg-config/miniphant:create
   # mphd (the hub on this computer) and the user's editor run on the host.

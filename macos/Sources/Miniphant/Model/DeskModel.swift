@@ -309,7 +309,8 @@ final class DeskModel {
                     effort: session.effort, pinned: session.pinned,
                     worktree: session.worktree, program: session.program,
                     context: session.context)
-            }, machineId: machine.machineId)
+            }, machineId: machine.machineId,
+            needs: app.needs(of: machine, in: app.language.resolved))
     }
 
     /// The conversation of a session as its window shows it. Of a long one only
@@ -726,7 +727,7 @@ final class DeskModel {
                 window: window, machine: machine, cwd: cwd, harness: harness, model: model,
                 effort: effort, vim: vim, resume: resume, worktree: worktree, was: was)
         case .setModel(let session, let model, let effort):
-            command(on: session) {
+            tell(session) {
                 try await $0.setModel(session: session.session, model: model, effort: effort)
             }
         case .takeAlong(let draft, let session):
@@ -751,6 +752,10 @@ final class DeskModel {
             command(on: session) { try await $0.pin(session: session.session, on) }
         case .load(let window, let view):
             load(view, into: window)
+        case .save(let session, let path):
+            save(path, of: session)
+        case .reconnect(let machine):
+            app.machine(id: machine)?.reconnect()
         case .freeze(let window):
             freeze(window)
         case .scroll(let window, let by):
@@ -772,9 +777,9 @@ final class DeskModel {
         case .stop(let session):
             command(on: session) { try await $0.stop(session: session.session) }
         case .press(let session, let keys):
-            command(on: session) { try await $0.press(keys, session: session.session) }
+            tell(session) { try await $0.press(keys, session: session.session) }
         case .answer(let session, let seen, let keys, let text):
-            command(on: session) { [weak self] machine in
+            tell(session) { [weak self] machine in
                 let answered = try await machine.answer(
                     session: session.session, seen: seen, keys: keys, text: text)
                 // It asks something else by now.
@@ -948,7 +953,9 @@ final class DeskModel {
     }
 
     private var notReached: String {
-        L10n.now.t("This machine is not connected", "このマシンは接続されていません")
+        L10n.now.t(
+            "Connect to the machine again: Settings › Devices",
+            "マシンにもう一度接続してください: 設定 › デバイス")
     }
 
     /// Has the session's hub do something; a refusal goes to the status line.
@@ -961,6 +968,20 @@ final class DeskModel {
                 try await run(machine)
             } catch {
                 say(error.userMessage, error: true)
+            }
+        }
+    }
+
+    /// The same for what the agent of the session has to take.
+    private func tell(
+        _ session: DeskSessionRef, _ run: @escaping (HubSession) async throws -> Void
+    ) {
+        command(on: session) { [weak self] machine in
+            do {
+                try await run(machine)
+            } catch {
+                self?.desk.agentRefused(session: session, problem: error.userMessage)
+                self?.refresh()
             }
         }
     }
@@ -1093,8 +1114,13 @@ final class DeskModel {
                         desk.setText(window: window, text: DeskTexts.plain([""], line: 0))
                         return refresh()
                     }
-                    text = DeskTexts.file(
-                        try await machine.file(path, session: session.session), in: lang)
+                    var file = try await machine.file(path, session: session.session)
+                    if case .tooLarge = file.body, file.size <= DeskTexts.mostBytes {
+                        let data = try await machine.download(
+                            session: session.session, path: path)
+                        file.body = await Task.detached { DeskTexts.body(of: data) }.value
+                    }
+                    text = await Task.detached { [file] in DeskTexts.file(file, in: lang) }.value
                 case .diff(let session, let turn):
                     guard let machine = app.machine(id: session.machine) else { return }
                     text = DeskTexts.changes(
@@ -1121,6 +1147,26 @@ final class DeskModel {
             }
             desk.setText(window: window, text: text)
             refresh()
+        }
+    }
+
+    /// Puts a copy of a session's file into the user's downloads and shows it in
+    /// the Finder. It is marked as come from elsewhere: an agent may have
+    /// written it.
+    func save(_ path: String, of session: DeskSessionRef) {
+        guard let machine = app.machine(id: session.machine) else { return }
+        let name = (path as NSString).lastPathComponent
+        Task {
+            do {
+                let data = try await machine.download(session: session.session, path: path)
+                let file = try await Task.detached { try Downloads.keep(data, as: name) }.value
+                say(
+                    L10n.now.t(
+                        "“\(name)” is in your downloads", "「\(name)」をダウンロードに保存しました"))
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } catch {
+                say("\(name): \(error.userMessage)", error: true)
+            }
         }
     }
 

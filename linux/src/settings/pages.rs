@@ -122,8 +122,8 @@ pub fn broken(app: &App) -> Option<Section> {
             "config",
             "circle-alert",
             tr(
-                "Until the configuration file is put right, nothing can be changed here",
-                "設定ファイルを直すまで、ここでは変更できません",
+                "Put the configuration file right to change these",
+                "設定ファイルを直すと、ここで変更できます",
             ),
             &why,
             Control::Button(tr("Open", "開く").into()),
@@ -250,7 +250,10 @@ pub fn here(app: &App, detail: &str) -> Row {
             }
             ConnState::Connected => (detail.to_owned(), false),
             ConnState::Connecting => (tr("Connecting…", "接続中…").to_owned(), false),
-            _ => (machine.no_answer(), true),
+            _ => (
+                machine.needs().unwrap_or_else(|| machine.reconnecting()),
+                true,
+            ),
         },
         (None, None) => (
             tr(
@@ -340,12 +343,12 @@ pub fn tells(app: &App) -> Section {
         note: if tells.on {
             tr(
                 "These switches are for this computer; your other devices keep their own.",
-                "この設定はこのパソコンのみに適用されます。他のデバイスの設定は変わりません。",
+                "このパソコンの通知の設定です。ほかのデバイスはそれぞれの設定を使います。",
             )
         } else {
             tr(
-                "Notifications are off for this computer, in Permissions.",
-                "このパソコンの通知は「権限」でオフになっています。",
+                "Turn notifications on for this computer in Permissions.",
+                "「権限」でこのパソコンの通知をオンにできます。",
             )
         }
         .into(),

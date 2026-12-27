@@ -206,10 +206,12 @@ pub(crate) fn read(text: &str, japanese: bool) -> (Option<Config>, Vec<Problem>)
                 .map_or(1, |before| before.matches('\n').count() + 1);
             let why = error.message().lines().next().unwrap_or_default();
             let problem = if japanese {
-                format!("設定ファイルの{line}行目が読めないため、変更は反映されていません: {why}")
+                format!(
+                    "設定ファイルの{line}行目を直してください（それまでは以前の設定を使います）: {why}"
+                )
             } else {
                 format!(
-                    "Line {line} of the configuration file cannot be read, so nothing in it changed: {why}"
+                    "Put line {line} of the configuration file right, until then it counts as it was: {why}"
                 )
             };
             let problem = Problem {
@@ -255,8 +257,8 @@ impl Reader {
 
     fn unknown(&mut self, name: &str) {
         self.problem(
-            format!("There is no setting “{name}”."),
-            format!("「{name}」という設定はありません。"),
+            format!("Unknown setting “{name}”."),
+            format!("不明な設定「{name}」。"),
         );
     }
 
@@ -349,9 +351,11 @@ impl Reader {
                     Some(family) => options.colors = Colors::Family(family.name.into()),
                     None => self.problem_of(
                         name,
-                        format!("There is no theme “{theme}”, so the terminal's colours count."),
                         format!(
-                            "「{theme}」というテーマはないため、ターミナルの色を使っています。"
+                            "Take a theme from the settings in place of “{theme}”; until then the terminal's colours count."
+                        ),
+                        format!(
+                            "「{theme}」の代わりに、設定にあるテーマの名前を書いてください。それまではターミナルの色を使います。"
                         ),
                     ),
                 },
@@ -446,8 +450,10 @@ impl Reader {
             Ok(keys) => keys,
             Err(piece) => {
                 self.problem(
-                    format!("[{section}] “{written}”: “{piece}” is not a key."),
-                    format!("[{section}]「{written}」: 「{piece}」というキーはありません。"),
+                    format!("[{section}] “{written}”: write “{piece}” as in “<C-w>v” or “<F5>”."),
+                    format!(
+                        "[{section}]「{written}」: 「{piece}」は「<C-w>v」や「<F5>」のように書いてください。"
+                    ),
                 );
                 return None;
             }
@@ -473,8 +479,10 @@ impl Reader {
             Ok(does) => Some((mode, keys, does)),
             Err(name) => {
                 self.problem(
-                    format!("[{section}] “{written}”: there is no command “{name}”."),
-                    format!("[{section}]「{written}」: 「{name}」というコマンドはありません。"),
+                    format!("[{section}] “{written}”: take a command from :help in place of “{name}”."),
+                    format!(
+                        "[{section}]「{written}」: 「{name}」の代わりに :help にあるコマンドを書いてください。"
+                    ),
                 );
                 None
             }
@@ -512,12 +520,12 @@ impl Reader {
             let what = |japanese| command::find(command).map_or("", |spec| spec.title(japanese));
             self.problem(
                 format!(
-                    "[keys.{}] “{keys}” stays as it is, or no key would be left for: {}.",
+                    "[keys.{}] Before “{keys}” can change, give another key to: {}.",
                     mode.name(),
                     what(false)
                 ),
                 format!(
-                    "[keys.{}]「{keys}」は変更していません。変更すると「{}」のキーがなくなります。",
+                    "[keys.{}]「{keys}」を変えるには、先に「{}」へ別のキーを割り当ててください。",
                     mode.name(),
                     what(true)
                 ),
@@ -539,8 +547,8 @@ impl Refusal {
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Text => (
-                "must start with Ctrl, Alt, Cmd or a function key, or it could not be typed any more.",
-                "はCtrl、Alt、Cmd、ファンクションキーのどれかで始めてください。そうしないと文字を入力できなくなります。",
+                "must start with Ctrl, Alt, Cmd or a function key: the others are for typing.",
+                "はCtrl、Alt、Cmd、ファンクションキーのどれかで始めてください。ほかのキーは文字の入力に使います。",
             ),
             Self::Several => ("must be one key.", "に使えるキーは1つだけです。"),
         }
@@ -720,13 +728,13 @@ mod tests {
         assert_eq!(config.keys.len(), 1);
         for part in [
             "“hint_ms” must be a whole number",
-            "no setting “colour”",
+            "Unknown setting “colour”",
             "“leader” must be one key",
             "“agents.view” must be",
-            "no command “window.explode”",
-            "“<foo>” is not a key",
+            "in place of “window.explode”",
+            "write “<foo>” as in",
             "“x” must start with Ctrl",
-            "no setting “keys.pending”",
+            "Unknown setting “keys.pending”",
         ] {
             assert!(
                 problems.iter().any(|problem| problem.text.contains(part)),

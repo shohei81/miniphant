@@ -139,31 +139,28 @@ fn what_cannot_be_changed_from_here_is_said() {
     let mut app = App::on(mac("1"), Typing::Normal);
     assert_eq!(app.keys("<Space>am"), []);
     assert_eq!(app.shown().picker, None);
-    assert_eq!(
-        app.message(),
-        "omp changes this only on its own screen: ␣ap"
-    );
+    assert_eq!(app.message(), "Change it on the screen of omp: ␣ap");
     // Nor by way of the other agents.
     let (window, part) = (app.focus(), StripPart::Agent);
     app.clicks(Click::Run { window, part });
     app.desk.say("", false);
     app.keys("<C-o>");
     assert_eq!(app.picker().title, "Hand omp  miniphant over to");
-    assert_eq!(
-        app.message(),
-        "omp changes this only on its own screen: ␣ap"
-    );
+    assert_eq!(app.message(), "Change it on the screen of omp: ␣ap");
     app.keys("<Esc>");
     app.desk.open(mac("2"));
     app.runs("agent.model");
-    assert_eq!(app.message(), "There is no agent here");
+    assert_eq!(app.message(), "␣an starts an agent");
     // This device may only watch.
     let mut machines = machines();
     machines[0].control = false;
     app.machines(machines);
     app.desk.open(mac("3"));
     app.runs("agent.model");
-    assert_eq!(app.message(), "This device may only watch mac");
+    assert_eq!(
+        app.message(),
+        "Add this device to mac again with “May type”: until then it watches"
+    );
 }
 
 #[test]

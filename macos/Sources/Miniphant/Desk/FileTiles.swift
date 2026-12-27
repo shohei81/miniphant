@@ -217,8 +217,9 @@ private struct FileTile: View {
 private struct TileFlow: Layout {
     let trailing: Bool
 
-    private func lines(_ subviews: Subviews, width: CGFloat) -> [(items: Range<Int>, width: CGFloat)]
-    {
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [(
+        items: Range<Int>, width: CGFloat
+    )] {
         var lines: [(items: Range<Int>, width: CGFloat)] = []
         for (index, subview) in subviews.enumerated() {
             let own = subview.sizeThatFits(.init(width: min(220, width), height: nil)).width
@@ -261,6 +262,8 @@ private struct TileFlow: Layout {
 struct PictureWindow: View {
     let path: String
     let pictures: Pictures
+    /// Puts it into the user's downloads.
+    let save: () -> Void
     @Environment(\.appLanguage) private var lang
     @ViewState private var shown: Shown?
 
@@ -293,7 +296,13 @@ struct PictureWindow: View {
                     .accessibilityLabel((path as NSString).lastPathComponent)
             case .document(let document): DocumentView(document: document)
             case .nothing:
-                EmptyNote(lang.t("This file cannot be shown", "このファイルは表示できません"))
+                EmptyNote(
+                    text: lang.t(
+                        "Open it with another app?", "ほかのアプリで開きますか？")
+                ) {
+                    Button(lang.t("Save to Downloads", "ダウンロードに保存"), action: save)
+                        .buttonStyle(.pill)
+                }
             case nil:
                 LoadingLine(text: lang.t("Reading it", "読み込み中"))
             }

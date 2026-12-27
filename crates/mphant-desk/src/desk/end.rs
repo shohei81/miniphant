@@ -51,8 +51,7 @@ impl Desk {
             self.session_here().into_iter().collect()
         };
         if sessions.is_empty() {
-            let text = self.tr("There is no session here", "ここにセッションはありません");
-            return self.say(text, false);
+            return self.offer_session();
         }
         self.end_all(sessions, how, out);
     }
@@ -72,10 +71,7 @@ impl Desk {
         });
         let others: Vec<SessionRef> = others.map(|(session, _)| session).collect();
         if others.is_empty() {
-            let text = self.tr(
-                "No other session is at rest here",
-                "休止中のセッションはほかにありません",
-            );
+            let text = self.tr("No others at rest", "ほかに休止中のセッションなし");
             return self.say(text, false);
         }
         if !self.machine_problem(&here) {
@@ -370,11 +366,11 @@ impl Desk {
         let is_one = infos.len() == 1;
         let works = match (work, is_one, self.japanese) {
             (0, ..) => None,
-            (_, true, false) => Some("It is still working.".into()),
-            (_, true, true) => Some("まだ作業中です。".into()),
-            (1, _, false) => Some("One of them is still working.".into()),
-            (_, _, false) => Some(format!("{work} of them are still working.")),
-            (_, _, true) => Some(format!("うち{work}件はまだ作業中です。")),
+            (_, true, false) => Some("It is working.".into()),
+            (_, true, true) => Some("作業中です。".into()),
+            (1, _, false) => Some("One of them is working.".into()),
+            (_, _, false) => Some(format!("{work} of them are working.")),
+            (_, _, true) => Some(format!("うち{work}件は作業中です。")),
         };
         let has_trees = self.has_trees(ending);
         let (title, names) = if is_one {

@@ -335,11 +335,7 @@ impl Desk {
 
     pub(super) fn open_invite(&mut self, out: &mut Vec<Effect>) {
         let Some(machine) = self.invite_machine() else {
-            let problem = self.tr(
-                "No machine is connected that this device may add others to.",
-                "ほかのデバイスを追加できるマシンに接続していません。",
-            );
-            return self.say(problem, true);
+            return self.want_a_machine(out);
         };
         let mut invite = Box::new(Invite {
             ask: 0,
@@ -667,7 +663,7 @@ impl Desk {
                 machine.map_or_else(String::new, |machine| machine.name.clone())
             }
             Candidate::Ssh(host) => host.clone(),
-            Candidate::Link(_) => self.tr("Link", "リンク").into(),
+            Candidate::Link(_) => self.tr("the machine", "マシン").into(),
         };
         out.push(match candidate.clone() {
             Candidate::Nearby(peer) => Effect::Ask { ask, peer },
@@ -840,8 +836,8 @@ impl Desk {
             .map(|machine| machine.id.clone());
         let Some(machine) = here else {
             let text = self.tr(
-                "This needs a terminal, and Miniphant is not running on this computer. Run ssh {} in a terminal once, then try again.",
-                "ターミナルが必要ですが、このパソコンでMiniphantが動いていません。ターミナルで一度 ssh {} を実行してから、もう一度試してください。",
+                "Run ssh {} in a terminal once, then try again. With agents running on this computer, Miniphant opens that terminal itself.",
+                "ターミナルで一度 ssh {} を実行してから、もう一度試してください。このパソコンでエージェントを動かしていれば、そのターミナルはMiniphantが開きます。",
             );
             let problem = text.replace("{}", &host);
             if let Some(adding) = &mut self.adding {

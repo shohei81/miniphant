@@ -402,17 +402,19 @@ impl App {
                     drop(adding);
                     let why = if signed_in {
                         tr(
+                            format!("Add {host} once more to install Miniphant there."),
                             format!(
-                                "There is no Miniphant on {host}. Add it once more to install it."
-                            ),
-                            format!(
-                                "{host}にMiniphantがありません。もう一度追加するとインストールできます。"
+                                "{host}をもう一度追加すると、Miniphantをインストールできます。"
                             ),
                         )
                     } else {
                         tr(
-                            format!("The terminal was closed before {host} was reached."),
-                            format!("{host}に接続する前にターミナルが閉じられました。"),
+                            format!(
+                                "Add {host} once more to go on: the terminal was closed before."
+                            ),
+                            format!(
+                                "{host}をもう一度追加すると続けられます。ターミナルが途中で閉じられました。"
+                            ),
                         )
                     };
                     return self.not_added(ask, &why);
@@ -710,8 +712,8 @@ fn signing_in() -> String {
 fn no_invitation(error: InvalidLink) -> String {
     match error {
         InvalidLink::Unknown => tr(
-            "This is not a link of Miniphant. Copy the one of “Add a phone or computer”, or the one “mphd pair” prints.",
-            "Miniphantのリンクではありません。「スマートフォンやパソコンを追加」か「mphd pair」のリンクをコピーしてください。",
+            "Copy the link of “Add a phone or computer” there, or the one “mphd pair” prints.",
+            "相手のマシンで「スマートフォンやパソコンを追加」か「mphd pair」のリンクをコピーしてください。",
         )
         .to_owned(),
         e => hub::sentence(&e.to_string()),
@@ -735,13 +737,13 @@ async fn follow(device: Option<Arc<Device>>, link: &str) -> Result<New, Step> {
 fn enrolling(error: &Error) -> String {
     match error {
         Error::Used => tr(
-            "This link is out of date. Each one works once, for 10 minutes: make a new one there.",
-            "このリンクは期限切れです。リンクは10分間、1回だけ使えます。相手のマシンで新しく作ってください。",
+            "Make a new link there: each works once, for 10 minutes.",
+            "相手のマシンで新しいリンクを作ってください。リンクは10分間、1回だけ使えます。",
         )
         .to_owned(),
         Error::Unreachable(_) => tr(
-            "The machine cannot be reached. Check that it is on, and that both are on the same network or on Tailscale.",
-            "マシンにつながりません。電源が入っていることと、両方が同じネットワークかTailscaleにあることを確認してください。",
+            "Check that the machine is on, and that both are on the same network or on Tailscale: it is silent.",
+            "マシンの電源が入っていて、両方が同じネットワークかTailscaleにあることを確認してください。応答がありません。",
         )
         .to_owned(),
         e => hub::message(e),
@@ -755,12 +757,12 @@ fn asking(error: &AskError, name: &str) -> String {
             format!("{name}が接続を拒否しました。"),
         ),
         AskError::TimedOut => tr(
-            format!("{name} did not answer."),
-            format!("{name}から返事がありません。"),
+            format!("Allow it on the screen of {name}, then try again."),
+            format!("{name}の画面で許可してから、もう一度試してください。"),
         ),
         AskError::Unreachable(_) => tr(
-            "The machine cannot be reached. Check that it is on and online, then try again.",
-            "マシンにつながりません。電源とネットワークを確認して、もう一度試してください。",
+            "Check that the machine is on and online, then try again: it is silent.",
+            "マシンの電源とネットワークを確認して、もう一度試してください。応答がありません。",
         )
         .to_owned(),
         e => hub::sentence(&e.to_string()),

@@ -782,6 +782,7 @@ fn bars() -> gtk::Widget {
         text: text.into(),
         keys: Vec::new(),
         error,
+        command: String::new(),
     };
     let moment = |shown: &str, text: &str, back| MomentKey {
         shown: shown.into(),
@@ -793,6 +794,7 @@ fn bars() -> gtk::Widget {
         text: "miniphant has ended. ␣bu opens it again with its working tree".into(),
         keys: vec![(21, 24)],
         error: false,
+        command: "session.reopen".into(),
     };
     let line = |mode: &str, message| StatusLine {
         mode: mode.into(),

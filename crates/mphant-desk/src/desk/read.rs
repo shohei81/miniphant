@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::run::Where;
-use super::{Asks, Content, Desk, Land, label};
+use super::{Asks, Content, Desk, Land, label, with_comment};
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
 use crate::{
@@ -227,10 +227,7 @@ impl Desk {
     }
 
     pub(super) fn no_code(&mut self) {
-        let text = self.tr(
-            "There is no code block here",
-            "ここにコードブロックはありません",
-        );
+        let text = self.tr("No code block here", "ここにコードブロックはありません");
         self.say(text, false);
     }
 
@@ -245,6 +242,10 @@ impl Desk {
                 return self.go_to_session(session, place, out);
             }
             (Some(Target::Subagent { id }), _) => return self.open_subagent(id, place, out),
+            (Some(Target::Run { line }), _) => return self.obey_line(&line, out),
+            (Some(Target::Save { path }), Some(session)) => {
+                return out.push(Effect::Save { session, path });
+            }
             (Some(Target::Folder { path }), Some(session)) => (View::Files { session, path }, None),
             (Some(Target::File { path, line }), Some(session)) => {
                 (View::File { session, path }, line.map(Land::at))
@@ -303,17 +304,16 @@ impl Desk {
             Some(to) => self.prompt(Asks::Comment { to, quote }, String::new()),
             None => {
                 let text = self.tr(
-                    "No agent works in this folder",
-                    "このフォルダで動いているエージェントはありません",
+                    "{keys} starts an agent in this folder, to send it to",
+                    "{keys} でこのフォルダにエージェントを起動すると、送れます",
                 );
-                self.say(text, false);
+                self.propose("agent.new", text);
             }
         }
     }
 
-    pub(super) fn add_quote(&mut self, to: SessionRef, quote: String, comment: &str) {
-        let gap = if comment.is_empty() { "" } else { "\n" };
-        self.add_to_draft(to.clone(), &format!("{quote}{gap}{comment}"));
+    pub(super) fn add_quote(&mut self, to: SessionRef, quote: &str, comment: &str) {
+        self.add_to_draft(to.clone(), &with_comment(quote, comment));
         // It is seen and sent there.
         self.chats.insert(to.clone(), true);
         if let Some(text) = &mut self.pane_mut().text {
@@ -408,7 +408,7 @@ impl Desk {
                 let paths = lines.iter().filter_map(|line| match line.target.as_ref()? {
                     Target::Folder { path } => Some(format!("`{path}/`")),
                     Target::File { path, .. } => Some(format!("`{path}`")),
-                    Target::Session { .. } | Target::Subagent { .. } => None,
+                    _ => None,
                 });
                 Some(paths.collect::<Vec<_>>().join("\n"))
             }
@@ -485,9 +485,9 @@ impl Desk {
     pub(super) fn not_found(&mut self) {
         let query = self.search.as_ref().map_or("", |search| &search.query);
         let text = if self.japanese {
-            format!("「{query}」は見つかりません")
+            format!("「{query}」: 一致なし")
         } else {
-            format!("“{query}” is not here")
+            format!("No matches for “{query}”")
         };
         self.say(&text, true);
     }

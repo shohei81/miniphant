@@ -93,11 +93,11 @@ fn a_file_that_cannot_be_read_is_left_alone() {
     app.desk.configure("[agents]\nvim = false\n");
     app.desk.configure("[agents\nvim = true\n");
     let settings = app.desk.settings();
-    assert!(settings.broken.unwrap().contains("Line 1"));
+    assert!(settings.broken.unwrap().contains("line 1"));
     assert_eq!(app.setting("agents.vim").value, SettingValue::Bool(false));
     let response = app.desk.set_setting("agents.vim", SettingValue::Bool(true));
     assert_eq!(response.effects, []);
-    assert!(app.message().contains("cannot be read"));
+    assert!(app.message().contains(":Config opens it"));
     let response = app.desk.reset_setting("agents.vim");
     assert_eq!(response.effects, []);
 }

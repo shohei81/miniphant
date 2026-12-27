@@ -25,7 +25,7 @@ use crate::desk::text::TextView;
 use crate::hub;
 use crate::l10n::tr;
 use crate::markdown::LoadImage;
-use crate::model::{ConnState, Machine};
+use crate::model::ConnState;
 use crate::panes::{Clip, Grid, INSET, Stage};
 use crate::terminal::{Change, Terminal};
 use crate::widgets;
@@ -217,8 +217,9 @@ impl App {
                 | View::Help
                 | View::Overview
                 | View::Subagents { .. } => {
-                    let picture =
-                        matches!(&window.view, View::File { path, .. } if is_picture(path));
+                    let picture = matches!(&window.view, View::File { path, .. } if is_picture(path))
+                            // Those say what to do with one that cannot be drawn.
+                            && window.lines == 0;
                     if window.problem.is_some() {
                         self.show_empty(window, false);
                     } else if picture {
@@ -671,30 +672,15 @@ impl App {
             let machine = state.machine(&pane.session.machine);
             let session = machine.and_then(|m| m.session(&pane.session.session));
             let comes = machine.is_some_and(|m| m.state == ConnState::Connecting);
-            let not = |why: &str| {
-                tr(
-                    format!("Not connected. {why}"),
-                    format!("接続していません。{why}"),
-                )
-            };
-            let note = match machine.map(|m| &m.state) {
+            let note = match machine.map(|m| (m, &m.state)) {
                 None => String::new(),
-                Some(ConnState::Connected) => terminal.detached().unwrap_or_default(),
-                Some(ConnState::Connecting) => tr("Connecting", "接続しています").to_owned(),
-                Some(ConnState::Retrying) => machine.map(Machine::no_answer).unwrap_or_default(),
-                Some(ConnState::Outdated(why) | ConnState::Untrusted(why)) => not(why),
-                Some(ConnState::SignIn) => not(tr(
-                    "The machine wants you to sign in.",
-                    "マシンへのサインインが必要です。",
-                )),
-                Some(ConnState::NoLogin(_)) => not(tr(
-                    "Connect the machine again.",
-                    "マシンをもう一度接続してください。",
-                )),
-                Some(ConnState::Rejected) => not(tr(
-                    "This computer has to be added there again.",
-                    "このパソコンをもう一度追加する必要があります。",
-                )),
+                Some((_, ConnState::Connected)) => terminal.detached().unwrap_or_default(),
+                Some((_, ConnState::Connecting)) => tr("Connecting", "接続しています").to_owned(),
+                Some((_, ConnState::Outdated(why) | ConnState::Untrusted(why))) => why.clone(),
+                Some((machine, _)) => {
+                    let needs = machine.needs();
+                    needs.unwrap_or_else(|| machine.reconnecting())
+                }
             };
             (chat && session.is_some_and(|s| s.chat), note, comes)
         };

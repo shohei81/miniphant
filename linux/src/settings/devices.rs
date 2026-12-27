@@ -285,11 +285,13 @@ pub fn state_of(machine: &Machine) -> String {
         _ if !machine.shown => String::new(),
         ConnState::Connected => machine.way().to_owned(),
         ConnState::Connecting => tr("Connecting…", "接続中…").to_owned(),
-        ConnState::NoLogin(_) | ConnState::Rejected => tr("Not connected", "未接続").to_owned(),
-        ConnState::SignIn => tr("Wants you to sign in", "サインインが必要").to_owned(),
-        ConnState::Retrying | ConnState::Outdated(_) | ConnState::Untrusted(_) => {
-            tr("Not reachable", "つながりません").to_owned()
+        ConnState::Retrying => tr("Reconnecting…", "再接続中…").to_owned(),
+        ConnState::NoLogin(_) | ConnState::Rejected => {
+            tr("Connect it again", "もう一度接続").to_owned()
         }
+        ConnState::SignIn => tr("Sign in", "サインイン").to_owned(),
+        ConnState::Outdated(_) => tr("Update it", "更新してください").to_owned(),
+        ConnState::Untrusted(_) => tr("Check it", "確認してください").to_owned(),
     }
 }
 
@@ -329,8 +331,8 @@ pub fn section(all: &[Known], machines: &[Machine]) -> Section {
     let silent = names(silent.map(Machine::name));
     if !silent.is_empty() {
         section.note = tr(
-            format!("Which devices may use {silent} is not known now."),
-            format!("{silent}を使えるデバイスは、現在確認できません。"),
+            format!("The devices that may use {silent} show here once it is connected."),
+            format!("{silent}を使えるデバイスは、つながるとここに表示されます。"),
         );
     }
     section
@@ -343,8 +345,8 @@ pub fn diagnostics(id: &str) -> Row {
         "info",
         tr("Diagnostics", "診断"),
         tr(
-            "What may be wrong, as a text to copy",
-            "問題を調べるための情報。コピーできます",
+            "How things are with it, as a text to copy",
+            "状態をまとめたテキスト。コピーできます",
         ),
         Control::Button(tr("Open", "開く").into()),
     )
@@ -390,8 +392,8 @@ impl Known {
                 );
                 let detail = match &machine.state {
                     ConnState::Rejected => tr(
-                        "It does not let this computer in any more",
-                        "このパソコンの接続を受け付けません",
+                        "This computer was removed there",
+                        "このパソコンは相手のマシンで外されました",
                     )
                     .to_owned(),
                     ConnState::SignIn => state_of(machine),

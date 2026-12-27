@@ -78,7 +78,7 @@ fn a_session_that_is_ended_leaves_its_window_and_comes_back_there() {
     assert_eq!(resume.as_deref(), Some("c1"));
     app.desk.opened(window, mac("9"));
     assert_eq!(app.runs("session.reopen"), []);
-    assert_eq!(app.message(), "Nothing has ended here");
+    assert_eq!(app.message(), "␣fr lists earlier conversations");
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn the_last_window_goes_back_to_the_session_before() {
     assert_eq!(app.views(), ["empty*"]);
     assert_eq!(
         app.window().problem.as_deref(),
-        Some("claude  site has ended. ␣bu opens it again, without its conversation")
+        Some("claude  site has ended. ␣bu opens it again, with a new conversation")
     );
     app.runs("session.reopen");
     assert_eq!(app.shown().tabs.len(), 1);
@@ -334,7 +334,11 @@ fn a_shell_comes_back_only_when_the_user_ended_it() {
     let mut app = App::on(mac("2"), Typing::Normal);
     app.session(&mac("2"), |_| false);
     app.runs("session.reopen");
-    assert_eq!(app.message(), "Nothing has ended here", "`exit` was meant");
+    assert_eq!(
+        app.message(),
+        "␣fr lists earlier conversations",
+        "`exit` was meant"
+    );
 
     let mut app = App::on(mac("2"), Typing::Normal);
     app.runs("session.close");
@@ -507,8 +511,11 @@ fn a_session_whose_machine_is_away_is_not_ended() {
     let mut machines = app.desk.machines.clone();
     machines[1].connected = false;
     app.machines(machines.clone());
-    assert_eq!(app.runs("session.close"), []);
-    assert_eq!(app.message(), "lab is not connected");
+    let reconnects = Effect::Reconnect {
+        machine: "m2".into(),
+    };
+    assert_eq!(app.runs("session.close"), [reconnects]);
+    assert_eq!(app.message(), "Connecting to lab…");
     machines[1].connected = true;
     app.machines(machines);
     // Later it ends by itself, and its window says so.

@@ -101,7 +101,12 @@ private struct NoTerminalView: View {
             if machine.isStopped {
                 StoppedMachineView(model: model, machine: machine)
             } else if machine.state == .connected {
-                EmptyNote(lang.t("This session has ended", "このセッションは終了しました"))
+                EmptyNote(text: lang.t("This session has ended", "このセッションは終了しました")) {
+                    Button(lang.t("Open the last one again", "最後のセッションを開き直す")) {
+                        model.desk.run("session.reopen")
+                    }
+                    .buttonStyle(.pill)
+                }
             } else {
                 ConnectingView(model: model, machine: machine)
             }

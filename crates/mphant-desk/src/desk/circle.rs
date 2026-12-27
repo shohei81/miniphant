@@ -281,8 +281,11 @@ impl Desk {
             Question::ShutOut { machine_id, .. } => {
                 if is_yes && self.is_here(&machine_id) {
                     out.push(Effect::StartOver);
+                } else if is_yes {
+                    self.pick_machine(out);
                 }
             }
+            Question::Removed { .. } if is_yes => self.pick_machine(out),
             Question::Removed { .. } => {}
         }
         self.watch_card();
@@ -367,12 +370,15 @@ impl Desk {
                 },
                 Some(
                     self.tr(
-                        "The machines it had through your other devices are gone here. To have them again, add this device with a code.",
-                        "ほかのデバイスから届いたマシンは、ここから外れました。もう一度使うには、コードでこのデバイスを追加してください。",
+                        "Add a machine with its code to have the others here again: those that came through your other devices went with them.",
+                        "マシンをコードで追加すると、ほかのマシンももう一度使えます。ほかのデバイスから届いたマシンは、ここから外れました。",
                     )
                     .into(),
                 ),
-                vec![choice("OK")],
+                vec![
+                    choice(self.tr("Add a machine", "マシンを追加")),
+                    choice(self.tr("Not now", "今はしない")),
+                ],
                 Some(0),
             ),
             Question::ShutOut { machine_id, by } => {
@@ -380,32 +386,33 @@ impl Desk {
                 let who = by.clone().unwrap_or_else(|| {
                     self.tr("another of your devices", "ほかのデバイス").into()
                 });
-                let title = self
-                    .tr(
-                        "{} no longer lets this computer in",
-                        "{}はこのパソコンを受け付けなくなりました",
+                let is_here = self.is_here(machine_id);
+                let (title, text, yes) = if is_here {
+                    (
+                        self.tr(
+                            "Have the hub of {} start over?",
+                            "{}のハブを最初からやり直しますか？",
+                        ),
+                        self.tr(
+                            "It then trusts this computer and your other devices, and nobody else. {who} removed this computer there.",
+                            "このパソコンとほかの自分のデバイスだけを受け付けるようになります。{who}がこのパソコンを外しました。",
+                        ),
+                        self.tr("Start over", "最初からやり直す"),
                     )
-                    .replace("{}", &machine);
-                let (text, choices) = if self.is_here(machine_id) {
-                    let text = self.tr(
-                        "It was removed there, by {who}. Its hub can start over: it then trusts this computer and your other devices, and nobody else.",
-                        "{who}が外しました。ハブを最初からやり直すと、このパソコンとほかの自分のデバイスだけを受け付けるようになります。",
-                    );
-                    let choices = vec![
-                        choice(self.tr("Start over", "最初からやり直す")),
-                        choice(self.tr("Not now", "今はしない")),
-                    ];
-                    (text, choices)
                 } else {
-                    let text = self.tr(
-                        "It was removed there, by {who}. On {machine}, run mphd distrust, then add it again.",
-                        "{who}が外しました。{machine}で mphd distrust を実行してから、もう一度追加してください。",
-                    );
-                    (text, vec![choice("OK")])
+                    (
+                        self.tr("Add {} again?", "{}をもう一度追加しますか？"),
+                        self.tr(
+                            "First run mphd distrust on {machine}. {who} removed this computer there.",
+                            "先に{machine}で mphd distrust を実行してください。{who}がこのパソコンを外しました。",
+                        ),
+                        self.tr("Add a machine", "マシンを追加"),
+                    )
                 };
-                let chosen = (choices.len() == 1).then_some(0);
+                let choices = vec![choice(yes), choice(self.tr("Not now", "今はしない"))];
+                let title = title.replace("{}", &machine);
                 let text = text.replace("{who}", &who).replace("{machine}", &machine);
-                card("circle-alert", title, Some(text), choices, chosen)
+                card("circle-alert", title, Some(text), choices, (!is_here).then_some(0))
             }
         })
     }

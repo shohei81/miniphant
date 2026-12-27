@@ -814,10 +814,8 @@ impl Conversation {
                 "会話を読み込んでいます",
             )));
         } else if self.only_steps && is_empty {
-            self.note.append(&widgets::label(
-                tr("Nothing was done yet", "まだ何も実行していません"),
-                &["detail"],
-            ));
+            self.note
+                .append(&widgets::label(tr("No steps", "手順なし"), &["detail"]));
         }
         self.note.set_visible(self.note.first_child().is_some());
     }

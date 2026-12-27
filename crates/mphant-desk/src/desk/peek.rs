@@ -34,7 +34,7 @@ impl Desk {
         match found {
             Some(link) => out.push(Effect::OpenLink(link)),
             None => {
-                let text = self.tr("There is no link here", "ここにリンクはありません");
+                let text = self.tr("No link here", "ここにリンクはありません");
                 self.say(text, false);
             }
         }
@@ -77,24 +77,16 @@ impl Desk {
             }
             None => match self.session_here() {
                 Some(session) => self.tell_facts(&session),
-                None => self.say_nothing_here(),
+                None => self.offer_session(),
             },
         }
-    }
-
-    fn say_nothing_here(&mut self) {
-        let text = self.tr(
-            "There is nothing to tell of this",
-            "ここに表示できる情報はありません",
-        );
-        self.say(text, false);
     }
 
     /// In one line: number, agent, name, model, effort, branch, folder, how full
     /// its context is.
     fn tell_facts(&mut self, session: &SessionRef) {
         let Some(info) = self.info(session) else {
-            return self.say_nothing_here();
+            return self.offer_session();
         };
         let home = self.home(&session.machine);
         let machine = self.machine(&session.machine).map(|one| one.name.clone());

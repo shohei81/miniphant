@@ -24,6 +24,15 @@ fn join(folder: &str, name: &str) -> String {
     }
 }
 
+/// A line that offers something: `<CR>` and a click do it.
+fn offer(text: impl Into<String>, target: Target) -> TextLine {
+    TextLine {
+        text: text.into(),
+        target: Some(target),
+        ..TextLine::default()
+    }
+}
+
 /// A folder of the session's; `path` is empty for the working folder.
 pub fn folder(path: &str, entries: &[FileEntry], truncated: bool) -> Text {
     let mut lines = Vec::with_capacity(entries.len() + 2);
@@ -64,10 +73,11 @@ pub fn folder(path: &str, entries: &[FileEntry], truncated: bool) -> Text {
         line.gutter = format!("{number:>width$}");
     }
     if truncated {
-        lines.push(quiet(tr(
-            "There is more in this folder",
-            "このフォルダにはまだあります",
-        )));
+        let line = "file.find".into();
+        lines.push(offer(
+            tr("Find the others by name", "ほかのファイルを名前で探す"),
+            Target::Run { line },
+        ));
     }
     Text { lines, line }
 }
@@ -94,8 +104,20 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// A file for other apps than this one.
+pub fn for_other_apps(path: &str) -> Text {
+    let path = path.to_owned();
+    Text {
+        lines: vec![offer(
+            tr("Save it to your downloads", "ダウンロードに保存"),
+            Target::Save { path },
+        )],
+        line: 0,
+    }
+}
+
 /// A file, its lines numbered.
-pub fn file(size: u64, body: &FileBody) -> Text {
+pub fn file(path: &str, size: u64, body: &FileBody) -> Text {
     let lines = match body {
         FileBody::Text { text } if text.is_empty() => {
             vec![quiet(tr("An empty file", "空のファイル"))]
@@ -109,15 +131,25 @@ pub fn file(size: u64, body: &FileBody) -> Text {
                 ..TextLine::default()
             })
             .collect(),
-        FileBody::TooLarge => vec![quiet(tr(
-            format!("Too large to show here: {} KB", size / 1024),
-            format!("大きすぎるため表示できません（{} KB）", size / 1024),
-        ))],
-        FileBody::Binary => vec![quiet(tr(
-            "Not a text file",
-            "テキストファイルではありません",
-        ))],
-        FileBody::Unknown => vec![quiet(tr("Cannot be shown", "表示できません"))],
+        // More than comes over the connection.
+        FileBody::TooLarge => {
+            let quoted = path.replace('\'', r"'\''");
+            let less = offer(
+                tr("Read it with less", "less で読む"),
+                Target::Run {
+                    line: format!("!less -- '{quoted}'"),
+                },
+            );
+            let lines = vec![quiet(self::size(size)), less];
+            return Text { lines, line: 1 };
+        }
+        FileBody::Binary | FileBody::Unknown => {
+            let what = tr("A binary file", "バイナリファイル");
+            let mut text = for_other_apps(path);
+            let what = quiet(format!("{what} · {}", self::size(size)));
+            text.lines.insert(0, what);
+            return Text { line: 1, ..text };
+        }
     };
     Text { lines, line: 0 }
 }
@@ -191,16 +223,7 @@ pub fn diff(files: &[FileDiff], turns: &[DiffTurn], turn: Option<u32>) -> Text {
             ..TextLine::default()
         });
         if file.binary {
-            lines.push(quiet(tr(
-                "Not a text file",
-                "テキストファイルではありません",
-            )));
-        }
-        if file.too_large {
-            lines.push(quiet(tr(
-                "Too many changes to show",
-                "変更が多すぎるため表示できません",
-            )));
+            lines.push(quiet(tr("A binary file", "バイナリファイル")));
         }
         for hunk in &file.hunks {
             lines.push(TextLine {
@@ -231,6 +254,17 @@ pub fn diff(files: &[FileDiff], turns: &[DiffTurn], turn: Option<u32>) -> Text {
                     ..TextLine::default()
                 });
             }
+        }
+        if file.too_large {
+            let text = if file.hunks.is_empty() {
+                tr("Open the file", "ファイルを開く")
+            } else {
+                tr(
+                    "Open the file: it has more changes",
+                    "ファイルを開く（変更はほかにもあります）",
+                )
+            };
+            lines.extend(open(None).map(|target| offer(text, target)));
         }
     }
     Text { lines, line: 0 }

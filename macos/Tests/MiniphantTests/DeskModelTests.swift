@@ -311,7 +311,7 @@ private func agent(_ id: String) -> Session {
     let picker = try #require(desk.shown.picker)
     #expect(picker.rows.map(\.text) == ["Why the popup?"])
     #expect(picker.rows.first?.detail.hasPrefix("You · Tidy up") == true)
-    #expect(picker.footnote == "There may be more.")
+    #expect(picker.footnote == "Type more to narrow it down")
 }
 
 @MainActor

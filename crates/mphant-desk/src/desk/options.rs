@@ -164,7 +164,7 @@ impl Desk {
     pub(super) fn with_setting(&self, key: &str, value: &SettingValue) -> Result<String, String> {
         if !settings::is_known(key) {
             return Err(self
-                .tr("There is no setting “{}”", "「{}」という設定はありません")
+                .tr("Unknown setting “{}”", "不明な設定「{}」")
                 .replace("{}", key));
         }
         // Who has no file yet gets one that tells of all the others.
@@ -193,15 +193,15 @@ impl Desk {
         match refused {
             Refused::Unreadable => self
                 .tr(
-                    "The configuration file cannot be read, so nothing was changed",
-                    "設定ファイルが読めないため、変更していません",
+                    "Put the configuration file right first: :Config opens it",
+                    "先に設定ファイルを直してください。:Config で開きます",
                 )
                 .into(),
             Refused::NoSection => {
                 let section = key.split('.').next().unwrap_or(key);
                 self.tr(
-                    "“{}” in the configuration file is no section, so nothing was changed",
-                    "設定ファイルの「{}」がセクションではないため、変更していません",
+                    "Make “{}” a section of the configuration file first: [{}]",
+                    "先に設定ファイルの「{}」をセクション [{}] にしてください",
                 )
                 .replace("{}", section)
             }

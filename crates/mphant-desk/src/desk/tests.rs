@@ -78,6 +78,7 @@ fn machines() -> Vec<Machine> {
         has_phone: None,
         sessions,
         machine_id: Some(id.replace('m', "f")),
+        needs: None,
     };
     vec![
         machine(

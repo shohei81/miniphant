@@ -1170,8 +1170,8 @@ impl App {
         let problems = match config::read() {
             Ok(text) => self.desk.borrow_mut().configure(&text),
             Err(e) => vec![tr(
-                format!("The configuration file cannot be read: {e}"),
-                format!("設定ファイルを読み込めません: {e}"),
+                format!("Make the configuration file readable: {e}"),
+                format!("設定ファイルを読めるようにしてください: {e}"),
             )],
         };
         self.commands.replace(self.desk.borrow().commands());

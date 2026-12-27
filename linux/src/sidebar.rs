@@ -857,8 +857,8 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
             ConnState::Rejected => {
                 items.push(note(
                     tr(
-                        "This computer has to be added there again",
-                        "このパソコンをもう一度追加する必要があります",
+                        "Add this computer there again",
+                        "このパソコンをもう一度追加してください",
                     )
                     .into(),
                     false,
@@ -888,7 +888,7 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 true,
             )),
             ConnState::Outdated(why) => items.push(note(why.clone(), true)),
-            ConnState::Retrying => items.push(note(machine.no_answer(), false)),
+            ConnState::Retrying => items.push(note(machine.reconnecting(), false)),
             ConnState::Connected if machine.sessions.is_empty() => {
                 items.push(note(tr("No sessions", "セッションはありません").into(), false));
             }

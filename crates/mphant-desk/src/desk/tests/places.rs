@@ -142,7 +142,7 @@ fn a_new_way_drops_what_was_ahead() {
     app.goes_to(mac("3"));
     app.runs("jump.forward");
     assert_eq!(app.views(), ["3*"]);
-    assert_eq!(app.message(), "There is nothing ahead");
+    assert_eq!(app.message(), "This is the last place");
     app.runs("jump.back");
     assert_eq!(app.views(), ["1*"]);
 }
@@ -503,7 +503,7 @@ fn sessions_are_ended_in_the_sidebar_as_lines_are_and_come_back_together() {
     assert_eq!(card.title, "End 4 sessions?");
     let text = card.text.unwrap();
     assert!(
-        text.ends_with("shell  dotfiles\nOne of them is still working."),
+        text.ends_with("shell  dotfiles\nOne of them is working."),
         "{text}"
     );
     assert_eq!(card.choices.len(), 1);
@@ -700,7 +700,7 @@ fn windows_take_turns_and_grow_as_in_vim() {
     app.runs("window.rotate_down");
     app.runs("window.top");
     app.runs("window.rotate_down");
-    assert!(app.message().starts_with("There is nothing beside"));
+    assert!(app.message().starts_with("Windows side by side"));
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn a_mark_leads_to_its_place_from_anywhere() {
     again.goes("'a");
     assert_eq!(again.at(), (19, 0));
     again.goes("'x");
-    assert_eq!(again.message(), "There is no mark “x”");
+    assert_eq!(again.message(), "mx marks a place, and 'x leads back to it");
 
     // A session that ended takes its marks along when it comes back.
     let mut app = App::on(mac("1"), Typing::Normal);

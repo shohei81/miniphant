@@ -143,22 +143,22 @@ private let studio = DeviceMachine(id: UUID(), name: "studio", identity: "bb")
     #expect(deviceNameProblem("pixel", taken: taken) == nil)
     #expect(deviceNameProblem("", taken: taken) != nil)
     #expect(deviceNameProblem("-x", taken: taken) != nil)
-    #expect(deviceNameProblem("tablet", taken: taken) == "Another device is called “tablet”")
+    #expect(deviceNameProblem("tablet", taken: taken) == "Take another name: “tablet” is in use")
 }
 
 @Test func aSilentMachineSaysSinceWhen() {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
     func said(_ ago: Double?, japanese: Bool = false) -> String {
-        noAnswerText(
+        reconnectingText(
             since: ago.map { now.addingTimeInterval(-$0) }, now: now, calendar: calendar,
             japanese: japanese)
     }
-    #expect(said(nil) == "No answer")
-    #expect(said(600) == "No answer since 0:20")
+    #expect(said(nil) == "Reconnecting…")
+    #expect(said(600) == "Reconnecting · away since 0:20")
     // Before midnight is yesterday, however short ago.
-    #expect(said(3600) == "No answer since Friday")
-    #expect(said(4 * day, japanese: true) == "火曜日から応答なし")
-    #expect(said(9 * day) == "No answer since Dec 3")
-    #expect(said(9 * day, japanese: true) == "12月3日から応答なし")
+    #expect(said(3600) == "Reconnecting · away since Friday")
+    #expect(said(4 * day, japanese: true) == "再接続中 · 火曜日から切断")
+    #expect(said(9 * day) == "Reconnecting · away since Dec 3")
+    #expect(said(9 * day, japanese: true) == "再接続中 · 12月3日から切断")
 }

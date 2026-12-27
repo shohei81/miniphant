@@ -186,7 +186,7 @@ fn what_is_refused_is_in_the_composer_again_with_all_behind_it() {
     assert_eq!((&*shown.text, &*shown.files[0].name), ("one", "a.png"));
     app.writes("three");
     app.desk.attached(app.draft(), "b.png", "/tmp/up/b.png", 7);
-    let reason = "the agent asks something".into();
+    let reason = "It asks something first.".into();
     app.returns(&[11, 12], Unsent::Refused { reason });
     app.prompts(&[]);
     let files = ["/tmp/up/a.png", "/tmp/up/b.png"].map(String::from);
@@ -194,7 +194,10 @@ fn what_is_refused_is_in_the_composer_again_with_all_behind_it() {
         app.written(),
         ("one\n\ntwo\n\nthree".into(), files.to_vec())
     );
-    assert_eq!(app.message(), "the agent asks something");
+    assert_eq!(
+        app.message(),
+        "It asks something first. ␣ap opens its screen"
+    );
     assert_eq!(app.ends_with(), [""; 0]);
     app.keys("<C-c><Up>");
     assert_eq!(app.field(), "", "neither was sent");
@@ -204,14 +207,14 @@ fn what_is_refused_is_in_the_composer_again_with_all_behind_it() {
     app.keys("<CR>");
     app.returns(&[], Unsent::Late);
     assert_eq!(app.field(), "four");
-    assert_eq!(app.message(), "It waited for an hour, so it was not sent.");
+    assert_eq!(app.message(), "Send it now? It waited here for an hour.");
 }
 
 #[test]
 fn a_message_that_waits_is_taken_back_by_key_and_by_mouse() {
     let mut app = away();
     app.runs("agent.take_back");
-    assert_eq!(app.message(), "Nothing waits to be sent");
+    assert_eq!(app.message(), "All is sent");
     for (text, key) in [("one", 11), ("two", 12), ("three", 13)] {
         app.sends(text, key);
     }

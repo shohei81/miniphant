@@ -122,7 +122,7 @@ impl InviteSheet {
     fn code(&self, sheet: &mphant_desk::InviteSheet, is_here: bool) {
         let (words, small) = match &sheet.state {
             InviteState::OutOfDate => (
-                tr("This code is out of date.", "このコードは期限切れです。").to_owned(),
+                tr("Make a new code", "新しいコードを作成").to_owned(),
                 tr(
                     "Each one works once, for 10 minutes",
                     "コードは10分間、1回だけ使えます",
@@ -283,8 +283,8 @@ impl InviteSheet {
             super::set_class(&sign, "added", machine.state == InvitedState::Added);
             let detail = match machine.state {
                 InvitedState::Missed => tr(
-                    "Not reachable now. Add it later with a code of its own.",
-                    "現在つながりません。あとでそのマシンのコードから追加してください。",
+                    "Add it with a code of its own once it is on.",
+                    "電源が入ったら、そのマシンのコードで追加できます。",
                 ),
                 _ if machine.here => tr("This computer", "このパソコン"),
                 _ => "",

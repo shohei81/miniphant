@@ -216,12 +216,15 @@ private struct WindowView: View {
                 if PictureWindow.shows(path),
                     let pictures = SessionRef(session).flatMap(model.pictures)
                 {
-                    PictureWindow(path: path, pictures: pictures)
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(
-                            TapGesture().onEnded {
-                                model.desk.click(.window(window: window.id, part: .reading))
-                            })
+                    PictureWindow(
+                        path: path, pictures: pictures,
+                        save: { model.desk.save(path, of: session) }
+                    )
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            model.desk.click(.window(window: window.id, part: .reading))
+                        })
                 } else {
                     text(path)
                 }

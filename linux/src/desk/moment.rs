@@ -34,6 +34,13 @@ impl Moment {
         *self.imp().on_run.borrow_mut() = Some(Box::new(action));
     }
 
+    /// Runs a command that something else in the status line stands for.
+    pub fn run(&self, command: &str) {
+        if let Some(run) = &*self.imp().on_run.borrow() {
+            run(command);
+        }
+    }
+
     /// `first`: what stands beside the keys keeps its whole length before any
     /// key but the way back has a place.
     pub fn show(&self, keys: &[MomentKey], first: bool) {

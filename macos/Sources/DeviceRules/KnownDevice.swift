@@ -265,21 +265,23 @@ public func deviceNameProblem(_ name: String, taken: Set<String>, japanese: Bool
     if name.isEmpty { return japanese ? "名前を入力してください" : "Give the device a name" }
     if name.hasPrefix("-") {
         return japanese
-            ? "デバイス名を「-」で始めることはできません" : "A device's name cannot start with “-”"
+            ? "文字か数字で始まる名前にしてください" : "Begin the name with a letter or a digit"
     }
     if taken.contains(name) {
         return japanese
-            ? "「\(name)」という名前のデバイスがすでにあります" : "Another device is called “\(name)”"
+            ? "ほかの名前にしてください（「\(name)」は使われています）"
+            : "Take another name: “\(name)” is in use"
     }
     return nil
 }
 
-/// Since when a machine does not answer: the time today, the weekday within
-/// six days, else the date. `nil` when it never answered here.
-public func noAnswerText(
+/// That a silent machine is tried again, and since when it is away: the time
+/// today, the weekday within six days, else the date. `since` is `nil` when it
+/// never answered here.
+public func reconnectingText(
     since: Date?, now: Date, calendar: Calendar = .current, japanese: Bool = false
 ) -> String {
-    guard let since else { return japanese ? "応答なし" : "No answer" }
+    guard let since else { return japanese ? "再接続中…" : "Reconnecting…" }
     let days =
         calendar.dateComponents(
             [.day], from: calendar.startOfDay(for: since), to: calendar.startOfDay(for: now)
@@ -295,5 +297,5 @@ public func noAnswerText(
         default: japanese ? "M月d日" : "MMM d"
         }
     let at = format.string(from: since)
-    return japanese ? "\(at)から応答なし" : "No answer since \(at)"
+    return japanese ? "再接続中 · \(at)から切断" : "Reconnecting · away since \(at)"
 }

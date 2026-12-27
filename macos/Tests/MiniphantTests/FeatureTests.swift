@@ -116,6 +116,30 @@ private func folder(_ path: String, _ entries: [FileEntry]) -> Folder {
     #expect(lines[9].gutter == "10" && lines[9].text == "l10")
 }
 
+@Test func whatIsNoTextToShowIsOffered() {
+    func offer(_ path: String, _ body: FileBody) -> DeskTarget? {
+        let text = DeskTexts.file(FileText(path: path, size: 40 << 20, body: body), in: .en)
+        return text.lines[Int(text.line)].target
+    }
+    #expect(offer("a/logo.zip", .binary) == .save(path: "a/logo.zip"))
+    #expect(offer("Ann's log", .tooLarge) == .run(line: #"!less -- 'Ann'\''s log'"#))
+    #expect(DeskTexts.body(of: Data("一行\n".utf8)) == .text(text: "一行\n"))
+    #expect(DeskTexts.body(of: Data([0x50, 0x4b, 0])) == .binary)
+}
+
+@Test func whatIsSavedTakesNoFilesPlace() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let files = try ["one", "two", "three"].map {
+        try Downloads.keep(Data($0.utf8), as: "a.tar.gz", in: folder)
+    }
+    #expect(files.map(\.lastPathComponent) == ["a.tar.gz", "a.tar 2.gz", "a.tar 3.gz"])
+    #expect(try String(contentsOf: files[0], encoding: .utf8) == "one")
+    let marks = try files[2].resourceValues(forKeys: [.quarantinePropertiesKey])
+    #expect(marks.quarantineProperties != nil, "macOS asks before it opens it")
+}
+
 @Test func aChangeOpensItsFileAtItsLine() {
     let changes = Changes(
         files: [

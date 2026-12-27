@@ -157,6 +157,35 @@ fn paragraphs_hunks_and_files_of_a_change() {
 }
 
 #[test]
+fn a_line_that_offers_something_does_it() {
+    let offer = |target| TextLine {
+        text: "Do it".into(),
+        target: Some(target),
+        ..TextLine::default()
+    };
+    let save = Target::Save {
+        path: "a.zip".into(),
+    };
+    let less = Target::Run {
+        line: "!less -- 'a log'".into(),
+    };
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("file.tree");
+    let lines = vec![offer(save), offer(less)];
+    app.desk.set_text(app.focus(), Text { lines, line: 0 });
+    let saves = Effect::Save {
+        session: mac("1"),
+        path: "a.zip".into(),
+    };
+    assert_eq!(app.keys("<CR>"), [saves]);
+    let started = app.keys("j<CR>").to_vec();
+    assert!(
+        matches!(&started[..], [Effect::Start { harness: None, cwd, .. }] if cwd.ends_with("miniphant")),
+        "{started:?}"
+    );
+}
+
+#[test]
 fn searching_goes_along_with_the_typing() {
     let mut app = App::reading(&["one", "二つの会話", "three one", "会話 One"]);
     app.keys("/");
@@ -199,7 +228,7 @@ fn searching_goes_along_with_the_typing() {
     app.types("nowhere");
     assert_eq!(app.message(), "");
     app.keys("<CR>");
-    assert_eq!(app.message(), "“nowhere” is not here");
+    assert_eq!(app.message(), "No matches for “nowhere”");
 }
 
 #[test]
@@ -682,7 +711,7 @@ fn messages_and_their_code_are_copied() {
     assert_eq!(app.copied(), "終わりました");
     app.keys("yc");
     assert_eq!(app.effects, []);
-    assert_eq!(app.message(), "There is no code block here");
+    assert_eq!(app.message(), "No code block here");
     app.keys("[[yy");
     assert!(app.copied().starts_with("Here:"));
     app.keys("yc");
@@ -795,7 +824,7 @@ fn a_step_shows_what_went_in_and_what_came_out() {
     assert_eq!(app.window().opened, [3, 33]);
     app.desk.set_step_detail(&mac("1"), 33, None);
     assert_eq!(app.window().opened, [3]);
-    assert_eq!(app.message(), "This step could not be read");
+    assert_eq!(app.message(), "Open the step again to read it once more");
 
     app.keys("k");
     app.keys("<C-v>");
@@ -842,7 +871,7 @@ fn a_search_tells_how_many_there_are_while_it_is_typed() {
     app.types("one");
     assert_eq!(app.shown().status.ruler, "2 of 3");
     app.types("nowhere");
-    assert_eq!(app.shown().status.ruler, "no match");
+    assert_eq!(app.shown().status.ruler, "no matches");
     app.desk.set_japanese(true);
     app.types("one");
     assert_eq!(app.shown().status.ruler, "3件中2件目");
@@ -943,7 +972,7 @@ fn everything_the_agent_did_is_a_view_of_its_own() {
     app.keys("/");
     app.types("もう");
     app.keys("<CR>");
-    assert_eq!(app.message(), "“もう” is not here", "messages are not");
+    assert_eq!(app.message(), "No matches for “もう”", "messages are not");
     app.keys("/");
     app.types("cargo");
     app.keys("<CR>");
@@ -973,7 +1002,7 @@ fn everything_the_agent_did_is_a_view_of_its_own() {
 
     let mut app = App::on(mac("2"), Typing::Shell);
     app.runs("agent.steps");
-    assert_eq!(app.message(), "This session has no conversation to show");
+    assert_eq!(app.message(), "Its terminal shows all of this session");
 }
 
 #[test]
@@ -1211,15 +1240,19 @@ fn a_comment_is_there_when_one_goes_back_to_the_agent() {
     });
     comments(&mut app);
     assert_eq!(app.shown().prompt, None);
-    assert_eq!(app.message(), "This session has no conversation to show");
+    assert_eq!(app.message(), "Its terminal shows all of this session");
 
     // One that ended meanwhile gets none, and the words are not lost.
     let mut app = App::on(mac("1"), Typing::Normal);
     comments(&mut app);
     app.session(&mac("1"), |_| false);
-    app.keys("<CR>");
-    assert_eq!(app.shown().prompt.unwrap().text, "what for?");
-    assert_eq!(app.message(), "The session this is for has ended");
+    let effects = app.keys("<CR>").to_vec();
+    let [Effect::Copy(copied)] = &effects[..] else {
+        panic!("{effects:?}")
+    };
+    assert!(copied.ends_with("what for?"), "{copied}");
+    assert_eq!(app.shown().prompt, None);
+    assert!(app.message().starts_with("Copied"));
 }
 
 #[test]
@@ -1294,7 +1327,10 @@ fn a_file_a_folder_a_message_and_a_shell_are_quoted() {
     app.desk.set_text(app.focus(), text(&["error"]));
     app.keys("c");
     assert_eq!(app.shown().prompt, None);
-    assert_eq!(app.message(), "No agent works in this folder");
+    assert_eq!(
+        app.message(),
+        "␣an starts an agent in this folder, to send it to"
+    );
     app.desk.open(mac("1"));
     app.session(&mac("1"), |info| {
         info.cwd = Some("/Users/me/repo/dotfiles".into());

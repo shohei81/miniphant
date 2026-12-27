@@ -93,9 +93,30 @@ fn a_machine_that_is_away_is_not_offered() {
     app.keys("<Esc>");
     away[0].connected = false;
     app.machines(away);
-    app.keys("<Space>an");
+    let reconnects = Effect::Reconnect {
+        machine: "m1".into(),
+    };
+    assert_eq!(app.keys("<Space>an"), [reconnects]);
     assert_eq!(app.mode(), Mode::Normal);
-    assert!(app.message().starts_with("No machine is connected"));
+    assert_eq!(app.message(), "Connecting to mac…");
+    app.machines(machines());
+    assert_eq!(app.message(), "Connected to mac");
+
+    // One that waits for the user says what for, and is left alone.
+    let mut needs = machines();
+    for machine in &mut needs {
+        machine.connected = false;
+        machine.needs = Some("Sign in to mac?".into());
+    }
+    app.machines(needs);
+    assert_eq!(app.keys("<Space>an"), []);
+    assert_eq!(app.message(), "Sign in to mac?");
+
+    // Without any, the first is added.
+    let mut app = App::new();
+    app.machines(Vec::new());
+    assert_eq!(app.keys("<Space>an"), [Effect::FindMachines]);
+    assert_eq!(app.picker().title, "Add a machine");
 }
 
 #[test]
@@ -109,7 +130,10 @@ fn nothing_starts_where_no_agent_is_installed() {
         },
     );
     assert_eq!(app.keys("<Space>an<CR>"), []);
-    assert_eq!(app.message(), "There is no agent on mac");
+    assert_eq!(
+        app.message(),
+        "Install an agent on mac first: the settings list them"
+    );
 }
 
 #[test]
@@ -233,7 +257,7 @@ fn no_room_for_another_window_is_said() {
     let mut app = new_agent();
     app.desk.set_area(200.0, 600.0, 10.0, 20.0);
     assert_eq!(app.keys("<C-v>"), []);
-    assert_eq!(app.message(), "There is no room for another window");
+    assert_eq!(app.message(), "Two of them need more room: ␣⇥⇥ opens a tab");
     assert_eq!(app.views(), ["1*"]);
 }
 
@@ -402,5 +426,10 @@ fn a_row_can_be_clicked() {
 fn files_need_a_session() {
     let mut app = App::new();
     assert_eq!(app.keys("<Space>ff"), []);
-    assert_eq!(app.message(), "There is no session here");
+    assert_eq!(app.message(), "Choose a session first: ␣fb");
+    // A click on that does it.
+    let said = app.shown().status.message.unwrap();
+    app.runs(&said.command);
+    assert_eq!(app.picker().title, "Sessions");
+    assert_eq!(app.message(), "");
 }

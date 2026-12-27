@@ -139,8 +139,5 @@ fn a_hub_that_tells_nothing_leaves_the_words_of_the_agent() {
     assert_eq!(app.composer().about, ["auto mode on", "5%"]);
     app.runs("agent.compact");
     assert_eq!(app.field(), "");
-    assert_eq!(
-        app.message(),
-        "Nothing tells how to shorten this agent's context"
-    );
+    assert_eq!(app.message(), "␣an starts a session with an empty context");
 }

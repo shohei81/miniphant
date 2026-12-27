@@ -205,8 +205,8 @@ impl Desk {
                 match self.closing.get(session) {
                     Some(closing) if closing.removes && ended.is_none() => self
                         .tr(
-                            "{} has ended. Its working tree is gone, so it does not open again",
-                            "{}は終了しました。ワークツリーも削除したので、開き直せません",
+                            "{} has ended, and its working tree is removed",
+                            "{}を終了し、ワークツリーも削除しました",
                         )
                         .replace("{}", name),
                     _ => self.has_ended(name, ended),
@@ -227,10 +227,16 @@ impl Desk {
             }
         };
         self.say(&text, false);
+        // The way back is in it.
+        if let Some((message, _)) = self.message.as_mut()
+            && !message.keys.is_empty()
+        {
+            message.command = "session.reopen".into();
+        }
     }
 
-    /// Says that a session has ended, how it comes back, and what of it does
-    /// not.
+    /// Says that a session has ended, how it comes back, and what of it begins
+    /// anew.
     pub(super) fn has_ended(&self, name: &str, ended: Option<&Ended>) -> String {
         let keys = self.keys_said("session.reopen");
         let Some((ended, keys)) = ended.zip(keys) else {
@@ -262,7 +268,7 @@ impl Desk {
         }
         .to_string();
         if ended.run.is_some() && ended.conversation.is_none() {
-            text.push_str(self.tr(", without its conversation", "（会話は戻りません）"));
+            text.push_str(self.tr(", with a new conversation", "（会話は新しく始まります）"));
         }
         text.replace("{}", name).replace("{keys}", &keys)
     }
@@ -339,8 +345,11 @@ impl Desk {
         let mut here = self.ended.iter();
         let here = here.position(|ended| Some(&ended.session) == was && may_start(ended));
         let Some(at) = here.or_else(|| self.ended.iter().position(may_start)) else {
-            let text = self.tr("Nothing has ended here", "終了したセッションはありません");
-            return self.say(text, false);
+            let text = self.tr(
+                "{keys} lists earlier conversations",
+                "{keys} で以前の会話を開けます",
+            );
+            return self.propose("session.resume", text);
         };
         let batch = self.ended[at].batch;
         let mut meant: Vec<usize> = (0..self.ended.len())

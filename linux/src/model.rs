@@ -121,7 +121,7 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Since when a machine is silent: the time today, the weekday within six
+/// That a machine is silent, and since when: the time today, the weekday within six
 /// days, else the date.
 fn since(at: u64) -> Option<String> {
     let then = gtk::glib::DateTime::from_unix_local(at as i64).ok()?;
@@ -129,8 +129,8 @@ fn since(at: u64) -> Option<String> {
     if days == 0 {
         let time = then.format("%H:%M").ok()?;
         return Some(tr(
-            format!("No answer since {time}"),
-            format!("{time}から応答なし"),
+            format!("Reconnecting · away since {time}"),
+            format!("再接続中 · {time}から切断"),
         ));
     }
     if days <= 6 {
@@ -144,8 +144,8 @@ fn since(at: u64) -> Option<String> {
             ("Sunday", "日"),
         ][(then.day_of_week() - 1) as usize];
         return Some(tr(
-            format!("No answer since {english}"),
-            format!("{japanese}曜日から応答なし"),
+            format!("Reconnecting · away since {english}"),
+            format!("再接続中 · {japanese}曜日から切断"),
         ));
     }
     let (_, month, day) = then.ymd();
@@ -153,8 +153,8 @@ fn since(at: u64) -> Option<String> {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ][(month - 1) as usize];
     Some(tr(
-        format!("No answer since {short} {day}"),
-        format!("{month}月{day}日から応答なし"),
+        format!("Reconnecting · away since {short} {day}"),
+        format!("再接続中 · {month}月{day}日から切断"),
     ))
 }
 
@@ -358,7 +358,7 @@ impl Machine {
     /// How the machine is reached or, if it cannot be, why.
     pub fn connection_detail(&self) -> String {
         match &self.state {
-            ConnState::Retrying => self.no_answer(),
+            ConnState::Retrying => self.reconnecting(),
             ConnState::Untrusted(reason)
             | ConnState::Outdated(reason)
             | ConnState::NoLogin(Some(reason)) => reason.clone(),
@@ -366,10 +366,35 @@ impl Machine {
         }
     }
 
-    /// `No answer since Tuesday`.
-    pub fn no_answer(&self) -> String {
+    /// `Reconnecting · away since Tuesday`.
+    pub fn reconnecting(&self) -> String {
         let since = self.answered.and_then(since);
-        since.unwrap_or_else(|| tr("No answer", "応答なし").to_owned())
+        since.unwrap_or_else(|| tr("Reconnecting…", "再接続中…").to_owned())
+    }
+
+    /// What the user has to do before it can be connected; none while the app
+    /// goes on trying.
+    pub fn needs(&self) -> Option<String> {
+        let name = self.name();
+        Some(match &self.state {
+            ConnState::Connecting | ConnState::Connected | ConnState::Retrying => return None,
+            ConnState::SignIn => tr(
+                format!("Sign in to {name}: Settings › Devices"),
+                format!("{name}にサインインしてください: 設定 › デバイス"),
+            ),
+            ConnState::Rejected | ConnState::NoLogin(_) => tr(
+                format!("Connect to {name} again: Settings › Devices"),
+                format!("{name}にもう一度接続してください: 設定 › デバイス"),
+            ),
+            ConnState::Outdated(_) => tr(
+                format!("Update Miniphant on {name}"),
+                format!("{name}のMiniphantを更新してください"),
+            ),
+            ConnState::Untrusted(_) => tr(
+                format!("Check {name}: another hub answers in its place"),
+                format!("{name}を確認してください。別のハブが応答しています"),
+            ),
+        })
     }
 
     /// What the user's other devices know it by.
@@ -504,6 +529,7 @@ impl Machine {
             here: self.is_local(),
             has_phone: self.has_phone(),
             machine_id: self.machine_id(),
+            needs: self.needs(),
             sessions: self
                 .sessions
                 .iter()

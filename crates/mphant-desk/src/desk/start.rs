@@ -326,7 +326,7 @@ impl Desk {
         )];
         if let Some(NewWorktree { branch, .. }) = &start.worktree {
             let none = self.tr(
-                "Branch (one is made up without a name)",
+                "Branch (named by itself)",
                 "ブランチ（空なら自動で決まります）",
             );
             let branch = branch.as_deref().unwrap_or(none);
@@ -370,7 +370,10 @@ impl Desk {
             return message.text.clone();
         }
         if picker.said.truncated && picker.said.asked.is_empty() {
-            let text = self.tr("There may be more.", "ほかにもあるかもしれません。");
+            let text = self.tr(
+                "Type more to narrow it down",
+                "さらに入力すると絞り込めます",
+            );
             return text.into();
         }
         String::new()
@@ -509,16 +512,18 @@ impl Desk {
         let Some(harness) = harness.filter(|harness| !harness.switches) else {
             return false;
         };
-        let text = self.tr(
-            "{} changes this only on its own screen",
-            "{}では、エージェントの画面でのみ変更できます",
-        );
-        let mut text = text.replace("{}", &harness.title);
-        if let Some(keys) = self.keys_said("agent.dialog") {
-            text = format!("{text}: {keys}");
-        }
-        self.say(&text, false);
+        let title = harness.title.clone();
+        self.offer_screen(&title);
         true
+    }
+
+    /// An agent takes this on its own screen alone.
+    fn offer_screen(&mut self, agent: &str) {
+        let text = self.tr(
+            "Change it on the screen of {}: {keys}",
+            "{}の画面で変更できます: {keys}",
+        );
+        self.propose("agent.dialog", &text.replace("{}", agent));
     }
 
     fn say_no_models(&mut self, picker: &Picker) {
@@ -528,15 +533,12 @@ impl Desk {
         let detail = self
             .planned(start, folder(start, &picker.rows, picker.chosen))
             .and_then(|planned| planned.harness.detail.clone());
-        let none = || {
-            let text = self.tr(
-                "There are no models to choose from",
-                "選べるモデルがありません",
-            );
-            start.running.is_some().then(|| text.into())
-        };
-        if let Some(detail) = detail.or_else(none) {
+        let running = start.running.as_ref();
+        let running = running.and_then(|session| self.info(session));
+        if let Some(detail) = detail {
             self.say(&detail, false);
+        } else if let Some(name) = running.map(label) {
+            self.offer_screen(&name);
         }
     }
 
@@ -547,8 +549,8 @@ impl Desk {
         let machine = self.machine(&start.machine);
         if start.running.is_none() && machine.is_some_and(|one| one.protocol >= WORKTREES) {
             let text = self.tr(
-                "A working tree of its own needs a folder that is known to be in a git repository",
-                "専用のワークツリーは、Gitリポジトリだとわかっているフォルダでのみ使えます",
+                "Choose a folder in a git repository, and the session can have a working tree of its own",
+                "Gitリポジトリのフォルダを選ぶと、専用のワークツリーを使えます",
             );
             self.say(text, false);
         }
@@ -652,8 +654,11 @@ impl Desk {
             return;
         }
         if self.info(&session).is_none_or(|info| info.agent.is_none()) {
-            let text = self.tr("There is no agent here", "ここにエージェントはいません");
-            return self.say(text, false);
+            let text = self.tr(
+                "{keys} starts an agent",
+                "{keys} でエージェントを起動できます",
+            );
+            return self.propose("agent.new", text);
         }
         let start = Start {
             machine: session.machine.clone(),
@@ -839,12 +844,12 @@ impl Desk {
         let machine = start.machine.clone();
         let Some(planned) = self.planned(start, Some(&cwd)) else {
             let name = self.machine(&machine).map_or("", |machine| &machine.name);
-            let problem = if self.japanese {
-                format!("{name}にはエージェントが入っていません")
-            } else {
-                format!("There is no agent on {name}")
-            };
-            self.say(&problem, true);
+            let text = self.tr(
+                "Install an agent on {} first: the settings list them",
+                "先に{}へエージェントを入れてください。設定に一覧があります",
+            );
+            let text = text.replace("{}", name);
+            self.propose("app.settings", &text);
             self.over = Some(Over::Picker(picker));
             return;
         };
@@ -1017,8 +1022,8 @@ impl Desk {
         };
         if !typed.is_empty() {
             let detail = self.tr(
-                "a new one, or one checked out nowhere",
-                "新しいブランチ、またはどこでも使っていないブランチ",
+                "a new one, or one that is free",
+                "新しいブランチ、または空いているブランチ",
             );
             return vec![row(Some(typed), typed, detail, false)];
         }

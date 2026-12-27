@@ -121,7 +121,7 @@ fn a_window_of_an_agent_that_ended_says_so() {
     let windows = app.shown().windows;
     assert_eq!(
         windows[0].problem.as_deref(),
-        Some("omp  miniphant has ended. ␣bu opens it again, without its conversation")
+        Some("omp  miniphant has ended. ␣bu opens it again, with a new conversation")
     );
 }
 
@@ -512,7 +512,7 @@ fn a_conversation_is_chosen_for_each_session() {
     app.desk.open(mac("2"));
     assert_eq!(app.views(), ["2*"], "a shell has no conversation");
     app.runs("agent.chat");
-    assert_eq!(app.message(), "This session has no conversation to show");
+    assert_eq!(app.message(), "Its terminal shows all of this session");
 }
 
 #[test]
@@ -703,7 +703,7 @@ fn sessions_that_are_gone_when_the_app_opens_leave_no_dead_windows() {
             (session(mac("1")), None),
             (
                 View::Empty,
-                Some("claude  site has ended. ␣bu opens it again, without its conversation".into())
+                Some("claude  site has ended. ␣bu opens it again, with a new conversation".into())
             ),
             (session(lab("7")), None),
         ]
@@ -778,11 +778,14 @@ fn every_command_is_known_to_the_desk() {
     for name in &names {
         let mut app = App::on(mac("1"), Typing::Normal);
         app.runs(name);
-        assert!(!app.message().contains("no command"), "{name}");
+        assert!(!app.message().contains("is none"), "{name}");
     }
     let mut app = App::new();
     app.runs("window.explode");
-    assert_eq!(app.message(), "There is no command “window.explode”");
+    assert_eq!(
+        app.message(),
+        ":help lists every command; “window.explode” is none"
+    );
 }
 
 #[test]

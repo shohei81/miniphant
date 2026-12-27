@@ -41,10 +41,7 @@ impl Desk {
         });
         match here {
             Some(machine) => self.show_diagnosis(machine, out),
-            None => {
-                let text = self.tr("There is no machine yet", "マシンはまだありません");
-                self.say(text, false);
-            }
+            None => self.pick_machine(out),
         }
     }
 

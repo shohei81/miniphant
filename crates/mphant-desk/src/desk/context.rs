@@ -63,10 +63,10 @@ impl Desk {
         let context = info.and_then(|info| info.context.as_ref());
         let Some(command) = context.and_then(|context| context.compact.clone()) else {
             let text = self.tr(
-                "Nothing tells how to shorten this agent's context",
-                "このエージェントのコンテキストを短くする方法がわかりません",
+                "{keys} starts a session with an empty context",
+                "{keys} で、空のコンテキストから新しく始められます",
             );
-            return self.say(text, false);
+            return self.propose("agent.new", text);
         };
         if let Some(draft) = self.draft_here() {
             if draft.is_empty() {

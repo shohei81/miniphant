@@ -524,7 +524,7 @@ impl Desk {
             self.match_here_in_talk(search)
         };
         Some(match (all, self.japanese) {
-            (0, false) => "no match".into(),
+            (0, false) => "no matches".into(),
             (0, true) => "一致なし".into(),
             (_, false) => format!("{at} of {all}"),
             (_, true) => format!("{all}件中{at}件目"),
@@ -563,7 +563,7 @@ impl Desk {
                     self.part_title(start, choosing.part),
                     match choosing.part {
                         StripPart::Branch => {
-                            self.tr("One is made up without a name", "空なら自動で決まります")
+                            self.tr("Named by itself when empty", "空なら自動で決まります")
                         }
                         _ => self.tr("Search", "検索"),
                     },

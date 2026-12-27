@@ -480,6 +480,10 @@ pub struct DeskMachine {
     /// ([`crate::login_machine_id`]), once the app knows.
     #[uniffi(default = None)]
     pub machine_id: Option<String>,
+    /// What the user has to do before it can be connected, in a sentence; none
+    /// while the app goes on trying by itself.
+    #[uniffi(default = None)]
+    pub needs: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -605,6 +609,15 @@ pub enum DeskTarget {
     /// One of the session's, by its [`Subagent::id`].
     Subagent {
         id: String,
+    },
+    /// A line of the command line, or the name of a command: the text offers to
+    /// do it.
+    Run {
+        line: String,
+    },
+    /// Brings the file to this computer: [`DeskEffect::Save`].
+    Save {
+        path: String,
     },
 }
 
@@ -1033,6 +1046,15 @@ pub enum DeskEffect {
     /// Loads what the window shows and hands it in with [`Desk::set_text`].
     /// Also asked for again by `r`.
     Load { window: u32, view: DeskView },
+    /// Puts a copy of a file on the session's machine into the downloads of this
+    /// computer, shows it there and says so with [`Desk::say`]. It is not opened:
+    /// an agent may have written it.
+    Save {
+        session: DeskSessionRef,
+        path: String,
+    },
+    /// Tries at once to connect to this machine: the user wants something there.
+    Reconnect { machine: String },
     /// Hands in a shell's text, scrollback included, with
     /// [`Desk::set_text`]; the window shows it in place of the live terminal
     /// while [`DeskWindow::frozen`]. Every row of the screen is a line, empty
@@ -1613,6 +1635,9 @@ pub struct DeskMessage {
     /// to but not including, in characters.
     pub keys: Vec<DeskColumns>,
     pub error: bool,
+    /// The command a click on it runs, which is what it offers; empty for none.
+    #[uniffi(default = "")]
+    pub command: String,
 }
 
 /// One line typed at the bottom, in the app's native field: a search, the
@@ -2594,6 +2619,12 @@ impl Desk {
     /// [`DeskEffect::Load`] asked for could not be loaded.
     pub fn failed(&self, window: u32, problem: String) {
         self.desk().failed(window, &problem);
+    }
+
+    /// Something for the agent of `session` was refused, `problem` says why: a
+    /// model, keys or an answer.
+    pub fn agent_refused(&self, session: DeskSessionRef, problem: String) {
+        self.desk().agent_refused(&session, &problem);
     }
 
     /// An [`DeskEffect::Close`] or [`DeskEffect::CloseAndRemove`] was refused:

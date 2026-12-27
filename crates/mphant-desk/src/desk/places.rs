@@ -330,12 +330,9 @@ impl Desk {
             }
             if step == 0 {
                 let text = if forward {
-                    self.tr("There is nothing ahead", "この先の場所はありません")
+                    self.tr("This is the last place", "ここが最後の場所です")
                 } else {
-                    self.tr(
-                        "There is nothing before this",
-                        "これより前の場所はありません",
-                    )
+                    self.tr("This is the first place", "ここが最初の場所です")
                 };
                 self.say(text, false);
             }
@@ -613,10 +610,10 @@ impl Desk {
 
     pub(super) fn no_alternate(&mut self) {
         let text = self.tr(
-            "No other session was here",
-            "ほかのセッションはまだ開いていません",
+            "{keys} opens another session",
+            "{keys} でほかのセッションを開けます",
         );
-        self.say(text, false);
+        self.propose("session.find", text);
     }
 
     /// `<C-^>`: to the session that was here before, at the place it was left.
@@ -661,8 +658,8 @@ impl Desk {
         let pane = self.pane();
         if self.sidebar.focused || pane.content.session().is_none() || !name.is_alphabetic() {
             let text = self.tr(
-                "There is nothing to mark here",
-                "ここには印を付けられません",
+                "Marks are letters, for places in a session or a text",
+                "印は、セッションやテキストの中の場所に英字で付けます",
             );
             return self.say(text, false);
         }
@@ -675,8 +672,11 @@ impl Desk {
     pub(super) fn go_to_mark(&mut self, name: char, out: &mut Vec<Effect>) {
         let spot = self.places.get(&name).filter(|spot| self.is_there(spot));
         let Some(spot) = spot.cloned() else {
-            let text = self.tr("There is no mark “{}”", "「{}」という印はありません");
-            return self.say(&text.replace("{}", &name.to_string()), true);
+            let text = self.tr(
+                "m{} marks a place, and '{} leads back to it",
+                "m{} で場所に印を付けると、'{} で戻れます",
+            );
+            return self.say(&text.replace("{}", &name.to_string()), false);
         };
         let mut windows = self.windows_from_here();
         match windows.find(|window| self.panes[window].content == spot.content) {

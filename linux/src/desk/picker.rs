@@ -89,7 +89,7 @@ impl Picker {
         let rows = Rows::new(ROWS, Kind::Found);
         list.append(&rows.root);
         let none = label(&["desk-picker-none"], pango::EllipsizeMode::End);
-        none.set_text(tr("Nothing found", "見つかりません"));
+        none.set_text(tr("No matches", "一致なし"));
         list.append(&none);
         card.append(&list);
         let strip = gtk::Box::new(gtk::Orientation::Horizontal, 4);

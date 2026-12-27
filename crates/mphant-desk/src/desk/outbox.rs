@@ -107,10 +107,26 @@ impl Desk {
         why: Option<Unsent>,
     ) -> Response {
         self.put_back(session, |one| one.key.is_none_or(|key| keys.contains(&key)));
-        if let Some(why) = why {
-            self.say_unsent(&why);
+        match why {
+            Some(Unsent::Refused { reason }) => self.agent_refused(session, &reason),
+            Some(why) => self.say_unsent(&why),
+            None => {}
         }
         self.respond(true, Vec::new())
+    }
+
+    /// Something for the agent of `session` was refused, `problem` says why: its
+    /// own screen shows what is in the way.
+    pub fn agent_refused(&mut self, session: &SessionRef, problem: &str) {
+        let is_here = self.pane().content.session() == Some(session) && !self.pane().dialog;
+        if !is_here || !self.is_reached(session) || !self.has_screen() {
+            return self.say(problem, true);
+        }
+        let offer = self.tr("{keys} opens its screen", "{keys}で画面を開けます");
+        self.propose("agent.dialog", &format!("{problem} {offer}"));
+        if let Some((message, _)) = &mut self.message {
+            message.error = true;
+        }
     }
 
     /// The app let go of its connection to a machine, and with it of the
@@ -139,12 +155,12 @@ impl Desk {
         let text = match why {
             Unsent::Refused { reason } => reason,
             Unsent::Late => self.tr(
-                "It waited for an hour, so it was not sent.",
-                "1時間待ったので送信しませんでした。",
+                "Send it now? It waited here for an hour.",
+                "今送信しますか？1時間、接続を待っていました。",
             ),
             Unsent::Unknown => self.tr(
-                "The connection broke before the answer. Look whether the agent has it.",
-                "応答の前に接続が切れました。エージェントに届いているか確かめてください。",
+                "Look whether the agent has it before you send it again: the connection broke before the answer.",
+                "送り直す前に、エージェントに届いているか確かめてください。応答の前に接続が切れました。",
             ),
         };
         let text = text.to_string();
@@ -307,10 +323,7 @@ impl Desk {
             .filter_map(|one| one.key);
         let last = waiting.rfind(|one| key.is_none_or(|key| *one == key));
         let Some(key) = last else {
-            let text = self.tr(
-                "Nothing waits to be sent",
-                "送信待ちのメッセージはありません",
-            );
+            let text = self.tr("All is sent", "すべて送信済みです");
             return self.say(text, false);
         };
         if self.pane().content == Content::Session(session.clone()) {

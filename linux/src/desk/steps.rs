@@ -289,13 +289,9 @@ impl Row {
         } else if after > 0 {
             tr(format!("{after} more lines"), format!("あと{after}行"))
         } else if detail.cut {
-            tr(
-                "Only the end of the output was kept",
-                "出力の終わりだけを保存しています",
-            )
-            .to_owned()
+            tr("The last part of the output", "出力の最後の部分").to_owned()
         } else if output == Some("") && self.step.kind == StepKind::Run {
-            tr("No output", "出力はありません").to_owned()
+            tr("No output", "出力なし").to_owned()
         } else {
             return;
         };

@@ -95,9 +95,9 @@ const ALL: &[Ex] = &[
     bang(ex("quita[ll]", Takes::Nothing, "app.quit")),
     bang(ex("wqa[ll]", Takes::Nothing, "app.quit")),
     bang(ex("xa[ll]", Takes::Nothing, "app.quit")),
-    bang(own("w[rite]", Takes::Nothing, "Nothing has to be saved", "保存の必要はありません")),
-    bang(own("wa[ll]", Takes::Nothing, "Nothing has to be saved", "保存の必要はありません")),
-    bang(own("up[date]", Takes::Nothing, "Nothing has to be saved", "保存の必要はありません")),
+    bang(own("w[rite]", Takes::Nothing, "All is saved", "保存済み")),
+    bang(own("wa[ll]", Takes::Nothing, "All is saved", "保存済み")),
+    bang(own("up[date]", Takes::Nothing, "All is saved", "保存済み")),
     bang(ex("bd[elete]", Takes::Sessions, "session.close")),
     bang(ex("bw[ipeout]", Takes::Sessions, "session.close_tree")),
     ex("b[uffer]", Takes::Session, "session.find"),
@@ -182,6 +182,7 @@ const ALL: &[Ex] = &[
     ex("Rename", Takes::Words, "session.rename"),
     ex("Pin", Takes::Nothing, "session.pin"),
     ex("Settings", Takes::Nothing, "app.settings"),
+    ex("Config", Takes::Nothing, "app.config"),
 ];
 
 /// As the page of keys has them.
@@ -442,17 +443,14 @@ impl Desk {
             return match (text.contains("<args>"), rest) {
                 (true, rest) => Ok(Order::Text(text.replace("<args>", rest))),
                 (false, "") => Ok(Order::Text(text.into())),
-                (false, _) => {
-                    let text = self.tr("“{}” takes nothing more", "「{}」の後には何も書けません");
-                    Err(text.replace("{}", name))
-                }
+                (false, _) => Err(self.stands_alone(name)),
             };
         }
         let Some(ex) = Ex::find(name) else {
             return Err(self.no_such(line));
         };
         if bang && !ex.bang {
-            let text = self.tr("“{}” takes no !", "「{}」に!は付けられません");
+            let text = self.tr("Write “{}” without !", "「{}」は!なしで入力してください");
             return Err(text.replace("{}", &ex.full()));
         }
         let run = |count| ex.runs.map(|command| Order::Run(command, count));
@@ -467,10 +465,7 @@ impl Desk {
         };
         let is_one = matches!(rest, "#");
         match ex.takes {
-            Takes::Nothing if !rest.is_empty() => {
-                let text = self.tr("“{}” takes nothing more", "「{}」の後には何も書けません");
-                Err(text.replace("{}", &full))
-            }
+            Takes::Nothing if !rest.is_empty() => Err(self.stands_alone(&full)),
             Takes::Nothing => Ok(match &*full {
                 "write" | "wall" | "update" => Order::Saved,
                 "bfirst" | "brewind" => Order::Ends { last: false },
@@ -486,12 +481,7 @@ impl Desk {
             Takes::Session | Takes::File if is_one => Ok(Order::Run("session.alternate", None)),
             Takes::Place if is_one => match self.before_this() {
                 Some(session) => Ok(Order::Go(session, place_of(&full))),
-                None => Err(self
-                    .tr(
-                        "There is no session before this one",
-                        "前のセッションはありません",
-                    )
-                    .into()),
+                None => Err(self.no_session()),
             },
             Takes::Sessions => {
                 let tree = full == "bwipeout";
@@ -522,8 +512,8 @@ impl Desk {
                     Some(command) => Ok(Order::Run(command, count)),
                     None => {
                         let text = self.tr(
-                            "After <C-w> “{}” does nothing",
-                            "<C-w> の後の「{}」には何も割り当てられていません",
+                            ":help <C-w> lists the keys after <C-w>; “{}” is free",
+                            "<C-w> の後のキーは :help <C-w> にあります。「{}」は未使用です",
                         );
                         Err(text.replace("{}", rest))
                     }
@@ -551,8 +541,8 @@ impl Desk {
             Takes::Setting => self.read_setting(rest),
             Takes::Number => match rest.parse::<u32>() {
                 Ok(number) if number as usize > self.layout.tab_count() => {
-                    let text = self.tr("There is no tab {}", "{}番目のタブはありません");
-                    Err(text.replace("{}", &number.to_string()))
+                    let text = self.tr("The last tab is number {}", "最後のタブは{}番です");
+                    Err(text.replace("{}", &self.layout.tab_count().to_string()))
                 }
                 Ok(number) if full == "tabmove" => Ok(Order::MoveTab(number)),
                 Ok(number) => Ok(run(Some(number)).expect("it is a command")),
@@ -665,12 +655,12 @@ impl Desk {
             all().filter(|(one, title)| one.starts_with(&name) || title.starts_with(&name));
         let only = begun.next().filter(|_| begun.next().is_none());
         exact.or(only).map(|(one, _)| one.clone()).ok_or_else(|| {
-            let text = self.tr(
-                "No agent is called “{}”",
-                "「{}」というエージェントはありません",
-            );
             let near = self.similar(&name, all().map(|(one, _)| one.clone()));
-            format!("{}{near}", text.replace("{}", wanted))
+            near.unwrap_or_else(|| {
+                let there: Vec<&str> = all().map(|(one, _)| &**one).collect();
+                let text = self.tr("Take one of {}", "次のどれかを入力してください: {}");
+                text.replace("{}", &there.join(self.tr(", ", "、")))
+            })
         })
     }
 
@@ -693,17 +683,18 @@ impl Desk {
         if is_there {
             return order;
         }
-        let text = self.tr(
-            "No model of this agent is called “{}”",
-            "このエージェントに「{}」というモデルはありません",
-        );
         // `opsu` is near to `Opus 5`.
         let words = harness.models.iter().flat_map(|model| {
             let first = model.title.split_whitespace().next().map(Into::into);
             [Some(model.title.clone()), first].into_iter().flatten()
         });
-        let near = self.similar(wanted, words);
-        Err(format!("{}{near}", text.replace("{}", wanted)))
+        Err(self.similar(wanted, words).unwrap_or_else(|| {
+            self.tr(
+                ":Model lists the models of this agent",
+                ":Model でこのエージェントのモデルを一覧できます",
+            )
+            .into()
+        }))
     }
 
     /// What to look for in the list of keys. `:q` is the line there that has
@@ -717,8 +708,8 @@ impl Desk {
             return Ok(wanted.into());
         }
         let text = self.tr(
-            "“{}” is not in the list of keys",
-            "「{}」はキーの一覧にありません",
+            ":help lists every key; no matches for “{}”",
+            "すべてのキーは :help にあります（「{}」: 一致なし）",
         );
         Err(text.replace("{}", wanted))
     }
@@ -733,8 +724,12 @@ impl Desk {
         })
     }
 
-    /// The names most like this one, to say them after what is wrong.
-    pub(super) fn similar(&self, wanted: &str, names: impl Iterator<Item = String>) -> String {
+    /// Asks whether a name most like this one was meant. None when there is none.
+    pub(super) fn similar(
+        &self,
+        wanted: &str,
+        names: impl Iterator<Item = String>,
+    ) -> Option<String> {
         let wanted = wanted.to_lowercase();
         let length = wanted.chars().count();
         let mut near: Vec<(usize, String)> = names
@@ -762,11 +757,18 @@ impl Desk {
                 names.push(name);
             }
         }
-        match (names.is_empty(), self.japanese) {
-            (true, _) => String::new(),
-            (_, false) => format!(". Similar: {}", names.join(", ")),
-            (_, true) => format!("。似た名前：{}", names.join("、")),
-        }
+        let last = names.pop()?;
+        Some(match (&names[..], self.japanese) {
+            ([], false) => format!("Did you mean {last}?"),
+            (others, false) => format!("Did you mean {} or {last}?", others.join(", ")),
+            ([], true) => format!("{last} のことですか？"),
+            (others, true) => format!("{}、{last} のことですか？", others.join("、")),
+        })
+    }
+
+    fn stands_alone(&self, name: &str) -> String {
+        self.tr("Write “{}” alone", "「{}」だけを入力してください")
+            .replace("{}", name)
     }
 
     /// The maps, the colours and one's own commands.
@@ -826,21 +828,28 @@ impl Desk {
     ) -> Result<Order, String> {
         let leader = self.config.leader;
         let keys = key::read(first, Some(leader)).map_err(|piece| {
-            let text = self.tr("“{}” is not a key", "「{}」というキーはありません");
+            let text = self.tr(
+                "Write “{}” as in <C-w>v or <F5>",
+                "「{}」は <C-w>v や <F5> のように書いてください",
+            );
             text.replace("{}", &piece)
         })?;
         let does = match then {
             _ if is_away => Does::Nothing,
             "" => return Ok(Order::Say(self.told_map(&tables, &keys))),
-            then => Does::read(then, leader).map_err(|name| self.no_such(&name))?,
+            then => Does::read(then, leader).map_err(|name| {
+                let names = command::ALL.iter().map(|spec| spec.name.into());
+                let near = self.similar(&name, names);
+                near.unwrap_or_else(|| self.no_such(&name))
+            })?,
         };
         for table in &tables {
             let map = (*table, keys.clone(), does.clone());
             let all = [&self.config.keys[..], &self.mapped].concat();
             if let Some(command) = needed(&all, &map) {
                 let text = self.tr(
-                    "{keys} stays, or no key would be left for: {}",
-                    "{keys} は変更できません。「{}」のキーがなくなります",
+                    "Before {keys} can change, give another key to: {}",
+                    "{keys} を変えるには、先に「{}」へ別のキーを割り当ててください",
                 );
                 let what = command::find(command).map_or("", |spec| spec.title(self.japanese));
                 return Err(text.replace("{keys}", first).replace("{}", what));
@@ -866,7 +875,7 @@ impl Desk {
                 format!("{}  {}  ({from})", written(keys), bind.does.written())
             }
             None => self
-                .tr("{} does nothing there", "{} には何も割り当てられていません")
+                .tr("{} is free", "{} は未使用です")
                 .replace("{}", &written(keys)),
         }
     }
@@ -893,24 +902,28 @@ impl Desk {
     }
 
     fn no_session(&self) -> String {
-        self.tr("There is no session here", "ここにセッションはありません")
-            .into()
+        self.tr(
+            "Choose a session first: :ls lists them",
+            "先にセッションを選んでください。一覧は :ls です",
+        )
+        .into()
     }
 
-    /// What is no command, and the nearest that is one.
-    fn no_such(&self, line: &str) -> String {
-        let text = self.tr(
-            "There is no command “{}”",
-            "「{}」というコマンドはありません",
-        );
-        let text = text.replace("{}", line.trim_start_matches([':', ' ']));
+    /// The nearest that is a command, or where they are.
+    pub(super) fn no_such(&self, line: &str) -> String {
         let name = typed(line).name;
         // `:Q` is `:q` with a finger still on Shift.
         let near = match Ex::find(&name.to_lowercase()).map(Ex::full) {
             Some(full) => self.similar(&full, std::iter::once(format!(":{full}"))),
             None => self.similar(name, ALL.iter().map(|ex| format!(":{}", ex.full()))),
         };
-        format!("{text}{near}")
+        near.unwrap_or_else(|| {
+            let text = self.tr(
+                ":help lists every command; “{}” is none",
+                "すべてのコマンドは :help にあります（「{}」: 該当なし）",
+            );
+            text.replace("{}", line.trim_start_matches([':', ' ']))
+        })
     }
 
     /// The session the user was in before the one here.
@@ -944,7 +957,10 @@ impl Desk {
         if wanted.chars().all(|c| c.is_ascii_digit()) {
             let of_number = all.iter().filter(|(one, _)| one.session == wanted);
             let found: Vec<_> = of_number.map(|(one, _)| one).collect();
-            let text = self.tr("There is no session {}", "番号{}のセッションはありません");
+            let text = self.tr(
+                ":ls lists the sessions; {} is none of them",
+                "セッションの一覧は :ls です（番号{}: 該当なし）",
+            );
             return near(found).ok_or_else(|| text.replace("{}", wanted));
         }
         let name = wanted.to_lowercase();
@@ -964,23 +980,23 @@ impl Desk {
                 return Ok(session);
             }
         }
+        let near = || self.similar(&name, all.iter().map(|(_, name)| name.clone()));
         let text = if !several.is_empty() {
-            self.tr(
+            let text = self.tr(
                 "Several sessions are called “{}”, take a number: ",
                 "「{}」という名前のセッションが複数あります。番号で指定してください：",
-            )
+            );
+            format!("{text}{}", several.join(", "))
+        } else if let Some(near) = near() {
+            near
         } else {
             self.tr(
-                "No session is called “{}”",
-                "「{}」という名前のセッションはありません",
+                ":ls lists the sessions; “{}” is none of them",
+                "セッションの一覧は :ls です（「{}」: 該当なし）",
             )
+            .into()
         };
-        let near = if several.is_empty() {
-            self.similar(wanted, all.iter().map(|(_, name)| name.clone()))
-        } else {
-            several.join(", ")
-        };
-        Err(format!("{}{near}", text.replace("{}", wanted)))
+        Err(text.replace("{}", wanted))
     }
 
     /// `3 4`, or one name, which may have spaces in it.
@@ -1051,8 +1067,12 @@ impl Desk {
         };
         let now = key.and_then(|key| Some((key, self.setting(key)?)));
         let Some((key, now)) = now else {
-            let text = self.tr("There is no setting “{}”", "「{}」という設定はありません");
-            return Err(text.replace("{}", name));
+            let names = settings::keys().filter_map(|key| key.rsplit('.').next());
+            let near = self.similar(name, names.map(Into::into));
+            return Err(near.unwrap_or_else(|| {
+                let text = self.tr("Unknown setting “{}”", "不明な設定「{}」");
+                text.replace("{}", name)
+            }));
         };
         if asks.is_some() {
             return Ok(Order::Tell(key));
@@ -1080,8 +1100,7 @@ impl Desk {
                     _ => Vec::new(),
                 };
                 let near = self.similar(wanted, names.into_iter());
-                let problem = problem.trim_end_matches(['.', '。']);
-                return Err(format!("{problem}{near}"));
+                return Err(near.unwrap_or_else(|| problem.trim_end_matches(['.', '。']).into()));
             }
             return Ok(Order::Set(key, value));
         }
@@ -1097,8 +1116,8 @@ impl Desk {
             (_, _, Some(true)) => return Ok(Order::Tell(key)),
             _ => {
                 let text = self.tr(
-                    "“{}” is no switch",
-                    "「{}」はオン・オフの設定ではありません",
+                    "Write “{}=” and a value",
+                    "「{}=」に続けて値を書いてください",
                 );
                 return Err(text.replace("{}", key));
             }
@@ -1316,8 +1335,8 @@ impl Desk {
             Order::Say(text) => self.say(&text, false),
             Order::Saved => {
                 let text = self.tr(
-                    "There is nothing to save: what you write stays with its session",
-                    "保存の必要はありません。書いた内容はセッションに残ります",
+                    "All is saved: what you write stays with its session",
+                    "保存済みです。書いた内容はセッションに残ります",
                 );
                 self.say(text, false);
             }
@@ -1328,7 +1347,7 @@ impl Desk {
     /// typed.
     fn start_named(&mut self, wanted: &str, out: &mut Vec<Effect>) {
         let near = self.session_near();
-        let Some(machine) = self.start_machine(near.as_ref()) else {
+        let Some(machine) = self.start_machine(near.as_ref(), out) else {
             return;
         };
         let options = self.start_options.get(&machine);
@@ -1586,7 +1605,7 @@ impl Desk {
     }
 
     /// Its name in the line, for one without a key.
-    fn line_for(&self, command: &str) -> String {
+    pub(super) fn line_for(&self, command: &str) -> String {
         let has_none = self.keymap.bound(command).is_empty();
         let ex = Ex::of(command).filter(|_| has_none);
         ex.map_or_else(String::new, |ex| format!(":{}", ex.full()))

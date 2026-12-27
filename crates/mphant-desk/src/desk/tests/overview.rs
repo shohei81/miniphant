@@ -164,7 +164,9 @@ fn the_cursor_stays_on_its_session_while_rows_move() {
     app.session(&mac("2"), |_| false);
     assert_eq!(groups(&app), "g1: site*");
     app.session(&mac("3"), |_| false);
-    assert_eq!(lines(&app), ["There are no sessions"]);
+    assert_eq!(lines(&app), ["Start a session"]);
+    app.keys("<CR>");
+    assert_eq!(app.picker().title, "New session");
 }
 
 /// Forty sessions at rest on `mac`, and an overview of ten lines.
@@ -254,7 +256,7 @@ fn commands_are_about_the_session_under_the_cursor() {
     let mut app = overview();
     app.keys("gg");
     app.keys("x");
-    assert_eq!(app.message(), "There is no session here");
+    assert_eq!(app.message(), "Choose a session first: ␣fb");
     let pin = |session, on| Effect::Pin { session, on };
     assert_eq!(app.keys("jp"), [pin(mac("3"), true)]);
     assert_eq!(app.keys("<Space>aP"), [pin(mac("3"), true)]);
@@ -318,7 +320,7 @@ fn a_machine_that_is_away_stands_last() {
     app.machines(machines);
     rests(&mut app);
     let text = lines(&app);
-    assert_eq!(text[text.len() - 2], "lab is not connected  1");
+    assert_eq!(text[text.len() - 2], "Reconnecting to lab  1");
     assert!(text[text.len() - 1].starts_with("train"));
     app.keys("g2");
     assert_eq!(

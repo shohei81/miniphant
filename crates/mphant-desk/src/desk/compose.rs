@@ -1651,19 +1651,21 @@ impl Desk {
     }
 
     pub(super) fn open_dialog(&mut self) {
-        let has_screen = self.is_chat(self.pane())
-            && self
-                .pane()
-                .content
-                .session()
-                .and_then(|session| self.terminals.get(session))
-                .is_some_and(|terminal| terminal.info.rows > 0);
-        if !has_screen {
+        if !self.has_screen() {
             return self.only_in_conversations();
         }
         let pane = self.pane_mut();
         pane.dialog = !pane.dialog;
         pane.escaped = false;
+    }
+
+    /// Whether the focused conversation has a screen of its agent to open.
+    pub(super) fn has_screen(&self) -> bool {
+        let session = self.pane().content.session();
+        self.is_chat(self.pane())
+            && session
+                .and_then(|session| self.terminals.get(session))
+                .is_some_and(|terminal| terminal.info.rows > 0)
     }
 
     /// The second `<Esc>` in a row leaves the agent's screen the user

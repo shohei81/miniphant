@@ -202,16 +202,16 @@ private func wait(until isSo: () -> Bool) async throws {
     app.circle.sink.removed(by: "MacBook Air")
     try await wait { app.asked != nil }
     #expect(app.asked?.title == "This device was removed by MacBook Air")
-    // Not before it could be read.
-    app.model.desk.click(.answer(index: 0))
+    // Not before it could be read. The first answer adds a machine.
+    app.model.desk.click(.answer(index: 1))
     #expect(app.asked != nil)
     try await Task.sleep(for: .milliseconds(600))
-    app.model.desk.click(.answer(index: 0))
+    app.model.desk.click(.answer(index: 1))
     #expect(app.asked == nil)
 
     app.circle.sink.shutOut(machineId: id(1), by: "iPhone")
     try await wait { app.asked != nil }
-    #expect(app.asked?.title == "studio no longer lets this computer in")
+    #expect(app.asked?.title == "Add studio again?")
     #expect(app.asked?.text?.contains("mphd distrust") == true)
 }
 

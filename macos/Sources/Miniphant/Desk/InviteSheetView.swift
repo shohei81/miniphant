@@ -152,7 +152,7 @@ struct InviteSheetView: View {
         switch sheet.state {
         case .outOfDate:
             say(
-                lang.t("This code is out of date.", "このコードは期限切れです。"),
+                lang.t("Make a new code", "新しいコードを作成"),
                 lang.t("Each one works once, for 10 minutes", "コードは10分間、1回だけ使えます"))
         case .failed(let problem):
             ErrorLine(message: problem)
@@ -288,8 +288,8 @@ struct InviteSheetView: View {
                 } else if machine.state == .missed {
                     DetailText(
                         lang.t(
-                            "Not reachable now. Add it later with a code of its own.",
-                            "現在つながりません。あとでそのマシンのコードから追加してください。")
+                            "Add it with a code of its own once it is on.",
+                            "電源が入ったら、そのマシンのコードで追加できます。")
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -301,7 +301,7 @@ struct InviteSheetView: View {
             case .coming:
                 Spinner()
             case .missed:
-                Icon(.wifiOff, label: lang.t("Not reachable", "接続できません"))
+                Icon(.wifiOff, label: lang.t("Away", "切断"))
                     .foregroundStyle(theme.tertiary)
             }
         }

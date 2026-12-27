@@ -208,6 +208,21 @@ impl StatusBar {
             }
         });
         watch_composing(&bar.field, &bar.composing, || ());
+        // What a message offers is done by a click on it.
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(&bar);
+        click.connect_released(move |_, _, _, _| {
+            let weak = weak.clone();
+            // The message goes with it: not while it still hears of the click.
+            gtk::glib::idle_add_local_once(move || {
+                let Some(bar) = weak.upgrade() else { return };
+                let said = bar.said.borrow().as_ref().map(|said| said.command.clone());
+                if let Some(command) = said.filter(|command| !command.is_empty()) {
+                    bar.moment.run(&command);
+                }
+            });
+        });
+        bar.message.add_controller(click);
         let weak = Rc::downgrade(&bar);
         bar.waiting.connect_clicked(move |_| {
             if let Some(bar) = weak.upgrade()
@@ -312,6 +327,9 @@ impl StatusBar {
             && self.said.borrow().as_ref() != Some(message)
         {
             super::sentence(&self.message, &message.text, &message.keys);
+            let offers = !message.command.is_empty();
+            self.message
+                .set_cursor_from_name(offers.then_some("pointer"));
             // Nobody looks here when something is said.
             widgets::announce(&self.message, &super::spoken(&message.text));
             self.said.replace(Some(message.clone()));

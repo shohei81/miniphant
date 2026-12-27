@@ -276,7 +276,7 @@ struct StepDetailView: View {
                 }
                 .buttonStyle(.plain)
             } else if cut {
-                DetailText(lang.t("Only the end of it was kept", "末尾のみ表示しています"))
+                DetailText(lang.t("The last part of the output", "出力の最後の部分"))
             }
         }
     }

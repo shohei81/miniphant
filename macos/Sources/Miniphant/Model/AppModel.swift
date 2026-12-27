@@ -768,8 +768,8 @@ final class AppModel {
             guard !told else { return }
             desk.say(
                 language.resolved.t(
-                    "Removed here. \(device.name) could not be reached; it still lists this Mac.",
-                    "ここからは削除しました。\(device.name)につながらないため、相手側にはこのMacの登録が残っています。"))
+                    "Removed here. Remove this Mac on \(device.name), too: Settings › Devices.",
+                    "ここから削除しました。\(device.name)の「設定」›「デバイス」でも、このMacを削除してください。"))
         }
     }
 

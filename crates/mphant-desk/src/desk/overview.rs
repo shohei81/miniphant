@@ -296,10 +296,13 @@ impl Desk {
             lines.extend(part.rows.drain(..).map(|row| line(row, &widths, room)));
         }
         if lines.is_empty() {
-            let text = self.tr("There are no sessions", "セッションはありません");
+            let text = self.tr("Start a session", "セッションを始める");
             lines.push(TextLine {
                 text: text.into(),
-                kind: LineKind::Quiet,
+                detail: self.keys_of("agent.new").unwrap_or_default(),
+                target: Some(Target::Run {
+                    line: "agent.new".into(),
+                }),
                 ..TextLine::default()
             });
         }
@@ -351,10 +354,11 @@ impl Desk {
         for machine in away.filter(|_| self.group.is_none()) {
             let rows = all.iter().copied();
             let is_there = |(other, _): &(&Machine, &SessionInfo)| other.id == machine.id;
-            let title = self.tr("{} is not connected", "{}に接続していません");
+            let title = self.tr("Reconnecting to {}", "{}に再接続中");
+            let title = title.replace("{}", &machine.name);
             parts.push(Part {
                 key: String::new(),
-                title: title.replace("{}", &machine.name),
+                title: machine.needs.clone().unwrap_or(title),
                 rows: rows.filter(is_there).map(row).collect(),
             });
         }

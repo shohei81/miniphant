@@ -157,7 +157,7 @@ fn a_link_is_opened_and_what_stands_there_is_told() {
     let mut app = App::reading(&["see https://a.dev/x. and", "nothing"]);
     assert_eq!(app.keys("gx"), [Effect::OpenLink("https://a.dev/x".into())]);
     assert_eq!(app.keys("jgx"), []);
-    assert_eq!(app.message(), "There is no link here");
+    assert_eq!(app.message(), "No link here");
     let mut app = App::talk();
     let said = Block {
         seq: 1,

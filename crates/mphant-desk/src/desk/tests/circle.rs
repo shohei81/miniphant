@@ -291,15 +291,16 @@ fn being_removed_is_told_with_what_to_do() {
     app.take(response);
     let told = card(&app);
     assert_eq!(told.title, "This device was removed by MacBook Air");
-    assert_eq!(answers(&told), ["OK"]);
+    assert_eq!(answers(&told), ["Add a machine", "Not now"]);
     pauses(&mut app);
-    assert_eq!(app.keys("<CR>"), []);
+    assert_eq!(app.keys("<CR>"), [Effect::FindMachines]);
+    app.keys("<Esc>");
     let told = card(&app);
-    assert_eq!(told.title, "lab no longer lets this computer in");
+    assert_eq!(told.title, "Add lab again?");
     let text = told.text.expect("it says what to do");
     assert_eq!(
         text,
-        "It was removed there, by iPhone. On lab, run mphd distrust, then add it again."
+        "First run mphd distrust on lab. iPhone removed this computer there."
     );
     pauses(&mut app);
     app.keys("<Esc>");

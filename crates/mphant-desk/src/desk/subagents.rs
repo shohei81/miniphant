@@ -237,8 +237,8 @@ impl Desk {
         if !tells && self.is_reached(session) {
             let name = self.machine(&session.machine).map(|m| m.name.clone());
             let text = self.tr(
-                "Miniphant on {} is too old to tell of subagents",
-                "{}のMiniphantは古いため、サブエージェントを表示できません",
+                "Update Miniphant on {} to see its subagents",
+                "{}のMiniphantを更新すると、サブエージェントが表示されます",
             );
             let text = text.replace("{}", &name.unwrap_or_default());
             self.say(&text, true);
@@ -256,8 +256,8 @@ impl Desk {
         };
         if self.subagent(&session, &id).is_some_and(|one| !one.chat) {
             let text = self.tr(
-                "This agent writes down no conversation",
-                "このエージェントは会話を残しません",
+                "This list has all there is of this one",
+                "このサブエージェントの情報は、この一覧がすべてです",
             );
             return self.say(text, false);
         }
@@ -309,14 +309,14 @@ impl Desk {
         let text = match &crew.all {
             Some(all) if !all.is_empty() => self.crew_text(all, cells.saturating_sub(ICON)),
             _ if crew.awaits => return,
-            Some(_) => self.quiet(
-                "This session has started no subagents",
-                "このセッションはサブエージェントを起動していません",
-            ),
-            None => self.quiet(
-                "The subagents could not be read",
-                "サブエージェントを読み込めませんでした",
-            ),
+            Some(_) => self.quiet("No subagents", "サブエージェントなし"),
+            None => {
+                let mut text = self.quiet("Read the subagents again", "サブエージェントを読み直す");
+                text.lines[0].target = Some(Target::Run {
+                    line: "read.reload".into(),
+                });
+                text
+            }
         };
         let Some(pane) = self.panes.get_mut(&window) else {
             return;

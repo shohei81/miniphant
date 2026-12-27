@@ -55,7 +55,7 @@ use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use places::{InText, Jumps, Spot};
-use run::Tried;
+use run::{Tried, Wanted};
 use start::Memory;
 use subagents::Crew;
 
@@ -104,6 +104,8 @@ pub struct Desk {
     /// What was searched is marked until `<Esc>`.
     marks: bool,
     message: Option<(Message, Instant)>,
+    /// A machine the user wants something of while it is away.
+    wanted: Option<Wanted>,
     /// A command that would end work waits to be given again.
     confirm: Option<(SessionRef, Instant)>,
     /// What the keys were about went away by itself, and something else came
@@ -648,6 +650,7 @@ impl Desk {
             search: None,
             marks: false,
             message: None,
+            wanted: None,
             confirm: None,
             came_up: None,
             asks: 0,
@@ -827,6 +830,7 @@ impl Desk {
         }
         self.remember_ended(&before);
         self.changed = Some(Instant::now());
+        self.wanted_is_there();
         let all = |machines: &[Machine]| {
             let sessions = machines.iter().flat_map(|machine| {
                 let sessions = machine.sessions.iter();
@@ -1247,8 +1251,24 @@ impl Desk {
     /// failed.
     pub fn say(&mut self, text: &str, error: bool) {
         let (text, keys) = uncapped(text);
-        let message = Message { text, keys, error };
+        let message = Message {
+            text,
+            keys,
+            error,
+            command: String::new(),
+        };
         self.message = Some((message, Instant::now()));
+    }
+
+    /// Says what a command would do now, with its keys in place of `{keys}`; a
+    /// click on it runs the command.
+    fn propose(&mut self, command: &str, text: &str) {
+        let keys = self.keys_said(command);
+        let keys = keys.unwrap_or_else(|| self.line_for(command));
+        self.say(&text.replace("{keys}", &keys), false);
+        if let Some((message, _)) = &mut self.message {
+            message.command = command.into();
+        }
     }
 
     // ── What the app draws ─────────────────────────────────────────────
@@ -1271,6 +1291,8 @@ impl Desk {
                 Some(icon::agent(info.agent.as_deref()))
             }
             Target::Subagent { id } => self.subagent_icon(pane.content.session()?, id),
+            Target::Run { line } => Some(crate::command::find(line)?.icon()?.into()),
+            Target::Save { .. } => Some("download".into()),
         };
         pane.text.as_ref().map_or_else(Vec::new, |text| {
             let mut lines = text.drawn(first, count, search, is_list, icon);
@@ -1365,6 +1387,7 @@ impl Desk {
         self.ask_subagents(&mut effects);
         self.settle_posted();
         self.ask_diagnosis(&mut effects);
+        self.reach_wanted(&mut effects);
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
                 && let Some(pane) = self.panes.get_mut(window)
@@ -1452,6 +1475,12 @@ fn info_in<'a>(machines: &'a [Machine], session: &SessionRef) -> Option<&'a Sess
         .sessions
         .iter()
         .find(|info| info.id == session.session)
+}
+
+/// What the user says to a quote, below it.
+fn with_comment(quote: &str, comment: &str) -> String {
+    let gap = if comment.is_empty() { "" } else { "\n" };
+    format!("{quote}{gap}{comment}")
 }
 
 /// `omp  miniphant`; of a shell what runs in it, or `shell`.

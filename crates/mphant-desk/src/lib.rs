@@ -273,6 +273,9 @@ pub struct Machine {
     /// By what the user's other devices know it, the fingerprint of its hub's
     /// certificate, once the app knows.
     pub machine_id: Option<String>,
+    /// What the user has to do before it can be connected, in a sentence; none
+    /// while the app goes on trying by itself.
+    pub needs: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -597,6 +600,15 @@ pub enum Target {
     /// One of the session's, by its [`Subagent::id`].
     Subagent {
         id: String,
+    },
+    /// A line of the command line, or the name of a command: the text offers to
+    /// do it.
+    Run {
+        line: String,
+    },
+    /// Brings the file to this computer: [`Effect::Save`].
+    Save {
+        path: String,
     },
 }
 
@@ -1157,6 +1169,12 @@ pub enum Effect {
     /// Loads what the window shows and hands it in with [`Desk::set_text`].
     /// Also asked for again by `r`.
     Load { window: WindowId, view: View },
+    /// Puts a copy of a file on the session's machine into the downloads of this
+    /// computer, shows it there and says so with [`Desk::say`]. It is not opened:
+    /// an agent may have written it.
+    Save { session: SessionRef, path: String },
+    /// Tries at once to connect to this machine: the user wants something there.
+    Reconnect { machine: String },
     /// Hands in a shell's text, scrollback included, with
     /// [`Desk::set_text`]; the window shows it in place of the live terminal
     /// while [`Window::frozen`]. Every row of the screen is a line, empty
@@ -1767,6 +1785,8 @@ pub struct Message {
     /// to but not including, in characters.
     pub keys: Vec<(u32, u32)>,
     pub error: bool,
+    /// The command a click on it runs, which is what it offers; empty for none.
+    pub command: String,
 }
 
 /// One line typed at the bottom, in the app's native field: a search, the
@@ -1850,7 +1870,7 @@ pub enum StripPart {
 /// A machine that is being added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connect {
-    /// The machine's name, or `Link`.
+    /// The machine's name, or what stands in a sentence for that of a link.
     pub name: String,
     pub icon: String,
     pub state: ConnectState,

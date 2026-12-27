@@ -20,7 +20,7 @@ struct ConnectView: View {
             answers(
                 icon: .squareTerminal,
                 title: lang.t(
-                    "\(connect.name) wants you to sign in", "\(connect.name)へのサインインが必要です"),
+                    "Sign in to \(connect.name)?", "\(connect.name)にサインインしますか？"),
                 text: lang.t(
                     "Its password or a new host key has to be answered in a terminal. Miniphant goes on by itself afterwards.",
                     "パスワードやホスト鍵の確認は、ターミナルで行います。終わると自動で接続を続けます。"),
@@ -29,10 +29,11 @@ struct ConnectView: View {
             answers(
                 icon: .download,
                 title: lang.t(
-                    "There is no Miniphant on \(connect.name)", "\(connect.name)にMiniphantがありません"),
+                    "Install Miniphant on \(connect.name)?",
+                    "\(connect.name)にMiniphantをインストールしますか？"),
                 text: lang.t(
-                    "Install it there? This line runs in a terminal, where you can watch it.",
-                    "インストールしますか？次のコマンドをターミナルで実行します。"),
+                    "This line runs in a terminal, where you can watch it.",
+                    "次のコマンドをターミナルで実行します。"),
                 line: line, yes: lang.t("Install", "インストール"))
         case .networkAsked:
             asked

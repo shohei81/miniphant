@@ -306,7 +306,7 @@ sleep 0.5
 say "gpu"
 sleep 0.5
 key Return
-shows "ssh wants the user" "gpu-01 wants you to sign in"
+shows "ssh wants the user" "Sign in to gpu-01"
 shot sign-in 1
 key Return
 shot sign-in-terminal 3
@@ -424,13 +424,13 @@ key space m a
 sleep 0.5
 say "paste"
 key Return
-shows "a wrong link is said to be one" "This is not a link of Miniphant"
+shows "a wrong link is said to be one" "Copy the link of"
 shot add-failed 0.5
 key Escape Escape
 
 # A machine that does not answer.
 kill "$(cat /tmp/build-01/pid)"
-shows "a machine that is silent says since when" "No answer since"
+shows "a machine that is silent says since when" "Reconnecting · away since"
 key ctrl+w o
 key space Tab d
 shot one-window 2

@@ -22,7 +22,7 @@ fn tree(app: &App) -> Option<(bool, Option<String>)> {
 }
 
 fn on(branch: Option<&str>) -> Option<(bool, Option<String>)> {
-    let none = "Branch (one is made up without a name)";
+    let none = "Branch (named by itself)";
     Some((true, Some(branch.unwrap_or(none).into())))
 }
 
@@ -121,7 +121,10 @@ fn a_tree_is_offered_only_where_there_can_be_one() {
     // The folder of session `1`, and one of the known ones.
     assert_eq!(tree(&app), None);
     app.keys("<C-g>");
-    assert!(app.message().contains("known to be in a git repository"));
+    assert!(
+        app.message()
+            .starts_with("Choose a folder in a git repository")
+    );
     app.types("議事");
     assert_eq!(tree(&app), None);
 
@@ -294,7 +297,7 @@ fn a_session_at_work_is_asked_about_once() {
     let mut app = in_tree();
     app.status_of(&mac("1"), Status::Working);
     app.runs("session.close");
-    assert_eq!(question(&app).text.as_deref(), Some("It is still working."));
+    assert_eq!(question(&app).text.as_deref(), Some("It is working."));
     assert_eq!(app.keys("2"), [Effect::CloseAndRemove(mac("1"))]);
 }
 
@@ -328,7 +331,7 @@ fn only_a_session_whose_folder_is_there_opens_again() {
     app.session(&mac("1"), |_| false);
     assert_eq!(
         app.message(),
-        "omp  miniphant has ended. Its working tree is gone, so it does not open again"
+        "omp  miniphant has ended, and its working tree is removed"
     );
     assert_eq!(app.runs("session.reopen"), []);
 }
@@ -344,7 +347,7 @@ fn a_tree_that_went_with_its_session_comes_back_with_it() {
     app.session(&mac("1"), |_| false);
     assert_eq!(
         app.message(),
-        "omp  miniphant has ended. ␣bu opens it again with its working tree, without its conversation"
+        "omp  miniphant has ended. ␣bu opens it again with its working tree, with a new conversation"
     );
     // Also after the app was closed.
     let mut again = Desk::new(Some(&app.desk.save()));

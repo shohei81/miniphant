@@ -122,7 +122,7 @@ private struct SessionList: View {
                             header(machine)
                             MachineNotice(model: model, machine: machine)
                             if machine.state == .connected, machine.sessions.isEmpty {
-                                ListNote(lang.t("No sessions", "セッションがありません"))
+                                ListNote(lang.t("No sessions", "セッションなし"))
                             }
                             ForEach(rows, id: \.session) { row in
                                 let ref = row.session
@@ -145,7 +145,7 @@ private struct SessionList: View {
                         }
                     }
                     if !sidebar.filter.isEmpty, sidebar.listed.isEmpty {
-                        ListNote(lang.t("No matching sessions", "一致するセッションがありません"))
+                        ListNote(lang.t("No matches", "一致なし"))
                     }
                 }
                 .overlayScrollers()
@@ -227,7 +227,7 @@ private struct MachineHeader: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if model.trouble(of: machine, in: lang) != nil {
-                Icon(.wifiOff, size: Size.smallIcon, label: lang.t("Not reachable", "接続できません"))
+                Icon(.wifiOff, size: Size.smallIcon, label: lang.t("Away", "切断"))
             }
         }
         .foregroundStyle(theme.tertiary)
@@ -447,30 +447,36 @@ extension AppModel {
     /// Why nothing goes to a machine now, in quiet plain words; `nil` while it
     /// is connected or about to be. What the system said is behind Check.
     func trouble(of machine: HubSession, in lang: AppLanguage.ResolvedLanguage) -> String? {
-        let name = machine.name
-        if let kept = kept[machine.id] { return kept.sentence(japanese: lang == .ja) }
-        if isSilent(machine) {
-            return noAnswerText(
+        if kept[machine.id] == nil, isSilent(machine) {
+            return reconnectingText(
                 since: answeredAt[machine.id], now: now, japanese: lang == .ja)
         }
+        return needs(of: machine, in: lang)
+    }
+
+    /// What the user has to do before a machine can be connected; `nil` while
+    /// the app goes on trying by itself.
+    func needs(of machine: HubSession, in lang: AppLanguage.ResolvedLanguage) -> String? {
+        let name = machine.name
+        if let kept = kept[machine.id] { return kept.sentence(japanese: lang == .ja) }
         return switch machine.state {
         case .connected, .connecting, .retrying: nil
         case .hubStopped:
-            lang.t("Miniphant is not running there", "接続先でMiniphantが動いていません")
+            lang.t("Start Miniphant on \(name)?", "\(name)のMiniphantを起動しますか？")
         case .outdated:
-            lang.t(
-                "Miniphant on \(name) is too old. Update it there.",
-                "\(name)のMiniphantが古すぎます。接続先で更新してください。")
+            lang.t("Update Miniphant on \(name)", "\(name)のMiniphantを更新してください")
         case .needsPerson:
-            lang.t("\(name) wants you to sign in", "\(name)へのサインインが必要です")
+            lang.t("Sign in to \(name)?", "\(name)にサインインしますか？")
         case .rejected:
-            lang.t("\(name) no longer knows this Mac", "\(name)にこのMacが登録されていません")
+            lang.t(
+                "Connect to \(name) again? This Mac was removed there",
+                "\(name)にもう一度接続しますか？このMacは相手側で削除されています")
         case .loginMissing:
             mayBringOver(machine)
                 ? lang.t(
-                    "The login for \(name) is still in the Keychain, which Miniphant no longer uses",
-                    "\(name)のログイン情報が、Miniphantが使わなくなったキーチェーンに残っています")
-                : lang.t("There is no login for \(name)", "\(name)のログイン情報がありません")
+                    "Bring the login for \(name) over from the Keychain?",
+                    "\(name)のログイン情報をキーチェーンから引き継ぎますか？")
+                : lang.t("Connect to \(name) again?", "\(name)にもう一度接続しますか？")
         case .loginOutdated:
             lang.t(
                 "Connect to \(name) once more: machines now find each other by themselves",

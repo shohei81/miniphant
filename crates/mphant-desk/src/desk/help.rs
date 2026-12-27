@@ -164,7 +164,10 @@ impl Desk {
                     "Taken, run and looked for last",
                     "最後にコピー・実行・検索したもの",
                 ),
-                self.tr("Nothing was copied yet", "まだ何もコピーしていません"),
+                self.tr(
+                    "What y copies stands here",
+                    "y でコピーしたものがここに並びます",
+                ),
                 self.registers(),
             ),
             Listing::Marks => self.told(
@@ -173,8 +176,8 @@ impl Desk {
                     "印（' と文字でそこへ）",
                 ),
                 self.tr(
-                    "No marks: m and a letter makes one",
-                    "印はありません（m と文字で付けます）",
+                    "m and a letter marks a place",
+                    "m と文字で場所に印を付けます",
                 ),
                 self.told_marks(),
             ),
@@ -569,8 +572,8 @@ impl Desk {
             .collect();
         let heading = if entries.is_empty() {
             self.tr(
-                "No commands of your own: :com Name line",
-                "自分のコマンドはありません。:com 名前 コマンドライン",
+                "Add a command of your own: :com Name line",
+                "自分のコマンドを追加: :com 名前 コマンドライン",
             )
         } else {
             self.tr("Your own commands", "自分のコマンド")

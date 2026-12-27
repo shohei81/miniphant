@@ -239,7 +239,7 @@ fn what_may_be_missing_is_said() {
     assert_eq!(app.picker().footnote, "", "it is still looked for");
     app.desk
         .set_found_conversations(ask, "m2", found(Vec::new()));
-    assert_eq!(app.picker().footnote, "There may be more.");
+    assert_eq!(app.picker().footnote, "Type more to narrow it down");
     app.types("nothing like it at all");
     assert_eq!(app.picker().footnote, "");
     // One went away meanwhile.
@@ -248,7 +248,7 @@ fn what_may_be_missing_is_said() {
     app.desk
         .set_found_conversations(ask, "m1", found(Vec::new()));
     app.desk.set_found_conversations(ask, "m2", None);
-    assert_eq!(app.picker().footnote, "There may be more.");
+    assert_eq!(app.picker().footnote, "Type more to narrow it down");
 }
 
 #[test]

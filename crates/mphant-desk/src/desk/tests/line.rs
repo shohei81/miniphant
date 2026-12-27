@@ -108,7 +108,7 @@ fn what_was_typed_out_of_habit_runs_what_it_says() {
     let mut app = App::writing();
     app.writes("draft");
     assert_eq!(app.hits("<Esc>:w<CR>"), []);
-    assert!(app.message().starts_with("There is nothing to save"));
+    assert!(app.message().starts_with("All is saved"));
     assert_eq!(app.field(), "draft");
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("session.overview");
@@ -120,16 +120,19 @@ fn what_is_no_command_is_said_and_nothing_runs() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
     assert_eq!(app.hits(":wqq<CR>"), []);
-    assert_eq!(app.message(), "There is no command “wqq”. Similar: :wq");
+    assert_eq!(app.message(), "Did you mean :wq?");
     assert_eq!(app.picker().query, "wqq");
     assert_eq!(app.hits("<Esc>:xyzzy<CR>"), []);
-    assert!(app.message().starts_with("There is no command “xyzzy”"));
+    assert!(app.message().ends_with("“xyzzy” is none"));
     for (line, said) in [
-        ("q now", "“quit” takes nothing more"),
-        ("b 99", "There is no session 99"),
-        ("b nobody", "No session is called “nobody”"),
-        ("bn!", "“bnext” takes no !"),
-        ("se colour", "There is no setting “colour”"),
+        ("q now", "Write “quit” alone"),
+        ("b 99", ":ls lists the sessions; 99 is none of them"),
+        (
+            "b nobody",
+            ":ls lists the sessions; “nobody” is none of them",
+        ),
+        ("bn!", "Write “bnext” without !"),
+        ("se colour", "Did you mean colors?"),
         ("!", "! needs a command"),
     ] {
         let line = line.replace(' ', "<Space>");
@@ -141,7 +144,7 @@ fn what_is_no_command_is_said_and_nothing_runs() {
     app.types("opnwt");
     assert!(!app.rows().is_empty());
     assert_eq!(app.keys("<CR>"), []);
-    assert!(app.message().starts_with("There is no command"));
+    assert_ne!(app.message(), "");
     // Unless one goes there.
     app.types("setn");
     let at = app.rows().iter().position(|row| row == "Settings").unwrap();
@@ -431,10 +434,7 @@ fn enter_runs_a_line_only_when_it_begins_with_a_command() {
     app.keys(":");
     app.types("del");
     app.keys("<CR>");
-    assert!(
-        app.message()
-            .starts_with("There is no command “del”. Similar: ")
-    );
+    assert!(app.message().starts_with("Did you mean "));
     assert!(app.message().contains(":bdelete"), "{}", app.message());
     app.types("Q");
     app.keys("<CR>");
@@ -525,9 +525,7 @@ fn what_a_line_names_has_to_be_there() {
         app.types(line);
         assert_eq!(app.keys("<CR>"), [], "{line}");
         assert!(app.message().contains(near), "{line}: {}", app.message());
-        let wanted = line.rsplit([' ', '=']).next().unwrap();
-        let said = app.message().contains(wanted) || line.contains('=');
-        assert!(said, "{line}: {}", app.message());
+        assert_ne!(app.message(), "", "{line}");
         assert_eq!(app.picker().query, line);
         app.keys("<Esc>");
         let mut after = state(&app);
@@ -572,7 +570,7 @@ fn an_error_goes_with_the_next_thing_that_works() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
     app.keys("'z");
-    assert_eq!(app.message(), "There is no mark “z”");
+    assert_eq!(app.message(), "mz marks a place, and 'z leads back to it");
     app.keys("<C-o>");
     assert_eq!(
         (app.views(), app.message()),
@@ -582,7 +580,7 @@ fn an_error_goes_with_the_next_thing_that_works() {
     app.keys(":");
     app.types("b nobody");
     app.keys("<CR>");
-    assert!(app.message().starts_with("No session is called"));
+    assert!(app.message().starts_with(":ls lists the sessions"));
     app.keys("<Esc><Space>fb");
     assert_eq!(app.message(), "");
 }

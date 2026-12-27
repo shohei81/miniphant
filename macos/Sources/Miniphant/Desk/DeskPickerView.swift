@@ -117,7 +117,7 @@ struct DeskPickerView: View {
                 picker.footnote.isEmpty || !picker.strip.isEmpty
             {
                 Line()
-                Text(lang.t("Nothing found", "見つかりません"))
+                Text(lang.t("No matches", "一致なし"))
                     .text(.body)
                     .foregroundStyle(theme.secondary)
                     .padding(.horizontal, Space.x16)

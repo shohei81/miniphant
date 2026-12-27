@@ -543,7 +543,7 @@ wrong and what is called nearly so.
 | `:u[ndo]` | Open what ended last again |
 | `:checkh[ealth]` | [Diagnostics](#diagnostics) |
 | `:New` `:Model` | A session with `:New claude`; `:Model opus` changes the model |
-| `:Stop` `:Compact` `:Chat` `:Steps` `:Subagents` `:Diff` `:Files` `:Settings` | As the commands of these names |
+| `:Stop` `:Compact` `:Chat` `:Steps` `:Subagents` `:Diff` `:Files` `:Settings` `:Config` | As the commands of these names |
 | `:Attach` | `:Attach shot.png` sends that file along |
 | `:Rename` `:Pin` | `:Rename api` names the session |
 

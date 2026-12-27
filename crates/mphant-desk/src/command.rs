@@ -698,7 +698,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("card.no", &["n"], "No, to what concerns your devices", "いいえ（デバイスについての質問）"),
     spec("card.both", &["b"], "Yes, both ways", "はい、双方向で"),
     spec("card.own", &["m"], "It is one of mine", "自分のデバイスです"),
-    spec("card.leave", &["<Esc>", "<C-c>"], "Leave without an answer, where that is possible", "答えずに閉じる（閉じられる場合）"),
+    spec("card.leave", &["<Esc>", "<C-c>"], "Answer later, where that is possible", "あとで答える（閉じられる場合）"),
 ];
 
 /// More default keys, by the mode they are for: those of [`ALL`] are for the

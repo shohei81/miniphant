@@ -1,5 +1,8 @@
 //! What the desk asks of the app, and commands to the hubs.
 
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,7 +16,10 @@ use mphant_desk::{
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
     SubagentStatus, Text, TextLine, Unsent, View, WindowId, palette,
 };
-use mphant_protocol::{AgentAccount, Command, NewSession, NewWorktree, ServerMessage, Viewport};
+use mphant_protocol::{
+    AgentAccount, Command, FileBody, MAX_TRANSFER_BYTES, NewSession, NewWorktree, ServerMessage,
+    Viewport,
+};
 
 use super::windows::is_picture;
 use super::{App, SettingsPage};
@@ -28,11 +34,35 @@ const CONVERSATIONS: u32 = 300;
 /// How many of them a search for what was said in them asks for.
 const SAID: u32 = 50;
 
+/// There is no login that leads to the machine.
 fn not_connected() -> &'static str {
     tr(
-        "The machine is not connected.",
-        "マシンに接続していません。",
+        "Connect the machine again: Settings › Devices.",
+        "マシンをもう一度接続してください: 設定 › デバイス",
     )
+}
+
+/// Writes a file into the user's downloads, under a name nothing has there yet.
+fn save(name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let folder = glib::user_special_dir(glib::UserDirectory::Downloads);
+    let folder = folder.unwrap_or_else(glib::home_dir);
+    let (stem, ending) = match name.rsplit_once('.') {
+        Some((stem, ending)) if !stem.is_empty() => (stem, format!(".{ending}")),
+        _ => (name, String::new()),
+    };
+    let mut count = 0;
+    loop {
+        let name = match count {
+            0 => name.to_owned(),
+            count => format!("{stem} ({count}){ending}"),
+        };
+        let path = folder.join(name);
+        match File::create_new(&path) {
+            Ok(mut file) => return file.write_all(bytes).map(|()| path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => count += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// A message that files are uploaded for: they belong to it wherever it is
@@ -87,6 +117,17 @@ impl App {
         });
     }
 
+    /// The same for what the agent of a session has to take.
+    fn report_agent(self: &Rc<Self>, session: SessionRef, command: Command) {
+        let machine = session.machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            if let Err(why) = answer {
+                app.desk.borrow_mut().agent_refused(&session, &why);
+                app.changed();
+            }
+        });
+    }
+
     pub(super) fn carry_out(self: &Rc<Self>, effect: Effect) {
         match effect {
             Effect::Pass { window, events } => self.pass(window, &events),
@@ -126,11 +167,11 @@ impl App {
                 effort,
             } => {
                 let command = Command::SetModel {
-                    session: session.session,
+                    session: session.session.clone(),
                     model,
                     effort,
                 };
-                self.report(&session.machine, command);
+                self.report_agent(session, command);
             }
             Effect::TakeAlong { draft, session } => self.take_along(draft, session),
             Effect::ListConversations { machine } => self.list_conversations(machine),
@@ -171,6 +212,14 @@ impl App {
                 self.report(&machine, Command::PinSession { session, on });
             }
             Effect::Load { window, view } => self.load(window, view),
+            Effect::Save { session, path } => self.save_file(session, path),
+            Effect::Reconnect { machine } => {
+                let state = self.state.borrow();
+                let machine = state.machine(&machine);
+                if let Some(client) = machine.and_then(|m| m.client.as_ref()) {
+                    client.reconnect();
+                }
+            }
             Effect::Freeze { window } => {
                 if let Some(pane) = self.session_pane(window) {
                     let (lines, line) = pane.terminal().text();
@@ -218,10 +267,10 @@ impl App {
             }
             Effect::Press { session, keys } => {
                 let command = Command::Keys {
-                    session: session.session,
+                    session: session.session.clone(),
                     keys,
                 };
-                self.report(&session.machine, command);
+                self.report_agent(session, command);
             }
             Effect::Answer {
                 session,
@@ -257,8 +306,8 @@ impl App {
                 self.written.replace(done.is_ok().then_some(text));
                 if let Err(e) = done {
                     let why = tr(
-                        format!("The configuration file cannot be written: {e}"),
-                        format!("設定ファイルに書き込めません: {e}"),
+                        format!("Make the configuration file writable, and set it again: {e}"),
+                        format!("設定ファイルを書き込み可能にして、もう一度設定してください: {e}"),
                     );
                     self.say(&why, true);
                 }
@@ -480,7 +529,7 @@ impl App {
                 // The answer was given.
                 Ok(_) => None,
                 Err(why) => {
-                    app.desk.borrow_mut().say(&why, true);
+                    app.desk.borrow_mut().agent_refused(&of, &why);
                     None
                 }
             };
@@ -665,6 +714,79 @@ impl App {
         });
     }
 
+    /// Brings a file of a session here; `read` makes of it what is needed, not
+    /// on the main loop.
+    fn download<T: Send + 'static>(
+        self: &Rc<Self>,
+        session: &SessionRef,
+        path: String,
+        read: impl FnOnce(Vec<u8>) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&Rc<App>, Result<T, String>) + 'static,
+    ) {
+        let state = self.state.borrow();
+        let machine = state.machine(&session.machine);
+        let Some(client) = machine.and_then(|m| m.client.clone()) else {
+            drop(state);
+            return done(self, Err(not_connected().to_owned()));
+        };
+        let session = session.session.clone();
+        let task = self.rt.spawn(async move {
+            match client.download(session, path).await {
+                Ok(Ok(bytes)) => read(bytes),
+                Ok(Err(why)) => Err(hub::sentence(&why)),
+                Err(e) => Err(hub::message(&e)),
+            }
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            if let Some(app) = weak.upgrade() {
+                done(&app, read);
+            }
+        });
+    }
+
+    /// A file that is more than a hub sends as a text comes whole.
+    fn load_whole(self: &Rc<Self>, window: WindowId, session: &SessionRef, path: String) {
+        let of = path.clone();
+        let read = move |bytes: Vec<u8>| {
+            let size = bytes.len() as u64;
+            let body = match String::from_utf8(bytes) {
+                Ok(text) if !text.contains('\0') => FileBody::Text { text },
+                _ => FileBody::Binary,
+            };
+            Ok(texts::file(&of, size, &body))
+        };
+        self.download(session, path, read, move |app, text| {
+            {
+                let mut desk = app.desk.borrow_mut();
+                match text {
+                    Ok(text) => desk.set_text(window, text),
+                    Err(why) => desk.failed(window, &why),
+                }
+            }
+            app.changed();
+        });
+    }
+
+    fn save_file(self: &Rc<Self>, session: SessionRef, path: String) {
+        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        let of = name.clone();
+        let write = move |bytes: Vec<u8>| save(&of, &bytes).map_err(|e| e.to_string());
+        self.download(&session, path, write, move |app, saved| match saved {
+            Ok(path) => {
+                let text = tr(
+                    format!("“{name}” is in your downloads"),
+                    format!("「{name}」をダウンロードに保存しました"),
+                );
+                app.say(&text, false);
+                let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+                launcher.open_containing_folder(Some(&app.window), gio::Cancellable::NONE, |_| {});
+            }
+            Err(why) => app.say(&format!("{name}: {why}"), true),
+        });
+    }
+
     fn load(self: &Rc<Self>, window: WindowId, view: View) {
         let (session, command) = match view {
             View::Files { session, path } => {
@@ -696,15 +818,24 @@ impl App {
             Command::Diff { turn, .. } => *turn,
             _ => None,
         };
+        let of = session.clone();
         self.call(&session.machine, command, move |app, answer| {
             let text = match answer {
+                Ok(ServerMessage::FileText {
+                    path,
+                    size,
+                    body: FileBody::TooLarge,
+                    ..
+                }) if size <= MAX_TRANSFER_BYTES => return app.load_whole(window, &of, path),
                 Ok(ServerMessage::Files {
                     path,
                     entries,
                     truncated,
                     ..
                 }) => Ok(texts::folder(&path, &entries, truncated)),
-                Ok(ServerMessage::FileText { size, body, .. }) => Ok(texts::file(size, &body)),
+                Ok(ServerMessage::FileText {
+                    path, size, body, ..
+                }) => Ok(texts::file(&path, size, &body)),
                 Ok(ServerMessage::Diff { files, turns, .. }) => {
                     Ok(texts::diff(&files, &turns, turn))
                 }
@@ -775,6 +906,7 @@ impl App {
 
     fn load_picture(self: &Rc<Self>, window: WindowId, session: &SessionRef, path: &str) {
         let weak = Rc::downgrade(self);
+        let of = path.to_owned();
         self.images(session)(
             path,
             Box::new(move |picture| {
@@ -788,10 +920,7 @@ impl App {
                             drop(desk);
                             app.set_picture(window, &picture);
                         }
-                        None => desk.failed(
-                            window,
-                            tr("The picture cannot be shown.", "画像を表示できません。"),
-                        ),
+                        None => desk.set_text(window, texts::for_other_apps(&of)),
                     }
                 }
                 app.changed();
@@ -976,8 +1105,8 @@ impl App {
             Ok(path) => path,
             Err(e) => {
                 let why = tr(
-                    format!("The configuration file cannot be made: {e}"),
-                    format!("設定ファイルを作れません: {e}"),
+                    format!("Make the folder of the configuration file writable: {e}"),
+                    format!("設定ファイルのフォルダを書き込み可能にしてください: {e}"),
                 );
                 self.say(&why, true);
                 return;
@@ -993,8 +1122,8 @@ impl App {
             {
                 let path = path.display();
                 let why = tr(
-                    format!("No editor opened {path}: {}", e.message()),
-                    format!("{path}をエディタで開けません: {}", e.message()),
+                    format!("Open {path} in an editor of yours: {}", e.message()),
+                    format!("{path}をお使いのエディタで開いてください: {}", e.message()),
                 );
                 app.say(&why, true);
             }

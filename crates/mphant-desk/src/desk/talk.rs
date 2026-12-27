@@ -225,8 +225,8 @@ impl Desk {
             None => {
                 self.forget_step(session, seq);
                 let text = self.tr(
-                    "This step could not be read",
-                    "このステップは読み込めませんでした",
+                    "Open the step again to read it once more",
+                    "ステップをもう一度開くと、読み直します",
                 );
                 self.say(text, true);
             }

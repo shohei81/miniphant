@@ -35,14 +35,25 @@ enum DeskTexts {
         if folder.truncated {
             lines.append(
                 line(
-                    lang.t("More files than can be listed here", "件数が多いため一部のみ表示しています"),
-                    .quiet))
+                    lang.t("Find the others by name", "ほかのファイルを名前で探す"),
+                    target: .run(line: "file.find")))
         }
         return DeskText(lines: lines, line: 0)
     }
 
+    /// The largest file that comes over a connection.
+    static let mostBytes: UInt64 = 32 << 20
+
+    /// What a file is that came whole.
+    static func body(of data: Data) -> FileBody {
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+            return .binary
+        }
+        return .text(text: text)
+    }
+
     static func file(_ file: FileText, in lang: Language) -> DeskText {
-        let note: String
+        let size = measured(file.size)
         switch file.body {
         case .text(let text):
             // Together, the two characters that end a line on Windows are one.
@@ -57,12 +68,23 @@ enum DeskTexts {
                     line(String(row), gutter: padded(index + 1, to: width))
                 }, line: 0)
         case .tooLarge:
-            note = lang.t(
-                "This file is too large to show here", "このファイルは大きすぎてここには表示できません")
+            let quoted = file.path.replacingOccurrences(of: "'", with: #"'\''"#)
+            return DeskText(
+                lines: [
+                    line(size, .quiet),
+                    line(
+                        lang.t("Read it with less", "less で読む"),
+                        target: .run(line: "!less -- '\(quoted)'")),
+                ], line: 1)
         case .binary:
-            note = lang.t("This file is not text", "このファイルはテキストではありません")
+            return DeskText(
+                lines: [
+                    line(lang.t("A binary file", "バイナリファイル") + " · " + size, .quiet),
+                    line(
+                        lang.t("Save it to your downloads", "ダウンロードに保存"),
+                        target: .save(path: file.path)),
+                ], line: 1)
         }
-        return self.note(note)
     }
 
     /// The changes as one text: a heading for each file, then its hunks with
@@ -74,8 +96,8 @@ enum DeskTexts {
         guard !changes.files.isEmpty else {
             return note(
                 turn == nil
-                    ? lang.t("No changes", "変更はありません")
-                    : lang.t("This turn changed nothing", "このターンでは何も変更されませんでした"))
+                    ? lang.t("No changes", "変更なし")
+                    : lang.t("No changes in this turn", "このターンの変更なし"))
         }
         var lines = [
             line(
@@ -96,12 +118,6 @@ enum DeskTexts {
                     removed: file.binary ? nil : file.removed))
             if file.binary {
                 lines.append(line(lang.t("A binary file", "バイナリファイル"), .quiet, target: open))
-            } else if file.tooLarge {
-                lines.append(
-                    line(
-                        lang.t(
-                            "Too many changes to show here", "変更が多すぎてここには表示できません"),
-                        .quiet, target: open))
             }
             let numbers = file.hunks.flatMap(\.lines).flatMap { [$0.old, $0.new] }
             let width = String(numbers.compactMap { $0 }.max() ?? 0).count
@@ -124,6 +140,15 @@ enum DeskTexts {
                                 "\(padded(change.old, to: width)) \(padded(change.new, to: width)) \(mark)",
                             target: .file(path: file.path, line: change.new ?? change.old)))
                 }
+            }
+            if file.tooLarge {
+                let text =
+                    file.hunks.isEmpty
+                    ? lang.t("Open the file", "ファイルを開く")
+                    : lang.t(
+                        "Open the file: it has more changes",
+                        "ファイルを開く（変更はほかにもあります）")
+                lines.append(line(text, target: open))
             }
         }
         return DeskText(lines: lines, line: 0)

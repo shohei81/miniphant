@@ -112,8 +112,8 @@ impl App {
                 };
                 if !is_it {
                     return Err(tr(
-                        "It is not the hub on this computer.",
-                        "このパソコンのハブではありません。",
+                        "Another hub answers on this computer.",
+                        "このパソコンでは別のハブが応答しています。",
                     )
                     .to_owned());
                 }
@@ -232,8 +232,8 @@ impl App {
             self.change_devices(&used.machine, command, move |app, done| {
                 if let Err(why) = done {
                     let said = tr(
-                        format!("{device} may still use {machine}: {why}"),
-                        format!("{device}はまだ{machine}を使えます: {why}"),
+                        format!("{device} may still use {machine}, remove it once more: {why}"),
+                        format!("{device}は今も{machine}を使えます。もう一度外してください: {why}"),
                     );
                     app.say(&said, true);
                 }
@@ -269,13 +269,13 @@ impl App {
             if !ended {
                 let said = tr(
                     format!(
-                        "Removed here. {name} could not be reached; it still lists this computer."
+                        "Removed here. Remove this computer on {name}, too: Settings › Devices."
                     ),
                     format!(
-                        "ここからは削除しました。{name}につながらないため、相手側にはこのパソコンの登録が残っています。"
+                        "ここから削除しました。{name}の設定 › デバイスでも、このパソコンを削除してください。"
                     ),
                 );
-                app.say(&said, true);
+                app.say(&said, false);
             }
         });
     }
@@ -491,8 +491,8 @@ fn unreached(hint: Hint, detail: String) -> Checked {
 
 pub(super) fn no_key() -> String {
     tr(
-        "The key of this computer cannot be read.",
-        "このパソコンの鍵を読み込めません。",
+        "Make the logins in ~/.local/share/miniphant readable: the key of this computer is there.",
+        "~/.local/share/miniphant のログインを読めるようにしてください。このパソコンの鍵があります。",
     )
     .to_owned()
 }

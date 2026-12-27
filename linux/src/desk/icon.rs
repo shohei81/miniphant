@@ -147,7 +147,7 @@ pub fn meaning(name: &str) -> &str {
         "server" => tr("machine", "マシン"),
         "shield" => tr("approval", "承認"),
         "circle-alert" | "triangle-alert" => tr("problem", "問題"),
-        "wifi-off" | "unplug" => tr("not connected", "接続していません"),
+        "wifi-off" | "unplug" => tr("away", "切断"),
         "info" => tr("notice", "お知らせ"),
         "pin" => tr("pinned", "ピン留め"),
         "loader-circle" => tr("working", "作業中"),

@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::connect::PAUSE;
 use super::run::Where;
 use super::start::{PARTS, part_of};
-use super::{Asks, Content, Desk, Land, Over, Prompt, label};
+use super::{Asks, Content, Desk, Land, Over, Prompt, label, with_comment};
 use crate::command::{self, Does, Spec};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
@@ -347,16 +347,15 @@ impl Desk {
                     name: (!name.is_empty()).then(|| name.into()),
                 });
             }
-            Asks::Comment { ref to, .. } if self.info(to).is_none() => {
-                // What is written stays, to be taken elsewhere.
-                self.over = Some(Over::Prompt(prompt));
+            Asks::Comment { to, quote } if self.info(&to).is_none() => {
+                out.push(Effect::Copy(with_comment(&quote, prompt.text.trim())));
                 let text = self.tr(
-                    "The session this is for has ended",
-                    "送り先のセッションは終了しました",
+                    "Copied, to paste to another agent: the one it was for has ended",
+                    "コピーしました。送り先が終了したため、ほかのエージェントに貼り付けてください",
                 );
-                self.say(text, true);
+                self.say(text, false);
             }
-            Asks::Comment { to, quote } => self.add_quote(to, quote, prompt.text.trim()),
+            Asks::Comment { to, quote } => self.add_quote(to, &quote, prompt.text.trim()),
         }
     }
 
@@ -370,7 +369,7 @@ impl Desk {
 
     pub(super) fn pick_start(&mut self, out: &mut Vec<Effect>) {
         let here = self.session_near();
-        let Some(machine) = self.start_machine(here.as_ref()) else {
+        let Some(machine) = self.start_machine(here.as_ref(), out) else {
             return;
         };
         let mut start = self.start_on(machine, here.as_ref());
@@ -423,8 +422,12 @@ impl Desk {
     }
 
     /// The machine a new session starts on: that of `here`, else the first
-    /// there is. Says so when there is none.
-    pub(super) fn start_machine(&mut self, here: Option<&SessionRef>) -> Option<String> {
+    /// there is. Without any: [`want_a_machine`](Self::want_a_machine).
+    pub(super) fn start_machine(
+        &mut self,
+        here: Option<&SessionRef>,
+        out: &mut Vec<Effect>,
+    ) -> Option<String> {
         let ready = |id: &str| {
             self.machine(id)
                 .is_some_and(|machine| machine.connected && machine.control)
@@ -440,11 +443,7 @@ impl Desk {
             .find(|machine| ready(&machine.id))
             .map(|machine| machine.id.clone());
         if first.is_none() {
-            let problem = self.tr(
-                "No machine is connected that this device may start sessions on",
-                "セッションを開始できるマシンに接続していません",
-            );
-            self.say(problem, true);
+            self.want_a_machine(out);
         }
         first
     }

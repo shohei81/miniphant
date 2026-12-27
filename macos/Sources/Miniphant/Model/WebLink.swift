@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// The links of others, in conversations, texts and terminals, that may leave
 /// the app: web pages and mail. Any other scheme starts a program with what
@@ -8,9 +8,13 @@ enum WebLink {
         ["http", "https", "mailto"].contains(url.scheme?.lowercased())
     }
 
-    static func refusal(of url: URL) -> String {
-        L10n.now.t(
-            "Links here open web pages and mail only, not \(url.scheme ?? "this")",
-            "ここから開けるリンクは、Webページとメールだけです（\(url.scheme ?? "")は開けません）")
+    /// Any other link is for the user to open where they want it.
+    @MainActor
+    static func copy(_ url: URL) -> String {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        return L10n.now.t(
+            "Copied: web pages and mail open here, this link is for another app",
+            "コピーしました。ここではWebページとメールを開けます。このリンクは別のアプリ用です")
     }
 }

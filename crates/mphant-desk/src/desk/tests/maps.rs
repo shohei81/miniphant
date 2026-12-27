@@ -116,18 +116,15 @@ fn maps_and_commands_are_made_while_it_runs() {
             ":com<Space>two<Space>b<CR>",
             "“two” must begin with a capital",
         ),
-        (
-            ":nmap<Space>Q<Space>no.such<CR>",
-            "There is no command “no.such”",
-        ),
+        (":nmap<Space>Q<Space>no.such<CR>", "Did you mean "),
         (
             ":imap<Space>x<Space>insert.send<CR>",
             "x must start with Ctrl",
         ),
-        (":nunmap<Space><lt>Esc><CR>", "<Esc> stays"),
+        (":nunmap<Space><lt>Esc><CR>", "Before <Esc> can change"),
         (
             ":tmap<Space><lt>C-\\><lt>C-n><Space>tab.new<CR>",
-            "<C-\\><C-n> stays",
+            "Before <C-\\><C-n> can change",
         ),
     ] {
         app.hits(&format!("<Esc>{line}"));
@@ -153,12 +150,12 @@ fn what_must_stay_possible_keeps_its_key() {
     assert!(
         problems
             .iter()
-            .any(|one| one.starts_with("[keys.insert] “<Esc>” stays"))
+            .any(|one| one.starts_with("[keys.insert] Before “<Esc>” can change"))
     );
     assert!(
         problems
             .iter()
-            .any(|one| one.starts_with("[keys.terminal] “<C-\\><C-n>” stays"))
+            .any(|one| one.starts_with("[keys.terminal] Before “<C-\\><C-n>” can change"))
     );
     assert_eq!(app.keys("<C-\\><C-n>"), [Effect::Freeze { window: 1 }]);
     // Another key does it now, so this one is free.
