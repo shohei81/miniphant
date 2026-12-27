@@ -233,9 +233,9 @@ impl App {
                             ..TextLine::default()
                         })
                         .collect();
-                    self.desk
-                        .borrow_mut()
-                        .set_text(window, Text { lines, line });
+                    let text = Text { lines, line };
+                    let response = self.desk.borrow_mut().set_text(window, text);
+                    self.respond(response);
                 }
             }
             Effect::Scroll { window, by } => {

@@ -46,7 +46,7 @@ fn says_nothing(question: &Question) -> bool {
 /// How many messages are remembered for each session.
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
-const TYPING: Duration = Duration::from_millis(500);
+pub(super) const TYPING: Duration = Duration::from_millis(500);
 
 /// How long after a command its dialog is what the user asked for.
 const FOLLOWS: Duration = Duration::from_secs(5);

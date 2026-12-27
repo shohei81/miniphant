@@ -1217,7 +1217,7 @@ final class DeskModel {
             return
         }
         let (rows, cursor) = terminal.lines
-        desk.setText(window: window, text: DeskTexts.plain(rows, line: cursor))
+        carryOut(desk.setText(window: window, text: DeskTexts.plain(rows, line: cursor)))
     }
 
     private func listFolders(of machine: String, in path: String) {

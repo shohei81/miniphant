@@ -266,7 +266,7 @@ impl Desk {
 
     fn text_keys(&self) -> Vec<MomentKey> {
         let pane = self.pane();
-        if pane.frozen {
+        if self.rests(pane) {
             if self.is_plain() {
                 return self.keys_for(Scope::Reading, &[WRITES, SEARCHES, KEYS]);
             }

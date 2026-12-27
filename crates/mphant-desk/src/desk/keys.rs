@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
+use super::compose::TYPING;
 use super::connect::PAUSE;
-use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
+use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over, Pane};
 use crate::clock::Instant;
 use crate::command::Does;
 use crate::config::Config;
@@ -322,6 +323,8 @@ impl Desk {
                 }
                 Fate::Pass
             }
+            // The rest of a word that was typed when the terminal went away.
+            Place::Nobody if self.is_cut_off(key) => Fate::Taken,
             Place::Nobody => {
                 if counts(key) {
                     self.follow(Sequence::new(scope), key, event, out);
@@ -402,10 +405,7 @@ impl Desk {
             Place::Nobody if self.has_selection() => Scope::Selecting,
             // There is nothing to read, but something to open.
             Place::Nobody if self.is_free() => Scope::List,
-            Place::Nobody if self.reads_text() || self.talks(self.pane()) => Scope::Reading,
-            // A terminal that is on its way, or whose machine is away: letters
-            // are text for it.
-            Place::Nobody => Scope::Agent,
+            Place::Nobody => Scope::Reading,
         }
     }
 
@@ -438,7 +438,7 @@ impl Desk {
                 Place::Composer
             };
         }
-        if pane.frozen || !self.can_type(session) {
+        if self.rests(pane) {
             return Place::Nobody;
         }
         match self.typing(session) {
@@ -447,9 +447,36 @@ impl Desk {
         }
     }
 
-    fn can_type(&self, session: &SessionRef) -> bool {
+    pub(super) fn can_type(&self, session: &SessionRef) -> bool {
         self.machine(&session.machine)
             .is_some_and(|machine| machine.connected && machine.control)
+            && !self.is_gone(session)
+    }
+
+    /// It shows a terminal that is not typed into: the keys are those of Normal
+    /// mode.
+    pub(super) fn rests(&self, pane: &Pane) -> bool {
+        let Content::Session(session) = &pane.content else {
+            return false;
+        };
+        !self.is_chat(pane) && (pane.frozen || !self.can_type(session))
+    }
+
+    /// Whether a letter was meant for a terminal that nobody can type into any
+    /// more, or not yet, as only a pause can tell.
+    fn is_cut_off(&mut self, key: Key) -> bool {
+        let goes_on = |at: &mut Instant| at.elapsed() < TYPING;
+        self.cut_off = self.cut_off.take_if(goes_on);
+        let pane = self.pane();
+        let is_there =
+            !self.sidebar.focused && (pane.starting.is_some() || self.rests(pane) && !pane.frozen);
+        let is_letter =
+            is_there && !key.is_chord() && !key.is(Code::Esc) && key != self.config.leader;
+        if self.cut_off.is_none() || self.sequence.is_some() || !is_letter {
+            return false;
+        }
+        self.cut_off = Some(Instant::now());
+        true
     }
 
     /// Who reads what is typed, as far as is known.

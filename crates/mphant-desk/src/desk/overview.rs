@@ -261,7 +261,7 @@ impl Desk {
                 // Its first session gets the cursor.
                 old => {
                     *old = None;
-                    self.set_text(window, text);
+                    self.text_came(window, text);
                 }
             }
         }

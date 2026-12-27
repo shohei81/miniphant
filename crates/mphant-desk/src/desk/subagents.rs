@@ -328,7 +328,7 @@ impl Desk {
             Some(reader) if reader.find_line(opens).is_some() => reader.rewrite(text.lines),
             old => {
                 *old = None;
-                self.set_text(window, text);
+                self.text_came(window, text);
             }
         }
     }

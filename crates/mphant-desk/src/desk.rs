@@ -61,6 +61,7 @@ use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use places::{InText, Jumps, Spot};
+use read::Begun;
 use run::Tried;
 use start::Memory;
 use subagents::Crew;
@@ -129,6 +130,8 @@ pub struct Desk {
     works_in: Option<WindowId>,
     /// What was to open again in a window, and did not.
     lost: Option<(SessionRef, WindowId, Instant)>,
+    /// Since when letters typed for a terminal have nobody to go to.
+    cut_off: Option<Instant>,
     /// A command that would end work waits to be given again.
     confirm: Option<(SessionRef, Instant)>,
     /// What the keys were about went away by itself, and something else came
@@ -369,7 +372,10 @@ struct Pane {
     /// The messages of a conversation have the keyboard, not the terminal
     /// below them.
     reading: bool,
+    /// A terminal's text is on show, for a cursor to move through.
     frozen: bool,
+    /// What is to be done with that text once it is here.
+    begun: Vec<Begun>,
     text: Option<Reader>,
     /// Which keys a list of them has.
     listing: Listing,
@@ -693,6 +699,7 @@ impl Desk {
             meant: None,
             works_in: None,
             lost: None,
+            cut_off: None,
             confirm: None,
             came_up: None,
             asks: 0,
@@ -863,6 +870,7 @@ impl Desk {
         let here = self.session_here();
         let in_list = self.sidebar.focused || self.in_overview();
         let listed = self.listed_refs();
+        let typed = self.typing_shown().is_some();
         let before = std::mem::replace(&mut self.machines, machines);
         for machine in &before {
             match self.machine(&machine.id).map(|now| now.connected) {
@@ -1054,6 +1062,9 @@ impl Desk {
             self.reopen(&mut out);
         }
         self.settle_lost();
+        if typed && self.typing_shown().is_none() {
+            self.cut_off = Some(Instant::now());
+        }
         self.respond(true, out)
     }
 
@@ -1155,7 +1166,16 @@ impl Desk {
     /// Answers [`crate::Effect::Load`] and [`crate::Effect::Freeze`]. A window
     /// that got another view since has another number too, so that this comes
     /// to nothing then.
-    pub fn set_text(&mut self, window: WindowId, text: Text) {
+    pub fn set_text(&mut self, window: WindowId, text: Text) -> Response {
+        let mut out = Vec::new();
+        self.text_came(window, text);
+        if window == self.layout.focus() {
+            self.go_on_reading(&mut out);
+        }
+        self.respond(true, out)
+    }
+
+    fn text_came(&mut self, window: WindowId, text: Text) {
         let rows = self.rows(window);
         let Some(pane) = self.panes.get_mut(&window) else {
             return;
@@ -1494,6 +1514,7 @@ impl Desk {
                 if pane.frozen {
                     pane.frozen = false;
                     pane.text = None;
+                    pane.begun.clear();
                 }
                 if let Some(text) = &mut pane.text {
                     text.unselect();

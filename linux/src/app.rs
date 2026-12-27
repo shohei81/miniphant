@@ -1035,7 +1035,10 @@ impl App {
         }
         self.text(window.id)
             .map(|text| text.upcast())
-            .or_else(|| Some(self.conversation(window.id)?.reader().clone()))
+            .or_else(|| match window.view {
+                View::Session { chat: false, .. } => None,
+                _ => Some(self.conversation(window.id)?.reader().clone()),
+            })
     }
 
     /// The conversation whose own field has the keyboard.

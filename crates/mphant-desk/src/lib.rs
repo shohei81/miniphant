@@ -136,9 +136,10 @@ pub enum Mode {
 /// The part of a window with the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
-    /// The terminal.
+    /// The terminal, which gets what is typed.
     Terminal,
-    /// The conversation or the text.
+    /// The conversation or the text, or a terminal in Normal mode, live or
+    /// [`Window::frozen`].
     Reading,
     /// The app's own field under a conversation, or the question in its
     /// place.
@@ -1181,7 +1182,8 @@ pub enum Effect {
     /// Tries at once to connect to this machine: the user wants something there.
     Reconnect { machine: String },
     /// Hands in a shell's text, scrollback included, with
-    /// [`Desk::set_text`]; the window shows it in place of the live terminal
+    /// [`Desk::set_text`], and carries out what comes of that at once: it is
+    /// what the key was for. The window shows it in place of the live terminal
     /// while [`Window::frozen`]. Every row of the screen is a line, empty
     /// ones at its end too, so that nothing jumps; [`Text::line`] is the
     /// row of the terminal's cursor.

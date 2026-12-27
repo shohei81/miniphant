@@ -228,7 +228,7 @@ impl Desk {
                 Part::Composer
             };
         }
-        if matches!(pane.content, Content::Session(_)) && !pane.frozen {
+        if matches!(pane.content, Content::Session(_)) && !self.rests(pane) {
             Part::Terminal
         } else {
             Part::Reading

@@ -5,6 +5,7 @@ use super::end::End;
 use super::help::Listing;
 use super::past::Ended;
 use super::{Asks, Content, Desk, Land, Over, Pane, Start, label};
+use crate::clock::Instant;
 use crate::command::Table;
 use crate::key;
 use crate::layout::{Layout, Side};
@@ -1111,6 +1112,8 @@ impl Desk {
     }
 
     pub(super) fn start(&mut self, window: WindowId, new: New, out: &mut Vec<Effect>) {
+        // What is typed ahead of a shell is no command.
+        self.cut_off = Some(Instant::now());
         let New {
             machine,
             cwd,

@@ -7,6 +7,7 @@ use unicode_width::UnicodeWidthStr;
 use super::run::Where;
 use super::{Asks, Content, Desk, Land, label, with_comment};
 use crate::clock::Instant;
+use crate::command;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
 use crate::{
@@ -16,6 +17,13 @@ use crate::{
 
 /// How far a page goes in the sidebar, whose height the desk does not know.
 const PAGE: i64 = 20;
+
+/// What waits for a terminal's text.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Begun {
+    Command(&'static str, Option<u32>),
+    Copy(Step, Option<u32>),
+}
 
 impl Desk {
     pub(super) fn read(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
@@ -27,19 +35,78 @@ impl Desk {
             self.open_link_here(count, out);
         } else if command == "read.quote" {
             self.quote();
+        } else if self.rests(self.pane()) {
+            self.read_terminal(command, count, out);
         } else if self.reads_text() {
             self.read_text(command, count, out);
         } else if self.talks(self.pane()) {
             self.read_talk(command, count, out);
         } else if command == "read.close" && self.is_free() {
             self.close_text(out);
+        } else if self.pane().starting.is_some() {
+            let text = self.tr("It is still starting", "まだ開始しています");
+            self.say(text, false);
+        } else if command == "read.type" && self.is_free() {
+            match self.pane().problem.clone() {
+                Some(problem) => self.say(&problem, false),
+                None => self.offer_session(),
+            }
+        }
+    }
+
+    /// A terminal in Normal mode. It is live until something is to be done with
+    /// its text.
+    fn read_terminal(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let pane = self.pane();
+        let Some(session) = pane.content.session().cloned() else {
+            return;
+        };
+        match command {
+            // `viw` typed out of habit is not meant for the shell.
+            "read.type" if self.has_selection() => {}
+            "read.type" | "read.close" if self.is_gone(&session) => {
+                let name = self.pane().agent.clone();
+                self.ended(window, false, false, name, out);
+            }
+            "read.type" | "read.close" => {
+                if command == "read.close" {
+                    self.left_shell = Some(Instant::now());
+                }
+                self.thaw();
+                self.machine_problem(&session);
+            }
+            "read.reload" => self.freeze(out),
+            _ if pane.text.is_some() => self.read_text(command, count, out),
+            _ => {
+                if let Some(spec) = command::find(command) {
+                    self.begin(Begun::Command(spec.name, count), out);
+                }
+            }
+        }
+    }
+
+    fn begin(&mut self, begun: Begun, out: &mut Vec<Effect>) {
+        if !self.pane().frozen {
+            self.freeze(out);
+        }
+        self.pane_mut().begun.push(begun);
+    }
+
+    /// The text of the terminal here is there: what was begun is done with it.
+    pub(super) fn go_on_reading(&mut self, out: &mut Vec<Effect>) {
+        for begun in std::mem::take(&mut self.pane_mut().begun) {
+            match begun {
+                Begun::Command(command, count) => self.read(command, count, out),
+                Begun::Copy(step, count) => self.copy_passed(step, count, out),
+            }
         }
     }
 
     /// The window with the keyboard has a cursor in a text.
     pub(super) fn reads_text(&self) -> bool {
         let pane = self.pane();
-        !self.sidebar.focused && (pane.frozen || pane.content.has_lines())
+        !self.sidebar.focused && (self.rests(pane) || pane.content.has_lines())
     }
 
     pub(super) fn has_selection(&self) -> bool {
@@ -97,6 +164,10 @@ impl Desk {
 
     /// The keyboard goes from a shell to its text.
     pub(super) fn leave_shell(&mut self, out: &mut Vec<Effect>) {
+        self.freeze(out);
+    }
+
+    fn freeze(&mut self, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         let pane = self.pane_mut();
         pane.frozen = true;
@@ -104,12 +175,14 @@ impl Desk {
         out.push(Effect::Freeze { window });
     }
 
-    /// The shell in the window with the keyboard is live again.
+    /// The terminal in the window with the keyboard is live again, and typed
+    /// into.
     pub(super) fn thaw(&mut self) {
         let pane = self.pane_mut();
         if pane.frozen {
             pane.frozen = false;
             pane.text = None;
+            pane.begun.clear();
         }
     }
 
@@ -118,22 +191,9 @@ impl Desk {
     fn read_text(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         let pane = self.pane_mut();
-        let is_frozen = pane.frozen;
         let is_list = matches!(pane.content, Content::Text(View::Files { .. }));
         match command {
-            "read.type" if is_frozen => {
-                // `viw` typed out of habit is not meant for the shell.
-                if !self.has_selection() {
-                    self.thaw();
-                }
-                return;
-            }
-            "read.close" if is_frozen => {
-                self.left_shell = Some(Instant::now());
-                return self.thaw();
-            }
             "read.close" => return self.close_text(out),
-            "read.reload" if is_frozen => return out.push(Effect::Freeze { window }),
             "read.reload" => {
                 if let Content::Text(View::Subagents { session }) = &pane.content {
                     let session = session.clone();
@@ -207,6 +267,9 @@ impl Desk {
     }
 
     pub(super) fn copy_passed(&mut self, step: Step, count: Option<u32>, out: &mut Vec<Effect>) {
+        if self.pane().text.is_none() && self.rests(self.pane()) {
+            return self.begin(Begun::Copy(step, count), out);
+        }
         let text = self.pane_mut().text.as_mut();
         if let Some(copied) = text.and_then(|text| text.passed(step, count)) {
             self.copy(copied, out);

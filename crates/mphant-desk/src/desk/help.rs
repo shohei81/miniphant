@@ -165,7 +165,7 @@ impl Desk {
             .collect();
         for (window, _, cells) in windows {
             let help = self.help(window, cells);
-            self.set_text(window, help);
+            self.text_came(window, help);
             if let Some(pane) = self.panes.get_mut(&window) {
                 pane.cells = Some(cells);
             }

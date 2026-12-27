@@ -2610,8 +2610,8 @@ impl Desk {
     /// Answers [`DeskEffect::Load`] and [`DeskEffect::Freeze`]. A window that
     /// got another view since has another number too, so that this comes to
     /// nothing then.
-    pub fn set_text(&self, window: u32, text: DeskText) {
-        self.desk().set_text(window, text);
+    pub fn set_text(&self, window: u32, text: DeskText) -> DeskResponse {
+        self.desk().set_text(window, text)
     }
 
     /// The conversation of a session, whichever windows show it. The first

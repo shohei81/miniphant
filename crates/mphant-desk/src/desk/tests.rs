@@ -21,6 +21,7 @@ mod pickers;
 mod places;
 mod reading;
 mod reflexes;
+mod resting;
 mod said;
 mod settings;
 mod starting;

@@ -47,6 +47,8 @@ text.
 - **At a shell's prompt** `Esc` does the same. `Enter` then runs nothing; `i`, `a`,
   `q` or going to another window return to the live shell. If your shell has a
   Vi mode you want to keep, set `esc = "program"`.
+- **A terminal you cannot type into** is in Normal mode: while its machine is away or
+  lets you only watch, and while it is still starting.
 - **Japanese and other input methods**: in Normal mode a key counts as the
   Latin letter on it, whether or not the input method is on, and so do the name
   of a command after `:` and its numbers; what follows its first space can be
