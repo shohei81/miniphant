@@ -4,7 +4,7 @@
 # stand-ins for the machine and the release.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -65,12 +65,12 @@ EOS
 home=$tmp/"a b %h \$d"
 path=$tmp/bin:/usr/bin:/bin:$tmp/"\"b\" \\c 'e'"
 
-# check <what> <system> <machine> <service file> <folder of the programs>
+# check <what> <system> <machine> <service file> <folder of the programs> [<as it is given>]
 check() {
-    env -u XDG_CONFIG_HOME SYSTEM="$2" MACHINE="$3" MINIPHANT_BIN="$5" HOME="$home" PATH="$path" \
-        sh "$here/../packaging/install.sh" --version 1.2.3 --no-app --service 2>/dev/null
+    env -u XDG_CONFIG_HOME SYSTEM="$2" MACHINE="$3" HOME="$home" PATH="$path" \
+        sh "$here/../packaging/install.sh" --version 1.2.3 --no-app --service --bin "${6:-$5}" 2>/dev/null
     local seen expected
-    seen=$(python3 "$tmp/start" "$home/$4" 2>&1) || true
+    seen=$(cd / && python3 "$tmp/start" "$home/$4" 2>&1) || true
     expected="PATH=$5:$path
 $5/mphd"
     if [[ $seen != "$expected" ]]; then
@@ -86,3 +86,10 @@ quoted=$tmp/"it's \"b\" \\c %h \$d \${e} <&>"
 check "the unit of a home folder and a PATH with special characters" Linux x86_64 "$unit" "$home/.local/bin"
 check "the unit of a program with quotes and a backslash in its path" Linux x86_64 "$unit" "$quoted"
 check "the launch agent of a program with special characters in its path" Darwin arm64 "$agent" "$quoted"
+mkdir "$tmp/here"
+cd "$tmp/here"
+for service in "Linux x86_64 $unit" "Darwin arm64 $agent"; do
+    read -r system machine file <<<"$service"
+    check "the service of a relative folder on $system" "$system" "$machine" "$file" "$tmp/my bin" "../my bin/"
+    check "the service of a folder with a quoted ~ on $system" "$system" "$machine" "$file" "$home/my bin" \~/"my bin"
+done

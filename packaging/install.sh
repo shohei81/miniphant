@@ -190,7 +190,15 @@ else
 fi
 fetch "$hub.tar.gz" || fail "the release has no $hub.tar.gz"
 tar -xzf "$work/$hub.tar.gz" -C "$work"
+# The service runs elsewhere, and nobody expands a quoted ~.
+case $bin in
+/*) ;;
+\~) bin=$HOME ;;
+\~/*) bin=$HOME/${bin#\~/} ;;
+*) bin=$PWD/$bin ;;
+esac
 mkdir -p "$bin"
+bin=$(cd "$bin" && pwd)
 for program in mphd mph; do
     # Beside the old one first, then renamed over it, so a running hub keeps
     # the file it started from.
