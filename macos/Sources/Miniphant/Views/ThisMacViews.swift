@@ -254,22 +254,18 @@ struct UninstallSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
-            Button(lang.t("Cancel", "キャンセル")) { dismiss() }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-            if running > 0 {
-                Button(lang.t("Leave running", "実行したまま")) { uninstall(ending: false) }
-                    .buttonStyle(.pill)
-            }
-            Button(
-                running > 0
-                    ? lang.t("End sessions", "終了して停止")
-                    : lang.t("Stop", "停止")
+            let stop = SheetAnswers.Answer(
+                title: running > 0
+                    ? lang.t("End sessions", "終了して停止") : lang.t("Stop", "停止"), kind: .danger
             ) {
                 uninstall(ending: running > 0)
             }
-            .buttonStyle(.pill(.danger))
-            .keyboardShortcut(.defaultAction)
+            let leave = SheetAnswers.Answer(title: lang.t("Leave running", "実行したまま")) {
+                uninstall(ending: false)
+            }
+            SheetAnswers(answers: running > 0 ? [leave, stop] : [stop])
+                // One ends meanwhile: there are other answers then.
+                .id(running > 0)
         }
     }
 
