@@ -85,6 +85,10 @@ pub struct WantsIn {
     /// It can let the hub's machine in too: [`AskAnswer::AllowBoth`] is
     /// offered.
     pub both: bool,
+    /// It can be one of the user's devices, and this app is on the machine it
+    /// asks: [`crate::Circle::lets_in`] is offered.
+    #[uniffi(default = false)]
+    pub joins: bool,
 }
 
 /// What the user says to a machine that asks to be let in.

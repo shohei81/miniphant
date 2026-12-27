@@ -224,6 +224,26 @@ impl Asking {
         .await
     }
 
+    /// Once [`answered`](Self::answered) came back: whether the other machine's
+    /// user says that this computer is their own, for
+    /// [`accept_own`](Self::accept_own).
+    pub async fn is_own(&self) -> bool {
+        let asking = self.asking.lock().await;
+        asking.as_ref().is_some_and(nearby::Asking::is_own)
+    }
+
+    /// The user here says so, too, and that the other machine shows the same
+    /// number: takes the login. [`crate::CircleSink::asks_to_join`] asks before
+    /// the devices of both are one, once the app is connected there.
+    pub async fn accept_own(&self) -> Result<Enrolled, AskError> {
+        let asking = self.asking.clone();
+        self.unless_withdrawn(async move {
+            let asking = asking.lock().await.take().ok_or(AskError::Withdrawn)?;
+            Ok(asking.accept_own().await?.into())
+        })
+        .await
+    }
+
     /// Takes the login. With `both` the other machine is let in here too, which
     /// gives it control of this computer: only when
     /// [`answered`](Self::answered) said it wants that, and the user here

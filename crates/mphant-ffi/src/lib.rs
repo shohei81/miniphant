@@ -10,6 +10,7 @@
 
 mod chat;
 mod check;
+mod circle;
 #[cfg(feature = "desktop")]
 mod desk;
 mod device;
@@ -40,6 +41,9 @@ pub use chat::{
     steps_summary,
 };
 pub use check::{CheckHint, ConnectionCheck, Route, check_connection};
+pub use circle::{
+    Circle, CircleDevice, CircleMachine, CircleSink, Joining, Newcomer, OwnDevice, Sharing,
+};
 #[cfg(feature = "desktop")]
 pub use desk::Desk;
 pub use device::{

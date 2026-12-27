@@ -168,6 +168,8 @@ impl Same<WantsIn> for DeskJoinRequest {
             kind: self.kind.hub(),
             number: self.number,
             both: self.both,
+            // The desk does not ask that yet.
+            joins: false,
         }
     }
 

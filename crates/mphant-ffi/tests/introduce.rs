@@ -94,6 +94,7 @@ async fn the_app_hears_which_machines_the_new_device_has() {
             name: "phone".into(),
             kind: DeviceKind::Phone,
             ticket: Some(7),
+            joining: None,
         };
         send(&mut at_studio, &added).await;
     };
