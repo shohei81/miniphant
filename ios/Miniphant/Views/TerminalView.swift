@@ -85,6 +85,12 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
         accessibilityLabel = String(localized: "Terminal")
     }
 
+    /// What is in sight, for whoever hears it: the canvas is a picture.
+    override var accessibilityValue: String? {
+        get { canvas.text }
+        set {}
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
@@ -449,7 +455,7 @@ final class TerminalCanvas: UIView {
             var col = 0
             for (character, width) in zip(characters, cellWidths(of: characters, cells: cells)) {
                 if character != " " {
-                    let line = line(String(character), of: run)
+                    let line = line(asLetter(character), of: run)
                     let room = CGFloat(width) * font.cell.width
                     let taken = CTLineGetTypographicBounds(line, nil, nil, nil)
                     // Centred in its cells; box drawing fills its cell and so

@@ -60,6 +60,16 @@ func cellWidths(of text: [Character], cells: Int) -> [Int] {
     }
 }
 
+/// A character as terminals mean it: `⏸` and `✳` are letters there, for which
+/// iOS would take the coloured pictures of their emoji.
+func asLetter(_ character: Character) -> String {
+    let scalars = character.unicodeScalars
+    guard scalars.count == 1, let one = scalars.first, !one.isASCII, one.properties.isEmoji,
+        !one.properties.isEmojiPresentation
+    else { return String(character) }
+    return String(character) + "\u{FE0E}"
+}
+
 private func isWide(_ character: Character) -> Bool {
     guard let scalar = character.unicodeScalars.first else { return false }
     switch scalar.value {

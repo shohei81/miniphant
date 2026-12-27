@@ -21,7 +21,9 @@ extension Session {
     /// something, else what runs there and where.
     var about: String {
         if status == .blocked { return String(localized: "Waits for you") }
-        if let title, !title.isEmpty, title != name { return title }
+        if let title, !title.isEmpty, title != name {
+            return title.map(asLetter).joined()
+        }
         if status == .working { return String(localized: "Working") }
         return [runs, place].compactMap { $0 }.joined(separator: " · ")
     }

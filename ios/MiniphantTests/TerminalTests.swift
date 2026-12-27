@@ -95,6 +95,29 @@ struct TerminalCanvasTests {
         #expect(isAsNew([other, line("ab")], size: 18))
     }
 
+    @Test func aSignOfAProgramIsDrawnAsALetter() {
+        let canvas = TerminalCanvas(frame: CGRect(x: 0, y: 0, width: 200, height: 60))
+        var typeset: [String] = []
+        canvas.typeset = {
+            typeset.append($0.string)
+            return CTLineCreateWithAttributedString($0)
+        }
+        canvas.rows = [line("✳ ⏸1é")]
+        _ = drawn(canvas)
+        #expect(typeset == ["✳\u{FE0E}", "⏸\u{FE0E}", "1", "é"])
+        // Those that are pictures to everybody stay.
+        #expect("🚀⚠️日".map(asLetter) == ["🚀", "⚠️", "日"])
+    }
+
+    @Test func whatIsInSightIsThereToHear() async {
+        let live = LiveTerminal()
+        await live.open({ _, _ in ShrinkingScreen(noHandle: .init()) }, failed: { "\($0)" })
+        let view = TerminalScroll(live: live)
+        view.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        view.show(area: nil, fontSize: TerminalView.defaultSize, ground: .white)
+        #expect(view.accessibilityValue == "one")
+    }
+
     private func drawn(_ canvas: TerminalCanvas) -> Data {
         UIGraphicsImageRenderer(bounds: canvas.bounds).pngData { _ in canvas.draw(canvas.bounds) }
     }
