@@ -366,6 +366,84 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
     assert_eq!(downloaded.unwrap(), Err("the file changed".into()));
 }
 
+/// The id and the channel of the request for a file.
+async fn download(ws: &mut Ws) -> (u64, u32) {
+    let asked = request(ws).await;
+    let Command::Download { channel, .. } = asked.command else {
+        panic!("{:?} instead of a download", asked.command);
+    };
+    (asked.id, channel)
+}
+
+/// A file of `size` bytes still comes whole on the connection, in pieces of
+/// which the last is not a full one.
+async fn still_downloads(client: &Client, ws: &mut Ws, size: usize) {
+    let file: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    let (downloaded, ()) = tokio::join!(client.download("3".into(), "b".into()), async {
+        let (id, channel) = download(ws).await;
+        let size = file.len() as u64;
+        send(ws, &ServerMessage::Download { id, size }).await;
+        for piece in file.chunks(MAX_DATA) {
+            send_data(ws, channel, piece).await;
+        }
+    });
+    assert_eq!(downloaded.unwrap(), Ok(file));
+}
+
+#[tokio::test]
+async fn a_file_that_comes_before_its_size_is_refused() {
+    let hub = Hub::start().await;
+    let client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
+    let mut ws = hub.accept().await;
+
+    let (downloaded, ()) = tokio::join!(client.download("3".into(), "a".into()), async {
+        let (id, channel) = download(&mut ws).await;
+        for _ in 0..2 * GRANT as usize / MAX_DATA {
+            send_data(&mut ws, channel, &[b'x'; MAX_DATA]).await;
+        }
+        // The first thing the hub hears is that, not credit for more.
+        let detach = Command::Detach { channel };
+        assert_eq!(request(&mut ws).await.command, detach);
+        // Too late.
+        let size = 2 * u64::from(GRANT);
+        send(&mut ws, &ServerMessage::Download { id, size }).await;
+    });
+    assert!(
+        matches!(downloaded, Err(Error::Protocol(_))),
+        "{downloaded:?}"
+    );
+
+    // Neither the rest of it nor its size is taken for the next one's.
+    still_downloads(&client, &mut ws, MAX_DATA + 1).await;
+}
+
+#[tokio::test]
+async fn a_file_longer_than_its_size_is_refused() {
+    let hub = Hub::start().await;
+    let client = Client::start(hub.login.clone(), None, Arc::new(Deaf));
+    let mut ws = hub.accept().await;
+
+    for pieces in [&[101][..], &[60, 41]] {
+        let (downloaded, channel) = tokio::join!(client.download("3".into(), "a".into()), async {
+            let (id, channel) = download(&mut ws).await;
+            send(&mut ws, &ServerMessage::Download { id, size: 100 }).await;
+            for &piece in pieces {
+                send_data(&mut ws, channel, &vec![b'x'; piece]).await;
+            }
+            channel
+        });
+        assert!(
+            matches!(downloaded, Err(Error::Protocol(_))),
+            "{pieces:?}: {downloaded:?}"
+        );
+        let detach = Command::Detach { channel };
+        assert_eq!(request(&mut ws).await.command, detach);
+    }
+
+    still_downloads(&client, &mut ws, 100).await;
+    still_downloads(&client, &mut ws, 0).await;
+}
+
 struct Statuses(mpsc::UnboundedSender<Status>);
 
 impl Observer for Statuses {

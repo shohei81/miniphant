@@ -625,7 +625,8 @@ impl Downloads {
             ServerMessage::Download { size, .. } if *size <= MAX_TRANSFER_BYTES => {
                 let file = self.0.get_mut(&channel).expect("found above");
                 file.size = Some(*size);
-                file.data.reserve_exact(*size as usize);
+                let missing = (*size as usize).saturating_sub(file.data.len());
+                file.data.reserve_exact(missing);
                 self.arrived(channel, &[], out);
             }
             ServerMessage::Download { .. } => {
@@ -641,7 +642,9 @@ impl Downloads {
         true
     }
 
-    /// Bytes on a channel that is no terminal's.
+    /// Bytes on a channel that is no terminal's. The hub says how long a file
+    /// is before it sends any of it, and then sends no more than that: so at
+    /// most [`MAX_TRANSFER_BYTES`] are held for one.
     fn arrived(&mut self, channel: u32, bytes: &[u8], out: &mut Outbox<Sink>) {
         let Some(file) = self.0.get_mut(&channel) else {
             return;
@@ -652,8 +655,15 @@ impl Downloads {
             self.0.remove(&channel);
             return;
         }
+        let come = (file.data.len() + bytes.len()) as u64;
+        let Some(left) = file.size.and_then(|size| size.checked_sub(come)) else {
+            out.request(Command::Detach { channel });
+            let error = Error::Protocol("more of a file than the hub announced".into());
+            self.end(channel, Err(error));
+            return;
+        };
         file.data.extend_from_slice(bytes);
-        if file.size.is_some_and(|size| file.data.len() as u64 >= size) {
+        if left == 0 {
             let data = mem::take(&mut file.data);
             self.end(channel, Ok(Ok(data)));
             return;
