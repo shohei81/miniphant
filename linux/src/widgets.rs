@@ -85,6 +85,24 @@ pub fn name(control: &impl IsA<gtk::Accessible>, label: &str) {
     control.update_property(&[gtk::accessible::Property::Label(label)]);
 }
 
+/// Has a screen reader say `text`. Without an accessibility bus GTK gives a
+/// widget its context for tests, which cannot announce: up to GTK 4.22 it
+/// calls a null pointer there, and nobody listens anyway.
+pub fn announce(widget: &impl IsA<gtk::Accessible>, text: &str) {
+    use gtk::glib::translate::{ToGlibPtr, from_glib_full};
+
+    // SAFETY: the widget lives through the call, which hands over a
+    // reference, or null with GTK_A11Y=none; `at_context` does not allow null.
+    let context: Option<gtk::ATContext> = unsafe {
+        from_glib_full(gtk::ffi::gtk_accessible_get_at_context(
+            widget.as_ref().to_glib_none().0,
+        ))
+    };
+    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
+        widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+}
+
 pub fn small_pill(text: &str, kind: Pill) -> gtk::Button {
     let button = pill(text, kind);
     button.add_css_class("small");

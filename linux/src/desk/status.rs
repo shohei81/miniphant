@@ -14,6 +14,7 @@ use super::icon::Icon;
 use super::picker::watch_composing;
 use super::{Callback, Counts, label, set_class, set_or_hide};
 use crate::l10n::tr;
+use crate::widgets;
 
 pub struct StatusBar {
     pub root: gtk::Widget,
@@ -240,8 +241,7 @@ impl StatusBar {
             if self.message.text() != message.text {
                 self.message.set_text(&message.text);
                 // Nobody looks here when something is said.
-                let priority = gtk::AccessibleAnnouncementPriority::Medium;
-                self.message.announce(&message.text, priority);
+                widgets::announce(&self.message, &message.text);
             }
             set_class(&self.message, "error", message.error);
             set_class(&self.message_icon, "error", message.error);

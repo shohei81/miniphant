@@ -482,7 +482,7 @@ mod imp {
                 // A screen reader has only this to know the text by.
                 if state.spoken != Some(cursor.line) && view.has_focus() {
                     state.spoken = Some(cursor.line);
-                    view.announce(&row.line.text, gtk::AccessibleAnnouncementPriority::Medium);
+                    crate::widgets::announce(&*view, &row.line.text);
                 }
             }
 
@@ -1061,7 +1061,9 @@ mod tests {
         window.present();
         let draws = Rc::new(Cell::new(0));
         let settle = |least| {
-            let end = Instant::now() + Duration::from_millis(500);
+            // What is awaited may take long on a busy machine.
+            let wait = Duration::from_millis(if least == 0 { 500 } else { 10_000 });
+            let end = Instant::now() + wait;
             while Instant::now() < end && (least == 0 || draws.get() < least) {
                 glib::MainContext::default().iteration(false);
             }
