@@ -140,6 +140,8 @@ fn writer(agent: &str) -> Writer<'_> {
         watched: true,
         title: "",
         resumed: &[],
+        named: None,
+        seen: None,
     }
 }
 

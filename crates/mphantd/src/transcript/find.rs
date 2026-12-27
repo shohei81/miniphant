@@ -266,6 +266,10 @@ pub(crate) struct Writer<'a> {
     /// What it shows of the conversation that it was just told to go on with,
     /// where nothing else says which one that is.
     pub resumed: &'a [String],
+    /// What it calls the one it shows, or the beginning of that and `…`.
+    pub named: Option<&'a str>,
+    /// When it last showed that of the conversation found before.
+    pub seen: Option<SystemTime>,
 }
 
 pub(super) fn reference(agent: &str, kind: &str, value: &str) -> AgentSession {
@@ -321,7 +325,10 @@ pub(crate) fn find(
     taken: &HashSet<String>,
 ) -> Option<Found> {
     let found = |session, from| Some(Found { session, from });
-    if let Some(noted) = noted(roots, writer) {
+    if let Some(shown) = grok_named(roots, writer) {
+        return found(shown, Some(ConversationFrom::Screen));
+    }
+    if let Some(noted) = noted(roots, writer, current) {
         return found(noted, Some(ConversationFrom::Note));
     }
     if !writer.resumed.is_empty()
@@ -416,7 +423,7 @@ pub(super) fn choose(
 /// `agent/terminal-sessions/<terminal>`, the folder and then the transcript a
 /// line each; Grok Build in `active_sessions.json`; Codex and Antigravity by the
 /// lock they hold.
-fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
+fn noted(roots: &Roots, writer: &Writer, current: Option<&AgentSession>) -> Option<AgentSession> {
     match writer.agent {
         "claude" => {
             #[derive(Deserialize)]
@@ -448,23 +455,7 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
             Some(reference("omp", "path", path)).filter(readable)
         }
         "grok" => {
-            #[derive(Deserialize)]
-            struct Active {
-                session_id: String,
-                pid: u32,
-                opened_at: String,
-            }
-            let home = roots.grok.parent()?.parent()?;
-            let list = fs::read(home.join("active_sessions.json")).ok()?;
-            let list: Vec<Active> = serde_json::from_slice(&list).ok()?;
-            let own = list.into_iter().filter(|active| active.pid == writer.pid);
-            let own = own.filter_map(|active| {
-                let opened: Timestamp = active.opened_at.parse().ok()?;
-                let session = reference("grok", "id", &active.session_id);
-                let is_own = since(opened.try_into().ok()?, writer.started) && readable(&session);
-                is_own.then_some((opened, session))
-            });
-            let own: Vec<(Timestamp, AgentSession)> = own.collect();
+            let own = grok_open(roots, writer)?;
             let (latest, last) = own.last()?;
             if own.len() == 1 {
                 return Some(last.clone());
@@ -472,11 +463,21 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
             // The latest stands last, but it goes back to one that it has open
             // without a word here, and names that in its title only with the next
             // prompt.
-            let back = grok_back(&home.join("logs/unified.jsonl"), writer.pid);
-            let back = back.filter(|(at, _)| at >= latest);
+            let log = roots.grok.parent()?.parent()?.join("logs/unified.jsonl");
+            let went = grok_last(&log, writer.pid).filter(|went| went.at >= *latest);
             let own = own.iter().map(|(_, one)| one);
+            // Its dashboard, and a narrow screen, name none: then it is still the
+            // one that was named last.
+            let seen = writer.seen.and_then(|at| Timestamp::try_from(at).ok());
+            if let Some(seen) = seen.filter(|seen| seen >= latest)
+                && went.as_ref().is_none_or(|went| went.at <= seen)
+                && let Some(still) = own.clone().find(|one| Some(*one) == current)
+            {
+                return Some(still.clone());
+            }
             let mut there = own.clone();
-            let back = back.and_then(|(_, id)| there.find(|one| one.value == id));
+            let back = went.filter(|went| !went.said);
+            let back = back.and_then(|back| there.find(|one| one.value == back.id));
             let named = |one: &&AgentSession| {
                 let title = grok_title(&roots.grok, &one.value);
                 title.is_some_and(|title| names(writer, &title))
@@ -490,9 +491,50 @@ fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
     }
 }
 
-/// The session that `/resume` last took the Grok Build with the process `pid` to,
-/// and when, as its `log` has it. None once something was said since.
-fn grok_back(log: &Path, pid: u32) -> Option<(Timestamp, String)> {
+/// The sessions that the Grok Build of `writer` has open, and since when.
+fn grok_open(roots: &Roots, writer: &Writer) -> Option<Vec<(Timestamp, AgentSession)>> {
+    #[derive(Deserialize)]
+    struct Active {
+        session_id: String,
+        pid: u32,
+        opened_at: String,
+    }
+    let list = roots.grok.parent()?.parent()?.join("active_sessions.json");
+    let list: Vec<Active> = serde_json::from_slice(&fs::read(list).ok()?).ok()?;
+    let own = list.into_iter().filter(|active| active.pid == writer.pid);
+    let own = own.filter_map(|active| {
+        let opened: Timestamp = active.opened_at.parse().ok()?;
+        let session = reference("grok", "id", &active.session_id);
+        let is_own = since(opened.try_into().ok()?, writer.started) && readable(&session);
+        is_own.then_some((opened, session))
+    });
+    Some(own.collect())
+}
+
+/// The one of its open sessions that Grok Build names on its screen, if it is
+/// one alone.
+fn grok_named(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
+    let name = writer.named?;
+    let cut = name.strip_suffix('…');
+    let mut fit = grok_open(roots, writer)?.into_iter().filter(|(_, one)| {
+        let title = grok_title(&roots.grok, &one.value);
+        title.is_some_and(|title| title == name || cut.is_some_and(|cut| title.starts_with(cut)))
+    });
+    let (_, shown) = fit.next()?;
+    fit.next().is_none().then_some(shown)
+}
+
+/// What Grok Build did last of what its log tells.
+struct Went {
+    at: Timestamp,
+    /// The session it was in.
+    id: String,
+    /// Something was said there; else `/resume` went to it.
+    said: bool,
+}
+
+/// What the Grok Build with the process `pid` did last, as its `log` has it.
+fn grok_last(log: &Path, pid: u32) -> Option<Went> {
     /// How much of the log's end is read.
     const END: u64 = 256 << 10;
     const WENT: &str = "session.resume.ended";
@@ -514,8 +556,11 @@ fn grok_back(log: &Path, pid: u32) -> Option<(Timestamp, String)> {
         .filter_map(|line| serde_json::from_slice::<Line>(line).ok())
         .filter(|line| line.pid == pid);
     let last = lines.find(|line| [WENT, SAID].contains(&line.msg.as_str()))?;
-    let went = last.sid.filter(|_| last.msg == WENT)?;
-    Some((last.ts.parse().ok()?, went))
+    Some(Went {
+        at: last.ts.parse().ok()?,
+        id: last.sid?,
+        said: last.msg == SAID,
+    })
 }
 
 /// What Grok Build calls its session `id`.

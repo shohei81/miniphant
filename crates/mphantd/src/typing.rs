@@ -339,6 +339,21 @@ pub(crate) fn resumed<'a>(agent: &str, look: &'a Look, field: &Field) -> Option<
     }
 }
 
+/// What the harness `agent` calls the conversation it shows, in a row above it,
+/// where its title may still have the name of another. A narrow screen has only
+/// the beginning: `say he…`.
+pub(crate) fn named<'a>(agent: &str, look: &'a Look) -> Option<&'a str> {
+    if agent != "grok" {
+        return None;
+    }
+    // ` Fix the build │ main ~/proj    15 / 100k │ ‹ 2/3 › │ [Dashboard]`, with
+    // the number of the session since the dashboard was open for the first time.
+    let top = look.rows.iter().find(|row| !row.is_empty())?;
+    let (about, _) = top.rsplit_once(" │ ‹ ")?;
+    let (name, _) = about.rsplit_once(" │ ")?;
+    Some(name.trim_start())
+}
+
 /// A row that is a horizontal rule, perhaps with a word in it.
 fn rule(row: &str) -> bool {
     let line = |c: char| matches!(c, '─' | '▔');

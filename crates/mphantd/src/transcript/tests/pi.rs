@@ -119,6 +119,8 @@ fn the_conversation_of_a_pi_started_by_hand_is_the_one_written_in_its_folder() {
             watched: false,
             title: "",
             resumed: &[],
+            named: None,
+            seen: None,
         };
         find(roots, &writer, None, &nobody).map(|found| found.session.value)
     };

@@ -47,7 +47,12 @@ this order the hub takes
    opencode and Codex put its name into their title. Grok Build does, too, which
    tells apart those it has open, but only with the next prompt: which of them
    `/resume` went back to stands in `~/.grok/logs/unified.jsonl` before
-   (`session.resume.ended`, with the `sid`), about a second later;
+   (`session.resume.ended`, with the `sid`), about a second later. Of its dashboard
+   nothing is written there, but once that was open the top row names the session,
+   and the number it has: `Fix the build │ main ~/proj … ‹ 2/3 › │ [Dashboard]`. What
+   it names there counts before everything else. A narrow terminal has no room for
+   the name, and the dashboard shows none: the one named last stays until something
+   newer is known;
 5. the newest transcript in the agent's own directory for that working
    folder, written since the program started and not taken by another session.
 
@@ -59,7 +64,8 @@ there its title tells.
 So an agent you started by hand in a shell has a conversation too. The user's own
 configuration is not touched. What `/resume` chose shows at once. It does so only
 with the next prompt in a pi started by hand where two conversations end the same,
-and in Grok Build when it goes back to one through its dashboard, not `/resume`.
+and in Grok Build when it goes back through its dashboard to one of two with the
+same name, or in a terminal too narrow for the name.
 
 ## The formats
 

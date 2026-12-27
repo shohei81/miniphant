@@ -185,6 +185,8 @@ pub(super) struct Agent {
     found: Option<AgentSession>,
     /// What it showed of the conversation it was last told to go on with.
     resumed: Vec<String>,
+    /// When it last showed the name of the one it has.
+    named: Option<SystemTime>,
     /// The subagents of the one it has.
     pub crew: Option<Crew>,
     /// The conversation that is known to have something of the user's in it.
@@ -241,6 +243,7 @@ impl Agent {
             found_from: ConversationFrom::Earlier,
             found: None,
             resumed: Vec::new(),
+            named: None,
             crew: None,
             kept: None,
             turn: None,
@@ -1075,7 +1078,11 @@ impl Live {
         if !agent.chats() || agent.hooked.is_some() {
             return None;
         }
+        let at = SystemTime::now();
+        let look = self.sees();
+        let named = typing::named(agent.known.name, &look).filter(|_| !self.screen.updating());
         Some(Search {
+            at,
             agent: agent.known.name,
             pid: agent.pid,
             started: agent.started,
@@ -1089,7 +1096,9 @@ impl Live {
                 .title()
                 .and_then(|title| clean(title, Some(agent.known)))
                 .unwrap_or_default(),
-            resumed: self.resumed(agent).unwrap_or_default(),
+            resumed: self.resumed(agent, &look).unwrap_or_default(),
+            named: named.map(str::to_owned),
+            seen: agent.named,
             cwd: agents::folder(agent.pid)?,
             current: agent.found.clone(),
         })
@@ -1097,10 +1106,9 @@ impl Live {
 
     /// What `agent` shows of a conversation that it was told to go on with,
     /// unless that was looked for before.
-    fn resumed(&self, agent: &Agent) -> Option<Vec<String>> {
-        let look = self.sees();
-        let field = self.read(&look);
-        let shown = typing::resumed(agent.known.name, &look, &field)?;
+    fn resumed(&self, agent: &Agent, look: &typing::Look) -> Option<Vec<String>> {
+        let field = self.read(look);
+        let shown = typing::resumed(agent.known.name, look, &field)?;
         let new = shown != agent.resumed && !self.screen.updating();
         new.then(|| shown.to_vec())
     }
@@ -1115,6 +1123,11 @@ impl Live {
             agent.resumed.clone_from(&search.resumed);
         }
         if let Some(found) = found {
+            if search.named.is_some() && found.from == Some(ConversationFrom::Screen) {
+                agent.named = Some(search.at);
+            } else if agent.found.as_ref() != Some(&found.session) {
+                agent.named = None;
+            }
             agent.found = Some(found.session);
             agent.found_from = found.from.unwrap_or(agent.found_from);
         }
@@ -1303,6 +1316,7 @@ fn unsigned(title: &str) -> &str {
 
 /// An agent whose conversation is looked for.
 pub(super) struct Search {
+    at: SystemTime,
     agent: &'static str,
     pid: u32,
     started: SystemTime,
@@ -1313,6 +1327,8 @@ pub(super) struct Search {
     watched: bool,
     title: String,
     resumed: Vec<String>,
+    named: Option<String>,
+    seen: Option<SystemTime>,
     cwd: PathBuf,
     current: Option<AgentSession>,
 }
@@ -1332,6 +1348,8 @@ impl Search {
             watched: self.watched,
             title: &self.title,
             resumed: &self.resumed,
+            named: self.named.as_deref(),
+            seen: self.seen,
         };
         transcript::find(roots, &writer, self.current.as_ref(), taken)
     }
