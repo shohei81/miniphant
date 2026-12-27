@@ -32,6 +32,15 @@ pub(super) fn half_a_page(window: Option<WindowId>, command: &str) -> Effect {
     }
 }
 
+/// All it asks stands in its title.
+fn says_nothing(question: &Question) -> bool {
+    question.text.trim().is_empty()
+        && question
+            .code
+            .as_ref()
+            .is_none_or(|code| code.trim().is_empty())
+}
+
 /// How many messages are remembered for each session.
 const SENT: usize = 50;
 /// How long after the last typed key a question takes keys as its answer.
@@ -318,6 +327,9 @@ impl Desk {
                 .is_some_and(|(new, old)| same_list(new, old));
             if !is_same_list {
                 terminal.chosen = 0;
+            }
+            if !is_same_list {
+                terminal.read = None;
             }
             // Nothing is approved with the first key that is not all there.
             terminal.whole = question.as_ref().is_some_and(|question| question.cut);
@@ -1461,9 +1473,11 @@ impl Desk {
         let question = self.question_shown(self.pane());
         let count = question.map_or(0, |question| question.choices.len() as u32);
         let is_cut = question.is_some_and(|question| question.cut);
+        let says_nothing = question.is_some_and(says_nothing);
         let Some(terminal) = self.terminals.get_mut(session) else {
             return false;
         };
+        let is_read = terminal.read == Some(true) || says_nothing;
         if terminal.answered.is_some() {
             return true;
         }
@@ -1484,6 +1498,11 @@ impl Desk {
                 terminal.chosen = to.saturating_sub(offers);
             }
             "card.answer" if is_whole => self.pane_mut().by_hand = true,
+            // What is out of sight is read before it is allowed.
+            "card.answer" if !is_read => out.push(Effect::ScrollCard {
+                window: Some(self.layout.focus()),
+                by: Scroll::HalfPages(2),
+            }),
             "card.answer" => {
                 let chosen = terminal.chosen;
                 self.answer(chosen, out);
@@ -1506,6 +1525,41 @@ impl Desk {
         true
     }
 
+    /// Whether the end of what [`crate::Window::question`] is about is on show,
+    /// to be told whenever its card was laid out or scrolled, with its
+    /// [`QuestionCard::ask`]. Once it was, `<CR>` gives the chosen answer, and
+    /// before it reads on. True when that changes what is drawn.
+    pub fn set_card_view(&mut self, window: WindowId, ask: &str, ends: bool) -> bool {
+        let session = self
+            .panes
+            .get(&window)
+            .and_then(|pane| pane.content.session());
+        let Some(terminal) = session.cloned().and_then(|of| self.terminals.get_mut(&of)) else {
+            return false;
+        };
+        let is_it = terminal
+            .question
+            .as_ref()
+            .is_some_and(|question| question.seen == ask);
+        // What was read once stays so.
+        if !is_it || terminal.read == Some(true) || terminal.read == Some(ends) {
+            return false;
+        }
+        let was = terminal.read.replace(ends);
+        !(was.is_none() && ends)
+    }
+
+    /// `<CR>` reads on.
+    pub(super) fn reads_on(&self, pane: &Pane) -> bool {
+        let question = self.question_shown(pane);
+        let terminal = self.chat_terminal(pane);
+        question.is_some_and(|question| !says_nothing(question))
+            && terminal.is_some_and(|one| {
+                let offers = one.whole && question.is_some_and(|question| question.cut);
+                one.read == Some(false) && !offers
+            })
+    }
+
     pub(super) fn scroll_keys(&self) -> ScrollKeys {
         let shown = |command| {
             let keys = self.keymap.key_of(Scope::Card, command);
@@ -1514,6 +1568,7 @@ impl Desk {
         ScrollKeys {
             down: shown("card.half_down"),
             up: shown("card.half_up"),
+            on: String::new(),
         }
     }
 
@@ -1862,7 +1917,16 @@ impl Desk {
                 .collect(),
             chosen: chosen.min(question.choices.len() as u32 - 1),
             writing: self.writes_own(pane),
-            scroll_keys: self.scroll_keys(),
+            ask: question.seen.clone(),
+            scroll_keys: ScrollKeys {
+                on: if self.reads_on(pane) {
+                    let keys = self.keymap.key_of(Scope::Card, "card.answer");
+                    keys.map_or(String::new(), |keys| symbols(keys, self.mac))
+                } else {
+                    String::new()
+                },
+                ..self.scroll_keys()
+            },
         })
     }
 

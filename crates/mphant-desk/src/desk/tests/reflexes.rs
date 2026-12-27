@@ -375,3 +375,47 @@ fn the_list_of_a_new_split_lets_the_window_keys_through() {
     app.keys("<CR>");
     assert_eq!(app.shown().windows.len(), 2);
 }
+
+#[test]
+fn enter_reads_on_before_it_allows_what_was_not_on_show() {
+    let mut app = asked();
+    app.cut_off = true;
+    app.lays_out();
+    pauses(&mut app);
+    let label = |app: &App| {
+        let keys = app.shown().status.moment;
+        let enter = keys.into_iter().find(|key| key.command == "card.answer");
+        enter.expect("Enter is named").text
+    };
+    let page = [Effect::ScrollCard {
+        window: Some(app.focus()),
+        by: crate::Scroll::HalfPages(2),
+    }];
+    assert_eq!(label(&app), "read on");
+    assert_eq!(app.window().question.unwrap().scroll_keys.on, "↩");
+    assert_eq!(app.keys("<CR>"), page);
+    // Another answer that is marked is not given either.
+    assert_eq!(app.keys("j<CR>"), page);
+    assert_eq!(app.window().question.unwrap().chosen, 1);
+    app.keys("k");
+    // The end of it comes into view, and may go out of it again.
+    app.cut_off = false;
+    app.lays_out();
+    app.cut_off = true;
+    app.lays_out();
+    assert_eq!(label(&app), "give it");
+    assert_eq!(app.window().question.unwrap().scroll_keys.on, "");
+    assert!(matches!(app.keys("<CR>"), [Effect::Answer { .. }]));
+    // The next one is read anew; before it was laid out nothing is allowed.
+    let mut app = asked();
+    pauses(&mut app);
+    app.cut_off = true;
+    let key = key::parse("<CR>").unwrap()[0];
+    assert_eq!(app.desk.key(key, 0).effects, page);
+    // What was laid out before says nothing of this one.
+    let window = app.focus();
+    assert!(!app.desk.set_card_view(window, "another", true));
+    assert_eq!(app.keys("<CR>"), page);
+    // A number is meant for its answer.
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+}

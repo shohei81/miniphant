@@ -459,6 +459,9 @@ struct Terminal {
     /// Where not all of it is here: the offer to show it is chosen, and no
     /// answer.
     whole: bool,
+    /// Whether the end of what it is about was on show; none until the app has
+    /// laid it out.
+    read: Option<bool>,
     /// The user writes his own words for the chosen answer.
     writing: bool,
     /// Those words, also while he looks at the other answers.

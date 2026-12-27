@@ -43,6 +43,8 @@ struct App {
     /// What the last call asked for.
     effects: Vec<Effect>,
     wait_ms: Option<u32>,
+    /// What a question is about is longer than its card.
+    cut_off: bool,
 }
 
 /// `mac` has an agent `1`, a shell `2` and an agent that waits, `3`; `lab` an
@@ -169,6 +171,7 @@ impl App {
             got: Vec::new(),
             effects: Vec::new(),
             wait_ms: None,
+            cut_off: false,
         };
         app.machines(machines());
         app.desk.set_start_options("m1", options());
@@ -265,6 +268,7 @@ impl App {
     }
 
     fn press(&mut self, key: Key) {
+        self.lays_out();
         let event = self.pressed.len() as u64;
         self.pressed.push(key);
         let window = self.focus();
@@ -273,6 +277,15 @@ impl App {
             self.reach(window, key);
         }
         self.take(response);
+    }
+
+    /// The card of a question is drawn.
+    fn lays_out(&mut self) {
+        let window = self.window();
+        if let Some(question) = window.question {
+            self.desk
+                .set_card_view(window.id, &question.ask, !self.cut_off);
+        }
     }
 
     /// Nothing happens for as long as the desk wanted to wait.
@@ -302,6 +315,7 @@ impl App {
     }
 
     fn runs(&mut self, command: &str) -> &[Effect] {
+        self.lays_out();
         let response = self.desk.run(command);
         self.take(response);
         &self.effects

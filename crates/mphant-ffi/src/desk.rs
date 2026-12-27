@@ -1498,6 +1498,9 @@ pub struct DeskQuestionCard {
     /// The user writes his own words for the chosen answer:
     /// [`DeskWindow::composer`] is the field for them, below it.
     pub writing: bool,
+    /// Which question it is, for [`Desk::set_card_view`].
+    #[uniffi(default = "")]
+    pub ask: String,
     pub scroll_keys: DeskScrollKeys,
 }
 
@@ -1507,6 +1510,10 @@ pub struct DeskQuestionCard {
 pub struct DeskScrollKeys {
     pub down: String,
     pub up: String,
+    /// What reads on before it gives the chosen answer, while the end of it was
+    /// not on show yet: this goes before the others. Empty once it was.
+    #[uniffi(default = "")]
+    pub on: String,
 }
 
 #[uniffi::remote(Record)]
@@ -2501,6 +2508,14 @@ impl Desk {
     /// leave the view. Until then a line counts as high as a terminal's.
     pub fn set_view(&self, window: u32, top: u32, rows: u32) {
         self.desk().set_view(window, top, rows);
+    }
+
+    /// Whether the end of what [`DeskWindow::question`] is about is on show, to
+    /// be told whenever its card was laid out or scrolled, with its
+    /// [`DeskQuestionCard::ask`]. Once it was, Return gives the chosen answer,
+    /// and before it reads on. True when that changes what is drawn.
+    pub fn set_card_view(&self, window: u32, ask: &str, ends: bool) -> bool {
+        self.desk().set_card_view(window, ask, ends)
     }
 
     /// What the hub says of a session's terminal changed.

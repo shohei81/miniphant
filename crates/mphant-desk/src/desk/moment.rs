@@ -328,6 +328,8 @@ impl Desk {
                 ),
                 if is_whole {
                     ("card.answer", "<CR>", "show all", "全体を表示")
+                } else if self.reads_on(self.pane()) {
+                    ("card.answer", "<CR>", "read on", "続きを読む")
                 } else {
                     ("card.answer", "<CR>", "give it", "決定")
                 },

@@ -467,7 +467,7 @@ show it, which is chosen first.
 | `1` `2` `3` `4` `5` `6` `7` `8` `9` | `card.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` | Give that answer |
 | `j` `<Down>` `<C-n>` `k` `<Up>` `<C-p>` | `card.next` `.previous` | Choose one |
 | `<C-d>` `<PageDown>` `<C-u>` `<PageUp>` | `card.half_down` `.half_up` | Half a page down or up, where the command or the text is too long to be on show at once |
-| `<CR>` | `card.answer` | Give the one chosen |
+| `<CR>` | `card.answer` | Give the one chosen; before all of what is asked was on show, read on by a page |
 | `<Tab>` | `card.dialog` | The agent's own dialog instead |
 | `y` `n` | `card.yes` `.no` | Where it is about your devices |
 | `b` `m` | `card.both` `.own` | Where that is offered: let both in; it is one of mine |

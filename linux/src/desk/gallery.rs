@@ -595,6 +595,7 @@ fn question(agent: &str, icon: &str, kind: QuestionKind) -> QuestionCard {
         choices: Vec::new(),
         chosen: 0,
         writing: false,
+        ask: String::new(),
         scroll_keys: scroll_keys(),
     }
 }
@@ -641,6 +642,7 @@ fn scroll_keys() -> ScrollKeys {
     ScrollKeys {
         down: "^d".into(),
         up: "^u".into(),
+        on: String::new(),
     }
 }
 

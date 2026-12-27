@@ -1649,6 +1649,8 @@ pub struct QuestionCard {
     /// The user writes his own words for the chosen answer:
     /// [`Window::composer`] is the field for them, below it.
     pub writing: bool,
+    /// Which question it is, for [`crate::Desk::set_card_view`].
+    pub ask: String,
     pub scroll_keys: ScrollKeys,
 }
 
@@ -1658,6 +1660,9 @@ pub struct QuestionCard {
 pub struct ScrollKeys {
     pub down: String,
     pub up: String,
+    /// What reads on before it gives the chosen answer, while the end of it was
+    /// not on show yet: this goes before the others. Empty once it was.
+    pub on: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
