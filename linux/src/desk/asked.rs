@@ -79,13 +79,9 @@ impl Asked {
         others.set_parent(&card);
         let weak = card.downgrade();
         let tells = move || {
-            // It changes while the card is laid out.
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(card) = weak.upgrade() {
-                    card.tell();
-                }
-            });
+            if let Some(card) = weak.upgrade() {
+                card.tell_soon();
+            }
         };
         for place in [about.vadjustment(), answers.vadjustment()] {
             let moved = tells.clone();
@@ -122,6 +118,23 @@ impl Asked {
             self.imp().keys.replace(keys.clone());
             self.tell();
         }
+    }
+
+    /// Which question it is now, for [`on_view`](Self::on_view).
+    pub fn set_ask(&self, ask: &str) {
+        let imp = self.imp();
+        if *imp.ask.borrow() != ask {
+            imp.ask.replace(ask.to_owned());
+            // How it lies now is how the last one lay.
+            imp.laid.set(false);
+            self.queue_allocate();
+        }
+    }
+
+    /// Told with the question whether the end of what it is about is on show,
+    /// whenever it was laid out or scrolled.
+    pub fn on_view(&self, action: impl Fn(&str, bool) + 'static) {
+        *self.imp().on_view.borrow_mut() = Some(Box::new(action));
     }
 
     /// Something else is asked.
@@ -204,6 +217,22 @@ impl Asked {
         }
     }
 
+    /// It changes while the card is laid out.
+    fn tell_soon(&self) {
+        let weak = self.downgrade();
+        glib::idle_add_local_once(move || {
+            let Some(card) = weak.upgrade() else { return };
+            card.tell();
+            let imp = card.imp();
+            if imp.laid.get()
+                && let Some(tell) = &*imp.on_view.borrow()
+            {
+                let ends = hidden(&card.parts().about) == 0;
+                tell(&imp.ask.borrow(), ends);
+            }
+        });
+    }
+
     fn tell(&self) {
         let parts = self.parts();
         let keys = self.imp().keys.borrow();
@@ -216,7 +245,7 @@ impl Asked {
             parts.others.set_text(others);
         }
         let lines = (hidden(&parts.about) + LINE - 1) / LINE;
-        let (text, key) = match lines {
+        let (mut text, mut key) = match lines {
             0 => (tr("The end", "ここまで").to_owned(), &keys.up),
             1 => (tr("1 more line", "あと1行").to_owned(), &keys.down),
             _ => (
@@ -224,6 +253,10 @@ impl Asked {
                 &keys.down,
             ),
         };
+        if lines > 0 && !keys.on.is_empty() {
+            text = tr(format!("read on · {text}"), format!("続きを読む · {text}"));
+            key = &keys.on;
+        }
         if parts.says.text() == text && *self.imp().told.borrow() == *key {
             return;
         }
@@ -303,6 +336,9 @@ impl Heights {
 mod imp {
     use super::*;
 
+    /// What it is about, and whether the end of that is on show.
+    pub type OnView = Box<dyn Fn(&str, bool)>;
+
     pub struct Parts {
         pub about: gtk::ScrolledWindow,
         pub more: gtk::Button,
@@ -321,6 +357,10 @@ mod imp {
         pub keys: RefCell<ScrollKeys>,
         /// The key the sign has.
         pub told: RefCell<String>,
+        pub ask: RefCell<String>,
+        /// It was laid out since that is asked.
+        pub laid: Cell<bool>,
+        pub on_view: RefCell<Option<OnView>>,
     }
 
     #[glib::object_subclass]
@@ -393,6 +433,8 @@ mod imp {
             if let (Some(foot), Some(tall)) = (&*self.foot.borrow(), heights.foot) {
                 put(foot, tall, 0);
             }
+            self.laid.set(true);
+            card.tell_soon();
         }
     }
 }
@@ -589,6 +631,67 @@ mod tests {
         answers: 90,
         foot: Some(20),
     };
+
+    /// Until nothing is left to lay out.
+    fn settle() {
+        let context = glib::MainContext::default();
+        let mut quiet = std::time::Instant::now();
+        while quiet.elapsed().as_millis() < 200 {
+            if context.iteration(false) {
+                quiet = std::time::Instant::now();
+            }
+        }
+    }
+
+    #[gtk::test]
+    fn it_is_told_once_the_end_of_what_is_asked_was_on_show() {
+        let words = gtk::Label::new(None);
+        words.set_text(&"A line of a long command\n".repeat(60));
+        let answers = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        answers.append(&gtk::Label::new(Some("Yes")));
+        let card = Asked::new(&words, &answers, [14, 14, 12]);
+        let told = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let tells = told.clone();
+        card.on_view(move |ask, ends| {
+            let now = (ask.to_owned(), ends);
+            if tells.borrow().last() != Some(&now) {
+                tells.borrow_mut().push(now);
+            }
+        });
+        let keys = |on: &str| ScrollKeys {
+            down: "^d".into(),
+            up: "^u".into(),
+            on: on.into(),
+        };
+        card.set_ask("a");
+        card.set_keys(&keys("↩"));
+        let window = gtk::Window::new();
+        window.set_default_size(420, 400);
+        window.set_child(Some(&Over::new(&card)));
+        window.present();
+        settle();
+        assert_eq!(told.take(), [("a".to_owned(), false)]);
+        let says = card.parts().says.text();
+        assert!(says.starts_with("read on · "), "{says}");
+        assert_eq!(*card.imp().told.borrow(), "↩");
+        card.scroll(Scroll::HalfPages(2));
+        settle();
+        assert_eq!(told.take(), [("a".to_owned(), false)]);
+        card.scroll(Scroll::Bottom);
+        card.set_keys(&keys(""));
+        settle();
+        assert_eq!(told.take(), [("a".to_owned(), true)]);
+        // The next one is laid out anew before anything is said of it.
+        card.set_ask("b");
+        card.begin();
+        settle();
+        assert_eq!(told.take(), [("b".to_owned(), false)]);
+        words.set_text("rm x");
+        card.set_ask("c");
+        settle();
+        assert_eq!(told.take(), [("c".to_owned(), true)]);
+        window.destroy();
+    }
 
     #[test]
     fn a_long_question_leaves_the_answers_their_room() {

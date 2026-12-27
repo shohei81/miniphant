@@ -210,6 +210,11 @@ impl Talk {
     }
 
     /// Scrolls what the agent asks about.
+    /// See [`Asked::on_view`].
+    pub fn on_card_view(&self, action: impl Fn(&str, bool) + 'static) {
+        self.question.root.on_view(action);
+    }
+
     pub fn scroll_card(&self, by: Scroll) {
         self.question.root.scroll(by);
     }

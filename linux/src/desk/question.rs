@@ -171,6 +171,7 @@ impl QuestionCard {
             gtk::accessible::Property::Description(&about),
         ]);
         self.root.set_keys(&card.scroll_keys);
+        self.root.set_ask(&card.ask);
         if old.as_ref().is_none_or(|old| {
             (&old.title, &old.text, &old.code) != (&card.title, &card.text, &card.code)
         }) {

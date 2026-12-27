@@ -835,6 +835,15 @@ impl App {
             }
         });
         let weak = Rc::downgrade(self);
+        talk.on_card_view(move |ask, ends| {
+            if let Some(app) = weak.upgrade() {
+                let changes = app.desk.borrow_mut().set_card_view(window, ask, ends);
+                if changes {
+                    app.show();
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
         talk.on_whole(move || {
             if let Some(app) = weak.upgrade() {
                 app.run("card.dialog");
