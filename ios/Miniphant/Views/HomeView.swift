@@ -25,22 +25,27 @@ struct HomeView: View {
 
     var body: some View {
         if model.machines.isEmpty {
-            EmptyPage(
-                symbol: .server, title: "No machines yet",
-                detail: String(
-                    localized:
-                        "Add the machine your agents run on, with the code it shows or over SSH.")
-            ) {
-                Button {
-                    model.path.append(.addMachine(nil))
-                } label: {
-                    HStack(spacing: Space.x8) {
-                        Icon(.plus)
-                        Text("Add a machine")
+            VStack(spacing: Space.x12) {
+                NewsCards(model: model).padding(.horizontal, Space.x16)
+                EmptyPage(
+                    symbol: .server, title: "No machines yet",
+                    detail: String(
+                        localized:
+                            "Add the machine your agents run on, with the code it shows or over SSH."
+                    )
+                ) {
+                    Button {
+                        model.path.append(.addMachine(nil))
+                    } label: {
+                        HStack(spacing: Space.x8) {
+                            Icon(.plus)
+                            Text("Add a machine")
+                        }
                     }
+                    .buttonStyle(.pill(.primary))
                 }
-                .buttonStyle(.pill(.primary))
             }
+            .padding(.top, Space.x8)
         } else {
             list
         }
@@ -52,7 +57,10 @@ struct HomeView: View {
                 FieldBox(placeholder: "Search", text: $query, searches: true)
                     .padding(.top, Space.x4)
                 filters.padding(.top, Space.x12).padding(.bottom, Space.x4)
-                if let failure = dialogs.failure { ErrorLine(text: failure).padding(.top, Space.x8) }
+                if let failure = dialogs.failure {
+                    ErrorLine(text: failure).padding(.top, Space.x8)
+                }
+                NewsCards(model: model).padding(.top, Space.x8)
                 CameAlongCards(model: model).padding(.top, Space.x8)
                 if showsWaiting { needsYou }
                 if model.shown.isEmpty {
@@ -85,7 +93,9 @@ struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Space.x6) {
                     ForEach(SessionFilter.allCases, id: \.self) { filter in
-                        Chip(label: String(localized: filter.title), selected: self.filter == filter) {
+                        Chip(
+                            label: String(localized: filter.title), selected: self.filter == filter
+                        ) {
                             self.filter = filter
                         }
                     }
@@ -225,13 +235,17 @@ struct HomeView: View {
             PinButton(session: session, machine: machine, dialogs: dialogs).disabled(!controls)
             // A shell is its terminal already.
             if session.chat {
-                Button("Terminal", symbol: .squareTerminal) { openShell(beside: session, on: machine) }
-                    .disabled(!controls)
+                Button("Terminal", symbol: .squareTerminal) {
+                    openShell(beside: session, on: machine)
+                }
+                .disabled(!controls)
             }
             Button("Changes", symbol: .fileDiff) { model.path += [.session(ref), .changes(ref)] }
             Section {
                 Button("Rename", symbol: .pencil) { dialogs.rename(session, on: machine) }
-                Button("Close", symbol: .x, role: .destructive) { dialogs.close(session, on: machine) }
+                Button("Close", symbol: .x, role: .destructive) {
+                    dialogs.close(session, on: machine)
+                }
             }
             .disabled(!controls)
         }
@@ -244,24 +258,32 @@ struct HomeView: View {
                 }
                 .modifier(SwipeTint(\.accent))
                 if session.chat {
-                    Button { openShell(beside: session, on: machine) } label: {
+                    Button {
+                        openShell(beside: session, on: machine)
+                    } label: {
                         Image(symbol: .squareTerminal).accessibilityLabel("Terminal")
                     }
                     .modifier(SwipeTint(\.secondary))
                 }
             }
-            Button { model.path += [.session(ref), .changes(ref)] } label: {
+            Button {
+                model.path += [.session(ref), .changes(ref)]
+            } label: {
                 Image(symbol: .fileDiff).accessibilityLabel("Changes")
             }
             .modifier(SwipeTint(\.secondary))
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if controls {
-                Button { dialogs.close(session, on: machine) } label: {
+                Button {
+                    dialogs.close(session, on: machine)
+                } label: {
                     Image(symbol: .x).accessibilityLabel("Close")
                 }
                 .modifier(SwipeTint(\.danger))
-                Button { dialogs.rename(session, on: machine) } label: {
+                Button {
+                    dialogs.rename(session, on: machine)
+                } label: {
                     Image(symbol: .pencil).accessibilityLabel("Rename")
                 }
                 .modifier(SwipeTint(\.secondary))

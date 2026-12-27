@@ -52,6 +52,9 @@ final class AppModel {
     /// without a word.
     private(set) var unannounced: [UUID: [UUID]] = [:]
 
+    /// The user's other devices, and the machines that come and go with them.
+    @ObservationIgnored let devices: UserDevices
+
     /// This phone's own end of the way to every machine.
     @ObservationIgnored private let device: Device
     /// Why the key machines are to know it by could not be kept: nothing can
@@ -106,17 +109,31 @@ final class AppModel {
         preferences = Preferences(defaults)
         planner = NotificationPlanner(
             enabled: preferences.notified, words: speaksJapanese ? .japanese : .english)
-        (device, keyFailure) = Self.makeDevice()
+        let (device, circle, keyFailure) = Self.makeDevice()
+        (self.device, self.keyFailure) = (device, keyFailure)
         drafts = preferences.drafts.mapValues { Draft($0) }
         let kept =
             defaults.data(forKey: Self.machinesKey)
             .flatMap { try? JSONDecoder().decode([MachineRecord].self, from: $0) } ?? []
-        for record in kept {
+        let logins = kept.map { SecretStore.logins.text($0.id) }
+        // Before the first connection: a machine is told whose device this is.
+        devices = UserDevices(defaults: defaults) { state in
+            // What could not be read is not to be written over.
+            if keyFailure == nil { try? SecretStore.circle.save(state, for: SecretStore.only) }
+        } open: { sink in
+            Circle(
+                device: device, own: OwnDevice(name: UIDevice.current.name, kind: Self.kind),
+                saved: circle,
+                machineIds: logins.compactMap { $0.flatMap(storedMachineId(login:)) }, sink: sink)
+        }
+        devices.machines = self
+        devices.onJoining = { [weak self] in self?.noteJoining() }
+        for (record, login) in zip(kept, logins) {
             records[record.id] = record
-            let login = record.off == true || record.ssh != nil ? nil : SecretStore.logins.text(record.id)
             let machine = HubSession(
-                id: record.id, customName: record.name, login: login, device: device,
-                delegate: PhoneSession())
+                id: record.id, customName: record.name,
+                login: record.off == true || record.ssh != nil ? nil : login, device: device,
+                delegate: PhoneSession(devices: devices))
             observe(machine)
             machines.append(machine)
             if record.off != true, record.ssh != nil { signIn(to: machine) }
@@ -129,18 +146,22 @@ final class AppModel {
         watchNetwork()
     }
 
-    /// With the key it has had since the app first ran here.
-    private static func makeDevice() -> (Device, (any Error)?) {
-        // There is only this one key, so it needs no id of its own.
-        let id = UUID(uuid: UUID_NULL)
+    /// With the key it has had since the app first ran here, and what was kept
+    /// of the user's devices.
+    private static func makeDevice() -> (Device, circle: String?, (any Error)?) {
         do {
-            if let key = try SecretStore.device.find(id) { return (try Device(key: key), nil) }
+            if let key = try SecretStore.device.find(SecretStore.only) {
+                let circle = try SecretStore.circle.find(SecretStore.only)
+                return (
+                    try Device(key: key), circle.map { String(decoding: $0, as: UTF8.self) }, nil
+                )
+            }
             let key = generateDeviceKey()
-            try SecretStore.device.save(key, for: id)
-            return (try Device(key: key), nil)
+            try SecretStore.device.save(key, for: SecretStore.only)
+            return (try Device(key: key), nil, nil)
         } catch {
             // A key just made is one.
-            return (try! Device(key: generateDeviceKey()), error)
+            return (try! Device(key: generateDeviceKey()), nil, error)
         }
     }
 
@@ -241,7 +262,7 @@ final class AppModel {
     }
 
     /// `14:05`, `Tuesday`, `3 Dec`: as exact as it matters.
-    private static func since(_ date: Date) -> String {
+    nonisolated static func since(_ date: Date) -> String {
         let days = Calendar.current.dateComponents([.day], from: date, to: .now).day ?? 0
         return if Calendar.current.isDateInToday(date) {
             date.formatted(date: .omitted, time: .shortened)
@@ -256,7 +277,7 @@ final class AppModel {
     func symbol(of machine: HubSession) -> Symbol { ssh(of: machine) == nil ? .laptop : .server }
 
     /// What tells it from every other, also while it is off.
-    private func machineId(of machine: HubSession) -> String? {
+    func machineId(of machine: HubSession) -> String? {
         machine.machineId
             ?? SecretStore.logins.text(machine.id).flatMap(storedMachineId(login:))
             ?? records[machine.id]?.machine
@@ -287,7 +308,10 @@ final class AppModel {
         ) {
             try await device.enroll(link: link, name: UIDevice.current.name, kind: Self.kind)
         }
-        return try add(enrolled)
+        let isNew = entry(of: enrolled.machineId) == nil
+        let machine = try add(enrolled)
+        if isNew { devices.userAdded(enrolled.machineId) }
+        return machine
     }
 
     /// Asks iOS whether it is why a machine is not reached.
@@ -329,7 +353,7 @@ final class AppModel {
             let name = ownName(for: enrolled.machine)
             let machine = HubSession(
                 id: id, customName: name, login: enrolled.login, device: device,
-                delegate: PhoneSession())
+                delegate: PhoneSession(devices: devices))
             append(
                 machine,
                 record: MachineRecord(
@@ -363,12 +387,15 @@ final class AppModel {
         guard let replaced else {
             let name = name ?? ownName(for: joined.machine)
             let machine = HubSession(
-                id: id, customName: name, login: nil, device: device, delegate: PhoneSession())
+                id: id, customName: name, login: nil, device: device,
+                delegate: PhoneSession(devices: devices))
             append(
                 machine,
                 record: MachineRecord(
-                    id: id, name: name, known: joined.machine, machine: joined.machineId, ssh: access))
+                    id: id, name: name, known: joined.machine, machine: joined.machineId,
+                    ssh: access))
             signIn(to: machine)
+            devices.userAdded(joined.machineId)
             return machine
         }
         replaced.disconnect()
@@ -418,7 +445,9 @@ final class AppModel {
         }
     }
 
-    private func arrived(_ name: String, with machine: HubSession, _ change: (inout Arrival) -> Void) {
+    private func arrived(
+        _ name: String, with machine: HubSession, _ change: (inout Arrival) -> Void
+    ) {
         guard let at = arrivals[machine.id]?.firstIndex(where: { $0.name == name }) else { return }
         change(&arrivals[machine.id]![at])
     }
@@ -497,7 +526,9 @@ final class AppModel {
     }
 
     private func signIn(to machine: HubSession) {
-        guard let access = ssh(of: machine), let login = SecretStore.logins.text(machine.id) else { return }
+        guard let access = ssh(of: machine), let login = SecretStore.logins.text(machine.id) else {
+            return
+        }
         signingIn.insert(machine.id)
         Task {
             defer { signingIn.remove(machine.id) }
@@ -540,7 +571,14 @@ final class AppModel {
         saveRecords()
     }
 
+    /// Takes the machine off this phone alone.
     func remove(_ machine: HubSession) {
+        let id = machineId(of: machine)
+        drop(machine)
+        if let id { devices.forget(id) }
+    }
+
+    private func drop(_ machine: HubSession) {
         machine.disconnect()
         kept.forget(machine.id)
         plan { $0.machineGone(machine.id) }
@@ -567,6 +605,21 @@ final class AppModel {
     /// the app comes back to the front on another network.
     func reconnectAll() {
         shown.forEach { $0.reconnect() }
+    }
+
+    /// Asks every machine for the devices paired with it, and when each was
+    /// there last.
+    func refreshDevices() async {
+        for machine in shown { await machine.refreshDevices() }
+    }
+
+    /// What the machines say of one of the user's devices: that it is connected
+    /// to one of them, or when it last was.
+    func seen(_ device: CircleDevice) -> DeviceInfo? {
+        shown.compactMap { $0.devices?.first { $0.id == device.infoId } }
+            .max {
+                ($0.connected ? .max : $0.lastSeen ?? 0) < ($1.connected ? .max : $1.lastSeen ?? 0)
+            }
     }
 
     /// Asks every machine how much of its agents' usage windows is used.
@@ -596,7 +649,10 @@ final class AppModel {
             var record = self.records[machine.id]
             if let id = machine.machineId { record?.machine = id }
             if let name = machine.hubName { record?.known = name }
-            if machine.state == .connected { record?.seen = .now }
+            if machine.state == .connected {
+                record?.seen = .now
+                if let id = machine.machineId { self.devices.letIn(id) }
+            }
             // Not for every word a hub says: once a minute is exact enough.
             let kept = self.records[machine.id]
             if record?.known != kept?.known || record?.machine != kept?.machine
@@ -696,6 +752,36 @@ final class AppModel {
 
     private static func askNote(_ machine: UUID) -> String { "ask-\(machine.uuidString)" }
 
+    // MARK: - The user's devices
+
+    /// What is asked over whatever is on screen, one after another.
+    var card: Asked? {
+        if let ask { return .letIn(ask) }
+        if let joining = devices.joining.first { return .join(joining) }
+        return devices.unasked.map { .share(machine: $0.machine, $0.sharing) }
+    }
+
+    /// The questions whether to join there is a notification about.
+    @ObservationIgnored private var joinNotified: Set<UInt64> = []
+
+    /// Behind another app, a notification leads to the question: the answer on
+    /// the other device may come after this phone was put away.
+    private func noteJoining() {
+        let answered = joinNotified.subtracting(devices.joining.map(\.number))
+        joinNotified.subtract(answered)
+        notifier.withdraw(answered.map(Self.joinNote))
+        guard !active, preferences.notified.contains(.waiting) else { return }
+        for joining in devices.joining where joinNotified.insert(joining.number).inserted {
+            notifier.post(
+                Notifier.Note(
+                    id: Self.joinNote(joining.number), title: joining.title,
+                    body: preferences.hidesContent
+                        ? String(localized: "Open Miniphant to see it") : joining.meaning))
+        }
+    }
+
+    private static func joinNote(_ number: UInt64) -> String { "join-\(number)" }
+
     // MARK: - Sessions
 
     /// The sessions that wait for an answer, on every machine, the longest
@@ -791,7 +877,8 @@ final class AppModel {
 
     private func forgetAnswered(on machine: HubSession) {
         let waits = Set(machine.sessions.filter { $0.status == .blocked }.map(\.id))
-        for (ref, reader) in readers where ref.machine == machine.id && !waits.contains(ref.session) {
+        for (ref, reader) in readers where ref.machine == machine.id && !waits.contains(ref.session)
+        {
             reader.forget()
         }
         asked = asked.filter { $0.key.machine != machine.id || waits.contains($0.key.session) }
@@ -918,7 +1005,9 @@ final class AppModel {
     }
 
     private func post(_ planned: PlannedNotification) {
-        if preferences.mutedMachines.contains(where: { planned.id.contains($0.uuidString) }) { return }
+        if preferences.mutedMachines.contains(where: { planned.id.contains($0.uuidString) }) {
+            return
+        }
         var note = Notifier.Note(
             id: planned.id, title: planned.title, subtitle: planned.subtitle, body: planned.body,
             target: planned.target, quiet: planned.quiet)
@@ -1008,7 +1097,8 @@ final class AppModel {
                         session: session, seen: question.seen, keys: question.choices[index].keys,
                         text: words)
                     {
-                        problem = String(localized: "It asks something else now; nothing was pressed")
+                        problem = String(
+                            localized: "It asks something else now; nothing was pressed")
                     }
                 } catch {
                     problem = String(localized: "The answer did not reach the machine. Try again.")
@@ -1019,6 +1109,16 @@ final class AppModel {
             }
         }
     }
+}
+
+extension AppModel: KnownMachines {
+    var connecting: [String] { shown.compactMap(\.machineId) }
+
+    func name(of machine: String) -> String? { entry(of: machine).map(name(of:)) }
+
+    func keep(_ enrolled: Enrolled) throws { _ = try add(enrolled) }
+
+    func drop(_ machines: [String]) { machines.compactMap(entry(of:)).forEach(drop) }
 }
 
 /// A machine another one introduced this phone to: on its way, here, or not.

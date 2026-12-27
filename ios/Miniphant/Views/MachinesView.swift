@@ -15,15 +15,21 @@ struct MachinesView: View {
     var body: some View {
         Group {
             if model.machines.isEmpty {
-                EmptyPage(
-                    symbol: .server, title: "No machines yet",
-                    detail: String(
-                        localized:
-                            "Add the machine your agents run on, with the code it shows or over SSH.")
-                ) { EmptyView() }
+                VStack(spacing: Space.x12) {
+                    NewsCards(model: model).padding(.horizontal, Space.x16)
+                    EmptyPage(
+                        symbol: .server, title: "No machines yet",
+                        detail: String(
+                            localized:
+                                "Add the machine your agents run on, with the code it shows or over SSH."
+                        )
+                    ) { EmptyView() }
+                }
+                .padding(.top, Space.x8)
             } else {
                 ScrollView {
                     VStack(spacing: Space.x12) {
+                        NewsCards(model: model)
                         CameAlongCards(model: model)
                         ForEach(model.machines) { machine in
                             MachineCard(model: model, machine: machine)
@@ -64,25 +70,15 @@ struct CameAlongCards: View {
         ForEach(model.machines.filter { model.unannounced[$0.id] != nil }) { machine in
             let names = (model.unannounced[machine.id] ?? [])
                 .compactMap(model.machine(id:)).map(model.name(of:))
-            HStack(alignment: .top, spacing: Space.x12) {
-                VStack(alignment: .leading, spacing: Space.x4) {
-                    Text("The other machines of \(model.name(of: machine)) came along.")
-                        .type(.detail).foregroundStyle(Theme.secondary)
-                    Text(
-                        verbatim: names.joined(
-                            separator: String(localized: "list.separator", defaultValue: ", "))
-                    )
-                    .type(.contentStrong).foregroundStyle(Theme.ink)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, Space.x14)
-                .accessibilityElement(children: .combine)
-                IconButton(.x, "Close", size: 18) { model.announced(machine.id) }
-                    .padding(.top, Space.x4)
+            ToldCard(close: { model.announced(machine.id) }) {
+                Text("The other machines of \(model.name(of: machine)) came along.")
+                    .type(.detail).foregroundStyle(Theme.secondary)
+                Text(
+                    verbatim: names.joined(
+                        separator: String(localized: "list.separator", defaultValue: ", "))
+                )
+                .type(.contentStrong).foregroundStyle(Theme.ink)
             }
-            .padding(.leading, Space.x16)
-            .padding(.trailing, Space.x4)
-            .panel(Theme.card)
         }
     }
 }
@@ -104,7 +100,9 @@ private struct MachineCard: View {
                     isOn: Binding(get: { !off }, set: { model.setOff(machine, !$0) }))
             }
             HStack(spacing: Space.x8) {
-                if !off { Dot(color: machine.state == .connected ? Theme.addedText : Theme.tertiary) }
+                if !off {
+                    Dot(color: machine.state == .connected ? Theme.addedText : Theme.tertiary)
+                }
                 Text(verbatim: state(off: off)).type(.control).foregroundStyle(Theme.secondary)
             }
             .padding(.leading, 20 + Space.x12)
@@ -160,7 +158,8 @@ private struct UsageBars: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
-                    Text(verbatim: "\(agentTitle(bar.engine)), \(bar.window)"))
+                    Text(verbatim: "\(agentTitle(bar.engine)), \(bar.window)")
+                )
                 .accessibilityValue("\(bar.used)% used")
             }
         }
@@ -178,13 +177,17 @@ struct MachinePage: View {
     @ViewState private var renames = false
     @ViewState private var name = ""
     @ViewState private var removes = false
+    @ViewState private var removesEverywhere = false
     @ViewState private var trusts = false
     @ViewState private var busy = false
     @ViewState private var failure: String?
 
     private var controls: Bool { machine.control && machine.state == .connected }
+    /// What the user's other devices know the machine by.
+    private var id: String { model.machineId(of: machine) ?? "" }
 
     var body: some View {
+        let isShared = model.devices.isShared(id)
         CardPage {
             if let failure { ErrorLine(text: failure) }
             trouble
@@ -235,7 +238,11 @@ struct MachinePage: View {
             }
             CardSection(
                 title: String(localized: "This machine"),
-                footer: String(localized: "Its sessions go on. Only this phone forgets it.")
+                footer: isShared
+                    ? String(
+                        localized:
+                            "Its sessions go on. Removed from this phone alone, it does not come back by itself."
+                    ) : String(localized: "Its sessions go on. Only this phone forgets it.")
             ) {
                 CardGroup {
                     Button {
@@ -244,12 +251,32 @@ struct MachinePage: View {
                     } label: {
                         CardRow(symbol: .pencil, title: String(localized: "Rename"))
                     }
+                    if let sharing = model.devices.sharing[id] {
+                        Button {
+                            model.devices.askToShare(id)
+                        } label: {
+                            CardRow(
+                                symbol: .monitorSmartphone,
+                                title: String(localized: "Give it to your other devices"),
+                                detail: listed(sharing.others.map(\.name)))
+                        }
+                    }
                     Button {
                         removes = true
                     } label: {
                         CardRow(
                             symbol: .trash, title: String(localized: "Remove from this phone"),
                             destructive: true)
+                    }
+                    if isShared {
+                        Button {
+                            removesEverywhere = true
+                        } label: {
+                            CardRow(
+                                symbol: .trash,
+                                title: String(localized: "Remove from all my devices"),
+                                destructive: true)
+                        }
                     }
                 }
                 .buttonStyle(.cardRow)
@@ -275,9 +302,24 @@ struct MachinePage: View {
                 model.remove(machine)
             }
         } message: {
-            Text(
-                "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
-            )
+            if isShared {
+                Text("Your other devices keep it. To have it here again, add it with a code.")
+            } else {
+                Text(
+                    "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
+                )
+            }
+        }
+        .confirmationDialog(
+            "Remove \(model.name(of: machine)) from all your devices?",
+            isPresented: $removesEverywhere, titleVisibility: .visible
+        ) {
+            // The page goes with the machine.
+            Button("Remove from all my devices", role: .destructive) {
+                model.devices.removeMachine(id)
+            }
+        } message: {
+            Text("None of them opens its sessions any more, which go on there.")
         }
         .sheet(isPresented: $trusts) {
             if case .hostKeyChanged(let key, let fingerprint) = machine.state {
@@ -316,14 +358,15 @@ struct MachinePage: View {
     @ViewBuilder
     private var trouble: some View {
         if !model.isOff(machine) {
-            if let kept = model.kept[machine.id], let said = kept.sentence(japanese: speaksJapanese) {
+            if let kept = model.kept[machine.id], let said = kept.sentence(japanese: speaksJapanese)
+            {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     ErrorLine(text: said)
                     if kept == .denied {
                         Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
                     }
                 }
-            } else if let trouble = machine.trouble {
+            } else if let trouble = shutOut ?? machine.trouble {
                 VStack(alignment: .leading, spacing: Space.x12) {
                     ErrorLine(text: trouble)
                     if case .hostKeyChanged = machine.state {
@@ -344,6 +387,12 @@ struct MachinePage: View {
                 }
             }
         }
+    }
+
+    /// Why it lets this phone in no more, when one of the user's devices said so.
+    private var shutOut: String? {
+        machine.state == .connected
+            ? nil : model.devices.shutOut(at: id).map { News.text(of: [$0]) }
     }
 
     private func startHub() {
@@ -450,7 +499,9 @@ struct FolderRow<Control: View>: View {
 
     private var detail: String {
         let parent = FolderSearch.parent(of: folder.path).map(shortenedPath)
-        let age = folder.usedAt.map { ageText(seconds: Date.now.timeIntervalSince1970 - Double($0)) }
+        let age = folder.usedAt.map {
+            ageText(seconds: Date.now.timeIntervalSince1970 - Double($0))
+        }
         return [parent, age].compactMap { $0 }.joined(separator: " · ")
     }
 }

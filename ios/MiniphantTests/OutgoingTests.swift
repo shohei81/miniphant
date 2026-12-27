@@ -136,7 +136,7 @@ struct OutgoingTests {
     func aMachineThatIsAwayGivesBackWhatWaitsWhenItIsDisconnected() async throws {
         let machine = HubSession(
             id: UUID(), customName: nil, login: nil, device: try Device(key: generateDeviceKey()),
-            delegate: PhoneSession())
+            delegate: PhoneSession(devices: .alone))
         #expect(throws: (any Error).self) { try machine.sendPrompt("go", session: "1") }
 
         let code = String(repeating: "00", count: 32)

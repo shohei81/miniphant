@@ -6,9 +6,13 @@ import UsageRules
 /// The phone's part of every hub session: logins live in the
 /// Keychain, and refusals speak of this phone.
 struct PhoneSession: HubSessionDelegate {
+    let devices: UserDevices
+
     func keep(_ login: String, for machine: UUID) {
         try? SecretStore.logins.save(login, for: machine)
     }
+
+    func dialled(_ hub: Hub) { devices.attach(hub) }
 
     var notPaired: String { String(localized: "This phone is not connected to the machine.") }
     var noLogin: String { String(localized: "This phone has no login for the machine.") }

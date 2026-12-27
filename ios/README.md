@@ -52,11 +52,23 @@ It has the pages, the order and the words of the Android app. One icon family
     phone: only what was sealed with the key in the scanned code is taken, for
     ten minutes, so that no hub can add a machine by itself. A machine that is
     here already is known by its hub's certificate, never by its name.
+  - *Your devices*: scanned from the app on a computer whose user then says
+    *It is mine*, the phone is one of the user's devices: every machine that one
+    of them has comes by itself, now and later, and one that is removed for all
+    goes. A phone that has machines or devices of its own asks first, naming
+    everybody; a machine added here is given to the others only when the user
+    says so. An app that ended in the middle asks the second again, and has
+    answered the first with no.
   - *SSH*, without a code: host, port, user, and a key or a password. The machine's own key
     is shown before the first connection and has to be trusted; one that
     changed stops everything. With a password, the phone can put its own key
     there and forget the password. A machine without Miniphant gives the line
     that installs it, and a plain terminal over SSH meanwhile.
+- **Your devices**, in Settings: who they are, who added each and when it was
+  last seen. Removing one takes it off every machine, with those it let in, but
+  for the ones the user keeps, and with a computer's own machine. *Leave* takes
+  this phone out. What came or went without the user is a card on top of
+  Sessions and Machines until it was read.
 - **Another machine that asks**: when a computer on the same network wants to
   connect to one of the machines, a card with six digits comes over whatever
   is on screen, to be compared with the other screen, and is allowed, allowed
@@ -149,8 +161,9 @@ wait.
 **What is secret** is in the Keychain, this device only, neither synced nor
 restored to another phone: the login on each machine
 (`dev.miniphant.ios.pairing-link`), the key machines know this phone by
-(`….device-key`; lost, every machine has to be connected again), SSH keys (`….ssh-key`) and the passwords that were to be kept
-(`….ssh-password`). Settings › Security locks the app: it then opens with
+(`….device-key`; lost, every machine has to be connected again), what makes it
+one of the user's devices (`….circle`), SSH keys (`….ssh-key`) and the passwords
+that were to be kept (`….ssh-password`). Settings › Security locks the app: it then opens with
 Face ID, Touch ID or the passcode, and its content is covered whenever it is
 not in front; nothing under the cover takes the keyboard.
 

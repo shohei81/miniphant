@@ -685,7 +685,8 @@ check, that machine in a card, and *Show sessions*. The others join the card
 when they are given on the computer, and a sentence says so then. A code that is
 out of date or cannot be used is a page that says so in a sentence, with *Scan
 again*. Another machine that asks is a sheet over any screen, with the six digits
-and three buttons.
+and three buttons; on the iPhone the questions about the user's devices have the same
+sheet, with `monitor-smartphone` in the tile and two buttons.
 
 **Over SSH.** The server and the sign-in as cards of fields with their names
 above them. A host key seen for the first time is a sheet with `shield-alert`,

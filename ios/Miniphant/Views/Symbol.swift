@@ -64,11 +64,13 @@ enum Symbol: String, CaseIterable, Sendable {
     case listFilter = "list-filter"
     case listTodo = "list-todo"
     case lock
+    case logOut = "log-out"
     case logs
     case messageCircleQuestion = "message-circle-question"
     case messageSquare = "message-square"
     case miniphant
     case monitor
+    case monitorSmartphone = "monitor-smartphone"
     case palette
     case paperclip
     case pencil
@@ -136,7 +138,11 @@ extension Image {
 extension Label where Title == Text, Icon == Image {
     /// A menu's row.
     init(_ title: LocalizedStringKey, symbol: Symbol) {
-        self.init { Text(title) } icon: { Image(menu: symbol) }
+        self.init {
+            Text(title)
+        } icon: {
+            Image(menu: symbol)
+        }
     }
 }
 

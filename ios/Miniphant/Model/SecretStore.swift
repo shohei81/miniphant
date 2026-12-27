@@ -2,8 +2,8 @@ import Foundation
 import Security
 
 /// Where the app keeps what gives access to a machine: its login there, the
-/// key machines know this phone by, its SSH keys and passwords. The Keychain is the only place they are
-/// stored.
+/// key machines know this phone by, what makes it one of the user's devices,
+/// its SSH keys and passwords. The Keychain is the only place they are stored.
 ///
 /// The services are the phone app's own, not the Mac's (`<bundle id>
 /// .pairing-link` there), so nothing moves between the two through a shared
@@ -18,14 +18,20 @@ struct SecretStore: Sendable {
     /// By the machine's id.
     static let logins = SecretStore(
         service: "dev.miniphant.ios.pairing-link", label: "Miniphant login")
-    /// Under `deviceKey`, the only one.
+    /// Under `only`.
     static let device = SecretStore(
         service: "dev.miniphant.ios.device-key", label: "Miniphant device key")
+    /// The user's devices as the client core keeps them. Under `only`.
+    static let circle = SecretStore(service: "dev.miniphant.ios.circle", label: "Miniphant devices")
     /// By the key's id.
-    static let sshKeys = SecretStore(service: "dev.miniphant.ios.ssh-key", label: "Miniphant SSH key")
+    static let sshKeys = SecretStore(
+        service: "dev.miniphant.ios.ssh-key", label: "Miniphant SSH key")
     /// By the machine's id.
     static let passwords = SecretStore(
         service: "dev.miniphant.ios.ssh-password", label: "Miniphant SSH password")
+
+    /// For what there is only one of.
+    static let only = UUID(uuid: UUID_NULL)
 
     struct Failure: LocalizedError {
         let status: OSStatus

@@ -26,7 +26,7 @@ struct MiniphantApp: App {
                     default: break
                     }
                 }
-                .onChange(of: model.ask?.id, initial: true) { asks.show(model.ask, of: model) }
+                .onChange(of: model.card?.id, initial: true) { asks.show(model.card, of: model) }
                 .onOpenURL { model.open($0) }
                 .onChange(of: lock.isLocked) { _, locked in
                     if !locked { model.active = phase == .active }

@@ -91,6 +91,16 @@
         }
       }
     },
+    "%@ loses access to all your machines at once. One that is off hears of it as soon as one of your devices connects to it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@はすべてのマシンに接続できなくなります。電源が入っていないマシンには、あなたのデバイスのどれかが次に接続したときに伝わります。"
+          }
+        }
+      }
+    },
     "%@ may type in the sessions of %@" : {
       "localizations" : {
         "ja" : {
@@ -101,12 +111,32 @@
         }
       }
     },
+    "%@ no longer lets this phone in: %@ removed it there. On %@, run mphd distrust, then add it again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@はこのスマートフォンを受け付けなくなりました（%2$@が外しました）。%3$@で mphd distrust を実行してから、もう一度追加してください。"
+          }
+        }
+      }
+    },
     "%@ no longer lets this phone in: it was removed there in Settings › Devices." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@はこのスマートフォンを受け付けなくなりました。「設定 › デバイス」で削除されています。"
+          }
+        }
+      }
+    },
+    "%@ no longer lets this phone in: it was removed there. On %@, run mphd distrust, then add it again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@はこのスマートフォンを受け付けなくなりました（%1$@で外されています）。%2$@で mphd distrust を実行してから、もう一度追加してください。"
           }
         }
       }
@@ -141,6 +171,46 @@
         }
       }
     },
+    "%@ then open the sessions of %@, and you those of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@から%2$@のセッションを開けるようになり、このデバイスからは%3$@を開けるようになります。"
+          }
+        }
+      }
+    },
+    "%@ then open the sessions of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@から%2$@のセッションを開けるようになります。"
+          }
+        }
+      }
+    },
+    "%@ then opens the sessions of %@, and you those of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@から%2$@のセッションを開けるようになり、このデバイスからは%3$@を開けるようになります。"
+          }
+        }
+      }
+    },
+    "%@ then opens the sessions of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@から%2$@のセッションを開けるようになります。"
+          }
+        }
+      }
+    },
     "%@ wants to connect" : {
       "localizations" : {
         "ja" : {
@@ -157,6 +227,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ トークン"
+          }
+        }
+      }
+    },
+    "%@ was added by %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@が%1$@を追加しました"
+          }
+        }
+      }
+    },
+    "%@ was added by another of your devices" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分の別のデバイスが%1$@を追加しました"
+          }
+        }
+      }
+    },
+    "%@ were added by %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@が%1$@を追加しました"
+          }
+        }
+      }
+    },
+    "%@ were added by another of your devices" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分の別のデバイスが%1$@を追加しました"
+          }
+        }
+      }
+    },
+    "%@ Your other devices do the same: %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ほかのデバイス（%2$@）も同じです。"
           }
         }
       }
@@ -615,6 +735,16 @@
         }
       }
     },
+    "Added by %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@が追加"
+          }
+        }
+      }
+    },
     "Afterwards the key signs in, and the password is forgotten." : {
       "localizations" : {
         "ja" : {
@@ -811,6 +941,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外観"
+          }
+        }
+      }
+    },
+    "Are these your devices?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらは自分のデバイスですか？"
           }
         }
       }
@@ -1505,6 +1645,16 @@
         }
       }
     },
+    "Each of them opens the sessions of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どのデバイスからも%1$@のセッションを開けます。"
+          }
+        }
+      }
+    },
     "Each one works once, for 10 minutes. Choose New code on the computer and scan again." : {
       "localizations" : {
         "ja" : {
@@ -1701,6 +1851,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "対象のマシン"
+          }
+        }
+      }
+    },
+    "Give" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使えるようにする"
+          }
+        }
+      }
+    },
+    "Give %@ to your other devices too?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@をほかのデバイスでも使えるようにしますか？"
+          }
+        }
+      }
+    },
+    "Give it to your other devices" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスでも使えるようにする"
           }
         }
       }
@@ -1945,6 +2125,16 @@
         }
       }
     },
+    "It let these in. Keep those you know:" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスが追加したデバイスです。知っているものだけ残してください:"
+          }
+        }
+      }
+    },
     "It no longer asks that; nothing was pressed" : {
       "localizations" : {
         "ja" : {
@@ -1975,6 +2165,36 @@
         }
       }
     },
+    "Its machine" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスのマシン"
+          }
+        }
+      }
+    },
+    "Its machine, too" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このマシンも外す"
+          }
+        }
+      }
+    },
+    "Its sessions go on. Removed from this phone alone, it does not come back by itself." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションは続きます。このスマートフォンからだけ削除した場合、自動では戻りません。"
+          }
+        }
+      }
+    },
     "Its SSH key changed" : {
       "localizations" : {
         "ja" : {
@@ -2001,6 +2221,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ターミナルと、その中で動いているものがすべて終了します。"
+          }
+        }
+      }
+    },
+    "Join" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一緒に使う"
+          }
+        }
+      }
+    },
+    "Join your devices with those of %@?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@のデバイスと一緒に使いますか？"
           }
         }
       }
@@ -2075,6 +2315,16 @@
         }
       }
     },
+    "Last seen %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後の接続: %1$@"
+          }
+        }
+      }
+    },
     "Latest" : {
       "localizations" : {
         "ja" : {
@@ -2085,12 +2335,32 @@
         }
       }
     },
+    "Leave" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のデバイスから抜ける"
+          }
+        }
+      }
+    },
     "Leave empty to use the folder’s name." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "空にするとフォルダの名前を使います。"
+          }
+        }
+      }
+    },
+    "Leave your devices?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のデバイスから抜けますか？"
           }
         }
       }
@@ -2151,6 +2421,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ライトのみ"
+          }
+        }
+      }
+    },
+    "list.and" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "と"
           }
         }
       }
@@ -2685,6 +2965,16 @@
         }
       }
     },
+    "None of them opens its sessions any more, which go on there." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どのデバイスからもセッションを開けなくなります。セッションはマシンで続きます。"
+          }
+        }
+      }
+    },
     "Not installed" : {
       "localizations" : {
         "ja" : {
@@ -2915,12 +3205,42 @@
         }
       }
     },
+    "Only %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@だけ"
+          }
+        }
+      }
+    },
+    "Only here" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスだけ"
+          }
+        }
+      }
+    },
     "Only on this phone. Leave empty to use the machine’s own name." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "このスマートフォン内のみ。空にするとマシン自身の名前を使用します。"
+          }
+        }
+      }
+    },
+    "Only this phone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンだけ"
           }
         }
       }
@@ -3525,6 +3845,16 @@
         }
       }
     },
+    "Remove" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外す"
+          }
+        }
+      }
+    },
     "Remove %@" : {
       "localizations" : {
         "ja" : {
@@ -3535,12 +3865,52 @@
         }
       }
     },
+    "Remove %@ from all your devices?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@をすべてのデバイスから外しますか？"
+          }
+        }
+      }
+    },
+    "Remove %@ from everywhere?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@をすべてのマシンから外しますか？"
+          }
+        }
+      }
+    },
     "Remove %@?" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@を削除しますか？"
+          }
+        }
+      }
+    },
+    "Remove from all my devices" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのデバイスから外す"
+          }
+        }
+      }
+    },
+    "Remove from everywhere" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのマシンから外す"
           }
         }
       }
@@ -3651,6 +4021,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このコマンドを実行しますか？"
+          }
+        }
+      }
+    },
+    "Scan the code of Add a phone on a computer of yours and say there that this phone is yours. A machine added on one of your devices is then on all of them." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンの「スマートフォンを追加」のコードを読み取り、パソコン側で自分のデバイスだと答えてください。以後、どれか1台で追加したマシンはすべてのデバイスで使えます。"
           }
         }
       }
@@ -4415,6 +4795,16 @@
         }
       }
     },
+    "The machines it shared with them are gone from here. To have them again, scan a code on one of your devices." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスと一緒に使っていたマシンは、ここから消えました。また使うには、自分のデバイスのコードを読み取ってください。"
+          }
+        }
+      }
+    },
     "The marks of the agents belong to their owners." : {
       "localizations" : {
         "ja" : {
@@ -4481,6 +4871,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ほかにもあるかもしれません。"
+          }
+        }
+      }
+    },
+    "They open the sessions of %@ then: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@のセッションを開けるようになります: %2$@"
           }
         }
       }
@@ -4641,6 +5041,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このスマートフォンはマシンに接続していません。"
+          }
+        }
+      }
+    },
+    "This phone loses the machines it shares with them. They keep theirs." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスと一緒に使っていたマシンは、このスマートフォンから消えます。ほかのデバイスではそのまま使えます。"
+          }
+        }
+      }
+    },
+    "This phone was removed by %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンは%1$@から外されました。"
+          }
+        }
+      }
+    },
+    "This phone was removed from your devices." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンは自分のデバイスから外されました。"
           }
         }
       }
@@ -5065,6 +5495,16 @@
         }
       }
     },
+    "You then open the sessions of %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスから%1$@のセッションを開けるようになります。"
+          }
+        }
+      }
+    },
     "Your answer" : {
       "localizations" : {
         "ja" : {
@@ -5153,6 +5593,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作業中"
+          }
+        }
+      }
+    },
+    "Your devices" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分のデバイス"
+          }
+        }
+      }
+    },
+    "Your other devices keep it. To have it here again, add it with a code." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスではそのまま使えます。このスマートフォンでまた使うには、コードで追加してください。"
           }
         }
       }

@@ -123,7 +123,10 @@ enum Screen: Hashable {
 /// The pages of Settings; `root` lists the others.
 enum SettingsPage: Hashable {
     case root
-    case appearance, colours, agents, conversation, terminal, notifications, security, about
+    case appearance, colours, agents, conversation, terminal, notifications, devices, security,
+        about
+    /// One of the user's other devices, by its id.
+    case device(String)
     case quickPrompts, keys, sshKeys
     case sshKey(UUID)
     case licences, log

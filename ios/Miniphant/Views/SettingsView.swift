@@ -21,6 +21,8 @@ struct SettingsPageView: View {
         case .terminal: TerminalSettings(model: model)
         case .keys: KeysPage(preferences: model.preferences)
         case .notifications: NotificationsPage(model: model)
+        case .devices: DevicesPage(model: model)
+        case .device(let id): DevicePage(model: model, id: id)
         case .security: SecurityPage(model: model)
         case .sshKeys: SshKeysPage(model: model)
         case .sshKey(let id):
@@ -52,6 +54,7 @@ private struct SettingsRoot: View {
             }
             CardGroup {
                 row(.bell, String(localized: "Notifications"), notifications, .notifications)
+                row(.monitorSmartphone, String(localized: "Your devices"), devices, .devices)
                 row(.lock, String(localized: "Security"), security, .security)
             }
             CardGroup {
@@ -72,7 +75,9 @@ private struct SettingsRoot: View {
     private func row(_ symbol: Symbol, _ title: String, _ detail: String, _ page: SettingsPage)
         -> some View
     {
-        Button { model.path.append(.settings(page)) } label: {
+        Button {
+            model.path.append(.settings(page))
+        } label: {
             CardRow(symbol: symbol, title: title, detail: detail) { Leads() }
         }
     }
@@ -112,6 +117,11 @@ private struct SettingsRoot: View {
         case (false, false):
             on.contains(.notices) ? String(localized: "Notices only") : String(localized: "Off")
         }
+    }
+
+    private var devices: String {
+        let others = model.devices.others.map(\.name)
+        return others.isEmpty ? String(localized: "Only this phone") : listed(others)
     }
 
     private var security: String {
@@ -178,9 +188,12 @@ private struct AppearancePage: View {
             CardSection(title: String(localized: "Text and language")) {
                 CardGroup {
                     SizeRow(
-                        size: $preferences.textSize, range: TextScale.points, usual: TextScale.usual)
+                        size: $preferences.textSize, range: TextScale.points, usual: TextScale.usual
+                    )
                     Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
                     } label: {
                         CardRow(
                             symbol: .languages, title: String(localized: "Language"),
@@ -211,7 +224,8 @@ private struct AppearancePage: View {
                             .clipShape(RoundedRectangle(cornerRadius: Radius.field))
                             .overlay(
                                 RoundedRectangle(cornerRadius: Radius.field).strokeBorder(
-                                    selected ? Theme.accent : Theme.line, lineWidth: selected ? 2 : 1))
+                                    selected ? Theme.accent : Theme.line,
+                                    lineWidth: selected ? 2 : 1))
                         Text(verbatim: value[keyPath: title])
                             .type(selected ? .controlStrong : .control)
                             .foregroundStyle(selected ? Theme.ink : Theme.secondary)
@@ -346,11 +360,12 @@ private struct SizeRow: View {
             Text("Text size").type(.content).foregroundStyle(Theme.ink).fixedSize()
             // Whole points; with steps of its own the slider draws a dot for each.
             Slider(
-                value: Binding(get: { size }, set: { if size != $0.rounded() { size = $0.rounded() } }),
+                value: Binding(
+                    get: { size }, set: { if size != $0.rounded() { size = $0.rounded() } }),
                 in: range
             ) { Text("Text size") }
-                .tint(Color(hex: palette.accent))
-                .accessibilityValue(Text(verbatim: "\(Int(size))"))
+            .tint(Color(hex: palette.accent))
+            .accessibilityValue(Text(verbatim: "\(Int(size))"))
             Text(verbatim: "\(Int(size))").type(.detail).monospacedDigit()
                 .foregroundStyle(size == usual ? Theme.secondary : Theme.ink)
                 .frame(minWidth: 20, alignment: .trailing)
@@ -410,13 +425,16 @@ private struct AgentsPage: View {
                     SwitchRow(
                         symbol: .textCursorInput, title: String(localized: "Vim mode"),
                         detail: String(
-                            localized: "In the agents’ own text fields, for sessions this phone starts"),
+                            localized:
+                                "In the agents’ own text fields, for sessions this phone starts"),
                         isOn: $preferences.startsInVim)
                 }
             }
             CardSection(title: String(localized: "Writing")) {
                 CardGroup {
-                    Button { model.path.append(.settings(.quickPrompts)) } label: {
+                    Button {
+                        model.path.append(.settings(.quickPrompts))
+                    } label: {
                         CardRow(
                             symbol: .zap, title: String(localized: "Quick prompts"),
                             detail: String(localized: "What you ask often, one tap away"),
@@ -457,10 +475,13 @@ private struct QuickPromptsPage: View {
                         .cardListRow()
                 }
                 ForEach(preferences.quickPrompts) { prompt in
-                    Button { edited = prompt } label: {
+                    Button {
+                        edited = prompt
+                    } label: {
                         ListRow(
                             symbol: .zap, title: prompt.name,
-                            detail: prompt.text) { Icon(.gripVertical, size: 18) }
+                            detail: prompt.text
+                        ) { Icon(.gripVertical, size: 18) }
                     }
                     .cardListRow()
                 }
@@ -474,7 +495,9 @@ private struct QuickPromptsPage: View {
         .page(String(localized: "Quick prompts"))
         .toolbar {
             HeaderItem(.topBarTrailing) {
-                Capsules { IconButton(.plus, "New prompt") { edited = QuickPrompt(name: "", text: "") } }
+                Capsules {
+                    IconButton(.plus, "New prompt") { edited = QuickPrompt(name: "", text: "") }
+                }
             }
         }
         .sheet(item: $edited) { prompt in
@@ -504,16 +527,20 @@ private struct QuickPromptsPage: View {
                     Icon(.zap).foregroundStyle(Theme.secondary)
                 }
                 VStack(spacing: Space.x14) {
-                    LabelledField(label: "Name") { TextField(text: $prompt.name) { Text(verbatim: "") } }
+                    LabelledField(label: "Name") {
+                        TextField(text: $prompt.name) { Text(verbatim: "") }
+                    }
                     LabelledField(label: "Text") {
-                        TextField(text: $prompt.text, axis: .vertical) { Text(verbatim: "") }.lineLimit(3...8)
+                        TextField(text: $prompt.text, axis: .vertical) { Text(verbatim: "") }
+                            .lineLimit(3...8)
                             .padding(.vertical, Space.x10)
                     }
                     Button("Save") {
                         var kept = prompt
                         kept.name = kept.name.trimmingCharacters(in: .whitespacesAndNewlines)
                         if kept.name.isEmpty {
-                            kept.name = kept.text.split(separator: "\n").first.map(String.init) ?? ""
+                            kept.name =
+                                kept.text.split(separator: "\n").first.map(String.init) ?? ""
                         }
                         save(kept)
                         dismiss()
@@ -558,7 +585,8 @@ private struct ListRow<Control: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title).type(mono ? .mono : .content).foregroundStyle(Theme.ink)
                 if let detail {
-                    Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                    Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
                 }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -601,7 +629,9 @@ private struct ConversationSettings: View {
                 )
             ) {
                 Segments(
-                    options: [(false, String(localized: "Folded")), (true, String(localized: "Open"))],
+                    options: [
+                        (false, String(localized: "Folded")), (true, String(localized: "Open")),
+                    ],
                     selection: $preferences.opensSteps)
             }
             CardSection(title: String(localized: "Keyboard")) {
@@ -636,7 +666,9 @@ private struct TerminalSettings: View {
             }
             CardSection(title: String(localized: "Typing")) {
                 CardGroup {
-                    Button { model.path.append(.settings(.keys)) } label: {
+                    Button {
+                        model.path.append(.settings(.keys))
+                    } label: {
                         CardRow(
                             symbol: .keyboard, title: String(localized: "Keys in the row"),
                             detail: keys(preferences.keyRow)
@@ -824,7 +856,9 @@ private struct NotificationsPage: View {
         .task { permission = await model.notificationAuthorization() }
     }
 
-    private func toggle(_ kind: NotificationKind, _ symbol: Symbol, _ title: String, _ detail: String)
+    private func toggle(
+        _ kind: NotificationKind, _ symbol: Symbol, _ title: String, _ detail: String
+    )
         -> some View
     {
         SwitchRow(
@@ -861,7 +895,9 @@ private struct SecurityPage: View {
             }
             CardSection(title: String(localized: "Connections")) {
                 CardGroup {
-                    Button { model.path.append(.settings(.sshKeys)) } label: {
+                    Button {
+                        model.path.append(.settings(.sshKeys))
+                    } label: {
                         CardRow(
                             symbol: .keyRound, title: String(localized: "SSH keys"),
                             detail: String(localized: "Kept in the Keychain"),
@@ -913,7 +949,8 @@ private struct SshKeysPage: View {
                     ForEach(made) { key in
                         CardGroup {
                             row(key)
-                            KeyLine(key: key).padding(.horizontal, Space.x16).padding(.bottom, Space.x14)
+                            KeyLine(key: key).padding(.horizontal, Space.x16).padding(
+                                .bottom, Space.x14)
                         }
                     }
                 }
@@ -951,7 +988,9 @@ private struct SshKeysPage: View {
 
     private func row(_ key: SshKey) -> some View {
         let opens = model.machines(with: key).map(model.name(of:))
-        return Button { model.path.append(.settings(.sshKey(key.id))) } label: {
+        return Button {
+            model.path.append(.settings(.sshKey(key.id)))
+        } label: {
             HStack(spacing: Space.x14) {
                 Icon(.keyRound).foregroundStyle(Theme.secondary)
                 HStack(spacing: Space.x6) {
@@ -1039,8 +1078,12 @@ private struct SshKeyPage: View {
                 }
             }
             CardGroup {
-                Button { deletes = true } label: {
-                    CardRow(symbol: .trash, title: String(localized: "Delete this key"), destructive: true)
+                Button {
+                    deletes = true
+                } label: {
+                    CardRow(
+                        symbol: .trash, title: String(localized: "Delete this key"),
+                        destructive: true)
                 }
                 .buttonStyle(.cardRow)
             }
@@ -1092,7 +1135,9 @@ struct ImportKeySheet: View {
                     }
                     Button("Choose a file") { picks = true }.buttonStyle(.pill)
                     if isLocked {
-                        LabelledField(label: "Passphrase") { SecureField(text: $passphrase) { Text(verbatim: "") } }
+                        LabelledField(label: "Passphrase") {
+                            SecureField(text: $passphrase) { Text(verbatim: "") }
+                        }
                     }
                     if let failure { ErrorLine(text: failure) }
                     Button("Import", action: take).buttonStyle(.pill(.primary))
@@ -1163,7 +1208,9 @@ private struct AboutPage: View {
             .frame(maxWidth: .infinity)
             .padding(.top, Space.x20)
             .accessibilityElement(children: .combine)
-            CardSection(footer: String(localized: "The marks of the agents belong to their owners.")) {
+            CardSection(
+                footer: String(localized: "The marks of the agents belong to their owners.")
+            ) {
                 CardGroup {
                     Button {
                         openURL(URL(string: "https://github.com/shohei81/miniphant")!)
@@ -1172,10 +1219,14 @@ private struct AboutPage: View {
                             Icon(.externalLink, size: 18).foregroundStyle(Theme.tertiary)
                         }
                     }
-                    Button { model.path.append(.settings(.licences)) } label: {
+                    Button {
+                        model.path.append(.settings(.licences))
+                    } label: {
                         CardRow(symbol: .scale, title: String(localized: "Licences")) { Leads() }
                     }
-                    Button { model.path.append(.settings(.log)) } label: {
+                    Button {
+                        model.path.append(.settings(.log))
+                    } label: {
                         CardRow(
                             symbol: .logs, title: String(localized: "Connection log"),
                             detail: String(localized: "What to send along when something fails")
@@ -1201,7 +1252,8 @@ private struct LogPage: View {
                 ForEach(log.entries.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
-                            Text(verbatim: entry.machine).type(.captionStrong).foregroundStyle(Theme.ink)
+                            Text(verbatim: entry.machine).type(.captionStrong).foregroundStyle(
+                                Theme.ink)
                             Spacer(minLength: 0)
                             Text(entry.at, format: .dateTime.hour().minute().second())
                                 .type(.caption).monospacedDigit().foregroundStyle(Theme.tertiary)

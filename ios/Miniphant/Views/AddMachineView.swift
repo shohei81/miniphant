@@ -48,7 +48,8 @@ struct AddMachineView: View {
                 ways
             }
         }
-        .page(back: .chevronLeft, goBack: problem == nil && access == .free ? nil : { startOver() }) {
+        .page(back: .chevronLeft, goBack: problem == nil && access == .free ? nil : { startOver() })
+        {
             PageTitle(
                 name: replaces == nil
                     ? String(localized: "Add a machine") : String(localized: "Connect again"),
@@ -166,7 +167,9 @@ struct AddMachineView: View {
                 }
                 model.invitation = nil
                 // The page may have been left meanwhile; the machine is there.
-                if model.path.contains(where: \.isAddMachine) { model.connected(to: machine, asked: replaces) }
+                if model.path.contains(where: \.isAddMachine) {
+                    model.connected(to: machine, asked: replaces)
+                }
             } catch {
                 guard attempt == self.attempt else { return }
                 model.invitation = nil
@@ -251,7 +254,8 @@ enum Problem: Equatable {
         case .used:
             String(
                 localized:
-                    "Each one works once, for 10 minutes. Choose New code on the computer and scan again.")
+                    "Each one works once, for 10 minutes. Choose New code on the computer and scan again."
+            )
         case .unreachable:
             String(
                 localized:
@@ -450,9 +454,15 @@ struct ConnectedPage: View {
     let machine: HubSession
     /// The one the user wanted connected again, when this is another.
     let notReplaced: HubSession?
+    /// The machines that came by themselves while this was on screen: listed
+    /// here, they are told of.
+    @ViewState private var came: [String] = []
 
     var body: some View {
         let others = model.arrivals[machine.id] ?? []
+        let along = model.shown.filter {
+            $0.id != machine.id && $0.machineId.map(came.contains) == true
+        }
         ScrollView {
             VStack(spacing: Space.x14) {
                 Badge(symbol: .check, size: 72, color: Theme.addedText)
@@ -466,7 +476,7 @@ struct ConnectedPage: View {
                         )
                         .type(.detail).foregroundStyle(Theme.secondary)
                     }
-                    if others.contains(where: { $0.machine != nil }) {
+                    if !along.isEmpty || others.contains(where: { $0.machine != nil }) {
                         Text("The other machines of \(model.name(of: machine)) came along.")
                             .type(.detail).foregroundStyle(Theme.secondary)
                     }
@@ -474,6 +484,7 @@ struct ConnectedPage: View {
                 .multilineTextAlignment(.center)
                 CardGroup {
                     here(machine)
+                    ForEach(along) { here($0) }
                     ForEach(others) { other in
                         if let id = other.machine {
                             if let machine = model.machine(id: id) { here(machine) }
@@ -507,6 +518,11 @@ struct ConnectedPage: View {
         .page(back: nil) { EmptyView() }
         .toolbar(.hidden, for: .navigationBar)
         .sensoryFeedback(.success, trigger: machine.id)
+        .onChange(of: model.devices.added, initial: true) { _, added in
+            guard !added.isEmpty else { return }
+            came += added.compactMap(\.machine).filter { !came.contains($0) }
+            model.devices.told(added)
+        }
     }
 
     /// It is this phone's now, whether or not it answers at this moment.

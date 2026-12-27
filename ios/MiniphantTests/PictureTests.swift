@@ -48,7 +48,7 @@ struct KeptPicturesTests {
     @Test func aPictureIsKeptForTheMessageThatNamesIt() throws {
         let machine = HubSession(
             id: UUID(), customName: nil, login: nil, device: try Device(key: generateDeviceKey()),
-            delegate: PhoneSession())
+            delegate: PhoneSession(devices: .alone))
         var files = SessionFiles(
             machine: machine, session: "1", message: 10,
             pictures: Kept(bytes: 100, in: SteadyCache()))
@@ -66,7 +66,7 @@ struct KeptPicturesTests {
     @Test func aTextNamesFilesFromWhereItIs() throws {
         let machine = HubSession(
             id: UUID(), customName: nil, login: nil, device: try Device(key: generateDeviceKey()),
-            delegate: PhoneSession())
+            delegate: PhoneSession(devices: .alone))
         var files = SessionFiles(machine: machine, session: "1")
         #expect(files.path(of: "out/my%20chart.png") == "out/my chart.png")
         #expect(files.path(of: "file:///u/a.png") == "/u/a.png")

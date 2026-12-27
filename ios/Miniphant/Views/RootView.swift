@@ -20,6 +20,11 @@ struct RootView: View {
         }
         .dressed(model.preferences)
         .onChange(of: model.path) { model.frontChanged() }
+        .onChange(of: model.devices.untold) { before, now in
+            for news in now where !before.contains(news) {
+                AccessibilityNotification.Announcement(News.text(of: news)).post()
+            }
+        }
     }
 
     @ToolbarContentBuilder
@@ -63,7 +68,8 @@ private struct PageSwitch: View {
         .sensoryFeedback(.selection, trigger: page)
     }
 
-    private func side(_ page: HomePage, _ symbol: Symbol, _ label: LocalizedStringKey) -> some View {
+    private func side(_ page: HomePage, _ symbol: Symbol, _ label: LocalizedStringKey) -> some View
+    {
         let selected = self.page == page
         return Button {
             self.page = page
