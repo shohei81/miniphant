@@ -761,6 +761,8 @@ private struct FoldLine: View {
             }
             .text(.step)
             .foregroundStyle(theme.secondary)
+            // As wide as the ground it has under the cursor.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
