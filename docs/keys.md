@@ -96,7 +96,7 @@ another one attaches it again, which takes a moment and loses nothing.
 | `<leader>]`, `<leader>[` | `session.next`, `session.previous` | |
 | `<leader>ar` | `session.rename` | |
 | `<leader>aP` | `session.pin` | Pin it, or unpin it: a pinned session stands before the others of its machine, on every device |
-| `<leader>ak` | `session.close` | End it, with every program in it; while it works, press it again to confirm |
+| `<leader>ak` | `session.close` | End it, with every program in it; while it works, press it again to confirm; with a working tree of its own it asks what becomes of that ([below](#ending-and-going-on)) |
 | `<leader>tn` | `terminal.new` | A new shell in the same folder, below |
 | `<leader>tt` | `terminal.toggle` | Show or hide the session's shell |
 | `<leader>tk` | `terminal.kill` | End the shell |
@@ -111,7 +111,8 @@ One line asks for a folder. Empty, it lists the one you are in and those you
 used last; words search all known ones, those of `zoxide` and `ghq` included;
 a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time. Below the
 list stands what will be started, each part with its key: the agent, its
-model, the effort and, when you have several, the machine.
+model, the effort and, when you have several, the machine; and in a git
+repository whether the session gets a working tree of its own.
 
 | Key | |
 | --- | --- |
@@ -124,6 +125,8 @@ model, the effort and, when you have several, the machine.
 | `Ctrl-o` | Choose the model |
 | `Ctrl-e` | Choose the effort, when the model has some |
 | `Ctrl-r` | Choose the machine, when there are several |
+| `Ctrl-g` | A working tree of its own, on or off |
+| `Ctrl-b` | Name its branch, while that is on |
 | `Esc` | Never mind |
 
 `Ctrl-a`, `Ctrl-o`, `Ctrl-e` and `Ctrl-r` list the choices in place of the
@@ -136,6 +139,16 @@ choice to the agent.
 one with what you started last, and each agent keeps its model and effort. What
 you choose in the panel holds for whatever folder you pick then. The machine is
 that of the session you are in.
+
+**A working tree of its own** (`Ctrl-g`) keeps the session apart from others at
+work in the same repository: it starts on a branch of its own from the last
+commit, in a folder beside the repository, `<repository>.worktrees/<branch>`.
+What is not committed stays behind. `Ctrl-b` names the branch, a new one or one
+that is checked out nowhere; without a name one is made up. It is off for each
+new session. The part shows only for a folder known to be in a repository: one
+of the list, one a path was completed to, a folder below either, or one where a
+session works. When a start is refused, the next panel has the tree and its
+branch as you chose them.
 
 An agent that is not installed or not signed in stays in the list and says so:
 `Enter` on it opens a terminal that installs it or signs you in.
@@ -151,6 +164,12 @@ Nothing is lost when you end an agent: it keeps its conversation.
   `Ctrl-d` the one chosen among the sessions, and the button on a row of the
   sidebar that one. Its window goes too; the last one of all shows the session
   you were in before.
+- A session that got a working tree of its own asks what becomes of that: `1` or
+  `Enter` ends it and keeps the tree, `2` ends it and removes the tree, `j` and
+  `k` choose, `Esc` ends nothing. A tree with changes that are not committed, or
+  where another session works, is not removed; the status line says why, and the
+  session goes on. The branch stays when it has commits of its own. What ended
+  with its tree does not open again.
 - `<leader>au` opens what ended last again, then the one before it, up to 25; in
   a window that says what has ended there, that one. An agent goes on with its
   conversation, with the model it had, as long as its harness lists it, and what

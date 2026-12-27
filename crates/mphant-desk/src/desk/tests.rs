@@ -11,6 +11,7 @@ mod pickers;
 mod reading;
 mod settings;
 mod starting;
+mod trees;
 mod windows;
 
 use super::*;
@@ -51,6 +52,7 @@ fn machines() -> Vec<Machine> {
         model: None,
         effort: None,
         pinned: false,
+        worktree: false,
     };
     let machine = |id: &str, name: &str, sessions| Machine {
         id: id.into(),
@@ -103,6 +105,7 @@ fn options() -> StartOptions {
     let folder = |path: &str| Folder {
         path: path.into(),
         used_at: None,
+        repo: false,
     };
     StartOptions {
         home: "/Users/me".into(),

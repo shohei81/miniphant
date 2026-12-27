@@ -726,6 +726,7 @@ impl Desk {
                 self.cancel_add(out);
             }
             Some(Over::Invite(invite)) => self.close_invite(&invite, out),
+            Some(Over::End(_)) => self.find_since = None,
             None => {}
         }
     }

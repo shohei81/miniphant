@@ -10,6 +10,7 @@
 pub mod composer;
 pub mod connect;
 pub mod empty;
+pub mod ending;
 mod grid;
 pub mod head;
 pub mod hints;

@@ -35,7 +35,11 @@ fn new_agent() -> App {
 }
 
 fn lists(app: &mut App, path: &str, folders: &[&str]) {
-    let folders = folders.iter().map(|folder| (*folder).into()).collect();
+    let folder = |name: &&str| ListedFolder {
+        name: (*name).into(),
+        repo: false,
+    };
+    let folders = folders.iter().map(folder).collect();
     app.desk.set_folders("m1", path, folders);
 }
 

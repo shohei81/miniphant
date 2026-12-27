@@ -11,8 +11,8 @@ use crate::key::{Code, Key, symbols};
 use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
-    Effect, Found, PickerRow, Position, Response, SessionRef, StartOptions, Status, Target, View,
-    command, fuzzy, icon,
+    Effect, Found, ListedFolder, PickerRow, Position, Response, SessionRef, StartOptions, Status,
+    StripPart, Target, View, command, fuzzy, icon,
 };
 
 impl Desk {
@@ -48,7 +48,7 @@ impl Desk {
         let text = match &self.over {
             Some(Over::Prompt(prompt)) => &prompt.text,
             Some(Over::Picker(picker)) => &picker.query,
-            Some(Over::Invite(_)) | None => return,
+            Some(Over::Invite(_) | Over::End(_)) | None => return,
         };
         self.type_in(&format!("{text}{c}"), out);
     }
@@ -68,6 +68,7 @@ impl Desk {
                 }
             }
             Some(Over::Invite(invite)) => return self.invite_key(invite, key, out),
+            Some(Over::End(ending)) => return self.ending_key(ending, key, out),
             Some(Over::Picker(picker)) if self.connect_shown(&picker.kind).is_some() => {
                 self.over = Some(Over::Picker(picker));
                 return self.connect_key(key, gives_up, out);
@@ -272,7 +273,10 @@ impl Desk {
         let Some(machine) = self.start_machine(here.as_ref()) else {
             return;
         };
-        let start = self.start_on(machine, here.as_ref());
+        let mut start = self.start_on(machine, here.as_ref());
+        let refused = self.refused.take();
+        let refused = refused.filter(|(machine, _)| *machine == start.machine);
+        start.worktree = refused.map(|(_, worktree)| worktree);
         self.open_picker(Kind::Start(Box::new(start)), out);
     }
 
@@ -380,7 +384,7 @@ impl Desk {
         }
     }
 
-    pub(super) fn folders_listed(&mut self, machine: &str, path: &str, folders: Vec<String>) {
+    pub(super) fn folders_listed(&mut self, machine: &str, path: &str, folders: Vec<ListedFolder>) {
         let path = clean(&from_home(path, self.home(machine)));
         if let Some(Over::Picker(picker)) = &mut self.over
             && let Kind::Start(start) = &mut picker.kind
@@ -429,8 +433,10 @@ impl Desk {
                 picker.rows = self.choice_rows(start, &picker.query);
                 picker.ghost.clear();
                 let options = self.start_options.get(&start.machine);
+                let choosing = start.choosing.as_ref();
+                let is_branch = choosing.is_some_and(|one| one.part == StripPart::Branch);
                 // More than the default one may still come.
-                picker.busy = options.is_none_or(|options| options.more);
+                picker.busy = !is_branch && options.is_none_or(|options| options.more);
             }
             Kind::Start(start) => {
                 let unknown = StartOptions {

@@ -284,6 +284,8 @@ pub struct SessionInfo {
     pub effort: Option<String>,
     /// It stands before the others of its machine.
     pub pinned: bool,
+    /// Its hub made the working tree it works in, and can take it away again.
+    pub worktree: bool,
 }
 
 /// What a harness kept of a conversation.
@@ -430,6 +432,23 @@ pub struct Folder {
     /// When a session was last started in it, in seconds since the Unix
     /// epoch.
     pub used_at: Option<u64>,
+    /// It is in a git repository.
+    pub repo: bool,
+}
+
+/// A folder in another one, for [`Desk::set_folders`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListedFolder {
+    pub name: String,
+    /// It is the top of a git repository.
+    pub repo: bool,
+}
+
+/// A working tree to make for a new session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewWorktree {
+    /// Without one the hub makes up a name.
+    pub branch: Option<String>,
 }
 
 /// The text of a window that shows [`View::Files`], [`View::File`],
@@ -839,6 +858,10 @@ pub enum SheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
+    /// `1`: ends the session of [`Sheet::End`] and keeps its working tree.
+    Keep,
+    /// `2`: ends it and removes the tree.
+    Remove,
 }
 
 // ── What the desk asks of the app ──────────────────────────────────────
@@ -888,6 +911,8 @@ pub enum Effect {
         effort: Option<String>,
         /// A [`Conversation::id`] of the harness to go on with.
         resume: Option<String>,
+        /// It gets a working tree of its own of the repository `cwd` is in.
+        worktree: Option<NewWorktree>,
     },
     /// Has a running agent go on with another model or effort; what is none
     /// stays. Why it does not is said with [`Desk::say`].
@@ -911,8 +936,10 @@ pub enum Effect {
         harness: String,
         step: SetUpStep,
     },
-    /// Ends the session.
+    /// Ends the session. When that is refused: [`Desk::not_ended`].
     Close(SessionRef),
+    /// The same, and removes the working tree its hub made for it.
+    CloseAndRemove(SessionRef),
     Rename {
         session: SessionRef,
         name: Option<String>,
@@ -1402,6 +1429,11 @@ pub struct Picker {
     /// What a new session runs, to draw below the rows; empty in every other
     /// picker.
     pub strip: Vec<StripItem>,
+    /// Whether it gets a working tree of its own, and on which branch, to draw
+    /// below that. Empty where there can be none.
+    pub tree: Vec<StripItem>,
+    /// Quiet, below everything else; empty for none.
+    pub footnote: String,
 }
 
 /// One of the choices a session starts with, or goes on with.
@@ -1415,6 +1447,8 @@ pub struct StripItem {
     pub key: String,
     /// The rows are what it can be.
     pub open: bool,
+    /// Whether it is on, when it is a switch.
+    pub on: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1427,6 +1461,10 @@ pub enum StripPart {
     Effort,
     /// `<C-r>`
     Machine,
+    /// `<C-g>`: turns it on and off, and lists nothing.
+    Worktree,
+    /// `<C-b>`
+    Branch,
 }
 
 /// A machine that is being added.
@@ -1479,6 +1517,23 @@ pub enum ConnectState {
 pub enum Sheet {
     /// Add a phone or a computer.
     Invite(InviteSheet),
+    /// What becomes of the working tree of a session that is to end.
+    End(EndSheet),
+}
+
+/// Its answers are [`SheetAction::Keep`] and [`SheetAction::Remove`]; beside
+/// them [`SheetAction::Close`] ends nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndSheet {
+    /// Asks whether to end the session, by its name.
+    pub title: String,
+    /// The mark of its agent, or of a shell.
+    pub icon: String,
+    /// That it still works.
+    pub text: Option<String>,
+    /// The two answers, in this order.
+    pub choices: Vec<CardChoice>,
+    pub chosen: u32,
 }
 
 /// A code to scan. What its buttons do: [`SheetAction`].

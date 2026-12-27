@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use gtk::prelude::*;
-use mphant_desk::{InviteState, InvitedMachine, InvitedState, Sheet, SheetAction};
+use mphant_desk::{InviteState, InvitedMachine, InvitedState, SheetAction};
 use mphant_protocol::login::Invitation;
 
 use super::Callback;
@@ -64,8 +64,7 @@ impl InviteSheet {
     }
 
     /// `is_here`: the code leads to this computer.
-    pub fn show(&self, sheet: Option<&Sheet>, is_here: bool) {
-        let sheet = sheet.map(|Sheet::Invite(invite)| invite);
+    pub fn show(&self, sheet: Option<&mphant_desk::InviteSheet>, is_here: bool) {
         if self.shown.borrow().as_ref() == sheet {
             return;
         }

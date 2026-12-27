@@ -172,6 +172,12 @@ private struct Shell: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
             }
+            if case .end(let ending) = sheet {
+                Scrim { desk.click(.away) }
+                EndSheetView(sheet: ending) { desk.click(.sheet(action: $0)) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+            }
         }
         .overlay {
             if model.settings != nil {

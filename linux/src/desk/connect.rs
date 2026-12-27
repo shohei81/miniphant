@@ -164,7 +164,7 @@ pub fn view(connect: &mphant_desk::Connect, go: &Rc<dyn Fn(ConnectAnswer)>) -> g
     root
 }
 
-fn title(icon: &str, text: &str, class: &str) -> gtk::Box {
+pub(super) fn title(icon: &str, text: &str, class: &str) -> gtk::Box {
     let line = widgets::hbox(8);
     let icon = Icon::new(icon, icon::LARGE);
     if !class.is_empty() {
@@ -177,7 +177,7 @@ fn title(icon: &str, text: &str, class: &str) -> gtk::Box {
     line
 }
 
-fn words(text: &str) -> gtk::Label {
+pub(super) fn words(text: &str) -> gtk::Label {
     widgets::text(text, &["desk-connect-words"])
 }
 
@@ -264,7 +264,7 @@ fn says(
 }
 
 /// An answer to choose, with its number.
-fn answer(
+pub(super) fn answer(
     number: u32,
     text: &str,
     detail: &str,

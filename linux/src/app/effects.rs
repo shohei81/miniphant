@@ -11,7 +11,7 @@ use mphant_desk::{
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
     View, WindowId, palette,
 };
-use mphant_protocol::{AgentAccount, Command, NewSession, ServerMessage, Viewport};
+use mphant_protocol::{AgentAccount, Command, NewSession, NewWorktree, ServerMessage, Viewport};
 
 use super::windows::is_picture;
 use super::{App, SettingsPage};
@@ -93,6 +93,7 @@ impl App {
                 model,
                 effort,
                 resume,
+                worktree,
             } => {
                 let new = NewSession {
                     cwd,
@@ -101,6 +102,9 @@ impl App {
                     effort,
                     vim,
                     resume,
+                    worktree: worktree.map(|tree| NewWorktree {
+                        branch: tree.branch,
+                    }),
                     ..NewSession::default()
                 };
                 self.start(window, machine, new);
@@ -135,13 +139,8 @@ impl App {
                 };
                 self.open_in(window, machine, command);
             }
-            Effect::Close(SessionRef { machine, session }) => {
-                let command = Command::CloseSession {
-                    session,
-                    remove_worktree: false,
-                };
-                self.report(&machine, command);
-            }
+            Effect::Close(session) => self.close(session, false),
+            Effect::CloseAndRemove(session) => self.close(session, true),
             Effect::Rename { session, name } => {
                 let command = Command::RenameSession {
                     session: session.session,
@@ -240,8 +239,8 @@ impl App {
                 // The sheet with the code leads here only for how it is reached.
                 let shown = self.shown.borrow();
                 let page = match shown.as_ref().and_then(|shown| shown.sheet.as_ref()) {
-                    Some(_) => SettingsPage::Reach,
-                    None => SettingsPage::General,
+                    Some(mphant_desk::Sheet::Invite(_)) => SettingsPage::Reach,
+                    _ => SettingsPage::General,
                 };
                 drop(shown);
                 self.open_settings(page);
@@ -278,6 +277,20 @@ impl App {
             } => self.answer_ask(&machine, id, answer),
             Effect::Quit => self.window.close(),
         }
+    }
+
+    fn close(self: &Rc<Self>, session: SessionRef, remove_worktree: bool) {
+        let command = Command::CloseSession {
+            session: session.session.clone(),
+            remove_worktree,
+        };
+        let machine = session.machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            if let Err(why) = answer {
+                app.desk.borrow_mut().not_ended(&session, &why);
+                app.changed();
+            }
+        });
     }
 
     fn start(self: &Rc<Self>, window: WindowId, machine: String, new: NewSession) {
@@ -659,9 +672,13 @@ impl App {
             // One that cannot be listed has none to offer; starting there
             // says why.
             let folders = match answer {
-                Ok(ServerMessage::Folders { folders, .. }) => {
-                    folders.into_iter().map(|folder| folder.name).collect()
-                }
+                Ok(ServerMessage::Folders { folders, .. }) => folders
+                    .into_iter()
+                    .map(|folder| mphant_desk::ListedFolder {
+                        name: folder.name,
+                        repo: folder.repo,
+                    })
+                    .collect(),
                 _ => Vec::new(),
             };
             app.desk.borrow_mut().set_folders(&of, &path, folders);
@@ -771,6 +788,7 @@ impl App {
                         .map(|folder| Folder {
                             path: folder.path,
                             used_at: folder.used_at,
+                            repo: folder.repo,
                         })
                         .collect(),
                 };

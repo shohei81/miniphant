@@ -30,6 +30,7 @@ use mphant_desk::{
 use mphant_protocol::hex;
 
 use crate::desk::connect::RequestCard;
+use crate::desk::ending::EndCard;
 use crate::desk::head::WindowHead;
 use crate::desk::hints::Hints;
 use crate::desk::icon;
@@ -229,6 +230,7 @@ struct Ui {
     picker: Rc<Picker>,
     hints: Hints,
     invite: InviteSheet,
+    ending: EndCard,
     request: RequestCard,
     settings: RefCell<Option<Rc<settings::Settings>>>,
 }
@@ -439,6 +441,7 @@ impl App {
         let picker = Picker::new();
         let hints = Hints::new();
         let invite = InviteSheet::new();
+        let ending = EndCard::new();
         let request = RequestCard::new();
 
         let strip = widgets::hbox(8);
@@ -502,6 +505,7 @@ impl App {
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&split));
         overlay.add_overlay(&invite.root);
+        overlay.add_overlay(&ending.root);
         overlay.add_overlay(&request.root);
         self.window.set_content(Some(&overlay));
 
@@ -510,6 +514,12 @@ impl App {
         invite.on_act(move |action| {
             if let Some(app) = weak.upgrade() {
                 app.click(action.map_or(Click::Away, |action| Click::Sheet { action }));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        ending.on_act(move |action| {
+            if let Some(app) = weak.upgrade() {
+                app.click(Click::Sheet { action });
             }
         });
         let weak = Rc::downgrade(self);
@@ -534,6 +544,7 @@ impl App {
             picker,
             hints,
             invite,
+            ending,
             request,
             settings: RefCell::new(None),
         });
@@ -821,12 +832,18 @@ impl App {
         }
         ui.picker.show(shown.picker.as_ref());
         ui.hints.show(&shown.hints);
-        let is_here = shown.sheet.as_ref().is_some_and(|Sheet::Invite(sheet)| {
+        let (invite, ending) = match &shown.sheet {
+            Some(Sheet::Invite(invite)) => (Some(invite), None),
+            Some(Sheet::End(ending)) => (None, Some(ending)),
+            None => (None, None),
+        };
+        let is_here = invite.is_some_and(|sheet| {
             let state = self.state.borrow();
             let mut machines = state.machines.iter();
             machines.any(|m| m.is_local() && m.name() == sheet.machine)
         });
-        ui.invite.show(shown.sheet.as_ref(), is_here);
+        ui.invite.show(invite, is_here);
+        ui.ending.show(ending);
         ui.request.show(shown.request.as_ref());
         if shown.picker.is_none() {
             self.stop_finding();

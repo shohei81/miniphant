@@ -7,7 +7,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{Conversation, PickerRow, SessionRef, StartOptions, StripPart, fuzzy, icon};
+use crate::{
+    Conversation, ListedFolder, NewWorktree, PickerRow, SessionRef, StartOptions, StripPart, fuzzy,
+    icon,
+};
 
 #[derive(Debug)]
 pub(crate) enum Kind {
@@ -51,6 +54,8 @@ pub(crate) enum Choice {
     Model(Option<String>),
     Effort(Option<String>),
     Machine(String),
+    /// Of the working tree; none for one that the hub makes up.
+    Branch(Option<String>),
 }
 
 /// A machine that can be added.
@@ -136,12 +141,14 @@ pub(crate) struct Start {
     /// are listed, no folders.
     pub running: Option<SessionRef>,
     pub picked: Picked,
+    /// Chosen for whatever folder is, where it can have one.
+    pub worktree: Option<NewWorktree>,
     pub choosing: Option<Choosing>,
     /// The folder of the session the picker was opened from.
     pub here: Option<String>,
     /// The folders in the ones looked into so far, by path. None while the
     /// answer is on its way.
-    pub listed: HashMap<String, Option<Vec<String>>>,
+    pub listed: HashMap<String, Option<Vec<ListedFolder>>>,
 }
 
 /// A query that is a path, up to its last slash and after it.
@@ -204,12 +211,17 @@ pub(crate) fn join(folder: &str, name: &str) -> String {
     }
 }
 
+/// What is left of a path below a folder, with its slash; empty for the folder
+/// itself.
+pub(crate) fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    path.strip_prefix(folder)
+        .filter(|below| below.is_empty() || below.starts_with('/'))
+}
+
 /// With `~` for the home folder.
 pub(crate) fn short(path: &str, home: &str) -> String {
-    match path.strip_prefix(home) {
-        Some(below) if !home.is_empty() && (below.is_empty() || below.starts_with('/')) => {
-            format!("~{below}")
-        }
+    match below(path, home) {
+        Some(below) if !home.is_empty() => format!("~{below}"),
         _ => path.into(),
     }
 }
@@ -295,7 +307,7 @@ impl Start {
         let mut found: Vec<_> = names
             .unwrap_or_default()
             .iter()
-            .filter_map(|name| {
+            .filter_map(|ListedFolder { name, .. }| {
                 let path = join(folder, name);
                 let begins = completes(rest, name).is_some();
                 let found = fuzzy::find(rest, name)?;
@@ -332,7 +344,17 @@ impl Start {
         };
         let name = path(rows.get(chosen)?)?.rsplit('/').next()?;
         let listed = self.listed.get(&typed.folder)?.as_ref()?;
-        listed.iter().any(|other| other == name).then_some(name)
+        let is_listed = listed.iter().any(|other| other.name == name);
+        is_listed.then_some(name)
+    }
+
+    /// Whether a folder that was looked into, or one of the folders seen in
+    /// it, says that this one is in a git repository.
+    pub fn is_listed_in_repo(&self, path: &str) -> bool {
+        self.listed.iter().any(|(folder, names)| {
+            let mut repos = names.iter().flatten().filter(|listed| listed.repo);
+            repos.any(|listed| below(path, &join(folder, &listed.name)).is_some())
+        })
     }
 
     /// The rest of the name `<Tab>` completes, to show behind the query.

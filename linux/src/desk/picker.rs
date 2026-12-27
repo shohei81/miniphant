@@ -34,6 +34,9 @@ pub struct Picker {
     none: gtk::Label,
     /// What a new session starts with, each with its key.
     strip: gtk::Box,
+    /// Whether it gets a working tree of its own, and on which branch.
+    tree: gtk::Box,
+    footnote: gtk::Label,
     /// A machine that is being added, in place of the field and the rows.
     connect: gtk::Box,
     shown: RefCell<Option<mphant_desk::Picker>>,
@@ -84,6 +87,12 @@ impl Picker {
         let strip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         strip.add_css_class("desk-strip");
         card.append(&strip);
+        let tree = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        tree.add_css_class("desk-strip");
+        tree.add_css_class("below");
+        card.append(&tree);
+        let footnote = widgets::text("", &["desk-footnote"]);
+        card.append(&footnote);
         let connect = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.append(&connect);
 
@@ -102,6 +111,8 @@ impl Picker {
             rows,
             none,
             strip,
+            tree,
+            footnote,
             connect,
             shown: RefCell::new(None),
             composing: Rc::default(),
@@ -145,17 +156,26 @@ impl Picker {
         *self.on_strip.borrow_mut() = Some(Box::new(action));
     }
 
-    fn show_strip(&self, items: &[StripItem]) {
+    fn show_strips(&self, picker: &mphant_desk::Picker) {
         let before = self.shown.borrow();
-        if before.as_ref().is_some_and(|before| before.strip == items) {
-            return;
+        let before = before.as_ref();
+        if before.is_none_or(|before| before.strip != picker.strip) {
+            self.fill_strip(&self.strip, &picker.strip);
         }
-        while let Some(child) = self.strip.first_child() {
-            self.strip.remove(&child);
+        if before.is_none_or(|before| before.tree != picker.tree) {
+            self.fill_strip(&self.tree, &picker.tree);
         }
+        super::set_or_hide(&self.footnote, &picker.footnote);
+    }
+
+    fn fill_strip(&self, strip: &gtk::Box, items: &[StripItem]) {
+        widgets::clear(strip);
         for item in items {
             let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             content.append(&super::keys(&item.key));
+            if let Some(on) = item.on {
+                content.append(&tick_box(on));
+            }
             if let Some(icon) = &item.icon {
                 content.append(&Icon::new(icon, 14));
             }
@@ -174,9 +194,20 @@ impl Picker {
                 StripPart::Model => tr("Model", "モデル"),
                 StripPart::Effort => tr("Effort", "エフォート"),
                 StripPart::Machine => tr("Machine", "マシン"),
+                StripPart::Branch => tr("Branch", "ブランチ"),
+                StripPart::Worktree => "",
             };
-            widgets::name(&button, &format!("{says}: {}", item.text));
-            button.update_state(&[gtk::accessible::State::Expanded(Some(item.open))]);
+            if let Some(on) = item.on {
+                let state = if on {
+                    tr("on", "オン")
+                } else {
+                    tr("off", "オフ")
+                };
+                widgets::name(&button, &format!("{}: {state}", item.text));
+            } else {
+                widgets::name(&button, &format!("{says}: {}", item.text));
+                button.update_state(&[gtk::accessible::State::Expanded(Some(item.open))]);
+            }
             let (part, on_strip) = (item.part, self.on_strip.clone());
             button.connect_clicked(move |_| {
                 // The button goes with it: not while it is still at work.
@@ -187,10 +218,9 @@ impl Picker {
                     }
                 });
             });
-            self.strip.append(&button);
+            strip.append(&button);
         }
-        self.strip.set_visible(!items.is_empty());
-        set_class(&self.list, "holds", !items.is_empty());
+        strip.set_visible(!items.is_empty());
     }
 
     /// The user goes on with a machine that is being added, or gives up.
@@ -235,7 +265,7 @@ impl Picker {
             self.fill("");
             return;
         };
-        self.show_strip(&picker.strip);
+        self.show_strips(picker);
         self.title.set_text(&picker.title);
         self.field.set_placeholder_text(Some(&picker.placeholder));
         self.field
@@ -255,7 +285,7 @@ impl Picker {
         let (strip, most) = if picker.strip.is_empty() {
             (0, ROWS)
         } else {
-            (area::STRIP, HELD)
+            (area::STRIP + area::TREE, HELD)
         };
         let room = room(if height > 0 {
             (height - heads - strip).max(1)
@@ -281,6 +311,8 @@ impl Picker {
         self.none.set_visible(nothing);
         let has_rows = looking.is_some() || !picker.rows.is_empty();
         let holds = !picker.strip.is_empty();
+        // In a low window what stands under the rows comes first.
+        set_class(&self.list, "holds", holds && room == HELD);
         self.list
             .set_visible((state.is_none() || connects) && (nothing || has_rows || holds));
         self.name_chosen();
@@ -380,6 +412,18 @@ impl Picker {
     }
 }
 
+/// A box to tick, for what is on or off.
+fn tick_box(on: bool) -> gtk::Box {
+    let tick = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    tick.add_css_class("desk-tick");
+    tick.set_valign(gtk::Align::Center);
+    if on {
+        tick.add_css_class("on");
+        tick.append(&Icon::new("check", 10));
+    }
+    tick
+}
+
 /// How many rows fit under the picker's field in an area of a height; all
 /// while that is not known yet.
 fn room(height: i32) -> usize {
@@ -425,8 +469,9 @@ mod area {
     pub const ROW: i32 = 32;
     /// The heading of a group of rows.
     pub const GROUP: i32 = 32;
-    /// The choices of a new session.
+    /// The choices of a new session, and what stands below them at most.
     pub const STRIP: i32 = 45;
+    pub const TREE: i32 = 60;
 
     pub fn top(height: i32) -> i32 {
         (height * 14 / 100).max(MARGIN)

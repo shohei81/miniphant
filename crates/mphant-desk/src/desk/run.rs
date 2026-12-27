@@ -1,15 +1,13 @@
 //! What the commands do, and the mouse.
 
-use std::time::Instant;
-
 use super::compose::Draft;
 use super::past::Ended;
-use super::{Content, Desk, Land, Pane, Start, label};
+use super::{Content, Desk, Land, Pane, Start};
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
-    Click, Effect, Machine, Part, Position, Response, SessionInfo, SessionRef, SettingValue,
-    Status, StripPart, View, WindowId, command,
+    Click, Effect, Machine, NewWorktree, Part, Position, Response, SessionInfo, SessionRef,
+    SettingValue, Status, StripPart, View, WindowId, command,
 };
 
 /// Where something opens.
@@ -37,6 +35,7 @@ pub(super) struct New {
     pub draft: Option<Draft>,
     /// What it opens again.
     pub ended: Option<Ended>,
+    pub worktree: Option<NewWorktree>,
 }
 
 /// How much of a session's window its shell gets.
@@ -720,6 +719,7 @@ impl Desk {
             parent,
             draft,
             ended,
+            worktree,
         } = new;
         let title = run
             .as_ref()
@@ -727,6 +727,7 @@ impl Desk {
         let start = self.occupy(window, title, draft);
         start.parent = parent;
         start.ended = ended;
+        start.worktree = worktree.clone().map(|tree| (machine.clone(), tree));
         let window = start.window;
         let vim = run.is_some() && self.config.options.vim;
         let (harness, model, effort) = run.map_or((None, None, None), |run| {
@@ -741,6 +742,7 @@ impl Desk {
             model,
             effort,
             resume,
+            worktree,
         });
     }
 
@@ -784,6 +786,7 @@ impl Desk {
             parent: None,
             draft,
             ended: None,
+            worktree: None,
         });
         self.starts.last_mut().expect("one was put there")
     }
@@ -812,35 +815,6 @@ impl Desk {
         // What stands in its own field goes along.
         pane.adopted = false;
         self.chats.insert(session, chat);
-    }
-
-    /// Ends a session. Asks once more while it works.
-    pub(super) fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
-        if self.machine_problem(&session) {
-            return;
-        }
-        let info = self.info(&session);
-        let works = info
-            .filter(|info| info.status == Status::Working)
-            .map(label);
-        let asked = self
-            .confirm
-            .take()
-            .is_some_and(|(asked, _)| asked == session);
-        if let Some(name) = works
-            && !asked
-        {
-            let text = if self.japanese {
-                format!("{name}は作業中です。もう一度押すと終了します")
-            } else {
-                format!("{name} is still working. The same again ends it")
-            };
-            self.say(&text, false);
-            self.confirm = Some((session, Instant::now()));
-            return;
-        }
-        self.closing.insert(session.clone());
-        out.push(Effect::Close(session));
     }
 
     // ── Shells ─────────────────────────────────────────────────────────

@@ -339,6 +339,7 @@ fn a_shell_starts_in_the_folder_of_the_session() {
         model: None,
         effort: None,
         resume: None,
+        worktree: None,
     };
     assert_eq!(app.effects, [start]);
     assert_eq!(app.views(), ["1", "starting*"]);

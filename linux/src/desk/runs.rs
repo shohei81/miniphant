@@ -53,7 +53,7 @@ impl Runs {
         order.sort_by_key(|at| match items[*at].part {
             StripPart::Model => 0,
             StripPart::Agent => 1,
-            StripPart::Effort | StripPart::Machine => 2,
+            _ => 2,
         });
         self.root.imp().order.replace(order);
         self.root.set_visible(!items.is_empty());
@@ -78,7 +78,7 @@ impl Runs {
             StripPart::Agent => tr("Change agent", "エージェントを変える"),
             StripPart::Model => tr("Change model", "モデルを変える"),
             StripPart::Effort => tr("Change effort", "エフォートを変える"),
-            StripPart::Machine => tr("Change machine", "マシンを変える"),
+            _ => tr("Change machine", "マシンを変える"),
         };
         widgets::name(&button, &format!("{does}: {}", item.text));
         button.set_tooltip_text(Some(&match item.key.as_str() {

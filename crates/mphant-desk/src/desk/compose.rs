@@ -1608,7 +1608,7 @@ impl Desk {
                 strip.iter().all(|item| match item.part {
                     StripPart::Model => !one.to_lowercase().contains(&item.text.to_lowercase()),
                     StripPart::Effort => !one.eq_ignore_ascii_case(&item.text),
-                    StripPart::Agent | StripPart::Machine => true,
+                    _ => true,
                 })
             };
             let about = agent.into_iter().flat_map(|agent| &agent.about);

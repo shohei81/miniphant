@@ -303,7 +303,8 @@ final class DeskModel {
                     status: session.status, chat: session.chat, changes: session.changes,
                     activeAt: session.activeAt, subagents: session.subagents,
                     conversation: session.conversation, model: session.model,
-                    effort: session.effort, pinned: session.pinned)
+                    effort: session.effort, pinned: session.pinned,
+                    worktree: session.worktree)
             })
     }
 
@@ -614,10 +615,10 @@ final class DeskModel {
             _ = take(numbers)
         case .start(
             let window, let machine, let cwd, let harness, let vim, let model, let effort,
-            let resume):
+            let resume, let worktree):
             start(
                 window: window, machine: machine, cwd: cwd, harness: harness, model: model,
-                effort: effort, vim: vim, resume: resume)
+                effort: effort, vim: vim, resume: resume, worktree: worktree)
         case .setModel(let session, let model, let effort):
             command(on: session) {
                 try await $0.setModel(session: session.session, model: model, effort: effort)
@@ -633,7 +634,9 @@ final class DeskModel {
         case .setUpAgent(let window, let machine, let harness, let step):
             setUp(harness, step, window: window, on: machine)
         case .close(let session):
-            command(on: session) { try await $0.close(session: session.session) }
+            end(session, removingWorktree: false)
+        case .closeAndRemove(let session):
+            end(session, removingWorktree: true)
         case .rename(let session, let name):
             command(on: session) { try await $0.rename(session: session.session, to: name) }
         case .pin(let session, let on):
@@ -684,11 +687,10 @@ final class DeskModel {
                 configure(config.read())
             }
         case .settings:
-            if shown.sheet == nil {
-                app.settings = app.lastSettingsPage
-            } else {
-                // From the sheet with the code.
+            if case .invite = shown.sheet {
                 app.showSettings(detail: .reach)
+            } else {
+                app.settings = app.lastSettingsPage
             }
         case .welcome:
             app.settings = nil
@@ -735,13 +737,13 @@ final class DeskModel {
 
     private func start(
         window: UInt32, machine id: String, cwd: String, harness: String?, model: String?,
-        effort: String?, vim: Bool, resume: String?
+        effort: String?, vim: Bool, resume: String?, worktree: NewWorktree?
     ) {
         open(window, on: id) { [self] machine in
             let opened = try await machine.newSession(
                 in: cwd, harness: harness, model: model, effort: effort, text: nil,
                 viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim,
-                resume: resume)
+                resume: resume, worktree: worktree)
             // Folders and choices are proposed as they were last.
             app.agents.load(of: machine)
             return opened
@@ -783,6 +785,19 @@ final class DeskModel {
                 desk.failed(window: window, problem: error.userMessage)
             }
             refresh()
+        }
+    }
+
+    private func end(_ session: DeskSessionRef, removingWorktree: Bool) {
+        guard let machine = app.machine(id: session.machine) else { return }
+        Task {
+            do {
+                try await machine.close(
+                    session: session.session, removingWorktree: removingWorktree)
+            } catch {
+                desk.notEnded(session: session, problem: error.userMessage)
+                refresh()
+            }
         }
     }
 
@@ -1000,7 +1015,7 @@ final class DeskModel {
         guard let hub = app.machine(id: machine) else { return }
         Task {
             // One that cannot be read has none to offer.
-            let folders = (try? await hub.folders(in: path))?.folders.map(\.name) ?? []
+            let folders = (try? await hub.folders(in: path))?.folders ?? []
             desk.setFolders(machine: machine, path: path, folders: folders)
             refresh()
         }

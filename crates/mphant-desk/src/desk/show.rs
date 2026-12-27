@@ -11,7 +11,8 @@ use crate::motion::Lines;
 use crate::picker::Kind;
 use crate::{
     ConnectState, Head, Held, Hint, Listed, Machine, Mode, MoreTabs, Part, Picker, Prompt, Rect,
-    SessionInfo, SessionRef, Shown, Sidebar, Status, StatusLine, Tab, Typing, View, Window, icon,
+    SessionInfo, SessionRef, Shown, Sidebar, Status, StatusLine, StripPart, Tab, Typing, View,
+    Window, icon,
 };
 
 /// How many tabs keep their terminals: the one here and those the user was in
@@ -144,7 +145,7 @@ impl Desk {
             status: self.status(mode),
             prompt: self.prompt_shown(),
             picker: self.picker_shown(),
-            sheet: self.sheet_shown(),
+            sheet: self.sheet_shown().or_else(|| self.ending_shown()),
             request: self.joining_shown(),
             hints: self.hints(),
         }
@@ -194,7 +195,7 @@ impl Desk {
             Some(Over::Prompt(_)) => return Mode::Prompt,
             Some(Over::Picker(_)) => return Mode::Pick,
             // No field has the keyboard.
-            Some(Over::Invite(_)) => return Mode::Normal,
+            Some(Over::Invite(_) | Over::End(_)) => return Mode::Normal,
             None => {}
         }
         match self.typing_shown() {
@@ -482,7 +483,12 @@ impl Desk {
             Kind::Start(start) => match &start.choosing {
                 Some(choosing) => (
                     self.part_title(start, choosing.part),
-                    self.tr("Search", "検索"),
+                    match choosing.part {
+                        StripPart::Branch => {
+                            self.tr("One is made up without a name", "空なら自動で決まります")
+                        }
+                        _ => self.tr("Search", "検索"),
+                    },
                 ),
                 None => (
                     self.tr("New session", "新しいセッション").into(),
@@ -535,6 +541,8 @@ impl Desk {
             looking: self.looking(picker),
             connect,
             strip: self.strip(picker),
+            tree: self.tree_strip(picker),
+            footnote: self.footnote(picker),
         })
     }
 

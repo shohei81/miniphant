@@ -7,8 +7,8 @@ use mphant_client::{StartOptions, StepDetail, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
-    DeviceKind, Harness, InputArea, Question, QuestionKind, SessionStatus, SetUpStep, StepKind,
-    TerminalState, Typing,
+    DeviceKind, FolderEntry, Harness, InputArea, NewWorktree, Question, QuestionKind,
+    SessionStatus, SetUpStep, StepKind, TerminalState, Typing,
 };
 
 use crate::palette::ColorPalette;
@@ -27,6 +27,7 @@ pub type DeskConnectAnswer = mphant_desk::ConnectAnswer;
 pub type DeskConnectState = mphant_desk::ConnectState;
 pub type DeskDivider = mphant_desk::Divider;
 pub type DeskEffect = mphant_desk::Effect;
+pub type DeskEndSheet = mphant_desk::EndSheet;
 pub type DeskFound = mphant_desk::Found;
 pub type DeskHarnessRow = mphant_desk::HarnessRow;
 pub type DeskHead = mphant_desk::Head;
@@ -189,6 +190,12 @@ same!(DeskChanges, WorkingChanges, (files, added, removed));
 
 pub type DeskAgentCommand = mphant_desk::AgentCommand;
 same!(DeskAgentCommand, AgentCommand, (name, detail));
+
+pub type DeskListedFolder = mphant_desk::ListedFolder;
+same!(DeskListedFolder, FolderEntry, (name, repo));
+
+pub type DeskNewWorktree = mphant_desk::NewWorktree;
+same!(DeskNewWorktree, NewWorktree, (branch));
 
 pub type DeskConversation = mphant_desk::Conversation;
 same!(
@@ -442,6 +449,9 @@ pub struct DeskSession {
     /// It stands before the others of its machine.
     #[uniffi(default = false)]
     pub pinned: bool,
+    /// Its hub made the working tree it works in, and can take it away again.
+    #[uniffi(default = false)]
+    pub worktree: bool,
 }
 
 /// A harness as the settings list it: whether a machine has it, and what for.
@@ -768,6 +778,10 @@ pub enum DeskSheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
+    /// `1`: ends the session of [`DeskSheet::End`] and keeps its working tree.
+    Keep,
+    /// `2`: ends it and removes the tree.
+    Remove,
 }
 
 /// What the user says to a machine that is being added.
@@ -827,6 +841,9 @@ pub enum DeskEffect {
         /// A conversation of the harness to go on with
         /// ([`crate::session::NewSession::resume`]).
         resume: Option<String>,
+        /// It gets a working tree of its own of the repository `cwd` is in
+        /// ([`crate::session::NewSession::worktree`]).
+        worktree: Option<DeskNewWorktree>,
     },
     /// Has a running agent go on with another model or effort; what is none
     /// stays ([`crate::Hub::set_model`]). Why it does not is said with
@@ -853,8 +870,10 @@ pub enum DeskEffect {
         harness: String,
         step: DeskSetUpStep,
     },
-    /// Ends the session.
+    /// Ends the session. When that is refused: [`Desk::not_ended`].
     Close(DeskSessionRef),
+    /// The same, and removes the working tree its hub made for it.
+    CloseAndRemove(DeskSessionRef),
     Rename {
         session: DeskSessionRef,
         name: Option<String>,
@@ -1333,6 +1352,11 @@ pub struct DeskPicker {
     /// What a new session runs, to draw below the rows; empty in every other
     /// picker.
     pub strip: Vec<DeskStripItem>,
+    /// Whether it gets a working tree of its own, and on which branch, to draw
+    /// below that. Empty where there can be none.
+    pub tree: Vec<DeskStripItem>,
+    /// Quiet, below everything else; empty for none.
+    pub footnote: String,
 }
 
 /// A machine that is being added.
@@ -1386,6 +1410,23 @@ pub enum DeskConnectState {
 pub enum DeskSheet {
     /// Add a phone or a computer.
     Invite(DeskInviteSheet),
+    /// What becomes of the working tree of a session that is to end.
+    End(DeskEndSheet),
+}
+
+/// Its answers are [`DeskSheetAction::Keep`] and [`DeskSheetAction::Remove`];
+/// beside them [`DeskSheetAction::Close`] ends nothing.
+#[uniffi::remote(Record)]
+pub struct DeskEndSheet {
+    /// Asks whether to end the session, by its name.
+    pub title: String,
+    /// The mark of its agent, or of a shell.
+    pub icon: String,
+    /// That it still works.
+    pub text: Option<String>,
+    /// The two answers, in this order.
+    pub choices: Vec<DeskCardChoice>,
+    pub chosen: u32,
 }
 
 /// A code to scan. What its buttons do: [`DeskSheetAction`].
@@ -1622,6 +1663,8 @@ pub struct DeskStripItem {
     pub key: String,
     /// The rows are what it can be.
     pub open: bool,
+    /// Whether it is on, when it is a switch.
+    pub on: Option<bool>,
 }
 
 #[uniffi::remote(Enum)]
@@ -1634,6 +1677,10 @@ pub enum DeskStripPart {
     Effort,
     /// `<C-r>`
     Machine,
+    /// `<C-g>`: turns it on and off, and lists nothing.
+    Worktree,
+    /// `<C-b>`
+    Branch,
 }
 
 /// A piece of a line.
@@ -1975,9 +2022,8 @@ impl Desk {
         self.desk().set_tabs_room(count);
     }
 
-    /// Answers [`DeskEffect::ListFolders`]: the names of the folders in
-    /// `path`.
-    pub fn set_folders(&self, machine: String, path: String, folders: Vec<String>) {
+    /// Answers [`DeskEffect::ListFolders`]: the folders in `path`.
+    pub fn set_folders(&self, machine: String, path: String, folders: Vec<DeskListedFolder>) {
         self.desk().set_folders(&machine, &path, folders);
     }
 
@@ -2085,6 +2131,12 @@ impl Desk {
     /// [`DeskEffect::Load`] asked for could not be loaded.
     pub fn failed(&self, window: u32, problem: String) {
         self.desk().failed(window, &problem);
+    }
+
+    /// An [`DeskEffect::Close`] or [`DeskEffect::CloseAndRemove`] was refused:
+    /// the session goes on.
+    pub fn not_ended(&self, session: DeskSessionRef, problem: String) {
+        self.desk().not_ended(&session, &problem);
     }
 
     /// Answers [`DeskEffect::Invite`]; `until` in seconds since the Unix
@@ -2226,6 +2278,7 @@ fn start_options(options: StartOptions) -> mphant_desk::StartOptions {
             .map(|folder| mphant_desk::Folder {
                 path: folder.path,
                 used_at: folder.used_at,
+                repo: folder.repo,
             })
             .collect(),
         more: options.more,

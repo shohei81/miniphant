@@ -245,7 +245,7 @@ private struct RunButton: View {
         case .agent: lang.t("Change agent", "エージェントを変える")
         case .model: lang.t("Change model", "モデルを変える")
         case .effort: lang.t("Change effort", "エフォートを変える")
-        case .machine: lang.t("Machine", "マシン")
+        case .machine, .worktree, .branch: lang.t("Machine", "マシン")
         }
     }
 }

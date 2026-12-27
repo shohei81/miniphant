@@ -191,6 +191,37 @@ button.desk-strip-item.open .desk-keys {
   color: var(--secondary);
 }
 
+/* Whether it gets a working tree of its own: a second line of the same. */
+.desk-strip.below {
+  min-height: 32px;
+  margin-top: -6px;
+  padding-bottom: 6px;
+  border-top: none;
+}
+
+.desk-tick {
+  min-width: 12px;
+  min-height: 12px;
+  border: 1px solid var(--tertiary);
+  border-radius: 4px;
+}
+
+.desk-tick.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+button.desk-strip-item .desk-tick desk-icon {
+  margin: 1px;
+  color: var(--on-accent);
+}
+
+.desk-footnote {
+  padding: 0 16px 12px 16px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
 /* The heading of a group of rows. */
 .desk-row-group {
   min-height: 16px;
@@ -296,6 +327,11 @@ button.desk-answer.danger .desk-row-text {
 .desk-request {
   min-width: 388px;
   padding: 20px 16px 14px 16px;
+}
+
+.desk-ending {
+  min-width: 388px;
+  padding: 16px 16px 12px 16px;
 }
 
 .desk-picker-rows {

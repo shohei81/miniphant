@@ -14,14 +14,14 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
-    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, Head, Hint, Line, LineKind, Message,
-    Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt, QuestionCard, QuestionKind,
-    SessionRef, Status, StatusLine, Step, StepDetail, StepKind, StripItem, StripPart, Tab, View,
-    Window,
+    Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, EndSheet, Head, Hint, Line,
+    LineKind, Message, Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt,
+    QuestionCard, QuestionKind, SessionRef, Status, StatusLine, Step, StepDetail, StepKind,
+    StripItem, StripPart, Tab, View, Window,
 };
 
 use super::steps::Timeline;
-use super::{empty, head, hints, picker, status, tabs, talk, text, theme};
+use super::{empty, ending, head, hints, picker, status, tabs, talk, text, theme};
 use crate::markdown::{LoadImage, Markdown};
 
 struct Gallery {
@@ -321,11 +321,7 @@ fn picker(
     rows: Vec<PickerRow>,
     strip: Vec<StripItem>,
 ) -> gtk::Widget {
-    let picker = picker::Picker::new();
-    let over = gtk::Overlay::new();
-    over.set_child(Some(&file()));
-    over.add_overlay(&picker.root);
-    picker.show(Some(&mphant_desk::Picker {
+    picks(mphant_desk::Picker {
         title: "New session".into(),
         query: query.into(),
         ghost: ghost.into(),
@@ -336,7 +332,17 @@ fn picker(
         looking: None,
         connect: None,
         strip,
-    }));
+        tree: Vec::new(),
+        footnote: String::new(),
+    })
+}
+
+fn picks(shown: mphant_desk::Picker) -> gtk::Widget {
+    let picker = picker::Picker::new();
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&file()));
+    over.add_overlay(&picker.root);
+    picker.show(Some(&shown));
     picker.field().connect_map(|field| {
         field.grab_focus_without_selecting();
     });
@@ -379,6 +385,7 @@ fn strip(open: Option<StripPart>) -> Vec<StripItem> {
         text: text.into(),
         key: key.into(),
         open: open == Some(part),
+        on: None,
     })
     .into()
 }
@@ -427,6 +434,70 @@ fn folders() -> gtk::Widget {
         ));
     }
     picker("mini", "phant", 1, rows, strip(None))
+}
+
+/// A new session with a working tree of its own.
+fn trees(on: bool) -> gtk::Widget {
+    let item = |part, icon: Option<&str>, text: &str, key: &str, on| StripItem {
+        part,
+        icon: icon.map(str::to_owned),
+        text: text.into(),
+        key: key.into(),
+        open: false,
+        on,
+    };
+    let title = "Working tree of its own";
+    let mut tree = vec![item(StripPart::Worktree, None, title, "^g", Some(on))];
+    let mut footnote = String::new();
+    if on {
+        let branch = "Branch (one is made up without a name)";
+        let icon = Some("git-branch");
+        tree.push(item(StripPart::Branch, icon, branch, "^b", None));
+        footnote =
+            "On a branch of its own, from the last commit. What is not committed stays behind."
+                .into();
+    }
+    picks(mphant_desk::Picker {
+        title: "New session".into(),
+        query: String::new(),
+        ghost: String::new(),
+        placeholder: "Search, or type a path".into(),
+        rows: vec![row("miniphant", "~/Documents/repo · here", &[], None)],
+        chosen: 0,
+        busy: false,
+        looking: None,
+        connect: None,
+        strip: strip(None),
+        tree,
+        footnote,
+    })
+}
+
+fn ending_card() -> gtk::Widget {
+    let card = ending::EndCard::new();
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&file()));
+    over.add_overlay(&card.root);
+    card.show(Some(&EndSheet {
+        title: "End claude  miniphant?".into(),
+        icon: "agent-claude".into(),
+        text: Some("It is still working.".into()),
+        choices: vec![
+            choice(
+                "End and keep its working tree",
+                "~/Documents/repo/miniphant.worktrees/fix-login",
+                ChoiceKind::Pick,
+            ),
+            choice(
+                "End and remove it",
+                "Its branch stays when it has commits of its own",
+                ChoiceKind::Deny,
+            ),
+        ],
+        chosen: 0,
+    }));
+    keep(&over, card);
+    over.upcast()
 }
 
 fn sessions() -> gtk::Widget {
@@ -712,6 +783,7 @@ fn run(part: StripPart, text: &str) -> StripItem {
         text: text.into(),
         key: String::new(),
         open: false,
+        on: None,
     }
 }
 
@@ -872,6 +944,9 @@ fn gallery() {
     gallery.shoot("steps", 760, 760, timeline);
     gallery.shoot("folders", 860, 560, folders);
     gallery.shoot("agents", 860, 560, agents);
+    gallery.shoot("tree", 860, 560, || trees(true));
+    gallery.shoot("tree-off", 560, 400, || trees(false));
+    gallery.shoot("ending", 860, 440, ending_card);
     gallery.shoot("sessions", 860, 560, sessions);
     gallery.shoot("bars", 860, 440, bars);
     gallery.shoot("empty", 1200, 360, empties);

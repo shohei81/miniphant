@@ -23,6 +23,11 @@ struct DeskPickerView: View {
     /// does not move.
     private static let held: CGFloat = 8 * Size.row + 2 * Space.x6
 
+    /// Less in a low window, where what stands under it comes first.
+    private func held(in height: CGFloat) -> CGFloat {
+        min(Self.held, max(3 * Size.row, height * 0.86 - 190))
+    }
+
     var body: some View {
         GeometryReader { area in
             ZStack(alignment: .top) {
@@ -75,27 +80,41 @@ struct DeskPickerView: View {
                     .foregroundStyle(theme.secondary)
                     .padding(.horizontal, Space.x16)
                     .frame(height: Size.query)
-                    .frame(height: picker.strip.isEmpty ? nil : Self.held, alignment: .top)
+                    .frame(
+                        height: picker.strip.isEmpty ? nil : held(in: height), alignment: .top)
             } else if !picker.strip.isEmpty {
                 Line()
-                Color.clear.frame(height: Self.held)
+                Color.clear.frame(height: held(in: height))
             }
             if !picker.strip.isEmpty {
                 Line()
-                strip
+                strip(picker.strip)
+                    .frame(height: 44)
+            }
+            if !picker.tree.isEmpty {
+                strip(picker.tree)
+                    .padding(.top, -Space.x6)
+                    .padding(.bottom, Space.x6)
+            }
+            if !picker.footnote.isEmpty {
+                DetailText(picker.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.x16)
+                    .padding(.bottom, Space.x12)
             }
         }
     }
 
     /// What will be started, each with its key.
-    private var strip: some View {
+    private func strip(_ items: [DeskStripItem]) -> some View {
         HStack(spacing: Space.x4) {
-            ForEach(picker.strip, id: \.part) { item in
+            ForEach(items, id: \.part) { item in
                 Button {
                     onStrip(item.part)
                 } label: {
                     HStack(spacing: Space.x6) {
                         KeyLabel(keys: item.key, raised: item.open)
+                        if let on = item.on { TickBox(on: on) }
                         if let icon = item.icon {
                             AgentMark(icon: icon, size: Size.smallIcon)
                                 .foregroundStyle(theme.secondary)
@@ -115,11 +134,13 @@ struct DeskPickerView: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .accessibilityAddTraits(item.open ? .isSelected : [])
+                .accessibilityAddTraits(item.on == nil ? [] : .isToggle)
+                .accessibilityValue(
+                    item.on.map { $0 ? lang.t("On", "オン") : lang.t("Off", "オフ") } ?? "")
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Space.x8)
-        .frame(height: 44)
     }
 
     private var query: some View {
@@ -164,10 +185,11 @@ struct DeskPickerView: View {
             }
             .scrollIndicators(.never)
             .frame(
-                height: picker.strip.isEmpty ? min(
-                    whole, CGFloat(Self.rows) * Size.row + Space.x6 * 2,
-                    // Room for the panel's head and the space around it.
-                    max(3 * Size.row, height * 0.86 - 150)) : Self.held
+                height: picker.strip.isEmpty
+                    ? min(
+                        whole, CGFloat(Self.rows) * Size.row + Space.x6 * 2,
+                        // Room for the panel's head and the space around it.
+                        max(3 * Size.row, height * 0.86 - 150)) : held(in: height)
             )
             .onAppear { scroll.scrollTo(Int(picker.chosen)) }
             .onChange(of: picker.chosen) { _, chosen in scroll.scrollTo(Int(chosen)) }
@@ -189,6 +211,23 @@ struct DeskPickerView: View {
         // The first name of all stands closer to the line.
         if names > 0, picker.looking == nil { height += GroupName.firstHeight - GroupName.height }
         return height + Space.x6 * 2
+    }
+}
+
+/// A box to tick, for what is on or off.
+private struct TickBox: View {
+    let on: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small)
+        Icon(.check, size: 10)
+            .foregroundStyle(theme.onAccent)
+            .opacity(on ? 1 : 0)
+            .frame(width: Space.x14, height: Space.x14)
+            .background(on ? theme.accent : .clear, in: shape)
+            .overlay(shape.strokeBorder(on ? .clear : theme.tertiary, lineWidth: Size.line))
+            .accessibilityHidden(true)
     }
 }
 

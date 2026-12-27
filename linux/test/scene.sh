@@ -207,6 +207,37 @@ sleep 0.5
 key space a P
 shows "a pinned session says so" "pinned"
 shot pinned 1
+# One in a working tree of its own, which goes with it once all is committed.
+tree=/tmp/home/src/miniphant.worktrees/fix-login
+key space a n
+sleep 0.7
+say "mini"
+key ctrl+g
+shot start-tree 1
+shows "it says what stays behind" "What is not committed stays behind"
+key ctrl+b
+say "fix/login"
+shot start-branch
+key Return
+sleep 0.3
+key ctrl+t
+shot tree-session 4
+touch "$tree/draft" && told 0 "it has a folder beside the repository"
+key Escape
+sleep 0.5
+key space a k
+shot ending 1
+shows "it is asked what becomes of the tree" "End and remove it"
+key 2
+sleep 1.5
+shows "the hub says what keeps the tree" "Not everything is committed"
+shot ending-refused
+rm "$tree/draft"
+key space a k
+sleep 0.5
+key j Return
+sleep 2
+[ -d "$tree" ] && told 1 "the tree is gone" "$(ls "$tree")" || told 0 "the tree is gone"
 # A phone reads the code of the sheet, whose link the sheet copies.
 device=$bin/examples/device
 key space m d

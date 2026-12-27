@@ -262,6 +262,7 @@ fn a_click_on_the_strip_does_what_its_key_does() {
             folders: vec![Folder {
                 path: "/home/me/site".into(),
                 used_at: None,
+                repo: false,
             }],
             more: false,
         },

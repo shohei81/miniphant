@@ -45,6 +45,7 @@ pub const fn machine(here: bool) -> &'static str {
 }
 
 pub const FOLDER: &str = "folder";
+pub const BRANCH: &str = "git-branch";
 
 const PICTURES: [&str; 10] = [
     "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tif", "tiff",
@@ -139,7 +140,7 @@ mod tests {
         for kind in [DeviceKind::Phone, DeviceKind::Tablet, DeviceKind::Computer] {
             is_there(device(kind));
         }
-        for name in [machine(true), machine(false), "link", FOLDER] {
+        for name in [machine(true), machine(false), "link", FOLDER, BRANCH] {
             is_there(name);
         }
         is_there(&agent(None));

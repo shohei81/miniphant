@@ -527,6 +527,7 @@ impl Machine {
                     model: s.model.clone(),
                     effort: s.effort.clone(),
                     pinned: s.pinned,
+                    worktree: s.worktree,
                 })
                 .collect(),
         }

@@ -82,7 +82,7 @@ impl Desk {
             for old in old.into_iter().flat_map(|old| &old.sessions) {
                 let session = SessionRef::of(machine, old);
                 let now = machine.sessions.iter().find(|now| now.id == old.id);
-                let by_user = now.is_none() && self.closing.contains(&session);
+                let by_user = now.is_none() && self.closing.contains_key(&session);
                 let is_over = match old.agent {
                     Some(_) => now.is_none_or(|now| now.agent.is_none()),
                     None => by_user,
@@ -100,7 +100,10 @@ impl Desk {
                 .and_then(|at| self.ended.remove(at))
                 .filter(|known| old.agent.is_none() && known.run.is_some());
             let ended = agents.unwrap_or_else(|| Ended::of(session.clone(), old));
-            self.push_ended(ended);
+            // Without its folder there is nothing to open again.
+            if !by_user || self.closing.get(&session) != Some(&true) {
+                self.push_ended(ended);
+            }
             if by_user {
                 said = Some((session, label(old)));
             }
@@ -225,6 +228,7 @@ impl Desk {
             resume,
             parent: None,
             ended: Some(ended),
+            worktree: None,
         };
         self.start(window, new, out);
     }

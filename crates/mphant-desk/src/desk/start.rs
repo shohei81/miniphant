@@ -7,14 +7,16 @@ use super::compose::Draft;
 use super::run::{New, Where};
 use super::{Desk, Over, label};
 use crate::key::{Key, symbols};
-use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start};
+use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start, below};
 use crate::{
-    Effect, Harness, HarnessRow, HarnessState, Machine, Model, PickerRow, SessionRef, SetUpStep,
-    StripItem, StripPart, effort_title, fuzzy, icon,
+    Effect, Harness, HarnessRow, HarnessState, Machine, Model, NewWorktree, PickerRow, SessionRef,
+    SetUpStep, StripItem, StripPart, effort_title, fuzzy, icon,
 };
 
 /// How many folders are remembered.
 const FOLDERS: usize = 200;
+/// The hubs that make a working tree for a session, by their protocol.
+const WORKTREES: u32 = 21;
 
 /// What the user started before.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -268,6 +270,7 @@ impl Desk {
                 String::new()
             },
             open: false,
+            on: None,
         });
         parts.collect()
     }
@@ -283,6 +286,7 @@ impl Desk {
             text,
             key: symbols(&[key(part)], self.mac),
             open: open == Some(part),
+            on: None,
         };
         let planned = self.planned(start, folder(start, &picker.rows, picker.chosen));
         let parts = planned.map(|planned| self.parts(&planned, &start.machine));
@@ -295,6 +299,72 @@ impl Desk {
             strip.push(item((StripPart::Machine, Some(mark), machine.name.clone())));
         }
         strip
+    }
+
+    /// Whether the session gets a working tree of its own, and on which branch;
+    /// empty where it cannot have one.
+    pub(super) fn tree_strip(&self, picker: &Picker) -> Vec<StripItem> {
+        let Kind::Start(start) = &picker.kind else {
+            return Vec::new();
+        };
+        if !self.may_have_tree(start, folder(start, &picker.rows, picker.chosen)) {
+            return Vec::new();
+        }
+        let open = start.choosing.as_ref().map(|choosing| choosing.part);
+        let item = |part, text: &str, on| StripItem {
+            part,
+            icon: (part == StripPart::Branch).then(|| icon::BRANCH.into()),
+            text: text.into(),
+            key: symbols(&[key(part)], self.mac),
+            open: open == Some(part),
+            on,
+        };
+        let title = self.tr("Working tree of its own", "専用のワークツリー");
+        let mut strip = vec![item(
+            StripPart::Worktree,
+            title,
+            Some(start.worktree.is_some()),
+        )];
+        if let Some(NewWorktree { branch }) = &start.worktree {
+            let none = self.tr(
+                "Branch (one is made up without a name)",
+                "ブランチ（空なら自動で決まります）",
+            );
+            let branch = branch.as_deref().unwrap_or(none);
+            strip.push(item(StripPart::Branch, branch, None));
+        }
+        strip
+    }
+
+    /// Whether a session in this folder can have a working tree of its own, as
+    /// far as is known: the folder is in a repository, by what its machine
+    /// says of it, of one it is in or of a session that works there.
+    fn may_have_tree(&self, start: &Start, folder: Option<&str>) -> bool {
+        let machine = self.machine(&start.machine);
+        let machine = machine.filter(|machine| machine.protocol >= WORKTREES);
+        let (Some(machine), Some(folder), None) = (machine, folder, &start.running) else {
+            return false;
+        };
+        let options = self.start_options.get(&start.machine);
+        let known = options.into_iter().flat_map(|options| &options.folders);
+        let known = known.filter(|known| known.repo).map(|known| &known.path);
+        let at_work = machine.sessions.iter().filter(|info| info.branch.is_some());
+        let mut repos = known.chain(at_work.filter_map(|info| info.cwd.as_ref()));
+        repos.any(|repo| below(folder, repo).is_some()) || start.is_listed_in_repo(folder)
+    }
+
+    /// What stands below everything in the picker.
+    pub(super) fn footnote(&self, picker: &Picker) -> String {
+        let mut tree = self.tree_strip(picker).into_iter();
+        if tree.any(|item| item.on == Some(true)) {
+            return self
+                .tr(
+                    "On a branch of its own, from the last commit. What is not committed stays behind.",
+                    "最後のコミットから専用のブランチで始めます。コミットしていない変更は含まれません。",
+                )
+                .into();
+        }
+        String::new()
     }
 
     /// The harnesses of a machine are still being asked.
@@ -323,13 +393,14 @@ impl Desk {
                 StripPart::Model => self.tr("Model", "モデル"),
                 StripPart::Effort => self.tr("Effort", "エフォート"),
                 StripPart::Machine => self.tr("Machine", "マシン"),
+                StripPart::Worktree | StripPart::Branch => self.tr("Branch", "ブランチ"),
             }
             .into();
         };
         let title = match part {
             StripPart::Agent => self.tr("Hand {} over to", "{}を引き継ぐエージェント"),
             StripPart::Model => self.tr("Model of {}", "{}のモデル"),
-            StripPart::Effort | StripPart::Machine => self.tr("Effort of {}", "{}のエフォート"),
+            _ => self.tr("Effort of {}", "{}のエフォート"),
         };
         // The effort of a model that was chosen a moment ago.
         let picked = start.picked.model.as_ref();
@@ -362,18 +433,38 @@ impl Desk {
         part: StripPart,
         out: &mut Vec<Effect>,
     ) {
-        if part != StripPart::Agent && self.says_no_switch(picker) {
+        let is_tree = matches!(part, StripPart::Worktree | StripPart::Branch);
+        if part != StripPart::Agent && !is_tree && self.says_no_switch(picker) {
             return;
         }
-        if !self.strip(picker).iter().any(|item| item.part == part) {
-            if part == StripPart::Model {
-                self.say_no_models(picker);
+        let strip = if is_tree {
+            self.tree_strip(picker)
+        } else {
+            self.strip(picker)
+        };
+        if !strip.iter().any(|item| item.part == part) {
+            match part {
+                StripPart::Model => self.say_no_models(picker),
+                StripPart::Worktree => self.say_no_tree(picker),
+                _ => {}
             }
             return;
         }
         let Kind::Start(start) = &mut picker.kind else {
             return;
         };
+        if part == StripPart::Worktree {
+            let is_on = start.worktree.take().is_some();
+            if !is_on {
+                start.worktree = Some(NewWorktree::default());
+            }
+            let choosing = start.choosing.as_ref();
+            // Without a tree there is no branch to choose.
+            if is_on && choosing.is_some_and(|choosing| choosing.part == StripPart::Branch) {
+                self.leave_choices(picker, out);
+            }
+            return;
+        }
         match &mut start.choosing {
             Some(choosing) if choosing.part == part => return picker.choose(1),
             Some(choosing) => choosing.part = part,
@@ -431,6 +522,20 @@ impl Desk {
         };
         if let Some(detail) = detail.or_else(none) {
             self.say(&detail, false);
+        }
+    }
+
+    fn say_no_tree(&mut self, picker: &Picker) {
+        let Kind::Start(start) = &picker.kind else {
+            return;
+        };
+        let machine = self.machine(&start.machine);
+        if start.running.is_none() && machine.is_some_and(|one| one.protocol >= WORKTREES) {
+            let text = self.tr(
+                "A working tree of its own needs a folder that is known to be in a git repository",
+                "専用のワークツリーは、Gitリポジトリだとわかっているフォルダでのみ使えます",
+            );
+            self.say(text, false);
         }
     }
 
@@ -497,11 +602,14 @@ impl Desk {
             }
             Choice::Model(model) => start.picked.model = Some(model),
             Choice::Effort(effort) => start.picked.effort = Some(effort),
+            Choice::Branch(branch) => start.worktree = Some(NewWorktree { branch }),
             Choice::Machine(machine) if machine != start.machine => {
                 let choosing = start.choosing.take();
                 let picked = std::mem::take(&mut start.picked);
+                let worktree = start.worktree.take();
                 **start = Start {
                     picked,
+                    worktree,
                     choosing,
                     ..self.start_on(machine, self.session_near().as_ref())
                 };
@@ -573,7 +681,7 @@ impl Desk {
                 self.set_model(session, model, effort, out);
             }
             Choice::Agent(name) => self.hand_over(picker, session, name, place, out),
-            Choice::Machine(_) => {}
+            Choice::Machine(_) | Choice::Branch(_) => {}
         }
     }
 
@@ -725,6 +833,8 @@ impl Desk {
             return self.set_up(picker, machine, harness, out);
         }
         let run = planned.run();
+        let worktree = start.worktree.clone();
+        let worktree = worktree.filter(|_| self.may_have_tree(start, Some(&cwd)));
         if let Some(window) = self.window_for(place) {
             self.memory.keep(&machine, &cwd, &run);
             self.harness = Some(run.harness.clone());
@@ -732,6 +842,7 @@ impl Desk {
                 machine,
                 cwd,
                 run: Some(run),
+                worktree,
                 ..New::default()
             };
             self.start(window, new, out);
@@ -764,6 +875,9 @@ impl Desk {
         let Some(choosing) = &start.choosing else {
             return Vec::new();
         };
+        if choosing.part == StripPart::Branch {
+            return self.branch_rows(start, query.trim());
+        }
         let planned = self.planned(start, choosing.folder.as_deref());
         // An agent that runs has a model already.
         let runs = start.running.is_some();
@@ -854,7 +968,7 @@ impl Desk {
                     }));
                 }
             }
-            (_, None) => {}
+            (StripPart::Worktree | StripPart::Branch, _) | (_, None) => {}
         }
         let mut found: Vec<(i32, Row)> = rows
             .into_iter()
@@ -866,6 +980,34 @@ impl Desk {
             .collect();
         found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         found.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// The branch that is typed, else the one in force and that the hub can
+    /// make one up.
+    fn branch_rows(&self, start: &Start, typed: &str) -> Vec<Row> {
+        let row = |branch: Option<&str>, text: &str, detail: &str, current| Row {
+            shown: PickerRow {
+                text: text.into(),
+                detail: detail.into(),
+                icon: Some(icon::BRANCH.into()),
+                current,
+                ..PickerRow::default()
+            },
+            go: Go::Choose(Choice::Branch(branch.map(Into::into))),
+        };
+        if !typed.is_empty() {
+            let detail = self.tr(
+                "a new one, or one checked out nowhere",
+                "新しいブランチ、またはどこでも使っていないブランチ",
+            );
+            return vec![row(Some(typed), typed, detail, false)];
+        }
+        let chosen = start.worktree.as_ref();
+        let chosen = chosen.and_then(|tree| tree.branch.as_deref());
+        let none = self.tr("Made up", "自動で決める");
+        let chosen_row = chosen.map(|branch| row(Some(branch), branch, "", true));
+        let rows = [Some(row(None, none, "", chosen.is_none())), chosen_row];
+        rows.into_iter().flatten().collect()
     }
 
     /// What the button for a harness that cannot be used yet says.
@@ -939,6 +1081,8 @@ fn key(part: StripPart) -> Key {
         StripPart::Model => 'o',
         StripPart::Effort => 'e',
         StripPart::Machine => 'r',
+        StripPart::Worktree => 'g',
+        StripPart::Branch => 'b',
     })
 }
 
@@ -948,6 +1092,8 @@ pub(super) fn part_of(pressed: Key) -> Option<StripPart> {
         StripPart::Model,
         StripPart::Effort,
         StripPart::Machine,
+        StripPart::Worktree,
+        StripPart::Branch,
     ]
     .into_iter()
     .find(|part| key(*part) == pressed)

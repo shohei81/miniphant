@@ -2,6 +2,7 @@
 
 mod compose;
 mod connect;
+mod end;
 mod keys;
 mod options;
 mod overview;
@@ -27,12 +28,14 @@ use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
 use crate::{
-    AgentCommand, Block, CommandInfo, Conversation, Effect, Found, JoinRequest, Line, Machine,
-    Message, Nearby, Position, Question, Response, SessionInfo, SessionRef, SshHost, StartOptions,
-    Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId, icon,
+    AgentCommand, Block, CommandInfo, Conversation, Effect, Found, JoinRequest, Line, ListedFolder,
+    Machine, Message, Nearby, NewWorktree, Position, Question, Response, SessionInfo, SessionRef,
+    SshHost, StartOptions, Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
+    icon,
 };
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
+use end::Ending;
 use keys::{Hold, Sequence};
 use options::{Preview, Written};
 use overview::Group;
@@ -110,8 +113,12 @@ pub struct Desk {
     known: Vec<Ended>,
     /// Opened a moment ago; their machine need not list them yet.
     fresh: HashSet<SessionRef>,
-    /// Sessions the user ended here, until their machine lists them no more.
-    closing: HashSet<SessionRef>,
+    /// Sessions the user ended here, until their machine lists them no more,
+    /// and whether their working tree goes with them.
+    closing: HashMap<SessionRef, bool>,
+    /// The machine and the working tree of a session that did not start, for
+    /// the next one.
+    refused: Option<(String, NewWorktree)>,
     /// The harness started last.
     harness: Option<String>,
     memory: Memory,
@@ -349,6 +356,8 @@ struct Start {
     draft: Option<Draft>,
     /// What it opens again.
     ended: Option<Ended>,
+    /// The machine it is on, and the working tree it was to get there.
+    worktree: Option<(String, NewWorktree)>,
 }
 
 #[derive(Debug)]
@@ -366,6 +375,8 @@ enum Over {
     Picker(Box<Picker>),
     /// The code for another device; it has no field.
     Invite(Box<Invite>),
+    /// What becomes of a session's working tree; it has none either.
+    End(Ending),
 }
 
 #[derive(Debug)]
@@ -510,7 +521,8 @@ impl Desk {
             ended: saved.ended,
             known: saved.known,
             fresh: HashSet::new(),
-            closing: HashSet::new(),
+            closing: HashMap::new(),
+            refused: None,
             harness: saved.harness,
             memory: saved.memory,
             drafts: saved
@@ -684,8 +696,8 @@ impl Desk {
 
         let mut ended = Vec::new();
         let closed: HashSet<SessionRef> =
-            self.closing.iter().filter(|s| gone(s)).cloned().collect();
-        self.closing.retain(|session| !closed.contains(session));
+            self.closing.keys().filter(|s| gone(s)).cloned().collect();
+        self.closing.retain(|session, _| !closed.contains(session));
         for (window, pane) in &mut self.panes {
             pane.under.take_if(|session| gone(session));
             if let Some(before) = &mut pane.before {
@@ -765,6 +777,7 @@ impl Desk {
             self.watch_agent(&session);
         }
         self.settle_popup(&mut out);
+        self.settle_ending();
         self.refresh_picker();
         self.respond(true, out)
     }
@@ -830,9 +843,8 @@ impl Desk {
         self.start_options_changed(machine);
     }
 
-    /// Answers [`crate::Effect::ListFolders`]: the names of the folders in
-    /// `path`.
-    pub fn set_folders(&mut self, machine: &str, path: &str, folders: Vec<String>) {
+    /// Answers [`crate::Effect::ListFolders`]: the folders in `path`.
+    pub fn set_folders(&mut self, machine: &str, path: &str, folders: Vec<ListedFolder>) {
         self.folders_listed(machine, path, folders);
     }
 
@@ -969,8 +981,14 @@ impl Desk {
     /// [`crate::Effect::Load`] asked for could not be loaded.
     pub fn failed(&mut self, window: WindowId, problem: &str) {
         if let Some(at) = self.starts.iter().position(|start| start.window == window) {
-            let Start { draft, ended, .. } = self.starts.remove(at);
+            let Start {
+                draft,
+                ended,
+                worktree,
+                ..
+            } = self.starts.remove(at);
             self.keep_unsent(draft, ended);
+            self.refused = worktree;
         }
         if let Some(pane) = self.panes.get_mut(&window) {
             pane.awaits = false;
