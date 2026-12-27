@@ -477,7 +477,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn allowed_one_way_it_gets_an_invitation_and_gives_none() {
         let studio = Studio::new("one-way");
         let mut laptop = studio.asked_by(LAPTOP).await.unwrap();
@@ -500,7 +500,7 @@ mod tests {
         assert!(studio.given.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn allowed_both_ways_it_gives_an_invitation_too() {
         let studio = Studio::new("both-ways");
         let mut laptop = studio.asked_by(LAPTOP).await.unwrap();
@@ -515,7 +515,7 @@ mod tests {
         assert!(*given == [("studio".to_owned(), back())]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_machine_without_a_hub_cannot_be_allowed_both_ways() {
         let studio = Studio::new("no-hub");
         let (stream, _) = studio.reached(LAPTOP);
@@ -592,7 +592,7 @@ mod tests {
         studio.asked_by(LAPTOP).await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn one_asks_at_a_time_until_it_gives_up() {
         let studio = Studio::new("twice");
         let laptop = studio.asked_by(LAPTOP).await.unwrap();
@@ -691,7 +691,7 @@ mod tests {
 
     /// Somebody who is "studio" to the laptop and "laptop" to the studio, and
     /// passes on what each user answers.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn somebody_in_between_shows_each_side_other_digits() {
         let studio = Studio::new("middle");
         let middle = Studio::new("middle-self");
@@ -712,7 +712,7 @@ mod tests {
 
     /// With the machines' keys passed off as right, two TLS sessions still are
     /// not one.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_digits_stand_for_the_session_and_not_only_for_the_keys() {
         let studio = Studio::new("session");
         let middle = Studio::new("session-self");
@@ -729,7 +729,7 @@ mod tests {
     }
 
     /// Somebody who changes their nonce after they saw the other's.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_commitment_that_does_not_open_is_found_out() {
         let studio = Studio::new("commitment");
         let (near, far) = duplex(4096);
