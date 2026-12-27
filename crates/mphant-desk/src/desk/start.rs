@@ -514,7 +514,7 @@ impl Desk {
             "{}では、エージェントの画面でのみ変更できます",
         );
         let mut text = text.replace("{}", &harness.title);
-        if let Some(keys) = self.keys_of("agent.dialog") {
+        if let Some(keys) = self.keys_said("agent.dialog") {
             text = format!("{text}: {keys}");
         }
         self.say(&text, false);

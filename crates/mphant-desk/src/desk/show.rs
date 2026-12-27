@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::read::ruler;
 use super::{Asks, Content, Desk, Over, Pane};
-use crate::key::symbols;
+use crate::key::{symbols, uncapped};
 use crate::layout::HEAD;
 use crate::motion::Lines;
 use crate::picker::Kind;
@@ -62,6 +62,7 @@ impl Desk {
                 let pane = &self.panes[&id];
                 let text = pane.text.as_ref();
                 let (block, step) = self.cursor_in_talk(pane);
+                let problem = pane.problem.as_deref().map(uncapped);
                 let is_headed = self.is_headed(id);
                 let height = if is_headed {
                     HEAD.min(whole.height)
@@ -84,7 +85,8 @@ impl Desk {
                     focused: id == focus,
                     part: self.part(pane),
                     starting: pane.starting.is_some(),
-                    problem: pane.problem.clone(),
+                    problem: problem.as_ref().map(|(text, _)| text.clone()),
+                    problem_keys: problem.map(|(_, keys)| keys).unwrap_or_default(),
                     block,
                     step,
                     marked: pane.marked || self.copied.is_some_and(|(window, _)| window == id),

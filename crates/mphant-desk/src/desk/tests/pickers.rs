@@ -374,7 +374,7 @@ fn the_palette_runs_commands_and_teaches_their_keys() {
     app.types("split right");
     let row = &app.picker().rows[0];
     assert_eq!(
-        (row.text.as_str(), row.detail.as_str()),
+        (row.text.as_str(), row.keys.as_str()),
         ("Split right", "^w v")
     );
     app.keys("<CR>");

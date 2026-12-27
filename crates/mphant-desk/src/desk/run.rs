@@ -5,6 +5,8 @@ use super::end::End;
 use super::help::Listing;
 use super::past::Ended;
 use super::{Asks, Content, Desk, Land, Pane, Start, label};
+use crate::command::Table;
+use crate::key;
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
@@ -47,6 +49,9 @@ impl Desk {
     /// Runs a command by its name, for menus and buttons.
     pub fn run(&mut self, command: &str) -> Response {
         let mut out = Vec::new();
+        if self.run_in_place(command, &mut out) {
+            return self.respond(true, out);
+        }
         self.interrupt(&mut out);
         match command::find(command) {
             Some(spec) => self.execute(spec.name, None, &mut out),
@@ -60,6 +65,22 @@ impl Desk {
             }
         }
         self.respond(true, out)
+    }
+
+    /// A command of the list, the field or the card that is open does what its
+    /// key does there.
+    fn run_in_place(&mut self, command: &str, out: &mut Vec<Effect>) -> bool {
+        let Some(spec) = command::find(command) else {
+            return false;
+        };
+        match spec.table() {
+            Table::Picker => self.does_in_field(spec.name, out),
+            Table::Card if self.over.is_none() => {
+                let session = self.pane().content.session().cloned();
+                session.is_some_and(|session| self.does_on_card(&session, spec.name, out))
+            }
+            _ => false,
+        }
     }
 
     /// Opens a session, e.g. from a notification: goes to the window that
@@ -448,6 +469,11 @@ impl Desk {
             _ => {
                 if command.starts_with("insert.") {
                     self.insert_command(command, out);
+                } else if command.starts_with("edit.") {
+                    let spec = command::find(command);
+                    if let Some(typed) = spec.and_then(|spec| key::parse(spec.typed())) {
+                        self.edit_with(count, &typed, out);
+                    }
                 } else if let Some(group) = command.strip_prefix("group.") {
                     self.show_group_named(group);
                 } else if let Some(tab) = command.strip_prefix("tab.") {
@@ -681,7 +707,7 @@ impl Desk {
             && let Some(name) = name
         {
             self.pane_mut().jumps.before = Some(session);
-            let keys = self.keys_of("session.alternate").unwrap_or_default();
+            let keys = self.keys_said("session.alternate").unwrap_or_default();
             let text = self.tr(
                 "{} goes on. {keys} shows it again",
                 "{}は動き続けています。{keys} でまた表示できます",

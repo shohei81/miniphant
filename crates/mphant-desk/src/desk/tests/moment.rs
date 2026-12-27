@@ -211,3 +211,69 @@ fn line_numbers_go_and_long_lines_wrap() {
     assert_eq!(gutters, ["", "+"]);
     assert!(app.window().wrap);
 }
+
+#[test]
+fn a_click_on_a_key_of_the_moment_does_what_the_key_does() {
+    let press = |app: &mut App, text: &str| {
+        let keys = app.shown().status.moment;
+        let key = keys.into_iter().find(|key| key.text == text);
+        let command = key.unwrap_or_else(|| panic!("no {text}")).command;
+        app.runs(&command).to_vec()
+    };
+    let mut app = App::talk();
+    press(&mut app, "write");
+    assert_eq!(app.mode(), Mode::Insert);
+    app.writes("hello");
+    assert!(matches!(press(&mut app, "send")[..], [Effect::Send { .. }]));
+    press(&mut app, "normal");
+    assert_eq!(app.mode(), Mode::Normal);
+    // In a list with a field, and on a card.
+    press(&mut app, "command");
+    app.types("w");
+    press(&mut app, "next");
+    assert_eq!(app.picker().chosen, 1);
+    press(&mut app, "close");
+    assert_eq!(app.shown().picker, None);
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    press(&mut app, "next");
+    assert_eq!(app.window().question.unwrap().chosen, 1);
+    assert!(matches!(
+        press(&mut app, "give it")[..],
+        [Effect::Answer { .. }]
+    ));
+    // The mouse's back button, from Insert and over a list.
+    let mut app = App::talk();
+    app.runs("diff.show");
+    app.runs("read.close");
+    app.keys("i");
+    app.runs("jump.forward");
+    assert_eq!(app.views(), ["diff*"]);
+    app.runs("session.find");
+    app.runs("jump.back");
+    assert_eq!(
+        (app.views(), app.shown().picker),
+        (vec!["1 chat*".into()], None)
+    );
+}
+
+#[test]
+fn keys_in_a_message_stand_apart() {
+    let mut app = App::talk();
+    app.status_of(&mac("1"), Status::Working);
+    app.keys("<Esc><Esc>");
+    let message = app.shown().status.message.unwrap();
+    let pieces: Vec<String> = message
+        .keys
+        .iter()
+        .map(|(from, to)| {
+            let piece = message.text.chars().skip(*from as usize);
+            piece.take((to - from) as usize).collect()
+        })
+        .collect();
+    assert_eq!(message.text, "^c or ␣as stops the agent");
+    assert_eq!(pieces, ["^c", "␣as"]);
+    app.hits(":split<Space>right");
+    let row = app.picker().rows[0].clone();
+    assert_eq!((row.keys.as_str(), row.detail.as_str()), ("^w v", ""));
+}

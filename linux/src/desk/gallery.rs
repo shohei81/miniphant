@@ -581,6 +581,7 @@ fn bars() -> gtk::Widget {
 
     let say = |text: &str, error| Message {
         text: text.into(),
+        keys: Vec::new(),
         error,
     };
     let line = |mode: &str, message| StatusLine {

@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use super::connect::PAUSE;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over};
-use crate::command::{self, Does};
+use crate::command::Does;
 use crate::config::Config;
-use crate::key::{self, Code, Key, symbols, written};
+use crate::key::{Code, Key, capped, symbols, written};
 use crate::keymap::{Bind, Keymap, Origin, Scope};
 use crate::picker::now;
 use crate::reader::Step;
@@ -585,13 +585,7 @@ impl Desk {
     /// Does what is bound to keys, which were typed or stand for others.
     pub(super) fn run_bind(&mut self, bind: &Bind, count: Option<u32>, out: &mut Vec<Effect>) {
         match &bind.does {
-            Does::Command(name) => {
-                let spec = command::find(name).filter(|spec| spec.edits());
-                match spec.and_then(|spec| key::parse(spec.typed())) {
-                    Some(typed) => self.edit_with(count, &typed, out),
-                    None => self.execute(name, count, out),
-                }
-            }
+            Does::Command(name) => self.execute(name, count, out),
             Does::Line(line) => self.obey_text(line, out),
             Does::Keys(keys) => self.feed(keys, out),
             Does::Nothing => {}
@@ -611,14 +605,14 @@ impl Desk {
         if self.told.insert(old, today) == Some(today) || self.message.is_some() {
             return;
         }
-        if let Some(new) = self.keys_of(command) {
+        if let Some(new) = self.keys_said(command) {
             let text = self
                 .tr(
                     "The key for this is {new} now; {old} goes on",
                     "このキーは {new} に変わりました。{old} も引き続き使えます",
                 )
                 .replace("{new}", &new)
-                .replace("{old}", &symbols(&bind.keys, self.mac));
+                .replace("{old}", &capped(&symbols(&bind.keys, self.mac)));
             self.say(&text, false);
         }
     }

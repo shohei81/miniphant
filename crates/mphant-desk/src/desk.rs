@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::key::{Key, symbols};
+use crate::key::{Key, capped, symbols, uncapped};
 use crate::keymap::{Keymap, Map};
 use crate::layout::{HEAD, Layout, Space};
 use crate::palette::TerminalLook;
@@ -1220,10 +1220,8 @@ impl Desk {
     /// Says something in the status line, e.g. that a command to the hub
     /// failed.
     pub fn say(&mut self, text: &str, error: bool) {
-        let message = Message {
-            text: text.into(),
-            error,
-        };
+        let (text, keys) = uncapped(text);
+        let message = Message { text, keys, error };
         self.message = Some((message, Instant::now()));
     }
 
@@ -1265,7 +1263,12 @@ impl Desk {
         self.keymap.commands(self.japanese, self.mac)
     }
 
-    /// The first keys of a command in symbols, to say them.
+    /// The same in a sentence.
+    fn keys_said(&self, command: &str) -> Option<String> {
+        self.keys_of(command).map(|keys| capped(&keys))
+    }
+
+    /// The first keys of a command in symbols.
     fn keys_of(&self, command: &str) -> Option<String> {
         let keys = self.keymap.bound(command);
         keys.first().map(|keys| symbols(keys, self.mac))

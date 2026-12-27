@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// A key press. A character has the shift already in it: `A`, not shift and
 /// `a`. It is the key's character on a Latin layout, whatever input method
 /// is on, so the app's keys work while the user writes Japanese.
@@ -407,6 +409,33 @@ impl Key {
     }
 }
 
+/// What stands around keys in a sentence until it is said.
+const CAP: [char; 2] = ['\u{e000}', '\u{e001}'];
+
+/// Keys in symbols, to put into a sentence.
+pub(crate) fn capped(symbols: &str) -> String {
+    format!("{}{symbols}{}", CAP[0], CAP[1])
+}
+
+/// The sentence, and where the keys stand in it: from, and up to but not
+/// including, in characters (grapheme clusters).
+pub(crate) fn uncapped(text: &str) -> (String, Vec<(u32, u32)>) {
+    let mut plain = String::with_capacity(text.len());
+    let mut keys = Vec::new();
+    let mut from = 0;
+    for piece in text.split_inclusive(CAP) {
+        let end = piece.chars().next_back();
+        plain.push_str(piece.trim_end_matches(CAP));
+        let at = || plain.graphemes(true).count() as u32;
+        if end == Some(CAP[0]) {
+            from = at();
+        } else if end == Some(CAP[1]) {
+            keys.push((from, at()));
+        }
+    }
+    (plain, keys)
+}
+
 pub(crate) fn written(keys: &[Key]) -> String {
     keys.iter().map(Key::to_string).collect()
 }
@@ -474,6 +503,15 @@ mod tests {
             read("<Leader>x", Some(' '.into())),
             Ok(vec![' '.into(), 'x'.into()])
         );
+    }
+
+    #[test]
+    fn keys_are_found_in_a_sentence() {
+        let text = format!("が終了。{} か {}", capped("␣bu"), capped("⌘d"));
+        let (plain, keys) = uncapped(&text);
+        assert_eq!(plain, "が終了。␣bu か ⌘d");
+        assert_eq!(keys, [(4, 7), (10, 12)]);
+        assert_eq!(uncapped("plain"), ("plain".into(), vec![]));
     }
 
     #[test]

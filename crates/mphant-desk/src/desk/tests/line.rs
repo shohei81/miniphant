@@ -263,7 +263,7 @@ fn words_people_search_for_find_the_command() {
     assert_eq!(first(&mut app, "split right")[0], "Split right");
     assert_eq!(first(&mut app, "new session")[0], "New session");
     let row = app.picker().rows[0].clone();
-    assert_eq!(row.detail, "␣an", "with its key");
+    assert_eq!(row.keys, "␣an", "with its key");
 }
 
 #[test]

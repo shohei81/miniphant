@@ -101,34 +101,64 @@ impl Desk {
             self.over = Some(Over::Picker(picker));
             return self.runs_from_picker(key, out);
         };
+        self.does_in_picker(picker, does, out);
+        true
+    }
+
+    /// The same by its name, for whatever has a field now. False when nothing
+    /// has.
+    pub(super) fn does_in_field(&mut self, does: &'static str, out: &mut Vec<Effect>) -> bool {
+        match self.over.take() {
+            Some(Over::Picker(picker)) if self.connect_shown(&picker.kind).is_none() => {
+                self.does_in_picker(picker, does, out);
+            }
+            Some(Over::Prompt(prompt)) => match does {
+                "pick.close" => self.cancel(prompt, out),
+                "pick.open" => self.accept(prompt, out),
+                _ => self.over = Some(Over::Prompt(prompt)),
+            },
+            over => {
+                self.over = over;
+                return false;
+            }
+        }
+        true
+    }
+
+    fn does_in_picker(
+        &mut self,
+        mut picker: Box<Picker>,
+        does: &'static str,
+        out: &mut Vec<Effect>,
+    ) {
         match does {
             "pick.close" => {
                 self.find_since = None;
                 if self.leave_choices(&mut picker, out) {
                     self.over = Some(Over::Picker(picker));
                 }
-                return true;
+                return;
             }
             "pick.open" => {
                 self.pick(picker, Where::Here, out);
-                return true;
+                return;
             }
             "pick.open_right" => {
                 self.pick(picker, Where::Right, out);
-                return true;
+                return;
             }
             "pick.open_below" => {
                 self.pick(picker, Where::Below, out);
-                return true;
+                return;
             }
             "pick.open_tab" => {
                 self.pick(picker, Where::Tab, out);
-                return true;
+                return;
             }
             "pick.end" => {
                 self.over = Some(Over::Picker(picker));
                 self.end_chosen(out);
-                return true;
+                return;
             }
             "pick.next" | "pick.previous" => {
                 let is_next = does == "pick.next";
@@ -156,7 +186,6 @@ impl Desk {
             }
         }
         self.over = Some(Over::Picker(picker));
-        true
     }
 
     /// What a key does in this picker: some mean something in one kind alone.
@@ -691,7 +720,7 @@ impl Desk {
                 Some(Row {
                     shown: PickerRow {
                         text: text.into(),
-                        detail: self.keys_of(name).unwrap_or_default(),
+                        keys: self.keys_of(name).unwrap_or_default(),
                         matched: found.at,
                         icon: command::find(name).and_then(Spec::icon).map(Into::into),
                         ..PickerRow::default()

@@ -934,7 +934,7 @@ impl Desk {
         if self.escapes < 2 || !self.may_stop(self.pane()) {
             return;
         }
-        let keys = ["agent.interrupt", "agent.stop"].map(|command| self.keys_of(command));
+        let keys = ["agent.interrupt", "agent.stop"].map(|command| self.keys_said(command));
         let mut keys = keys.into_iter().flatten();
         let text = match (keys.next(), keys.next()) {
             (Some(one), Some(other)) => self
@@ -1406,43 +1406,55 @@ impl Desk {
         if self.is_mistyped() {
             return;
         }
-        let answer = self.answer_of(key);
-        let moves = ["card.next", "card.previous", "card.answer", "card.dialog"];
-        let command = self.keymap.means(Scope::Card, key, &moves);
-        if answer.is_none() && command.is_none() {
-            // The others are answers to something else.
-            let hit = self.keymap.look(Scope::Card, &[key]);
-            let is_answer = hit.command().is_some_and(|name| name.starts_with("card."));
-            if is_answer || !self.begins(Scope::Card, key, event, out) {
-                self.mistyped = Some(Instant::now());
+        let does = self.keymap.look(Scope::Card, &[key]).command();
+        match does.filter(|name| name.starts_with("card.")) {
+            Some(command) => {
+                if !self.does_on_card(session, command, out) {
+                    self.mistyped = Some(Instant::now());
+                }
             }
-            return;
+            None if self.begins(Scope::Card, key, event, out) => {}
+            None => self.mistyped = Some(Instant::now()),
         }
-        let is_answered = |terminal: &super::Terminal| terminal.answered.is_some();
-        if self.terminals.get(session).is_some_and(is_answered) {
-            return;
-        }
+    }
+
+    /// What a key of the card does. False when it means nothing on this one.
+    pub(super) fn does_on_card(
+        &mut self,
+        session: &SessionRef,
+        command: &str,
+        out: &mut Vec<Effect>,
+    ) -> bool {
         let count = self
             .question_shown(self.pane())
             .map_or(0, |question| question.choices.len() as u32);
         let Some(terminal) = self.terminals.get_mut(session) else {
-            return;
+            return false;
         };
+        if terminal.answered.is_some() {
+            return true;
+        }
         match command {
-            _ if answer.is_some_and(|answer| answer < count) => {
-                self.answer(answer.unwrap_or_default(), out);
+            "card.next" => terminal.chosen = (terminal.chosen + 1) % count.max(1),
+            "card.previous" => {
+                terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1)
             }
-            Some("card.next") => terminal.chosen = (terminal.chosen + 1) % count.max(1),
-            Some("card.previous") => {
-                terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1);
-            }
-            Some("card.answer") => {
+            "card.answer" => {
                 let chosen = terminal.chosen;
                 self.answer(chosen, out);
             }
-            Some(_) => self.pane_mut().by_hand = true,
-            None => self.mistyped = Some(Instant::now()),
+            "card.dialog" => self.pane_mut().by_hand = true,
+            command => {
+                let number = command
+                    .strip_prefix("card.")
+                    .and_then(|at| at.parse::<u32>().ok());
+                match number.filter(|number| (1..=count).contains(number)) {
+                    Some(number) => self.answer(number - 1, out),
+                    None => return false,
+                }
+            }
         }
+        true
     }
 
     /// The answer whose number this key is, from 0.

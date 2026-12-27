@@ -209,7 +209,7 @@ impl Desk {
                 }
             }
             all => {
-                let keys = self.keys_of("session.reopen");
+                let keys = self.keys_said("session.reopen");
                 let some = all.iter().any(|(session, _)| self.may_reopen(session));
                 let text = match keys.filter(|_| some) {
                     Some(keys) if self.japanese => {
@@ -228,7 +228,7 @@ impl Desk {
     /// Says that a session has ended, how it comes back, and what of it does
     /// not.
     pub(super) fn has_ended(&self, name: &str, ended: Option<&Ended>) -> String {
-        let keys = self.keys_of("session.reopen");
+        let keys = self.keys_said("session.reopen");
         let Some((ended, keys)) = ended.zip(keys) else {
             return self
                 .tr("{} has ended", "{}は終了しました")

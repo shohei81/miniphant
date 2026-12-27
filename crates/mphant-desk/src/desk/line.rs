@@ -14,7 +14,7 @@ use super::run::{New, Where};
 use super::{Desk, Land, Over, label};
 use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
-use crate::key::{self, Key, symbols, written};
+use crate::key::{self, Key, written};
 use crate::keymap::{Origin, title};
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
 use crate::reader::Search;
@@ -1241,7 +1241,8 @@ impl Desk {
         Row {
             shown: PickerRow {
                 text: spec.title(self.japanese).into(),
-                detail: self.how_to_run(spec.name),
+                detail: self.line_for(spec.name),
+                keys: self.keys_of(spec.name).unwrap_or_default(),
                 matched,
                 icon: spec.icon().map(Into::into),
                 quiet,
@@ -1251,11 +1252,11 @@ impl Desk {
         }
     }
 
-    fn how_to_run(&self, command: &str) -> String {
-        let keys = self.keymap.bound(command);
-        let keys = keys.first().map(|keys| symbols(keys, self.mac));
-        let line = || Ex::of(command).map(|ex| format!(":{}", ex.full()));
-        keys.or_else(line).unwrap_or_default()
+    /// Its name in the line, for one without a key.
+    fn line_for(&self, command: &str) -> String {
+        let has_none = self.keymap.bound(command).is_empty();
+        let ex = Ex::of(command).filter(|_| has_none);
+        ex.map_or_else(String::new, |ex| format!(":{}", ex.full()))
     }
 
     /// What the line does as it stands.
@@ -1342,14 +1343,15 @@ impl Desk {
                 (ex.map_or("", |ex| ex.title(self.japanese)).into(), None)
             }
         };
-        let detail = match order {
-            Order::Run(command, _) => self.how_to_run(command),
-            _ => String::new(),
+        let (detail, keys) = match order {
+            Order::Run(command, _) => (self.line_for(command), self.keys_of(command)),
+            _ => (String::new(), None),
         };
         Row {
             shown: PickerRow {
                 text,
                 detail,
+                keys: keys.unwrap_or_default(),
                 icon: icon.map(Into::into),
                 ..PickerRow::default()
             },

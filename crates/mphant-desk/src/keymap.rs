@@ -454,8 +454,9 @@ impl Keymap {
             all.filter(move |bind| bind.from.is_own() == own)
         };
         let mut keys: Vec<&[Key]> = Vec::new();
+        let does = Does::Command(known(command));
         for bind in binds(true).chain(binds(false)) {
-            if bind.does == Does::Command(known(command)) && !keys.contains(&&bind.keys[..]) {
+            if bind.does == does && !keys.contains(&&bind.keys[..]) {
                 keys.push(&bind.keys);
             }
         }
@@ -465,9 +466,10 @@ impl Keymap {
     /// The first key of a command where the keyboard is.
     pub fn key_of(&self, scope: Scope, command: &str) -> Option<&[Key]> {
         let mut binds = self.binds(scope).iter();
+        let does = Does::Command(known(command));
         let runs = |bind: &&Bind| {
             bind.from != Origin::Before
-                && bind.does == Does::Command(known(command))
+                && bind.does == does
                 && self
                     .look(scope, &bind.keys)
                     .bind

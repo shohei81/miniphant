@@ -1425,6 +1425,8 @@ pub struct Window {
     /// Why there is nothing to see: the session did not start or has ended,
     /// or the text could not be loaded.
     pub problem: Option<String>,
+    /// The keys in that, as in [`Message::keys`].
+    pub problem_keys: Vec<(u32, u32)>,
     /// The block the cursor is on in a conversation, by its `seq`.
     pub block: Option<u64>,
     /// The step of that block the cursor is on, by its `seq`; none when it is
@@ -1722,6 +1724,9 @@ pub struct MomentKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub text: String,
+    /// The pieces of it that are keys, to draw in caps, in order: from, and up
+    /// to but not including, in characters.
+    pub keys: Vec<(u32, u32)>,
     pub error: bool,
 }
 
@@ -2033,6 +2038,8 @@ pub struct PickerRow {
     pub text: String,
     /// Quieter, at the right.
     pub detail: String,
+    /// The keys that do the same, in symbols, at the right end; empty for none.
+    pub keys: String,
     /// The characters of `text` that matched.
     pub matched: Vec<u32>,
     /// It is a line somebody wrote: what does not fit is left out at its end,
