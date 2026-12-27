@@ -1,0 +1,19 @@
+# Claude Code 2.1.358, full screen, on a low one: the picker of /model
+reads Plain, input 2-11 dialog
+holds [null,null]
+cursor 7 2 default hidden
+alternate true
+title ✳ Claude Code
+---
+ ▝▝   ▝▝   ~/w1
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other
+  models, use --model.
+
+  ❯ 1. Default (recommended) ✔  Use the default model
+                                (currently Opus 5.6)
+    ↓ 4 more
+
+  $4/$20 per Mtok                                          ↓

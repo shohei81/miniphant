@@ -1,0 +1,19 @@
+# pi 1.11.0, low: the settings
+reads Plain, input 1-11 dialog
+holds [null,null]
+cursor 11 40 default hidden
+alternate true
+title π - work
+---
+
+────────────────────────────────────────────────────────────
+>
+
+→ Auto-compact                      true
+  Auto-resize images                true
+  Block images                      false
+  Skill commands                    true
+  Show hardware cursor              false
+  Editor padding                    0
+  Output padding                    1
+/private/tmp/mph-recorded-pi/work (main)

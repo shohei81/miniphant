@@ -361,7 +361,9 @@ fn claude(look: &Look, vim: bool) -> Field {
                 || row.contains("enter to submit")
         };
         let last = end.saturating_sub(2).max(upper + 1);
-        return match below(last).any(leaves) && lower.is_none() {
+        // A low screen has no room for them, but a list has a rule of its own.
+        let lists = look.row(upper).starts_with('▔');
+        return match (lists || below(last).any(leaves)) && lower.is_none() {
             true => Field::dialog(upper, end),
             false => Field::unknown(),
         };

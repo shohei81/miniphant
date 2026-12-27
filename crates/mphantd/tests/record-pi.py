@@ -165,6 +165,7 @@ LOOKS = {
     "full": (FULL, "100 30", [state for state in STATES if state != "efforts"]),
     "regular": ({"tuiMode": "regular"}, "100 30", FEW + ["done", "models"]),
     "narrow": (FULL, "44 24", FEW + ["models"]),
+    "low": (FULL, "60 12", ["resume", "settings", "question"]),
     # Models of several providers, one of which thinks.
     "thinker": (
         {**FULL, "defaultModel": "thinker", "defaultThinkingLevel": "low"},

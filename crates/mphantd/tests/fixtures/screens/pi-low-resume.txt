@@ -1,0 +1,19 @@
+# pi 1.11.0, low: the list of conversations
+reads Plain, input 2-11 dialog
+holds [null,null]
+cursor 8 2 default hidden
+alternate true
+title π - work
+---
+ 3. three
+
+────────────────────────────────────────────────────────────
+
+Resume S ◉ Current Folder | ○ All  Name: All  Sort: Threaded
+tab scope · re:<pattern> regex · "phrase" exact
+ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (o…
+
+>
+
+› hello                                                3 now
+/private/tmp/mph-recorded-pi/work (main)

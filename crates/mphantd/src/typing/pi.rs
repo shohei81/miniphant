@@ -154,10 +154,13 @@ pub(super) fn read(look: &Look) -> Field {
         return Field::unknown();
     };
     let mut rules = rules(look, end + 1);
-    let (Some(lower), Some(upper)) = (rules.next(), rules.next()) else {
-        return Field::unknown();
-    };
     let at = look.cursor.row;
+    let (lower, upper) = match (rules.next(), rules.next()) {
+        (Some(lower), Some(upper)) => (lower, upper),
+        // A low screen cuts a list off before its lower rule.
+        (Some(upper), None) if at > upper => return Field::dialog(upper, end),
+        _ => return Field::unknown(),
+    };
     if is_left(look) || !(upper + 1..lower).contains(&at) || asks_line(look, lower) {
         // The field without the keyboard, which something else must have.
         if (upper + 1..lower).all(|row| look.row(row).is_empty()) {

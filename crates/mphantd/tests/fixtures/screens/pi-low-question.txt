@@ -1,0 +1,19 @@
+# pi 1.11.0, low: an extension asks a question
+reads Plain, input 1-11 dialog
+holds [null,null]
+cursor 11 40 default hidden
+alternate true
+title π - work
+---
+
+────────────────────────────────────────────────────────────
+
+ Which database?
+
+ → Postgres
+   SQLite
+   None of them, and a word on why that is so
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+/private/tmp/mph-recorded-pi/work (main)

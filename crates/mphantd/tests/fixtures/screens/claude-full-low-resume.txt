@@ -1,0 +1,19 @@
+# Claude Code 2.1.358, full screen, on a low one: the conversations to resume
+reads Plain, input 3-10 dialog
+holds [null,null]
+cursor 9 2 default hidden
+alternate true
+title ✳ Claude Code
+---
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/w1
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session (1 of 5)
+
+  ⌕ type to search
+    w1
+
+  ❯ About alpha
+    33 minutes ago · 194 bytes
+

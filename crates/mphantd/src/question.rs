@@ -438,9 +438,11 @@ fn grok(rows: &[String]) -> Question {
 
 /// What the keys do that a dialog of pi's names in its last row, from the
 /// rule above it: `↑↓ navigate  enter select  escape/ctrl+c cancel`. And the
-/// rows of the dialog above that row.
+/// rows of the dialog above that row. A low screen has no room for the rule
+/// below it, only for the row with the folder.
 fn pi_keys(rows: &[String]) -> (Vec<String>, &[String]) {
-    let lower = rows.iter().rposition(|row| rule(row)).unwrap_or(0);
+    let lower = rows.iter().rposition(|row| rule(row));
+    let lower = lower.filter(|&row| row > 0).unwrap_or(rows.len() - 1);
     let last = rows[..lower].iter().rposition(|row| !row.is_empty());
     let last = last.map_or(0, |last| last + 1);
     let first = rows[..last].iter().rposition(String::is_empty);
@@ -1231,6 +1233,7 @@ mod tests {
             "pi-full-question",
             "pi-regular-question",
             "pi-narrow-question",
+            "pi-low-question",
         ] {
             assert_eq!(told(&recorded(name)), database, "{name}");
         }
