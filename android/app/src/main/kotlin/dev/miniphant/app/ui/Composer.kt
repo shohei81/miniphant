@@ -211,6 +211,8 @@ fun Composer(
             BasicTextField(
                 state = state,
                 modifier = Modifier
+                    // Where there is little room, the row under it comes first.
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .focusRequester(focus)
                     .padding(start = Theme.space.x16, end = Theme.space.x16, top = if (draft.attachments.isEmpty() && !nearlyFull) Theme.space.x14 else Theme.space.x8, bottom = Theme.space.x8)

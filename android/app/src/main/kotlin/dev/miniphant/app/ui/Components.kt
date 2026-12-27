@@ -150,6 +150,8 @@ class Commands(private val scope: CoroutineScope) {
         }
 
     fun send(command: suspend () -> Unit) {
+        // What was said about the one before is over.
+        dismiss()
         scope.launch {
             busy = true
             try {
@@ -164,9 +166,14 @@ class Commands(private val scope: CoroutineScope) {
 
     /** Shows [problem] where refusals go: something else the user has to read to get on. */
     fun report(problem: String) {
-        refusals.currentSnackbarData?.dismiss()
+        dismiss()
         // Not awaited: the sentence stays up long after the command is over.
         scope.launch { refusals.showSnackbar(problem) }
+    }
+
+    /** What was reported no longer holds. */
+    fun dismiss() {
+        refusals.currentSnackbarData?.dismiss()
     }
 
     private fun refuse(refusal: HubException) = report(refusal.message.orEmpty())
@@ -578,6 +585,17 @@ fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.
         style = Theme.type.second,
         color = Theme.colors.danger,
     )
+}
+
+/**
+ * What [commands] reported, as a line of the page it is in, which gives no
+ * place to what floats: for a page whose lower end is needed. It stands until
+ * it no longer holds.
+ */
+@Composable
+fun Reported(commands: Commands) {
+    val message = commands.refusals.currentSnackbarData?.visuals?.message ?: return
+    Problem(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 /** A line that is being waited for, with the spinner leading it. */

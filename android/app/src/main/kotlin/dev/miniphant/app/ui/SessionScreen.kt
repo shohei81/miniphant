@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -58,6 +59,8 @@ import dev.miniphant.app.terminal.Terminal
 import dev.miniphant.app.terminal.TerminalView
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.HubException
@@ -469,6 +472,14 @@ private fun ConversationScreen(
             draft.returned = null
             drafts.keep()
         }
+        val notice = commands.refusals.currentSnackbarData
+        LaunchedEffect(notice) {
+            if (notice == null) return@LaunchedEffect
+            // Who goes on writing has read it.
+            snapshotFlow { draft.text to draft.attachments.size }.drop(1).first()
+            notice.dismiss()
+        }
+        LaunchedEffect(blocked) { if (!blocked && commands.refusals.currentSnackbarData?.visuals?.message == asksFirst) commands.dismiss() }
         val onTheWay = draft.missing(messages.orEmpty())
         LaunchedEffect(draft.landing, onTheWay, working) {
             if (draft.landing.isEmpty()) return@LaunchedEffect
@@ -532,8 +543,6 @@ private fun ConversationScreen(
                         }
                     }
                 },
-                commands = commands,
-                // The whole page rather than its content, so that a refusal also stays above the keyboard.
                 keyboard = true,
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding)) {
@@ -572,77 +581,82 @@ private fun ConversationScreen(
                             },
                         )
                     }
-                    if (problem != null) {
-                        Problem(problem)
-                    } else if (machine.readOnly) {
-                        ReadOnlyLine()
-                    }
-                    if (blocked && (asked != null || sheet == null)) {
-                        // It takes the place of the field that was typed into.
-                        LaunchedEffect(Unit) { keyboard?.hide() }
-                        Panel(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)) {
-                            Column(Modifier.padding(Theme.space.x16)) {
-                                if (asked == null) {
-                                    Loading(stringResource(R.string.reading_question), rail = Theme.size.none)
-                                } else {
-                                    AskScrolling { Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.agentScreen() }, enabled = session.usable) }
+                    // As tall as it needs to be, before the conversation gets the rest.
+                    Column {
+                        if (problem != null) {
+                            Problem(problem)
+                        } else if (machine.readOnly) {
+                            ReadOnlyLine()
+                        }
+                        Reported(commands)
+                        if (blocked && (asked != null || sheet == null)) {
+                            // It takes the place of the field that was typed into.
+                            LaunchedEffect(Unit) { keyboard?.hide() }
+                            Panel(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)) {
+                                Column(Modifier.padding(Theme.space.x16)) {
+                                    if (asked == null) {
+                                        Loading(stringResource(R.string.reading_question), rail = Theme.size.none)
+                                    } else {
+                                        AskScrolling { Ask(questions, key, asked, commands, onScreen = { if (opened) wanted = true else ways.agentScreen() }, enabled = session.usable) }
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        CommandOffers(
-                            hubs,
-                            key,
-                            if (session.usable) draft.text else "",
-                            onRun = { command -> send(command) { draft.text = "" } },
-                            onWrite = { write("$it ") },
-                        )
-                        val picker = rememberPicker(drafts, onProblem = commands::report) { uris ->
-                            for (uri in uris) drafts.attach(draft, machine.id, uri, commands::report)
-                        }
-                        Composer(
-                            draft,
-                            session.agent,
-                            placeholder = stringResource(R.string.prompt_hint, agentTitle),
-                            returnSends = returnSends,
-                            onSend = {
-                                commands.send {
-                                    terminal?.claim(size)
-                                    drafts.send(key, after = messages?.takeIf { machine.connected }?.lastSaid())
-                                    sends++
-                                }
-                            },
-                            onRemove = { drafts.remove(draft, it) },
-                            onRetry = { drafts.retry(draft, it, machine.id, commands::report) },
-                            // A dialog that was put away stands in the way of anything else said to the agent.
-                            onAgent = { if (opened) wanted = true else over = Over.Agent },
-                            enabled = session.writable,
-                            there = session.usable,
-                            onStop = { commands.send { hubs.stop(key) } }.takeIf { turns && session.usable },
-                            about = about.joinToString(" · "),
-                            context = used,
-                            onShorten = ::shorten,
-                            focus = focus,
-                        ) { close ->
-                            AttachItems(picker, session.usable, close)
-                            Line(Modifier.padding(horizontal = Theme.space.x18, vertical = Theme.space.x6))
-                            MenuItem(
-                                stringResource(R.string.commands),
-                                onClick = {
-                                    close()
-                                    over = Over.Commands
-                                },
-                                enabled = session.usable,
-                                icon = R.drawable.ic_square_slash,
+                        } else {
+                            CommandOffers(
+                                hubs,
+                                key,
+                                if (session.usable) draft.text else "",
+                                onRun = { command -> send(command) { draft.text = "" } },
+                                onWrite = { write("$it ") },
+                                Modifier.weight(1f, fill = false),
                             )
-                            MenuItem(
-                                stringResource(R.string.quick_prompts),
-                                onClick = {
-                                    close()
-                                    over = Over.Prompts
+                            val picker = rememberPicker(drafts, onProblem = commands::report) { uris ->
+                                for (uri in uris) drafts.attach(draft, machine.id, uri, commands::report)
+                            }
+                            Composer(
+                                draft,
+                                session.agent,
+                                placeholder = stringResource(R.string.prompt_hint, agentTitle),
+                                returnSends = returnSends,
+                                onSend = {
+                                    commands.send {
+                                        terminal?.claim(size)
+                                        drafts.send(key, after = messages?.takeIf { machine.connected }?.lastSaid())
+                                        sends++
+                                    }
                                 },
-                                icon = R.drawable.ic_zap,
-                            )
+                                onRemove = { drafts.remove(draft, it) },
+                                onRetry = { drafts.retry(draft, it, machine.id, commands::report) },
+                                // A dialog that was put away stands in the way of anything else said to the agent.
+                                onAgent = { if (opened) wanted = true else over = Over.Agent },
+                                enabled = session.writable,
+                                there = session.usable,
+                                onStop = { commands.send { hubs.stop(key) } }.takeIf { turns && session.usable },
+                                about = about.joinToString(" · "),
+                                context = used,
+                                onShorten = ::shorten,
+                                focus = focus,
+                            ) { close ->
+                                AttachItems(picker, session.usable, close)
+                                Line(Modifier.padding(horizontal = Theme.space.x18, vertical = Theme.space.x6))
+                                MenuItem(
+                                    stringResource(R.string.commands),
+                                    onClick = {
+                                        close()
+                                        over = Over.Commands
+                                    },
+                                    enabled = session.usable,
+                                    icon = R.drawable.ic_square_slash,
+                                )
+                                MenuItem(
+                                    stringResource(R.string.quick_prompts),
+                                    onClick = {
+                                        close()
+                                        over = Over.Prompts
+                                    },
+                                    icon = R.drawable.ic_zap,
+                                )
+                            }
                         }
                     }
                 }

@@ -704,8 +704,10 @@ what the agent draws itself. The menu of a shell has *New shell here* in place o
 the first three. Steps as on the desktop, 36 a row; a tap opens one as a sheet.
 What is sent along are the desktop's tiles, in the message and in the composer. What
 is sent while the machine is away stands last, with `clock`, *Sends once connected* and
-`undo-2`, which puts it back into the composer. The composer is a panel of two rows,
-under them if there are any: the text; `plus`, the agent's chip (its
+`undo-2`, which puts it back into the composer. What did not work is said in a line in
+danger over the composer, never on it, until the user writes on or it no longer holds;
+where there is little room, the offers and the conversation give way. The composer is
+a panel of two rows, under them if there are any: the text; `plus`, the agent's chip (its
 mark and what it says of itself), how full its context is, `42 %` in secondary, and
 send or stop, 36 and round. A tap on the figure says it in tokens and offers the
 command that shortens it. From 80 % on the figure is in `program`, and over the text

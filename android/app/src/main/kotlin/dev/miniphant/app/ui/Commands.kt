@@ -82,13 +82,20 @@ fun rememberAgentCommands(hubs: HubRepository, key: SessionKey, wanted: Boolean)
  * the agent has no list to read.
  */
 @Composable
-fun CommandOffers(hubs: HubRepository, key: SessionKey, text: String, onRun: (String) -> Unit, onWrite: (String) -> Unit) {
+fun CommandOffers(
+    hubs: HubRepository,
+    key: SessionKey,
+    text: String,
+    onRun: (String) -> Unit,
+    onWrite: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val begun = text.startsWith('/') && text.none { it.isWhitespace() }
     val commands = rememberAgentCommands(hubs, key, wanted = begun).orEmpty()
     if (!begun) return
     val found = remember(commands, text) { commandsFor(text, commands) }
     if (found.isEmpty()) return
-    Panel(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8), floats = true) {
+    Panel(modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8), floats = true) {
         LazyColumn(Modifier.heightIn(max = Theme.size.offers), contentPadding = PaddingValues(Theme.space.x6)) {
             itemsIndexed(found, key = { _, it -> it.name }) { at, command ->
                 CommandRow(command, text, first = at == 0, onRun, onWrite)
