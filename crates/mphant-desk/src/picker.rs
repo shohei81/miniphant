@@ -31,6 +31,10 @@ pub(crate) enum Kind {
 
 #[derive(Debug, Default)]
 pub(crate) struct Line {
+    /// It is the list of all commands, which is searched by their titles.
+    pub all: bool,
+    /// Files there are that are called nearly as what is typed.
+    pub near: Vec<String>,
     /// Which of the lines before it shows, from the last one; 0 for none.
     pub back: usize,
     /// The user went to a row himself.
@@ -54,6 +58,8 @@ pub(crate) enum Go {
     Line(String),
     /// The line has this now, and goes on.
     Fill(String),
+    /// Nothing: the line as it stands is no command, for this reason.
+    No(String),
     Add(Candidate),
     /// Something a new session starts with.
     Choose(Choice),

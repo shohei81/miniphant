@@ -81,6 +81,9 @@ impl Desk {
             return self.show_group(None);
         }
         self.marks = false;
+        if self.is_plain() && self.has_composer(self.pane()) && self.pane().reading {
+            return self.write_here();
+        }
         self.say_what_stops();
         // A shell this device may only watch can be read all the same.
         let pane = self.pane();

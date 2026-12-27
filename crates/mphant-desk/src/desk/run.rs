@@ -7,7 +7,7 @@ use super::past::Ended;
 use super::{Asks, Content, Desk, Land, Pane, Start, label};
 use crate::command::Table;
 use crate::key;
-use crate::layout::Side;
+use crate::layout::{Layout, Side};
 use crate::picker::Run;
 use crate::{
     Click, Effect, Machine, NewWorktree, Part, Position, Response, SessionInfo, SessionRef,
@@ -40,6 +40,16 @@ pub(super) struct New {
     /// What it opens again.
     pub ended: Option<Ended>,
     pub worktree: Option<NewWorktree>,
+}
+
+/// A file or folder that was named in the line, until its machine has it.
+#[derive(Debug, Clone)]
+pub(super) struct Tried {
+    wanted: String,
+    /// Others called nearly so.
+    near: Vec<String>,
+    /// The windows as they were.
+    layout: Layout,
 }
 
 /// How much of a session's window its shell gets.
@@ -94,6 +104,7 @@ impl Desk {
 
     pub fn click(&mut self, click: Click) -> Response {
         let mut out = Vec::new();
+        self.forget_error();
         // What stands over the windows stays.
         let is_over = match &click {
             Click::Pick { index } => {
@@ -157,7 +168,10 @@ impl Desk {
             Click::Window { part, .. } => {
                 if self.has_composer(self.pane()) {
                     match part {
-                        Part::Reading => self.pane_mut().reading = true,
+                        Part::Reading => {
+                            self.vim_moves = false;
+                            self.pane_mut().reading = true;
+                        }
                         Part::Composer => self.write_here(),
                         Part::Terminal => {}
                     }
@@ -240,6 +254,10 @@ impl Desk {
         ) {
             self.confirm = None;
             self.came_up = None;
+        }
+        self.forget_error();
+        if command.starts_with("window.") || command == "terminal.leave" {
+            self.vim_moves = true;
         }
         let times = count.unwrap_or(1);
         match command {
@@ -457,7 +475,7 @@ impl Desk {
             "text.numbers" => self.turn_setting("text.numbers!", out),
             "app.theme" => self.turn_theme(out),
             "help.here" => self.list_keys_here(),
-            "help.commands" | "line.open" => self.open_line(out),
+            "help.commands" | "line.open" => self.open_line(command == "help.commands", out),
             "help.keys" => self.list_keys(Listing::All),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => out.push(Effect::OpenConfig),
@@ -770,6 +788,66 @@ impl Desk {
             ended.renumber(window, new);
         }
         new
+    }
+
+    /// Opens a file or a folder that somebody named. Only its machine can tell
+    /// whether it is there: if not, everything is as it was.
+    pub(super) fn try_view(
+        &mut self,
+        view: View,
+        land: Option<Land>,
+        place: Where,
+        near: Vec<String>,
+        out: &mut Vec<Effect>,
+    ) {
+        let wanted = match &view {
+            View::File { path, .. } | View::Files { path, .. } => path.clone(),
+            _ => String::new(),
+        };
+        let is_here = place == Where::Here;
+        let layout = self.layout.clone();
+        let before = is_here.then(|| self.pane().clone());
+        let loads = out.len();
+        self.open_view(view, land, place, out);
+        if out.len() == loads {
+            return;
+        }
+        let pane = self.pane_mut();
+        // One that is read anew has been there.
+        if before
+            .as_ref()
+            .is_some_and(|before| before.content == pane.content)
+        {
+            return;
+        }
+        pane.before = before.map(Box::new);
+        pane.tried = Some(Tried {
+            wanted,
+            near,
+            layout,
+        });
+    }
+
+    /// What was tried is not there.
+    pub(super) fn give_back(&mut self, window: WindowId, tried: Tried, problem: &str) {
+        let from = self.came_from(window);
+        let is_here = self.layout.focus() == window;
+        if let Some(pane) = self.panes.get_mut(&window)
+            && let Some(before) = pane.before.take()
+        {
+            *pane = *before;
+        } else if is_here && self.layout.is_only_split(&tried.layout, window) {
+            self.layout.take_back(tried.layout);
+            self.panes.remove(&window);
+        } else {
+            self.close_window(window);
+            if let Some(from) = from.filter(|_| is_here) {
+                self.focus(from);
+            }
+        }
+        let text = self.tr("“{}”: ", "「{}」：").replace("{}", &tried.wanted);
+        let near = self.similar(&tried.wanted, tried.near.into_iter());
+        self.say(&format!("{text}{problem}{near}"), true);
     }
 
     fn select_tab(&mut self, tab: usize) {

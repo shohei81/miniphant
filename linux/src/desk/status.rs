@@ -247,6 +247,8 @@ impl StatusBar {
     /// `view` is what the focused window shows.
     fn show_mode(&self, name: &str, mode: Mode) {
         self.mode.set_text(name);
+        // Without Vim there are no modes to name.
+        self.mode.set_visible(!name.is_empty());
         let now = ground(mode);
         for ground in GROUNDS {
             set_class(&self.mode, ground, ground == now);

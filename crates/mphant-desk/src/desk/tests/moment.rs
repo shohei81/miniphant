@@ -122,7 +122,7 @@ fn the_keys_of_one_place_are_listed_alone() {
     };
     let mut app = App::talk();
     let composer = listed(&mut app);
-    assert!(composer.contains("edit.delete_end") && composer.contains("Pin or unpin"));
+    assert!(composer.contains("Undo, redo, again") && composer.contains("In the text field"));
     assert!(!composer.contains("read.next_change") && !composer.contains("pick."));
     // The same window, for another place.
     app.runs("window.left");
@@ -274,7 +274,8 @@ fn keys_in_a_message_stand_apart() {
     assert_eq!(message.text, "^c or ␣as stops the agent");
     assert_eq!(pieces, ["^c", "␣as"]);
     app.hits(":split<Space>right");
-    let row = app.picker().rows[0].clone();
+    let mut rows = app.picker().rows.into_iter();
+    let row = rows.find(|row| row.text == "Split right").unwrap();
     assert_eq!((row.keys.as_str(), row.detail.as_str()), ("^w v", ""));
 }
 
@@ -291,4 +292,137 @@ fn a_letter_marks_a_place_and_leads_there() {
     );
     app.keys("''");
     assert_eq!(app.views(), ["1 chat*"]);
+}
+
+/// Who wants no Vim, writing.
+fn plain() -> App {
+    let mut app = App::talk();
+    app.desk.configure("[agents]\nvim = false\n");
+    app.runs("read.type");
+    app
+}
+
+#[test]
+fn without_vim_nothing_speaks_of_modes_and_every_word_is_true() {
+    let mut app = plain();
+    assert_eq!(app.shown().status.mode, "");
+    assert_eq!(moment(&app)[..2], ["↩ send", "esc messages"]);
+    app.status_of(&mac("1"), Status::Working);
+    assert_eq!(
+        moment(&app),
+        ["esc stop", "↩ send", "/ commands", "@ files"]
+    );
+    app.writes("text");
+    assert_eq!(moment(&app), ["esc stop", "↩ send", "^c clear", "@ files"]);
+    assert_eq!(app.keys("<Esc>"), [Effect::Stop(mac("1"))]);
+    app.keys("<C-c>");
+    assert_eq!(app.field(), "");
+    // What Esc leads to at rest, and out of again.
+    app.status_of(&mac("1"), Status::Idle);
+    app.keys("<Esc>");
+    assert_eq!(app.window().part, Part::Reading);
+    assert_eq!(app.shown().status.mode, "");
+    assert_eq!(moment(&app), ["esc write", "↩ open", "c comment", "␣ menu"]);
+    app.keys("<Esc>");
+    assert_eq!(app.window().part, Part::Composer);
+    // Who goes there with Vim's keys knows the others.
+    app.keys("<Esc><C-w>j");
+    app.runs("window.up");
+    assert!(moment(&app).contains(&"yy copy".to_string()));
+
+    // Everywhere else no mode is named.
+    let says = |app: &App, place: &str| {
+        let shown = app.shown();
+        let mode = shown.status.mode;
+        assert!(
+            !["NORMAL", "INSERT", "VISUAL", "V-LINE"].contains(&&*mode),
+            "{place}: {mode}"
+        );
+        let keys = moment(app).join(" ");
+        assert!(
+            !keys.contains("normal") && !keys.contains("yy"),
+            "{place}: {keys}"
+        );
+        assert!(!keys.contains(": command"), "{place}: {keys}");
+    };
+    let on = |typing: Typing| {
+        let mut app = App::on(mac("2"), typing);
+        app.desk.configure("[agents]\nvim = false\n");
+        app
+    };
+    let mut shell = on(Typing::Shell);
+    says(&shell, "a shell");
+    shell.keys("<Esc>");
+    shell.desk.set_text(shell.focus(), text(&["$ ls"]));
+    says(&shell, "its text");
+    says(&on(Typing::Plain), "an agent's terminal");
+    let mut app = plain();
+    for command in [
+        "diff.show",
+        "sidebar.focus",
+        "session.overview",
+        "agent.steps",
+        "tab.new",
+    ] {
+        app.runs(command);
+        says(&app, command);
+    }
+    let mut app = plain();
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    says(&app, "a card");
+    assert!(
+        moment(&app).contains(&"↓ next".to_string()),
+        "{:?}",
+        moment(&app)
+    );
+}
+
+#[test]
+fn a_card_shows_its_keys_again_without_another_key() {
+    let mut app = App::talk();
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    app.desk.typed_at = None;
+    for stray in ["x", "q", "<Esc>"] {
+        app.keys(stray);
+        assert_eq!(moment(&app), Vec::<String>::new(), "{stray}");
+        let wait = app.wait_ms.expect("the app is told when to look again");
+        assert!((1..=500).contains(&wait), "{wait}");
+        std::thread::sleep(Duration::from_millis(u64::from(wait)));
+        app.waits();
+        assert_eq!(moment(&app)[0], "1…2 answer", "{stray}");
+        assert_eq!(app.wait_ms, None, "and no more");
+    }
+}
+
+#[test]
+fn a_page_of_one_place_begins_with_its_own_keys_and_is_short() {
+    let listed = |app: &mut App| -> Vec<String> {
+        app.keys("g?");
+        app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
+        let lines = app.desk.lines(app.focus(), 0, 1000);
+        lines.into_iter().map(|line| line.text).collect()
+    };
+    let mut app = App::talk();
+    let composer = listed(&mut app);
+    assert!(composer.len() < 60, "{} lines", composer.len());
+    assert!(composer[0].contains("text field"), "{}", composer[0]);
+    assert!(
+        composer[1..8].iter().any(|line| line.contains("Send")),
+        "{composer:?}"
+    );
+    let headings = composer
+        .iter()
+        .filter(|line| line.contains("Everywhere"))
+        .count();
+    assert_eq!(headings, 1);
+    let is_group = |line: &&String| line.starts_with("<Space>b") && line.contains("session");
+    assert_eq!(composer.iter().filter(is_group).count(), 1, "{composer:?}");
+    let mut app = App::reading(&["one"]);
+    assert!(listed(&mut app).len() < 60);
+    let mut app = App::reading(&["one"]);
+    app.runs("sidebar.focus");
+    let list = listed(&mut app);
+    assert!(list.len() < 70 && list[1..12].iter().any(|line| line.contains("End session")));
 }

@@ -436,7 +436,8 @@ Narrower than 480 it leaves out the folders of sessions, and narrower than 288 t
 
 **Command line.** The picker once more, opened by `:`, which stands in `secondary` in
 the place of `search`, right before what is typed, and cannot be deleted. Both are in
-the terminal's font, 13. The first row is what the line would do; under it stand the
+the terminal's font, 13. The first row is what the line would do, or in `tertiary` why it
+does nothing; under it stand the
 commands that match, each with its keys in their cap at the right, or its name in the
 line where it has none.
 

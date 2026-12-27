@@ -7,7 +7,7 @@ use super::read::{painted, wrapped};
 use super::run::Where;
 use super::{Content, Desk};
 use crate::command::{self, Does, Table};
-use crate::key::written;
+use crate::key::{Key, written};
 use crate::keymap::{Bind, Origin, Scope, title};
 use crate::{LineKind, Paint, Text, TextLine, View, WindowId};
 
@@ -23,7 +23,51 @@ pub(super) enum Listing {
     Maps(Vec<Table>),
     /// The user's own commands.
     Commands,
+    Registers,
+    Marks,
+    /// The places of the window it was asked for in.
+    Jumps(Vec<(String, String)>),
+    /// The lines of before, the last one last.
+    History,
 }
+
+/// Commands that stand in one line of the page of a place, and what they do
+/// together.
+#[rustfmt::skip]
+const TOGETHER: &[(&str, &str, &str)] = &[
+    ("edit.left edit.down edit.up edit.right", "Move; past the text what you sent before", "移動（端を越えると前に送ったもの）"),
+    ("edit.word edit.word_back edit.word_end edit.big_word edit.big_word_back edit.big_word_end", "Word by word", "単語ごとに移動"),
+    ("edit.line_start edit.line_text edit.line_end edit.top edit.bottom edit.next_paragraph edit.previous_paragraph", "In the line, to the ends, by paragraphs", "行内・先頭と末尾・段落ごとに移動"),
+    ("edit.find edit.find_back edit.till edit.till_back edit.find_again edit.find_reverse", "To a letter of the line, and again", "行内の文字へ・もう一度"),
+    ("edit.delete edit.change edit.copy", "Delete, change, copy, with a motion", "移動と組み合わせて削除・変更・コピー"),
+    ("edit.delete_end edit.change_end edit.copy_line", "The same to the end of the line; copy the line", "行末まで削除・変更、行をコピー"),
+    ("edit.delete_char edit.delete_before edit.substitute edit.substitute_line edit.replace edit.case edit.join", "Delete, change or join characters and lines", "文字や行を削除・変更・つなげる"),
+    ("edit.put edit.put_before", "Put what was taken", "貼り付け"),
+    ("edit.undo edit.redo edit.again", "Undo, redo, again", "元に戻す・やり直す・繰り返す"),
+    ("edit.select edit.select_lines", "Select", "選択"),
+    ("edit.insert edit.append edit.insert_line edit.append_line edit.open_below edit.open_above", "Write: here, behind, at the ends of the line, on a new one", "入力（ここ・次・行頭・行末・新しい行）"),
+    ("edit.inside edit.around edit.other_end", "Select inside, around; to the other end", "内側・全体を選択、反対の端へ"),
+    ("read.left read.down read.up read.right", "Move", "移動"),
+    ("read.word read.word_back read.word_end read.line_start read.line_text read.line_end", "Word by word, in the line", "単語ごと・行内で移動"),
+    ("read.top read.bottom read.half_down read.half_up read.page_down read.page_up", "To the ends, by half a page, by pages", "先頭・末尾へ、半ページ・1ページずつ"),
+    ("read.next_paragraph read.previous_paragraph read.next_message read.previous_message read.next_change read.previous_change", "By paragraphs or what you said, by messages or files, by changes", "段落・自分の発言、メッセージ・ファイル、変更ごとに移動"),
+    ("read.search read.search_back read.next_match read.previous_match read.search_word", "Search", "検索"),
+    ("read.select read.select_lines", "Select", "選択"),
+    ("read.copy read.copy_line read.copy_code read.copy_all", "Copy: with a motion, the line or message, its code, all", "コピー（移動と組み合わせて・行やメッセージ・コード・全体）"),
+    ("read.toggle_fold read.unfold read.fold read.unfold_all read.fold_all", "Fold and unfold", "折りたたむ・開く"),
+    ("read.open_right read.open_below read.open_tab", "Open to the right, below, in a tab", "右・下・新しいタブに開く"),
+    ("group.1 group.2 group.3 group.4 group.5 group.next", "Only one group of the overview", "一覧の1グループだけを表示"),
+    ("card.1 card.2 card.3 card.4 card.5 card.6 card.7 card.8 card.9", "Give that answer", "その番号で回答"),
+    ("card.next card.previous", "Choose an answer", "回答を選ぶ"),
+    ("card.yes card.no card.both card.own", "To what concerns your devices: yes, no, both ways, it is mine", "デバイスについての質問：はい・いいえ・双方向・自分のもの"),
+    ("window.left window.down window.up window.right", "To the window on that side", "その方向のウィンドウへ"),
+    ("window.narrower window.wider window.taller window.shorter", "Resize the window", "ウィンドウの大きさを変える"),
+    ("tab.previous tab.next", "Tabs", "タブを切り替え"),
+    ("session.next session.previous", "The sessions beside this one", "前後のセッション"),
+    ("waiting.next waiting.previous", "The sessions that wait", "待っているセッション"),
+    ("jump.back jump.forward", "Back to where you were, and forward", "前の場所に戻る・進む"),
+    ("mark.set mark.go", "Mark a place, go to a mark", "印を付ける・印へ"),
+];
 
 /// What stands right of the keys has at least so many cells.
 const LEAST: usize = 16;
@@ -115,6 +159,36 @@ impl Desk {
             Listing::Here(scope) => self.keys_in(*scope),
             Listing::Maps(tables) => self.maps_of(tables),
             Listing::Commands => self.listed_commands(),
+            Listing::Registers => self.told(
+                self.tr(
+                    "Taken, run and looked for last",
+                    "最後にコピー・実行・検索したもの",
+                ),
+                self.tr("Nothing was copied yet", "まだ何もコピーしていません"),
+                self.registers(),
+            ),
+            Listing::Marks => self.told(
+                self.tr(
+                    "Marks: ' and the letter goes there",
+                    "印（' と文字でそこへ）",
+                ),
+                self.tr(
+                    "No marks: m and a letter makes one",
+                    "印はありません（m と文字で付けます）",
+                ),
+                self.told_marks(),
+            ),
+            Listing::Jumps(places) => self.told(
+                self.tr("Where this window was", "このウィンドウで表示した場所"),
+                "",
+                places.clone(),
+            ),
+            Listing::History => {
+                let all = self.history.iter().enumerate();
+                let all = all.map(|(at, line)| ((at + 1).to_string(), format!(":{line}")));
+                let heading = self.tr("Lines of before", "以前に実行したコマンド");
+                self.told(heading, heading, all.collect())
+            }
         };
         let mut lines = Vec::new();
         let all: Vec<&Entry> = parts.iter().flat_map(|part| &part.entries).collect();
@@ -270,6 +344,16 @@ impl Desk {
                 });
             }
         }
+        let names = self.line_names().map(|(name, title, runs)| Entry {
+            keys: vec![name],
+            title,
+            name: runs,
+        });
+        parts.push(Part {
+            heading: self.tr("After :", ":の後").into(),
+            is_group: false,
+            entries: names.collect(),
+        });
         parts
     }
 
@@ -293,20 +377,155 @@ impl Desk {
         parts
     }
 
-    /// The keys of one place, the nearest first.
+    /// The keys of one place, its own first, then in one group those that work
+    /// everywhere. Those of a kind stand in one line, and what begins with the
+    /// leader or `<C-w>` only has what it is about: the panel has the rest.
     fn keys_in(&self, scope: Scope) -> Vec<Part> {
-        let mut parts = Vec::new();
+        let leader = self.config.leader;
+        let (mut own, mut others): (Vec<&Bind>, Vec<&Bind>) = (Vec::new(), Vec::new());
         for (table, binds) in self.keymap.here(scope) {
-            let entries = self.entries(binds.iter().copied());
-            if !entries.is_empty() {
-                parts.push(Part {
-                    heading: table.title(self.japanese).into(),
-                    is_group: false,
-                    entries,
-                });
+            for bind in binds {
+                let family = match &bind.does {
+                    Does::Command(name) => name.split('.').next().unwrap_or_default(),
+                    _ => "",
+                };
+                let is_edited = matches!(family, "edit" | "insert" | "read");
+                let is_own = match table {
+                    Table::Normal => scope.is_composer() && is_edited,
+                    Table::Terminal => false,
+                    _ => true,
+                };
+                let is_long = bind.keys.len() > 1
+                    && (bind.keys[0] == leader || bind.keys[0] == Key::ctrl('w'));
+                // The menus of the app have these.
+                let is_menus =
+                    table == Table::Terminal && !bind.from.is_own() && scope != Scope::Terminal;
+                if is_own {
+                    own.push(bind);
+                } else if !(is_long && !bind.from.is_own() || is_menus) {
+                    others.push(bind);
+                }
             }
         }
+        let place = match scope {
+            Scope::Composer | Scope::ComposerVisual => self.tr("In the text field", "入力欄"),
+            Scope::Agent => self.tr("Beside the agent", "エージェントの画面"),
+            scope => scope.tables()[0].title(self.japanese),
+        };
+        let mut everywhere = self.together(self.entries(others.into_iter()));
+        for (key, name) in [(leader, "<leader>"), (Key::ctrl('w'), "")] {
+            let hints = self.keymap.hints(scope, &[key], self.japanese, self.mac);
+            if name.is_empty() {
+                let title = command::family("window", self.japanese);
+                everywhere.extend((!hints.is_empty()).then(|| Entry {
+                    keys: vec![written(&[key])],
+                    title: format!("{title} …"),
+                    name: String::new(),
+                }));
+                continue;
+            }
+            everywhere.extend(hints.into_iter().map(|hint| Entry {
+                keys: vec![format!("{}{}", written(&[key]), hint.keys)],
+                title: if hint.group {
+                    format!("{} …", hint.text)
+                } else {
+                    hint.text
+                },
+                name: String::new(),
+            }));
+        }
+        let parts = [
+            (place, self.together(self.entries(own.into_iter()))),
+            (self.tr("Everywhere", "どこでも"), everywhere),
+        ];
+        let parts = parts.into_iter().filter(|(_, all)| !all.is_empty());
         parts
+            .map(|(heading, entries)| Part {
+                heading: heading.into(),
+                is_group: false,
+                entries,
+            })
+            .collect()
+    }
+
+    /// Commands of a kind in one line, each with its first key.
+    fn together(&self, entries: Vec<Entry>) -> Vec<Entry> {
+        let kind_of = |entry: &Entry| {
+            TOGETHER.iter().position(|(names, ..)| {
+                let mut names = names.split(' ');
+                names.any(|name| name == entry.name)
+            })
+        };
+        let mut all: Vec<Entry> = Vec::new();
+        let mut kinds: Vec<(usize, Vec<Entry>)> = Vec::new();
+        for entry in entries {
+            match kind_of(&entry) {
+                None => all.push(entry),
+                Some(kind) => match kinds.iter_mut().find(|(other, _)| *other == kind) {
+                    Some((_, same)) => same.push(entry),
+                    None => kinds.push((kind, vec![entry])),
+                },
+            }
+        }
+        kinds.sort_by_key(|(kind, _)| *kind);
+        let lines = kinds.into_iter().map(|(kind, mut same)| {
+            if same.len() == 1 {
+                return same.remove(0);
+            }
+            let (_, english, japanese) = TOGETHER[kind];
+            let keys = same
+                .into_iter()
+                .flat_map(|entry| entry.keys.into_iter().take(1));
+            Entry {
+                keys: keys.collect(),
+                title: self.tr(english, japanese).into(),
+                name: String::new(),
+            }
+        });
+        all.extend(lines);
+        all
+    }
+
+    /// What was copied, looked for and run last, as Vim names them.
+    fn registers(&self) -> Vec<(String, String)> {
+        let taken = self.draft_of(self.pane()).map(|draft| draft.editor.taken());
+        let search = self.search.as_ref().map(|search| &*search.query);
+        let line = self.history.last().map(String::as_str);
+        let all = [("\"\"", taken), ("\":", line), ("\"/", search)];
+        let all = all
+            .into_iter()
+            .filter_map(|(name, text)| Some((name, text?)));
+        all.filter(|(_, text)| !text.is_empty())
+            .map(|(name, text)| (name.into(), text.replace('\n', "↵")))
+            .collect()
+    }
+
+    /// A list that is no list of keys, or that it is empty.
+    fn told(&self, heading: &str, none: &str, all: Vec<(String, String)>) -> Vec<Part> {
+        let heading = if all.is_empty() { none } else { heading };
+        let entries = all.into_iter().map(|(key, title)| Entry {
+            keys: vec![key],
+            title,
+            name: String::new(),
+        });
+        vec![Part {
+            heading: heading.into(),
+            is_group: false,
+            entries: entries.collect(),
+        }]
+    }
+
+    /// A word is somewhere in the list of all keys.
+    pub(super) fn is_in_help(&self, word: &str) -> bool {
+        let word = word.to_lowercase();
+        let has = |text: &String| text.to_lowercase().contains(&word);
+        self.all_keys().iter().any(|part| {
+            let mut entries = part.entries.iter();
+            has(&part.heading)
+                || entries.any(|entry| {
+                    has(&entry.title) || has(&entry.name) || entry.keys.iter().any(has)
+                })
+        })
     }
 
     fn maps_of(&self, tables: &[Table]) -> Vec<Part> {

@@ -162,6 +162,11 @@ impl Editor {
         rest == self.text(self.last_line())
     }
 
+    /// What `p` puts.
+    pub fn taken(&self) -> &str {
+        &self.register.text
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lines.iter().all(String::is_empty) && self.lines.len() < 2
     }

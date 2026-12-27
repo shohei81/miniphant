@@ -7,7 +7,7 @@ mode, or with `:map` while the app runs. This page has all of them as they are
 before you change any.
 
 You need not learn it. The status line shows the four or five keys that count
-now, Space and a moment's wait show what can follow, `g?` lists the keys of the
+now, Space and a moment's wait show what can follow, `g?` is a short page of the
 place you are in, `<leader>?` all there are, and `:` finds every command by any
 of its names.
 
@@ -52,8 +52,8 @@ text.
   composes, its keys are its own.
 
 **No reflex does harm.** `Esc` in Normal mode takes back what is begun and
-nothing else: it stops no agent and closes nothing. `:q` and `:w` typed anywhere do
-what you meant or say why there is nothing to do. A key that means nothing here
+nothing else: it stops no agent and closes nothing. `:q` and `:w` in Normal mode do
+what you meant or say why there is nothing to do; in Insert mode they are text, as in Vim. A key that means nothing here
 does nothing, and is never sent on to the agent. Whoever hesitates sees what can
 follow, and nothing runs by itself.
 
@@ -190,7 +190,7 @@ They open in the window you are in; `q` goes back to the session.
 | Keys | Command | |
 | --- | --- | --- |
 | `:` | `line.open` | The [command line](#the-command-line) |
-| `<leader>fc` | `help.commands` | The same without the colon: all commands, by their titles |
+| `<leader>fc` | `help.commands` | All commands, by their titles; `Enter` takes the first |
 | `g?` | `help.here` | The keys of the place you are in |
 | `<leader>?` | `help.keys` | All keys |
 | `<leader>s` | `sidebar.focus` | Go to the sidebar |
@@ -289,9 +289,9 @@ the first message of a new session, too; between backticks it is only a word.
 machine and sent with the message. `Backspace` in the empty field takes the last
 one back. A click opens one in a window beside the conversation.
 
-With `vim = false` it is a plain text field without a Normal mode. `Esc` then
-closes the offers, stops a working agent, or goes to the messages, where the
-app's keys work and `i` comes back.
+With `vim = false` it is a plain text field without a Normal mode, and the status line
+names no modes. `Esc` then closes the offers, stops a working agent, or goes to the
+messages, where the app's keys work, and `Esc` or `i` comes back.
 
 ## Visual mode
 
@@ -496,8 +496,13 @@ their own (`session.rename`), by their titles, and by what people call them:
 *kill*, *back*, *dark*. Each row has the command's keys, so they are learnt by the way.
 `Tab` completes, arguments as well; `<C-n>` and `<C-p>` choose, and go through what
 you ran before while the line is empty; `Esc`, or `Backspace` in the empty line,
-closes it. Nothing happens before `Enter`. What is no command is said, with the
-nearest that is.
+closes it.
+
+`Enter` runs the line when it begins with a command: one of the names below, a
+command's own or yours. It runs a row under it only when you went there with `<C-n>`, an
+arrow or the pointer. Whatever else it is, and when a session, a file, an agent, a model
+or a setting of that name is not there, nothing happens: the line stays, and says what is
+wrong and what is called nearly so.
 
 | Line | |
 | --- | --- |
@@ -505,21 +510,25 @@ nearest that is.
 | `:qa[ll]` `:quita[ll]` `:wqa[ll]` `:xa[ll]` | Quit; sessions go on |
 | `:w[rite]` `:wa[ll]` `:up[date]` | Says that nothing has to be saved |
 | `:bd[elete]` | End the session, or those named: `:bd 3 api`; `:bd!` also while it works |
-| `:bw[ipeout]` | The same, and remove its working tree |
+| `:bw[ipeout]` | The same, and remove its working tree. `:%bd` and `:%bw` are about every session of this machine, and ask |
 | `:b[uffer]` | `:b 3`, `:b api`: go to that session; `:b#` the one before; alone, find one |
 | `:bn[ext]` `:bp[revious]` `:bN[ext]` `:bf[irst]` `:br[ewind]` `:bl[ast]` | The neighbours, the first, the last |
 | `:ls` `:buffers` `:files` | The overview |
 | `:e[dit]` | `:e src/main.rs` opens a file, `:e#` the session before; alone, load this again |
 | `:fin[d]` | Find files by name |
 | `:gr[ep]` `:vim[grep]` | Find text in files |
-| `:vs[plit]` `:vne[w]` `:sp[lit]` `:new` | Split, and choose what comes there, or name it: `:vs 3`, `:sp README.md` |
+| `:vs[plit]` `:vne[w]` `:sp[lit]` `:new` `:sv[iew]` | Split, and choose what comes there, or name it: `:vs 3`, `:sp README.md` |
+| `:vert[ical]` | Before one of these or `:resize`: to the right, the width |
+| `:res[ize]` | `:res 20` lines high, `:res +5`, `:res -5`; alone, as high as can be |
+| `:winc[md]` | `:winc h` is `<C-w>h` |
 | `:on[ly]` | Close the other windows |
 | `:tabnew` `:tabe[dit]` | A new tab, with a session or a file if you name one |
 | `:tabn[ext]` `:tabp[revious]` `:tabN[ext]` `:tabfir[st]` `:tabr[ewind]` `:tabl[ast]` | |
 | `:tabc[lose]` `:tabo[nly]` `:tabm[ove]` `:tabrename` | `:tabm 0` moves it to the beginning, `:tabrename api` names it |
 | `:te[rminal]` | A shell; `:te cargo test` and `:!cargo test` run that in one |
 | `:cope[n]` `:cn[ext]` `:cp[revious]` `:cN[ext]` | The sessions that wait: all, the next, the one before |
-| `:h[elp]` | All keys; `:h split` at that word |
+| `:h[elp]` | All keys; `:h split` at that word, `:h :q` at that name of the line |
+| `:marks` `:ju[mps]` `:his[tory]` `:reg[isters]` | Your marks, the places this window showed, the lines you ran, what you copied last |
 | `:noh[lsearch]` | Take the marks of the search away |
 | `:se[t]` | `:se` lists the settings, `:se theme=dark` changes one, `:se wrap`, `:se nowrap`, `:se wrap!` switch, `:se theme?` tells |
 | `:colo[rscheme]` | `:colo nord`: the app's colours |
@@ -576,7 +585,8 @@ An agent that is not installed or not signed in stays in the list and says so:
 
 A split asks what comes into it, in the new window itself: first the session you were
 in before, then the others, a new session, a shell and earlier conversations. `Enter`
-fills the window, `Esc` takes the split back, so `<C-w>v` and `Enter` put the last two
+fills the window, `Esc` takes the split back, and so do the keys that lead to another
+window, such as `<C-w>h` and `<C-h>`, which go there. So `<C-w>v` and `Enter` put the last two
 sessions side by side. Beside a text the split shows the same text once more.
 
 `Enter` on a session in any list fills the window you are in when that is empty, also

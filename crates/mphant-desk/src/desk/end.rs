@@ -227,7 +227,7 @@ impl Desk {
 
     // ── The question ───────────────────────────────────────────────────
 
-    fn ask_ending(&mut self, sessions: Vec<SessionRef>) {
+    pub(super) fn ask_ending(&mut self, sessions: Vec<SessionRef>) {
         let list = match self.over.take() {
             Some(Over::Picker(list)) => Some(list),
             _ => None,

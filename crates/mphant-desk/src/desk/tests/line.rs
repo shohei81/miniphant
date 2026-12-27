@@ -120,12 +120,9 @@ fn what_is_no_command_is_said_and_nothing_runs() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
     assert_eq!(app.hits(":wqq<CR>"), []);
-    assert_eq!(
-        app.message(),
-        "There is no command “wqq”. The nearest is :wq"
-    );
-    assert!(app.shown().picker.is_none());
-    assert_eq!(app.hits(":xyzzy<CR>"), []);
+    assert_eq!(app.message(), "There is no command “wqq”. Similar: :wq");
+    assert_eq!(app.picker().query, "wqq");
+    assert_eq!(app.hits("<Esc>:xyzzy<CR>"), []);
     assert!(app.message().starts_with("There is no command “xyzzy”"));
     for (line, said) in [
         ("q now", "“quit” takes nothing more"),
@@ -136,19 +133,19 @@ fn what_is_no_command_is_said_and_nothing_runs() {
         ("!", "! needs a command"),
     ] {
         let line = line.replace(' ', "<Space>");
-        assert_eq!(app.hits(&format!(":{line}<CR>")), [], "{line}");
+        assert_eq!(app.hits(&format!("<Esc>:{line}<CR>")), [], "{line}");
         assert_eq!(app.message(), said);
     }
     // Letters that only happen to be in a title run nothing either.
-    assert!(app.hits(":").is_empty());
+    assert!(app.hits("<Esc>:").is_empty());
     app.types("opnwt");
     assert!(!app.rows().is_empty());
     assert_eq!(app.keys("<CR>"), []);
     assert!(app.message().starts_with("There is no command"));
     // Unless one goes there.
-    app.hits(":");
     app.types("setn");
-    app.keys("<C-n><C-p>");
+    let at = app.rows().iter().position(|row| row == "Settings").unwrap();
+    app.keys(&"<C-n>".repeat(at));
     assert_eq!(app.keys("<CR>"), [Effect::Settings]);
 }
 
@@ -226,7 +223,7 @@ fn files_complete_a_line_that_takes_one() {
 #[test]
 fn words_people_search_for_find_the_command() {
     let mut app = App::new();
-    app.hits(":");
+    app.keys("<Space>fc");
     let first = |app: &mut App, word: &str| {
         app.types(word);
         app.rows()
@@ -310,7 +307,7 @@ fn settings_are_set_asked_for_and_turned_as_in_vim() {
     assert_eq!(app.hits(":se<Space>hint_ms=soon<CR>"), []);
     assert!(app.message().contains("must be"));
     // `<Tab>` writes them out, their values too.
-    app.hits(":se<Space>the<Tab>");
+    app.hits("<Esc>:se<Space>the<Tab>");
     assert_eq!(app.picker().query, "se appearance.theme=");
     app.keys("<Tab>");
     assert_eq!(app.picker().query, "se appearance.theme=system");
@@ -394,4 +391,254 @@ fn what_the_page_of_keys_says_of_the_line_is_so() {
     assert_eq!(app.shown().tabs[2].title, "first");
     app.hits(":tabm<Space>0<CR>");
     assert_eq!(app.shown().tabs[0].title, "first");
+}
+
+#[test]
+fn enter_runs_a_line_only_when_it_begins_with_a_command() {
+    for word in [
+        "del",
+        "Q",
+        "m",
+        "k",
+        "ju x",
+        "hi",
+        "終了",
+        "終わる",
+        "kill",
+        "end",
+        "delete",
+        "back",
+        "session",
+        "New session",
+        "session.clos",
+        "quitt",
+    ] {
+        let mut app = App::on(mac("1"), Typing::Normal);
+        app.runs("diff.show");
+        let (before, hints) = (state(&app), app.desk.options().hints);
+        app.keys(":");
+        app.types(word);
+        assert_eq!(app.keys("<CR>"), [], "{word}");
+        assert_eq!(app.picker().query, word, "the line stays open");
+        assert_ne!(app.message(), "", "{word} is said to be none");
+        assert_eq!(app.desk.options().hints, hints, "{word}");
+        app.keys("<Esc>");
+        let mut after = state(&app);
+        after.0.status.message = None;
+        assert_eq!(after, before, "{word}");
+    }
+    let mut app = App::talk();
+    app.keys(":");
+    app.types("del");
+    app.keys("<CR>");
+    assert!(
+        app.message()
+            .starts_with("There is no command “del”. Similar: ")
+    );
+    assert!(app.message().contains(":bdelete"), "{}", app.message());
+    app.types("Q");
+    app.keys("<CR>");
+    assert!(app.message().contains(":quit"), "{}", app.message());
+    // Its own names, abbreviations of Vim and commands of the user's.
+    let runs = |line: &str| {
+        let mut app = App::talk();
+        app.desk.configure("[commands]\nLook = \":se<CR>\"\n");
+        app.keys(":");
+        app.types(line);
+        app.keys("<CR>").to_vec()
+    };
+    assert_eq!(runs("session.close"), [Effect::Close(mac("1"))]);
+    assert_eq!(runs("bdel"), [Effect::Close(mac("1"))]);
+    assert_eq!(runs("Look"), [Effect::Settings]);
+    // A row, once the user went there with a key or the pointer.
+    let mut app = App::talk();
+    app.keys(":");
+    app.types("settings");
+    let at = app.rows().iter().position(|row| row == "Settings").unwrap();
+    app.keys(&"<C-n>".repeat(at));
+    assert_eq!(app.keys("<CR>"), [Effect::Settings]);
+    app.keys(":");
+    app.types("settings");
+    let index = at as u32;
+    assert_eq!(app.clicks(Click::Pick { index }), [Effect::Settings]);
+}
+
+#[test]
+fn the_list_of_commands_takes_its_first_row_but_never_ends_by_a_likeness() {
+    let ends = [
+        "End session",
+        "End session and remove its working tree",
+        "End the other sessions at rest",
+        "End terminal",
+        "Quit Miniphant",
+    ];
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.keys("<Space>fc");
+    assert_eq!(app.picker().prefix, "");
+    app.types("settings");
+    assert_eq!(app.keys("<CR>"), [Effect::Settings]);
+    app.keys("<Space>fc");
+    for word in ["終了", "終わる", "end"] {
+        app.types(word);
+        let rows = app.rows();
+        let place = |title: &str| rows.iter().position(|row| row == title).unwrap();
+        assert!(
+            place("End session") < place("Quit Miniphant"),
+            "{word}: {rows:?}"
+        );
+    }
+    app.types("end");
+    assert_eq!(app.rows()[0], "End session");
+    for word in [
+        "e", "en", "q", "qu", "de", "del", "m", "se", "session", "mini", "終",
+    ] {
+        app.types(word);
+        let first = app.rows()[0].clone();
+        assert!(!ends.contains(&first.as_str()), "{word}: {first}");
+    }
+    // Where there is nothing else, it takes more than <CR>.
+    app.types("quit mi");
+    assert_eq!(app.rows()[0], "Quit Miniphant");
+}
+
+#[test]
+fn what_a_line_names_has_to_be_there() {
+    let on = || {
+        let mut app = App::talk();
+        app.desk.set_start_options("m1", models());
+        app
+    };
+    for (line, near) in [
+        ("New nosuch", ""),
+        ("New claud3", "claude"),
+        ("Model nosuch", ""),
+        ("Model opsu", "Opus"),
+        ("b sitte", "site"),
+        ("tabn 9", ""),
+        ("h nosuch", ""),
+        ("se theme=nosuch", ""),
+        ("colo nosuch", ""),
+    ] {
+        let mut app = on();
+        let before = state(&app);
+        app.keys(":");
+        app.types(line);
+        assert_eq!(app.keys("<CR>"), [], "{line}");
+        assert!(app.message().contains(near), "{line}: {}", app.message());
+        let wanted = line.rsplit([' ', '=']).next().unwrap();
+        let said = app.message().contains(wanted) || line.contains('=');
+        assert!(said, "{line}: {}", app.message());
+        assert_eq!(app.picker().query, line);
+        app.keys("<Esc>");
+        let mut after = state(&app);
+        after.0.status.message = None;
+        assert_eq!(after, before, "{line}");
+    }
+    // Whether there is a file only its machine can tell.
+    for line in ["vs nosuch", "sp nosuch", "tabnew nosuch", "e nosuch"] {
+        let mut app = App::reading(&["one", "two", "three"]);
+        app.keys("jj");
+        let before = (app.views(), app.at(), app.shown().tabs.len());
+        app.keys(":");
+        app.types(line);
+        let effects = app.keys("<CR>").to_vec();
+        let [Effect::Load { window, .. }] = effects[..] else {
+            panic!("{line}: {effects:?}");
+        };
+        app.desk.failed(window, "No such file");
+        assert_eq!(
+            (app.views(), app.at(), app.shown().tabs.len()),
+            before,
+            "{line}"
+        );
+        assert_eq!(app.message(), "“nosuch”: No such file");
+    }
+}
+
+/// What agents there are, one with models.
+fn models() -> StartOptions {
+    let mut options = options();
+    let model = |id: &str, title: &str| crate::Model {
+        id: id.into(),
+        title: title.into(),
+        ..crate::Model::default()
+    };
+    options.harnesses[0].models = vec![model("opus-5", "Opus 5"), model("sonnet-5", "Sonnet 5")];
+    options
+}
+
+#[test]
+fn an_error_goes_with_the_next_thing_that_works() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    app.keys("'z");
+    assert_eq!(app.message(), "There is no mark “z”");
+    app.keys("<C-o>");
+    assert_eq!(
+        (app.views(), app.message()),
+        (vec!["1*".into()], String::new())
+    );
+    app.runs("diff.show");
+    app.keys(":");
+    app.types("b nobody");
+    app.keys("<CR>");
+    assert!(app.message().starts_with("No session is called"));
+    app.keys("<Esc><Space>fb");
+    assert_eq!(app.message(), "");
+}
+
+#[test]
+fn more_of_what_vim_calls_things() {
+    let page = |line: &str| {
+        let mut app = App::reading(&["one", "two"]);
+        app.keys("ma");
+        app.hits(":noh<CR>");
+        app.keys(":");
+        app.types(line);
+        app.keys("<CR>");
+        assert_eq!(app.message(), "", "{line}");
+        app.desk.set_area(3000.0, 600.0, 10.0, 20.0);
+        let lines = app.desk.lines(app.focus(), 0, 1000).into_iter();
+        lines.map(|line| line.text).collect::<Vec<_>>().join("\n")
+    };
+    assert!(page("marks").contains("a  "), "{}", page("marks"));
+    assert!(page("ju").contains("miniphant"), "{}", page("ju"));
+    assert!(page("his").contains(":noh"), "{}", page("his"));
+    assert!(page("reg").contains('"'), "{}", page("reg"));
+    let mut app = App::reading(&["one", "two"]);
+    let runs = |app: &mut App, line: &str| {
+        app.keys(":");
+        app.types(line);
+        app.keys("<CR>").to_vec()
+    };
+    runs(&mut app, "vert sp");
+    assert!(app.shown().dividers[0].upright);
+    let wide = app.window().frame.width;
+    runs(&mut app, "vert res +5");
+    assert!(app.window().frame.width > wide);
+    runs(&mut app, "vert res 20");
+    assert!(app.window().frame.width < wide);
+    let here = app.focus();
+    runs(&mut app, "winc h");
+    assert_ne!(app.focus(), here);
+    runs(&mut app, "winc o");
+    assert_eq!(app.views().len(), 1);
+    runs(&mut app, "sv src/a.rs");
+    assert_eq!(app.views(), ["diff", "file src/a.rs*"]);
+    assert!(!app.shown().dividers[0].upright);
+    let high = app.window().frame.height;
+    runs(&mut app, "res -3");
+    assert!(app.window().frame.height < high);
+    // All sessions of the machine, after asking.
+    assert_eq!(runs(&mut app, "%bd"), []);
+    assert!(matches!(app.shown().sheet, Some(crate::Sheet::End(_))));
+    app.keys("<Esc>");
+    let ended = runs(&mut app, "%bd!");
+    assert_eq!(ended.len(), 3, "{ended:?}");
+    // Help on a name of the line.
+    let mut app = App::reading(&["one"]);
+    runs(&mut app, "h :q");
+    let at = app.at().0;
+    let line = app.desk.lines(app.focus(), at, 1).remove(0).text;
+    assert!(line.contains(":q[uit]"), "{line}");
 }

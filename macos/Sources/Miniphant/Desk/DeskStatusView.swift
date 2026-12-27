@@ -26,7 +26,8 @@ struct DeskStatusView: View {
             let (out, keys) = moment
             HStack(spacing: Self.gap) {
                 HStack(spacing: Space.x10) {
-                    modeSegment
+                    // Without Vim there are no modes to name.
+                    if !status.mode.isEmpty { modeSegment }
                     if let out { MomentView(key: out, onRun: onRun) }
                 }
                 MomentRoom(

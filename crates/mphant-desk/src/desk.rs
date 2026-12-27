@@ -55,6 +55,7 @@ use outbox::Posted;
 use overview::Group;
 use past::Ended;
 use places::{InText, Jumps, Spot};
+use run::Tried;
 use start::Memory;
 use subagents::Crew;
 
@@ -201,6 +202,11 @@ pub struct Desk {
     /// A key that means nothing on the card with the keyboard was typed: until
     /// the user pauses, none does.
     mistyped: Option<Instant>,
+    /// Who wants no Vim moved with its keys all the same: the keys of the moment
+    /// are Vim's then, too.
+    vim_moves: bool,
+    /// Files that are called nearly as what the line that is run names.
+    near_files: Vec<String>,
     /// How often `<Esc>` was pressed in a row.
     escapes: u32,
     /// Keys typed in Insert mode that may be the beginning of a map.
@@ -333,6 +339,8 @@ struct Pane {
     was: Option<SessionRef>,
     /// What stood here before a session was started, in case it fails.
     before: Option<Box<Pane>>,
+    /// It was named in the line, and goes again if it is not there.
+    tried: Option<Tried>,
     /// The messages of a conversation have the keyboard, not the terminal
     /// below them.
     reading: bool,
@@ -686,6 +694,8 @@ impl Desk {
             card_armed: false,
             last_key: None,
             mistyped: None,
+            vim_moves: false,
+            near_files: Vec::new(),
             escapes: 0,
             begun: None,
             left_shell: None,
@@ -1107,6 +1117,7 @@ impl Desk {
                 }
                 pane.text = Some(reader);
                 pane.problem = None;
+                (pane.before, pane.tried) = (None, None);
             }
             // The user went on before it came.
             _ => {}
@@ -1203,6 +1214,13 @@ impl Desk {
             self.keep_unsent(draft, ended);
             self.refused = worktree;
         }
+        if let Some(tried) = self
+            .panes
+            .get_mut(&window)
+            .and_then(|pane| pane.tried.take())
+        {
+            return self.give_back(window, tried, problem);
+        }
         if let Some(pane) = self.panes.get_mut(&window) {
             pane.awaits = false;
             if let Some(before) = pane.before.take() {
@@ -1215,6 +1233,11 @@ impl Desk {
             }
         }
         self.say(problem, true);
+    }
+
+    /// The user goes on: what went wrong before is over.
+    fn forget_error(&mut self) {
+        self.message.take_if(|(message, _)| message.error);
     }
 
     /// Says something in the status line, e.g. that a command to the hub

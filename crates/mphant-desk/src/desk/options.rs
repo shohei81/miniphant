@@ -161,7 +161,7 @@ impl Desk {
     }
 
     /// The file's text with the setting in it, or why that cannot be.
-    fn with_setting(&self, key: &str, value: &SettingValue) -> Result<String, String> {
+    pub(super) fn with_setting(&self, key: &str, value: &SettingValue) -> Result<String, String> {
         if !settings::is_known(key) {
             return Err(self
                 .tr("There is no setting “{}”", "「{}」という設定はありません")

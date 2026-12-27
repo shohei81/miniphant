@@ -15,7 +15,7 @@ use super::{Desk, Land, Over, label};
 use crate::command::{self, Does, Spec, Table};
 use crate::config::{is_command_name, needed, refused};
 use crate::key::{self, Key, written};
-use crate::keymap::{Origin, title};
+use crate::keymap::{Origin, Scope, title};
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
 use crate::reader::Search;
 use crate::settings::{self, SettingKind, SettingValue};
@@ -118,6 +118,7 @@ const ALL: &[Ex] = &[
     ex("vne[w]", Takes::Place, "window.vsplit"),
     ex("sp[lit]", Takes::Place, "window.split"),
     ex("new", Takes::Place, "window.split"),
+    ex("sv[iew]", Takes::Place, "window.split"),
     ex("tabnew", Takes::Place, "tab.new"),
     ex("tabe[dit]", Takes::Place, "tab.new"),
     bang(ex("tabc[lose]", Takes::Nothing, "tab.close")),
@@ -161,6 +162,13 @@ const ALL: &[Ex] = &[
     own("delc[ommand]", Takes::Words, "Take a command of your own away", "自分で定義したコマンドを消す"),
     ex("u[ndo]", Takes::Nothing, "session.reopen"),
     ex("checkh[ealth]", Takes::Nothing, "machine.doctor"),
+    own("reg[isters]", Takes::Nothing, "What was copied, looked for and run last", "コピー・検索・実行した最後のもの"),
+    own("marks", Takes::Nothing, "All marks", "印の一覧"),
+    own("ju[mps]", Takes::Nothing, "The places this window showed", "このウィンドウで表示した場所"),
+    own("his[tory]", Takes::Nothing, "The lines of before", "以前に実行したコマンド"),
+    own("res[ize]", Takes::Words, "Height of the window", "ウィンドウの高さ"),
+    own("vert[ical]", Takes::Words, "The same to the right: split, resize", "左右に分割・幅を変える"),
+    own("winc[md]", Takes::Words, "As the key after <C-w>", "<C-w> の後のキーと同じ"),
     ex("Stop", Takes::Nothing, "agent.stop"),
     ex("Model", Takes::Model, "agent.model"),
     ex("Compact", Takes::Nothing, "agent.compact"),
@@ -263,6 +271,8 @@ enum Order {
         force: bool,
         tree: bool,
     },
+    /// All of a machine, after asking.
+    EndEvery(Vec<SessionRef>),
     Go(SessionRef, Where),
     Open(View, Option<u32>, Where),
     Find {
@@ -285,14 +295,16 @@ enum Order {
     },
     Set(&'static str, SettingValue),
     Tell(&'static str),
+    Say(String),
     Saved,
     Map(Vec<Table>, Vec<Key>, Does),
-    /// The list of the maps of these modes.
-    Maps(Vec<Table>),
     Define(String, String),
     Undefine(String),
-    /// The list of one's own commands.
-    Commands,
+    List(Listing),
+    /// So many characters or lines.
+    Resize(bool, Option<u32>),
+    /// So many more.
+    Grow(bool, f64),
     /// Lines and keys that a command of one's own stands for.
     Text(String),
 }
@@ -304,14 +316,18 @@ enum Fit {
     Word(usize),
     /// The words of its title begin so, or its name does.
     Title,
-    /// The letters are in it somewhere: shown, and not run by `<CR>` alone.
+    /// The letters are in it somewhere.
     Letters,
 }
 
 impl Desk {
     /// `:`, and the list of all commands.
-    pub(super) fn open_line(&mut self, out: &mut Vec<Effect>) {
-        self.open_picker(Kind::Line(Line::default()), out);
+    pub(super) fn open_line(&mut self, all: bool, out: &mut Vec<Effect>) {
+        let line = Line {
+            all,
+            ..Line::default()
+        };
+        self.open_picker(Kind::Line(line), out);
     }
 
     // ── What is typed ──────────────────────────────────────────────────
@@ -327,6 +343,9 @@ impl Desk {
         let Kind::Line(line) = &picker.kind else {
             return false;
         };
+        if line.all {
+            return false;
+        }
         let is_old = line.back > 0;
         if !(is_old || up && picker.query.is_empty() && picker.chosen == 0) {
             return false;
@@ -365,7 +384,17 @@ impl Desk {
                     _ => None,
                 }
             }
+            Some(Go::No(_)) => match picker.rows.get(1).map(|row| &row.go) {
+                Some(Go::Line(line) | Go::Fill(line)) => Some(line.clone()),
+                Some(Go::Command(name)) => {
+                    Some(Ex::of(name).map_or_else(|| (*name).into(), Ex::full))
+                }
+                _ => None,
+            },
             Some(Go::Line(line) | Go::Fill(line)) => Some(line.clone()),
+            Some(Go::Command(_)) if matches!(&picker.kind, Kind::Line(line) if line.all) => {
+                Some(picker.rows[picker.chosen].shown.text.clone())
+            }
             Some(Go::Command(name)) => {
                 Some(Ex::of(name).map_or_else(|| (*name).into(), |ex| ex.full()))
             }
@@ -395,6 +424,9 @@ impl Desk {
         if let Some(spec) = command::find(own.trim_start()) {
             let count = line[..line.len() - own.len()].parse().ok();
             return Ok(Order::Run(spec.name, count));
+        }
+        if let Some(all) = line.trim_start_matches(':').strip_prefix('%') {
+            return self.read_every(all.trim());
         }
         let Typed {
             count,
@@ -445,6 +477,10 @@ impl Desk {
                 "blast" => Order::Ends { last: true },
                 "copen" => Order::Waiting,
                 "nohlsearch" => Order::NoMarks,
+                "registers" => Order::List(Listing::Registers),
+                "marks" => Order::List(Listing::Marks),
+                "jumps" => Order::List(Listing::Jumps(Vec::new())),
+                "history" => Order::List(Listing::History),
                 _ => run(count).expect("the others are commands"),
             }),
             Takes::Session | Takes::File if is_one => Ok(Order::Run("session.alternate", None)),
@@ -473,6 +509,26 @@ impl Desk {
                     tree,
                 })
             }
+            Takes::Words if full == "vertical" => self.read_vertical(rest),
+            Takes::Words if full == "resize" => match &numbered {
+                Some(number) => self.read_size(false, number),
+                None => self.read_size(false, rest),
+            },
+            Takes::Words if full == "wincmd" => {
+                let leader = self.config.leader;
+                let after = key::read(rest, Some(leader)).unwrap_or_default();
+                let keys = [&[Key::ctrl('w')], &after[..]].concat();
+                match self.keymap.look(Scope::Reading, &keys).command() {
+                    Some(command) => Ok(Order::Run(command, count)),
+                    None => {
+                        let text = self.tr(
+                            "After <C-w> “{}” does nothing",
+                            "<C-w> の後の「{}」には何も割り当てられていません",
+                        );
+                        Err(text.replace("{}", rest))
+                    }
+                }
+            }
             Takes::Words if ex.runs.is_none() => self.read_definition(&full, rest),
             _ if rest.is_empty() => Ok(run(count).expect("the others are commands")),
             Takes::Session => Ok(Order::Go(self.session_named(rest)?, Where::Here)),
@@ -490,10 +546,14 @@ impl Desk {
                 Ok(Order::Attach(rest.into()))
             }
             Takes::File => self.file_named(rest, Where::Here),
-            Takes::Agent => Ok(Order::New(rest.into())),
-            Takes::Model => Ok(Order::Model(rest.into())),
+            Takes::Agent => self.agent_named(rest).map(Order::New),
+            Takes::Model => self.model_named(rest),
             Takes::Setting => self.read_setting(rest),
-            Takes::Number => match rest.parse() {
+            Takes::Number => match rest.parse::<u32>() {
+                Ok(number) if number as usize > self.layout.tab_count() => {
+                    let text = self.tr("There is no tab {}", "{}番目のタブはありません");
+                    Err(text.replace("{}", &number.to_string()))
+                }
                 Ok(number) if full == "tabmove" => Ok(Order::MoveTab(number)),
                 Ok(number) => Ok(run(Some(number)).expect("it is a command")),
                 Err(_) => {
@@ -511,10 +571,201 @@ impl Desk {
                     query: rest.into(),
                 },
                 "terminal" => Order::Shell(rest.into()),
-                "help" => Order::Help(rest.into()),
+                "help" => Order::Help(self.help_named(rest)?),
                 "tabrename" => Order::NameTab(rest.into()),
                 _ => Order::NameSession(rest.into()),
             }),
+        }
+    }
+
+    /// `:%bd`: every session of the machine here.
+    fn read_every(&self, line: &str) -> Result<Order, String> {
+        let Typed {
+            name, bang, rest, ..
+        } = typed(line);
+        let full = Ex::find(name).map(Ex::full);
+        let tree = full.as_deref() == Some("bwipeout");
+        if !(tree || full.as_deref() == Some("bdelete")) || !rest.is_empty() {
+            return Err(self.no_such(line));
+        }
+        let here = self.session_near().ok_or_else(|| self.no_session())?;
+        let all = self.sessions();
+        let all = all.map(|(machine, info)| SessionRef::of(machine, info));
+        let sessions = all.filter(|one| one.machine == here.machine).collect();
+        Ok(if bang {
+            Order::End {
+                sessions,
+                force: true,
+                tree,
+            }
+        } else {
+            Order::EndEvery(sessions)
+        })
+    }
+
+    /// `:vert sp x`, `:vert res 80`.
+    fn read_vertical(&self, line: &str) -> Result<Order, String> {
+        let Typed {
+            count, name, rest, ..
+        } = typed(line);
+        if Ex::find(name).is_some_and(|ex| ex.full() == "resize") {
+            let count = count.map(|count| count.to_string());
+            return self.read_size(true, count.as_deref().unwrap_or(rest));
+        }
+        Ok(match self.read_line(line)? {
+            Order::Run("window.split", count) => Order::Run("window.vsplit", count),
+            Order::Go(session, Where::Below) => Order::Go(session, Where::Right),
+            Order::Open(view, line, Where::Below) => Order::Open(view, line, Where::Right),
+            order @ (Order::Run("window.vsplit", _)
+            | Order::Go(_, Where::Right)
+            | Order::Open(_, _, Where::Right)) => order,
+            _ => {
+                let text = self.tr(
+                    "“vertical” takes a split or resize",
+                    "「vertical」の後には分割か resize を書いてください",
+                );
+                return Err(text.into());
+            }
+        })
+    }
+
+    /// `20`, `+5`, `-5`, or nothing for all there is.
+    fn read_size(&self, wide: bool, wanted: &str) -> Result<Order, String> {
+        let number = |digits: &str| digits.trim().parse::<u16>().ok();
+        let order = match (wanted, wanted.split_at_checked(1)) {
+            ("", _) => Some(Order::Resize(wide, None)),
+            (_, Some(("+", by))) => number(by).map(|by| Order::Grow(wide, by.into())),
+            (_, Some(("-", by))) => number(by).map(|by| Order::Grow(wide, -f64::from(by))),
+            (to, _) => number(to).map(|to| Order::Resize(wide, Some(to.into()))),
+        };
+        order.ok_or_else(|| {
+            let text = self.tr("“{}” takes a number", "「{}」の後には番号を書いてください");
+            text.replace("{}", "resize")
+        })
+    }
+
+    /// An agent by its name or title, or by how only one of them begins. Before
+    /// its machine has told, what was typed.
+    fn agent_named(&self, wanted: &str) -> Result<String, String> {
+        let near = self.session_near();
+        let near = near.as_ref().map(|session| &session.machine);
+        let mut machines = self.machines.iter();
+        let machine = near.or_else(|| Some(&machines.find(|one| one.connected)?.id));
+        let options = machine.and_then(|machine| self.start_options.get(machine));
+        let Some(options) = options.filter(|options| !options.harnesses.is_empty()) else {
+            return Ok(wanted.into());
+        };
+        let name = wanted.to_lowercase();
+        let all = || {
+            let all = options.harnesses.iter();
+            all.map(|one| (&one.name, one.title.to_lowercase()))
+        };
+        let exact = all().find(|(one, title)| **one == name || *title == name);
+        let mut begun =
+            all().filter(|(one, title)| one.starts_with(&name) || title.starts_with(&name));
+        let only = begun.next().filter(|_| begun.next().is_none());
+        exact.or(only).map(|(one, _)| one.clone()).ok_or_else(|| {
+            let text = self.tr(
+                "No agent is called “{}”",
+                "「{}」というエージェントはありません",
+            );
+            let near = self.similar(&name, all().map(|(one, _)| one.clone()));
+            format!("{}{near}", text.replace("{}", wanted))
+        })
+    }
+
+    /// A model the agent here has, if it has told of them.
+    fn model_named(&self, wanted: &str) -> Result<Order, String> {
+        let order = Ok(Order::Model(wanted.into()));
+        let harness = self.session_here().and_then(|session| {
+            let agent = self.info(&session)?.agent.as_deref()?;
+            self.harness_of(&session.machine, agent)
+        });
+        let Some(harness) = harness.filter(|harness| !harness.models.is_empty()) else {
+            return order;
+        };
+        let words = wanted.to_lowercase();
+        let mut models = harness.models.iter();
+        let is_there = models.any(|model| {
+            let text = format!("{} {}", model.title, model.id).to_lowercase();
+            words.split_whitespace().all(|word| text.contains(word))
+        });
+        if is_there {
+            return order;
+        }
+        let text = self.tr(
+            "No model of this agent is called “{}”",
+            "このエージェントに「{}」というモデルはありません",
+        );
+        // `opsu` is near to `Opus 5`.
+        let words = harness.models.iter().flat_map(|model| {
+            let first = model.title.split_whitespace().next().map(Into::into);
+            [Some(model.title.clone()), first].into_iter().flatten()
+        });
+        let near = self.similar(wanted, words);
+        Err(format!("{}{near}", text.replace("{}", wanted)))
+    }
+
+    /// What to look for in the list of keys. `:q` is the line there that has
+    /// its name.
+    fn help_named(&self, wanted: &str) -> Result<String, String> {
+        if let Some(name) = wanted.strip_prefix(':').filter(|name| !name.is_empty()) {
+            let ex = Ex::find(name).ok_or_else(|| self.no_such(name))?;
+            return Ok(format!(":{}", ex.name));
+        }
+        if self.is_in_help(wanted) {
+            return Ok(wanted.into());
+        }
+        let text = self.tr(
+            "“{}” is not in the list of keys",
+            "「{}」はキーの一覧にありません",
+        );
+        Err(text.replace("{}", wanted))
+    }
+
+    /// The names of the line, for the list of keys.
+    pub(super) fn line_names(&self) -> impl Iterator<Item = (String, String, String)> {
+        let japanese = self.japanese;
+        ALL.iter().map(move |ex| {
+            let runs = ex.runs.unwrap_or_default();
+            let title = ex.title(japanese);
+            (format!(":{}", ex.name), title.into(), runs.into())
+        })
+    }
+
+    /// The names most like this one, to say them after what is wrong.
+    pub(super) fn similar(&self, wanted: &str, names: impl Iterator<Item = String>) -> String {
+        let wanted = wanted.to_lowercase();
+        let length = wanted.chars().count();
+        let mut near: Vec<(usize, String)> = names
+            .filter_map(|name| {
+                let other = name.to_lowercase();
+                let bare = other.trim_start_matches(':');
+                let far = distance(&wanted, bare);
+                let longest = bare.chars().count().max(length);
+                let rank = if length > 1 && bare.starts_with(&wanted) {
+                    0
+                } else if length > 2 && bare.contains(&wanted) {
+                    1
+                } else if far * 2 < longest {
+                    1 + far
+                } else {
+                    return None;
+                };
+                Some((rank, name))
+            })
+            .collect();
+        near.sort_by_key(|(rank, _)| *rank);
+        let mut names: Vec<String> = Vec::new();
+        for (_, name) in near {
+            if !names.contains(&name) && names.len() < 3 {
+                names.push(name);
+            }
+        }
+        match (names.is_empty(), self.japanese) {
+            (true, _) => String::new(),
+            (_, false) => format!(". Similar: {}", names.join(", ")),
+            (_, true) => format!("。似た名前：{}", names.join("、")),
         }
     }
 
@@ -535,10 +786,10 @@ impl Desk {
                 let now = "appearance.colors";
                 Ok(match rest {
                     "" => Order::Tell(now),
-                    rest => Order::Set(now, SettingValue::Text(rest.into())),
+                    rest => return self.read_setting(&format!("{now}={rest}")),
                 })
             }
-            "command" if rest.is_empty() => Ok(Order::Commands),
+            "command" if rest.is_empty() => Ok(Order::List(Listing::Commands)),
             "command" if !is_command_name(first) => {
                 let text = self.tr(
                     "“{}” must begin with a capital and have letters alone",
@@ -547,7 +798,7 @@ impl Desk {
                 Err(text.replace("{}", first))
             }
             "command" if then.is_empty() => match self.own_command(first) {
-                Some(line) => Err(format!("{first}  {line}")),
+                Some(line) => Ok(Order::Say(format!("{first}  {line}"))),
                 None => Err(self.no_such(first)),
             },
             "command" => {
@@ -561,7 +812,7 @@ impl Desk {
             }
             "delcommand" if self.own_command(first).is_some() => Ok(Order::Undefine(first.into())),
             "delcommand" => Err(self.no_such(first)),
-            _ if rest.is_empty() => Ok(Order::Maps(tables)),
+            _ if rest.is_empty() => Ok(Order::List(Listing::Maps(tables))),
             _ => self.read_map(tables, first, then, name.contains("unmap")),
         }
     }
@@ -580,7 +831,7 @@ impl Desk {
         })?;
         let does = match then {
             _ if is_away => Does::Nothing,
-            "" => return Err(self.told_map(&tables, &keys)),
+            "" => return Ok(Order::Say(self.told_map(&tables, &keys))),
             then => Does::read(then, leader).map_err(|name| self.no_such(&name))?,
         };
         for table in &tables {
@@ -654,16 +905,12 @@ impl Desk {
         );
         let text = text.replace("{}", line.trim_start_matches([':', ' ']));
         let name = typed(line).name;
-        let near = ALL.iter().map(|ex| {
-            let full = ex.full();
-            (distance(name, &full), full)
-        });
-        let nearest = near.min_by_key(|(far, _)| *far);
-        match nearest.filter(|(far, full)| *far <= full.len().max(name.len()) / 2) {
-            Some((_, full)) if self.japanese => format!("{text}。近いのは :{full}"),
-            Some((_, full)) => format!("{text}. The nearest is :{full}"),
-            None => text,
-        }
+        // `:Q` is `:q` with a finger still on Shift.
+        let near = match Ex::find(&name.to_lowercase()).map(Ex::full) {
+            Some(full) => self.similar(&full, std::iter::once(format!(":{full}"))),
+            None => self.similar(name, ALL.iter().map(|ex| format!(":{}", ex.full()))),
+        };
+        format!("{text}{near}")
     }
 
     /// The session the user was in before the one here.
@@ -706,19 +953,21 @@ impl Desk {
             &|other| other.starts_with(&name),
             &|other| other.contains(&name),
         ];
-        let mut several = false;
+        let mut several = Vec::new();
         for fits in fits {
             let fitting = all.iter().filter(|(_, other)| fits(other));
             let found: Vec<_> = fitting.map(|(one, _)| one).collect();
-            several |= found.len() > 1;
+            if several.is_empty() && found.len() > 1 {
+                several = found.iter().map(|one| one.session.clone()).collect();
+            }
             if let Some(session) = near(found) {
                 return Ok(session);
             }
         }
-        let text = if several {
+        let text = if !several.is_empty() {
             self.tr(
-                "Several sessions are called “{}”: take a number",
-                "「{}」という名前のセッションが複数あります。番号で指定してください",
+                "Several sessions are called “{}”, take a number: ",
+                "「{}」という名前のセッションが複数あります。番号で指定してください：",
             )
         } else {
             self.tr(
@@ -726,7 +975,12 @@ impl Desk {
                 "「{}」という名前のセッションはありません",
             )
         };
-        Err(text.replace("{}", wanted))
+        let near = if several.is_empty() {
+            self.similar(wanted, all.iter().map(|(_, name)| name.clone()))
+        } else {
+            several.join(", ")
+        };
+        Err(format!("{}{near}", text.replace("{}", wanted)))
     }
 
     /// `3 4`, or one name, which may have spaces in it.
@@ -804,6 +1058,7 @@ impl Desk {
             return Ok(Order::Tell(key));
         }
         if let Some(value) = value {
+            let wanted = value;
             let text = SettingValue::Text(value.trim_matches('"').into());
             let value = match (&now.kind, value) {
                 (_, "") => SettingValue::Nothing,
@@ -814,6 +1069,20 @@ impl Desk {
                 }
                 _ => text,
             };
+            if let Err(problem) = self.with_setting(key, &value) {
+                let names: Vec<String> = match now.kind {
+                    SettingKind::Choice { choices } => {
+                        choices.into_iter().map(|one| one.value).collect()
+                    }
+                    SettingKind::Theme { choices } => {
+                        choices.into_iter().map(|one| one.value).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                let near = self.similar(wanted, names.into_iter());
+                let problem = problem.trim_end_matches(['.', '。']);
+                return Err(format!("{problem}{near}"));
+            }
             return Ok(Order::Set(key, value));
         }
         let value = match (&now.kind, &now.value, on) {
@@ -862,37 +1131,52 @@ impl Desk {
 
     // ── Doing it ───────────────────────────────────────────────────────
 
-    /// `<CR>` on a line that was typed: the chosen row, unless that only
-    /// happens to have the letters in it.
+    /// `<CR>`. A line runs as it stands when it begins with a command, else it
+    /// stays, and what is wrong is said. A row below it runs only once the user
+    /// went there. The list of commands takes its first row.
     pub(super) fn enter_line(&mut self, mut picker: Box<Picker>, out: &mut Vec<Effect>) {
-        let Kind::Line(line) = &picker.kind else {
+        let Kind::Line(line) = &mut picker.kind else {
             return;
         };
-        self.find_since = None;
+        self.near_files = std::mem::take(&mut line.near);
+        let (all, moved) = (line.all, line.moved);
         let query = picker.query.trim().to_string();
-        let is_chosen = line.moved;
         let row = picker.rows.get(picker.chosen);
-        let row = row.filter(|row| is_chosen || !query.is_empty() && !row.shown.quiet);
-        let Some(go) = row.map(|row| row.go.clone()) else {
-            if !query.is_empty() {
-                self.remember_line(&query);
-                let problem = self.read_line(&query).err();
-                self.say(&problem.unwrap_or_else(|| self.no_such(&query)), true);
+        let row = row.filter(|row| moved || all && !row.shown.quiet);
+        let is_row = all || query.is_empty() || moved && picker.chosen > 0;
+        let go = match row {
+            _ if !is_row => Go::Line(query),
+            Some(row) => row.go.clone(),
+            None if query.is_empty() => {
+                self.find_since = None;
+                return;
             }
-            return;
+            None => Go::No(self.no_such(&query)),
         };
         match go {
             Go::Fill(line) => {
                 self.query(&mut picker, line, out);
                 self.over = Some(Over::Picker(picker));
             }
-            Go::Line(line) => {
-                self.remember_line(&line);
-                self.obey_line(&line, out);
-            }
+            Go::Line(line) => match self.read_line(&line) {
+                Ok(order) => {
+                    self.find_since = None;
+                    self.remember_line(&line);
+                    self.obey(order, out);
+                }
+                Err(problem) => {
+                    self.over = Some(Over::Picker(picker));
+                    self.say(&problem, true);
+                }
+            },
             Go::Command(name) => {
+                self.find_since = None;
                 self.remember_line(&Ex::of(name).map_or_else(|| name.into(), Ex::full));
                 self.execute(name, None, out);
+            }
+            Go::No(problem) => {
+                self.over = Some(Over::Picker(picker));
+                self.say(&problem, true);
             }
             _ => {}
         }
@@ -945,6 +1229,7 @@ impl Desk {
     }
 
     fn obey(&mut self, order: Order, out: &mut Vec<Effect>) {
+        self.forget_error();
         match order {
             Order::Run(command, count) => self.execute(command, count, out),
             Order::Map(tables, keys, does) => {
@@ -953,8 +1238,16 @@ impl Desk {
                 }
                 self.map_keys();
             }
-            Order::Maps(tables) => self.list_keys(Listing::Maps(tables)),
-            Order::Commands => self.list_keys(Listing::Commands),
+            Order::List(listing) => {
+                let listing = match listing {
+                    Listing::Jumps(_) => Listing::Jumps(self.told_jumps()),
+                    listing => listing,
+                };
+                self.list_keys(listing);
+            }
+            Order::EndEvery(sessions) => self.ask_ending(sessions),
+            Order::Resize(wide, to) => self.layout.resize(wide, to),
+            Order::Grow(wide, by) => self.layout.grow(wide, by),
             Order::Define(name, line) => {
                 self.commanded.retain(|(other, _)| *other != name);
                 self.commanded.push((name, line));
@@ -971,7 +1264,11 @@ impl Desk {
             } => self.end_all(sessions, End { force, tree }, out),
             Order::Go(session, place) => self.go_to_session(session, place, out),
             Order::Open(view, line, place) => {
-                self.open_view(view, line.map(Land::at), place, out);
+                let sessions = self.sessions().map(|(_, info)| info.name.clone());
+                let sessions: Vec<String> = sessions.collect();
+                let files = std::mem::take(&mut self.near_files).into_iter();
+                let near = files.chain(sessions).collect();
+                self.try_view(view, line.map(Land::at), place, near, out);
             }
             Order::Find { text, query } => {
                 if let Some(session) = self.some_session() {
@@ -1016,6 +1313,7 @@ impl Desk {
                 }
             }
             Order::Tell(key) => self.tell_setting(key),
+            Order::Say(text) => self.say(&text, false),
             Order::Saved => {
                 let text = self.tr(
                     "There is nothing to save: what you write stays with its session",
@@ -1085,7 +1383,8 @@ impl Desk {
 
     /// The `:` line is open.
     pub(super) fn in_line(&self) -> bool {
-        matches!(&self.over, Some(Over::Picker(picker)) if matches!(picker.kind, Kind::Line(_)))
+        matches!(&self.over, Some(Over::Picker(picker))
+            if matches!(&picker.kind, Kind::Line(line) if !line.all))
     }
 
     fn attach_named(&mut self, path: &str) {
@@ -1126,26 +1425,27 @@ impl Desk {
 
     // ── The rows ───────────────────────────────────────────────────────
 
-    /// The line itself, when it is one, then what may complete it, or the
-    /// commands it may mean.
-    pub(super) fn line_rows(&self, query: &str) -> Vec<Row> {
-        let query = query.trim_start_matches([':', ' ']);
-        if query.is_empty() {
+    /// All commands, or those that `query` may mean, by their titles.
+    pub(super) fn command_rows(&self, query: &str) -> Vec<Row> {
+        if query.trim().is_empty() {
             let all = command::ALL.iter().filter(|spec| !spec.is_local());
             return all
                 .map(|spec| self.command_row(spec, Vec::new(), false))
                 .collect();
         }
-        let words = query.trim().to_lowercase();
-        let is_title = |title: &str| title.to_lowercase() == words;
-        let called = command::ALL
-            .iter()
-            .filter(|spec| !spec.is_local())
-            .find(|spec| is_title(spec.title(false)) || is_title(spec.title(true)));
-        let order = match called {
-            Some(_) => None,
-            None => self.read_line(query).ok(),
-        };
+        self.meant(query, None)
+    }
+
+    /// The line itself, or why it is none, then what may complete it and the
+    /// commands it may mean.
+    pub(super) fn line_rows(&self, query: &str) -> Vec<Row> {
+        let query = query.trim_start_matches([':', ' ']);
+        if query.is_empty() {
+            return self.command_rows(query);
+        }
+        let read = self.read_line(query);
+        let problem = read.as_ref().err().cloned();
+        let order = read.ok();
         let mut rows = Vec::new();
         let runs = match &order {
             Some(Order::Run(command, _)) => Some(*command),
@@ -1154,6 +1454,15 @@ impl Desk {
         if let Some(order) = &order {
             rows.push(self.order_row(order, query));
         }
+        rows.extend(problem.map(|problem| Row {
+            shown: PickerRow {
+                text: problem.clone(),
+                prose: true,
+                quiet: true,
+                ..PickerRow::default()
+            },
+            go: Go::No(problem),
+        }));
         let Typed {
             name,
             goes_on,
@@ -1241,6 +1550,22 @@ impl Desk {
             }
         }
         rows.sort_by_key(|(order, _)| *order);
+        // What ends something is not what stands first by chance.
+        let by_chance = |row: &Row| match row.go {
+            Go::Command(name) => {
+                command::find(name).is_some_and(|spec| command::ends_by_chance(spec, &words))
+            }
+            _ => false,
+        };
+        match rows.iter().position(|(_, row)| !by_chance(row)) {
+            Some(0) | None => {}
+            Some(at) => rows[..=at].rotate_right(1),
+        }
+        if let Some((_, first)) = rows.first_mut()
+            && by_chance(first)
+        {
+            first.shown.quiet = true;
+        }
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
@@ -1300,6 +1625,10 @@ impl Desk {
                 let names: Vec<_> = sessions.iter().map(named).collect();
                 (with(command, &names.join(", ")), icon_of(command))
             }
+            Order::EndEvery(sessions) => {
+                let names: Vec<_> = sessions.iter().map(named).collect();
+                (with("session.close", &names.join(", ")), Some("x"))
+            }
             Order::Go(session, to) => (place(to, named(session)), Some("arrow-right")),
             Order::Open(View::File { path, .. } | View::Files { path, .. }, line, to) => {
                 let line = line.map_or_else(String::new, |line| format!(":{line}"));
@@ -1341,12 +1670,14 @@ impl Desk {
             Order::Define(name, line) => (format!(":{name}  {line}"), Some("square-slash")),
             Order::Undefine(name) => (format!(":{name}"), Some("x")),
             Order::Text(text) => (text.clone(), Some("square-slash")),
+            Order::Say(text) => (text.clone(), Some("info")),
             Order::NoMarks
             | Order::Waiting
             | Order::Ends { .. }
             | Order::Saved
-            | Order::Maps(_)
-            | Order::Commands => {
+            | Order::List(_)
+            | Order::Resize(..)
+            | Order::Grow(..) => {
                 let ex = Ex::find(typed(query).name);
                 (ex.map_or("", |ex| ex.title(self.japanese)).into(), None)
             }
@@ -1554,7 +1885,7 @@ impl Desk {
 /// Where a line that opens something has it.
 fn place_of(name: &str) -> Where {
     match name {
-        "split" | "new" => Where::Below,
+        "split" | "new" | "sview" => Where::Below,
         "vsplit" | "vnew" => Where::Right,
         _ => Where::Tab,
     }
@@ -1592,18 +1923,22 @@ fn begins(words: &str, title: &str) -> bool {
     })
 }
 
-/// How many letters are to be added, taken away or changed.
+/// How many letters are to be added, taken away, changed, or to change places
+/// with the next.
 fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut last: Vec<usize> = Vec::new();
     let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (at, c) in a.chars().enumerate() {
-        let mut before = at;
-        row[0] = at + 1;
-        for (column, other) in b.iter().enumerate() {
-            let changed = before + usize::from(c != *other);
-            before = row[column + 1];
-            row[column + 1] = changed.min(before + 1).min(row[column] + 1);
+    for at in 1..=a.len() {
+        let mut next = vec![at; b.len() + 1];
+        for to in 1..=b.len() {
+            let changed = row[to - 1] + usize::from(a[at - 1] != b[to - 1]);
+            next[to] = changed.min(row[to] + 1).min(next[to - 1] + 1);
+            if at > 1 && to > 1 && a[at - 1] == b[to - 2] && a[at - 2] == b[to - 1] {
+                next[to] = next[to].min(last[to - 2] + 1);
+            }
         }
+        last = std::mem::replace(&mut row, next);
     }
     row[b.len()]
 }

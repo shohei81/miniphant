@@ -547,7 +547,7 @@ impl Desk {
                 .is_some_and(|terminal| terminal.writing && terminal.own.is_some())
     }
 
-    fn draft_of<'a>(&'a self, pane: &'a Pane) -> Option<&'a Draft> {
+    pub(super) fn draft_of<'a>(&'a self, pane: &'a Pane) -> Option<&'a Draft> {
         if let Some(draft) = self.draft_ahead(pane) {
             return Some(draft);
         }
@@ -717,8 +717,8 @@ impl Desk {
         self.draft_of(self.pane()).is_none_or(Draft::is_empty)
     }
 
-    pub(super) fn has_offers(&mut self) -> bool {
-        self.draft_here()
+    pub(super) fn has_offers(&self) -> bool {
+        self.draft_of(self.pane())
             .and_then(|draft| draft.offering.as_ref())
             .is_some_and(|offering| !offering.rows.is_empty())
     }
@@ -760,6 +760,7 @@ impl Desk {
                     draft.declined = draft.offering.take().map(|offering| offering.word);
                 } else if !self.stop(out) {
                     // As in a shell: the app's keys work there.
+                    self.vim_moves = false;
                     self.pane_mut().reading = self.draft_ahead(self.pane()).is_none();
                 }
             }
@@ -1493,6 +1494,15 @@ impl Desk {
 
     /// A key right after one that meant nothing on a card means nothing
     /// either: it is a word, and no answer.
+    /// When the card on show takes keys again, after others were typed.
+    pub(super) fn card_until(&self) -> Option<Instant> {
+        let pane = self.pane();
+        self.question_shown(pane)
+            .filter(|_| !self.writes_own(pane))?;
+        let since = self.mistyped.max(self.typed_at)?;
+        Some(since + TYPING)
+    }
+
     pub(super) fn is_mistyped(&mut self) -> bool {
         let goes_on = |at: &mut Instant| at.elapsed() < TYPING;
         self.mistyped = self.mistyped.take_if(goes_on).map(|_| Instant::now());

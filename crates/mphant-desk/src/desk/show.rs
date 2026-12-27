@@ -466,6 +466,12 @@ impl Desk {
             added,
             removed,
             mode: match mode {
+                // Who wants no Vim has no modes.
+                Mode::Normal | Mode::Insert | Mode::Visual | Mode::VisualLine
+                    if !self.config.options.vim =>
+                {
+                    ""
+                }
                 Mode::Normal => "NORMAL",
                 Mode::Visual => "VISUAL",
                 Mode::VisualLine => "V-LINE",
@@ -603,9 +609,13 @@ impl Desk {
                 self.tr("Add a machine", "マシンを追加").into(),
                 self.tr("Search, or paste a link", "検索、またはリンクを貼り付け"),
             ),
-            Kind::Line(_) => (
+            Kind::Line(line) => (
                 self.tr("Commands", "コマンド").into(),
-                self.tr("Command", "コマンド名"),
+                if line.all {
+                    self.tr("Title of a command", "コマンドのタイトル")
+                } else {
+                    self.tr("Command", "コマンド名")
+                },
             ),
         };
         let connect = self.connect_shown(&picker.kind);
@@ -619,12 +629,7 @@ impl Desk {
         Some(Picker {
             window: self.is_split().then(|| self.layout.focus()),
             title,
-            prefix: if matches!(picker.kind, Kind::Line(_)) {
-                ":"
-            } else {
-                ""
-            }
-            .into(),
+            prefix: if self.in_line() { ":" } else { "" }.into(),
             query: picker.query.clone(),
             ghost: picker.ghost.clone(),
             placeholder: placeholder.into(),

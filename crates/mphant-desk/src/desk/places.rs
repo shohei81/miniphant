@@ -237,6 +237,65 @@ impl Desk {
         }
     }
 
+    /// A place in words, for lists of them.
+    fn told_spot(&self, spot: &Spot) -> String {
+        let what = match &spot.content {
+            Content::Empty => return self.tr("empty", "空").into(),
+            Content::Session(_) => "",
+            Content::Text(view) => match view {
+                View::File { path, .. } | View::Files { path, .. } => path,
+                View::Diff { .. } => self.tr("changes", "変更"),
+                View::Execution { .. } => self.tr("steps", "実行内容"),
+                View::Subagents { .. } | View::Subagent { .. } => {
+                    self.tr("subagents", "サブエージェント")
+                }
+                View::Overview => self.tr("overview", "一覧"),
+                View::Diagnosis { .. } => self.tr("diagnostics", "診断"),
+                _ => self.tr("keys", "キー"),
+            },
+        };
+        let session = spot.content.session();
+        let name = session.map(|of| match self.info(of) {
+            Some(info) => format!("{}  {}", info.id, super::label(info)),
+            None => of.session.clone(),
+        });
+        let line = spot.text.as_ref().map(|text| text.cursor.line + 1);
+        let line = line.map_or_else(String::new, |line| format!(":{line}"));
+        let parts = [name.unwrap_or_default(), format!("{what}{line}")];
+        let parts = parts.into_iter().filter(|part| !part.is_empty());
+        parts.collect::<Vec<_>>().join("  ")
+    }
+
+    /// The marks and their places, for `:marks`.
+    pub(super) fn told_marks(&self) -> Vec<(String, String)> {
+        let marks = self.places.iter();
+        let mut marks: Vec<_> = marks
+            .map(|(name, spot)| (name.to_string(), self.told_spot(spot)))
+            .collect();
+        marks.sort();
+        marks
+    }
+
+    /// The places of this window, each with how far `<C-o>` or `<C-i>` leads
+    /// there, for `:jumps`.
+    pub(super) fn told_jumps(&self) -> Vec<(String, String)> {
+        let pane = self.pane();
+        let told = |jump: &Jump| match jump {
+            Jump::Here(spot) => self.told_spot(spot),
+            Jump::Window(window) => {
+                let spot = self.panes.get(window).map(Pane::spot);
+                let place = spot.map_or_else(String::new, |spot| self.told_spot(&spot));
+                format!("{place}  {}", self.tr("(its window)", "（そのウィンドウ）"))
+            }
+        };
+        let back = pane.jumps.back.iter().rev().enumerate().rev();
+        let back = back.map(|(at, jump)| (format!("{}<C-o>", at + 1), told(jump)));
+        let here = (">".to_string(), self.told_spot(&pane.spot()));
+        let ahead = pane.jumps.ahead.iter().rev().enumerate();
+        let ahead = ahead.map(|(at, jump)| (format!("{}<C-i>", at + 1), told(jump)));
+        back.chain([here]).chain(ahead).collect()
+    }
+
     fn is_there(&self, spot: &Spot) -> bool {
         spot.content.session().is_none_or(|of| !self.is_gone(of))
     }
@@ -402,7 +461,7 @@ impl Desk {
         self.pane_mut().jumps.ahead.push(here);
     }
 
-    fn came_from(&self, window: WindowId) -> Option<WindowId> {
+    pub(super) fn came_from(&self, window: WindowId) -> Option<WindowId> {
         let back = self.panes[&window].jumps.back.iter().rev();
         let mut windows = back.filter_map(|jump| match jump {
             Jump::Window(from) => Some(*from),

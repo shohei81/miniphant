@@ -1,7 +1,8 @@
 //! The keys of the moment: the four or five that count where the keyboard is,
 //! for the right end of the status line.
 
-use super::connect::PAUSE;
+use std::time::Instant;
+
 use super::{Content, Desk, Over};
 use crate::config::Hints;
 use crate::key::{self, Code, symbols};
@@ -20,6 +21,8 @@ const KEYS: Words = ("help.here", "", "keys", "キー");
 const BACK: Words = ("read.close", "", "back", "戻る");
 const OPENS: Words = ("read.open", "<CR>", "open", "開く");
 const WRITES: Words = ("read.type", "", "write", "入力");
+/// `<Esc>`, for who came without Vim.
+const RETURNS: Words = ("read.cancel", "<Esc>", "write", "入力");
 const COMMENTS: Words = ("read.quote", "", "comment", "コメント");
 const SEARCHES: Words = ("read.search", "", "search", "検索");
 const CANCELS: Words = ("read.cancel", "", "cancel", "取り消す");
@@ -72,6 +75,11 @@ impl Desk {
         !self.sidebar.focused && self.is_free()
     }
 
+    /// For who wants no Vim, unless its keys were used to get here.
+    pub(super) fn is_plain(&self) -> bool {
+        !self.config.options.vim && !self.vim_moves
+    }
+
     /// The way back comes first; the app leaves out from the end what it has no
     /// room for.
     pub(super) fn moment(&self) -> Vec<MomentKey> {
@@ -113,7 +121,11 @@ impl Desk {
             Scope::ComposerVisual => self.keys_for(scope, SELECTING),
             Scope::Card => self.card_keys(),
             Scope::List if self.is_here_free() => {
-                let mut keys = self.keys_for(scope, EMPTY);
+                let mut keys = if self.is_plain() {
+                    self.keys_for(scope, &EMPTY[..2])
+                } else {
+                    self.keys_for(scope, EMPTY)
+                };
                 if self.pane().was.is_some() {
                     let again = ("session.reopen", "u", "open again", "開き直す");
                     keys.splice(0..0, self.keys_for(scope, &[again]));
@@ -130,7 +142,13 @@ impl Desk {
                 self.keys_for(scope, &[copies, COMMENTS, CANCELS])
             }
             Scope::Reading if self.reads_text() => self.text_keys(),
+            Scope::Reading if self.is_chat(self.pane()) && self.is_plain() => {
+                self.keys_for(scope, &[RETURNS, OPENS, COMMENTS])
+            }
             Scope::Reading if self.is_chat(self.pane()) => self.keys_for(scope, MESSAGES),
+            Scope::Reading if self.is_plain() => {
+                self.keys_for(scope, &[BACK, OPENS, COMMENTS, KEYS])
+            }
             Scope::Reading => {
                 let copies = ("read.copy_line", "yy", "copy", "コピー");
                 self.keys_for(scope, &[BACK, OPENS, copies, COMMENTS, KEYS])
@@ -143,7 +161,8 @@ impl Desk {
             let after = keys.iter().take_while(|key| key.back).count();
             keys.splice(after..after, stop);
         }
-        if matches!(scope, Scope::Composer | Scope::Agent) {
+        let is_calm = matches!(scope, Scope::Reading | Scope::List) && !is_away;
+        if matches!(scope, Scope::Composer | Scope::Agent) || is_calm && self.is_plain() {
             let menu = symbols(&[self.config.leader], self.mac);
             keys.push(MomentKey::fixed(&menu, self.tr("menu", "メニュー")));
         }
@@ -178,7 +197,12 @@ impl Desk {
         };
         if has_normal {
             let esc = symbols(&[Code::Esc.into()], self.mac);
-            let mut esc = MomentKey::fixed(&esc, self.tr("normal", "ノーマル"));
+            let text = if self.config.options.vim {
+                self.tr("normal", "ノーマル")
+            } else {
+                self.tr("read", "読む")
+            };
+            let mut esc = MomentKey::fixed(&esc, text);
             esc.back = true;
             keys = vec![esc];
         }
@@ -191,6 +215,9 @@ impl Desk {
         let send = ("insert.send", "<CR>", "send", "送信");
         let leave = ("insert.leave", "<Esc>", "normal", "ノーマル");
         let mut keys = Vec::new();
+        if !self.config.options.vim && !self.writes_own(pane) {
+            return self.plain_insert_keys(is_empty);
+        }
         if is_empty && self.may_stop(pane) {
             keys = self.keys_for(Scope::Insert, &[("insert.clear", "", "stop", "止める")]);
         }
@@ -207,9 +234,39 @@ impl Desk {
         keys
     }
 
+    /// Without Vim `<Esc>` stops the agent, and at rest leads to the messages.
+    fn plain_insert_keys(&self, is_empty: bool) -> Vec<MomentKey> {
+        let works = self.may_stop(self.pane());
+        let esc = if self.has_offers() {
+            ("insert.leave", "<Esc>", "close", "閉じる")
+        } else if works {
+            ("insert.leave", "<Esc>", "stop", "止める")
+        } else {
+            ("insert.leave", "<Esc>", "messages", "会話")
+        };
+        let send = ("insert.send", "<CR>", "send", "送信");
+        let mut words = if works {
+            vec![esc, send]
+        } else {
+            vec![send, esc]
+        };
+        if !is_empty {
+            words.push(("insert.clear", "", "clear", "消去"));
+        }
+        let mut keys = self.keys_for(Scope::Insert, &words);
+        if is_empty {
+            keys.push(MomentKey::fixed("/", self.tr("commands", "コマンド")));
+        }
+        keys.push(MomentKey::fixed("@", self.tr("files", "ファイル")));
+        keys
+    }
+
     fn text_keys(&self) -> Vec<MomentKey> {
         let pane = self.pane();
         if pane.frozen {
+            if self.is_plain() {
+                return self.keys_for(Scope::Reading, &[WRITES, SEARCHES, KEYS]);
+            }
             let copies = ("read.copy_line", "yy", "copy", "コピー");
             return self.keys_for(Scope::Reading, &[WRITES, copies, SEARCHES, KEYS]);
         }
@@ -231,7 +288,10 @@ impl Desk {
 
     /// What the card shows, and nothing for a moment after another key.
     fn card_keys(&self) -> Vec<MomentKey> {
-        if self.mistyped.is_some_and(|at| at.elapsed() < PAUSE) {
+        if self
+            .card_until()
+            .is_some_and(|until| until > Instant::now())
+        {
             return Vec::new();
         }
         let question = self.question_shown(self.pane());
@@ -253,7 +313,12 @@ impl Desk {
         keys.extend(self.keys_for(
             Scope::Card,
             &[
-                ("card.next", "j", "next", "次の回答"),
+                (
+                    "card.next",
+                    if self.is_plain() { "<Down>" } else { "j" },
+                    "next",
+                    "次の回答",
+                ),
                 ("card.answer", "<CR>", "give it", "決定"),
                 ("card.dialog", "", "its dialog", "エージェントの画面"),
                 ("window.up", "<C-k>", "messages", "会話"),

@@ -8,7 +8,7 @@ use crate::command::Does;
 use crate::config::Config;
 use crate::key::{Code, Key, capped, symbols, written};
 use crate::keymap::{Bind, Keymap, Origin, Scope};
-use crate::picker::now;
+use crate::picker::{Kind, now};
 use crate::reader::Step;
 use crate::{Effect, InputArea, Response, SessionRef, TerminalInfo, Typing, WindowId};
 
@@ -164,6 +164,8 @@ enum Timer {
     Posted,
     /// Subagents have gone on with their work.
     Subagents,
+    /// The card takes keys again.
+    Card,
 }
 
 impl Desk {
@@ -199,7 +201,7 @@ impl Desk {
     }
 
     fn route(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) -> Fate {
-        if self.takes_for_card(key, out) {
+        if self.takes_for_card(key, out) || self.leaves_split(key, event, out) {
             return Fate::Taken;
         }
         if self.over.is_some() {
@@ -256,6 +258,7 @@ impl Desk {
                 self.confirm = None;
                 match typing {
                     Typing::Shell if key.is(Code::Esc) && self.config.options.shell_esc => {
+                        self.vim_moves = false;
                         self.leave_shell(out);
                         Fate::Taken
                     }
@@ -323,6 +326,58 @@ impl Desk {
                 Fate::Taken
             }
         }
+    }
+
+    /// In the list of a window that was just split off, the keys that lead to
+    /// other windows do so. The split goes with that.
+    fn leaves_split(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) -> bool {
+        const GOES: [&str; 9] = [
+            "window.left",
+            "window.down",
+            "window.up",
+            "window.right",
+            "window.next",
+            "window.previous",
+            "window.last",
+            "window.top",
+            "window.bottom",
+        ];
+        let is_its = matches!(&self.over, Some(Over::Picker(picker)) if matches!(picker.kind, Kind::Sessions));
+        if !is_its || !self.is_split() {
+            return false;
+        }
+        let scope = Scope::List;
+        let is_begun = self.sequence.is_some();
+        let sequence = self.sequence.take().unwrap_or_else(|| Sequence::new(scope));
+        if is_begun && (key.is(Code::Esc) || key == Key::ctrl('c')) {
+            return true;
+        }
+        let keys = [&sequence.keys[..], &[key]].concat();
+        let hit = self.keymap.look(scope, &keys);
+        let command = hit.command();
+        let is_way = command.is_some_and(|name| GOES[..4].contains(&name));
+        let is_users = |key| {
+            let bind = self.keymap.look(Scope::Picker, &[key]).bind;
+            bind.is_some_and(|bind| bind.from.is_own())
+        };
+        if !is_begun && (is_users(key) || key != Key::ctrl('w') && !(is_way && key.is_chord())) {
+            return false;
+        }
+        let list = self.over.take();
+        if let Some("window.close" | "window.quit") = command {
+            self.take_back_split();
+        } else {
+            if command.is_some_and(|name| !GOES.contains(&name)) {
+                self.take_back_split();
+            }
+            self.follow(sequence, key, event, out);
+        }
+        if self.sequence.is_some() && self.over.is_none() {
+            self.over = list;
+        } else if self.over.is_none() {
+            self.find_since = None;
+        }
+        true
     }
 
     /// Whose keys count there.
@@ -892,6 +947,9 @@ impl Desk {
         if let Some(at) = self.crews_until() {
             timers.push((at, Timer::Subagents));
         }
+        if let Some(at) = self.card_until() {
+            timers.push((at, Timer::Card));
+        }
         if let Some((_, since)) = &self.confirm {
             timers.push((*since + CONFIRM, Timer::Confirm));
         }
@@ -951,6 +1009,7 @@ impl Desk {
             Timer::Posted => self.lose_patience(),
             // They are asked for with whatever happens then.
             Timer::Subagents => {}
+            Timer::Card => (self.mistyped, self.typed_at) = (None, None),
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.assumed = None;

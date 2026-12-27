@@ -294,6 +294,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("delete", &["session.close", "session.close_tree", "window.close", "tab.close"]),
     ("close", &["window.close", "tab.close", "window.only", "session.close"]),
     ("quit", &["window.close", "app.quit", "session.close"]),
+    ("end", &["session.close", "session.close_tree", "session.close_others", "terminal.kill", "app.quit"]),
     ("exit", &["window.close", "app.quit", "session.close"]),
     ("remove", &["window.close", "tab.close", "session.close", "session.close_tree"]),
     ("buffer", &["session.find", "session.overview", "session.alternate", "session.next", "session.previous", "session.close"]),
@@ -317,7 +318,8 @@ const WORDS: &[(&str, &[&str])] = &[
     ("消す", &["window.close", "tab.close", "session.close"]),
     ("削除", &["window.close", "session.close", "session.close_tree"]),
     ("閉じる", &["window.close", "tab.close", "window.only", "session.close"]),
-    ("終了", &["app.quit", "window.close", "session.close", "terminal.kill"]),
+    ("終了", &["window.close", "session.close", "app.quit", "terminal.kill"]),
+    ("終わる", &["window.close", "session.close", "app.quit", "terminal.kill"]),
     ("戻る", &["jump.back", "session.alternate", "window.last"]),
     ("元に戻す", &["session.reopen"]),
     ("止める", &["agent.stop"]),
@@ -330,6 +332,28 @@ pub(crate) fn called(word: &str) -> &'static [&'static str] {
     let mut all = WORDS.iter().filter(|_| is_enough);
     all.find(|(known, _)| known.starts_with(word))
         .map_or(&[], |(_, commands)| commands)
+}
+
+/// What ends sessions, or the app.
+const ENDS: [&str; 5] = [
+    "session.close",
+    "session.close_tree",
+    "session.close_others",
+    "terminal.kill",
+    "app.quit",
+];
+
+/// It ends something, and these words only resemble what it is called.
+pub(crate) fn ends_by_chance(spec: &Spec, words: &str) -> bool {
+    let is_verb = |word: &str| {
+        let verb = spec.en.split(' ').next().unwrap_or_default();
+        verb.eq_ignore_ascii_case(word)
+            || word.chars().count() > 1 && !word.is_ascii() && spec.ja.contains(word)
+            || WORDS
+                .iter()
+                .any(|(known, commands)| *known == word && commands.contains(&spec.name))
+    };
+    ENDS.contains(&spec.name) && spec.name != words && !words.split_whitespace().any(is_verb)
 }
 
 /// What the commands before the dot of their names have in common, for the

@@ -92,7 +92,7 @@ impl Desk {
             picker.came_at = None;
         }
         // As in Vim, there is no line any more.
-        let is_line = matches!(picker.kind, Kind::Line(_));
+        let is_line = matches!(&picker.kind, Kind::Line(line) if !line.all);
         if is_line && key.is(Code::Backspace) && picker.query.is_empty() {
             self.find_since = None;
             return true;
@@ -515,9 +515,17 @@ impl Desk {
         self.over = Some(Over::Picker(picker));
     }
 
-    pub(super) fn query(&mut self, picker: &mut Picker, query: String, out: &mut Vec<Effect>) {
+    pub(super) fn query(&mut self, picker: &mut Picker, mut query: String, out: &mut Vec<Effect>) {
         if let Kind::Line(line) = &mut picker.kind {
-            *line = Line::default();
+            // `:` in the list of commands makes a line of it.
+            let is_line = !line.all || query.starts_with(':');
+            if line.all && is_line {
+                query.remove(0);
+            }
+            *line = Line {
+                all: !is_line,
+                ..Line::default()
+            };
         }
         picker.query = query;
         picker.chosen = 0;
@@ -596,12 +604,16 @@ impl Desk {
                     || self.find_since.is_some()
                     || !picker.said.asked.is_empty();
             }
-            Kind::Line(_) => {
+            Kind::Line(line) => {
                 if out.is_none() {
                     return;
                 }
-                picker.rows = self.line_rows(&picker.query);
-                self.line_changed(&picker.query);
+                if line.all {
+                    picker.rows = self.command_rows(&picker.query);
+                } else {
+                    picker.rows = self.line_rows(&picker.query);
+                    self.line_changed(&picker.query);
+                }
             }
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
             Kind::Files(_) | Kind::Text(_) => {
@@ -755,6 +767,10 @@ impl Desk {
         };
         if let Kind::Line(_) = picker.kind {
             let query = picker.query.clone();
+            let near = found.iter().take(3).map(|found| found.path.clone());
+            if let Kind::Line(line) = &mut picker.kind {
+                line.near = near.collect();
+            }
             let rows = self.files_for_line(&query, found);
             if let Some(Over::Picker(picker)) = &mut self.over {
                 let chosen = picker.rows.get(picker.chosen).map(|row| row.go.clone());

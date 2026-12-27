@@ -130,9 +130,10 @@ fn maps_and_commands_are_made_while_it_runs() {
             "<C-\\><C-n> stays",
         ),
     ] {
-        app.hits(line);
+        app.hits(&format!("<Esc>{line}"));
         assert!(app.message().starts_with(said), "{line}: {}", app.message());
     }
+    app.keys("<Esc>");
     // Alone it lists them, and where each comes from.
     app.hits(":nmap<CR>");
     assert!(app.views().contains(&"help*".into()));

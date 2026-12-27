@@ -216,6 +216,8 @@ impl Keymap {
                 let free = free.filter(|bind| !hides(tables.len(), &bind.keys));
                 place.extend(free.cloned());
             }
+            // `d` ends what is selected, and does not wait for `dd`.
+            let mut selecting: Vec<Vec<Key>> = Vec::new();
             for (at, table) in tables.iter().enumerate() {
                 let taken_away = own
                     .iter()
@@ -223,11 +225,15 @@ impl Keymap {
                 place.extend(taken_away.map(|(_, bind)| bind.clone()));
                 let all = defaults.iter().filter(|(other, _)| other == table);
                 let free = all.map(|(_, bind)| bind).filter(|bind| {
-                    scope.fits(*table, &bind.does, false)
+                    !selecting.iter().any(|keys| bind.keys.starts_with(keys))
+                        && scope.fits(*table, &bind.does, false)
                         && (*table != Table::Normal || scope.begins(bind.keys[0], leader))
                         && !hides(at + 1, &bind.keys)
                 });
                 place.extend(free.cloned());
+                if *table == Table::Visual {
+                    selecting = place.iter().map(|bind| bind.keys.clone()).collect();
+                }
             }
             if tables.contains(&Table::Normal) {
                 let free = old.iter().filter(|bind| !hides(tables.len(), &bind.keys));

@@ -227,3 +227,65 @@ fn enter_after_leaving_a_shells_text_runs_nothing() {
     app.keys("<Esc>i<CR>");
     assert_eq!(app.got(), "2: <CR>", "that was meant");
 }
+
+#[test]
+fn what_is_selected_in_a_list_ends_with_one_key() {
+    for key in ["d", "x"] {
+        for list in ["sidebar.focus", "session.overview"] {
+            let mut app = App::on(mac("1"), Typing::Normal);
+            app.runs(list);
+            app.keys("gg");
+            while app.desk.session_here() != Some(mac("1")) {
+                app.keys("j");
+            }
+            assert_eq!(
+                app.keys(&format!("V{key}")),
+                [Effect::Close(mac("1"))],
+                "{key} {list}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_list_of_a_new_split_lets_the_window_keys_through() {
+    for (split, keys) in [
+        ("<C-w>v", "<C-w>h"),
+        ("<C-w>v", "<C-h>"),
+        ("<C-w>v", "<C-w><C-h>"),
+        ("<C-w>v", "<C-w>l"),
+        ("<C-w>v", "<C-l>"),
+        ("<C-w>s", "<C-w>k"),
+        ("<C-w>s", "<C-k>"),
+        ("<C-w>s", "<C-j>"),
+        ("<C-w>v", "<C-w>c"),
+        ("<C-w>v", "<C-w>q"),
+        ("<C-w>v", "<C-w>p"),
+    ] {
+        let mut app = App::on(mac("1"), Typing::Normal);
+        let frame = app.window().frame;
+        app.keys(split);
+        assert!(app.shown().picker.is_some());
+        app.keys(keys);
+        assert_eq!(app.shown().picker, None, "{split}{keys}");
+        assert_eq!(app.views(), ["1*"], "{split}{keys}");
+        assert_eq!(app.window().frame, frame);
+    }
+    // To a third one, over the one it was split from.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    let first = app.focus();
+    app.keys("<C-w>v:");
+    app.types("b 2");
+    app.keys("<CR>");
+    app.runs("window.vsplit");
+    app.keys("<C-w>2h");
+    assert_eq!((app.focus(), app.shown().picker), (first, None));
+    assert_eq!(app.views(), ["diff*", "2"]);
+    // Taken back halfway the list is still there.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.keys("<C-w>v<C-w><Esc>");
+    assert!(app.shown().picker.is_some());
+    app.keys("<CR>");
+    assert_eq!(app.shown().windows.len(), 2);
+}
