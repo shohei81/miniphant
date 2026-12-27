@@ -734,10 +734,32 @@ mod tests {
         Reader::new(Path::new("/no/hub"), Path::new("/no/home"), true)
     }
 
-    fn repo(name: &str) -> PathBuf {
+    /// A folder that is gone when the test ends, also when that fails.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("mphd-worktree-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn repo(name: &str) -> Scratch {
+        let dir = scratch(name);
         let cwd = dir.to_str().unwrap();
         for args in [
             &["init", "-q", "-b", "main"][..],
@@ -796,13 +818,11 @@ mod tests {
         assert!(absolute("device-key").is_err());
         assert!(absolute("uploads/../device-key").is_err());
         assert!(absolute("uploads/a.png").is_ok());
-        std::fs::remove_dir_all(user).unwrap();
     }
 
     #[test]
     fn a_device_that_may_only_watch_reads_what_is_listed_and_no_home() {
-        let user = std::env::temp_dir().join(format!("mphd-worktree-watch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&user);
+        let user = scratch("watch");
         let project = user.join("proj");
         write(&project, ".gitignore", ".env\nbuild/\n");
         git(project.to_str().unwrap(), None, &["init", "-q"]).unwrap();
@@ -836,7 +856,7 @@ mod tests {
             assert!(control.path(cwd, path).is_ok(), "{path}");
         }
         assert!(list(&watch, cwd, "build").is_err());
-        for above in [&user, user.parent().unwrap()] {
+        for above in [&*user, user.parent().unwrap()] {
             assert!(watch.root(above.to_str().unwrap()).is_err());
         }
         assert!(
@@ -868,7 +888,6 @@ mod tests {
         assert!(watch.path(cwd, "src/main.rs").is_err());
         assert!(list(&watch, cwd, "").is_err());
         assert!(list(&control, cwd, "").is_ok());
-        std::fs::remove_dir_all(user).unwrap();
     }
 
     #[test]
@@ -1005,8 +1024,7 @@ mod tests {
 
     #[test]
     fn listing_works_outside_a_git_repository() {
-        let dir = std::env::temp_dir().join(format!("mphd-worktree-plain-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = scratch("plain");
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("sub/b.txt"), "b").unwrap();
@@ -1014,14 +1032,11 @@ mod tests {
         let (entries, _) = list(&any(), cwd, "").unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["sub", "a.txt"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn listing_keeps_a_broken_link_and_the_rest_of_the_folder() {
-        let dir = std::env::temp_dir().join(format!("mphd-worktree-broken-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("broken");
         std::fs::write(dir.join("ok.txt"), "ok").unwrap();
         std::os::unix::fs::symlink(dir.join("missing"), dir.join("broken")).unwrap();
         let cwd = dir.to_str().unwrap();
@@ -1029,7 +1044,6 @@ mod tests {
         assert!(entries.iter().any(|e| e.name == "ok.txt"));
         let broken = entries.iter().find(|e| e.name == "broken").unwrap();
         assert_eq!(broken.kind, FileKind::Link);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
