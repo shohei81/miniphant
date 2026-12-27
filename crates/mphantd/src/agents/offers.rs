@@ -443,7 +443,7 @@ fn find(harnesses: &mut [Harness], env: &Env, installed: &HashSet<&'static str>)
             harness.default_effort = None;
             harness.detail = missed.then(|| {
                 format!(
-                    "A new shell does not find `{}` yet: its folder has to be on your PATH.",
+                    "Put the folder of `{}` on your PATH, so that a new shell finds it.",
                     known.program
                 )
             });
@@ -469,12 +469,12 @@ fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Opti
             AgentAccount::SignedIn { .. } => {}
             AgentAccount::SignedOut => {
                 return Some(format!(
-                    "{title} is not signed in, and starting it would open a browser. Sign in first."
+                    "Sign in to {title} first: starting it signed out would open a browser."
                 ));
             }
             AgentAccount::Unknown => {
                 return Some(format!(
-                    "{title} did not say whether it is signed in, and without that starting it could open a browser. Try again, or start it in a shell."
+                    "Try again, or start {title} in a shell: it did not say whether it is signed in, and signed out it would open a browser."
                 ));
             }
         }
@@ -486,10 +486,13 @@ fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Opti
         if harness.models.is_empty() {
             let why = harness.detail.as_deref();
             let why = why.unwrap_or("It did not say which models it has.");
-            return Some(format!("{title} cannot be started with a model. {why}"));
+            return Some(format!("Start {title} without a model. {why}"));
         }
         let ids = harness.models.iter().map(|model| model.id.as_str());
-        return Some(format!("{title} has no model `{id}`. {}", has(ids)));
+        return Some(format!(
+            "Take one of the models of {title}, not `{id}`. {}",
+            has(ids)
+        ));
     }
     let effort = effort?;
     let Some(used) = model.or(harness.default_model.as_deref()).and_then(find) else {
@@ -502,10 +505,13 @@ fn refusal(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Opti
         return None;
     }
     Some(if efforts.is_empty() {
-        format!("{title} has no effort to choose.")
+        format!("Leave the effort out: {title} takes none.")
     } else {
         let efforts = efforts.iter().map(String::as_str);
-        format!("{title} has no effort `{effort}`. {}", has(efforts))
+        format!(
+            "Take one of the efforts of {title}, not `{effort}`. {}",
+            has(efforts)
+        )
     })
 }
 

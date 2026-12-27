@@ -35,7 +35,7 @@ pub fn agent(session: &Session) -> &str {
 fn text(machine: &Machine) -> String {
     let name = &machine.name;
     let mut out = match machine.sessions.len() {
-        0 => format!("{name}: no sessions. Start one with `mph new`."),
+        0 => format!("{name}: 0 sessions. `mph new` starts one."),
         1 => format!("{name}: 1 session"),
         count => format!("{name}: {count} sessions"),
     };
@@ -175,7 +175,7 @@ mod tests {
     fn a_quiet_hub_says_so() {
         assert_eq!(
             text(&machine(json!([]))),
-            "testbox: no sessions. Start one with `mph new`.\nNothing waits for you.\n",
+            "testbox: 0 sessions. `mph new` starts one.\nNothing waits for you.\n",
         );
         assert_eq!(json(&machine(json!([])))["needs_you"], false);
     }

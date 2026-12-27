@@ -165,7 +165,7 @@ impl Prompts {
         let last = queue.prompts.len() - 1;
         let json = serde_json::to_string(&queue.prompts[last].text).expect("text is JSON");
         if json.len() + AROUND > MAX_MESSAGE_BYTES {
-            let reason = "this is too long to send; put it into a file".into();
+            let reason = "Put it into a file: it is too long to send.".into();
             queue.give_back(last, Unsent::Refused { reason });
         }
     }

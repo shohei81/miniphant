@@ -75,9 +75,9 @@ impl fmt::Display for HubError {
             Self::Untrusted { message } => {
                 write!(f, "the hub's certificate does not match: {message}")
             }
-            Self::Rejected => f.write_str("the hub rejected this device"),
+            Self::Rejected => f.write_str("pair this device again: the hub does not know it"),
             Self::Outdated => mphant_client::Error::Outdated.fmt(f),
-            Self::Closed { message } => write!(f, "not connected: {message}"),
+            Self::Closed { message } => write!(f, "the connection was lost: {message}"),
             Self::Protocol { message } => write!(f, "unexpected data from the hub: {message}"),
             Self::InvalidLogin { message } | Self::Refused { message } => f.write_str(message),
         }

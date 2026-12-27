@@ -34,7 +34,7 @@ async fn an_answer_of_another_kind_fails_with_exit_code_1_naming_it() {
     // The fake hub is one `mph` reaches and believes.
     assert_eq!(
         home.ok(&["usage"]),
-        "No agent has recorded its usage yet.\n"
+        "The usage shows here once an agent has worked.\n"
     );
 
     let e = home.failed(&["notify", "read"]);

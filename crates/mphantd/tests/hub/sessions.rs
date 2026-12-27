@@ -553,7 +553,8 @@ async fn an_agent_is_signed_in_to_and_started_with_a_choice() {
         ..NewSession::default()
     };
     let why = laptop.refused(Command::NewSession(start.clone())).await;
-    assert_eq!(why, "Claude Code has no model `opus-9`. It has opus.");
+    let models = "Take one of the models of Claude Code, not `opus-9`. It has opus.";
+    assert_eq!(why, models);
     assert!(laptop.sessions.is_empty());
     start.model = Some("opus".into());
     let answer = laptop.ask(Command::NewSession(start)).await;
@@ -912,7 +913,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
     std::fs::rename(folder.join("slow"), folder.join("curious")).unwrap();
     let session = laptop.open(&folder, Some("claude")).await;
     let refused = laptop.refused(prompt(&session, "hello")).await;
-    assert_eq!(refused, "It is waiting for an answer. Answer it first.");
+    assert_eq!(refused, "Answer what it asks first.");
     assert!(!folder.join("tour").exists());
     laptop.done(keys(&session, &["2"])).await;
     laptop.attach(&session, Some(viewport(80, 24))).await;
@@ -934,7 +935,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
         phone.refused(prompt("5", "echo ran")).await
     };
     let (_, refused) = tokio::join!(opens, sends);
-    assert_eq!(refused, "It did not start; its terminal says why.");
+    assert_eq!(refused, "Its terminal says why it did not start.");
 
     // Nor must it when the agent showed its field and ended then.
     let ends = "#!/bin/bash\nrule=$(printf '─%.0s' {1..40})\n\
@@ -950,7 +951,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
         })
         .await;
     let refused = laptop.refused(prompt(&session, "echo ran")).await;
-    assert!(refused.starts_with("It has just ended"), "{refused}");
+    assert!(refused.contains("it has just ended"), "{refused}");
 }
 
 #[tokio::test]

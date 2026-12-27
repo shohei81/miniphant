@@ -27,7 +27,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
             .collect();
         println!("{}", json!({ "commands": commands }));
     } else if commands.is_empty() {
-        println!("There are no commands to read now.");
+        println!("0 commands");
     } else {
         print!("{}", columns(&commands));
     }

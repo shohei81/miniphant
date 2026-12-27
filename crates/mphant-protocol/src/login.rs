@@ -187,7 +187,7 @@ impl fmt::Display for InvalidLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Unknown => "not a Miniphant link",
-            Self::Old => "this link is from an older Miniphant; pair again",
+            Self::Old => "make a new link there: this one is from an older Miniphant",
             Self::Newer => "this link is from a newer Miniphant; update this one",
             Self::Invitation => "this link pairs a device; it is not a login",
             Self::Login => "this link is another device's login; make a new one to pair this one",

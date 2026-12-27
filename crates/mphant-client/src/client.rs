@@ -602,7 +602,7 @@ impl Drop for Client {
 /// prompts sent once there is one, and a session that is left is not followed
 /// on it.
 fn refuse(ask: Ask, lasting: &mut Lasting, observer: &dyn Observer) {
-    let error = || Error::Closed("not connected".into());
+    let error = || Error::Closed("try again once it is back".into());
     match ask {
         Ask::Command(command, answer) => {
             // Or the next connection would follow it again.

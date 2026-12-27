@@ -606,10 +606,7 @@ async fn an_agents_commands_are_listed_in_its_own_order() {
     );
     assert_eq!(listed["commands"][3], json!({ "name": "/x", "detail": "" }));
     // A shell has none, which is no failure.
-    assert_eq!(
-        home.ok(&["commands", "1"]),
-        "There are no commands to read now.\n"
-    );
+    assert_eq!(home.ok(&["commands", "1"]), "0 commands\n");
     assert_eq!(
         home.json(&["commands", "1", "--json"]),
         json!({ "commands": [] })

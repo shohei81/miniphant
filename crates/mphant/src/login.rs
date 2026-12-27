@@ -49,10 +49,10 @@ pub fn store(login: &Login) -> Result<()> {
 /// The login that `mph login` kept.
 pub fn stored() -> Result<Login> {
     let path = dir()?.join("login");
-    let saved = fs::read_to_string(&path).context("not logged in; run `mph login`")?;
+    let saved = fs::read_to_string(&path).context("run `mph login` first")?;
     saved.parse().with_context(|| {
         format!(
-            "{} does not count any more; run `mph login`",
+            "run `mph login` again: {} does not count any more",
             path.display()
         )
     })

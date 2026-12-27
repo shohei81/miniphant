@@ -17,7 +17,7 @@ use crate::transcript::Reference;
 use crate::typing;
 
 /// What the hub says when an agent did not do as it was told.
-const NOT_TAKEN: &str = "It did not take that. Its terminal says why.";
+const NOT_TAKEN: &str = "Its terminal says why it did not take that.";
 /// How long the user may take to answer what an agent asks back, for what stood
 /// in its text field to be put back after that.
 const ANSWERS: Duration = Duration::from_secs(600);
@@ -33,7 +33,7 @@ impl Before {
         let text = live.field.text().unwrap_or_default().to_owned();
         if !typing::is_whole(&text, live.screen.size()) {
             bail!(
-                "What stands in its text field could not be put back after that. Send it or take it out first."
+                "Send what stands in its text field or take it out first: it could not be put back after that."
             );
         }
         Ok(Self {
@@ -131,7 +131,7 @@ impl Terminals {
         let offers = &self.0.offers;
         let title = known.title;
         if !switches(known) {
-            bail!("{title} takes no other model while it runs. Choose one when you start it.");
+            bail!("Choose the model when you start {title}: it takes no other while it runs.");
         }
         let listed = |id: &&str| offers.listed(known, |listed, _| listed.model(id).is_some());
         let id = model
@@ -226,12 +226,14 @@ impl Terminals {
             if asks(&terminal.live()) {
                 if runs_in(terminal, "pi") {
                     // The user's settings leave only some to choose from.
-                    bail!("It has its list open instead: its settings leave that model out.");
+                    bail!(
+                        "Choose one in its list, which is open: its settings leave that model out."
+                    );
                 }
                 if last {
                     return Ok(());
                 }
-                bail!("It asks about the model first. Answer that, then choose the effort.");
+                bail!("Answer what it asks about the model, then choose the effort.");
             }
         }
         Ok(())
@@ -312,7 +314,7 @@ impl Terminals {
         fits: impl Fn(&str, &str) -> bool,
     ) -> Result<()> {
         if !terminal.shows(TAKES, &opens).await {
-            bail!("Its list did not open. Look at its terminal.");
+            bail!("Its terminal says why its list did not open.");
         }
         self.type_into(terminal, name.as_bytes().to_vec())?;
         let marked = |live: &Live| {
@@ -327,7 +329,7 @@ impl Terminals {
                 return self.type_into(terminal, terminal.key("enter"));
             }
         }
-        bail!("Its list is open and does not have `{name}` marked for sure. Pick it there.")
+        bail!("Pick `{name}` in its list, which is open.")
     }
 
     fn type_into(&self, terminal: &Terminal, bytes: Vec<u8>) -> Result<()> {
@@ -585,10 +587,10 @@ done
         let asks = refused(Some("haiku"), Some("low")).await;
         assert_eq!(
             asks,
-            "It asks about the model first. Answer that, then choose the effort."
+            "Answer what it asks about the model, then choose the effort."
         );
         let asks = refused(None, Some("high")).await;
-        assert_eq!(asks, "It is waiting for an answer. Answer it first.");
+        assert_eq!(asks, "Answer what it asks first.");
         terminals.keys(&id, &["2".to_owned()]).unwrap();
         let terminal = terminals.terminal(&id).unwrap();
         let back = |live: &Live| live.field.text() == Some("") && !live.asks();

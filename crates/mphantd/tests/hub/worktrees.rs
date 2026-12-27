@@ -243,19 +243,19 @@ async fn a_tree_that_cannot_be_made_leaves_nothing() {
     let before = bench.checkout();
     for (name, says) in [
         ("main", "is checked out in"),
-        ("-f", "cannot be the name"),
-        ("a b", "cannot be the name"),
-        ("@{-1}", "cannot be the name"),
+        ("-f", "another name"),
+        ("a b", "another name"),
+        ("@{-1}", "another name"),
         ("main/more", "refs/heads/main"),
     ] {
         bench.refused(apart(&proj, Some(name)), says).await;
     }
     bench
-        .refused(apart(&user, None), "no repository here")
+        .refused(apart(&user, None), "a folder in a git repository")
         .await;
     let fresh = user.join("fresh");
     bench.git(&user, &["init", "-q", "fresh"]);
-    bench.refused(apart(&fresh, None), "no commit yet").await;
+    bench.refused(apart(&fresh, None), "a first commit").await;
 
     let with = |set: fn(&mut NewSession)| {
         let Command::NewSession(mut new) = apart(&proj, None) else {
@@ -267,7 +267,7 @@ async fn a_tree_that_cannot_be_made_leaves_nothing() {
     let resumes = with(|new| new.resume = Some("some".into()));
     bench.refused(resumes, "goes on in the folder it has").await;
     let codex = with(|new| new.harness = Some("codex".into()));
-    bench.refused(codex, "Codex is not installed").await;
+    bench.refused(codex, "Install Codex").await;
     let model = with(|new| {
         new.harness = Some("claude".into());
         new.model = Some("huge".into());
@@ -563,7 +563,7 @@ async fn a_tree_that_went_with_its_session_is_made_again() {
     let (folder, branch) = (cwd(&session), session.branch.clone().unwrap());
     let tree = bench.beside().join(&branch);
     bench
-        .refused(again(&bench.beside().join("other")), "does not know")
+        .refused(again(&bench.beside().join("other")), "again yourself")
         .await;
 
     // Its branch went as well: it had nothing of its own.

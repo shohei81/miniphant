@@ -70,7 +70,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
     let left = left.duration_since(SystemTime::now()).unwrap_or_default();
     tokio::select! {
         used = timeout(left, used(&mut hub, &invited)) => {
-            let name = used.map_err(|_| anyhow!("the code is out of date; run `mphd pair` again"))??;
+            let name = used.map_err(|_| anyhow!("run `mphd pair` again: the code is out of date"))??;
             eprintln!("{name} is connected.");
             Ok(())
         }

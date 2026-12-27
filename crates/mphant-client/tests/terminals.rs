@@ -614,10 +614,7 @@ async fn an_outdated_hub_is_left_alone_until_it_was_updated() {
     .await
     .expect("nothing was said");
     assert!(matches!(error, Error::Outdated), "{error:?}");
-    assert!(
-        error.to_string().contains("update Miniphant there"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("update Miniphant on"), "{error}");
     // Not again within the seconds any other failure takes.
     let again = timeout(Duration::from_secs(3), status.recv()).await;
     assert!(again.is_err(), "{again:?}");

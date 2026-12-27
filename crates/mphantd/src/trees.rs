@@ -169,14 +169,14 @@ pub async fn make(
             "--show-prefix",
         ])
         .await
-        .context("There is no repository here to make a working tree of")?;
+        .context("Choose a folder in a git repository for a working tree")?;
     let mut lines = read.lines();
     let common = PathBuf::from(lines.next().unwrap_or_default());
     let prefix = lines.next().unwrap_or_default();
     let inside = common.parent().into_iter().flatten().any(is_git);
     if inside {
         bail!(
-            "This folder is in a submodule, which has no room beside it for a working tree of its own."
+            "Choose a folder of the main repository: a submodule has no room beside it for a working tree."
         );
     }
     let (main, name) = repository(&common).context("this repository has no folder")?;
@@ -224,7 +224,7 @@ pub async fn make_again(folder: &Path, home: &Path, env: Arc<Env>) -> Result<Tre
     let removed = known.find(|removed| folder.starts_with(&removed.top));
     let Some(removed) = removed else {
         bail!(
-            "Miniphant does not know what was in {}, so it cannot make it again.",
+            "Make {} again yourself, then try again: Miniphant did not make it.",
             folder.display()
         );
     };
@@ -233,13 +233,13 @@ pub async fn make_again(folder: &Path, home: &Path, env: Arc<Env>) -> Result<Tre
         dir: removed.main,
     };
     if !git.dir.is_dir() {
-        bail!(
-            "The repository {} is not there any more.",
-            git.dir.display()
-        );
+        bail!("Put the repository {} back first.", git.dir.display());
     }
     if removed.top.exists() {
-        bail!("There is something else in {} now.", removed.top.display());
+        bail!(
+            "Move {} away first: it is something else.",
+            removed.top.display()
+        );
     }
     let commit = format!("{}^{{commit}}", removed.commit);
     let mut tree = Tree {
@@ -320,16 +320,16 @@ impl Known {
         // It also takes `@{-1}`, for another name.
         let named = git.run(&["check-ref-format", "--branch", name]).await;
         if !named.is_ok_and(|named| named == name) {
-            bail!("`{name}` cannot be the name of a branch.");
+            bail!("Take another name for the branch: git refuses `{name}`.");
         }
         if let Some((_, folder)) = self.branches.iter().find(|(branch, _)| branch == name) {
             let gone = if folder.is_dir() {
                 ""
             } else {
-                " That folder is gone: `git worktree prune` has git forget it."
+                " Or run `git worktree prune`: that folder is gone."
             };
             bail!(
-                "The branch `{name}` is checked out in {}.{gone}",
+                "Take another branch: `{name}` is checked out in {}.{gone}",
                 folder.display()
             );
         }
@@ -352,7 +352,7 @@ impl Known {
                 let names = remotes.iter().map(|name| &name["refs/remotes/".len()..]);
                 let names: Vec<&str> = names.collect();
                 bail!(
-                    "Several remotes have the branch `{name}`: {}. Make one of them yours first.",
+                    "Make one of these branches yours first: {}.",
                     names.join(", ")
                 )
             }
@@ -369,7 +369,7 @@ impl Start {
             Self::Head => (
                 "--no-track",
                 head.context(
-                    "This repository has no commit yet that a working tree could begin with. Make one first.",
+                    "Make a first commit in this repository, for a working tree to begin with.",
                 )?,
             ),
         };

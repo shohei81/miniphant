@@ -190,7 +190,10 @@ fn a_well_formed_command_without_a_hub_fails_but_is_no_misuse() {
         let output = home.run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
         let said = String::from_utf8_lossy(&output.stderr);
-        assert!(said.starts_with("mph: not logged in"), "{args:?}: {said}");
+        assert!(
+            said.starts_with("mph: run `mph login` first"),
+            "{args:?}: {said}"
+        );
         assert!(output.stdout.is_empty());
     }
 }

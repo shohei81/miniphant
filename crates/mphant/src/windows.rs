@@ -27,7 +27,7 @@ pub async fn run(as_json: bool) -> Result<()> {
     if as_json {
         println!("{}", usage_json(&machine.answer.engines, &told));
     } else if told == UsageOverview::default() {
-        println!("No agent has recorded its usage yet.");
+        println!("The usage shows here once an agent has worked.");
     } else {
         print!("{}", text(&told));
     }

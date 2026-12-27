@@ -97,5 +97,5 @@ async fn a_hub_that_is_too_old_is_told_from_one_that_is_away() {
     assert_eq!(diagnosis.link.way, Some(ConnectionWay::Here));
     assert_eq!(diagnosis.link.hub_protocol, Some(20));
     assert!(diagnosis.link.ping_us.is_some());
-    assert!(diagnosis.refused.unwrap().contains("too old"));
+    assert!(diagnosis.refused.unwrap().contains("update Miniphant"));
 }

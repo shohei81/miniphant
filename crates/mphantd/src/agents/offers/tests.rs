@@ -41,15 +41,15 @@ fn only_what_is_listed_is_taken_and_a_refusal_says_what_is() {
     assert_eq!(refused(None, Some("low")), None);
     assert_eq!(
         refused(Some("huge"), None).as_deref(),
-        Some("Claude Code has no model `huge`. It has big, small.")
+        Some("Take one of the models of Claude Code, not `huge`. It has big, small.")
     );
     assert_eq!(
         refused(None, Some("max")).as_deref(),
-        Some("BIG has no effort `max`. It has low, high.")
+        Some("Take one of the efforts of BIG, not `max`. It has low, high.")
     );
     assert_eq!(
         refused(Some("small"), Some("low")).as_deref(),
-        Some("SMALL has no effort to choose.")
+        Some("Leave the effort out: SMALL takes none.")
     );
     let unknown = Harness {
         default_model: None,
@@ -68,7 +68,7 @@ fn grok_is_started_only_when_it_is_surely_signed_in() {
     assert!(
         refused(AgentAccount::SignedOut)
             .unwrap()
-            .contains("not signed in")
+            .starts_with("Sign in to Grok")
     );
     assert!(refused(AgentAccount::Unknown).is_some());
     let codex = harness("codex", AgentAccount::SignedOut);

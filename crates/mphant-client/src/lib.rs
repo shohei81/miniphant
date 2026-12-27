@@ -114,13 +114,11 @@ impl fmt::Display for Error {
                 f,
                 "the hub's certificate is not the one from when this device was paired: {e}"
             ),
-            Self::Rejected => f.write_str("the hub rejected this device; pair again"),
-            Self::Used => {
-                f.write_str("this code was used already or is out of date; make a new one")
+            Self::Rejected => f.write_str("pair this device again: the hub does not know it"),
+            Self::Used => f.write_str("make a new code: this one was used or is out of date"),
+            Self::Outdated => {
+                f.write_str("update Miniphant on that machine: it is older than this app needs")
             }
-            Self::Outdated => f.write_str(
-                "Miniphant on that machine is too old for this version; update Miniphant there",
-            ),
             #[cfg(feature = "ssh")]
             Self::Ssh(e) => e.fmt(f),
             #[cfg(all(unix, feature = "openssh"))]

@@ -1458,7 +1458,7 @@ impl Circle {
                 .and_then(|one| one.client.upgrade())
         };
         let Some(client) = client else {
-            return Err(Error::Closed("not connected".into()));
+            return Err(Error::Closed("try again once it is back".into()));
         };
         let shared = self.0.share(hub, &client, false, |_| true).await;
         shared.unwrap_or_else(|| Ok(Err(LEFT.into())))

@@ -370,9 +370,7 @@ impl Terminals {
             return tokio::spawn(async move { this.open_again(new).await }).await?;
         }
         if new.resume.is_some() {
-            bail!(
-                "A conversation goes on in the folder it has, so it cannot get a working tree of its own."
-            );
+            bail!("Leave the working tree out: a conversation goes on in the folder it has.");
         }
         // On its own, so that a device that goes away leaves no half of it.
         let this = self.clone();
@@ -414,7 +412,7 @@ impl Terminals {
                 resuming = Some(self.0.resuming.lock().await);
                 let folder = self.resumable(agent, id).await?;
                 files::folder(&folder, &self.0.user).map_err(|_| {
-                    anyhow!("The folder of this conversation is not there any more: {folder}")
+                    anyhow!("Make the folder {folder} again to go on with this conversation.")
                 })?
             }
             None => files::folder(&new.cwd, &self.0.user)?,
@@ -428,7 +426,7 @@ impl Terminals {
             Some(agent) => {
                 if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
                     bail!(
-                        "Grok Build goes on with the effort the conversation had. Leave the effort out, and change it there."
+                        "Leave the effort out and change it there: Grok Build goes on with the one the conversation had."
                     );
                 }
                 let mut how = self.0.offers.check(agent, model, effort).await?;
@@ -509,10 +507,10 @@ impl Terminals {
         let unsent = match text {
             None => None,
             Some(_) if agent.is_some() && ready && !runs => {
-                Some("It did not start; its terminal says why.".to_owned())
+                Some("Its terminal says why it did not start.".to_owned())
             }
             Some(_) if agent.is_some() && !ready => {
-                Some("It did not start in time. Send it once it takes input.".to_owned())
+                Some("Send it once it takes input: it is slow to start.".to_owned())
             }
             Some(text) => self.submit(&terminal, &text, None).await.err().map(|e| {
                 match e.downcast_ref::<Asks>() {
@@ -608,7 +606,7 @@ impl Terminals {
         let has =
             |terminal: &Arc<Terminal>| terminal.live().conversation() == Some((agent.name, id));
         if let Some(open) = self.all().iter().find(|terminal| has(terminal)) {
-            bail!("Session {} has this conversation open.", open.id);
+            bail!("Go to session {}: it has this conversation open.", open.id);
         }
         let (this, wanted) = (self.clone(), id.to_owned());
         let kept = spawn_blocking(move || this.0.past.find(agent.name, &wanted)).await?;
@@ -630,7 +628,7 @@ impl Terminals {
         if let Some(agent) = agent
             && files::program(env.path(), agent.program).is_none()
         {
-            bail!("{} is not installed on this machine.", agent.title);
+            bail!("Install {} on this machine first.", agent.title);
         }
         let who = agent.map_or("shell", |agent| agent.name);
         trees::make(folder, branch, who, env).await
@@ -753,13 +751,13 @@ impl Terminals {
         // what was typed until then, and a shell would run it.
         let starting = terminal.live().starts();
         if starting && !terminal.shows(STARTUP, |live| !live.starts()).await {
-            bail!("It is still starting. Send it once it takes input.");
+            bail!("Send it once it takes input: it is starting.");
         }
         if starting && terminal.live().agent.is_none() {
-            bail!("It did not start; its terminal says why.");
+            bail!("Its terminal says why it did not start.");
         }
         if terminal.live().just_ended() {
-            bail!("It has just ended, and the shell would run this. Look at its terminal.");
+            bail!("Start it again first: it has just ended, and the shell would run this.");
         }
         // The status follows the screen only after a moment: one who sends
         // right after answering a question would hear that it is still open.
@@ -780,14 +778,14 @@ impl Terminals {
                 return Err(anyhow!(Asks));
             }
             if live.agent.is_some() && live.field.has_dialog() {
-                bail!("A menu is open in it. Close it, then send.");
+                bail!("Close the menu that is open in it, then send.");
             }
             live.agent.is_some()
         };
         let first = agent && !terminal.live().was_told();
         let text = text.trim_end_matches(['\n', '\r']);
         if agent && !terminal.shows(TAKES, there).await {
-            bail!("Its text field does not show. Look at its terminal, then send.");
+            bail!("Send it once its text field shows.");
         }
         if !agent {
             let modes = terminal.live().screen.modes();
@@ -845,7 +843,7 @@ impl Terminals {
             write(terminal.key("enter"));
         }
         if !terminal.shows(SENDS, sent).await {
-            bail!("It did not send the text, which stands in its text field.");
+            bail!("Press Enter in its terminal: the text stands in its text field.");
         }
         // An agent that is still drawing its first screens may have emptied
         // the field itself, or cover it with a question.
@@ -857,7 +855,7 @@ impl Terminals {
             if asks() {
                 return Err(anyhow!(Asks));
             }
-            bail!("It lost the text while it started. Send it again.");
+            bail!("Send it again: it lost the text while it started.");
         }
         terminal.live().took_prompt();
         Ok(())
@@ -970,12 +968,12 @@ impl Terminals {
             bail!("This answer takes no words.");
         }
         if text.is_empty() {
-            bail!("There is nothing to send.");
+            bail!("Write an answer first.");
         }
         let _turn = terminal.submitting.lock().await;
         press(&host, &terminal, names)?;
         if !terminal.shows(TAKES, Live::takes_words).await {
-            bail!("It did not take the words. Look at its terminal.");
+            bail!("Write the answer in its terminal: it did not take the words.");
         }
         let write = |bytes: Vec<u8>| {
             let mut live = terminal.live();
@@ -1626,7 +1624,7 @@ struct Asks;
 
 impl std::fmt::Display for Asks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("It is waiting for an answer. Answer it first.")
+        f.write_str("Answer what it asks first.")
     }
 }
 
@@ -1648,7 +1646,7 @@ async fn insert(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
     write(terminal.key("i"));
     let inserts = |live: &Live| live.field.typing == Typing::Insert;
     if !terminal.shows(TAKES, inserts).await {
-        bail!("Its text field did not take the keyboard.");
+        bail!("Click into its text field, then send: it did not take the keyboard.");
     }
     Ok(())
 }
@@ -1705,7 +1703,7 @@ async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Resu
             }
         }
     }
-    bail!("Its text field did not take the text. Look at its terminal, then send.")
+    bail!("Look at its terminal, then send: its text field did not take the text.")
 }
 
 /// Empties the agent's text field, where the hub can read it, also while the
@@ -1742,7 +1740,7 @@ async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
             return Ok(());
         }
     }
-    bail!("Its text field could not be emptied.")
+    bail!("Empty its text field, then send.")
 }
 
 /// Moves the mark in the agent's menu to the command `name`, if it stands
@@ -2016,7 +2014,7 @@ pub(crate) mod tests {
             ("claude", proj.to_str().unwrap())
         );
         assert_eq!(one.session.as_ref(), Some(&first));
-        let open = format!("Session {first} has this conversation open.");
+        let open = format!("Go to session {first}: it has this conversation open.");
         assert_eq!(refused(new(Some(&id), None)).await, open);
 
         terminals.close(&first).await.unwrap();
@@ -2035,7 +2033,7 @@ pub(crate) mod tests {
         assert_eq!(unsent, None);
         assert_eq!(
             late.to_string(),
-            format!("Session {second} has this conversation open.")
+            format!("Go to session {second}: it has this conversation open.")
         );
         let session = listed(&terminals, |s| s.conversation.is_some()).await;
         assert_eq!(
@@ -2081,7 +2079,7 @@ pub(crate) mod tests {
         }
         std::fs::remove_dir(&proj).unwrap();
         let why = refused(new(Some(&id), None)).await;
-        assert!(why.contains("not there any more"), "{why}");
+        assert!(why.starts_with("Make the folder"), "{why}");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -2145,7 +2143,7 @@ pub(crate) mod tests {
             ..NewSession::default()
         };
         let (id, unsent) = terminals.open(new).await.unwrap();
-        let why = "It did not start; its terminal says why.";
+        let why = "Its terminal says why it did not start.";
         assert_eq!(unsent.as_deref(), Some(why));
         let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
         view.write(b"/bin/sleep 9\n").unwrap();

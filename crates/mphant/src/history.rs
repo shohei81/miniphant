@@ -28,7 +28,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
         let kept: Vec<Value> = kept.iter().map(value).collect();
         println!("{}", json!({ "conversations": kept }));
     } else if kept.is_empty() {
-        println!("No agent kept a conversation.");
+        println!("0 conversations");
     } else {
         let kept: Vec<&Conversation> = kept.iter().collect();
         for line in lines(&kept, now()) {

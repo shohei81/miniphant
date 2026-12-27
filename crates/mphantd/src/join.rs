@@ -156,7 +156,7 @@ async fn start(home: &Path, fingerprint: [u8; 32]) -> Result<SocketAddr> {
             bail!("the hub ended as it started: {}", hub.last_words());
         }
         if Instant::now() > deadline {
-            bail!("the hub was started and does not answer; `mphd doctor` may say why");
+            bail!("see `mphd doctor`: the hub was started and is silent");
         }
         sleep(Duration::from_millis(100)).await;
     }

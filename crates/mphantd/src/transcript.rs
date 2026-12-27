@@ -309,7 +309,7 @@ impl Follower {
             let follow = inner
                 .follow
                 .as_ref()
-                .context("This conversation cannot be read right now. Try again.")?;
+                .context("Try again in a moment: the conversation is being opened.")?;
             let cwd = inner.transcript.cwd().map(str::to_owned);
             (follow.store(), place, cwd)
         };
