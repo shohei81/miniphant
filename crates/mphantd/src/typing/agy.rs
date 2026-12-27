@@ -41,7 +41,9 @@ struct Says<'a> {
 fn says(row: &str) -> Says<'_> {
     const MODES: &[&str] = &["accept-edits", "auto", "plan"];
     let mut parts = row.rsplit("  ").next().unwrap_or_default().split(" · ");
-    let Some(first) = parts.next().map(str::trim) else {
+    let first = parts.next().map(str::trim);
+    // In a narrow terminal `⚑ 1 needs you` takes the place of all this.
+    let Some(first) = first.filter(|first| !first.starts_with('⚑')) else {
         return Says::default();
     };
     let mode = Some(first).filter(|first| MODES.contains(first));
@@ -84,13 +86,16 @@ pub(super) fn read(look: &Look) -> Field {
             return Field::dialog(last + 1, end);
         }
     }
+    let first = look.rows.iter().position(|row| !row.is_empty());
+    if let Some(first) = first.filter(|&first| is_page(&look.rows[first..])) {
+        return Field::dialog(first, end);
+    }
     // What it asks before it starts, its help and its changes have the screen
     // for themselves. So has a list, where that leaves no room for the field:
     // the rule below it may still be there.
     let last = &look.rows[end.saturating_sub(HINTS)..=end];
     if !cursor.visible && last.iter().any(|row| names_keys(row)) {
-        let first = || look.rows.iter().position(|row| !row.is_empty());
-        let top = rules().next().map(|rule| rule + 1).or_else(first);
+        let top = rules().next().map(|rule| rule + 1).or(first);
         return Field::dialog(top.unwrap_or(0), end);
     }
     Field::unknown()
@@ -146,11 +151,44 @@ fn field(look: &Look, upper: usize, lower: usize, end: usize) -> Field {
     }
 }
 
-/// Whether the dialog that `field` is asks something. The user's own lists have
+/// What one of its subagents asks above the text field `field`, beside a bar:
+/// `self: Tester needs approval for Bash` over a rule, what it wants to do, and
+/// `ctrl+k approve · alt+j manage`. That it was stopped may stand below.
+pub(crate) fn banner<'a>(look: &'a Look, field: &Field) -> Option<Vec<&'a str>> {
+    let area = field.area.filter(|area| !area.dialog)?;
+    let barred = |row: &'a str| row.strip_prefix(" ┃");
+    let keys = |&row: &usize| {
+        let row = barred(look.row(row));
+        row.is_some_and(|row| row.trim_start().starts_with("ctrl+k approve"))
+    };
+    let last = (0..area.top.into()).rev().find(keys)?;
+    let first = look.first(last, |row| row.starts_with(" ┃"));
+    (first..=last).map(|row| barred(look.row(row))).collect()
+}
+
+/// Whether only its subagents wait for something: its own turn, which `esc`
+/// would cancel, is over.
+pub(crate) fn rests(look: &Look, field: &Field) -> bool {
+    let last = look.end().map_or("", |end| look.row(end));
+    banner(look, field).is_some() && !last.contains("esc to cancel")
+}
+
+/// Whether `rows` are the page of one of its subagents: `  main › self: Tester`.
+pub(crate) fn is_page(rows: &[String]) -> bool {
+    rows.first().is_some_and(|row| row.starts_with("  main › "))
+}
+
+/// Above what is asked on that page.
+pub(crate) const PAGE_ASKS: &str = "  ⚠ Approval Required";
+
+/// Whether it or one of its subagents asks something. The user's own lists have
 /// no title above a rule: they stand below the text field, or say which keys
 /// they take behind a word of their own.
 pub(crate) fn asks(look: &Look, field: &Field) -> bool {
     const KEYS: &[&str] = &["enter Confirm", "enter Toggle", "enter Select"];
+    if banner(look, field).is_some() {
+        return true;
+    }
     let Some(area) = field.area.filter(|area| area.dialog) else {
         return false;
     };
@@ -158,6 +196,11 @@ pub(crate) fn asks(look: &Look, field: &Field) -> bool {
     let rows = &look.rows[top..=end];
     if rows.get(1).is_some_and(|row| rule(row)) {
         return true;
+    }
+    if is_page(rows) {
+        // What it asks may have no room, but only its answers are confirmed.
+        let answers = |row: &String| row == PAGE_ASKS || row.contains("enter confirm");
+        return rows.iter().any(answers);
     }
     let lists =
         top > 1 && across(look, top - 1) || rows.iter().any(|row| row.starts_with("Keyboard:"));
@@ -172,4 +215,25 @@ pub(crate) fn asks(look: &Look, field: &Field) -> bool {
 pub(super) fn command(row: &str) -> Option<usize> {
     let rest = row.strip_prefix("> ").or(row.strip_prefix("  "))?;
     rest.starts_with('/').then_some(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::typing::screens;
+
+    #[test]
+    fn while_only_a_subagent_asks_there_is_nothing_of_its_own_to_stop() {
+        let mut look = screens::one("agy-main-subagent-permission");
+        assert!(rests(&look, &read(&look)));
+        // The hint stands there as long as its own turn goes on.
+        let last = look.rows.last_mut().unwrap();
+        *last = last.replace("? for shortcuts", "esc to cancel  ");
+        let field = read(&look);
+        assert!(asks(&look, &field) && !rests(&look, &field));
+        // What it asks itself is its own.
+        let look = screens::one("agy-main-permission");
+        let field = read(&look);
+        assert!(asks(&look, &field) && !rests(&look, &field));
+    }
 }

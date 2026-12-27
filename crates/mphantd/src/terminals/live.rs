@@ -558,6 +558,12 @@ impl Live {
             && self.does() == Doing::Asks
     }
 
+    /// Only subagents of its agent wait for an answer: nothing of its own goes on.
+    pub fn others_ask(&self) -> bool {
+        let look = self.sees();
+        self.agent_name() == "agy" && typing::agy_rests(&look, &self.read(&look))
+    }
+
     /// Its screen, as the rules for its agent look at it.
     fn sees(&self) -> typing::Look {
         typing::Look::of(self.agent_name(), &self.screen)

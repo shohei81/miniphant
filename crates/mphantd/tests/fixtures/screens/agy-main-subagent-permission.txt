@@ -1,0 +1,37 @@
+# agy 1.6.4, main: a subagent asks whether a command may run
+reads Plain, input 24-29
+holds [null,{"about":["Gemini 4 Neon","high"]}]
+cursor 25 2 default
+alternate false
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/mph-recorded-agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> spawn run touch made.txt
+
+● Spawned 1 subagent (ctrl+o to expand)
+
+  Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+ ┃ self: Tester needs approval for Bash
+ ┃ ──────────────────────────────────────────────────────────────────────────────────────────────
+ ┃
+ ┃ touch made.txt
+ ┃
+ ┃ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● Agent(self: Tester) · Gemini 4 Neon  Blocked · Bash · 1s
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts           Gemini 4 Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents

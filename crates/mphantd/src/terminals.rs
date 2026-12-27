@@ -35,7 +35,7 @@ use mphant_protocol::{
     Conversation, DiffTurn, FileDiff, FoundConversation, Harness, KnownFolder, NewSession,
     Question, QuestionKind, Session, SessionStatus, SetUpStep, TerminalState, Typing, Viewport,
 };
-use mphant_term::{Host, HostEvent, Incompatible, Open, Size, keys};
+use mphant_term::{Host, HostEvent, Incompatible, Modes, Open, Size, keys};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
@@ -105,7 +105,8 @@ const STIRRED: Duration = Duration::from_secs(6);
 const KEEP: Duration = Duration::from_secs(1);
 
 /// How long an Escape is left alone: with a key right behind it, it would
-/// read as that key with Alt.
+/// read as that key with Alt, or Antigravity would take that key in the mode
+/// it is about to leave.
 const ESCAPE: Duration = Duration::from_millis(60);
 
 /// Why a new session's first message was not sent when its harness asks
@@ -871,7 +872,9 @@ impl Terminals {
         const STOPS: Duration = Duration::from_millis(700);
         let host = self.host()?;
         let terminal = self.terminal(session)?;
-        let busy = |live: &Live| live.reading.is_none() && live.does() != Doing::Nothing;
+        let busy = |live: &Live| {
+            live.reading.is_none() && live.does() != Doing::Nothing && !live.others_ask()
+        };
         let (names, times): (&[&str], usize) = {
             let live = terminal.live();
             if !busy(&live) {
@@ -1760,19 +1763,24 @@ fn choose(terminal: &Terminal, name: &str, write: &impl Fn(Vec<u8>)) {
     }
 }
 
-/// Presses keys in the terminal without waiting for them to be pressed.
-fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String]) -> Result<()> {
-    let modes = terminal.live().screen.modes();
+/// What the keys `names` send, in the pieces that an Escape stands at the end of.
+fn pieces(names: &[String], modes: Modes) -> Result<Vec<Vec<u8>>> {
     let mut pieces: Vec<Vec<u8>> = vec![Vec::new()];
     for name in names {
         let bytes = keys::named(name, modes).with_context(|| format!("no key named `{name}`"))?;
-        let alone = bytes == b"\x1b";
         pieces.last_mut().expect("there is one").extend(bytes);
-        if alone {
+        if name == "esc" {
             pieces.push(Vec::new());
         }
     }
     pieces.retain(|piece| !piece.is_empty());
+    Ok(pieces)
+}
+
+/// Presses keys in the terminal without waiting for them to be pressed.
+fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String]) -> Result<()> {
+    let modes = terminal.live().screen.modes();
+    let pieces = pieces(names, modes)?;
     let mut live = terminal.live();
     live.types(&pieces.concat());
     let mut pieces = pieces.into_iter();
@@ -1923,6 +1931,20 @@ pub(crate) mod tests {
     impl View {
         pub async fn next(&mut self) -> Shown {
             std::future::poll_fn(|cx| self.poll_next(cx)).await
+        }
+    }
+
+    #[test]
+    fn an_escape_is_left_alone_in_whatever_way_it_is_sent() {
+        let names = ["1", "esc", "ctrl+k"].map(str::to_owned);
+        for kitty in [0, 1] {
+            let modes = Modes {
+                kitty,
+                ..Modes::default()
+            };
+            let pieces = pieces(&names, modes).unwrap();
+            assert_eq!(pieces.len(), 2, "{pieces:?}");
+            assert!(pieces[0].starts_with(b"1\x1b"), "{pieces:?}");
         }
     }
 

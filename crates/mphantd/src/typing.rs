@@ -16,7 +16,10 @@ mod omp;
 mod pi;
 mod uses;
 
-pub(crate) use agy::asks as agy_asks;
+pub(crate) use agy::{
+    PAGE_ASKS as AGY_PAGE_ASKS, asks as agy_asks, banner as agy_banner, is_page as is_agy_page,
+    rests as agy_rests,
+};
 pub(crate) use list::list;
 pub(crate) use uses::uses;
 

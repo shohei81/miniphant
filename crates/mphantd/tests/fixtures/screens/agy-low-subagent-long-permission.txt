@@ -1,0 +1,19 @@
+# agy 1.6.4, low: a subagent asks whether a long command may run
+reads Plain, input 6-11
+holds [null,{}]
+cursor 7 2 default
+alternate false
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+ ┃ echo step 38 of the build
+ ┃ echo step 39 of the build
+ ┃ echo step 40 of the build
+ ┃ cargo build
+ ┃
+ ┃ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+  ● Agent(self: Tester)  Blocked · Bash · 1s
+────────────────────────────────────────────────────────────
+? for shortcuts                 ⚑ 1 needs you · alt+[ agents

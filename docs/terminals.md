@@ -218,10 +218,10 @@ at the right. A `statusLine` command of your own takes the row's place; then the
 model comes from the conversation alone. How full the context is stands on the
 screen only when you have set it so. Its
 questions take the field's place, its lists stand below it, and what it shows of
-your changes (`/diff`) has the whole screen. On a low one a list or a question
-leaves no room for the rest: then the keys it names tell it. Its first pages, for
-the colours and the terms, read as questions without choices: answer them in the
-terminal.
+your changes (`/diff`) has the whole screen, as has the page of a subagent. On a
+low one a list or a question leaves no room for the rest: then the keys it names
+tell it. Its first pages, for the colours and the terms, read as questions without
+choices: answer them in the terminal.
 
 **The input area** (`InputArea`) is the rows where the agent takes input, with
 whatever menu, picker or question is open there. It is `open` with any of
@@ -389,6 +389,12 @@ simply answer. A choice that `writes` takes words of your own. Where there is no
 list but a row of keys that says what each does, as in Claude Code 2.1.358 when it
 asks whether to stay in an auto mode that cannot check anything, those are the
 choices.
+
+What a subagent of Antigravity's asks stands beside a bar above the text field,
+which keeps the keyboard: `Approve` allows it, and `Manage` opens the page of that
+subagent, where the same question can be refused, too. An answer given there leads
+back. As with any question, no prompt can be sent before it is answered, and
+stopping stops only a turn of the agent's own.
 
 A dialog with several questions is answered one after another: each reads as a
 question of its own, and so does the sending at the end. In a list of which

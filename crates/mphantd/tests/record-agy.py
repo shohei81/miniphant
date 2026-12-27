@@ -57,6 +57,16 @@ def asks(*questions):
     return call("ask_question", questions=entries)
 
 
+# What a subagent is told, before what the model does first for it.
+TOLD = "Please do this: "
+
+
+def spawns(task):
+    more = {"Role": "Tester", "TypeName": "self", "Prompt": TOLD + task}
+    return call("invoke_subagent", **more)
+
+
+STEPS = "".join(f"echo step {n} of the build\n" for n in range(2, 41))
 DATABASE = ("Which database?", ["Postgres", "SQLite"], False)
 REGIONS = ("Which regions?", ["Tokyo", "Oregon"], True)
 
@@ -66,6 +76,10 @@ def answer(prompt):
     word, _, rest = prompt.partition(" ")
     if word == "run":
         return [runs(rest)]
+    if word == "build":
+        return [runs(f"rm -rf precious\n{STEPS}cargo build")]
+    if word == "spawn":
+        return [spawns(rest)]
     if word == "read":
         notes = call("read_file", Path=str(HOME / "work/notes.txt"))
         return [{"text": "I look at the **notes** first."}, notes, runs(rest)]
@@ -111,6 +125,7 @@ class Gemini(BaseHTTPRequestHandler):
             ran |= any("functionResponse" in part for part in parts)
             text = "\n".join(part.get("text", "") for part in parts)
             said = re.findall(r"<USER_REQUEST>\n(.*?)\n</USER_REQUEST>", text, re.S)
+            said = said or re.findall(TOLD + r"(.*)", text)
             if said:
                 prompt = said[-1]
                 break
@@ -163,6 +178,9 @@ def sends(text):
 
 
 HELLO = sends("hello") + "until three\nstill 700\n"
+# How long a subagent works is counted on the screen.
+SPAWNED = "until ctrl+k approve\nuntil three\nwait 700\n"
+PAGE = sends("spawn run touch made.txt") + SPAWNED + "key alt+j\nuntil No, deny\nwait 300\n"
 MENU = "type /\nuntil more\nstill 500\n"
 # What is recorded, and how one gets there from a start.
 STATES = {
@@ -215,6 +233,23 @@ STATES = {
         "takes an answer in words",
         sends("ask") + "until Write-in\nstill 500\ntype 3\nuntil Your answer\nstill 300\ntype my own\nstill 300\n",
     ),
+    "subagent-permission": (
+        "a subagent asks whether a command may run",
+        sends("spawn run touch made.txt") + SPAWNED,
+    ),
+    "subagent-edit-permission": (
+        "a subagent asks whether it may change a file",
+        sends("spawn edit out") + SPAWNED,
+    ),
+    "subagent-long-permission": (
+        "a subagent asks whether a long command may run",
+        sends("spawn build") + "until cargo build\nwait 1500\n",
+    ),
+    "subagent-page-permission": ("the page of a subagent that asks", PAGE),
+    "subagent-left-permission": (
+        "the page of a subagent that asks, whose question was left",
+        PAGE + "key esc\nuntil a respond\nwait 300\n",
+    ),
     "models": ("the list of models", sends("/model") + "until Effort\nstill 400\n"),
     "settings": ("the settings", sends("/config") + "until Agent Mode\nstill 400\n"),
     "rewind": ("the list of prompts to go back to", HELLO + sends("/rewind") + "until (current)\nstill 400\n"),
@@ -234,6 +269,7 @@ VIM = {
     "normal-empty": ("normal mode without a text", "key esc\nstill 400\n"),
     "normal": ("normal mode", "type fix the build\nstill 200\nkey esc\nstill 400\n"),
     "visual": ("visual mode", "type fix the build\nstill 200\nkey esc\nstill 200\ntype v\nuntil VISUAL\nstill 300\n"),
+    "subagent-permission": STATES["subagent-permission"],
     "working": STATES["working"],
     "working-normal": (
         "working on a turn, in normal mode",
@@ -257,8 +293,13 @@ OWN = {
 LOOKS = {
     "main": ({}, "100 30", STATES, list(STATES)),
     "full": ({"altScreenMode": "always"}, "100 30", STATES, FEW + ["done"]),
-    "narrow": ({}, "46 34", STATES, FEW),
-    "low": ({}, "60 12", STATES, ["resume", "models", "permission"]),
+    "narrow": ({}, "46 34", STATES, FEW + ["subagent-page-permission"]),
+    "low": (
+        {},
+        "60 12",
+        STATES,
+        ["resume", "models", "permission", "subagent-long-permission"],
+    ),
     "vim": ({"editorMode": "vim", "vimInsertFirst": True}, "100 30", VIM, list(VIM)),
     "own": (OWN, "100 30", STATES, ["done", "permission"]),
     "first": ({}, "100 30", FIRST, list(FIRST)),

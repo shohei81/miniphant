@@ -1,0 +1,37 @@
+# agy 1.6.4, main: the page of a subagent that asks
+reads Plain, input 0-29 dialog
+holds [null,null]
+cursor 29 99 default hidden faint
+alternate true
+title ⚑ 1 needs you · Antigravity CLI · Short title
+---
+  main › self: Tester
+  ● running · Gemini 4 Neon (High) · 1s · 3 steps
+  ID: 1421e244-ad23-430a-932c-20ebb7a0d3ad
+  ────────────────────────────────────────────────────────────
+
+  Prompt
+  Please do this: run touch made.txt
+  ────────────────────────────────────────────────────────────
+
+  Tools
+    Bash
+  ────────────────────────────────────────────────────────────
+
+  ⚠ Approval Required
+    > Bash
+      touch made.txt
+      > 1. Yes, approve
+        2. No, deny
+
+  ────────────────────────────────────────────────────────────
+
+  Trajectory — self: Tester (3 steps)
+
+  ● Bash(touch made.txt) (ctrl+o to expand)
+
+
+
+
+  ↑/↓ navigate · / select · enter confirm · esc cancel
+                          Gemini 4 Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents

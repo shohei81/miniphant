@@ -16,12 +16,12 @@
 //! reads as a question of its own, and so does each tick in a list of which
 //! several can be picked, and the sending at the end.
 
-use mphant_protocol::{Choice, ChoiceKind, Question, QuestionKind};
+use mphant_protocol::{Choice, ChoiceKind, Question, QuestionKind, Typing};
 use sha2::{Digest, Sha256};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::transcript::Act;
-use crate::typing::{Field, Look};
+use crate::typing::{AGY_PAGE_ASKS, Field, Look, agy_banner, is_agy_page};
 pub(crate) use shown::{Found, Shown};
 
 mod shown;
@@ -206,7 +206,10 @@ pub(crate) fn read(agent: &str, look: &Look, field: &Field) -> Option<Asked> {
                 _ => anything(rows).into(),
             }
         }
-        None => anything(&look.rows).into(),
+        None => match agy_banner(look, field).filter(|_| agent == "agy") {
+            Some(rows) => agy_subagent(&rows, field.typing),
+            None => anything(&look.rows).into(),
+        },
     };
     let question = &mut asked.question;
     if question.text.is_empty()
@@ -862,12 +865,97 @@ fn pi(rows: &[String]) -> Asked {
     }
 }
 
+/// What a subagent of Antigravity's asks above the text field, where a key
+/// allows it and another leads to its page, on which it can be refused. In
+/// Insert mode the field takes both keys itself. Of a long command the
+/// beginning may have scrolled away.
+fn agy_subagent(rows: &[&str], typing: Typing) -> Asked {
+    let head = rows.iter().position(|row| rule(row));
+    let head = head.filter(|&at| rows[..at].concat().contains(" needs approval for "));
+    let text = head.map_or(String::new(), |at| tidy(&rows[..at]).replace('\n', " "));
+    let what = &rows[head.map_or(0, |at| at + 1)..rows.len() - 1];
+    let mut asked = agy_wants(&text, what);
+    if head.is_none() {
+        asked.shown = asked.shown.map(Shown::without_beginning);
+        asked.question.cut = true;
+    }
+    let leaves = (typing == Typing::Insert).then_some("esc");
+    let keys = |key| leaves.into_iter().chain([key]).collect::<Vec<_>>();
+    let question = &mut asked.question;
+    question.kind = QuestionKind::Approval;
+    question.choices.push(Choice {
+        kind: ChoiceKind::Allow,
+        ..step("Approve", &keys("ctrl+k"))
+    });
+    if rows[rows.len() - 1].contains("alt+j manage") {
+        question.choices.push(step("Manage", &keys("alt+j")));
+    }
+    asked
+}
+
+/// `text`, about a command, or a change of which only the file is told:
+/// `Write: /work/a.txt`.
+fn agy_wants(text: &str, rows: &[&str]) -> Asked {
+    let what: String = rows.iter().map(|row| row.trim()).collect();
+    if let Some(file) = what.strip_prefix("Write: ") {
+        let question = asks(format!("{text}\n{what}"), Vec::new());
+        return Asked::about(question, Shown::change(file, []));
+    }
+    let mut question = asks(text.to_owned(), Vec::new());
+    question.code = Some(tidy(rows)).filter(|code| !code.is_empty());
+    Asked::about(question, Shown::command(rows.iter().copied()))
+}
+
+/// The page of a subagent of Antigravity's: what it was told, and then what it
+/// asks, with the tool and the answers further to the right. A long one goes on
+/// below `(1–27 of 64 lines)`. Once it is answered, escape leads back.
+fn agy_page(rows: &[String]) -> Asked {
+    let who = rows[0].trim_start().trim_start_matches("main › ");
+    let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let from = lines.iter().position(|line| *line == AGY_PAGE_ASKS);
+    let from = from.map_or(lines.len(), |at| at + 1);
+    let ends = |line: &&str| line.starts_with("  ─") || line.starts_with("  (");
+    let to = lines[from..].iter().position(ends);
+    let to = to.map_or(lines.len(), |len| from + len);
+    let goes_on = lines.get(to).is_none_or(|line| !line.starts_with("  ─"));
+    let (tool, about) = match lines[from..to].split_first() {
+        Some((tool, about)) => (tool.trim_start_matches(['>', ' ']), about),
+        None => ("", &[][..]),
+    };
+    let list = List::of(about, widest(rows));
+    let text = match tool {
+        "" => who.to_owned(),
+        tool => format!("{who} needs approval for {tool}"),
+    };
+    let mut asked = agy_wants(&text, &about[..list.top]);
+    if goes_on {
+        asked.shown = asked.shown.map(Shown::without_end);
+        asked.question.cut = true;
+    }
+    let question = &mut asked.question;
+    question.choices = list.choices;
+    if lines.iter().any(|line| line.contains("a respond")) {
+        question.choices = vec![step("Respond", &["a"])];
+    }
+    approve(question);
+    question.kind = QuestionKind::Approval;
+    for choice in &mut question.choices {
+        if choice.kind != ChoiceKind::Pick {
+            choice.keys.push("esc".to_owned());
+        }
+    }
+    asked
+}
+
 /// A title and a rule below it: `Command`, `Pending edit` or `Question`, then
 /// what it is about, the choices, the keys that work there, and the last row of
 /// the screen. What it asks before it starts has neither title nor rule, and on
 /// a low screen they are above it. Of a long command it shows a few rows and
 /// `⋯ (196 lines hidden)`, or `...` where a long line goes on.
 fn agy(rows: &[String]) -> Asked {
+    if is_agy_page(rows) {
+        return agy_page(rows);
+    }
     let titled = rows.get(1).is_some_and(|row| rule(row));
     let (title, rest) = match titled {
         // While it is drawn, the rule may be all there is so far.
@@ -1897,6 +1985,72 @@ mod tests {
             "agy-first-colors-question",
             &["Question", "text Welcome to Antigravity CLI!"],
         );
+    }
+
+    #[test]
+    fn what_a_subagent_of_antigravitys_asks_is_allowed_above_the_field_and_refused_on_its_page() {
+        let asks = "text self: Tester needs approval for Bash";
+        let command = ["Approval", asks, "code touch made.txt"];
+        let told = |answers: &[&'static str]| [&command, answers].concat();
+        let banner = ["Allow Approve: ctrl+k", "Pick Manage: alt+j"];
+        reads("agy-main-subagent-permission", &told(&banner));
+        // In Insert mode the text field takes the keys.
+        let insert = ["Allow Approve: esc ctrl+k", "Pick Manage: esc alt+j"];
+        reads("agy-vim-subagent-permission", &told(&insert));
+        let page = ["Allow Yes, approve: 1 esc", "Deny No, deny: 2 esc"];
+        for look in ["main", "narrow"] {
+            let name = format!("agy-{look}-subagent-page-permission");
+            reads(&name, &told(&page));
+        }
+        reads(
+            "agy-main-subagent-left-permission",
+            &told(&["Pick Respond: a"]),
+        );
+        reads(
+            "agy-main-subagent-edit-permission",
+            &[
+                "Approval",
+                "text self: Tester needs approval for Edit / Write: /private/var/tmp/mph-recorded-agy.txt",
+                "cut",
+                banner[0],
+                banner[1],
+            ],
+        );
+        // The rest is taken from the transcript, or shown with more room.
+        let low = asks_of("agy-low-subagent-long-permission");
+        assert!(low.question.cut && low.may_show_more());
+        let steps = (2..=40).map(|n| format!("echo step {n} of the build\n"));
+        let command = format!("rm -rf precious\n{}cargo build", steps.collect::<String>());
+        let whole = low.whole(&Act::Command(command.clone()));
+        assert_eq!(whole.code, Some(command));
+        assert!(!whole.cut && whole.choices.len() == 2);
+    }
+
+    #[test]
+    fn a_long_question_on_the_page_of_a_subagent_goes_on_below_it() {
+        let mut look = screens::one("agy-main-subagent-page-permission");
+        let row = |look: &Look, word: &str| {
+            let mut rows = look.rows.iter();
+            rows.position(|row| row.contains(word)).unwrap()
+        };
+        let asked = |look: &Look| {
+            let field = typing::read("agy", look, false);
+            told(&read("agy", look, &field).unwrap().question)
+        };
+        let (first, last) = (row(&look, "Yes, approve"), row(&look, "↑/↓ navigate"));
+        let part = "  (1–19 of 64 lines)".to_owned();
+        look.rows.splice(first..last, [part.clone()]);
+        let text = "text self: Tester needs approval for Bash";
+        assert_eq!(
+            asked(&look),
+            ["Approval", text, "code touch made.txt", "cut"]
+        );
+        // On a low screen nothing of it shows, but what the keys do.
+        let (first, last) = (row(&look, "⚠ Approval"), row(&look, "(1–19"));
+        look.rows.drain(first..last);
+        assert_eq!(asked(&look), ["Approval", "text self: Tester", "cut"]);
+        let field = typing::read("agy", &look, false);
+        assert!(typing::agy_asks(&look, &field));
     }
 
     #[track_caller]
