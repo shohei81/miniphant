@@ -87,7 +87,9 @@ It has the pages, the order and the words of the Android app. One icon family
   the agent's settings and commands, and a plus for the camera, photos, files,
   commands and quick prompts. Files are put on the machine first; their paths
   go in front of the text. Photos become JPEGs of at most 2048 pixels. A text
-  that begins with `/` brings up the agent's commands.
+  that begins with `/` brings up the agent's commands. How full the agent's
+  context is stands beside the chip; from 80 % on a line offers the agent's own
+  command that makes it shorter, and a tap writes that into the field.
 - **Without a connection** a message can be sent all the same: it stands at the
   end of the conversation, *Sends once connected*, and goes out by itself, or
   back into the field when that is asked for. One that waited for an hour or was

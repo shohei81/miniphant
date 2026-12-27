@@ -36,6 +36,8 @@ enum Theme {
     static let accentSoft = Token { $0.accentSoft }
     /// It waits for you.
     static let attention = Token { $0.attention }
+    /// The same where it is text.
+    static let attentionText = Token { $0.modeProgram }
     static let danger = Token { $0.danger }
     static let addedText = Token { $0.added }
     static let addedLine = Token { $0.addedLine }

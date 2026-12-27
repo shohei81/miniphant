@@ -88,6 +88,13 @@ final class Draft {
         texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
+    /// Writes a command into the composer, unless something is written there.
+    func begin(with command: String) -> Bool {
+        guard text.isEmpty, attachments.isEmpty else { return false }
+        text = command
+        return true
+    }
+
     /// Everything in the composer went on its way, as the prompt `key`.
     func sent(as key: UInt64) {
         outgoing.append(Outgoing(id: key, text: text, files: attachments))

@@ -265,6 +265,10 @@ private struct ConversationPage: View {
     private var connected: Bool { machine.state == .connected }
     private var controls: Bool { machine.control && connected }
     private var draft: Draft { model.draft(for: ref) }
+    /// What the agent says of itself, but for how full its context is.
+    private var about: [String] {
+        agentAbout(about: live.state?.agent?.about ?? [], context: session.context)
+    }
 
     var body: some View {
         sheets
@@ -303,9 +307,7 @@ private struct ConversationPage: View {
                 }
             }
             .sheet(isPresented: $showsAgent) {
-                AgentSettings(
-                    machine: machine, session: session, about: live.state?.agent?.about ?? [],
-                    run: run)
+                AgentSettings(machine: machine, session: session, about: about, run: run)
             }
             // On a view of its own, so that it can follow the agent's sheet.
             .background { Color.clear.sheet(isPresented: sheetShown) { sheet } }
@@ -337,8 +339,7 @@ private struct ConversationPage: View {
             } else {
                 ComposerView(
                     model: model, machine: machine, session: session, draft: draft,
-                    about: live.state?.agent?.about ?? [], stops: session.isInTurn(live.state),
-                    send: send, run: run,
+                    about: about, stops: session.isInTurn(live.state), send: send, run: run,
                     stop: { dialogs.run { try await machine.stop(session: session.id) } },
                     openAgent: { showsAgent = true })
             }

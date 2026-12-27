@@ -60,6 +60,7 @@ struct ComposerView: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let failure { ErrorLine(text: failure).padding([.horizontal, .top], Space.x14) }
+            if let context = session.context, context.isNearlyFull { nearlyFull(context) }
             if !draft.attachments.isEmpty {
                 AttachmentTiles(draft: draft, machine: machine)
                     .padding([.horizontal, .top], Space.x14)
@@ -84,6 +85,7 @@ struct ComposerView: View {
             HStack(spacing: 0) {
                 more
                 chip
+                if let context = session.context { figure(context) }
                 Spacer(minLength: Space.x4)
                 sendButton
             }
@@ -93,6 +95,7 @@ struct ComposerView: View {
         // A tap beside the text is meant for it.
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onChange(of: draft.text.isEmpty) { _, isEmpty in if isEmpty { failure = nil } }
         .disabled(!enabled)
         .panel()
         .picksPhotos(isPresented: $showsPhotos, picked: attach)
@@ -134,6 +137,65 @@ struct ComposerView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Model, mode and commands")
+    }
+
+    // MARK: - How full the context is
+
+    /// How full it is; a tap says it in tokens and offers to make it shorter.
+    private func figure(_ context: ContextUse) -> some View {
+        Menu {
+            Section(context.detail) {
+                if let command = context.compact {
+                    Button {
+                        shorten(with: command)
+                    } label: {
+                        Text(verbatim: command)
+                    }
+                }
+            }
+        } label: {
+            Text(verbatim: context.figure).type(.control).monospacedDigit().fixedSize()
+                .foregroundStyle(context.isNearlyFull ? Theme.attentionText : Theme.secondary)
+                .padding(.horizontal, Space.x10)
+                .frame(minHeight: Size.iconButton)
+                .contentShape(Rectangle())
+        }
+        .plainMenu()
+        .accessibilityLabel(
+            context.percent.map { Text("Context \($0) % full") } ?? Text(verbatim: context.detail))
+    }
+
+    private func nearlyFull(_ context: ContextUse) -> some View {
+        Button {
+            if let command = context.compact { shorten(with: command) }
+        } label: {
+            HStack(spacing: Space.x6) {
+                Icon(.gauge, size: 16).foregroundStyle(Theme.attention)
+                Group {
+                    if let command = context.compact {
+                        Text("Context \(context.percent ?? 0) % full · \(command)")
+                    } else {
+                        Text("Context \(context.percent ?? 0) % full")
+                    }
+                }
+                .type(.control).foregroundStyle(Theme.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: Size.iconButton, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(context.compact != nil)
+        .padding(.horizontal, Space.x16)
+        .padding(.bottom, -Space.x10)
+    }
+
+    /// Only written: the user sends it.
+    private func shorten(with command: String) {
+        if draft.begin(with: command) {
+            focused = true
+        } else {
+            failure = String(localized: "Send or clear your message first.")
+        }
     }
 
     // MARK: - What goes along

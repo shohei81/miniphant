@@ -121,6 +121,16 @@
         }
       }
     },
+    "%@ of %@ tokens" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ 中 %1$@ トークン"
+          }
+        }
+      }
+    },
     "%@ shows another key than before. It was set up anew, or something else answers in its place. Nothing was sent to it." : {
       "localizations" : {
         "ja" : {
@@ -137,6 +147,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@が接続を求めています"
+          }
+        }
+      }
+    },
+    "%@ tokens" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ トークン"
           }
         }
       }
@@ -1295,12 +1315,32 @@
         }
       }
     },
+    "Context %lld %% full" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンテキスト %lld %%"
+          }
+        }
+      }
+    },
     "Control: this phone can type into sessions, start and close them." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "制御: このスマートフォンはセッションへの入力、開始、終了ができます。"
+          }
+        }
+      }
+    },
+    "Context %lld %% full · %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンテキスト %1$lld %% · %2$@"
           }
         }
       }
@@ -3611,6 +3651,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このコマンドを実行しますか？"
+          }
+        }
+      }
+    },
+    "Send or clear your message first." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に入力中のメッセージを送るか消してください。"
           }
         }
       }
