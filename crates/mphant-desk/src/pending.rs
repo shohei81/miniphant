@@ -64,11 +64,15 @@ impl Commands {
     /// Follows a key that was passed on. True when it leads into Insert
     /// mode.
     pub fn pass(&mut self, key: Key) -> bool {
+        if key.is(Code::Esc) || key == Key::ctrl('c') {
+            if self.next == Next::Command {
+                self.visual = None;
+            }
+            return self.give_up();
+        }
         match self.next {
             Next::Command => self.command(key),
-            Next::Any if key.is(Code::Esc) => self.give_up(),
             Next::Any => self.done(),
-            Next::Register if key.is(Code::Esc) => self.give_up(),
             Next::Register => {
                 self.next = Next::Command;
                 self.named = true;
@@ -80,10 +84,6 @@ impl Commands {
     }
 
     fn command(&mut self, key: Key) -> bool {
-        if key.is(Code::Esc) {
-            self.visual = None;
-            return self.give_up();
-        }
         let Some(c) = key.text() else {
             return self.done();
         };
@@ -144,9 +144,6 @@ impl Commands {
     }
 
     fn after_g(&mut self, key: Key) -> bool {
-        if key.is(Code::Esc) {
-            return self.give_up();
-        }
         self.next = Next::Command;
         match key.text() {
             Some('i' | 'I') if self.operator.is_none() && self.visual.is_none() => self.insert(),
@@ -162,8 +159,6 @@ impl Commands {
 
     fn line(&mut self, key: Key, length: usize) -> bool {
         let length = match key.code {
-            Code::Esc => return self.give_up(),
-            Code::Char('c') if key.ctrl => return self.give_up(),
             Code::Enter => return self.done(),
             Code::Backspace if length == 0 => return self.give_up(),
             Code::Backspace => length - 1,
@@ -267,6 +262,12 @@ mod tests {
             "f<Esc>",
             "3<Esc>",
             "ci<Esc>",
+            "c<C-c>",
+            "cf<C-c>",
+            "cg<C-c>",
+            "ci<C-c>",
+            "\"<C-c>",
+            "3<C-c>",
             "ma",
             "2d3w",
             "<CR>",
@@ -314,6 +315,7 @@ mod tests {
             "vdi",
             "vvi",
             "vVVi",
+            "V<C-c>i",
             "\"_cc",
             "cgg",
         ] {

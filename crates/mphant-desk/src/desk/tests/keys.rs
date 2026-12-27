@@ -93,6 +93,18 @@ fn a_space_right_after_i_is_text_before_the_hub_says_insert() {
 }
 
 #[test]
+fn the_leader_works_right_after_control_c_ends_a_command() {
+    for keys in ["c<C-c>", "cf<C-c>", "cg<C-c>", "\"<C-c>"] {
+        let mut app = App::on(mac("1"), Typing::Normal);
+        app.keys(keys);
+        assert_eq!(app.mode(), Mode::Normal, "{keys}");
+        app.keys("<Space>fb");
+        assert_eq!(app.mode(), Mode::Pick, "{keys}");
+        assert_eq!(app.got(), format!("1: {keys}"));
+    }
+}
+
+#[test]
 fn an_i_that_did_not_lead_into_insert_is_noticed() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.keys("i");
