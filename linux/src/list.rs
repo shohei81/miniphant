@@ -2,7 +2,7 @@
 //! is added, the tabs there is no room for. `j` `k` move, `Enter` takes, `Esc`
 //! leaves.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -81,7 +81,7 @@ pub fn open(
         is_over: Cell::new(false),
         tell: Box::new(tell),
     });
-    list.listen();
+    list.listen(anchor);
     list.popover.popup();
     column.grab_focus();
     list.mark(at.min(items.len().saturating_sub(1)));
@@ -197,15 +197,26 @@ impl List {
         (self.tell)(how);
     }
 
-    fn listen(self: &Rc<Self>) {
-        // The popover's own handlers keep the list for as long as it is open.
-        let keep = RefCell::new(Some(self.clone()));
+    fn listen(self: &Rc<Self>, anchor: &gtk::Widget) {
+        // The control keeps the list for as long as it is open. When it goes
+        // before that, it does not let go of the popover by itself.
+        let list = self.clone();
+        let kept = Cell::new(Some(anchor.connect_destroy(move |_| {
+            list.end(Chose::Left);
+            list.popover.unparent();
+        })));
+        let (weak, anchor) = (Rc::downgrade(self), anchor.downgrade());
         self.popover.connect_closed(move |popover| {
-            if let Some(list) = keep.take() {
+            if let Some(list) = weak.upgrade() {
                 list.end(Chose::Left);
             }
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
+            let (popover, anchor, kept) = (popover.clone(), anchor.clone(), kept.take());
+            glib::idle_add_local_once(move || {
+                popover.unparent();
+                if let (Some(anchor), Some(kept)) = (anchor.upgrade(), kept) {
+                    anchor.disconnect(kept);
+                }
+            });
         });
         for (at, row) in self.rows.iter().enumerate() {
             let click = gtk::GestureClick::new();
@@ -252,5 +263,50 @@ impl List {
             self.mark(to);
             (self.tell)(Chose::Moved(to));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[gtk::test]
+    fn a_list_goes_with_the_control_it_opened_at() {
+        let window = gtk::Window::new();
+        let around = widgets::vbox(0);
+        let anchor = gtk::Button::with_label("Add");
+        around.append(&anchor);
+        window.set_child(Some(&around));
+        window.present();
+        let lefts = Rc::new(Cell::new(0));
+        let told = lefts.clone();
+        open(
+            anchor.upcast_ref(),
+            &[Item::default()],
+            0,
+            304,
+            move |how| {
+                assert!(matches!(how, Chose::Left));
+                told.set(told.get() + 1);
+            },
+        );
+        let popover = anchor.last_child().and_downcast::<gtk::Popover>();
+        let popover = popover.expect("it is open").downgrade();
+        while glib::MainContext::default().iteration(false) {}
+        assert!(popover.upgrade().is_some_and(|list| list.is_visible()));
+        around.remove(&anchor);
+        drop(anchor);
+        // GTK holds what it drew until the next frame.
+        let end = Instant::now() + Duration::from_secs(5);
+        while popover.upgrade().is_some() && Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+        }
+        assert_eq!(lefts.get(), 1);
+        assert!(popover.upgrade().is_none());
+        // Nobody holds what it was to tell.
+        assert_eq!(Rc::strong_count(&lefts), 1);
+        window.destroy();
     }
 }
