@@ -316,7 +316,8 @@ What you add to `[keys.terminal]` works in every mode, in an agent's text and in
 editor too. Such a key must start with Ctrl, Alt, Command or Super, or a function
 key, and is best one no program wants. The apps start with the keys you bound to
 Ghostty's splits (`goto_split`, `new_split` and the like in its configuration), so
-the hands that know them find the same in Miniphant. Yours in this file win.
+the hands that know them find the same in Miniphant. What Ghostty binds by itself
+takes no key of the apps away: `<D-[>` leads back. Yours in this file win.
 
 `window_keys = true` under `[terminal]` lets `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` move
 between windows from terminals, too. A program then no longer gets them: a shell
