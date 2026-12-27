@@ -622,8 +622,9 @@ fn opencode(look: &Look) -> Field {
     if !cursor.visible {
         return Field::unknown();
     }
-    let Some(edge) = (cursor.row..=end).find(|&row| look.row(row).trim_start().starts_with("╹▀"))
-    else {
+    let edge = |row: &usize| look.row(*row).trim_start().starts_with("╹▀");
+    // The row with the model is above it.
+    let Some(edge) = (cursor.row.max(1)..=end).find(edge) else {
         return Field::unknown();
     };
     let bottom = (edge + 1..=end)
@@ -1379,6 +1380,16 @@ mod tests {
         look.cursor.shape = bar;
         look.title.clear();
         assert_eq!(read("omp", &look, true).area, None);
+    }
+
+    #[test]
+    fn the_edge_of_opencodes_text_field_alone_is_no_field() {
+        let mut look = screens::one("opencode-insert");
+        let mut rows = look.rows.iter();
+        let edge = rows.position(|row| row.contains("╹▀")).unwrap();
+        look.rows.drain(..edge);
+        look.cursor.row = 0;
+        assert_eq!(read("opencode", &look, false).area, None);
     }
 
     #[test]

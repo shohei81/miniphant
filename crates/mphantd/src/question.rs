@@ -547,7 +547,11 @@ fn pi(rows: &[String]) -> Question {
 fn agy(rows: &[String]) -> Question {
     let titled = rows.get(1).is_some_and(|row| rule(row));
     let (title, rest) = match titled {
-        true => (Some(rows[0].as_str()), &rows[2..rows.len() - 1]),
+        // While it is drawn, the rule may be all there is so far.
+        true => {
+            let rest = rows.get(2..rows.len() - 1);
+            (Some(rows[0].as_str()), rest.unwrap_or_default())
+        }
         // Below its logo.
         false => {
             let first = rows
@@ -616,7 +620,9 @@ fn agy(rows: &[String]) -> Question {
         .position(|line| line.contains(" to auto-approve "));
     let code = match (above.iter().position(quoted), hint) {
         (_, Some(hint)) if edits => {
-            let file = above.iter().position(|line| !line.trim().is_empty());
+            let file = above[..hint]
+                .iter()
+                .position(|line| !line.trim().is_empty());
             file.map(|file| (file + 1, hint))
         }
         (Some(from), _) if title.is_none_or(|title| title == "Command") => {
@@ -1309,6 +1315,38 @@ mod tests {
         let title = row(&look, "Which database?");
         look.rows[title] = " Which database? (12s)".to_owned();
         assert_eq!(asked(&look).seen, list.seen);
+    }
+
+    #[test]
+    fn a_question_of_antigravitys_tells_what_is_drawn_of_it_so_far() {
+        let asked = |look: &Look| {
+            let field = typing::read("agy", look, false);
+            told(&read("agy", look, &field).unwrap())
+        };
+        let row = |look: &Look, word: &str| {
+            let mut rows = look.rows.iter();
+            rows.position(|row| row.contains(word)).unwrap()
+        };
+        let mut look = screens::one("agy-main-permission");
+        let title = row(&look, "Command");
+        look.rows.truncate(title + 2);
+        look.cursor.row = title + 1;
+        assert_eq!(asked(&look), ["Question", "title Command", "text "]);
+        // The file that is to be changed is not there yet.
+        let mut look = screens::one("agy-main-edit-permission");
+        let title = row(&look, "Pending edit");
+        let hint = row(&look, " to auto-approve ");
+        look.rows.drain(title + 2..hint);
+        assert_eq!(
+            asked(&look),
+            [
+                "Approval",
+                "title Pending edit",
+                "text   shift+tab to auto-approve file edits / Accept this file edit?",
+                "Allow Yes, accept this change: 1",
+                "Deny No, reject this change: 2",
+            ]
+        );
     }
 
     #[test]
