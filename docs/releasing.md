@@ -117,11 +117,14 @@ ad-hoc signed version for another app and asks for its permissions again.
    ```sh
    site/build.sh /tmp/miniphant-site
    git worktree add /tmp/miniphant-gh-pages gh-pages
-   rsync -a --delete --exclude .git /tmp/miniphant-site/ /tmp/miniphant-gh-pages/
+   rsync -ac --delete --exclude .git /tmp/miniphant-site/ /tmp/miniphant-gh-pages/
    git -C /tmp/miniphant-gh-pages add -A
    git -C /tmp/miniphant-gh-pages commit -m "Publish the landing page from site/ at <commit>"
    git -C /tmp/miniphant-gh-pages push origin gh-pages
    ```
+
+   `-c` has rsync compare what is in the files. By size and time alone a page with
+   another version in it can pass for the old one, and the links stay the old ones.
 
 9. **Smoke install**, from what was published:
    - The installer in a throwaway home, which touches neither the user's
