@@ -53,6 +53,56 @@ struct QuestionTests {
 }
 
 @MainActor
+struct QuestionReaderTests {
+    @Test func oneAsksForAllWhoLook() async throws {
+        let reader = QuestionReader(every: .milliseconds(5))
+        var (list, screen) = (0, 0)
+        let onList = Task {
+            await reader.read {
+                list += 1
+                return nil
+            }
+        }
+        try await until { list > 2 }
+        let onScreen = Task {
+            await reader.read {
+                screen += 1
+                return nil
+            }
+        }
+        try await until { screen > 0 }
+        let before = list
+        try await until { screen > 5 }
+        #expect(list == before)
+
+        // Back on the list, which goes on.
+        onScreen.cancel()
+        await onScreen.value
+        try await until { list > before + 2 }
+        onList.cancel()
+        await onList.value
+        let last = (list, screen)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect((list, screen) == last)
+    }
+
+    @Test func whatComesOnShowIsReadAtOnce() async throws {
+        let reader = QuestionReader(every: .seconds(3600))
+        var asked = 0
+        let ask: @MainActor () async throws -> Question? = {
+            asked += 1
+            return approval(code: "ls \(asked)")
+        }
+        let list = Task { await reader.read(ask) }
+        try await until { reader.question?.code == "ls 1" }
+        let screen = Task { await reader.read(ask) }
+        try await until { reader.question?.code == "ls 2" }
+        list.cancel()
+        screen.cancel()
+    }
+}
+
+@MainActor
 struct NotificationAnswerTests {
     private let question = approval(
         code: "ls",

@@ -28,6 +28,11 @@ struct NewSessionView: View {
         _folder = ViewState(initialValue: folder)
     }
 
+    private struct InSight: Equatable {
+        let active: Bool
+        let machine: UUID?
+    }
+
     private var machine: HubSession? {
         let ready = model.ready
         return ready.first { $0.id == chosenMachine ?? preferred ?? model.preferences.lastMachine }
@@ -67,7 +72,9 @@ struct NewSessionView: View {
         }
         .page(String(localized: "New session"), back: .x)
         // Also when the page is in front again, after an agent was set up.
-        .task(id: machine?.id) { await load() }
+        .task(id: InSight(active: model.active, machine: machine?.id)) {
+            if model.active { await load() }
+        }
         .sheet(isPresented: $browses) {
             if let machine {
                 FolderBrowser(machine: machine, start: folder ?? "~") { choose($0) }

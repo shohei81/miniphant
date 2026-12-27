@@ -7,6 +7,11 @@ import SwiftUI
 struct MachinesView: View {
     let model: AppModel
 
+    private struct InSight: Equatable {
+        let active: Bool
+        let connected: [UUID]
+    }
+
     var body: some View {
         Group {
             if model.machines.isEmpty {
@@ -42,8 +47,8 @@ struct MachinesView: View {
                 Text("Add a machine")
             }
         }
-        .task(id: model.connectedMachines) {
-            while !Task.isCancelled {
+        .task(id: InSight(active: model.active, connected: model.connectedMachines)) {
+            while model.active, !Task.isCancelled {
                 await model.refreshUsage()
                 try? await Task.sleep(for: .seconds(60))
             }

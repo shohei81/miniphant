@@ -110,6 +110,21 @@ Behind another app the connections stay for as long as iOS lets this one run,
 about half a minute; then they are closed, and made again when the app is
 back.
 
+**What is asked again and again.** Sessions, conversations and terminals come
+from the hub by themselves. Only this has to be asked for:
+
+| What | On show in | Asked |
+| --- | --- | --- |
+| What a waiting session asks | its card in *Needs you*, open or folded, and its conversation | every 2 seconds, once for all who show it |
+| How much of the agents' usage windows is used | Machines | every minute |
+| What a session can be started with | New session | every second until the machine has heard from all its agents |
+
+Each is asked for only while it is on show, and at once when it comes back: not
+under another page, behind another app, with the app locked, or while iOS has
+something of its own in front. What a sheet or a picture covers counts as on
+show. For a notification a question is read once, when the session begins to
+wait.
+
 **What is secret** is in the Keychain, this device only, neither synced nor
 restored to another phone: the login on each machine
 (`dev.miniphant.ios.pairing-link`), the key machines know this phone by

@@ -328,7 +328,10 @@ private struct WaitingCard: View {
             if isOpen { card } else { line }
         }
         .panel()
-        .task(id: isOpen) { await reader.read(session.id, on: machine) }
+        .task(id: model.active) {
+            guard model.active else { return }
+            await reader.read { try await machine.question(session: session.id) }
+        }
         .sensoryFeedback(.success, trigger: reader.answers.count)
     }
 

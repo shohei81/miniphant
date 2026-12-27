@@ -93,8 +93,8 @@ struct Answer: Equatable, Identifiable {
     }
 }
 
-/// Reads what a waiting session asks, again and again while it waits, and
-/// answers it: the hub looks at the question once more before a key is
+/// Reads what a waiting session asks, again and again while that is on show,
+/// and answers it: the hub looks at the question once more before a key is
 /// pressed. The session's screen and the list share one.
 @MainActor
 @Observable
@@ -108,21 +108,29 @@ final class QuestionReader {
     /// What was answered, which may still be on the agent's screen for a
     /// moment.
     private var answered: String?
+    private let every: Duration
+    /// Where it is on show; the last to come asks for all, beginning at once.
+    @ObservationIgnored private var lookers: [UUID] = []
     /// Whether what the session waits with was answered here just now.
     var isAnswered: Bool { answered != nil && question == nil }
 
+    init(every: Duration = .seconds(2)) { self.every = every }
+
     /// Until cancelled.
-    func read(_ session: String, on machine: HubSession) async {
+    func read(_ ask: @MainActor () async throws -> Question?) async {
+        let looker = UUID()
+        lookers.append(looker)
+        defer { lookers.removeAll { $0 == looker } }
         while !Task.isCancelled {
-            if !busy {
+            if !busy, lookers.last == looker {
                 do {
-                    take(try await machine.question(session: session))
+                    take(try await ask())
                     failure = nil
                 } catch {
                     if !Task.isCancelled { failure = error.userMessage }
                 }
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: every)
         }
     }
 

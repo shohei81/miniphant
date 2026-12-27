@@ -62,13 +62,14 @@ struct ChatLogTests {
         chat.apply(message(4, "hello", by: .user))
         #expect(chat.messages.map(\.seq) == [4])
     }
+}
 
-    private func until(_ holds: () -> Bool) async throws {
-        let end = ContinuousClock.now + .seconds(5)
-        while !holds() {
-            try #require(ContinuousClock.now < end)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+@MainActor
+func until(_ holds: () -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(5)
+    while !holds() {
+        try #require(ContinuousClock.now < end)
+        try await Task.sleep(for: .milliseconds(10))
     }
 }
 

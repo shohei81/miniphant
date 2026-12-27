@@ -246,9 +246,10 @@ private struct ConversationPage: View {
 
     var body: some View {
         sheets
-            .task(id: [session.status == .blocked, connected]) {
+            .task(id: [session.status == .blocked, connected, model.active]) {
                 guard session.status == .blocked else { return reader.forget() }
-                if connected { await reader.read(session.id, on: machine) }
+                guard connected, model.active else { return }
+                await reader.read { try await machine.question(session: session.id) }
             }
             // Between two screens an agent shows no field for a moment.
             .task(id: fieldIsGone) {
