@@ -377,7 +377,8 @@ private struct ConversationPage: View {
             open, colors: ground.terminal, connected: connected,
             renewals: model.renewals[machine.id] ?? 0
         )
-        .onAppear { live.fit(false) }
+        .onAppear(perform: letGo)
+        .onChange(of: sheetShown.wrappedValue) { _, shown in if !shown { letGo() } }
     }
 
     private var card: some View {
@@ -444,17 +445,21 @@ private struct ConversationPage: View {
 
     // MARK: - Sending
 
-    /// Who uses the terminal from here has it in this phone's size; who only
-    /// reads along leaves it to the desktop.
+    /// Who uses the agent's dialog on its sheet has it in this phone's size.
     private func claim() {
         if machine.control, !model.preferences.terminalKeepsSize { live.fit(true) }
+    }
+
+    /// Nobody sees the terminal here any more, unless its own page came up.
+    private func letGo() {
+        if live.fits, model.path.last == .session(ref) { live.fitUnseen() }
     }
 
     /// Submits the message to the agent, once there is a connection; it comes
     /// back into the field when it did not go.
     private func send() {
         guard draft.isReady else { return }
-        claim()
+        live.fitUnseen()
         do {
             try model.send(to: ref, on: machine)
             dialogs.failure = nil
@@ -466,7 +471,7 @@ private struct ConversationPage: View {
     private func run(_ command: AgentCommand) {
         let draft = draft
         let written = AgentView.isCommand(draft.text) ? draft.text : nil
-        claim()
+        live.fitUnseen()
         dialogs.run {
             try await machine.prompt(command.name, session: session.id)
             if draft.text == written { draft.text = "" }

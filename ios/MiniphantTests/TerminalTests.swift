@@ -112,6 +112,32 @@ struct TerminalCanvasTests {
     }
 }
 
+@MainActor
+struct LiveTerminalTests {
+    @Test func behindAConversationTheTerminalIsNotAsNarrowAsThePhone() async {
+        let live = LiveTerminal()
+        let screen = SizedScreen(noHandle: .init())
+        live.measured(ScreenSize(cols: 50, rows: 43))
+        await live.open({ _, _ in screen }, failed: { "\($0)" })
+        live.fitUnseen()
+        #expect(screen.size.cols >= 80)
+        #expect(screen.size.rows >= 43)
+        // Shown again, it has the phone's.
+        live.fit(true)
+        #expect(screen.size == ScreenSize(cols: 50, rows: 43))
+    }
+}
+
+/// Has the size it was given last.
+private final class SizedScreen: LiveScreen, @unchecked Sendable {
+    var size = ScreenSize(cols: 50, rows: 43)
+
+    override func fit(size: ScreenSize?) { if let size { self.size = size } }
+    override func state() -> TerminalState? {
+        TerminalState(cols: size.cols, rows: size.rows, typing: .plain, input: nil, agent: nil)
+    }
+}
+
 /// Has three lines when asked how many, and only the first when they are read.
 private final class ShrinkingScreen: LiveScreen, @unchecked Sendable {
     override func total() -> UInt32 { 3 }

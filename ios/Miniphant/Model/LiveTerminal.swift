@@ -103,6 +103,14 @@ final class LiveTerminal: TerminalTyping {
         screen?.fit(size: fits ? phone : nil)
     }
 
+    /// Behind a conversation nobody sees the terminal: it has the room the hub
+    /// needs to read what the agent draws, whatever fits this phone.
+    func fitUnseen() {
+        fits = false
+        let has = state.map { ScreenSize(cols: $0.cols, rows: $0.rows) }
+        screen?.fit(size: unseenSize(has: has))
+    }
+
     fileprivate func changed() {
         guard let screen else { return }
         let state = screen.state()
