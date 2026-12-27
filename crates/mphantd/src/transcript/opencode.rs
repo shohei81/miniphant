@@ -216,6 +216,8 @@ pub(super) struct Reading {
     path: PathBuf,
     session: String,
     db: Option<Connection>,
+    /// SQLite's count of what others changed, as of the last read.
+    version: Option<i64>,
     parts: Seen,
     errors: Seen,
     /// The parts that made a message, as many as are kept.
@@ -228,6 +230,7 @@ impl Reading {
             path,
             session,
             db: None,
+            version: None,
             parts: Seen::default(),
             errors: Seen::default(),
             shown: BTreeSet::new(),
@@ -246,6 +249,7 @@ impl Reading {
             path,
             session,
             db,
+            version,
             parts,
             errors,
             shown,
@@ -257,6 +261,13 @@ impl Reading {
             Some(db) => db,
             None => db.insert(open_read_only(path)?),
         };
+        // It tells of every session's changes, but costs no search for them.
+        let now: i64 = db
+            .prepare_cached("PRAGMA data_version")?
+            .query_row([], |row| row.get(0))?;
+        if *version == Some(now) {
+            return Ok(changes.read());
+        }
         // On the first read only the latest parts; afterwards
         // whatever changed.
         let latest = if parts.since == 0 {
@@ -264,6 +275,7 @@ impl Reading {
         } else {
             "p.time_updated, p.id"
         };
+        let at_once = most.saturating_mul(4);
         let mut rows = db
             .prepare_cached(&format!(
                 "{} WHERE p.session_id = ?1 AND p.time_updated >= ?2
@@ -274,11 +286,13 @@ impl Reading {
                 params![
                     session,
                     parts.since,
-                    i64::try_from(most.saturating_mul(4)).unwrap_or(i64::MAX)
+                    i64::try_from(at_once).unwrap_or(i64::MAX)
                 ],
                 PartRow::read,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        // The next read has more, though nothing changes meanwhile.
+        let is_behind = rows.len() == at_once;
         rows.sort_by(|a, b| a.place.cmp(&b.place));
         let failures: Vec<(String, i64, i64, String)> = db
             .prepare_cached(
@@ -354,6 +368,75 @@ impl Reading {
             }
             errors.read(&id, updated);
         }
+        *version = (!is_behind).then_some(now);
         Ok(changes.read())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::ffi;
+
+    use super::super::tests::scratch;
+    use super::*;
+
+    /// How many pages of the database were looked at so far.
+    fn pages(reading: &Reading) -> i32 {
+        let db = reading.db.as_ref().unwrap();
+        let (mut now, mut most) = (0, 0);
+        // SAFETY: the connection is open, and only this thread has it.
+        let told = unsafe {
+            let hits = ffi::SQLITE_DBSTATUS_CACHE_HIT;
+            ffi::sqlite3_db_status(db.handle(), hits, &mut now, &mut most, 0)
+        };
+        assert_eq!(told, ffi::SQLITE_OK);
+        now
+    }
+
+    #[test]
+    fn a_conversation_is_searched_only_once_something_changed() {
+        let dir = scratch("opencode-idle");
+        let path = dir.join("opencode.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            r#"PRAGMA journal_mode=WAL;
+            CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER,
+              time_updated INTEGER, data TEXT);
+            CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT,
+              time_created INTEGER, time_updated INTEGER, data TEXT);
+            INSERT INTO message VALUES ('m', 's', 1, 1, '{"role":"assistant"}');"#,
+        )
+        .unwrap();
+        let mut reading = Reading::new(path, "s".to_owned());
+        let mut transcript = Transcript::default();
+        let mut read = || {
+            let Read::Changed(messages) = reading.read(&mut transcript).unwrap() else {
+                panic!("nothing was taken out");
+            };
+            let texts: Vec<String> = messages.into_iter().map(|message| message.text).collect();
+            (texts, pages(&reading))
+        };
+        let (_, mut before) = read();
+        for id in 1..=3 {
+            db.execute(
+                r#"INSERT INTO part VALUES (?1, 'm', 's', 2, 2, '{"type":"text","text":"said"}')"#,
+                [id],
+            )
+            .unwrap();
+            let (texts, now) = read();
+            assert_eq!(texts, ["said"]);
+            let searched = now - before;
+            let (texts, after) = read();
+            assert!(texts.is_empty());
+            // The first page has the count of changes.
+            assert!(
+                searched > 1 && after - now <= 1,
+                "{searched}, {}",
+                after - now
+            );
+            before = after;
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
