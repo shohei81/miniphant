@@ -11,6 +11,8 @@ use futures_util::future::join_all;
 use mphant_protocol::Changes;
 use tokio::process::Command;
 
+use crate::worktree::git_in;
+
 /// How long a folder's reading stands. A busy agent's session
 /// changes many times a second; a branch switched meanwhile shows on
 /// the next change after this.
@@ -164,11 +166,8 @@ pub async fn place(cwd: &str) -> Option<Place> {
 
 /// Runs `git` in `cwd`, to read only.
 async fn ask_git(cwd: &str, args: &[&str]) -> Option<Output> {
-    Command::new("git")
-        .args(["-C", cwd])
+    Command::from(git_in(Path::new(cwd)))
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .output()

@@ -121,7 +121,7 @@ impl Hub {
         Self::run(home, &mut mphd).await
     }
 
-    async fn run(home: &Home, mphd: &mut Command) -> Self {
+    pub async fn run(home: &Home, mphd: &mut Command) -> Self {
         let told = home.0.join("listen");
         let _ = fs::remove_file(&told);
         let log = fs::File::options()

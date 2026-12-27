@@ -1053,6 +1053,28 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 #[tokio::test]
+async fn a_hub_whose_path_has_no_git_still_tells_repository_and_branch() {
+    let home = Home::new("no-git");
+    let repo = home.project();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    // All it finds by name is what it asks for the machine's name.
+    let path = home.user().join("bin");
+    std::os::unix::fs::symlink("/bin/hostname", path.join("hostname")).unwrap();
+    let mut mphd = home.mphd();
+    mphd.env("MPHANT_LISTEN", "127.0.0.1:0").env("PATH", path);
+    let hub = Hub::run(&home, &mut mphd).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&repo, None).await;
+    laptop
+        .until("the branch", |d| {
+            d.session(&session).is_some_and(|s| {
+                s.repo.as_deref() == Some("proj") && s.branch.as_deref() == Some("main")
+            })
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_session_shows_its_files_and_what_a_turn_changed() {
     let home = Home::new("worktree");
     let repo = home.project();

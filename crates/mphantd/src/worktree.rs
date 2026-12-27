@@ -369,7 +369,8 @@ fn git_bin() -> &'static Path {
     })
 }
 
-fn git_in(dir: &Path) -> Command {
+/// A `git` that runs in `dir` and takes no locks it can do without.
+pub fn git_in(dir: &Path) -> Command {
     let mut git = Command::new(git_bin());
     git.arg("-C")
         .arg(dir)
