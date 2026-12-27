@@ -406,7 +406,10 @@ and the branch, or the icon and path of the text; `+18 −8` of the working tree
 `added` and `danger`. At the right the keys typed so far, those of the moment, the
 attention dot with how many sessions wait and the keys that lead to the next, the place
 in the text. A message takes the place of the segments, an error with `circle-alert` in
-danger. A search or a new name is typed in this line.
+danger. A search or a new name is typed in this line. For the pointer, the branch with
+what changed is one button to the changes, and at the very end stand two of 24 with
+icons of 14, `tertiary`, under the pointer `ink`: `columns` splits to the right, which a
+single window has no head for, and `ellipsis` lists every command.
 
 **Keys of the moment.** Four or five in the status line, 14 apart: the key in its cap,
 6, then one word for what it does, both `tertiary`. The way back is first; the one out

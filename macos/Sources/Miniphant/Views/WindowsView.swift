@@ -29,7 +29,8 @@ struct WindowsView: View {
                 mode: setsUp ? .program : shown.mode, prompt: shown.prompt,
                 detailIcon: shown.sidebar.focused
                     ? nil : shown.windows.first(where: \.focused)?.view.icon,
-                onType: desk.typed, onRun: desk.run)
+                onType: desk.typed, key: desk.keys(of:),
+                onRun: { setsUp ? model.closeSetUp() : desk.run($0) })
         }
         .overlay(alignment: .bottom) {
             if !shown.hints.isEmpty {
@@ -46,7 +47,8 @@ struct WindowsView: View {
             waitingKey: "",
             moment: [
                 DeskMomentKey(
-                    shown: "⌃w c", text: lang.t("close", "閉じる"), command: "", back: true)
+                    shown: "⌃w c", text: lang.t("close", "閉じる"),
+                    command: "window.close", back: true)
             ], message: nil)
     }
 

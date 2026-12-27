@@ -13,7 +13,10 @@ struct DeskStatusView: View {
     /// Of what the focused window shows beside a session's own screen.
     let detailIcon: String?
     let onType: (String) -> Void
-    /// A click on a key, or on the sessions that wait, by the command.
+    /// The key of a command, for the tooltips.
+    var key: (String) -> String? = { _ in nil }
+    /// A click on a key, the branch, the sessions that wait or a button at the
+    /// end, by the command.
     let onRun: (String) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
@@ -54,8 +57,20 @@ struct DeskStatusView: View {
                         .foregroundStyle(theme.secondary)
                         .fixedSize()
                 }
+                // What a window alone in its tab has no head for, and all the rest.
+                HStack(spacing: 0) {
+                    EndButton(
+                        icon: .columns, says: lang.t("Split to the right", "右に分割"),
+                        key: key("window.vsplit")
+                    ) { onRun("window.vsplit") }
+                    EndButton(
+                        icon: .ellipsis, says: lang.t("Everything one can do", "すべてのコマンド"),
+                        key: key("help.commands")
+                    ) { onRun("help.commands") }
+                }
+                .padding(.leading, -Space.x6)
             }
-            .padding(.trailing, Space.x12)
+            .padding(.trailing, Space.x6)
             .frame(maxHeight: .infinity)
         }
         .frame(height: Self.height)
@@ -142,20 +157,38 @@ struct DeskStatusView: View {
                         Text(status.detail).truncationMode(.middle)
                     }
                 }
-                if let branch = status.branch {
-                    HStack(spacing: Space.x6) {
-                        Icon(.gitBranch, size: Size.smallIcon, label: lang.t("Branch", "ブランチ"))
-                        Text(branch).truncationMode(.middle)
-                    }
-                    .accessibilityElement(children: .combine)
+                if status.branch != nil || status.added != nil || status.removed != nil {
+                    changes
                 }
-                LineCounts(added: status.added, removed: status.removed)
-                    .fixedSize()
             }
             .font(TextStyle.detail.font())
             .foregroundStyle(theme.secondary)
             .lineLimit(1)
         }
+    }
+
+    /// The branch and how much changed there: a click shows what.
+    private var changes: some View {
+        let words = lang.t("Show the changes", "変更を表示")
+        return Button {
+            onRun("diff.show")
+        } label: {
+            HStack(spacing: Space.x14) {
+                if let branch = status.branch {
+                    HStack(spacing: Space.x6) {
+                        Icon(.gitBranch, size: Size.smallIcon, label: lang.t("Branch", "ブランチ"))
+                        Text(branch).truncationMode(.middle)
+                    }
+                }
+                LineCounts(added: status.added, removed: status.removed)
+                    .fixedSize()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help([words, key("diff.show")].compactMap { $0 }.joined(separator: "  "))
+        .accessibilityHint(words)
     }
 
     private var waiting: some View {
@@ -182,6 +215,31 @@ struct DeskStatusView: View {
         .buttonStyle(.plain)
         .help(words)
         .accessibilityLabel(words)
+    }
+}
+
+/// A quiet button at the end of the status line, for whoever has a pointer.
+private struct EndButton: View {
+    let icon: Glyph
+    let says: String
+    let key: String?
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Icon(icon, size: Size.smallIcon)
+                .foregroundStyle(hovered ? theme.ink : theme.tertiary)
+                .frame(width: Space.x24)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovered = $0 }
+        .help([says, key].compactMap { $0 }.joined(separator: "  "))
+        .accessibilityLabel(says)
     }
 }
 
