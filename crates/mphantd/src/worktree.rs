@@ -3,17 +3,20 @@
 //! index or its refs; a snapshot only adds objects to the repository, as
 //! `git stash create` does.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
+use std::iter;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
 use mphant_protocol::{
     Changes, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, Hunk, MAX_FILE_BYTES,
-    MAX_FOLDER_ENTRIES,
+    MAX_FOLDER_ENTRIES, hex,
 };
 
 /// How much of a diff is read; the files past it read as too large.
@@ -131,11 +134,26 @@ impl Reader {
             if in_git(&target) {
                 bail!("this device may only watch: it sees nothing of git's own files");
             }
-            if is_ignored(&root, &target) {
+            if !ignored_below(&root, iter::once(target.as_path())).is_empty() {
                 bail!("this device may only watch: it sees no files that git ignores");
             }
         }
         Ok(target)
+    }
+
+    /// Those of `files`, links resolved, in the folder [`Reader::root`] gave
+    /// that [`Reader::path`] refuses for what git says of them.
+    pub fn refused<'a>(
+        &self,
+        root: &Path,
+        files: impl Iterator<Item = &'a Path> + Clone,
+    ) -> HashSet<&'a Path> {
+        if self.control {
+            return HashSet::new();
+        }
+        let ignored = ignored_below(root, files.clone());
+        let hidden = |file: &Path| file.ancestors().any(|on_way| ignored.contains(on_way));
+        files.filter(|file| in_git(file) || hidden(file)).collect()
     }
 
     /// The file at the absolute `path`, for a device that may read any.
@@ -165,43 +183,50 @@ impl Reader {
     }
 }
 
+/// Whether a file or folder of this `name` is git's own, also where the disk
+/// takes `.GIT` for the same.
+pub fn is_git(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
 fn in_git(path: &Path) -> bool {
-    path.components()
-        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    path.components().any(|part| is_git(part.as_os_str()))
 }
 
 fn in_repository(folder: &Path) -> bool {
     folder.ancestors().any(|above| above.join(".git").exists())
 }
 
-/// Whether git ignores `target`, or a folder it is in, below `root`: by the
-/// rules of each repository on the way. So it is, too, where git cannot tell.
-fn is_ignored(root: &Path, target: &Path) -> bool {
-    let mut below = target;
-    let within = in_repository(root);
-    for folder in target.ancestors().skip(1) {
-        if !folder.starts_with(root) {
-            break;
+/// What hides `targets`, below `root`: those that git ignores, and the
+/// repositories they are in where one further up ignores these. Each
+/// repository on the way is asked by its own rules, and where git cannot tell
+/// everything counts as ignored.
+fn ignored_below<'a>(root: &Path, targets: impl Iterator<Item = &'a Path>) -> HashSet<&'a Path> {
+    let mut repositories = HashMap::from([(root, in_repository(root))]);
+    let mut asked: HashMap<&Path, HashSet<&Path>> = HashMap::new();
+    for target in targets {
+        let mut below = target;
+        for folder in target.ancestors().skip(1) {
+            if !folder.starts_with(root) {
+                break;
+            }
+            let is_one = repositories
+                .entry(folder)
+                .or_insert_with(|| folder.join(".git").exists());
+            if *is_one {
+                asked.entry(folder).or_default().insert(below);
+                below = folder;
+            }
         }
-        let asked = match folder == root {
-            true => within,
-            false => folder.join(".git").exists(),
-        };
-        if !asked {
-            continue;
-        }
-        let status = git_in(folder)
-            .args(["check-ignore", "-q", "--"])
-            .arg(below)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if !status.is_ok_and(|status| status.code() == Some(1)) {
-            return true;
-        }
-        below = folder;
     }
-    false
+    let mut hidden = HashSet::new();
+    for (repository, mut paths) in asked {
+        if let Some(ignored) = ignored(repository, paths.iter().map(|path| path.as_os_str())) {
+            paths.retain(|path| ignored.contains(path.as_os_str()));
+        }
+        hidden.extend(paths);
+    }
+    hidden
 }
 
 /// `~` or `~/...` as the user's home, which some sessions record instead of
@@ -242,7 +267,7 @@ pub fn list(reader: &Reader, cwd: &str, path: &str) -> Result<(Vec<FileEntry>, b
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if name == ".git" {
+        if is_git(name.as_ref()) {
             continue;
         }
         let Ok(file_type) = entry.file_type() else {
@@ -259,12 +284,13 @@ pub fn list(reader: &Reader, cwd: &str, path: &str) -> Result<(Vec<FileEntry>, b
         };
         entries.push(FileEntry { name, kind, size });
     }
-    let ignored = match ignored(&folder, &entries) {
+    let names = entries.iter().map(|entry| OsStr::new(&entry.name));
+    let ignored = match ignored(&folder, names) {
         Some(ignored) => ignored,
         None if reader.control || !in_repository(&folder) => HashSet::new(),
         None => bail!("git cannot tell what it ignores here"),
     };
-    entries.retain(|e| !ignored.contains(&e.name));
+    entries.retain(|e| !ignored.contains(OsStr::new(&e.name)));
     entries.sort_by(|a, b| {
         (a.kind != FileKind::Folder)
             .cmp(&(b.kind != FileKind::Folder))
@@ -286,9 +312,9 @@ fn kind_of(path: &Path) -> (FileKind, Option<u64>) {
     }
 }
 
-/// The names among `entries` of `folder` that git ignores. `None` when it
-/// cannot tell, as outside a repository.
-fn ignored(folder: &Path, entries: &[FileEntry]) -> Option<HashSet<String>> {
+/// Those of `paths`, absolute or in `folder`, that git ignores by the rules of
+/// the repository `folder` is in. `None` when it cannot tell, as outside one.
+fn ignored<'a>(folder: &Path, paths: impl Iterator<Item = &'a OsStr>) -> Option<HashSet<OsString>> {
     let run = || -> Option<Vec<u8>> {
         let mut child = git_in(folder)
             .args(["check-ignore", "-z", "--stdin"])
@@ -298,21 +324,22 @@ fn ignored(folder: &Path, entries: &[FileEntry]) -> Option<HashSet<String>> {
             .spawn()
             .ok()?;
         let mut stdin = child.stdin.take()?;
-        let names: Vec<u8> = entries
-            .iter()
-            .flat_map(|e| e.name.bytes().chain([0]))
-            .collect();
+        let mut asked = Vec::new();
+        for path in paths {
+            asked.extend_from_slice(path.as_bytes());
+            asked.push(0);
+        }
         // Written beside the reading: git answers while it reads.
-        let writer = std::thread::spawn(move || stdin.write_all(&names));
+        let writer = std::thread::spawn(move || stdin.write_all(&asked));
         let output = child.wait_with_output().ok()?;
         let _ = writer.join();
         matches!(output.status.code(), Some(0 | 1)).then_some(output.stdout)
     };
-    let names = run()?;
-    let names = names.split(|b| *b == 0).filter(|name| !name.is_empty());
+    let ignored = run()?;
+    let ignored = ignored.split(|b| *b == 0).filter(|path| !path.is_empty());
     Some(
-        names
-            .map(|name| String::from_utf8_lossy(name).into_owned())
+        ignored
+            .map(|path| OsStr::from_bytes(path).to_owned())
             .collect(),
     )
 }
@@ -411,40 +438,44 @@ pub fn head(cwd: &str) -> Result<String> {
 /// does not ignore included, and returns its tree. The repository's index
 /// is copied, not touched, so only changed files are read again.
 pub fn snapshot(cwd: &str) -> Result<String> {
-    static TAKEN: AtomicU64 = AtomicU64::new(0);
     let index = git(
         cwd,
         None,
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
     )?;
-    let copy = std::env::temp_dir().join(format!(
-        "mphd-index-{}-{}",
-        std::process::id(),
-        TAKEN.fetch_add(1, Ordering::Relaxed)
-    ));
-    struct Removed(PathBuf);
-    impl Drop for Removed {
+    struct Private(PathBuf);
+    impl Drop for Private {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
-    let copy = Removed(copy);
-    // A repository without a commit may have no index yet, and a copy left
-    // from an interrupted run may be empty: either way start from none.
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).context("no system randomness")?;
+    let folder = std::env::temp_dir().join(format!("mphd-index-{}", hex::encode(&random)));
+    // Everybody may look into the system's folder, and git writes an index
+    // for all to read.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .with_context(|| format!("cannot create {}", folder.display()))?;
+    let folder = Private(folder);
+    let copy = folder.0.join("index");
+    // A repository without a commit may have no index yet, and one an
+    // interrupted run left may be empty: either way start from none.
     if let Ok(meta) = std::fs::metadata(&index)
         && meta.len() > 0
-        && std::fs::copy(&index, &copy.0).is_err()
+        && std::fs::copy(&index, &copy).is_err()
     {
-        let _ = std::fs::remove_file(&copy.0);
+        let _ = std::fs::remove_file(&copy);
     }
-    let added = git(cwd, Some(&copy.0), &["add", "-A", "--", "."]);
+    let added = git(cwd, Some(&copy), &["add", "-A", "--", "."]);
     if added.is_err() {
         // A corrupted copy is no use; read the tree without it.
-        let _ = std::fs::remove_file(&copy.0);
-        git(cwd, Some(&copy.0), &["add", "-A", "--", "."])
+        let _ = std::fs::remove_file(&copy);
+        git(cwd, Some(&copy), &["add", "-A", "--", "."])
             .with_context(|| format!("could not read the working tree of `{cwd}`"))?;
     }
-    git(cwd, Some(&copy.0), &["write-tree"])
+    git(cwd, Some(&copy), &["write-tree"])
 }
 
 /// How many files under `cwd` differ between two trees.

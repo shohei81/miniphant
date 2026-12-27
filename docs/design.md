@@ -144,11 +144,12 @@ writes down itself, and its terminal is always one key away.
   read what a list leaves out and fetch a file by an absolute path. Nobody reads
   in the hub's own folder, where the keys are, except what was uploaded.
 - **For a device that may only watch** what a list leaves out cannot be read by
-  name either. It gets no files, searches or changes at all of a session that
-  works in the home folder or above it, in a dot folder of it such as `~/.ssh`,
-  in a Mac's `~/Library` outside its cloud folders, or in the system's `/etc`
-  and `/root`. Where git fails, everything counts as ignored. It does see every
-  terminal and conversation, with whatever is shown there.
+  name either, and a search finds only what can. It gets no files, searches or
+  changes at all of a session that works in the home folder or above it, in a dot
+  folder of it such as `~/.ssh`, in a Mac's `~/Library` outside its cloud folders,
+  or in the system's `/etc` and `/root`. Where git fails, everything counts as
+  ignored. It does see every terminal and conversation, with whatever is shown
+  there.
 - **Search**: file names loosely, text by line, at most 500 results, stopped
   when the device asks anew.
 - **Changes**: `git diff` against `HEAD`, untracked files included, or what

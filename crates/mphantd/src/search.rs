@@ -15,7 +15,7 @@ use grep_searcher::{BinaryDetection, SearcherBuilder, Sink, SinkMatch};
 use ignore::WalkBuilder;
 use mphant_protocol::{MAX_FOUND, TextMatch};
 
-use crate::worktree::Reader;
+use crate::worktree::{Reader, is_git};
 
 /// The most files looked at, for a session that works in a folder as large
 /// as the home folder.
@@ -38,9 +38,13 @@ fn cancelled(flag: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-/// Hands every file in `root` to `each`, by name, with its path relative to
-/// `root` and whether it is a link, until `each` says to stop. Returns
-/// whether there were more than [`MAX_FILES`].
+/// Files found before the first are handed on. It doubles each time, as git is
+/// asked of all of them at once for a device that may only watch.
+const AT_FIRST: usize = 512;
+
+/// Hands every file in `root` the device may read to `each`, by name, with its
+/// path relative to `root` and whether it is a link, until `each` says to stop.
+/// Returns whether there were more than [`MAX_FILES`].
 fn walk(
     reader: &Reader,
     root: &Path,
@@ -48,41 +52,57 @@ fn walk(
     mut each: impl FnMut(&str, bool) -> bool,
 ) -> Result<bool> {
     let hidden = reader.clone();
-    let files = WalkBuilder::new(root)
+    // A folder that cannot be read does not end the search.
+    let mut files = WalkBuilder::new(root)
         .hidden(false)
         .ignore(false)
         .follow_links(false)
         .sort_by_file_name(Ord::cmp)
-        .filter_entry(move |entry| entry.file_name() != ".git" && !hidden.is_hubs(entry.path()))
-        .build();
+        .filter_entry(move |entry| !is_git(entry.file_name()) && !hidden.is_hubs(entry.path()))
+        .build()
+        .flatten()
+        .take_while(|_| !flag.load(Ordering::Relaxed))
+        .filter_map(|entry| {
+            let kind = entry.file_type()?;
+            if kind.is_file() {
+                return Some((entry.into_path(), None));
+            }
+            let target = kind
+                .is_symlink()
+                .then(|| entry.path().canonicalize().ok())??;
+            let there = target.starts_with(root) && !reader.is_hubs(&target) && target.is_file();
+            there.then(|| (entry.into_path(), Some(target)))
+        });
     let mut looked = 0;
-    // A folder that cannot be read does not end the search.
-    for entry in files.flatten() {
+    let mut at_once = AT_FIRST;
+    loop {
+        let some: Vec<(PathBuf, Option<PathBuf>)> = files.by_ref().take(at_once).collect();
         cancelled(flag)?;
-        let Some(kind) = entry.file_type() else {
-            continue;
-        };
-        let link = kind.is_symlink();
-        let there = kind.is_file()
-            || link
-                && entry.path().canonicalize().is_ok_and(|target| {
-                    target.starts_with(root) && !reader.is_hubs(&target) && target.is_file()
-                });
-        if !there {
-            continue;
+        if some.is_empty() {
+            return Ok(false);
         }
-        let Some(path) = entry.path().strip_prefix(root).ok().and_then(Path::to_str) else {
-            continue;
-        };
-        if looked == MAX_FILES {
-            return Ok(true);
+        at_once *= 2;
+        fn real((path, target): &(PathBuf, Option<PathBuf>)) -> &Path {
+            target.as_ref().unwrap_or(path)
         }
-        looked += 1;
-        if !each(path, link) {
-            break;
+        let refused = reader.refused(root, some.iter().map(real));
+        for file in &some {
+            let (path, target) = file;
+            if refused.contains(real(file)) {
+                continue;
+            }
+            let Some(path) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+                continue;
+            };
+            if looked == MAX_FILES {
+                return Ok(true);
+            }
+            looked += 1;
+            if !each(path, target.is_some()) {
+                return Ok(false);
+            }
         }
     }
-    Ok(false)
 }
 
 /// The files in the folder `cwd` whose path matches `query` as
@@ -405,6 +425,79 @@ mod tests {
         assert_eq!(found(&dir.join("src"), ""), ["main.rs"]);
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn a_device_that_may_only_watch_finds_only_what_it_may_read() {
+        let dir = folder(
+            "watch",
+            &[
+                (".gitignore", ".env\n"),
+                (".env", "needle ignored\n"),
+                (
+                    "mine.txt",
+                    "needle ignored by this repository's own rules\n",
+                ),
+                ("rules", "mine.txt\nrules\n"),
+                ("a.txt", "needle\n"),
+                ("dep/b.txt", "needle in another repository\n"),
+            ],
+        );
+        let git = |at: &str, args: &[&str]| {
+            let git = Command::new("git")
+                .arg("-C")
+                .arg(dir.join(at))
+                .args(args)
+                .status();
+            assert!(git.unwrap().success(), "git {args:?}");
+        };
+        git("", &["init", "-q"]);
+        git("dep", &["init", "-q"]);
+        let rules = dir.join("rules");
+        git(
+            "",
+            &["config", "core.excludesFile", rules.to_str().unwrap()],
+        );
+        for (to, at) in [(".env", "env"), (".git/config", "conf"), ("a.txt", "z")] {
+            std::os::unix::fs::symlink(to, dir.join(at)).unwrap();
+        }
+
+        let watch = Reader::new(Path::new("/no/hub"), Path::new("/no/home"), false);
+        let cwd = dir.to_str().unwrap();
+        let names = || files(&watch, cwd, "", 100, &GO).unwrap().0;
+        let holds = || {
+            let (lines, _) = text(&watch, cwd, "needle", 100, &GO).unwrap();
+            lines.into_iter().map(|m| m.path).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), [".gitignore", "a.txt", "dep/b.txt", "z"]);
+        assert_eq!(holds(), ["a.txt", "dep/b.txt"]);
+
+        // Where git cannot tell what it ignores, everything is.
+        fs::write(dir.join("dep/.git/config"), "[core\n").unwrap();
+        assert_eq!(names(), [".gitignore", "a.txt", "z"]);
+        assert_eq!(holds(), ["a.txt"]);
+        fs::write(dir.join(".git/config"), "[core\n").unwrap();
+        assert_eq!(names(), Vec::<String>::new());
+        assert_eq!(holds(), Vec::<String>::new());
+        assert!(found(&dir, "").contains(&"a.txt".to_owned()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gits_own_files_are_left_out_however_their_folder_is_written() {
+        let dir = folder(
+            "case",
+            &[(".GIT/config", "needle\n"), ("a.txt", "needle\n")],
+        );
+        assert_eq!(found(&dir, ""), ["a.txt"]);
+        assert_eq!(
+            lines(&dir, "needle"),
+            [("a.txt".into(), 1, "needle".into())]
+        );
+        let (listed, _) = crate::worktree::list(&any(), dir.to_str().unwrap(), "").unwrap();
+        let listed: Vec<_> = listed.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(listed, ["a.txt"]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

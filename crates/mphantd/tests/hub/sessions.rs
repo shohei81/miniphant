@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -1072,6 +1073,40 @@ async fn a_hub_whose_path_has_no_git_still_tells_repository_and_branch() {
             })
         })
         .await;
+}
+
+#[tokio::test]
+async fn others_on_the_machine_do_not_see_what_is_read_of_a_repository() {
+    let home = Home::new("shared-tmp");
+    let repo = home.project();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    // Git runs this for each file it reads, with the index it uses.
+    let seen = home.user().join("seen");
+    let spy = format!(
+        "ls -ld \"$(dirname \"$GIT_INDEX_FILE\")\" > '{}'; cat",
+        seen.display()
+    );
+    git(&repo, &["config", "filter.spy.clean", &spy]);
+    std::fs::write(repo.join(".gitattributes"), "*.txt filter=spy\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    // A folder for temporary files that everybody has, as on Linux.
+    let shared = home.user().join("tmp");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let mut mphd = home.mphd();
+    mphd.env("MPHANT_LISTEN", "127.0.0.1:0")
+        .env("TMPDIR", &shared);
+    let hub = Hub::run(&home, &mut mphd).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&repo, None).await;
+    laptop.attach(&session, None).await;
+    laptop
+        .until("the changes", |d| {
+            d.session(&session).is_some_and(|s| s.changes.is_some())
+        })
+        .await;
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.starts_with("drwx------"), "{seen}");
 }
 
 #[tokio::test]
