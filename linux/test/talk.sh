@@ -54,7 +54,7 @@ say "ask long"
 key Return
 shows "it asks" "$(either "May the agent do this?" 実行してよいですか)"
 shot asks-long 1
-xdotool windowsize "$window" 1400 1300
+xdotool windowsize "$window" 1100 1300
 sleep 2
 shows "the card says how much is below" "$(either " more lines" あと)"
 shot asks-long-narrow
