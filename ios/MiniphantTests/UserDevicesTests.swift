@@ -259,7 +259,7 @@ final class MadeUpCircle: CircleProtocol, @unchecked Sendable {
     func join(number: UInt64) { done.append("join \(number)") }
     func decline(number: UInt64) { done.append("decline \(number)") }
     func goesWith(deviceId: String) -> [CircleDevice] { [] }
-    func removeDevice(deviceId: String, keep: [String], itsMachine: Bool) {}
+    func removeDevice(deviceId: String, keep: [String], itsMachine: Bool) throws {}
     func removeMachine(machineId: String) {}
     func leave() async {}
     func attach(hub: Hub) {}

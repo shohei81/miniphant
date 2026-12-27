@@ -332,12 +332,20 @@ impl Circle {
     }
 
     /// Removes a device from every machine, with those that go with it but for
-    /// `keep`; with `its_machine` the machine it runs on, too.
-    pub fn remove_device(&self, device_id: String, keep: Vec<String>, its_machine: bool) {
+    /// `keep`; with `its_machine` the machine it runs on, too. Fails when the
+    /// device is one of them still: the user has to know.
+    pub fn remove_device(
+        &self,
+        device_id: String,
+        keep: Vec<String>,
+        its_machine: bool,
+    ) -> Result<(), HubError> {
         let keep: Vec<Id> = keep.iter().filter_map(|id| id.parse().ok()).collect();
-        if let Ok(id) = device_id.parse() {
-            self.0.remove_device(id, &keep, its_machine);
-        }
+        let removed = match device_id.parse() {
+            Ok(id) => self.0.remove_device(id, &keep, its_machine),
+            Err(()) => Err("this is no device".into()),
+        };
+        removed.map_err(|message| HubError::Refused { message })
     }
 
     /// Takes the machine from all of the user's devices.

@@ -988,6 +988,24 @@ mod tests {
     }
 
     #[test]
+    fn no_address_has_all_the_turns_of_those_that_say_they_are_the_users() {
+        let home = std::env::temp_dir().join(format!("mphantd-entering-{}", std::process::id()));
+        store::create_private_dir(&home).unwrap();
+        let identity = crate::identity::Identity::load_or_create(&home).unwrap();
+        let peer = Peer::new(TlsAcceptor::from(
+            identity.server_config_for_peers().unwrap(),
+        ));
+        let (one, other) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        let first = peer.entering(one).unwrap();
+        let _second = peer.entering(one).unwrap();
+        assert!(peer.entering(one).is_err());
+        assert!(peer.entering(other).is_ok());
+        drop(first);
+        assert!(peer.entering(one).is_ok());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn more_invitations_than_anybody_needs_close_the_oldest() {
         let mut open = Invitations::default();
         for n in 0..=MAX_INVITATIONS as u8 {

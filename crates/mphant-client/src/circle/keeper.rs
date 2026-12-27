@@ -759,8 +759,26 @@ impl Inner {
             }
             (state.id(), digest)
         };
-        let Ok(Ok(theirs)) = client.compare(id, digest.clone(), None).await else {
-            return None;
+        let theirs = match client.compare(id, digest.clone(), None).await {
+            Ok(Ok(theirs)) => theirs,
+            // It knows more than it can say: who is gone makes room there.
+            Ok(Err(_)) => {
+                let gone = {
+                    let state = self.state();
+                    let gives = state.is_shared(&hub) || state.own.hub == Some(hub);
+                    let book = state.saved.book.as_ref().filter(|_| gives)?;
+                    (state.id(), book.digest(), book.removals())
+                };
+                let (id, digest, gone) = gone;
+                match client.compare(id, digest, Some(gone)).await {
+                    Ok(Ok(Some(theirs))) => {
+                        self.answered(hub, &theirs);
+                        return Some(FIRST_UNHEARD);
+                    }
+                    _ => return Some(SLOWEST_UNHEARD),
+                }
+            }
+            Err(_) => return None,
         };
         let Some(theirs) = theirs else {
             self.in_step(hub, true, digest);
@@ -1397,17 +1415,24 @@ impl Circle {
     }
 
     /// Removes a device everywhere, and those that came in through it but for
-    /// `keep`; with `its_machine` the machine it runs on, too.
-    pub fn remove_device(&self, id: Id, keep: &[Id], its_machine: bool) {
+    /// `keep`; with `its_machine` the machine it runs on, too. Says why when it
+    /// is one of them still.
+    pub fn remove_device(&self, id: Id, keep: &[Id], its_machine: bool) -> Result<(), String> {
         let device = &self.0.device;
         self.0.change(|state| {
             let machines = state.logins.clone();
             let (me, book) = state.signer(device);
             if id == me.id() {
-                return;
+                return Err("this device leaves the others instead".into());
             }
             let hub = book.card(&id).and_then(|card| card.hub);
             let taken = book.remove(me, id, keep, &machines, now());
+            if book.is_member(&id) {
+                return Err(
+                    "this device removed too many already; remove it on another one of yours"
+                        .into(),
+                );
+            }
             if let Some(hub) = hub.filter(|_| its_machine) {
                 book.say(me, What::MachineGone { hub }, now());
             }
@@ -1422,7 +1447,8 @@ impl Circle {
                 let to_revoke = state.saved.to_revoke.entry(hub).or_default();
                 to_revoke.extend(&logins);
             }
-        });
+            Ok(())
+        })
     }
 
     /// Takes a machine from every device.

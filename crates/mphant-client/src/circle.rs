@@ -15,7 +15,7 @@ pub use keeper::{
     Circle, CircleDevice, CircleMachine, CircleSink, Joining, Newcomer, OwnDevice, Sharing,
 };
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use aws_lc_rs::rand;
@@ -46,13 +46,20 @@ const MAX_BYTES: usize = 192 * 1024;
 /// The most removals of ids nobody has heard of, by one author and in all.
 const MAX_UNHEARD: usize = 32;
 const MAX_UNHEARD_IN_ALL: usize = 128;
-/// The most that is kept of what those said who are out.
+/// The most that is kept of what those said who are out, and its size.
 const MAX_BEFORE: usize = 256;
+const MAX_BEFORE_BYTES: usize = 128 * 1024;
 const MAX_MEMBERS: usize = 32;
 const MAX_MACHINES: usize = 64;
 /// The most removals by one author when there are many, and how many that is.
 const MAX_GONE_BY_ONE: usize = 32;
 const MANY_GONE: usize = 256;
+/// The most that is kept of the removals by those who left.
+const MAX_GONE_BY_LEFT: usize = 128;
+/// The longest removal, as JSON: one without anything beside is shorter.
+const MAX_GONE_SIZE: usize = 400;
+/// The most removals by others that one signs anew for whom it came by.
+const MAX_ANEW: usize = 16;
 /// The most that are remembered as out whom no entry names any more.
 const MAX_OUT: usize = 1024;
 /// The most that is looked at of what somebody hands over at once: more than
@@ -158,9 +165,11 @@ impl Kept {
             What::Member { id, .. } => *id != entry.by,
             _ => true,
         };
+        let size = serde_json::to_string(entry).map_or(0, |json| json.len() + 1);
+        let fine = fine && !(matches!(what, What::Gone { .. }) && size > MAX_GONE_SIZE);
         fine.then(|| Self {
             hash: hash(entry),
-            size: serde_json::to_string(entry).map_or(0, |json| json.len() + 1),
+            size,
             entry: entry.clone(),
             at,
             what,
@@ -684,12 +693,17 @@ impl Book {
             let latest = now.filter(|now| then.is_none_or(|then| then.hash != now.hash));
             anew.extend(latest.map(|kept| (kept.what.clone(), kept.at)));
         }
+        // Only of whom somebody may still find by the word of one that stays, or
+        // because it was there first: the others have no way back.
+        let first = self.came_by(&me.id());
         for (id, out) in self.out.iter().filter(|(_, out)| out.known) {
-            let says_so = |book: &Self| {
-                let mut entries = book.entries.iter();
-                entries.any(|((by, slot), _)| *slot == Slot::Gone(*id) && book.stands(by))
+            let said_by_one_of = |book: &Self, slot: Slot| {
+                let mut entries = book.entries.keys();
+                entries.any(|(by, its)| *its == slot && book.stands(by))
             };
-            if says_so(self) && !says_so(&then) {
+            let says_so = |book: &Self| said_by_one_of(book, Slot::Gone(*id));
+            let can_be_found = first.contains(id) || said_by_one_of(&then, Slot::Member(*id));
+            if says_so(self) && !says_so(&then) && can_be_found {
                 let login = out.logins.first().copied();
                 anew.push((What::Gone { id: *id, login }, now));
             }
@@ -697,6 +711,29 @@ impl Book {
         let anew = anew.into_iter();
         let anew = anew.filter_map(|(what, at)| Kept::read(&me.say(at, what)));
         self.merge(anew.chain(gone).collect())
+    }
+
+    /// By whose word `id` came, and they themselves, however long ago: the first
+    /// word first, and no more than [`MAX_ANEW`].
+    fn came_by(&self, id: &Id) -> BTreeSet<Id> {
+        let mut found = BTreeSet::new();
+        let mut next = VecDeque::from([*id]);
+        while let Some(id) = next.pop_front() {
+            let words = self.entries.values();
+            let mut words: Vec<&Kept> = words
+                .filter(|kept| kept.slot() == Slot::Member(id))
+                .collect();
+            words.sort_by_key(|kept| kept.order());
+            for by in words.into_iter().map(Kept::by) {
+                if found.len() == MAX_ANEW {
+                    return found;
+                }
+                if found.insert(by) {
+                    next.push_back(by);
+                }
+            }
+        }
+        found
     }
 
     /// Removes whoever came in through those `me` removed, and through nobody
@@ -716,14 +753,10 @@ impl Book {
             .iter()
             .filter(|entry| entry.said.len() <= MAX_SAID)
             .collect();
-        let gone: BTreeSet<Id> = entries
-            .iter()
-            .filter_map(|entry| match Kept::read(entry)?.what {
-                What::Gone { id, .. } => Some(id),
-                _ => None,
-            })
-            .collect();
         let mut found: BTreeMap<Id, LoginKey> = BTreeMap::new();
+        let mut words: Vec<(Id, Id)> = Vec::new();
+        let mut gone: Vec<(Id, Id)> = Vec::new();
+        let first = through.clone();
         loop {
             let (theirs, others): (Vec<&Entry>, Vec<&Entry>) = unread
                 .into_iter()
@@ -733,11 +766,13 @@ impl Book {
                 break;
             }
             let theirs = theirs.into_iter().filter(|entry| is_signed(entry));
-            for kept in theirs.filter_map(Kept::read) {
+            for kept in theirs.filter_map(Kept::read).filter(Kept::is_its_login) {
                 match kept.what {
                     What::Member { id, .. } if !self.is_member(&id) => {
                         through.insert(id);
+                        words.push((kept.by(), id));
                     }
+                    What::Gone { id, .. } => gone.push((kept.by(), id)),
                     _ => {}
                 }
                 if let Some(card) = Card::of(&kept) {
@@ -745,8 +780,25 @@ impl Book {
                 }
             }
         }
+        // Without the first ones only those have a place who removed one of
+        // them, and whom these let in.
+        let removers = gone.iter().filter(|(_, id)| first.contains(id));
+        let mut placed: BTreeSet<Id> = removers.map(|(by, _)| *by).collect();
+        loop {
+            let more = words.iter().filter(|(by, _)| placed.contains(by));
+            let more: BTreeSet<Id> = more.map(|(_, id)| *id).collect();
+            if more.is_subset(&placed) {
+                break;
+            }
+            placed.extend(more);
+        }
+        let gone: BTreeSet<Id> = gone.into_iter().map(|(_, id)| id).collect();
         let is_new = |id: &Id| {
-            *id != me.id() && !self.is_member(id) && !self.is_out(id) && !gone.contains(id)
+            *id != me.id()
+                && placed.contains(id)
+                && !gone.contains(id)
+                && !self.is_member(id)
+                && !self.is_out(id)
         };
         found.retain(|id, _| is_new(id));
         let mut removed = false;
@@ -940,6 +992,14 @@ impl Book {
         entries.map(|kept| kept.entry.clone()).collect()
     }
 
+    /// Those that say who is gone, with whose word counts.
+    pub fn removals(&self) -> Vec<Entry> {
+        let entries = self.entries.iter();
+        let gone =
+            entries.filter(|((by, slot), _)| matches!(slot, Slot::Gone(_)) && self.stands(by));
+        gone.map(|(_, kept)| kept.entry.clone()).collect()
+    }
+
     /// Those that say who is trusted, for a hub that has to let this device in:
     /// as many as fit in a [`mphant_protocol::circle::Letter`], what counts
     /// first.
@@ -1105,6 +1165,10 @@ impl Book {
             });
         for gone in [first, then] {
             let mut removals: Vec<(Id, Id, Option<LoginKey>)> = Vec::new();
+            if gone.is_empty() {
+                continue;
+            }
+            let mut named = self.named();
             for kept in gone {
                 let by = kept.by();
                 let at = (by, kept.slot());
@@ -1113,10 +1177,15 @@ impl Book {
                 };
                 let there = self.entries.get(&at);
                 let is_new = there.is_none_or(|there| there.order() < kept.order());
-                if !say_so.contains(&by) || !is_new || !self.may_say_gone(&by, &id) {
+                let is_known = self.is_known(&id);
+                // Whoever leaves can always say so.
+                let has_room = by == id || named.has_room(&by, is_known);
+                if !say_so.contains(&by) || !is_new || !has_room {
                     continue;
                 }
-                self.entries.insert(at, kept);
+                if self.entries.insert(at, kept).is_none() {
+                    named.add(by, is_known);
+                }
                 removals.push((by, id, login));
             }
             if !removals.is_empty() {
@@ -1187,25 +1256,15 @@ impl Book {
         is_worth && is_new && its <= MAX_MEMBERS && before().count() < MAX_BEFORE
     }
 
-    /// Whether there is room for `by` to say that `id` is out. Everybody can
-    /// say so of some, however many others are named.
-    fn may_say_gone(&self, by: &Id, id: &Id) -> bool {
-        let is_known = self.is_known(id);
-        let named = self.entries.keys().filter_map(|(author, slot)| match slot {
-            Slot::Gone(id) => Some((author, id)),
-            _ => None,
-        });
-        let (mut all, mut its, mut unheard, mut its_unheard) = (0, 0, 0, 0);
-        for (author, named) in named {
-            all += 1;
-            its += usize::from(author == by);
-            if !self.is_known(named) {
-                unheard += 1;
-                its_unheard += usize::from(author == by);
+    /// The removals there are.
+    fn named(&self) -> Named {
+        let mut named = Named::default();
+        for (by, slot) in self.entries.keys() {
+            if let Slot::Gone(id) = slot {
+                named.add(*by, self.is_known(id));
             }
         }
-        (its < MAX_GONE_BY_ONE || all < MANY_GONE)
-            && (is_known || its_unheard < MAX_UNHEARD && unheard < MAX_UNHEARD_IN_ALL)
+        named
     }
 
     /// Whether there is room for the entry `at`, which is in.
@@ -1273,9 +1332,16 @@ impl Book {
         // What those said who have no say: whether it is on a way that leads to
         // somebody, when, and what.
         let mut before: Vec<(bool, Order, (Id, Slot))> = Vec::new();
+        // One that left is not counted among the members any more, and could
+        // go and come for ever.
+        let mut by_left: Vec<(Order, (Id, Slot))> = Vec::new();
         for (at @ (by, slot), entry) in &self.entries {
             if self.stands(by) {
-                kept.insert(*at);
+                if matches!(slot, Slot::Gone(id) if id != by) && self.out.contains_key(by) {
+                    by_left.push((entry.order(), *at));
+                } else {
+                    kept.insert(*at);
+                }
                 continue;
             }
             let has_led = counts.led.contains(by);
@@ -1292,14 +1358,18 @@ impl Book {
                 before.push((!leads, entry.order(), *at));
             }
         }
+        by_left.sort_unstable();
+        kept.extend(by_left.into_iter().take(MAX_GONE_BY_LEFT).map(|(_, at)| at));
         before.sort_unstable();
         let mut by_one: BTreeMap<Id, usize> = BTreeMap::new();
-        let mut in_all = 0;
+        let (mut in_all, mut bytes) = (0, 0);
         for (_, _, at) in before {
             let its = by_one.entry(at.0).or_default();
-            if *its <= MAX_MEMBERS && in_all < MAX_BEFORE {
+            let size = self.entries[&at].size;
+            if *its <= MAX_MEMBERS && in_all < MAX_BEFORE && bytes + size <= MAX_BEFORE_BYTES {
                 *its += 1;
                 in_all += 1;
+                bytes += size;
                 kept.insert(at);
             }
         }
@@ -1457,6 +1527,35 @@ impl Book {
             }
         }
         (placed, awaited)
+    }
+}
+
+/// How many removals there are, in all and by one, and of them those of ids
+/// nobody has heard of.
+#[derive(Default)]
+struct Named {
+    all: usize,
+    unheard: usize,
+    by: BTreeMap<Id, (usize, usize)>,
+}
+
+impl Named {
+    fn add(&mut self, by: Id, is_known: bool) {
+        let its = self.by.entry(by).or_default();
+        self.all += 1;
+        its.0 += 1;
+        if !is_known {
+            self.unheard += 1;
+            its.1 += 1;
+        }
+    }
+
+    /// Whether `by` may name one more. Everybody may name some, however many
+    /// others are named.
+    fn has_room(&self, by: &Id, is_known: bool) -> bool {
+        let (its, its_unheard) = self.by.get(by).copied().unwrap_or_default();
+        (its < MAX_GONE_BY_ONE || self.all < MANY_GONE)
+            && (is_known || its_unheard < MAX_UNHEARD && self.unheard < MAX_UNHEARD_IN_ALL)
     }
 }
 

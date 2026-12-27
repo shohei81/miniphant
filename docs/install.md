@@ -421,6 +421,10 @@ the machines it is connected to ([above](#on-android)). Sessions go on while the
 hub is replaced. Update the hub and the apps together: when their protocols
 differ, the app says which side is too old.
 
+After restoring a hub from a backup, connect one of your devices, and run `mphd
+revoke` again for those you had shut out there: the hub does not remember them, and
+nobody else knows.
+
 If you go back to 0.1.12 and remove a device there, remove it once more after
 the next update: 0.1.12 knows nothing of [your devices](#your-devices), and one of
 them would come back by itself.

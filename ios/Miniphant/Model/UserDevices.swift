@@ -215,8 +215,8 @@ final class UserDevices {
 
     /// Removes the device from every machine, with those that go with it but
     /// for `keep`.
-    func remove(_ device: CircleDevice, keep: [CircleDevice], itsMachine: Bool) {
-        circle.removeDevice(deviceId: device.id, keep: keep.map(\.id), itsMachine: itsMachine)
+    func remove(_ device: CircleDevice, keep: [CircleDevice], itsMachine: Bool) throws {
+        try circle.removeDevice(deviceId: device.id, keep: keep.map(\.id), itsMachine: itsMachine)
     }
 
     /// Takes the machine from all of the user's devices, this one too.

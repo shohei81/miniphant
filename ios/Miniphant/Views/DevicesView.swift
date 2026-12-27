@@ -207,6 +207,7 @@ struct RemoveDeviceSheet: View {
     /// Those that are not kept.
     @ViewState private var out: Set<String> = []
     @ViewState private var machineToo = true
+    @ViewState private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -248,12 +249,17 @@ struct RemoveDeviceSheet: View {
                             detail: machine, isOn: $machineToo)
                     }
                 }
+                if let failure { ErrorLine(text: failure) }
                 VStack(spacing: Space.x8) {
                     Button("Remove") {
-                        dismiss()
-                        devices.remove(
-                            device, keep: letIn.filter { !out.contains($0.id) },
-                            itsMachine: machine != nil && machineToo)
+                        do {
+                            try devices.remove(
+                                device, keep: letIn.filter { !out.contains($0.id) },
+                                itsMachine: machine != nil && machineToo)
+                            dismiss()
+                        } catch {
+                            failure = error.userMessage
+                        }
                     }
                     .buttonStyle(.pill(.danger))
                     Button("Cancel") { dismiss() }.buttonStyle(.pill)

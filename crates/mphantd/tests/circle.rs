@@ -475,7 +475,9 @@ async fn what_is_added_once_is_everywhere_and_what_is_removed_once_is_nowhere() 
 
     // The phone is lost while the server is off.
     server.off();
-    air.circle().remove_device(air.id_of("phone"), &[], false);
+    air.circle()
+        .remove_device(air.id_of("phone"), &[], false)
+        .unwrap();
     phone.away_from(&studio).await;
     phone.away_from(&mini).await;
     until("it is told", || {
@@ -520,7 +522,9 @@ async fn a_thief_with_every_key_is_out_wherever_it_was_heard() {
     air.lets_in(&studio, &phone).await;
     phone.knows(&["Air", "pad", "phone"]).await;
     let (saved, logins) = phone.ended();
-    air.circle().remove_device(air.id_of("phone"), &[], false);
+    air.circle()
+        .remove_device(air.id_of("phone"), &[], false)
+        .unwrap();
     until("the pairing ended", || studio.paired() == ["Air", "pad"]).await;
 
     let left = || vec!["Air".to_owned(), "pad".to_owned()];
@@ -553,7 +557,9 @@ async fn a_removed_device_that_did_not_hear_of_it_joins_with_a_new_code_at_once(
     air.lets_in(&studio, &mac).await;
     mac.knows(&["Air", "Mac", "phone"]).await;
     let (saved, _) = phone.ended();
-    mac.circle().remove_device(mac.id_of("phone"), &[], false);
+    mac.circle()
+        .remove_device(mac.id_of("phone"), &[], false)
+        .unwrap();
     air.knows(&["Air", "Mac"]).await;
 
     // It was away since before the Mac came, and has no login any more.
@@ -913,7 +919,9 @@ async fn a_guest_goes_with_the_last_one_that_let_it_in() {
     let all = ["Air", "both", "one", "own", "pad", "phone", "two"];
     assert_eq!(studio.paired(), all);
 
-    air.circle().remove_device(air.id_of("phone"), &[], false);
+    air.circle()
+        .remove_device(air.id_of("phone"), &[], false)
+        .unwrap();
     let left = ["Air", "both", "own", "pad"];
     until("they went with it", || studio.paired() == left).await;
 
@@ -932,6 +940,77 @@ async fn a_guest_goes_with_the_last_one_that_let_it_in() {
         "{said}"
     );
     assert_eq!(studio.paired(), ["Air", "own"]);
+}
+
+/// Another process has the registry while the guest is to be stored, and the
+/// device that made its code is gone when it lets go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_of_a_device_that_is_removed_right_then_is_not_let_in() {
+    let studio = Studio::new("then", "studio").await;
+    let air = studio.app("Air");
+    air.says_no.store(true, Ordering::SeqCst);
+    let phone = App::new("phone", None);
+    air.lets_in(&studio, &phone).await;
+    let code = phone.at(&studio).await.invite(true).await.unwrap().unwrap();
+    let held = mphantd::store::lock(&studio.home.0.join("devices.lock")).unwrap();
+    let guest = tokio::spawn(async move {
+        let link: Invitation = code.link.parse().unwrap();
+        let device = Device::new(DeviceKey::generate());
+        let enrolled = device.enroll(&link, LinkFrom::User, "guest", DeviceKind::Phone);
+        enrolled.await.is_ok()
+    });
+    // It stands before the registry by then.
+    sleep(QUIET).await;
+    let file = studio.home.0.join("devices.json");
+    let mut devices = mphantd::devices::list(&studio.home.0).unwrap();
+    devices.retain(|device| device.name != "phone");
+    std::fs::write(&file, serde_json::to_vec(&devices).unwrap()).unwrap();
+    drop(held);
+    assert!(!timeout(WAIT, guest).await.unwrap().unwrap());
+    assert_eq!(studio.paired(), ["Air"]);
+}
+
+/// As one of an earlier version may have kept it, or a thief found a way: the
+/// hub says no more than that its answer is too long.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_knows_too_much_to_say_it_still_hears_of_a_removal() {
+    let studio = Studio::new("full", "studio").await;
+    let air = studio.app("Air");
+    let (pad, phone) = (App::new("pad", None), App::new("phone", None));
+    air.lets_in(&studio, &pad).await;
+    air.lets_in(&studio, &phone).await;
+    pad.knows(&["Air", "pad", "phone"]).await;
+    studio.trusting(&["Air", "pad", "phone"]).await;
+    let book = studio.settled().await;
+    let away = pad.ended();
+    let (saved, logins) = air.ended();
+
+    let mut book: serde_json::Value = serde_json::from_str(&book).unwrap();
+    let founder = book["founders"][0].clone();
+    let more = (0..1500).map(|n| {
+        let said = format!(r#"{{"at":{n},"type":"later","x":"{}"}}"#, "x".repeat(700));
+        serde_json::json!({ "by": founder, "said": said, "sig": "" })
+    });
+    book["entries"].as_array_mut().unwrap().extend(more);
+    std::fs::write(studio.home.0.join("circle.json"), book.to_string()).unwrap();
+    // It looks whether that changed.
+    sleep(QUIET).await;
+    let pad = App::with("pad", None, pad.key.clone(), away.0, away.1);
+    let air = App::with("Air", Some(studio.id), air.key.clone(), saved, logins);
+    pad.at(&studio).await;
+    air.at(&studio).await;
+    sleep(QUIET).await;
+    pad.circle()
+        .remove_device(pad.id_of("phone"), &[], false)
+        .unwrap();
+    until("it heard it", || !studio.trusts().contains(&"phone".into())).await;
+    until("the pairing ended", || studio.paired() == ["Air", "pad"]).await;
+    // The connections go on: nothing came that is too long.
+    sleep(QUIET).await;
+    for app in [&pad, &air] {
+        let diagnosis = app.at(&studio).await.diagnose().await;
+        assert_eq!(diagnosis.link.connections, 1, "{}", app.name);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1016,7 +1095,9 @@ async fn a_thief_that_shared_the_machine_first_leaves_nobody_there() {
 
     // Removed on a Mac that has not heard of the second one yet.
     let air = App::with("Air", Some(studio.id), air.key.clone(), away.0, away.1);
-    air.circle().remove_device(air.id_of("phone"), &[], false);
+    air.circle()
+        .remove_device(air.id_of("phone"), &[], false)
+        .unwrap();
     server.trusting(&["Air"]).await;
     studio.trusting(&["Air"]).await;
 }
@@ -1157,7 +1238,7 @@ async fn a_book_is_taken_over_once_and_only_from_the_app_of_the_code() {
     let sealed = seal_book(&share, &studio.id.0, &handed);
     hand(sealed.clone()).await;
     phone.knows(&["friend", "phone"]).await;
-    phone.circle().remove_device(me.id(), &[], false);
+    phone.circle().remove_device(me.id(), &[], false).unwrap();
     phone.knows(&[]).await;
     // Handed out again, now and on the next connection.
     hand(sealed).await;
@@ -1186,7 +1267,9 @@ async fn a_hub_ended_between_its_two_files_lets_nobody_in_who_was_out() {
     }
     let devices = studio.home.0.join("devices.json");
     let before = std::fs::read(&devices).unwrap();
-    air.circle().remove_device(air.id_of("phone"), &[], false);
+    air.circle()
+        .remove_device(air.id_of("phone"), &[], false)
+        .unwrap();
     until("both are out", || studio.paired() == ["Air", "guest"]).await;
     studio.off();
     // As if it had been ended before the second file.

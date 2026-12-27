@@ -355,7 +355,8 @@ impl App {
             CircleAct::RemoveDevice { id } => {
                 let keep: Vec<Id> = keep.iter().filter_map(|id| id.parse().ok()).collect();
                 if let Ok(id) = id.parse() {
-                    circle.remove_device(id, &keep, its_machine);
+                    let removed = circle.remove_device(id, &keep, its_machine);
+                    self.says_problem(removed.map_err(|why| hub::sentence(&why)));
                 }
             }
             CircleAct::Leave => {

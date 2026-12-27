@@ -194,7 +194,10 @@ class UserDevices(
     /** The devices that go with [device] unless the user keeps them, the newest first. */
     fun goesWith(device: CircleDevice): List<CircleDevice> = circle.goesWith(device.id)
 
-    fun remove(device: CircleDevice, keep: List<String>, itsMachine: Boolean) = later { circle.removeDevice(device.id, keep, itsMachine) }
+    /** Removes [device] from every machine, with those that go with it but for [keep]. */
+    @Throws(HubException::class)
+    suspend fun remove(device: CircleDevice, keep: List<String>, itsMachine: Boolean) =
+        scope.async { circle.removeDevice(device.id, keep, itsMachine) }.await()
 
     /** Takes the machine from all of the user's devices, this one too. */
     fun removeMachine(hub: String) = later { circle.removeMachine(hub) }

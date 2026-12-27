@@ -903,7 +903,11 @@ final class AppModel {
         case .share(let machineId): return share(machineId)
         case .removeMachine(let machineId): circle.removeMachine(machineId: machineId)
         case .removeDevice(let id):
-            circle.removeDevice(deviceId: id, keep: keep, itsMachine: itsMachine)
+            do {
+                try circle.removeDevice(deviceId: id, keep: keep, itsMachine: itsMachine)
+            } catch {
+                return desk.say(error.userMessage, error: true)
+            }
         case .leave: Task { await circle.leave() }
         }
         if case .device? = settingsDetail { showSettings(detail: nil) }

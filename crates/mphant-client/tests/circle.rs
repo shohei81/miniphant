@@ -299,7 +299,7 @@ async fn an_earlier_hub_is_shared_with_a_code_and_told_whom_to_forget() {
 
     // Out again: the earlier hub knows no more than that it was paired.
     let phone = devices.into_iter().find(|device| !device.this).unwrap();
-    app.circle.remove_device(phone.id, &[], false);
+    app.circle.remove_device(phone.id, &[], false).unwrap();
     let asked = request(&mut ws).await;
     assert_eq!(asked.command, Command::Devices);
     let named = |name: &str, id: &str| {

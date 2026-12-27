@@ -36,6 +36,12 @@ impl Dev {
         card(&self.me, &self.login, &self.name)
     }
 
+    /// What others say who vouch for it.
+    fn is_member(&self) -> What {
+        let (id, login) = (self.id(), self.login());
+        What::Member { id, login }
+    }
+
     /// Its word on itself, as it sends it with a code.
     fn said_card(&self) -> Entry {
         self.me.say(NOW, self.card())
@@ -510,8 +516,12 @@ fn a_thief_cannot_make_the_book_too_big_to_tell_of_its_removal() {
 /// Its puppets let in more, and it removes them all, over and over.
 #[test]
 fn what_a_thief_removed_itself_has_an_end() {
-    let (mut mac, _, mut thief, mut hub) = stolen();
+    let (mut mac, phone, mut thief, mut hub) = stolen();
     for _ in 0..12 {
+        // Some that it could not remove any more have taken the places.
+        if hub.members().count() > MAX_MEMBERS - 2 {
+            break;
+        }
         let mut puppet = Dev::new("puppet");
         thief.invites(&mut puppet);
         let mut said = puppet.book.entries();
@@ -535,6 +545,122 @@ fn what_a_thief_removed_itself_has_an_end() {
             assert!(others <= MAX_BEFORE + 4 * MAX_MEMBERS, "{others}");
         }
     }
+    mac.removes(thief.id(), &[]);
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac", "phone"]);
+    // The Mac did not take over what the thief said of its own, and can remove
+    // whom it likes.
+    let its = |(by, slot): &&(Id, Slot)| *by == mac.id() && matches!(slot, Slot::Gone(_));
+    let its = mac.book.entries.keys().filter(its).count();
+    assert!(its < MANY_GONE / 4, "{its}");
+    assert!(!mac.removes(phone.id(), &[]).removed.is_empty());
+    hub.take(&mac.book.entries(), NOW);
+    assert_eq!(names(&hub), ["mac"]);
+}
+
+/// The word of `me`, with as much beside it as an entry has room for, all of
+/// which takes twice that in JSON.
+fn padded(me: &Signer, what: What) -> Entry {
+    let mut said = serde_json::to_string(&Said { at: NOW, what }).unwrap();
+    said.extend(std::iter::repeat_n(
+        '\t',
+        MAX_SAID.saturating_sub(said.len()),
+    ));
+    let sig = me.pair.sign(&[PURPOSE, said.as_bytes()].concat());
+    Entry {
+        said,
+        by: me.id(),
+        sig: STANDARD.encode(sig),
+    }
+}
+
+/// As full as a thief can make it, and as long: the removal gets through.
+#[test]
+fn the_fullest_book_can_be_sent_and_still_hears_of_a_removal() {
+    let (mut mac, _, mut thief, mut hub) = stolen();
+    let mut seen: Vec<(Id, LoginKey)> = Vec::new();
+    // Many that were there and are out, of whom something is kept.
+    for _ in 0..9 {
+        let mut puppet = Dev::new("puppet");
+        thief.invites(&mut puppet);
+        let mut said = vec![padded(&thief.me, puppet.is_member())];
+        said.push(padded(&puppet.me, puppet.card()));
+        for _ in 0..25 {
+            let one = Dev::new("one");
+            said.push(padded(&puppet.me, one.is_member()));
+            said.push(padded(&one.me, one.card()));
+            seen.push((one.id(), one.login()));
+        }
+        seen.push((puppet.id(), puppet.login()));
+        hub.take(&said, NOW);
+        let new = &seen[seen.len() - 26..];
+        let gone = |&(id, login)| {
+            thief.me.say(
+                NOW,
+                What::Gone {
+                    id,
+                    login: Some(login),
+                },
+            )
+        };
+        hub.take(&new.iter().map(gone).collect::<Vec<_>>(), NOW);
+    }
+    // As many as fit, each with all it may say; some leave, and others come.
+    let mut last = Vec::new();
+    for n in 0..60_u8 {
+        let one = Dev::new("last");
+        hub.take(
+            &[
+                padded(&thief.me, one.is_member()),
+                padded(&one.me, one.card()),
+            ],
+            NOW,
+        );
+        let mut said = Vec::new();
+        for (at, &(id, login)) in seen.iter().enumerate() {
+            let login = Some(login);
+            said.push(match at % 2 {
+                0 => one.me.say(NOW, What::Gone { id, login }),
+                _ => padded(&one.me, What::Gone { id, login }),
+            });
+        }
+        hub.take(&said, NOW);
+        if n < 10 {
+            let (id, login) = (one.id(), Some(one.login()));
+            hub.take(&[one.me.say(NOW, What::Gone { id, login })], NOW);
+        }
+        last.push(one);
+    }
+    assert_eq!(hub.members().count(), MAX_MEMBERS);
+    for one in &last {
+        let machines = (0..20).map(|hub| {
+            let hub = Fingerprint([hub; 32]);
+            let (name, address) = ("\"".repeat(60), None);
+            padded(&one.me, What::Machine { hub, name, address })
+        });
+        hub.take(&machines.collect::<Vec<_>>(), NOW);
+    }
+    let entries = hub.entries();
+    let size = serde_json::to_string(&entries).unwrap().len();
+    println!("{} entries, {size} bytes", entries.len());
+    let left = hub.entries.keys().filter(|(by, slot)| match slot {
+        Slot::Gone(id) => id != by && !hub.is_member(by),
+        _ => false,
+    });
+    assert_eq!(left.count(), MAX_GONE_BY_LEFT);
+    let before = hub.entries.values().filter(|kept| !hub.stands(&kept.by()));
+    let before: usize = before.map(|kept| kept.size).sum();
+    assert!(
+        before > MAX_BEFORE_BYTES / 2 && before <= MAX_BEFORE_BYTES,
+        "{before}"
+    );
+    assert!(
+        entries.len() > 1000 && entries.len() <= MAX_BATCH,
+        "{}",
+        entries.len()
+    );
+    assert!(size < mphant_protocol::MAX_MESSAGE_BYTES * 9 / 10, "{size}");
+    mac.book.take(&entries, NOW);
     mac.removes(thief.id(), &[]);
     hub.take(&mac.book.entries(), NOW);
     assert_eq!(names(&hub), ["mac", "phone"]);
@@ -623,6 +749,19 @@ fn whoever_removed_a_thief_removes_what_it_left_at_a_hub() {
     mac.book.follow(&mac.me, &hub.entries(), NOW);
     hub.take(&mac.book.entries(), NOW);
     assert!(!mac.book.follow(&mac.me, &hub.entries(), NOW));
+
+    // One with another's login key on its card is not taken for that.
+    let (guest, liar) = (Dev::new("guest"), Dev::new("liar"));
+    let mut card = liar.card();
+    if let What::Card { login, .. } = &mut card {
+        *login = guest.login();
+    }
+    let lies = [
+        thief.me.say(NOW, liar.is_member()),
+        liar.me.say(NOW, card),
+        liar.says_gone(&thief),
+    ];
+    assert!(!mac.book.follow(&mac.me, &lies, NOW));
 
     // Whom another of the user's vouches for is not one of them, and nobody but
     // the one that removed the thief says so.

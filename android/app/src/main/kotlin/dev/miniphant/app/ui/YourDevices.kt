@@ -254,8 +254,9 @@ fun DeviceScreen(hubs: HubRepository, id: String, onBack: () -> Unit) {
     }
     val seen = rememberSeen(hubs, machines)[device.infoId]
     val its = yours.machines.find { it.machineId == device.machine }
+    val commands = rememberCommands()
     var removing by rememberSaveable { mutableStateOf(false) }
-    Page(top = { DetailBar(device.name, onBack, second = seenText(seen)) }) { padding ->
+    Page(top = { DetailBar(device.name, onBack, second = seenText(seen)) }, commands = commands) { padding ->
         Form(padding) {
             val added = addedText(device)
             if (added != null || its != null) {
@@ -276,7 +277,7 @@ fun DeviceScreen(hubs: HubRepository, id: String, onBack: () -> Unit) {
             remember(device, yours.devices) { hubs.yours.goesWith(device) },
             onRemove = { keep, itsMachine ->
                 removing = false
-                hubs.yours.remove(device, keep, itsMachine)
+                commands.send { hubs.yours.remove(device, keep, itsMachine) }
             },
             onDismiss = { removing = false },
         )

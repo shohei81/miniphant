@@ -551,7 +551,13 @@ impl Connection {
         let message = self.hub.book_for(&book, &self.device, self.id, reply);
         match reply {
             Some(_) => self.answer(&message),
-            None => self.say(&message),
+            None => {
+                // The client would close the connection over a longer one.
+                let message = serialize(&message);
+                if message.len() <= MAX_MESSAGE_BYTES {
+                    self.out.push(Message::text(message));
+                }
+            }
         }
     }
 
