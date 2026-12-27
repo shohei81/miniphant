@@ -6,7 +6,8 @@ use std::convert::Infallible;
 use mphant_client::diagnostics::{HubLink, LostConnection};
 use mphant_protocol::diagnostics::{
     ConnectionReport, ConnectionWay, ConversationFrom, ConversationReport, Diagnostics,
-    ProcessReport, SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport, UnreadWhy,
+    MemberReport, ProcessReport, SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport,
+    UnreadWhy,
 };
 use mphant_protocol::{DeviceKind, SessionStatus};
 
@@ -85,12 +86,25 @@ pub struct Diagnostics {
     pub addresses: Vec<String>,
     /// How many devices of other machines are paired.
     pub paired: u32,
+    /// The user's devices as the hub knows them.
+    pub members: Vec<MemberReport>,
     /// The oldest first.
     pub connections: Vec<ConnectionReport>,
     /// By number.
     pub sessions: Vec<SessionReport>,
     /// What went wrong lately, the latest first, at most 100.
     pub troubles: Vec<Trouble>,
+}
+
+/// One of the user's devices.
+#[uniffi::remote(Record)]
+pub struct MemberReport {
+    pub name: String,
+    pub kind: DeviceKind,
+    /// The one that let it in, if one did.
+    pub let_in_by: Option<String>,
+    /// It has a login there. Without one it did not come yet.
+    pub paired: bool,
 }
 
 /// One connection to the hub.

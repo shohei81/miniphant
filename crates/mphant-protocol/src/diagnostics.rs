@@ -47,12 +47,27 @@ pub struct Diagnostics {
     pub addresses: Vec<String>,
     /// How many devices of other machines are paired.
     pub paired: u32,
+    /// The user's devices as the hub knows them ([`crate::circle`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<MemberReport>,
     /// Every connection there is, the oldest first.
     pub connections: Vec<ConnectionReport>,
     /// By number.
     pub sessions: Vec<SessionReport>,
     /// What went wrong lately, the latest first, at most [`MAX_TROUBLES`].
     pub troubles: Vec<Trouble>,
+}
+
+/// One of the user's devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberReport {
+    pub name: String,
+    pub kind: DeviceKind,
+    /// The one that let it in, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub let_in_by: Option<String>,
+    /// It has a login here. Without one it did not come yet.
+    pub paired: bool,
 }
 
 /// One connection to the hub.

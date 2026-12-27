@@ -16,7 +16,7 @@ const USAGE: &str = "usage: mphd [command]
   (none)                                        run the hub
   pair [--read-only]                            show a code that pairs a phone or a computer, and wait for it
   revoke <device>                               unpair a device; if it is one of yours, only a new code lets it in again
-  distrust                                      forget which devices are yours, and unpair them
+  distrust                                      forget which devices are yours, and unpair them; an app of yours here or over SSH brings them back, so revoke those to keep out
   rename <device> <new-name>                    give a paired device another name
   devices                                       list paired devices, their access and when each was last connected
   doctor [--json]                               tell which coding agents the hub finds here, and what is wrong with its terminals or service, and where other machines find this one

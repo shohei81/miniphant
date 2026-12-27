@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mphant_protocol::diagnostics::{
     ConnectionReport, ConnectionWay, ConversationFrom, ConversationReport, Diagnostics,
-    SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport, UnreadWhy, without_home,
+    MemberReport, SessionReport, StatusFrom, Trouble, TroubleKind, UnreadReport, UnreadWhy,
+    without_home,
 };
 use mphant_protocol::{Command, PROTOCOL_VERSION, SessionStatus};
 use tokio::time::timeout;
@@ -399,6 +400,13 @@ impl Text {
             let what = self.connection(hub.now, connection);
             self.line(1, &connection.device, &what);
         }
+        if !hub.members.is_empty() {
+            self.heading("Your devices", "自分の端末");
+        }
+        for member in &hub.members {
+            let what = self.member(member);
+            self.line(1, &member.name, &what);
+        }
         self.heading("Sessions", "セッション");
         if hub.sessions.is_empty() {
             let _ = writeln!(self.out, "  {}", self.tr("none", "なし"));
@@ -413,6 +421,19 @@ impl Text {
         for trouble in &hub.troubles {
             self.trouble(hub.now, trouble);
         }
+    }
+
+    fn member(&self, member: &MemberReport) -> String {
+        let by = member.let_in_by.as_ref().map(|by| match self.japanese {
+            true => format!("{by}が追加"),
+            false => format!("let in by {by}"),
+        });
+        let by = by.unwrap_or_else(|| self.tr("the first here", "ここで最初の端末").to_owned());
+        let away = match member.paired {
+            true => "",
+            false => self.tr("never connected yet", "まだ接続していません"),
+        };
+        self.list([by, away.to_owned()])
     }
 
     fn connection(&self, now: u64, connection: &ConnectionReport) -> String {

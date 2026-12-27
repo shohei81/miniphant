@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use mphant_protocol::diagnostics::{
-    ConnectionReport, Diagnostics, MAX_TROUBLES, SessionReport, Trouble, TroubleKind, without_home,
+    ConnectionReport, Diagnostics, MAX_TROUBLES, MemberReport, SessionReport, Trouble, TroubleKind,
+    without_home,
 };
 use mphant_protocol::login::Address;
 use mphant_protocol::{DeviceKind, PROTOCOL_VERSION};
@@ -22,7 +23,7 @@ use tokio::time::timeout;
 
 use crate::terminals::{unix_now, unix_seconds};
 use crate::transcript::{self, Reference};
-use crate::{Hub, agents, devices, files};
+use crate::{Hub, agents, circle, devices, files};
 
 /// The most characters kept of one trouble.
 const MAX_WHAT: usize = 300;
@@ -99,6 +100,7 @@ impl Hub {
             terminals_problem,
             addresses: self.addresses(),
             paired: paired.peers.len() as u32,
+            members: self.members(),
             connections: self.connections(),
             sessions: sessions
                 .map(|(mut session, reference)| {
@@ -131,6 +133,24 @@ impl Hub {
         let ips = ips.iter().map(|ip| SocketAddr::new(*ip, *port).to_string());
         let name = name.as_ref().map(|name| format!("{name}:{port}"));
         ips.chain(name).collect()
+    }
+
+    /// The user's devices, by name.
+    fn members(&self) -> Vec<MemberReport> {
+        let book = self.circle.borrow().clone();
+        let paired = devices::list(&self.config.home).unwrap_or_default();
+        let logins: Vec<_> = paired.iter().filter_map(devices::Device::login).collect();
+        let mut members: Vec<MemberReport> = book
+            .members()
+            .map(|card| MemberReport {
+                let_in_by: circle::let_in_by(&book, &card),
+                paired: logins.contains(&card.login),
+                name: card.name,
+                kind: card.kind,
+            })
+            .collect();
+        members.sort_by(|a, b| a.name.cmp(&b.name));
+        members
     }
 
     /// Adds what is there of the session's conversation.

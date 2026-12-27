@@ -459,6 +459,20 @@ async fn what_is_added_once_is_everywhere_and_what_is_removed_once_is_nowhere() 
     assert_eq!(devices.lines().count(), 3, "{devices}");
     assert!(devices.contains("yours, let in by Air"), "{devices}");
 
+    let diagnosis = air.at(&studio).await.diagnose().await;
+    let members = diagnosis.hub.as_ref().unwrap().members.iter();
+    let members: Vec<_> = members
+        .map(|one| (&*one.name, one.let_in_by.as_deref(), one.paired))
+        .collect();
+    let by_air = Some("Air");
+    assert_eq!(members[0].0, "Air");
+    assert_eq!(
+        members[1..],
+        [("Mac", by_air, true), ("phone", by_air, true)]
+    );
+    let text = diagnosis.text(false);
+    assert!(text.contains("phone: let in by Air"), "{text}");
+
     // The phone is lost while the server is off.
     server.off();
     air.circle().remove_device(air.id_of("phone"), &[], false);
