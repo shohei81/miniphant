@@ -188,6 +188,15 @@ connect the device once more on the same network afterwards.
 3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
    phone asks whether Miniphant may use the local network, allow it.
 
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/connect-dark.webp">
+<img src="images/connect-light.webp" width="760" alt="The code to scan, which works once and for 10 minutes, with a choice whether the device may type or only watch, and a button to copy a link for a computer">
+</picture>
+</p>
+
+(The code in this picture leads to this page's project and lets nobody in.)
+
 The computer says which device has come and asks *Is it yours?* Say **It is mine**,
 and it is one of [your devices](#your-devices): it gets all your machines, now and
 later. Say **Only studio**, or nothing, and it has this machine only. Answer within

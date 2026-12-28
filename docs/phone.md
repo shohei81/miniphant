@@ -5,15 +5,15 @@ The phone apps are made for touch, and have the sessions of all your machines.
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="images/phone-sessions-dark.webp">
-<img src="images/phone-sessions-light.webp" width="195" alt="The first page: a command that waits for a yes or no, a question below it, then the sessions of a machine">
+<img src="images/phone-sessions-light.webp" width="195" alt="The first page: a command that waits for a yes or no, then the sessions of each machine">
 </picture>
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="images/phone-session-dark.webp">
-<img src="images/phone-session-light.webp" width="195" alt="A session: the conversation, with the agent's question and its answers at the end">
+<img src="images/phone-session-light.webp" width="195" alt="A session: your message, the steps of the agent, its reply with code, and the text field">
 </picture>
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="images/phone-execution-dark.webp">
-<img src="images/phone-execution-light.webp" width="195" alt="Execution: the commands, searches and edits of an agent, one of them failed">
+<img src="images/phone-execution-light.webp" width="195" alt="Execution: the commands, searches and edits of an agent, and over them a test run that failed, with its output">
 </picture>
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="images/phone-ssh-dark.webp">

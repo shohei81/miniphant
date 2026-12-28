@@ -14,8 +14,8 @@
 
 <p align="center">
 <picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/split-dark.webp">
-<img src="docs/images/split-light.webp" width="900" alt="The Mac app: sessions of two machines in the sidebar, a conversation with Claude Code, the changes it made beside it, and a shell below those">
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/both-dark.webp">
+<img src="docs/images/both-light.webp" width="900" alt="The Mac app with sessions of two machines, a conversation with Claude Code and its changes, and before it a phone that asks whether a command may run">
 </picture>
 </p>
 

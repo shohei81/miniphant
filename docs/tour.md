@@ -26,7 +26,7 @@ appears in it as it is written.
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="images/conversation-dark.webp">
-<img src="images/conversation-light.webp" width="760" alt="A conversation: your message, the agent's steps with one opened to show a test run, its reply with a formula and a table, and the text field with a draft">
+<img src="images/conversation-light.webp" width="760" alt="A conversation: your message, the agent's steps with one opened to show a load test, its reply with a formula and a table, and the text field">
 </picture>
 </p>
 
@@ -45,6 +45,13 @@ agent.
 **When it asks**, the question takes the field's place with the whole command it is
 about. `1` gives the first answer. `Enter` gives the one that is marked, and reads on
 first while there is more than fits.
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/question-dark.webp">
+<img src="images/question-light.webp" width="760" alt="Claude Code asks whether it may run a command: the command, and three answers with their numbers">
+</picture>
+</p>
 
 **What only the agent can show**, such as the picker of its `/model`, opens over the
 conversation as its real terminal. `Space` `a` `c` turns the whole conversation into
@@ -90,6 +97,13 @@ you walk through the output with Vim's motions and copy; `i` goes back. `Ctrl-\`
 `Ctrl-n` leads out of any program, as in Neovim.
 
 ## Side by side
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/split-dark.webp">
+<img src="images/split-light.webp" width="760" alt="The Mac app: sessions of two machines in the sidebar, a conversation with Claude Code, the changes it made beside it, and a shell below those">
+</picture>
+</p>
 
 `Ctrl-w` `v` splits, and asks what comes there: `Enter` puts the session you were in
 before beside this one. `Ctrl-h` `Ctrl-j` `Ctrl-k` `Ctrl-l` go from window to window in
