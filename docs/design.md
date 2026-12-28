@@ -2,12 +2,24 @@
 
 ## Goal
 
-A place to run coding agents for people whose hands know Vim: agents, shells,
-files and changes in windows and tabs, every action a key away, on every
-machine you own. Vim is the way it is worked, not something to rebuild: there
-is no editor in it, only one text field to write to agents.
-
+A place for developers to run their coding agents, such as Claude Code and Codex:
+agents, shells, files and changes in windows and tabs, on every machine they own.
 From a phone the same sessions can be read, answered and started, by touch.
+
+Nobody has to know Vim to begin. For those whose hands know it, every action is a
+key away, and the keys are Neovim's. Vim is a way to work it, not something to
+rebuild: there is no editor in it, only one text field to write to agents.
+
+### Whom to think of
+
+Of somebody who meets Miniphant for the first time, with one computer and one phone,
+on a network we have not seen, and with nobody to ask. A change is right when that
+person gets on with it:
+
+- What to do next is said where they are, in words they know.
+- It asks for no account, setting or tool from elsewhere where there is a way without.
+- Their phone and their computer may be updated in any order, the phone first as well.
+- It holds on devices, networks and shells that are not ours.
 
 ## Decisions
 
