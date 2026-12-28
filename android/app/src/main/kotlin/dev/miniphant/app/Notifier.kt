@@ -14,6 +14,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
@@ -125,6 +127,9 @@ class Notifier(
 
     /** What the waiting sessions ask, as far as it was read. */
     private var asked = emptyMap<SessionKey, Asked>()
+
+    /** The notifications that get their answers in a moment. */
+    private val settling = HashMap<SessionKey, Job>()
 
     /** The machines that want to be let in. */
     private var asks = emptyList<Asks>()
@@ -406,19 +411,29 @@ class Notifier(
         for (key in blocked) if (key.tag in standing) postAgain(key, problem = null)
     }
 
-    private fun postAgain(key: SessionKey, problem: String?) {
+    /** Gives the notification its answers, if it still stands there and says what it said. */
+    @Synchronized
+    private fun settled(key: SessionKey, question: Question, problem: String?) {
+        if (asked[key]?.question != question || sees(key)) return
+        if (manager.activeNotifications.any { it.id == WAITING_ID && it.tag == key.tag }) postAgain(key, problem, settled = true)
+    }
+
+    private fun postAgain(key: SessionKey, problem: String?, settled: Boolean = false) {
         if (key !in blocked) return
         val machine = machines.find { it.id == key.machineId } ?: return
         val session = machine.sessions.find { it.id == key.sessionId } ?: return
-        post(key, machine, session, problem)
+        post(key, machine, session, problem, settled)
     }
 
     /**
      * A waiting session, worded as its card is: what it asks as the title,
      * what it is about under it, and its answers as buttons, in the agent's
-     * words. [problem] is why an answer given here did not arrive.
+     * words. [problem] is why an answer given here did not arrive. The answers
+     * come once it is [settled], so that no tap meant for what stood there
+     * before gives one.
      */
-    private fun post(key: SessionKey, machine: MachineState, session: Session, problem: String?) {
+    private fun post(key: SessionKey, machine: MachineState, session: Session, problem: String?, settled: Boolean = false) {
+        settling.remove(key)?.cancel()
         if (!wants(NotificationKind.Waiting, key.machineId)) return
         val question = asked[key]?.question
         val hidden = habits.hidesContent.value
@@ -445,7 +460,7 @@ class Notifier(
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(opens)
             // Posted again once the question is read; that is not news.
-            .setOnlyAlertOnce(problem == null)
+            .setOnlyAlertOnce(problem == null || settled)
             .setAutoCancel(true)
         // A read-only phone can see what is asked but not answer it; with the
         // app locked, answers are given behind its lock.
@@ -454,13 +469,18 @@ class Notifier(
             if (!room.folds(line) && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@let emptyList()
             room.answers(question).map { (choice, label) -> answer(key, question, choice, label) }
         }
-        answers?.forEach { builder.addAction(it) }
+        if (settled) answers?.forEach { builder.addAction(it) }
         if (!answers.isNullOrEmpty() && !room.folds(line)) builder.setCustomHeadsUpContentView(comingIn(title, text))
         // Where what is asked or its answers have no room, all of it is offered in their place.
         if (!whole || answers?.isEmpty() == true) {
             builder.addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.show_all), opens).build())
         }
         show(key.tag, WAITING_ID, builder.build())
+        if (settled || question == null || answers.isNullOrEmpty()) return
+        settling[key] = scope.launch {
+            delay(PAUSE_MILLIS)
+            settled(key, question, problem)
+        }
     }
 
     /** A question as it comes in over other apps, without its answers. */

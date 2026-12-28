@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
@@ -55,6 +56,7 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.NewVersions
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
+import dev.miniphant.app.Seen
 import dev.miniphant.app.SessionFilter
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.age
@@ -218,12 +220,14 @@ private fun Sessions(
     // One card is open at a time: the first, or the one that was tapped.
     var unfolded by rememberSaveable { mutableStateOf<String?>(null) }
     val open = waiting.find { it.card == unfolded } ?: waiting.firstOrNull()
+    val stood = remember(open?.card) { Seen() }
+    val list = rememberLazyListState()
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
     Told(all, asked)
     val arrived = rememberArrived(hubs)
     val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
         update?.let {
             item(key = "update") {
                 it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
@@ -306,6 +310,8 @@ private fun Sessions(
                             onScreen = { ways.agentScreen(placed.key) },
                             enabled = placed.machine.controllable,
                             compact = true,
+                            stood = stood,
+                            list = list,
                         )
                         answer != null -> AnsweredLine(answer)
                         else -> Loading(stringResource(R.string.reading_question), rail = Theme.size.none)

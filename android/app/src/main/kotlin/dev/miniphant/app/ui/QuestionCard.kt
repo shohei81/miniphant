@@ -1,5 +1,6 @@
 package dev.miniphant.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,8 +41,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -58,11 +63,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.round
 import dev.miniphant.app.Answer
 import dev.miniphant.app.Asked
 import dev.miniphant.app.Labelled
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
+import dev.miniphant.app.Seen
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.heading
 import dev.miniphant.app.isPatch
@@ -70,6 +77,7 @@ import dev.miniphant.app.labelled
 import dev.miniphant.app.ordered
 import dev.miniphant.app.said
 import dev.miniphant.app.spoken
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
 import uniffi.mphant_ffi.ChoiceKind
@@ -82,7 +90,8 @@ import uniffi.mphant_ffi.QuestionKind
  * once, the one that allows once first and the refusal last; of a question's
  * answers one is chosen, then sent. [onScreen] leads to the agent's own
  * dialog, the only way for what cannot be read. The hub reads the question
- * again before it presses anything.
+ * again before it presses anything. Nothing answers before this very question
+ * has stood here for a moment.
  */
 @Composable
 fun Ask(
@@ -95,20 +104,47 @@ fun Ask(
     modifier: Modifier = Modifier,
     /** Stands a little closer, among other things on Home. */
     compact: Boolean = false,
+    /** How long it has been on show; kept by a [list] that lets go of its cards when they are scrolled away. */
+    stood: Seen = remember { Seen() },
+    /** What the user scrolls the card with. */
+    list: LazyListState? = null,
 ) {
     val question = asked.question
     val haptics = LocalHapticFeedback.current
     val view = LocalView.current
     val resources = LocalResources.current
+    // The choice whose own words are being written, by its place.
+    var writing by rememberSaveable(question?.seen) { mutableStateOf<Int?>(null) }
+    val inSight = LocalWindowInfo.current.isWindowFocused && !LocalLocked.current
+    val shown = Triple(key, asked, writing).takeIf { inSight }
+    // Counts how often it was put elsewhere by something else than the user.
+    var moved by remember { mutableIntStateOf(0) }
+    val scrolls = remember(list) { UserScroll(list) }
+    LaunchedEffect(scrolls) { scrolls.follow() }
+    val standing = modifier.onGloballyPositioned {
+        if (stood.stands(it.positionInWindow().round() to it.size, scrolls.now)) moved++
+    }
+    stood.shows(shown)
+    var ready by remember(stood, shown, moved) { mutableStateOf(stood.left == 0L) }
+    LaunchedEffect(stood, shown, moved) {
+        while (true) {
+            val left = stood.left ?: return@LaunchedEffect
+            if (left == 0L) break
+            delay(left)
+        }
+        ready = true
+    }
     fun give(choice: Choice, text: String? = null) {
         val seen = question?.seen ?: return
+        // It may have moved since it was drawn.
+        if (stood.left != 0L) return
         haptics.performHapticFeedback(if (choice.kind == ChoiceKind.DENY) HapticFeedbackType.Reject else HapticFeedbackType.Confirm)
         commands.send {
             if (questions.answer(key, seen, choice, text) != null) return@send
             questions.answered.value[key]?.lastOrNull()?.let { view.say(it.spoken(resources)) }
         }
     }
-    val able = enabled && !commands.busy
+    val able = enabled && !commands.busy && ready
     val gap = if (compact) Theme.space.x10 else Theme.space.x12
     if (question == null || question.choices.isEmpty()) {
         val text = question?.text?.trim().orEmpty()
@@ -133,7 +169,7 @@ fun Ask(
     Held(
         question.seen,
         gap,
-        modifier,
+        standing,
         command = if (code == null) 0 else above + lines,
         about = {
             Heading(
@@ -151,8 +187,6 @@ fun Ask(
             Changed(asked)
         },
     ) {
-        // The choice whose own words are being written, by its place.
-        var writing by rememberSaveable(question.seen) { mutableStateOf<Int?>(null) }
         val written = writing?.let(question.choices::getOrNull)
         when {
             written != null -> OwnWords(able, optional = written.kind == ChoiceKind.DENY, onBack = { writing = null }) { give(written, it) }
@@ -165,6 +199,25 @@ fun Ask(
         }
     }
 }
+
+/** Whether the user scrolls [list] now. The last of it is drawn only once that has ended. */
+private class UserScroll(private val list: LazyListState?) {
+    private var known = false
+    private var ended = 0L
+
+    val now: Boolean
+        get() = list != null && (known || list.isScrollInProgress || SystemClock.uptimeMillis() - ended < DRAWN_MILLIS)
+
+    suspend fun follow() {
+        snapshotFlow { list?.isScrollInProgress == true }.collect {
+            if (known && !it) ended = SystemClock.uptimeMillis()
+            known = it
+        }
+    }
+}
+
+/** Within this the end of a scroll is drawn. */
+private const val DRAWN_MILLIS = 100L
 
 /** How much of the window a question may take. */
 private const val ASK_SHARE = 0.6f
