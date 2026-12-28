@@ -75,7 +75,7 @@ if ((${#versions[@]} == 0)); then
         echo "releases-check: GitHub cannot be reached" >&2
         exit 1
     else
-        known=$(ls "$releases")
+        known=$(find "$releases" -mindepth 2 -maxdepth 2 -name mph | awk -F/ '{ print $(NF - 1) }' | sort -V)
         if [[ -z $known ]]; then
             echo "releases-check: skipping: GitHub cannot be reached, and no release is here yet"
             exit
@@ -89,7 +89,9 @@ fi
 
 folders=
 for version in "${versions[@]}"; do
-    if [[ ! -d $releases/$version ]]; then
+    # GitHub's cache of target keeps the folders, but nothing in them.
+    if [[ ! -x $releases/$version/mphd || ! -x $releases/$version/mph ]]; then
+        rm -rf "${releases:?}/$version"
         if ! published "$version"; then
             # Its tag is there before it is: it may be the one about to be made.
             if [[ $version == "${versions[${#versions[@]} - 1]}" && ${#versions[@]} -gt 1 ]]; then
