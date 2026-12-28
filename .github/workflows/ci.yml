@@ -20,9 +20,10 @@ permissions:
   # To find the last green run.
   actions: read
 
-# A newer push to the same branch or pull request supersedes the run before it.
+# A newer push to the same branch or pull request supersedes the run before it, but
+# not one of everything, which was started by hand; nor does that one end theirs.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
