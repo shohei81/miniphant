@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Miniphant: coding agents, worked with the keys of Vim</title>
+  <title>Miniphant: a home for coding agents, worked like Neovim</title>
   <meta name="description"
     content="Miniphant runs Claude Code, Codex, omp and other coding agents in windows and tabs beside your shells, on every machine you own. Every action is a key away, and the same sessions are on your phone. No server, no account.">
   <meta name="color-scheme" content="light dark">
@@ -17,7 +17,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Miniphant">
   <meta property="og:title" content="Miniphant">
-  <meta property="og:description" content="Coding agents, worked with the keys of Vim, on every machine you own.">
+  <meta property="og:description" content="A home for coding agents, worked like Neovim, on every machine you own.">
   <meta property="og:url" content="https://shohei81.github.io/miniphant/">
   <meta property="og:image" content="https://shohei81.github.io/miniphant/icon.png">
   <meta property="og:image:width" content="256">
@@ -41,7 +41,7 @@
     <section class="hero">
       <img class="mark-icon" src="icon.png" width="96" height="96" alt="Miniphant icon: a small elephant">
       <h1>Miniphant</h1>
-      <p class="lead">Coding agents, worked with the keys of Vim, on every machine you own.</p>
+      <p class="lead">A home for coding agents, worked like Neovim, on every machine you own.</p>
       <p class="actions">
         <a class="btn primary" href="#download">Download</a>
         <a class="btn plain" href="https://github.com/shohei81/miniphant">View on GitHub</a>
@@ -51,7 +51,7 @@
 
     <picture class="shot">
       <source media="(prefers-color-scheme: dark)" srcset="split-dark.webp">
-      <img src="split-light.webp" width="1240" height="840"
+      <img src="split-light.webp" width="2000" height="1288"
         alt="The Mac app: sessions of two machines in the sidebar, a conversation with Claude Code, the changes it made beside it, and a shell below those">
     </picture>
 
@@ -97,19 +97,19 @@
 
     <picture class="shot">
       <source media="(prefers-color-scheme: dark)" srcset="conversation-dark.webp">
-      <img src="conversation-light.webp" width="1240" height="840" loading="lazy"
-        alt="A conversation: your message, the agent's steps with one opened to show a test run, its reply with a formula and a table, and the text field with a draft">
+      <img src="conversation-light.webp" width="2000" height="1298" loading="lazy"
+        alt="A conversation: your message, the agent's steps with one opened to show a load test, its reply with a formula and a table, and the text field">
     </picture>
 
     <picture class="shot">
       <source media="(prefers-color-scheme: dark)" srcset="commands-dark.webp">
-      <img src="commands-light.webp" width="1240" height="840" loading="lazy"
+      <img src="commands-light.webp" width="2000" height="1309" loading="lazy"
         alt="/m in the text field lists the matching commands of the agent, here Claude Code, with what each does">
     </picture>
 
     <picture class="shot">
       <source media="(prefers-color-scheme: dark)" srcset="popup-dark.webp">
-      <img src="popup-light.webp" width="1240" height="840" loading="lazy"
+      <img src="popup-light.webp" width="2000" height="1309" loading="lazy"
         alt="The model picker of Claude Code, in its own terminal, over the conversation">
     </picture>
 
@@ -130,8 +130,9 @@
       <h3>Terminals that go on</h3>
       <p>A small hub on each machine keeps the sessions. Close the app, update it, restart the hub: nothing stops.</p>
 
-      <h3>In your terminal's colours</h3>
-      <p>The whole app takes the colours of your Ghostty theme, light or dark, or has its own.</p>
+      <h3>In your colours</h3>
+      <p>The whole app wears one theme, light or dark: its own, one of a dozen that come with it, or the one you
+        import from Ghostty, iTerm2, Alacritty, kitty and others.</p>
 
       <h3>Every machine, one window</h3>
       <p>The sidebar lists the sessions of all your machines: which work, which are done, and which wait for you. Add
@@ -150,7 +151,7 @@
 
     <picture class="shot">
       <source media="(prefers-color-scheme: dark)" srcset="connect-dark.webp">
-      <img src="connect-light.webp" width="1240" height="840" loading="lazy"
+      <img src="connect-light.webp" width="2000" height="1309" loading="lazy"
         alt="The code to scan, which works once and for 10 minutes, with a choice whether the device may type or only watch, and a button to copy a link for a computer">
     </picture>
 
@@ -158,17 +159,17 @@
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="phone-sessions-dark.webp">
         <img src="phone-sessions-light.webp" width="540" height="1200" loading="lazy"
-          alt="The first page on the phone: a command that waits for a yes or no, a question below it, then the sessions of a machine">
+          alt="The first page on the phone: a command that waits for a yes or no, then the sessions of each machine">
       </picture>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="phone-session-dark.webp">
         <img src="phone-session-light.webp" width="540" height="1200" loading="lazy"
-          alt="A session on the phone: the conversation, with the agent's question and its answers at the end">
+          alt="A session on the phone: your message, the steps of the agent, its reply with code, and the text field">
       </picture>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="phone-execution-dark.webp">
         <img src="phone-execution-light.webp" width="540" height="1200" loading="lazy"
-          alt="Execution: the commands, searches and edits of an agent, one of them failed">
+          alt="Execution: the commands, searches and edits of an agent, and over them a test run that failed, with its output">
       </picture>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="phone-ssh-dark.webp">
@@ -184,7 +185,8 @@
           between. Tailscale, if you want to connect from anywhere, is a service of its own with an account of its own,
           and cannot read what it carries.</li>
         <li><b>Encrypted and pinned.</b> Every connection is TLS 1.3. The code tells a device the exact certificate of
-          your hub, and it accepts no other. The device proves a key of its own, so a copied login is worth nothing.</li>
+          your hub, and it accepts no other. The device proves a key of its own, so a copied login is worth nothing.
+        </li>
         <li><b>Closed unless you use it.</b> The hub opens one port for other machines, only while one is paired, a code
           is shown, or you let computers nearby find it. It does not answer the internet.</li>
         <li><b>SSH with care.</b> The phone asks you before it trusts a machine's key, and warns you if that key ever
@@ -203,7 +205,7 @@
     <section class="text" id="download">
       <h2>Download</h2>
       <p>On a Mac or Linux, one command installs the hub and, on a desktop, the app. The hub runs where your coding
-        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.12): Miniphant is
+        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.13): Miniphant is
         early, and nobody uses it day to day yet.</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>It checks every download against the release's checksums and installs for your user only. <a
@@ -215,11 +217,12 @@
         <div class="card">
           <h3>Mac</h3>
           <p class="sub">Apple silicon, macOS 14 or later. The app carries the hub and the <code>mph</code> command.</p>
-          <p>The command above puts Miniphant in Applications. Open it, turn on <b>Run agents on this Mac</b>, and press Space,
+          <p>The command above puts Miniphant in Applications. Open it, turn on <b>Run agents on this Mac</b>, and press
+            Space,
             <kbd>a</kbd>, <kbd>n</kbd>.
           </p>
           <p>Or download the <a
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.12/Miniphant-0.1.12.dmg">disk image</a>
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.13/Miniphant-0.1.13.dmg">disk image</a>
             and drag Miniphant to Applications. It is not notarized,
             so macOS refuses it the first time: try to open it, then choose <b>Open Anyway</b> in System Settings ›
             Privacy &amp; Security (on macOS 14, Control-click it and choose Open).</p>
@@ -228,7 +231,7 @@
           <h3>Android</h3>
           <p class="sub">Android 8 or later.</p>
           <p class="actions"><a class="btn"
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.12/Miniphant-0.1.12.apk">Download
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.13/Miniphant-0.1.13.apk">Download
               the APK</a></p>
           <img class="qr" src="apk-qr.svg" width="132" height="132" alt="A QR code for the APK's download address.">
           <p>Scan it with the phone, open the file, and allow the browser to install it. Then choose <b>Add a phone</b>
