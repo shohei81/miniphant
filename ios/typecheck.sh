@@ -94,7 +94,7 @@ for name in $rules; do
 done
 # The hub connection shared with the Mac, over these bindings, as project.yml
 # builds it.
-module HubSession "MphantFFI" "$repo"/apple/Sources/HubSession/*.swift
+module HubSession "MphantFFI" -enable-testing "$repo"/apple/Sources/HubSession/*.swift
 
 # The app, as a module its tests import.
 find "$here/Miniphant" -name '*.swift' | LC_ALL=C sort >"$out/sources"

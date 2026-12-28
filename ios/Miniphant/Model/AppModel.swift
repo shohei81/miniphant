@@ -209,17 +209,11 @@ final class AppModel {
         if leaving == .invalid { sleep() }
     }
 
-    /// Waits until `machine` is connected, for an answer given behind another
-    /// app: iOS lets this one run for it, and it may have closed its
-    /// connections before.
-    private func reach(_ machine: HubSession) async {
-        if asleep {
-            cameBack()
-            wentAway()
-        }
-        for _ in 0..<150 where machine.state != .connected {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
+    /// Connects again for as long as iOS lets the app run behind another one.
+    private func wakeBehind() {
+        guard asleep else { return }
+        cameBack()
+        wentAway()
     }
 
     private func sleep() {
@@ -1191,25 +1185,42 @@ final class AppModel {
                         problem: String(localized: "Open Miniphant to answer"))
                 }
             }
-            await reach(machine)
-            var problem: String?
-            do {
-                if case .changed = try await machine.answer(
-                    session: session, seen: question.seen, keys: question.choices[index].keys,
-                    text: words)
-                {
-                    problem = String(
-                        localized:
-                            "Answer what it asks now. The question had changed, and nothing was pressed."
-                    )
-                }
-            } catch {
-                problem = String(
-                    localized: "Answer again: the connection broke off before it arrived.")
-            }
+            wakeBehind()
+            let problem = await machine.answered(
+                session, question, with: question.choices[index], words: words)
             if let problem {
                 plan { $0.unanswered(session: session, machine: id, problem: problem) }
             }
+        }
+    }
+}
+
+extension HubSession {
+    /// Gives an answer from a notification, and says what is to be done when it
+    /// did not arrive. It waits for the connection, which iOS may have had
+    /// closed since the question came. The hub presses nothing when something
+    /// else is asked by then.
+    func answered(
+        _ session: String, _ question: Question, with choice: Choice, words: String?,
+        within patience: Duration = .seconds(15)
+    ) async -> String? {
+        let end = ContinuousClock.now + patience
+        while state != .connected, ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        do {
+            switch try await answer(
+                session: session, seen: question.seen, keys: choice.keys, text: words)
+            {
+            case .pressed: return nil
+            case .changed:
+                return String(
+                    localized:
+                        "Answer what it asks now. The question had changed, and nothing was pressed."
+                )
+            }
+        } catch {
+            return String(localized: "Answer again: the connection broke off before it arrived.")
         }
     }
 }
