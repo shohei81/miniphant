@@ -20,6 +20,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# The pictures of this repository are read for codes in every test run, which
+# without this takes half a minute.
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.rqrr]
+opt-level = 3
+
 # What is shipped is optimised as a whole: a quarter smaller than Cargo's own
 # release build. Functions keep their names, for the crash reports and samples
 # of a hub on someone's machine.
