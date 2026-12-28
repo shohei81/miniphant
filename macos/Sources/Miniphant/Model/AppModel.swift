@@ -965,9 +965,12 @@ final class AppModel {
             NSWorkspace.shared.open(Updates.repository.appending(path: "releases"))
             return
         }
-        // Else macOS brings this one to the front, which has the same identifier.
         let how = NSWorkspace.OpenConfiguration()
-        how.createsNewApplicationInstance = true
+        // One that runs already comes to the front. Else macOS would bring this one
+        // there, which has the same identifier.
+        how.createsNewApplicationInstance = !NSRunningApplication.runningApplications(
+            withBundleIdentifier: HubInstall.appID
+        ).contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
         Task {
             do {
                 _ = try await NSWorkspace.shared.openApplication(at: app, configuration: how)

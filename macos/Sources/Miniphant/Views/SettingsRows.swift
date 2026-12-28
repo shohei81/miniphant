@@ -847,7 +847,9 @@ struct AgentRows {
         let harnesses = harnesses(on: machine)
         guard !harnesses.isEmpty else {
             return [
-                RowSection(id: "agents.\(machine.id)", title: machine.name, rows: Self.placeholders)
+                RowSection(
+                    id: "agents.\(machine.id)", title: machine.name,
+                    rows: Self.placeholders(on: machine))
             ]
         }
         return Dictionary(grouping: harnesses.indices) { harnesses[$0].group }
@@ -861,17 +863,23 @@ struct AgentRows {
 
     /// Those that can be used, or be made so from here.
     func rows(on machine: HubSession?) -> [PageRow] {
-        guard let machine else { return Self.placeholders }
+        guard let machine else { return Self.placeholders(on: nil) }
         let harnesses = harnesses(on: machine)
-        guard !harnesses.isEmpty else { return Self.placeholders }
+        guard !harnesses.isEmpty else { return Self.placeholders(on: machine) }
         return harnesses.filter { $0.ready || $0.setUp != nil }.map { row($0, on: machine) }
     }
 
-    private static var placeholders: [PageRow] {
+    private static func placeholders(on machine: HubSession?) -> [PageRow] {
         usual.map { name, title in
             PageRow(
-                id: "agent.\(name)", icon: agentIcon(harness: name) ?? "", title: title, off: true)
+                id: id(name, on: machine), icon: agentIcon(harness: name) ?? "", title: title,
+                off: true)
         }
+    }
+
+    /// The same before and after the hub said what there is: the cursor stays on it.
+    private static func id(_ name: String, on machine: HubSession?) -> String {
+        machine.map { "agent.\($0.id).\(name)" } ?? "agent.\(name)"
     }
 
     private func harnesses(on machine: HubSession) -> [DeskHarnessRow] {
@@ -882,7 +890,7 @@ struct AgentRows {
 
     private func row(_ harness: DeskHarnessRow, on machine: HubSession) -> PageRow {
         var row = PageRow(
-            id: "agent.\(machine.id).\(harness.name)", icon: harness.icon, title: harness.title,
+            id: Self.id(harness.name, on: machine), icon: harness.icon, title: harness.title,
             detail: harness.detail)
         if let step = harness.setUp, let action = harness.action {
             row.control = .button(action) {
