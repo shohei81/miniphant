@@ -112,7 +112,9 @@
                 desk.addMachine(link: rest)
                 // A list that came by itself takes nothing at once.
                 try await Task.sleep(for: .seconds(1))
-                try await step("pick", "Connect with this link")
+                try await step(
+                    "pick",
+                    model.language.resolved.t("Connect with this link", "このリンクで接続"))
             case "size":
                 let sides = rest.split(separator: " ").compactMap { Double($0) }
                 window.setContentSize(CGSize(width: sides[0], height: sides[1]))
@@ -242,7 +244,8 @@
                         .clipShape(RoundedRectangle(cornerRadius: Radius.panel))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .ignoresSafeArea()
-                })
+                }
+                .environment(\.appLanguage, model.language.resolved))
             view.frame = content.bounds
             content.addSubview(view)
             code = view

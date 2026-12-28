@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Takes the pictures of docs/images: `just pictures`, or `just pictures mac`
-and `just pictures phone` for some of them. `just pictures store` takes those
-of the listing on Google Play instead, in both its languages, from the files of
-the release in dist/<version>, and builds nothing.
+and `just pictures phone` for some of them; the Mac's in English and Japanese.
+`just pictures store` takes those of the listing on Google Play instead, in both
+its languages, from the files of the release in dist/<version>, and builds nothing.
 
 The Mac app and the Android app take them themselves, from hubs of their own
 with stand-ins for the agents, which play story.py. Nothing of the user's is
@@ -31,7 +31,12 @@ MOST = 150_000
 # More than twice the 900 a README is wide.
 WIDEST = 2000
 
-SOLD, POOL, PREVIEWS = (story.TURNS[said].title for said in (story.SOLD_TWICE, story.POOL, story.PREVIEWS))
+# What the Mac's pictures are called in each language: the Japanese page has no
+# picture of a question.
+MAC = {
+    "en": {name: name for name in ("split", "conversation", "commands", "connect", "question", "popup")},
+    "ja": {name: f"{name}-ja" for name in ("split", "conversation", "commands", "connect", "popup")},
+}
 
 
 def needs(*tools):
@@ -89,8 +94,16 @@ def finish(taken, name, theme, corners=None):
     print(f"{file.relative_to(REPO)}: {file.stat().st_size // 1000} KB, quality {quality}")
 
 
-def take_mac(work, theme, app, computers):
-    """The windows of the Mac app in one theme."""
+def tell(language):
+    """Has the story told in this language from now on, and gives the titles of its sessions."""
+    os.environ["MPHANT_STORY"] = language
+    importlib.reload(story)
+    return [story.TURNS[told].title for told in (story.SOLD_TWICE, story.POOL, story.PREVIEWS)]
+
+
+def take_mac(work, theme, app, computers, titles, names):
+    """The windows of the Mac app in one theme, each kept under its name."""
+    sold, pool, previews = titles
     here, there = computers
     here.mph("prompt", "4", story.RUNS)
     taken = work / f"taken-{theme}"
@@ -99,22 +112,22 @@ def take_mac(work, theme, app, computers):
     app(f"set appearance.theme {theme}", "size 1180 760", "login " + here.login("Mac"), "link " + there.invitation())
     # Two windows with the changes; the first goes back to the conversation,
     # and the second is split for the shell.
-    app(f"open {SOLD}", "until composer: Optional", "run diff.show", "wait 1000", "run window.vsplit",
+    app(f"open {sold}", "until composer: Optional", "run diff.show", "wait 1000", "run window.vsplit",
         "run window.left", "run window.quit", "run window.right", "run window.split", "divide 1 0.57", "wait 500",
         "open bookings", "wait 1000", "run window.left", "steps", "run window.down", "key esc",
         f"write {story.DRAFT}", "wait 1500", f"shot {taken}/split.png")
 
-    app("run insert.clear", "run window.only", "size 1140 740", f"open {POOL}", "wait 1000", "key esc", "steps k6",
+    app("run insert.clear", "run window.only", "size 1140 740", f"open {pool}", "wait 1000", "key esc", "steps k6",
         "wait 1500", f"shot {taken}/conversation.png", "size 1100 720")
-    app(f"open {SOLD}", "wait 1000", "run device.add", "until DeskInviteState.waiting", f"code {story.CODE}",
+    app(f"open {sold}", "wait 1000", "run device.add", "until DeskInviteState.waiting", f"code {story.CODE}",
         "wait 1500", f"shot {taken}/connect.png", "code", "key esc", "wait 500")
     app("key esc", "write /m", "until /migrate", "wait 1500", f"shot {taken}/commands.png",
         "run insert.clear")
-    app(f"open {PREVIEWS}", "until question: Optional", "wait 1500", f"shot {taken}/question.png")
-    app(f"open {SOLD}", "wait 1000", "key esc", "write /model", "send", "until popup: Optional", "wait 1500",
+    app(f"open {previews}", "until question: Optional", "wait 1500", f"shot {taken}/question.png")
+    app(f"open {sold}", "wait 1000", "key esc", "write /model", "send", "until popup: Optional", "wait 1500",
         f"shot {taken}/popup.png")
-    for name in ("split", "conversation", "commands", "connect", "question", "popup"):
-        finish(taken / f"{name}.png", f"{name}-{theme}", theme)
+    for name, kept in names.items():
+        finish(taken / f"{name}.png", f"{kept}-{theme}", theme)
 
 
 def take_phone(work, device, computers):
@@ -142,7 +155,7 @@ def take_phone(work, device, computers):
 
     device.until("Run this command?")
     take("sessions")
-    device.tap(SOLD, to="6 steps")
+    device.tap(story.TURNS[story.SOLD_TWICE].title, to="6 steps")
     device.tap("6 steps", to="See the new test fail")
     take("session")
     device.tap("Actions for bookings", to="Execution")
@@ -187,6 +200,9 @@ def take_store(work, device, computers, language):
             device.back()
         device.speak("en-US")
         store.page(language, page, taken)
+        if language == "ja-JP" and page != "new":
+            # For the Japanese landing page.
+            finish(taken, f"phone-{page}-ja", "light", corners=72)
         return taken
 
     sold = story.TURNS[story.SOLD_TWICE].title
@@ -233,8 +249,7 @@ def main(parts):
         if parts == ["store"]:
             bin_, apk = released(work)
             for language in store.LINES:
-                os.environ["MPHANT_STORY"] = language[:2]
-                importlib.reload(story)
+                tell(language[:2])
                 # One for each: an emulator takes gigabytes of the disk while it runs.
                 device = phone.Phone(apk, work / "emulator.log")
                 try:
@@ -253,13 +268,15 @@ def main(parts):
                 device.end()
         if "mac" in parts:
             built = mac.build(work, bin_)
-            for theme in THEMES:
-                with home.computers(work / "home", bin_) as computers:
-                    app = mac.App(built, computers[0])
-                    try:
-                        take_mac(work, theme, app, computers)
-                    finally:
-                        app.end()
+            for language, names in MAC.items():
+                titles = tell(language)
+                for theme in THEMES:
+                    with home.computers(work / "home", bin_) as computers:
+                        app = mac.App(built, computers[0], language)
+                        try:
+                            take_mac(work, theme, app, computers, titles, names)
+                        finally:
+                            app.end()
         for theme in THEMES:
             together(work, theme)
     finally:

@@ -45,16 +45,17 @@ def build(into, programs):
 class App:
     """The app of the first computer, in its home folder."""
 
-    def __init__(self, app, computer):
+    def __init__(self, app, computer, language):
         config = computer.home / ".config"
         config.mkdir()
         self.forget()
         env = {**computer.env, "CFFIXED_USER_HOME": str(computer.home), "XDG_CONFIG_HOME": str(config)}
         # Its settings for this run: nothing is looked for, and nobody is told anything.
-        settings = ["-updateCheck", "NO", "-notifications", "NO", "-appLanguage", "en"]
+        settings = ["-updateCheck", "NO", "-notifications", "NO", "-appLanguage", language]
         self.log = open(computer.home / "app.log", "w")
         self.process = subprocess.Popen([app / "Contents/MacOS/Miniphant", *settings], env=env, cwd=computer.home,
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
+                                        encoding="utf-8")
 
     def __call__(self, *steps):
         for step in steps:
