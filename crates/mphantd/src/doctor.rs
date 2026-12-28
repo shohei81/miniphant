@@ -927,7 +927,7 @@ mod tests {
 
     fn script(dir: &Path, name: &str, body: &str, mode: u32) {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        crate::program::write(&path, format!("#!/bin/sh\n{body}\n"));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 

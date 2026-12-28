@@ -2086,7 +2086,6 @@ pub(crate) mod tests {
     /// A shell that finds the stand-in for Claude Code, and nothing of the
     /// user who runs the tests.
     pub(super) fn with_claude(home: &Path) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let bin = home.join("bin");
         std::fs::create_dir(&bin).unwrap();
         let at = bin.display();
@@ -2099,8 +2098,7 @@ pub(crate) mod tests {
             ("claude", include_str!("../tests/common/claude.sh")),
         ] {
             let path = bin.join(name);
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::program::write(&path, script);
         }
         // The system's own profile puts other folders first.
         std::fs::write(home.join(".profile"), format!("PATH={at}:$PATH\n")).unwrap();
@@ -2217,7 +2215,7 @@ pub(crate) mod tests {
         let claude = format!(
             "#!/bin/sh\nwhile [ ! -e greeted ]; do sleep 0.05; done\nprintf '{rule}\\n❯ \\n{rule}\\n  ? for shortcuts\\033[2A\\033[3G'\nread line\n"
         );
-        std::fs::write(home.join("bin/claude"), claude).unwrap();
+        crate::program::write(&home.join("bin/claude"), claude);
         let profile = format!("PATH={}:$PATH\necho Welcome\n", home.join("bin").display());
         std::fs::write(home.join(".profile"), profile).unwrap();
         let new = NewSession {

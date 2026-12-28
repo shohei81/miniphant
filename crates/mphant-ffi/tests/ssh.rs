@@ -6,6 +6,8 @@
 #[path = "../../mphant-client/tests/common/mod.rs"]
 mod common;
 mod foreign;
+#[path = "../../mphant-client/tests/common/program.rs"]
+mod program;
 #[path = "../../mphant-client/tests/common/sshd.rs"]
 mod sshd;
 

@@ -285,15 +285,13 @@ fn colours_are_tried_out_before_they_are_kept() {
 #[cfg(unix)]
 #[test]
 fn every_editor_opens_the_file_at_the_mistake() {
-    use std::os::unix::fs::PermissionsExt;
     let bin = std::env::temp_dir().join(format!("mphant-editors-{}", std::process::id()));
     std::fs::create_dir_all(&bin).unwrap();
     for name in [
         "code", "cursor", "windsurf", "zed", "subl", "mate", "idea", "nano",
     ] {
         let path = bin.join(name);
-        std::fs::write(&path, "#!/bin/sh\necho \"${0##*/} $*\"\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write(&path, "#!/bin/sh\necho \"${0##*/} $*\"\n");
     }
     // `sh` itself has to be found, and no editor of this machine.
     std::os::unix::fs::symlink("/bin/sh", bin.join("sh")).unwrap();

@@ -258,8 +258,6 @@ mod tests {
 
     #[test]
     fn the_hub_is_found_through_the_login_shell_and_where_installers_put_it() {
-        use std::os::unix::fs::PermissionsExt;
-
         for shell in shells() {
             let home = home("login");
             // What a user's own start-up files say, on standard output too.
@@ -292,8 +290,7 @@ mod tests {
                      echo \"{{\\\"login\\\": \\\"{login}\\\", \\\"version\\\": \\\"{version}\\\", \
                      \\\"protocol\\\": {OLDEST_HUB}, \\\"machine\\\": \\\"$1 $2 $4 $5 ${{MPHANT_RUN-}}\\\"}}\"\n"
                 );
-                std::fs::write(&mphd, answer).unwrap();
-                std::fs::set_permissions(&mphd, std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::program::write(&mphd, answer);
                 let output = run(&shell, &home, &join(ODD, DeviceKind::Tablet));
                 let said = joined(&output).unwrap_or_else(|e| panic!("{shell}: {e} {output:?}"));
                 assert_eq!(said.machine, "join --name --kind tablet ", "{shell}");

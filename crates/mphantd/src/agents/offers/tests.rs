@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 use crate::agents::named;
@@ -104,8 +103,7 @@ fn user(test: &str, programs: &[(&str, &str)]) -> (PathBuf, Offers) {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("bin")).unwrap();
     let write = |path: PathBuf, text: String| {
-        fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write(&path, text);
         path
     };
     for (name, script) in programs {
@@ -227,8 +225,7 @@ async fn after_a_set_up_the_harnesses_are_asked_again() {
 
     let program = dir.join("bin/grok");
     let script = "case $1 in whoami) echo '{\"isAuthenticated\":false}';; *) echo You are not authenticated.;; esac";
-    fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write(&program, format!("#!/bin/sh\n{script}\n"));
     drop(offers.setting_up(grok, SetUpStep::Install));
     let there = about(&offers).await;
     assert!(there.installed && there.detail.is_none());

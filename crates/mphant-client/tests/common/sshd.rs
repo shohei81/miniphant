@@ -7,7 +7,6 @@
 use std::fs;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -16,6 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use mphant_client::ssh::{Auth, HostKey, Target};
+
+use crate::program;
 
 /// What stands in for the login shell of the user's account, which nobody can
 /// change for a test: `$SHELL`, used as `sshd` uses it.
@@ -48,8 +49,7 @@ impl Sshd {
         fs::create_dir_all(home.join(".ssh")).unwrap();
         keygen(&dir.join("host"), &["-t", "ed25519"], "");
         let shell = dir.join("shell");
-        fs::write(&shell, SHELL).unwrap();
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&shell, SHELL);
         let mut set = format!("SetEnv HOME={}", home.display());
         if !env.iter().any(|(name, _)| *name == "SHELL") {
             set.push_str(" SHELL=/bin/bash");

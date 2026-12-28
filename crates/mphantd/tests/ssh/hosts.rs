@@ -12,7 +12,7 @@ use mphant_client::hosts::{Host, HostError};
 use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive, Route, Status, Step};
 use tokio::sync::mpsc;
 
-use crate::common::{Home, Hub};
+use crate::common::{Home, Hub, program};
 use crate::sshd::Sshd;
 use crate::{PATIENT, QUIET, Remote, Statuses, claim_another, heeds, install, wait_for};
 
@@ -69,8 +69,7 @@ impl Computer {
     /// Runs a command as in a terminal window where a person answers.
     fn in_terminal(&self, command: &[String], answer: &str) {
         let person = self.dir.join("person");
-        std::fs::write(&person, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
-        std::fs::set_permissions(&person, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&person, format!("#!/bin/sh\necho '{answer}'\n"));
         let ran = Program::new(&command[0])
             .args(&command[1..])
             .env("SSH_ASKPASS", person)

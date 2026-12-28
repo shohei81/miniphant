@@ -2,8 +2,10 @@
 //! whose terminals, shell and coding agent are nobody else's.
 #![allow(dead_code)]
 
+#[path = "../../../mphant-client/tests/common/program.rs"]
+pub mod program;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -35,8 +37,7 @@ impl Home {
         )
         .unwrap();
         let claude = user.join("bin/claude");
-        fs::write(&claude, include_str!("claude.sh")).unwrap();
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&claude, include_str!("claude.sh"));
         // A Mac looks into each new program at its first start, one after the
         // other, which can take longer than the hub waits for an answer.
         if cfg!(target_os = "macos") {

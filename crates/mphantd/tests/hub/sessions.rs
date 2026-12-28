@@ -20,7 +20,7 @@ use serde_json::json;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::{sleep, timeout};
 
-use crate::common::{Home, Hub, WAIT, at, pair};
+use crate::common::{Home, Hub, WAIT, at, pair, program};
 
 const CHANNEL: u32 = 7;
 
@@ -946,7 +946,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
     // run the message.
     std::fs::remove_file(folder.join("curious")).unwrap();
     let ends = "#!/bin/sh\nuntil [ -e \"$HOME/ends\" ]; do sleep 0.05; done\n";
-    std::fs::write(home.user().join("bin/claude"), ends).unwrap();
+    program::write(&home.user().join("bin/claude"), ends);
     let opens = laptop.open(&folder, Some("claude"));
     let sends = async {
         phone
@@ -967,7 +967,7 @@ async fn a_message_sent_while_its_agent_starts_arrives_once() {
         printf '\\033[H\\033[2J%s\\n❯ \\n%s\\n  ? for shortcuts\\033[2;3H' \"$rule\" \"$rule\"\n\
         until [ -e \"$HOME/breaks\" ]; do sleep 0.05; done\n\
         printf '\\033[H\\033[2Jit broke\\n'\n";
-    std::fs::write(home.user().join("bin/claude"), ends).unwrap();
+    program::write(&home.user().join("bin/claude"), ends);
     let session = laptop.open(&folder, Some("claude")).await;
     laptop.attach(&session, Some(viewport(80, 24))).await;
     std::fs::write(home.user().join("breaks"), "").unwrap();

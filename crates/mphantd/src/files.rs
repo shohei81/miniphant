@@ -218,19 +218,12 @@ mod tests {
     /// new program before its first run, which may take longer than one is
     /// waited for.
     fn script(path: &Path, prints: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(path, format!("#!/bin/sh\ncat <<'END'\n{prints}\nEND\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-        let ran = (0..50).any(|_| {
-            // Another test may start a program while this file is open.
-            std::thread::sleep(Duration::from_millis(10));
-            std::process::Command::new(path)
-                .env("PATH", "/bin")
-                .stdout(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        });
-        assert!(ran, "{} runs", path.display());
+        crate::program::write(path, format!("#!/bin/sh\ncat <<'END'\n{prints}\nEND\n"));
+        let ran = std::process::Command::new(path)
+            .env("PATH", "/bin")
+            .stdout(Stdio::null())
+            .status();
+        assert!(ran.unwrap().success(), "{} runs", path.display());
     }
 
     #[tokio::test]

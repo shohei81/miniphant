@@ -7,7 +7,6 @@ mod hosts;
 #[path = "../../mphant-client/tests/common/sshd.rs"]
 mod sshd;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command as Program, Stdio};
 use std::sync::{Arc, Mutex};
@@ -28,7 +27,7 @@ use sshd::Sshd;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
-use common::{Home, Hub, WAIT};
+use common::{Home, Hub, WAIT, program};
 
 const QUIET: &(dyn Fn(Step) + Send + Sync) = &|_| {};
 
@@ -70,10 +69,8 @@ impl Remote {
 
     /// Puts a script in the place of `mphd`.
     fn replace_mphd(&self, script: &str) {
-        // Not into the file, which is the real one's too.
-        std::fs::remove_file(&self.mphd).unwrap();
-        std::fs::write(&self.mphd, script).unwrap();
-        std::fs::set_permissions(&self.mphd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A new file: the one there is the real one's too.
+        program::write(&self.mphd, script);
     }
 
     /// The hubs that `mphd join` started here.
@@ -101,7 +98,7 @@ impl Remote {
 fn install(mphd: &std::path::Path) {
     let built = env!("CARGO_BIN_EXE_mphd");
     if std::fs::hard_link(built, mphd).is_err() {
-        std::fs::copy(built, mphd).unwrap();
+        program::write(mphd, std::fs::read(built).unwrap());
     }
 }
 
@@ -565,8 +562,7 @@ fn a_hub_that_is_installed_as_a_service_is_started_as_that() {
              \"{}\" >/dev/null 2>&1 &\necho $! > \"$HOME/pid\"\n",
             env!("CARGO_BIN_EXE_mphd")
         );
-        std::fs::write(&stand_in, script).unwrap();
-        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&stand_in, script);
 
         let (done, answer) = join(&home, &["--name", "phone"]);
         let asked = std::fs::read_to_string(home.user().join("asked"));

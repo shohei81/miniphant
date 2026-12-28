@@ -2,7 +2,6 @@
 //! connection.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ use mphant_protocol::diagnostics::{
 use mphant_protocol::{Command, ServerMessage};
 use tokio::time::{sleep, timeout};
 
-use crate::common::{Home, Hub, WAIT, at, pair};
+use crate::common::{Home, Hub, WAIT, at, pair, program};
 use crate::sessions::{Device, prompt};
 
 /// An agent whose screen is like nothing the hub knows. Its title names its
@@ -79,8 +78,7 @@ async fn a_hub_says_how_it_reads_each_session_and_nothing_that_was_said() {
     let home = Home::new("diagnostics");
     let (user, proj) = (home.user(), home.project());
     let opencode = user.join("bin/opencode");
-    fs::write(&opencode, OPENCODE).unwrap();
-    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    program::write(&opencode, OPENCODE);
     keep_opencodes_conversation(&user, &proj);
     let hub = Hub::start(&home).await;
     let mut laptop = Device::connect(&home, &hub, "laptop", true).await;

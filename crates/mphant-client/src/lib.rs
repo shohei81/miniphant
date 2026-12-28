@@ -16,6 +16,9 @@ mod join;
 pub mod nearby;
 mod outbox;
 pub mod peer;
+#[cfg(all(test, any(feature = "ssh", feature = "openssh")))]
+#[path = "../tests/common/program.rs"]
+mod program;
 mod prompts;
 pub mod replies;
 #[cfg(feature = "ssh")]

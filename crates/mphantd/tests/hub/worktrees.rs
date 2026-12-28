@@ -10,7 +10,7 @@ use std::time::Duration;
 use mphant_protocol::{Command, NewSession, NewWorktree, ServerMessage, Session};
 use tokio::time::timeout;
 
-use crate::common::{Home, Hub, WAIT};
+use crate::common::{Home, Hub, WAIT, program};
 use crate::sessions::{Device, prompt};
 
 /// A repository `proj` in the user's home folder, with a commit on `main`,
@@ -157,8 +157,7 @@ fn cwd(session: &Session) -> PathBuf {
 
 fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    program::write(path, format!("#!/bin/sh\n{text}\n"));
 }
 
 #[tokio::test]

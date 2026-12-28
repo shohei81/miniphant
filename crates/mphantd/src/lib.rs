@@ -19,6 +19,9 @@ mod files;
 mod follow;
 mod git;
 mod nearby;
+#[cfg(test)]
+#[path = "../../mphant-client/tests/common/program.rs"]
+mod program;
 mod question;
 mod refusal;
 mod search;

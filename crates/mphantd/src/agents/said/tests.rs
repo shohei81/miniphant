@@ -1,7 +1,6 @@
 //! Every answer here is one the program gave, with names and keys replaced.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::time::Instant;
 
 use super::*;
@@ -405,8 +404,7 @@ fn stand_in(test: &str, name: &str, script: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write(&path, format!("#!/bin/sh\n{script}\n"));
     path
 }
 

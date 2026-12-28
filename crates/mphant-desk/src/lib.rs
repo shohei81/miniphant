@@ -50,6 +50,9 @@ mod near;
 pub mod palette;
 mod pending;
 mod picker;
+#[cfg(all(test, unix))]
+#[path = "../../mphant-client/tests/common/program.rs"]
+mod program;
 pub mod reader;
 mod settings;
 pub mod steps;

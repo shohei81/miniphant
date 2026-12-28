@@ -2,6 +2,8 @@
 //! coding agent runs in one.
 
 mod common;
+#[path = "../../mphant-client/tests/common/program.rs"]
+mod program;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -362,13 +364,13 @@ async fn without_a_link_the_hub_beside_it_gives_the_login() {
     std::fs::remove_file(&kept).unwrap();
     let bin = home.0.join("bin");
     std::fs::create_dir(&bin).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_mph"), bin.join("mph")).unwrap();
+    let mph = std::fs::read(env!("CARGO_BIN_EXE_mph")).unwrap();
+    program::write(&bin.join("mph"), mph);
     let mphd = |answer: &str| {
         let script = format!(
             "#!/bin/sh\n[ \"$*\" = 'join --name mph --kind computer' ] && echo '{answer}'\n"
         );
-        std::fs::write(bin.join("mphd"), script).unwrap();
-        std::fs::set_permissions(bin.join("mphd"), PermissionsExt::from_mode(0o755)).unwrap();
+        program::write(&bin.join("mphd"), script);
     };
     let log_in = || {
         let mut mph = Process::new(bin.join("mph"));

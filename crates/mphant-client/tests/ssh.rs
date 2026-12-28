@@ -1,6 +1,8 @@
 //! Signing in to a real `sshd`, and shells there.
 #![cfg(feature = "ssh")]
 
+#[path = "common/program.rs"]
+mod program;
 #[path = "common/sshd.rs"]
 mod sshd;
 
