@@ -319,6 +319,8 @@ pub struct App {
     watching: RefCell<Vec<gio::FileMonitor>>,
     /// What the app itself wrote into it, until it is read again.
     written: RefCell<Option<String>>,
+    /// The files of the user's own themes, as they were read last.
+    themes: RefCell<Vec<mphant_desk::ThemeFile>>,
 }
 
 impl App {
@@ -408,6 +410,7 @@ impl App {
             own_peer: RefCell::new(None),
             watching: RefCell::default(),
             written: RefCell::new(None),
+            themes: RefCell::default(),
         });
         this.read_config();
         this.build();
@@ -1176,6 +1179,7 @@ impl App {
             Some(ghostty) => self.use_ghostty(Some(ghostty)),
             None => self.look_for_ghostty(),
         }
+        self.read_themes();
         let problems = match config::read() {
             Ok(text) => {
                 let mut desk = self.desk.borrow_mut();
@@ -1197,9 +1201,23 @@ impl App {
         self.dress();
     }
 
+    /// Whether the user's themes are others now.
+    fn read_themes(&self) -> bool {
+        let now = mphant_desk::theme_files(&config::themes());
+        let is_new = *self.themes.borrow() != now;
+        if is_new {
+            self.state.borrow_mut().problems = self.desk.borrow_mut().set_themes(&now);
+            self.themes.replace(now);
+        }
+        is_new
+    }
+
     /// Reads the configuration file, unless it says what the app itself wrote
     /// into it, which counts already.
     fn config_changed(self: &Rc<Self>) {
+        if self.read_themes() {
+            self.dress();
+        }
         let is_own = {
             let written = self.written.borrow();
             let is = |own: &String| config::read().is_ok_and(|text| text == *own);
@@ -1267,6 +1285,12 @@ impl App {
         self.config_changed();
         let response = change(&mut self.desk.borrow_mut());
         self.respond(response);
+        // What was tried out before is over, also when nothing is written.
+        self.dress();
+    }
+
+    /// Puts on what the desk changed in the configuration.
+    fn use_config(self: &Rc<Self>) {
         self.commands.replace(self.desk.borrow().commands());
         self.dress();
     }

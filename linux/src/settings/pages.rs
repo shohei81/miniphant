@@ -544,8 +544,7 @@ fn themes(app: &Rc<App>, at: &gtk::Widget, key: &str, choices: &[ThemeChoice], n
     let dark = adw::StyleManager::default().is_dark();
     let items: Vec<Item> = choices
         .iter()
-        .enumerate()
-        .map(|(index, choice)| {
+        .map(|choice| {
             let (wanted, other) = if dark {
                 (&choice.dark, &choice.light)
             } else {
@@ -560,8 +559,7 @@ fn themes(app: &Rc<App>, at: &gtk::Widget, key: &str, choices: &[ThemeChoice], n
                 }
                 .into(),
                 swatch: wanted.clone().or_else(|| other.clone()),
-                // Under the terminal's and the app's own.
-                apart: index == 2,
+                apart: choice.apart,
                 ..Item::default()
             }
         })

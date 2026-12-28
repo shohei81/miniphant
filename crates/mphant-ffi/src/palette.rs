@@ -12,7 +12,10 @@ pub struct TerminalColors {
     /// The sixteen a program names by number.
     pub ansi: Vec<u32>,
     pub cursor: Option<u32>,
+    /// The character under the cursor.
+    pub cursor_text: Option<u32>,
     pub selection: Option<u32>,
+    pub selection_text: Option<u32>,
 }
 
 pub type ColorPalette = Palette;

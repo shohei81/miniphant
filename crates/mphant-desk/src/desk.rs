@@ -42,6 +42,7 @@ use crate::palette::TerminalLook;
 use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
+use crate::themes::Themes;
 use crate::{
     AgentCommand, Block, Circle, CommandInfo, Conversation, Effect, Found, JoinRequest, Line,
     ListedFolder, Machine, Message, Nearby, NewWorktree, Position, Question, Response, SessionInfo,
@@ -80,6 +81,8 @@ pub struct Desk {
     written: Written,
     /// Tried out and not in the file.
     preview: Option<Preview>,
+    /// Those of the user's own.
+    themes: Themes,
     terminal_look: TerminalLook,
     /// Where the configuration file is; empty until the app says so.
     config_file: String,
@@ -664,6 +667,7 @@ impl Desk {
             config: Config::default(),
             written: Written::default(),
             preview: None,
+            themes: Themes::default(),
             terminal_look: TerminalLook::default(),
             config_file: String::new(),
             always: Vec::new(),
@@ -1483,6 +1487,7 @@ impl Desk {
         self.ask_diagnosis(&mut effects);
         self.do_wanted(&mut effects);
         self.reach_wanted(&mut effects);
+        self.try_colors(&mut effects);
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
                 && let Some(pane) = self.panes.get_mut(window)

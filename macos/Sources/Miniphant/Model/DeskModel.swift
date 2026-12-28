@@ -48,6 +48,8 @@ final class DeskModel {
     }
 
     let config = ConfigFile()
+    /// The user's own themes, as the desk has them.
+    @ObservationIgnored private var themes: [DeskThemeFile] = []
 
     @ObservationIgnored private let desk: Desk
     @ObservationIgnored private unowned let app: AppModel
@@ -177,7 +179,16 @@ final class DeskModel {
 
     private func configure(_ text: String) {
         desk.setConfigFile(path: config.url.path)
+        if config.themes != themes {
+            themes = config.themes
+            _ = desk.setThemes(files: themes)
+        }
         _ = desk.configure(toml: text)
+        useConfig()
+    }
+
+    /// Puts on what the desk says of the configuration now.
+    private func useConfig() {
         optionsChanged()
         commands = desk.commands()
         settings = desk.settings()
@@ -224,9 +235,7 @@ final class DeskModel {
         // It may have been changed since the last look at it.
         configure(config.read())
         let response = change(desk)
-        optionsChanged()
-        commands = desk.commands()
-        settings = desk.settings()
+        useConfig()
         carryOut(response)
     }
 
@@ -823,6 +832,9 @@ final class DeskModel {
                 say(error.told, error: true)
                 configure(config.read())
             }
+            useConfig()
+        case .dress:
+            optionsChanged()
         case .settings:
             if case .invite = shown.sheet {
                 app.showSettings(detail: .reach)

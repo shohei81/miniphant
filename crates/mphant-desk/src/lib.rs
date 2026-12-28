@@ -63,7 +63,7 @@ pub use palette::{Look, Palette, TerminalColors, TerminalLook};
 pub use settings::{
     Setting, SettingChoice, SettingGroup, SettingKind, SettingPage, SettingValue, Settings,
 };
-pub use themes::{Swatch, ThemeChoice, ThemeFamily, theme_families};
+pub use themes::{Swatch, ThemeChoice, ThemeFamily, ThemeFile, theme_families, theme_files};
 
 use serde::{Deserialize, Serialize};
 
@@ -1258,8 +1258,10 @@ pub enum Effect {
     /// Opens the configuration file in the user's editor.
     OpenConfig,
     /// Writes the configuration file, which has this text now. It counts
-    /// already.
+    /// already: [`Desk::options`] and [`Desk::look`] may be others.
     WriteConfig(String),
+    /// Another look is tried out, or no more: [`Desk::look`] has it.
+    Dress,
     /// Opens the app's own settings.
     Settings,
     /// Shows the page of the first start.

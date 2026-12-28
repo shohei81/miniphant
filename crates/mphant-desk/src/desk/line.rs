@@ -9,6 +9,7 @@ use super::end::End;
 use super::help::Listing;
 use super::keys::DEEPEST;
 use super::near::Near;
+use super::options::Preview;
 use super::overview::Group;
 use super::run::{New, Where};
 use super::{Content, Desk, Land, Over, label};
@@ -21,10 +22,13 @@ use crate::near::distance;
 use crate::picker::{Go, Kind, Line, Picker, Row, Run, clean, short};
 use crate::reader::Search;
 use crate::settings::{self, SettingKind, SettingValue};
-use crate::{Effect, Found, PickerRow, SessionRef, StripPart, View, fuzzy, icon};
+use crate::{Effect, Found, PickerRow, SessionRef, StripPart, ThemeChoice, View, fuzzy, icon};
 
 /// How many lines are remembered.
 const HISTORY: usize = 100;
+
+/// The setting `:colorscheme` is about.
+const COLORS: &str = "appearance.colors";
 
 /// What may stand behind a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +44,7 @@ enum Takes {
     Agent,
     Model,
     Setting,
+    Theme,
     Number,
     Words,
 }
@@ -141,7 +146,7 @@ const ALL: &[Ex] = &[
     ex("h[elp]", Takes::Words, "help.keys"),
     own("noh[lsearch]", Takes::Nothing, "Take the marks of the search away", "検索の強調表示を消す"),
     ex("se[t]", Takes::Setting, "app.settings"),
-    own("colo[rscheme]", Takes::Words, "Colours", "配色"),
+    own("colo[rscheme]", Takes::Theme, "Colours", "配色"),
     own("map", Takes::Words, "Keys of Normal and Visual", "ノーマルとビジュアルのキー"),
     own("nm[ap]", Takes::Words, "Keys of Normal", "ノーマルのキー"),
     own("vm[ap]", Takes::Words, "Keys of Visual", "ビジュアルのキー"),
@@ -526,6 +531,7 @@ impl Desk {
                 }
             }
             Takes::Words if ex.runs.is_none() => self.read_definition(&full, rest),
+            Takes::Theme if rest.is_empty() => Ok(Order::Tell(COLORS)),
             _ if rest.is_empty() => Ok(run(count).expect("the others are commands")),
             Takes::Session => Ok(Order::Go(self.session_named(rest)?, Where::Here)),
             Takes::Place => {
@@ -545,6 +551,7 @@ impl Desk {
             Takes::Agent => self.agent_named(rest).map(Order::New),
             Takes::Model => self.model_named(rest),
             Takes::Setting => self.read_setting(rest),
+            Takes::Theme => self.read_setting(&format!("{COLORS}={rest}")),
             Takes::Number => match rest.parse::<u32>() {
                 Ok(number) if number as usize > self.layout.tab_count() => Err(self.last_tab()),
                 Ok(number) if full == "tabmove" => Ok(Order::MoveTab(number)),
@@ -771,7 +778,7 @@ impl Desk {
             .replace("{}", name)
     }
 
-    /// The maps, the colours and one's own commands.
+    /// The maps and one's own commands.
     fn read_definition(&self, name: &str, rest: &str) -> Result<Order, String> {
         let tables = match name {
             "map" | "noremap" | "unmap" => vec![Table::Normal, Table::Visual],
@@ -784,13 +791,6 @@ impl Desk {
             .split_once(char::is_whitespace)
             .map_or((rest, ""), |(first, then)| (first, then.trim()));
         match name {
-            "colorscheme" => {
-                let now = "appearance.colors";
-                Ok(match rest {
-                    "" => Order::Tell(now),
-                    rest => return self.read_setting(&format!("{now}={rest}")),
-                })
-            }
             "command" if rest.is_empty() => Ok(Order::List(Listing::Commands)),
             "command" if !is_command_name(first) => {
                 let text = self.tr(
@@ -1150,6 +1150,37 @@ impl Desk {
             }
         };
         Ok(Order::Set(key, value))
+    }
+
+    /// The whole app wears the theme that `:colorscheme` would give it, while one
+    /// goes through them, and its own again once the line is left.
+    pub(super) fn try_colors(&mut self, out: &mut Vec<Effect>) {
+        let line = match &self.over {
+            Some(Over::Picker(picker)) => match picker.rows.get(picker.chosen) {
+                Some(Row {
+                    go: Go::Line(line), ..
+                }) => Some(line),
+                _ => None,
+            },
+            _ => None,
+        };
+        let names_one =
+            |line: &&String| Ex::find(typed(line).name).is_some_and(|ex| ex.takes == Takes::Theme);
+        let wanted = line
+            .filter(names_one)
+            .and_then(|line| match self.read_line(line) {
+                Ok(Order::Set(COLORS, value)) => Some(value),
+                _ => None,
+            });
+        let now = self.preview.as_ref().filter(|preview| preview.in_line);
+        if wanted.as_ref() == now.map(Preview::value) {
+            return;
+        }
+        match wanted {
+            Some(value) => self.try_out(COLORS, value, true),
+            None => self.preview = None,
+        }
+        out.push(Effect::Dress);
     }
 
     /// The switches under `<leader>u`.
@@ -1815,6 +1846,7 @@ impl Desk {
         match ex.takes {
             Takes::Session | Takes::Sessions | Takes::Place => self.session_completions(name, rest),
             Takes::Setting => self.setting_completions(name, rest),
+            Takes::Theme => self.theme_completions(name, rest),
             Takes::Agent => {
                 let near = self.near();
                 let options = near.and_then(|near| self.start_options.get(&near.machine));
@@ -1867,6 +1899,31 @@ impl Desk {
             .collect();
         rows.sort_by_key(|(order, _)| *order);
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    fn theme_completions(&self, name: &str, rest: &str) -> Vec<Row> {
+        let Some(SettingKind::Theme { choices }) = self.setting(COLORS).map(|now| now.kind) else {
+            return Vec::new();
+        };
+        let one = |choice: ThemeChoice| {
+            let found = fuzzy::find(rest, &choice.name)?;
+            let sides = match (&choice.light, &choice.dark) {
+                (None, _) => self.tr("Dark only", "ダークのみ"),
+                (_, None) => self.tr("Light only", "ライトのみ"),
+                _ => "",
+            };
+            Some(Row {
+                shown: PickerRow {
+                    text: choice.name,
+                    detail: sides.into(),
+                    matched: found.at,
+                    icon: Some("palette".into()),
+                    ..PickerRow::default()
+                },
+                go: Go::Line(format!("{name} {}", choice.value)),
+            })
+        };
+        choices.into_iter().filter_map(one).collect()
     }
 
     fn setting_completions(&self, name: &str, rest: &str) -> Vec<Row> {

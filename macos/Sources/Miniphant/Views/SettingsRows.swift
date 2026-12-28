@@ -59,7 +59,7 @@ struct FileRows {
             row.control = .list(
                 shown: setting.shown,
                 RowList(
-                    items: choices.enumerated().map { index, choice in theme(choice, at: index) },
+                    items: choices.map(theme),
                     chosen: text(setting.value),
                     preview: { desk.preview(key, $0.map { .text($0) }) }
                 ) { desk.set(key, .text($0)) })
@@ -86,7 +86,7 @@ struct FileRows {
             value: value, least: least, most: most, step: step, shown: setting.shown)
     }
 
-    private func theme(_ choice: DeskThemeChoice, at index: Int) -> RowList.Item {
+    private func theme(_ choice: DeskThemeChoice) -> RowList.Item {
         let dark = Look.shared.theme.isDark
         let only =
             choice.light == nil
@@ -95,9 +95,7 @@ struct FileRows {
         return .init(
             value: choice.value, title: choice.name,
             swatch: (dark ? choice.dark ?? choice.light : choice.light ?? choice.dark),
-            detail: only,
-            // The user's own and ours come before the families.
-            parted: index == 2)
+            detail: only, parted: choice.apart)
     }
 
     private func play(_ path: String) {

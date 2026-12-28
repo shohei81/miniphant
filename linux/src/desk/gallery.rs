@@ -91,6 +91,8 @@ fn settle(ms: u64) {
 
 fn tokyo_night() -> TerminalColors {
     TerminalColors {
+        cursor_text: None,
+        selection_text: None,
         background: 0x1a1b26,
         foreground: 0xc0caf5,
         ansi: vec![

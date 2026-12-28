@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use crate::config::{Colors, Config, Hints, LARGEST, Options, Problem, SMALLEST, Theme};
 use crate::key::{self, Key, symbols};
 use crate::palette::{self, TerminalLook, their_opacity};
-use crate::{ThemeChoice, themes};
+use crate::themes::{self, ThemeChoice, Themes};
 
 /// All settings that are in the file.
 #[derive(Debug, Clone, PartialEq)]
@@ -206,6 +206,7 @@ pub(crate) struct Now<'a> {
     pub config: &'a Config,
     /// The config's own, or with what is tried out.
     pub options: &'a Options,
+    pub themes: &'a Themes,
     pub terminal: &'a TerminalLook,
     /// What the file sets.
     pub is_set: &'a dyn Fn(&str) -> bool,
@@ -290,7 +291,7 @@ impl Now<'_> {
         if key != "appearance.opacity" {
             return (value, ALWAYS);
         }
-        let counts = |dark| their_opacity(self.options, self.terminal, dark).is_some();
+        let counts = |dark| their_opacity(self.options, self.themes, self.terminal, dark).is_some();
         let (light, dark) = match self.options.theme {
             Theme::System => (counts(false), counts(true)),
             Theme::Light => (counts(false), counts(false)),
@@ -379,13 +380,24 @@ impl Now<'_> {
                 colors: colors.clone(),
                 ..self.options.clone()
             };
-            crate::Swatch::of(&palette::colors(&options, self.terminal, dark))
+            crate::Swatch::of(&palette::colors(&options, self.themes, self.terminal, dark))
         };
         let choice = |value: &str, name: Words, colors: Colors| ThemeChoice {
             value: value.into(),
             name: self.tr(name).into(),
             light: Some(swatch(&colors, false)),
             dark: Some(swatch(&colors, true)),
+            apart: false,
+        };
+        let family = |name: &str, light: bool, dark: bool, apart: bool| {
+            let colors = Colors::Family(name.into());
+            ThemeChoice {
+                value: name.into(),
+                name: name.into(),
+                light: light.then(|| swatch(&colors, false)),
+                dark: dark.then(|| swatch(&colors, true)),
+                apart,
+            }
         };
         let first = [
             choice(
@@ -395,17 +407,21 @@ impl Now<'_> {
             ),
             choice("miniphant", ("Miniphant", "Miniphant"), Colors::Own),
         ];
-        let shipped = themes::ALL.iter().map(|family| {
-            let colors = Colors::Family(family.name.into());
-            let swatch = |dark| family.has(dark).then(|| swatch(&colors, dark));
-            ThemeChoice {
-                value: family.name.into(),
-                name: family.name.into(),
-                light: swatch(false),
-                dark: swatch(true),
-            }
+        let own = self.themes.own().iter().enumerate();
+        let own = own.map(|(at, theme)| {
+            family(
+                &theme.name,
+                theme.light.is_some(),
+                theme.dark.is_some(),
+                at == 0,
+            )
         });
-        first.into_iter().chain(shipped).collect()
+        let is_free = |name: &str| self.themes.name(name) == Some(name);
+        let shipped = themes::ALL.iter().filter(|one| is_free(one.name));
+        let shipped = shipped.enumerate();
+        let shipped =
+            shipped.map(|(at, one)| family(one.name, one.has(false), one.has(true), at == 0));
+        first.into_iter().chain(own).chain(shipped).collect()
     }
 
     fn shown(&self, key: &str, kind: &SettingKind, value: &SettingValue) -> String {

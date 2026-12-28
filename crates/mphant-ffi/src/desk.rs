@@ -106,6 +106,7 @@ pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
 pub type DeskHints = mphant_desk::config::Hints;
 pub type DeskThemeChoice = mphant_desk::ThemeChoice;
+pub type DeskThemeFile = mphant_desk::ThemeFile;
 pub type DeskView = mphant_desk::View;
 pub type DeskWindow = mphant_desk::Window;
 
@@ -1137,8 +1138,10 @@ pub enum DeskEffect {
     /// Opens the configuration file in the user's editor.
     OpenConfig,
     /// Writes the configuration file, which has this text now. It counts
-    /// already.
+    /// already: [`Desk::options`] and [`Desk::look`] may be others.
     WriteConfig(String),
+    /// Another look is tried out, or no more: [`Desk::look`] has it.
+    Dress,
     /// Opens the app's own settings.
     Settings,
     /// Shows the page of the first start.
@@ -2269,6 +2272,16 @@ pub struct DeskThemeChoice {
     /// None when there is only a dark one, which then counts for both.
     pub light: Option<DeskSwatch>,
     pub dark: Option<DeskSwatch>,
+    /// It begins another kind of them: a line before it.
+    pub apart: bool,
+}
+
+/// A file of the folder with the user's themes.
+#[uniffi::remote(Record)]
+pub struct DeskThemeFile {
+    /// Without its `.toml`.
+    pub name: String,
+    pub text: String,
 }
 
 #[uniffi::remote(Record)]
@@ -2316,7 +2329,8 @@ pub enum DeskColors {
     Terminal,
     /// Miniphant's own.
     Own,
-    /// A family of themes that ships with the apps, by its name.
+    /// A family of themes by its name: one of the user's own, or one that ships
+    /// with the apps.
     Family(String),
 }
 
@@ -2331,6 +2345,12 @@ pub struct DeskCommand {
     /// The same in symbols, to draw.
     pub shown: Vec<String>,
     pub icon: Option<String>,
+}
+
+/// The files of the folder with the user's themes; none without it.
+#[uniffi::export]
+pub fn desk_theme_files(folder: String) -> Vec<DeskThemeFile> {
+    mphant_desk::theme_files(folder.as_ref())
 }
 
 /// The state of one app window, and what changes it: see
@@ -2367,6 +2387,13 @@ impl Desk {
     /// in it is wrong; that keeps its default, the rest counts.
     pub fn configure(&self, toml: String) -> Vec<String> {
         self.desk().configure(&toml)
+    }
+
+    /// Takes the files of the folder with the user's own themes, and the
+    /// configuration file once more, which may name one of them. Says what is
+    /// wrong then.
+    pub fn set_themes(&self, files: Vec<DeskThemeFile>) -> Vec<String> {
+        self.desk().set_themes(&files)
     }
 
     /// What counts now: the file, and over it what is tried out.

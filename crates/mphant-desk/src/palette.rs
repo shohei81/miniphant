@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use crate::config::{Colors, Options};
-use crate::themes;
+use crate::themes::{Themes, color};
 
 /// A terminal's theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,10 @@ pub struct TerminalColors {
     /// Sixteen: the normal ones, then the bright ones.
     pub ansi: Vec<u32>,
     pub cursor: Option<u32>,
+    /// The character under the cursor.
+    pub cursor_text: Option<u32>,
     pub selection: Option<u32>,
+    pub selection_text: Option<u32>,
 }
 
 /// The apps' colours, by the names `docs/visual-design.md` gives them.
@@ -79,7 +82,9 @@ pub fn own(dark: bool) -> TerminalColors {
         foreground,
         ansi: ansi.to_vec(),
         cursor: Some(foreground),
+        cursor_text: None,
         selection: Some(selection),
+        selection_text: None,
     }
 }
 
@@ -93,7 +98,9 @@ fn ghosttys_own() -> TerminalColors {
             0x666666, 0xD54E53, 0xB9CA4A, 0xE7C547, 0x7AA6DA, 0xC397D8, 0x70C0B1, 0xEAEAEA,
         ],
         cursor: None,
+        cursor_text: None,
         selection: None,
+        selection_text: None,
     }
 }
 
@@ -169,22 +176,6 @@ fn read(config: &str, colors: &mut TerminalColors) -> bool {
         }
     }
     any
-}
-
-/// `#1a2b3c`, `1a2b3c` or `#abc`.
-fn color(text: &str) -> Option<u32> {
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let color = u32::from_str_radix(digits, 16).ok()?;
-    match digits.len() {
-        6 => Some(color),
-        3 => Some([8, 4, 0].iter().fold(0, |all, shift| {
-            (all << 8) | (((color >> shift) & 0xF) * 0x11)
-        })),
-        _ => None,
-    }
 }
 
 fn channels(color: u32) -> [u32; 3] {
@@ -322,7 +313,7 @@ pub(crate) fn legible(mut colors: TerminalColors, opacity: f64) -> TerminalColor
 }
 
 /// Whether white reads better on it than black.
-fn is_dark(background: u32) -> bool {
+pub(crate) fn is_dark(background: u32) -> bool {
     contrast(0xFF_FFFF, background) > contrast(0, background)
 }
 
@@ -366,37 +357,47 @@ pub struct Look {
 /// The size of a font nobody chose, in points.
 pub(crate) const FONT_SIZE: f64 = 13.0;
 
-/// The theme that is chosen, and whether it is the user's own terminal's.
-fn theme(options: &Options, terminal: &TerminalLook, dark: bool) -> (TerminalColors, bool) {
-    let theirs = terminal.theirs(dark);
-    let (theme, is_theirs) = match &options.colors {
-        Colors::Terminal => (theirs.cloned(), theirs.is_some()),
-        Colors::Own => (None, false),
-        Colors::Family(name) => (themes::find(name).map(|family| family.colors(dark)), false),
+/// The theme that is chosen, and whether it is the user's own.
+fn theme(
+    options: &Options,
+    themes: &Themes,
+    terminal: &TerminalLook,
+    dark: bool,
+) -> (TerminalColors, bool) {
+    let theme = match &options.colors {
+        Colors::Terminal => terminal.theirs(dark).map(|theirs| (theirs.clone(), true)),
+        Colors::Own => None,
+        Colors::Family(name) => themes.colors(name, dark),
     };
-    (theme.unwrap_or_else(|| own(dark)), is_theirs)
+    theme.unwrap_or_else(|| (own(dark), false))
 }
 
 /// The opacity of the user's terminal, where it counts: with a theme that is
 /// light or dark as the terminal is.
-pub(crate) fn their_opacity(options: &Options, terminal: &TerminalLook, dark: bool) -> Option<f64> {
+pub(crate) fn their_opacity(
+    options: &Options,
+    themes: &Themes,
+    terminal: &TerminalLook,
+    dark: bool,
+) -> Option<f64> {
     let ground = terminal.theirs(dark);
     let ground = ground.map_or_else(|| ghosttys_own().background, |colors| colors.background);
-    let (theme, _) = theme(options, terminal, dark);
+    let (theme, _) = theme(options, themes, terminal, dark);
     let is_alike = is_dark(ground) == is_dark(theme.background);
     terminal.opacity.filter(|_| is_alike)
 }
 
 /// The colours of the theme that is chosen, those of the terminals and the
-/// opacity of the ground. The user's own terminal colours stay as they are.
+/// opacity of the ground. The user's own colours stay as they are.
 fn worn(
     options: &Options,
+    themes: &Themes,
     terminal: &TerminalLook,
     dark: bool,
 ) -> (TerminalColors, TerminalColors, f64) {
-    let (theme, is_theirs) = theme(options, terminal, dark);
+    let (theme, is_theirs) = theme(options, themes, terminal, dark);
     let opacity = options.opacity;
-    let opacity = opacity.or_else(|| their_opacity(options, terminal, dark));
+    let opacity = opacity.or_else(|| their_opacity(options, themes, terminal, dark));
     let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
     let colors = if is_theirs {
         theme.clone()
@@ -407,12 +408,22 @@ fn worn(
 }
 
 /// Those of the terminals.
-pub(crate) fn colors(options: &Options, terminal: &TerminalLook, dark: bool) -> TerminalColors {
-    worn(options, terminal, dark).1
+pub(crate) fn colors(
+    options: &Options,
+    themes: &Themes,
+    terminal: &TerminalLook,
+    dark: bool,
+) -> TerminalColors {
+    worn(options, themes, terminal, dark).1
 }
 
-pub(crate) fn look(options: &Options, terminal: &TerminalLook, dark: bool) -> Look {
-    let (theme, colors, opacity) = worn(options, terminal, dark);
+pub(crate) fn look(
+    options: &Options,
+    themes: &Themes,
+    terminal: &TerminalLook,
+    dark: bool,
+) -> Look {
+    let (theme, colors, opacity) = worn(options, themes, terminal, dark);
     Look {
         palette: palette_over(&theme, opacity),
         colors,
@@ -444,7 +455,8 @@ fn on(ground: u32, background: u32, foreground: u32) -> u32 {
 /// Text on a terminal's selection.
 pub fn on_selection(colors: &TerminalColors) -> Option<u32> {
     let selection = colors.selection?;
-    Some(on(selection, colors.background, colors.foreground))
+    let own = || on(selection, colors.background, colors.foreground);
+    Some(colors.selection_text.unwrap_or_else(own))
 }
 
 /// The apps' colours beside a terminal of these.
@@ -549,6 +561,7 @@ pub fn palette_over(colors: &TerminalColors, opacity: f64) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::themes;
 
     #[test]
     fn our_own_theme_gives_the_table_of_the_design() {
@@ -635,7 +648,7 @@ mod tests {
                         opacity: Some(opacity),
                         ..Options::default()
                     };
-                    let look = look(&options, &TerminalLook::default(), dark);
+                    let look = look(&options, &Themes::default(), &TerminalLook::default(), dark);
                     let name = format!("{colors:?}, dark {dark}, at {opacity}");
                     all.push((name, opacity, look));
                 }
@@ -753,7 +766,9 @@ mod tests {
                     foreground,
                     ansi: vec![background; 16],
                     cursor: None,
+                    cursor_text: None,
                     selection: None,
+                    selection_text: None,
                 });
                 let mut wrong = unreadable(&palette, 1.0);
                 // Only a theme of one's own can be so grey that the ground
@@ -812,14 +827,16 @@ mod tests {
             foreground: 0x999999,
             ansi: vec![0xEEEEEE; 16],
             cursor: None,
+            cursor_text: None,
             selection: Some(0x999999),
+            selection_text: None,
         };
         let terminal = TerminalLook {
             light: Some(theirs.clone()),
             opacity: Some(0.7),
             ..TerminalLook::default()
         };
-        let look = look(&Options::default(), &terminal, false);
+        let look = look(&Options::default(), &Themes::default(), &terminal, false);
         assert_eq!((look.colors, look.opacity), (theirs, 0.7));
         assert_eq!(unreadable(&look.palette, 0.7), [""; 0]);
     }
@@ -844,7 +861,7 @@ mod tests {
                 opacity,
                 ..Options::default()
             };
-            look(&options, terminal, dark).opacity
+            look(&options, &Themes::default(), terminal, dark).opacity
         };
         for dark in [false, true] {
             assert_eq!(opacity(Colors::Terminal, None, &terminal, dark), 0.7);

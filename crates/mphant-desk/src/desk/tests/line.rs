@@ -390,6 +390,70 @@ fn settings_are_set_asked_for_and_turned_as_in_vim() {
 }
 
 #[test]
+fn colorscheme_shows_each_theme_while_one_goes_through_them() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    app.desk.set_themes(&[crate::ThemeFile {
+        name: "Mine".into(),
+        text: "[dark]\nbackground = \"#123456\"\nforeground = \"#fff\"\n".into(),
+    }]);
+    let ground = |app: &App| app.desk.look(true).colors.background;
+    let before = ground(&app);
+    app.hits(":colo<Space>");
+    let first: Vec<_> = app
+        .picker()
+        .rows
+        .iter()
+        .map(|row| row.text.clone())
+        .collect();
+    assert!(first.contains(&"Mine".into()) && first.contains(&"Dracula".into()));
+    assert_eq!(ground(&app), before, "none is chosen yet");
+    app.types("colo mi");
+    app.keys("<Down>");
+    let at = app.picker().rows[app.picker().chosen as usize].text.clone();
+    assert_eq!(at, "Miniphant");
+    app.keys("<Down>");
+    assert_eq!(ground(&app), 0x123456);
+    assert!(app.effects.contains(&Effect::Dress));
+    app.keys("<Esc>");
+    assert_eq!(ground(&app), before);
+    assert_eq!(app.effects, [Effect::Dress]);
+
+    // Written out it is tried as well, and `<CR>` keeps it.
+    app.hits(":colorscheme<Space>dracula");
+    assert_eq!(ground(&app), 0x282A36);
+    app.hits("<CR>");
+    assert_eq!(ground(&app), 0x282A36);
+    let [Effect::WriteConfig(text), Effect::Dress] = &app.effects[..] else {
+        panic!("{:?}", app.effects)
+    };
+    assert!(text.contains("colors = \"dracula\""), "{text}");
+    app.hits(":colo<CR>");
+    assert_eq!(app.message(), "appearance.colors = Dracula");
+}
+
+#[test]
+fn a_theme_of_the_users_counts_as_soon_as_its_file_changes() {
+    let mut app = App::new();
+    let theme = |text: &str| crate::ThemeFile {
+        name: "Mine".into(),
+        text: text.into(),
+    };
+    app.desk.configure("[appearance]\ncolors = \"mine\"\n");
+    let good = "[light]\nbackground = \"#ffffff\"\nforeground = \"#999999\"\n";
+    let said = app.desk.set_themes(&[theme(good)]);
+    assert_eq!(said, [""; 0]);
+    let look = app.desk.look(false);
+    assert_eq!(look.colors.foreground, 0x999999, "nothing of it is changed");
+    let said = app.desk.set_themes(&[theme(&good.replace("999999", "99"))]);
+    assert!(said[0].contains("themes/Mine.toml, line 3"), "{said:?}");
+    assert_eq!(app.desk.look(false).colors.foreground, 0x999999);
+    app.desk
+        .set_themes(&[theme(&good.replace("999999", "000000"))]);
+    assert_eq!(app.desk.look(false).colors.foreground, 0);
+}
+
+#[test]
 fn a_shell_runs_the_line_it_was_opened_for() {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");

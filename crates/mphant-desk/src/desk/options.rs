@@ -6,6 +6,7 @@ use crate::config::{self, Options, Problem, TEMPLATE};
 use crate::file::{self, Refused};
 use crate::palette::{Look, TerminalLook, look};
 use crate::settings::{self, Now, Setting, SettingValue, Settings};
+use crate::themes::{ThemeFile, Themes};
 use crate::{Effect, Response};
 
 /// The configuration file as it was last read or written.
@@ -23,6 +24,14 @@ pub(super) struct Preview {
     key: String,
     value: SettingValue,
     options: Options,
+    /// It is what the `:` line would do, and ends with it.
+    pub in_line: bool,
+}
+
+impl Preview {
+    pub fn value(&self) -> &SettingValue {
+        &self.value
+    }
 }
 
 /// Opens the file `$0` at the line `$1` in the user's editor, or in one there is,
@@ -43,7 +52,7 @@ impl Desk {
     /// in it is wrong; that keeps its default, the rest counts. A file that
     /// cannot be read at all changes nothing.
     pub fn configure(&mut self, toml: &str) -> Vec<String> {
-        let (config, problems) = config::read(toml, &self.config, self.japanese);
+        let (config, problems) = config::read(toml, &self.config, &self.themes, self.japanese);
         let said = problems.iter().map(|one| self.told_mistake(one)).collect();
         self.written = Written {
             text: toml.into(),
@@ -57,10 +66,18 @@ impl Desk {
         }
         self.say_mistakes();
         // What is tried out stays so over what the file says now.
-        if let Some(Preview { key, value, .. }) = self.preview.take() {
-            self.preview_setting(&key, value);
+        if let Some(before) = self.preview.take() {
+            self.try_out(&before.key, before.value, before.in_line);
         }
         said
+    }
+
+    /// Takes the files of the folder with the user's own themes, and the
+    /// configuration file once more, which may name one of them.
+    pub fn set_themes(&mut self, files: &[ThemeFile]) -> Vec<String> {
+        self.themes = Themes::read(files, &self.themes, self.japanese);
+        let text = std::mem::take(&mut self.written.text);
+        self.configure(&text)
     }
 
     /// A mistake with its line.
@@ -131,7 +148,7 @@ impl Desk {
     /// How the app looks on a light or dark desktop. A setting `theme` that
     /// is not `system` decides which of the two that is.
     pub fn look(&self, dark: bool) -> Look {
-        look(self.options(), &self.terminal_look, dark)
+        look(self.options(), &self.themes, &self.terminal_look, dark)
     }
 
     /// All settings of the file, as they are now.
@@ -152,6 +169,7 @@ impl Desk {
         Now {
             config: &self.config,
             options: self.options(),
+            themes: &self.themes,
             terminal: &self.terminal_look,
             is_set,
             problems: &self.written.problems,
@@ -209,14 +227,20 @@ impl Desk {
     /// [`look`](Self::look) are as if the file had it, until it is set or
     /// [`end_preview`](Self::end_preview).
     pub fn preview_setting(&mut self, key: &str, value: SettingValue) {
+        self.try_out(key, value, false);
+    }
+
+    pub(super) fn try_out(&mut self, key: &str, value: SettingValue, in_line: bool) {
         let Ok(text) = self.with_setting(key, &value) else {
             return;
         };
-        if let (Some(config), _) = config::read(&text, &self.config, self.japanese) {
+        let read = config::read(&text, &self.config, &self.themes, self.japanese);
+        if let (Some(config), _) = read {
             self.preview = Some(Preview {
                 key: key.into(),
                 value,
                 options: config.options,
+                in_line,
             });
         }
     }
@@ -241,7 +265,7 @@ impl Desk {
             None => file::reset(text, key, &settings::template_value(key)),
         }
         .map_err(|refused| self.refusal(refused, key))?;
-        let (_, problems) = config::read(&text, &self.config, self.japanese);
+        let (_, problems) = config::read(&text, &self.config, &self.themes, self.japanese);
         match problems.into_iter().find(|problem| problem.key == key) {
             Some(problem) => Err(problem.text),
             None => Ok(text),

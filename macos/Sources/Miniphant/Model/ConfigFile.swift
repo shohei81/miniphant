@@ -10,11 +10,14 @@ final class ConfigFile {
     var name: String { (url.path as NSString).abbreviatingWithTildeInPath }
     let url: URL
 
-    /// Runs with the file's text, empty when there is none.
+    /// Runs with the file's text, empty when there is none, also when one of
+    /// the user's themes changed.
     var onChange: ((String) -> Void)?
 
     private var stream: FSEventStreamRef?
     private var text: String?
+    /// The files of the user's own themes, as they were read last.
+    private(set) var themes: [DeskThemeFile] = []
 
     init() {
         let environment = ProcessInfo.processInfo.environment
@@ -54,15 +57,17 @@ final class ConfigFile {
     }
 
     private func changed() {
-        let known = text
+        let known = (text, themes)
         let now = read()
-        if now != known { onChange?(now) }
+        if now != known.0 || themes != known.1 { onChange?(now) }
     }
 
     /// What it says now, empty when there is none.
     func read() -> String {
         let now = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         text = now
+        themes = deskThemeFiles(
+            folder: url.deletingLastPathComponent().appending(path: "themes").path)
         return now
     }
 

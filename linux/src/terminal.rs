@@ -432,6 +432,8 @@ impl Terminal {
         );
         self.vte.set_color_cursor(colors.cursor.map(rgba).as_ref());
         self.vte
+            .set_color_cursor_foreground(colors.cursor_text.map(rgba).as_ref());
+        self.vte
             .set_color_highlight(colors.selection.map(rgba).as_ref());
         self.vte
             .set_color_highlight_foreground(palette::on_selection(colors).map(rgba).as_ref());

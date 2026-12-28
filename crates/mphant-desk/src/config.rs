@@ -51,7 +51,8 @@ use crate::command::{self, Does, Table};
 use crate::key::{self, Key};
 use crate::keymap::Map;
 use crate::near::nearest;
-use crate::{file, settings, themes};
+use crate::themes::Themes;
+use crate::{file, settings};
 
 /// The file as the app writes it for a user who has none yet: every setting
 /// with its default, commented out, so that it changes nothing.
@@ -105,7 +106,8 @@ pub enum Colors {
     Terminal,
     /// Miniphant's own.
     Own,
-    /// A family of themes that ships with the apps, by its name.
+    /// A family of themes by its name: one of the user's own, or one that ships
+    /// with the apps.
     Family(String),
 }
 
@@ -201,7 +203,12 @@ pub(crate) struct Problem {
 /// Reads the file. None when it is no TOML at all; the sentences say what is
 /// wrong either way, in the order of the file. What is wrong stays as it was
 /// `before`.
-pub(crate) fn read(text: &str, before: &Config, japanese: bool) -> (Option<Config>, Vec<Problem>) {
+pub(crate) fn read(
+    text: &str,
+    before: &Config,
+    themes: &Themes,
+    japanese: bool,
+) -> (Option<Config>, Vec<Problem>) {
     let table: toml::Table = match text.parse() {
         Ok(table) => table,
         Err(error) => {
@@ -227,6 +234,7 @@ pub(crate) fn read(text: &str, before: &Config, japanese: bool) -> (Option<Confi
     let mut reader = Reader {
         config: Config::default(),
         before,
+        themes,
         problems: Vec::new(),
         japanese,
     };
@@ -254,6 +262,7 @@ pub(crate) fn read(text: &str, before: &Config, japanese: bool) -> (Option<Confi
 struct Reader<'a> {
     config: Config,
     before: &'a Config,
+    themes: &'a Themes,
     problems: Vec<Problem>,
     japanese: bool,
 }
@@ -272,6 +281,14 @@ impl Reader<'_> {
     fn problem_of(&mut self, key: &str, english: String, japanese: String) {
         self.keep(key);
         self.problem(&key.split('.').collect::<Vec<_>>(), english, japanese);
+        if let Some(problem) = self.problems.last_mut() {
+            problem.key = key.into();
+        }
+    }
+
+    /// What is wrong with what a setting names, in words that are there already.
+    fn told(&mut self, key: &str, why: &str) {
+        self.problem(&key.split('.').collect::<Vec<_>>(), why.into(), why.into());
         if let Some(problem) = self.problems.last_mut() {
             problem.key = key.into();
         }
@@ -426,9 +443,18 @@ impl Reader<'_> {
             ("appearance.colors", value) => match value.as_str() {
                 Some("terminal") => options.colors = Colors::Terminal,
                 Some("miniphant") => options.colors = Colors::Own,
-                Some(theme) => match themes::find(theme) {
-                    Some(family) => options.colors = Colors::Family(family.name.into()),
-                    None => self.problem_of(
+                Some(theme) => match (self.themes.name(theme), self.themes.broken(theme)) {
+                    (Some(known), None) => options.colors = Colors::Family(known.into()),
+                    // As it was before the mistake.
+                    (Some(known), Some(why)) => {
+                        options.colors = Colors::Family(known.into());
+                        self.told(name, why);
+                    }
+                    (None, Some(why)) => {
+                        self.keep(name);
+                        self.told(name, why);
+                    }
+                    (None, None) => self.problem_of(
                         name,
                         format!("Take a theme from the settings in place of “{theme}”."),
                         format!("「{theme}」の代わりに、設定にあるテーマの名前を書いてください。"),
@@ -680,7 +706,7 @@ mod tests {
     use super::*;
 
     fn good(text: &str) -> Config {
-        let (config, problems) = read(text, &Config::default(), false);
+        let (config, problems) = read(text, &Config::default(), &Themes::default(), false);
         assert_eq!(problems, []);
         config.expect("the file is read")
     }
@@ -811,6 +837,7 @@ mod tests {
             [keys.pending]
             "#,
             &Config::default(),
+            &Themes::default(),
             false,
         );
         let config = config.expect("the file is read");
@@ -838,7 +865,7 @@ mod tests {
     #[test]
     fn a_file_that_is_no_toml_says_where() {
         let text = "leader = \"space\"\n[agents\nvim = true\n";
-        let (config, problems) = read(text, &Config::default(), true);
+        let (config, problems) = read(text, &Config::default(), &Themes::default(), true);
         assert_eq!(config, None);
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].line, 2);

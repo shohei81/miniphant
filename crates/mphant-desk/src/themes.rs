@@ -1,7 +1,23 @@
-//! The colour themes that ship with the apps, by families: a light and a dark
-//! one where there are both.
+//! The colour themes by families, a light and a dark one where there are both:
+//! those that ship with the apps, and those of the user's own folder.
 //!
-//! The files they were read from are those of [iTerm2-Color-Schemes], which
+//! One of the user's own is a file, `~/.config/miniphant/themes/<name>.toml`:
+//!
+//! ```toml
+//! [dark]                        # and [light]; one of them is enough, for both
+//! background = "#1a1b26"
+//! foreground = "#c0caf5"
+//! cursor = "#c0caf5"            # these five may be left out
+//! cursor_text = "#1a1b26"       # the character under the cursor
+//! selection = "#283457"
+//! selection_text = "#c0caf5"
+//! colors = [                    # the sixteen: the normal ones, then the bright ones
+//!   "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+//!   "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+//! ]
+//! ```
+//!
+//! The files the others were read from are those of [iTerm2-Color-Schemes], which
 //! Ghostty ships too (MIT, copyright (c) 2011 to present Mark Badolato). Each
 //! theme belongs to its author:
 //!
@@ -29,7 +45,12 @@
 //!
 //! [iTerm2-Color-Schemes]: https://github.com/mbadolato/iTerm2-Color-Schemes
 
-use crate::{TerminalColors, palette};
+#[cfg(test)]
+use std::fmt::Write;
+use std::fs;
+use std::path::Path;
+
+use crate::{TerminalColors, file, palette};
 
 /// Something the setting `colors` can be, with a few colours to show it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +62,8 @@ pub struct ThemeChoice {
     /// None when there is only a dark one, which then counts for both.
     pub light: Option<Swatch>,
     pub dark: Option<Swatch>,
+    /// It begins another kind of them: a line before it.
+    pub apart: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +120,9 @@ impl Family {
             foreground,
             ansi: ansi.to_vec(),
             cursor: Some(cursor),
+            cursor_text: None,
             selection: Some(selection),
+            selection_text: None,
         };
         palette::legible(colors, 1.0)
     }
@@ -127,17 +152,259 @@ pub fn theme_families() -> Vec<ThemeFamily> {
         .collect()
 }
 
-/// By its name in any case, `Rose Pine` and `tokyo-night` too.
+/// A name in any case, `Rose Pine` and `tokyo-night` too.
+fn plain(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'é' { 'e' } else { c })
+        .collect()
+}
+
+/// One that ships with the apps, by its name.
 pub(crate) fn find(name: &str) -> Option<&'static Family> {
-    let plain = |name: &str| -> String {
-        name.chars()
-            .filter(|c| !matches!(c, ' ' | '-' | '_'))
-            .flat_map(char::to_lowercase)
-            .map(|c| if c == 'é' { 'e' } else { c })
-            .collect()
-    };
     let name = plain(name);
     ALL.iter().find(|family| plain(family.name) == name)
+}
+
+/// A file of the folder with the user's themes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeFile {
+    /// Without its `.toml`.
+    pub name: String,
+    pub text: String,
+}
+
+/// How many files are looked at, and how large one can be.
+const FILES: usize = 1000;
+const LARGEST: u64 = 64 << 10;
+
+/// The files of a folder with themes; none without the folder.
+pub fn theme_files(folder: &Path) -> Vec<ThemeFile> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut files: Vec<ThemeFile> = entries
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|end| end == "toml"))
+        .take(FILES)
+        .filter_map(|path| {
+            let is_one = |file: &fs::Metadata| file.is_file() && file.len() <= LARGEST;
+            fs::metadata(&path).ok().filter(is_one)?;
+            Some(ThemeFile {
+                name: path.file_stem()?.to_str()?.into(),
+                text: fs::read_to_string(&path).ok()?,
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
+}
+
+/// The themes of the user's own, as their files say.
+#[derive(Debug, Default)]
+pub(crate) struct Themes {
+    own: Vec<ThemeFamily>,
+    /// The files that cannot be read, and why.
+    broken: Vec<(String, String)>,
+}
+
+impl Themes {
+    /// Of a file that cannot be read any more its theme stays as it was
+    /// `before`.
+    pub fn read(files: &[ThemeFile], before: &Self, japanese: bool) -> Self {
+        let mut all = Self::default();
+        for ThemeFile { name, text } in files {
+            match read(name, text, japanese) {
+                Ok(theme) => all.own.push(theme),
+                Err(why) => {
+                    let known = before.own.iter().find(|theme| theme.name == *name);
+                    all.own.extend(known.cloned());
+                    all.broken.push((name.clone(), why));
+                }
+            }
+        }
+        all.own.sort_by_cached_key(|theme| plain(&theme.name));
+        all
+    }
+
+    pub fn own(&self) -> &[ThemeFamily] {
+        &self.own
+    }
+
+    /// What is wrong with the file of a theme.
+    pub fn broken(&self, name: &str) -> Option<&str> {
+        let name = plain(name);
+        let mut broken = self.broken.iter();
+        let found = broken.find(|(other, _)| plain(other) == name)?;
+        Some(&found.1)
+    }
+
+    fn find_own(&self, name: &str) -> Option<&ThemeFamily> {
+        let name = plain(name);
+        self.own.iter().find(|theme| plain(&theme.name) == name)
+    }
+
+    /// The name of a theme as it is written, the user's own before those that
+    /// ship with the apps.
+    pub fn name(&self, name: &str) -> Option<&str> {
+        let own = self.find_own(name).map(|theme| &*theme.name);
+        own.or_else(|| find(name).map(|family| family.name))
+    }
+
+    /// Its colours on a light or dark desktop, and whether they are the user's
+    /// own, which nothing is changed of.
+    pub fn colors(&self, name: &str, dark: bool) -> Option<(TerminalColors, bool)> {
+        match self.find_own(name) {
+            Some(theme) => {
+                let (wanted, other) = if dark {
+                    (&theme.dark, &theme.light)
+                } else {
+                    (&theme.light, &theme.dark)
+                };
+                Some((wanted.as_ref().or(other.as_ref())?.clone(), true))
+            }
+            None => find(name).map(|family| (family.colors(dark), false)),
+        }
+    }
+}
+
+/// `#1a2b3c`, `1a2b3c` or `#abc`.
+pub(crate) fn color(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let color = u32::from_str_radix(digits, 16).ok()?;
+    match digits.len() {
+        6 => Some(color),
+        3 => Some([8, 4, 0].iter().fold(0, |all, shift| {
+            (all << 8) | (((color >> shift) & 0xF) * 0x11)
+        })),
+        _ => None,
+    }
+}
+
+/// The theme a file has, or what is wrong with it, with its line.
+fn read(name: &str, text: &str, japanese: bool) -> Result<ThemeFamily, String> {
+    let line = |line: usize, english: String, translated: String| {
+        if japanese {
+            format!("themes/{name}.toml の{line}行目: {translated}")
+        } else {
+            format!("themes/{name}.toml, line {line}: {english}")
+        }
+    };
+    let table: toml::Table = text.parse().map_err(|error: toml::de::Error| {
+        let before = error.span().and_then(|span| text.get(..span.start));
+        line(
+            before.map_or(1, |before| before.matches('\n').count() + 1),
+            "write “name = value” or “[section]”.".into(),
+            "「名前 = 値」か「[セクション]」の形で書いてください。".into(),
+        )
+    })?;
+    let line_of = file::lines_of(text);
+    let wrong = |at: &[&str], english: &str, translated: &str| {
+        let names: Vec<String> = at.iter().map(|name| (*name).into()).collect();
+        let what = at.join(".");
+        line(
+            line_of(&names),
+            format!("“{what}” must be {english}."),
+            format!("「{what}」には{translated}を書いてください。"),
+        )
+    };
+    let mut theme = ThemeFamily {
+        name: name.into(),
+        light: None,
+        dark: None,
+    };
+    for (side, value) in &table {
+        let place = match side.as_str() {
+            "light" => &mut theme.light,
+            "dark" => &mut theme.dark,
+            // Who made it, for one.
+            _ => continue,
+        };
+        let one = |key: &'static str| match value.get(key) {
+            None => Ok(None),
+            Some(value) => match value.as_str().and_then(color) {
+                Some(color) => Ok(Some(color)),
+                None => Err(wrong(
+                    &[side, key],
+                    "a colour such as \"#1a1b26\"",
+                    "\"#1a1b26\"のような色",
+                )),
+            },
+        };
+        let needed = |key: &'static str| {
+            one(key)?.ok_or_else(|| {
+                wrong(
+                    &[side, key],
+                    "there, a colour such as \"#1a1b26\"",
+                    "\"#1a1b26\"のような色",
+                )
+            })
+        };
+        let background = needed("background")?;
+        let ansi = match value.get("colors") {
+            None => palette::own(palette::is_dark(background)).ansi,
+            Some(colors) => {
+                let all = colors.as_array().map(Vec::as_slice).unwrap_or_default();
+                let all = all.iter().map(|one| one.as_str().and_then(color));
+                let all: Option<Vec<u32>> = all.collect();
+                all.filter(|all| all.len() == 16).ok_or_else(|| {
+                    wrong(
+                        &[side, "colors"],
+                        "sixteen colours such as \"#1a1b26\"",
+                        "\"#1a1b26\"のような色を16個",
+                    )
+                })?
+            }
+        };
+        *place = Some(TerminalColors {
+            background,
+            foreground: needed("foreground")?,
+            ansi,
+            cursor: one("cursor")?,
+            cursor_text: one("cursor_text")?,
+            selection: one("selection")?,
+            selection_text: one("selection_text")?,
+        });
+    }
+    if theme.light.is_none() && theme.dark.is_none() {
+        return Err(line(
+            1,
+            "write its colours under [light] or [dark].".into(),
+            "[light]か[dark]の下に色を書いてください。".into(),
+        ));
+    }
+    Ok(theme)
+}
+
+/// The file of a theme, begun with `note` as a comment.
+#[cfg(test)]
+pub(crate) fn written(theme: &ThemeFamily, note: &str) -> String {
+    let mut text = format!("# {note}\n");
+    for (side, colors) in [("dark", &theme.dark), ("light", &theme.light)] {
+        let Some(colors) = colors else { continue };
+        let _ = write!(text, "\n[{side}]\n");
+        for (key, color) in [
+            ("background", Some(colors.background)),
+            ("foreground", Some(colors.foreground)),
+            ("cursor", colors.cursor),
+            ("cursor_text", colors.cursor_text),
+            ("selection", colors.selection),
+            ("selection_text", colors.selection_text),
+        ] {
+            if let Some(color) = color {
+                let _ = writeln!(text, "{key} = \"#{color:06x}\"");
+            }
+        }
+        text.push_str("colors = [\n");
+        for row in colors.ansi.chunks(8) {
+            let row: Vec<String> = row.iter().map(|c| format!("\"#{c:06x}\"")).collect();
+            let _ = writeln!(text, "  {},", row.join(", "));
+        }
+        text.push_str("]\n");
+    }
+    text
 }
 
 #[rustfmt::skip]
@@ -278,6 +545,75 @@ mod tests {
             }
             desk.end_preview();
         }
+    }
+
+    const NIGHT: &str = "\
+# Mine.
+[dark]
+background = \"#1a1b26\"
+foreground = \"c0caf5\"
+selection = \"#abc\"
+colors = [
+  \"#15161e\", \"#f7768e\", \"#9ece6a\", \"#e0af68\", \"#7aa2f7\", \"#bb9af7\", \"#7dcfff\", \"#a9b1d6\",
+  \"#414868\", \"#f7768e\", \"#9ece6a\", \"#e0af68\", \"#7aa2f7\", \"#bb9af7\", \"#7dcfff\", \"#c0caf5\",
+]
+";
+
+    fn themes(files: &[(&str, &str)], before: &Themes) -> Themes {
+        let files = files.iter().map(|(name, text)| ThemeFile {
+            name: (*name).into(),
+            text: (*text).into(),
+        });
+        Themes::read(&files.collect::<Vec<_>>(), before, false)
+    }
+
+    #[test]
+    fn a_file_of_the_users_is_a_theme() {
+        let light = "[light]\nbackground = \"#fff\"\nforeground = \"#000\"\n";
+        let all = themes(&[("My Night", NIGHT), ("nord", light)], &Themes::default());
+        assert_eq!(all.name("my-night"), Some("My Night"));
+        let (colors, is_own) = all.colors("My Night", false).unwrap();
+        assert!(is_own, "it is worn as it is");
+        assert_eq!(
+            (colors.background, colors.foreground, colors.selection),
+            (0x1A1B26, 0xC0CAF5, Some(0xAABBCC)),
+            "the dark one counts for both"
+        );
+        assert_eq!((colors.ansi[1], colors.cursor), (0xF7768E, None));
+        // One of the user's own comes before ours of the same name, and lacks
+        // nothing where it says little.
+        let (nord, _) = all.colors("Nord", true).unwrap();
+        assert_eq!((nord.background, nord.ansi.len()), (0xFFFFFF, 16));
+        assert!(!all.colors("Dracula", true).unwrap().1);
+        // What is written is read the same.
+        let text = written(&all.own()[0], "from a test");
+        assert!(text.starts_with("# from a test\n"));
+        let again = themes(&[("My Night", &text)], &Themes::default());
+        assert_eq!(again.own()[0], all.own()[0]);
+    }
+
+    #[test]
+    fn a_mistake_in_a_theme_is_named_with_its_line_and_the_theme_stays() {
+        let before = themes(&[("Night", NIGHT)], &Themes::default());
+        for (text, said) in [
+            (
+                NIGHT.replace("c0caf5\"\nsel", "c0\"\nsel"),
+                "themes/Night.toml, line 4: “dark.foreground” must be a colour",
+            ),
+            (NIGHT.replace("\"#f7768e\", ", ""), "line 6: “dark.colors”"),
+            (
+                NIGHT.replace("foreground", "text"),
+                "“dark.foreground” must be there",
+            ),
+            ("[dark\n".into(), "line 1: write"),
+            ("name = \"Night\"\n".into(), "under [light] or [dark]"),
+        ] {
+            let now = themes(&[("Night", &text)], &before);
+            let broken = now.broken("night").unwrap();
+            assert!(broken.contains(said), "{broken}");
+            assert_eq!(now.own(), before.own());
+        }
+        assert_eq!(themes(&[], &before).name("Night"), None, "its file is gone");
     }
 
     #[test]

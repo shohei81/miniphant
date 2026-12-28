@@ -315,7 +315,9 @@ impl App {
                     );
                     self.say(why, true);
                 }
+                self.use_config();
             }
+            Effect::Dress => self.dress(),
             Effect::Welcome => self.show_welcome(),
             Effect::Settings => {
                 // The sheet with the code leads here only for how it is reached.

@@ -258,7 +258,9 @@ final class GhosttyRuntime {
         }
         return TerminalColors(
             background: background, foreground: foreground, ansi: ansi,
-            cursor: color("cursor-color"), selection: color("selection-background"))
+            cursor: color("cursor-color"), cursorText: color("cursor-text"),
+            selection: color("selection-background"),
+            selectionText: color("selection-foreground"))
     }
 
     private static func rgb(_ color: ghostty_config_color_s) -> UInt32 {
@@ -285,9 +287,11 @@ final class GhosttyRuntime {
             ]
             lines += colors.ansi.enumerated().map { "palette = \($0)=\(hex($1))" }
             if let cursor = colors.cursor { lines.append("cursor-color = \(hex(cursor))") }
+            if let text = colors.cursorText { lines.append("cursor-text = \(hex(text))") }
             if let selection = colors.selection {
+                let text = colors.selectionText ?? colors.foreground
                 lines.append("selection-background = \(hex(selection))")
-                lines.append("selection-foreground = \(hex(colors.foreground))")
+                lines.append("selection-foreground = \(hex(text))")
             }
         }
         let url = FileManager.default.temporaryDirectory
