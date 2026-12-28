@@ -79,8 +79,9 @@ struct StartPlan {
     /// be made of it.
     let inRepository: Bool
     let worktree: NewWorktree?
-    /// What to begin with the next time.
-    let kept: StartRun
+    /// What to begin with the next time. Not a shell that runs only because no
+    /// agent is ready there: that says nothing about other machines.
+    let kept: StartRun?
 
     /// What was chosen here, else what the folder ran last, else what ran
     /// last anywhere, as far as it is still there.
@@ -120,9 +121,12 @@ struct StartPlan {
         self.effort = effort.flatMap { runs?.efforts.contains($0) == true ? $0 : nil }
         // While its models are still being read, none is gone.
         let unread = harness?.models.isEmpty == true
-        kept = StartRun(
-            agent: harness?.name, model: unread ? modelId : model?.id,
-            effort: unread ? effort : self.effort)
+        kept =
+            ready.isEmpty
+            ? nil
+            : StartRun(
+                agent: harness?.name, model: unread ? modelId : model?.id,
+                effort: unread ? effort : self.effort)
     }
 
     /// The model it runs, as far as that is known.

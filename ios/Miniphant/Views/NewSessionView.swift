@@ -377,8 +377,10 @@ struct NewSessionView: View {
                 in: folder, harness: plan.harness?.name, model: plan.model?.id,
                 effort: plan.effort, text: nil, vim: model.preferences.startsInVim,
                 worktree: plan.worktree)
-            model.preferences.started.keep(
-                plan.kept, in: FolderSearch.absolute(folder, home: options.home), on: machine.id)
+            if let kept = plan.kept {
+                let folder = FolderSearch.absolute(folder, home: options.home)
+                model.preferences.started.keep(kept, in: folder, on: machine.id)
+            }
             model.preferences.lastMachine = machine.id
             model.sessionOpened(opened.session, on: machine)
         }

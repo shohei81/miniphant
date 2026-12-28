@@ -103,6 +103,8 @@ struct StartChoiceTests {
             plan(StartPicks(), options([out, missing, ready]), in: "/a", memory).harness == ready)
         #expect(plan(StartPicks(), options([out, missing]), in: "/a", memory).harness == nil)
         #expect(out.step == .signIn && missing.step == nil && ready.step == nil)
+        // The shell that is left is no choice to go by elsewhere.
+        #expect(plan(StartPicks(), options([out, missing]), in: "/a", memory).kept == nil)
     }
 
     @Test func onlyARepositoryGivesAWorkingTree() {
