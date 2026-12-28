@@ -1695,10 +1695,7 @@ impl Terminals {
         self.all()
             .iter()
             .filter(|terminal| terminal.id != id)
-            .filter_map(|terminal| {
-                let live = terminal.live();
-                Some(live.agent.as_ref()?.conversation()?.value)
-            })
+            .filter_map(|terminal| terminal.live().owns())
             .collect()
     }
 }

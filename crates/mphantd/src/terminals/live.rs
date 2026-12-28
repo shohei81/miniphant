@@ -1193,6 +1193,20 @@ impl Live {
         }
     }
 
+    /// What nobody else's conversation is called where transcripts are looked
+    /// for: its agent's, also before anything is said in it, and while the agent
+    /// that an earlier hub noted is not found again.
+    pub fn owns(&self) -> Option<String> {
+        let agent = self.agent.as_ref().or(self.parked.as_ref());
+        let agent = agent.map(Agent::note);
+        let Some(noted) = agent.as_ref().or(self.noted.as_ref()) else {
+            return self.given.as_ref()?.1.clone();
+        };
+        let found = noted.found.as_ref().map(|(_, value)| value);
+        let known = noted.hooked.as_ref().or(found).or(noted.given.as_ref());
+        known.cloned()
+    }
+
     /// The conversation of its agent, as long as nobody knows of anything in it.
     pub fn unsure(&self) -> Option<(&'static str, String)> {
         let agent = self.agent.as_ref().filter(|agent| agent.chats())?;
@@ -1459,6 +1473,44 @@ mod tests {
             super::clean("~/src — zsh", None).as_deref(),
             Some("~/src — zsh")
         );
+    }
+
+    #[test]
+    fn a_conversation_is_its_agents_before_that_one_is_found_again() {
+        let owns = |label: &str, value: String| {
+            let held = Held {
+                id: 1,
+                pid: 1,
+                size: Size { cols: 80, rows: 24 },
+                labels: BTreeMap::from([(label.to_owned(), value)]),
+                started_at: 0,
+                replay: Vec::new(),
+                fresh: 0,
+                offset: 0,
+            };
+            Live::new(held).0.owns()
+        };
+        assert_eq!(owns(GIVEN, "claude a-1".into()).as_deref(), Some("a-1"));
+        assert_eq!(owns(GIVEN, "codex".into()), None);
+        let noted = |hooked: Option<&str>, found: Option<&str>| Noted {
+            name: "claude".into(),
+            pid: 1,
+            started: 0,
+            vim: false,
+            model: None,
+            given: Some("a-1".into()),
+            hooked: hooked.map(str::to_owned),
+            found: found.map(|id| ("id".into(), id.into())),
+            using: None,
+        };
+        for (noted, own) in [
+            (noted(None, None), "a-1"),
+            (noted(None, Some("a-2")), "a-2"),
+            (noted(Some("a-3"), Some("a-2")), "a-3"),
+        ] {
+            let noted = serde_json::to_string(&noted).unwrap();
+            assert_eq!(owns(AGENT, noted).as_deref(), Some(own));
+        }
     }
 
     #[test]
