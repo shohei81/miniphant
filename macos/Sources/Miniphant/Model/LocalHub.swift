@@ -245,10 +245,13 @@ final class LocalHub {
     }
 
     /// When the app starts: a hub the app set up gets the binaries of this
-    /// version of the app, and is started again if they changed under it.
-    func launch() async {
+    /// version of the app, and is started again if they changed under it. With
+    /// a newer Miniphant on this Mac it stays as it is, and that is returned.
+    func launch() async -> NewerMiniphant? {
         await refresh()
-        guard available, isInstalled || commandLine != nil else { return }
+        guard available else { return nil }
+        if let newer { return newer }
+        guard isInstalled || commandLine != nil else { return nil }
         await perform {
             let changed = try installPrograms()
             guard isInstalled else { return }
@@ -259,6 +262,7 @@ final class LocalHub {
             }
             moved = false
         }
+        return nil
     }
 
     /// Makes sure a hub runs here: sets one up as a launch agent that
@@ -429,24 +433,18 @@ final class LocalHub {
                 "Download Miniphant again: this copy came without its hub.",
                 "Miniphantをもう一度ダウンロードしてください。このアプリにはハブが入っていません。")
         }
-        try files.createDirectory(at: HubInstall.bin, withIntermediateDirectories: true)
-        var changed = false
-        for name in HubInstall.programs {
-            let source = bundled.appending(path: name)
-            let destination = HubInstall.bin.appending(path: name)
-            if files.contentsEqual(atPath: source.path, andPath: destination.path) { continue }
-            // Beside it first and then renamed over it: a hub that is
-            // running keeps the file it was started from.
-            let fresh = HubInstall.bin.appending(path: ".\(name).new")
-            try? files.removeItem(at: fresh)
-            try files.copyItem(at: source, to: fresh)
-            guard rename(fresh.path, destination.path) == 0 else {
-                throw CocoaError(
-                    .fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
-            }
-            changed = true
-        }
-        return changed
+        let hub = HubInstall.bin.appending(path: "mphd").path
+        // Any hub is better than none, but an older one never takes the place of a newer.
+        if files.fileExists(atPath: hub), newer != nil { return false }
+        return try HubPrograms(source: bundled, bin: HubInstall.bin, version: Updates.current)
+            .install()
+    }
+
+    /// A newer Miniphant on this Mac than this one.
+    var newer: NewerMiniphant? {
+        NewerMiniphant.than(
+            Updates.current, programs: HubPrograms.version(in: HubInstall.bin),
+            copies: NewerMiniphant.copies(of: HubInstall.appID))
     }
 
     /// Writes the launch agent where `atLogin` says, and removes it from

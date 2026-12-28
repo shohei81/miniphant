@@ -715,7 +715,7 @@ struct SettingsRows {
         return [
             RowSection(
                 id: "about",
-                hero: lang.t("Version \(updates.version)", "バージョン\(updates.version)"),
+                hero: lang.t("Version \(Updates.current)", "バージョン\(Updates.current)"),
                 rows: [
                     PageRow(
                         id: "welcome", icon: "app-window", title: lang.t("First start", "初期設定"),

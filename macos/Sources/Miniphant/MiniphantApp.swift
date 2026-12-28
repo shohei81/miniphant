@@ -41,6 +41,9 @@ private struct RootView: View {
         Themed {
             Shell(model: model)
         }
+        .sheet(item: $model.newer) { newer in
+            NewerSheet(newer: newer, hub: model.localHub.isInstalled) { model.open(newer) }
+        }
         .sheet(item: $model.renaming) { RenameSheet(model: model, what: $0) }
         .sheet(item: $model.removing) { device in
             let stays = device.staysWithOthers

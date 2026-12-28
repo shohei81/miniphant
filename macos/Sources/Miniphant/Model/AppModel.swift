@@ -122,6 +122,8 @@ final class AppModel {
             localConnection?.setVisible(findsNearby)
         }
     }
+    /// A newer Miniphant on this Mac, until the user said which one to use.
+    var newer: NewerMiniphant?
     /// True while the hub's uninstallation waits for confirmation.
     var uninstallingHub = false
     /// The device whose removal waits for confirmation.
@@ -331,7 +333,7 @@ final class AppModel {
         started = true
         desk.start()
         await refreshNotificationPermission()
-        await localHub.launch()
+        newer = await localHub.launch()
         // An update replaces the hub, and the connection may have met the one
         // before, for which it waits long.
         localConnection?.reconnect()
@@ -953,6 +955,26 @@ final class AppModel {
         changeHub {
             try await self.localHub.setUp()
             if self.localConnection?.isLocal != true { try await self.joinLocalHub() }
+        }
+    }
+
+    /// Opens the newer Miniphant and quits this one or, where only its hub is
+    /// there, opens the page to get it from.
+    func open(_ newer: NewerMiniphant) {
+        guard let app = newer.app else {
+            NSWorkspace.shared.open(Updates.repository.appending(path: "releases"))
+            return
+        }
+        // Else macOS brings this one to the front, which has the same identifier.
+        let how = NSWorkspace.OpenConfiguration()
+        how.createsNewApplicationInstance = true
+        Task {
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: app, configuration: how)
+                NSApp.terminate(nil)
+            } catch {
+                failure = Failure(message: error.told)
+            }
         }
     }
 

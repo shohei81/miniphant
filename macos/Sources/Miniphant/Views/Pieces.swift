@@ -996,23 +996,25 @@ struct SheetFrame<Content: View, Actions: View>: View {
 /// A question with two answers. `destructive` makes the confirming button
 /// the danger one; that is the only place a destructive action is red.
 struct ConfirmSheet: View {
-    @Environment(\.appLanguage) private var lang
     let title: String
     let message: String
     let confirm: String
     var destructive = false
+    /// What stands for *Cancel*.
+    var cancel: String?
     let action: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         SheetFrame(title: title, message: message, width: Size.dialog) {
         } actions: {
-            SheetAnswers(answers: [
-                .init(title: confirm, kind: destructive ? .danger : .primary) {
-                    dismiss()
-                    action()
-                }
-            ])
+            SheetAnswers(
+                answers: [
+                    .init(title: confirm, kind: destructive ? .danger : .primary) {
+                        dismiss()
+                        action()
+                    }
+                ], cancel: cancel)
         }
     }
 }
@@ -1028,12 +1030,14 @@ struct SheetAnswers: View {
     }
 
     private let answers: [Answer]
+    private let cancel: String?
     @ViewState private var chosen: Int
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
 
-    init(answers: [Answer]) {
+    init(answers: [Answer], cancel: String? = nil) {
         self.answers = answers
+        self.cancel = cancel
         _chosen = ViewState(initialValue: Self.first(of: answers.map(\.kind)))
     }
 
@@ -1043,7 +1047,7 @@ struct SheetAnswers: View {
     }
 
     var body: some View {
-        let all = [Answer(title: lang.t("Cancel", "キャンセル")) { dismiss() }] + answers
+        let all = [Answer(title: cancel ?? lang.t("Cancel", "キャンセル")) { dismiss() }] + answers
         HStack(spacing: Space.x8) {
             ForEach(all.indices, id: \.self) { index in
                 Button(all[index].title, action: all[index].action)

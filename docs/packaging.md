@@ -87,6 +87,12 @@ what a notarized build runs. The app has no entitlements; libghostty,
 the Rust client core and the hub need no exception from the hardened
 runtime (no JIT, no unsigned libraries, no library validation exemption).
 
+A build by hand is *Miniphant Dev*, `dev.miniphant.dev`: an app of its own, with
+settings, logins and a hub agent beside those of the installed one, and it opens no
+`mphant://` links. Only `packaging/macos/release.sh` asks for the name and the
+identifier of the released app, which `packaging/verify-release.sh` checks: macOS opens
+whichever app it finds under them, also an old one in a build folder.
+
 `packaging/macos/release.sh` builds the app into a disk image that opens
 as a fixed window with the app, an arrow and Applications to drag it to.
 That layout is a `.DS_Store` and a background picture in
@@ -145,7 +151,10 @@ an ad-hoc signed build.
   app decides when it is replaced.
 - **Updates.** Each time it starts, the app compares the bundled programs
   with the copies. If they differ it puts the new ones in place and starts
-  the hub again.
+  the hub again. It writes its version beside them, in `bin/version`. An app that
+  is older than these programs, or than another copy of the app on the Mac, leaves
+  the hub as it is and asks which of the two to use. Copies in the Trash or on a
+  disk image do not count, and neither does a version it cannot compare.
 - **A hub the user runs.** If no agent is installed but the hub's
   directory says a hub listens and something answers there, the app connects
   to that hub and leaves it alone: it does not start a second one.

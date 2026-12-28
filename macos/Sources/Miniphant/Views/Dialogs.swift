@@ -168,6 +168,45 @@ extension CheckAdvice {
     }
 }
 
+/// Asks at launch which Miniphant to use where a newer one is on this Mac.
+struct NewerSheet: View {
+    let newer: NewerMiniphant
+    /// The app looks after a hub here, which stays the newer one.
+    let hub: Bool
+    let open: () -> Void
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        let version = newer.version
+        ConfirmSheet(
+            title: newer.app == nil
+                ? lang.t("Get Miniphant \(version)?", "Miniphant \(version)を入手しますか？")
+                : lang.t("Open Miniphant \(version)?", "Miniphant \(version)を開きますか？"),
+            message: hub
+                ? there
+                    + lang.t(
+                        " If you stay here, the hub on this Mac keeps its version.",
+                        "このまま使っても、このMacのハブのバージョンは変わりません。") : there,
+            confirm: newer.app == nil
+                ? lang.t("Open Downloads", "ダウンロードページを開く")
+                : lang.t("Open \(version)", "\(version)を開く"),
+            cancel: lang.t("Stay here", "このまま使う"), action: open)
+    }
+
+    private var there: String {
+        let mine = Updates.current
+        guard let app = newer.app else {
+            return lang.t(
+                "You opened Miniphant \(mine). The hub on this Mac is \(newer.version).",
+                "いま開いたのはMiniphant \(mine)です。このMacのハブは\(newer.version)です。")
+        }
+        let path = (app.path as NSString).abbreviatingWithTildeInPath
+        return lang.t(
+            "You opened Miniphant \(mine). The newer \(newer.version) is at \(path).",
+            "いま開いたのはMiniphant \(mine)です。新しい\(newer.version)は \(path) にあります。")
+    }
+}
+
 /// Asks before something ends on all of the user's devices. With a device that
 /// goes, those it let in have a switch each, to keep them, and the machine it
 /// runs on has one to go as well.

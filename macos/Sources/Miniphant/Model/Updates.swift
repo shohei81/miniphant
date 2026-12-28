@@ -26,7 +26,8 @@ final class Updates {
         didSet { defaults.set(automatic, forKey: DefaultsKey.automatic) }
     }
 
-    let version =
+    /// The version of this app.
+    static let current =
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -83,7 +84,7 @@ final class Updates {
             defaults.set(Date(), forKey: DefaultsKey.lastCheck)
             // Only a page of this project's releases is ever opened,
             // whatever the answer says.
-            if let newer = Self.offer(from: releases, to: version),
+            if let newer = Self.offer(from: releases, to: Self.current),
                 newer.htmlUrl.absoluteString.hasPrefix(
                     "\(Self.repository.absoluteString)/releases/")
             {
@@ -116,7 +117,7 @@ final class Updates {
     /// Compares dotted version numbers part by part, as numbers. A version
     /// with a suffix (`0.2.0-beta.2`) comes before the same version without
     /// one, and suffixes compare with their numbers as numbers.
-    static func isNewer(_ candidate: String, than current: String) -> Bool {
+    nonisolated static func isNewer(_ candidate: String, than current: String) -> Bool {
         let split = { (version: String) -> ([Int], String?) in
             let halves = version.split(separator: "-", maxSplits: 1)
             let numbers = (halves.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
