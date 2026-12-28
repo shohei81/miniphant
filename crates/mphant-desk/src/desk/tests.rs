@@ -8,6 +8,7 @@ mod connect;
 mod context;
 mod diagnosis;
 mod docs;
+mod import;
 mod keys;
 mod line;
 mod maps;

@@ -226,6 +226,7 @@ They open in the window you are in; `q` goes back to the session.
 | `<leader>ut` | `app.theme` | Light, dark or as the system |
 | `<leader>,` | `app.settings` | Settings |
 |  | `app.config` | Open the configuration file in your editor |
+|  | `app.import` | Bring the look and the keys of another terminal here |
 |  | `app.welcome` | The page of the first start again |
 | `<leader>md` | `device.add` | Let a phone or computer in ([below](#letting-one-in)) |
 | `<leader>ma` | `machine.add` | Add a machine to this app ([below](#adding-a-machine)) |
@@ -567,9 +568,10 @@ wrong and what is called nearly so.
 | `:no[remap]` `:nn[oremap]` `:vn[oremap]` `:xn[oremap]` `:ino[remap]` `:tno[remap]` | The same: what keys stand for is never mapped again |
 | `:unm[ap]` `:nun[map]` `:vu[nmap]` `:xu[nmap]` `:iu[nmap]` `:tunma[p]` | Take one away |
 | `:com[mand]` `:delc[ommand]` | A command of your own: `:com Review :vs<CR>:New claude<CR>`; take it away |
-| `:u[ndo]` | Open what ended last again |
+| `:u[ndo]` | Open what ended last again, or take back what was just imported |
 | `:checkh[ealth]` | [Diagnostics](#diagnostics) |
 | `:New` `:Model` | A session with `:New claude`; `:Model opus` changes the model |
+| `:Import` | Bring the look and the keys of another terminal here, or of a file; alone: what there is |
 | `:Stop` `:Compact` `:Chat` `:Steps` `:Subagents` `:Diff` `:Files` `:Settings` `:Config` | As the commands of these names |
 | `:Attach` | `:Attach shot.png` sends that file along |
 | `:Rename` `:Pin` | `:Rename api` names the session |

@@ -119,7 +119,7 @@ fn row(item: &Item, column: &gtk::Box) -> gtk::Box {
 }
 
 /// A theme's ground with a few of its colours.
-fn in_small(swatch: &Swatch) -> gtk::Picture {
+pub fn in_small(swatch: &Swatch) -> gtk::Box {
     const SIZE: (f32, f32) = (64.0, 20.0);
     const DOT: f32 = 6.0;
     const GAP: f32 = 4.0;
@@ -148,8 +148,11 @@ fn in_small(swatch: &Swatch) -> gtk::Picture {
     let picture = gtk::Picture::new();
     picture.set_paintable(snapshot.to_paintable(Some(&size)).as_ref());
     picture.set_can_shrink(false);
-    picture.set_valign(gtk::Align::Center);
-    picture
+    // A picture grows as wide as its height allows, which a column keeps small.
+    let small = widgets::vbox(0);
+    small.set_valign(gtk::Align::Center);
+    small.append(&picture);
+    small
 }
 
 impl List {

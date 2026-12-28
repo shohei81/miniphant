@@ -49,6 +49,19 @@ pub fn write(text: &str) -> io::Result<()> {
     write_to(&path(), text)
 }
 
+/// Puts a theme of the user's own into its folder.
+pub fn write_theme(theme: &mphant_desk::ThemeFile) -> io::Result<()> {
+    write_to(&theme_path(&theme.name), &theme.text)
+}
+
+pub fn remove_theme(name: &str) -> io::Result<()> {
+    fs::remove_file(theme_path(name))
+}
+
+fn theme_path(name: &str) -> PathBuf {
+    themes().join(format!("{name}.toml"))
+}
+
 fn write_to(path: &Path, text: &str) -> io::Result<()> {
     let target = match fs::canonicalize(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

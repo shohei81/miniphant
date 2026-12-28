@@ -134,6 +134,77 @@ pub(crate) fn set(text: &str, key: &str, value: &str) -> Result<String, Refused>
     Ok(file.to_string())
 }
 
+/// The same, with a comment behind it where the user has none of his own.
+pub(crate) fn set_noted(text: &str, key: &str, value: &str, note: &str) -> Result<String, Refused> {
+    let now = set(text, key, value)?;
+    let file = Document::parse(&*now).map_err(|_| Refused::Unreadable)?;
+    let Some(span) = item(file.as_table(), key).and_then(Item::span) else {
+        return Ok(now);
+    };
+    let end = now[span.end..]
+        .find(['\r', '\n'])
+        .map_or(now.len(), |at| span.end + at);
+    let behind = now[span.end..end].trim();
+    if behind.is_empty() || behind.starts_with("# from ") {
+        return Ok(replaced(&now, span.end..end, &format!("  # {note}")));
+    }
+    Ok(now)
+}
+
+/// Binds keys in `[keys.<table>]`: where the file binds one of them, in place,
+/// as `is_same` knows them however they are written; the others below what is
+/// there, under a comment.
+pub(crate) fn set_keys(
+    text: &str,
+    table: &str,
+    keys: &[(String, &str)],
+    note: &str,
+    is_same: impl Fn(&str, &str) -> bool,
+) -> Result<String, Refused> {
+    let mut now = text.to_string();
+    let mut new = String::new();
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    for (written, does) in keys {
+        let quoted = |text: &str| toml_edit::Value::from(text).to_string();
+        let file = Document::parse(&*now).map_err(|_| Refused::Unreadable)?;
+        let known = file.get("keys").and_then(|keys| keys.get(table));
+        let known = known.and_then(Item::as_table_like).and_then(|known| {
+            let mut all = known.iter();
+            all.find(|(other, item)| item.is_value() && is_same(other, written))
+        });
+        match known.and_then(|(_, item)| item.span()) {
+            Some(span) => now = replaced(&now, span, &quoted(does)),
+            None => new.push_str(&format!("{} = {}{eol}", quoted(written), quoted(does))),
+        }
+    }
+    if new.is_empty() {
+        return Ok(now);
+    }
+    let new = format!("# {note}{eol}{new}");
+    let file = Document::parse(&*now).map_err(|_| Refused::Unreadable)?;
+    let section = format!("keys.{table}");
+    let lines = lines(&now, file.as_table());
+    let last = lines
+        .iter()
+        .rfind(|line| !line.is_aside && line.section == section)
+        .map(|line| line.end);
+    let gap = |before: &str| match before {
+        "" => "",
+        before if before.ends_with('\n') => "",
+        _ => eol,
+    };
+    let all = match last {
+        Some(end) => {
+            let gap = gap(&now[..end]);
+            replaced(&now, end..end, &format!("{gap}{new}"))
+        }
+        None => format!("{now}{}{eol}[{section}]{eol}{new}", gap(&now)),
+    };
+    // `keys = { … }` leaves no room for a section.
+    Document::parse(&*all).map_err(|_| Refused::NoSection)?;
+    Ok(all)
+}
+
 /// Takes `key` out of the file: its line becomes a comment that shows
 /// `value`, as the template has it, or goes when there is such a comment
 /// already.
@@ -468,6 +539,42 @@ note = \"\"\"
         let back = reset(&now, "agents.vim", "true").unwrap();
         assert!(back.contains("# agents.vim = true"), "{back}");
         assert_eq!(set(&back, "agents.vim", "false").unwrap(), now);
+    }
+
+    #[test]
+    fn a_note_goes_behind_what_was_brought_and_no_comment_is_lost() {
+        let note = |text: &str, key: &str| set_noted(text, key, "1", "from kitty").unwrap();
+        assert_eq!(note("", "agents.vim"), "[agents]\nvim = 1  # from kitty\n");
+        assert_eq!(
+            note("[agents]\nvim = 2 # mine\n", "agents.vim"),
+            "[agents]\nvim = 1 # mine\n"
+        );
+        assert_eq!(
+            note("[agents]\r\nvim = 2  # from foot\r\n", "agents.vim"),
+            "[agents]\r\nvim = 1  # from kitty\r\n"
+        );
+    }
+
+    #[test]
+    fn keys_are_bound_in_place_or_below_the_others() {
+        let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
+        let keys = [("<D-h>".to_string(), "window.left"), ("<D-l>".into(), "a")];
+        let bind = |text: &str| set_keys(text, "terminal", &keys, "From kitty", same).unwrap();
+        let new = "# From kitty\n\"<D-h>\" = \"window.left\"\n\"<D-l>\" = \"a\"\n";
+        assert_eq!(bind(""), format!("\n[keys.terminal]\n{new}"));
+        assert_eq!(
+            bind("[keys.terminal]\n# \"x\" = 1\n\n[text]\n"),
+            format!("[keys.terminal]\n{new}# \"x\" = 1\n\n[text]\n")
+        );
+        assert_eq!(
+            bind("[keys.terminal]\n\"<d-H>\" = \"b\" # mine\n[text]"),
+            "[keys.terminal]\n\"<d-H>\" = \"window.left\" # mine\n# From kitty\n\"<D-l>\" = \"a\"\n[text]"
+        );
+        let inline = "keys = { terminal = {} }\n";
+        assert_eq!(
+            set_keys(inline, "terminal", &keys, "", same),
+            Err(Refused::NoSection)
+        );
     }
 
     #[test]

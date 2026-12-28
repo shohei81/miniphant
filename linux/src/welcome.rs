@@ -139,7 +139,8 @@ impl Welcome {
             // What is set here for the first time needs no way back.
             rows.map(|row| Row { reset: None, ..row }).collect()
         };
-        let look = of_the_desk(["appearance.colors", "appearance.theme"]);
+        let mut look = of_the_desk(["appearance.colors", "appearance.theme"]);
+        look.extend(pages::import_offer(app));
         let typing = of_the_desk(["agents.vim", "leader"]);
         let add = |command: &str, icon, title, detail| {
             Row::new(

@@ -10,6 +10,7 @@ mod form;
 mod ghostty;
 mod host;
 mod hub;
+mod import;
 mod input;
 mod keys;
 mod l10n;

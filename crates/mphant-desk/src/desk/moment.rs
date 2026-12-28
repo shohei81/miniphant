@@ -354,6 +354,10 @@ impl Desk {
                 ("pick.open_right", "", "right", "右に"),
                 ("pick.open_below", "<C-s>", "below", "下に"),
             ],
+            Kind::Import => &[
+                ("pick.close", "<Esc>", "close", "閉じる"),
+                ("pick.open", "<CR>", "open", "開く"),
+            ],
             _ => PICKER,
         };
         self.keys_for(Scope::Picker, words)

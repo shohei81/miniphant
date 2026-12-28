@@ -28,6 +28,8 @@ pub(crate) enum Kind {
     Line(Line),
     /// What can be added.
     Machines,
+    /// The other terminals that can be imported from.
+    Import,
 }
 
 #[derive(Debug, Default)]
@@ -64,6 +66,9 @@ pub(crate) enum Go {
     Add(Candidate),
     /// Something a new session starts with.
     Choose(Choice),
+    /// Of those that were found.
+    Import(usize),
+    ImportFile,
 }
 
 /// What is chosen for a new session; no model or effort for the harness's own

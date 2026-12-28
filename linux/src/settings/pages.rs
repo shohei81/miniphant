@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gtk::gio;
 use gtk::prelude::*;
-use mphant_desk::{HarnessRow, Setting, SettingKind, SettingValue, ThemeChoice};
+use mphant_desk::{Desk, HarnessRow, ImportSheet, Setting, SettingKind, SettingValue, ThemeChoice};
 
 use super::devices;
 use crate::app::{App, SettingsPage};
@@ -334,6 +334,77 @@ pub fn permissions(app: &App) -> Vec<Section> {
     )]
 }
 
+/// The way to another terminal's look, and back from it.
+pub fn import_rows(app: &App) -> Vec<Row> {
+    let mut rows = vec![Row::new(
+        "run:app.import",
+        "download",
+        tr(
+            "Import from another terminal",
+            "ほかのターミナルから取り込む",
+        ),
+        tr(
+            "Colours, font and keys, from Ghostty, kitty, Ptyxis and others",
+            "Ghostty、kitty、Ptyxisなどの配色・フォント・キー",
+        ),
+        Control::Button(tr("Import…", "取り込む…").into()),
+    )];
+    rows.extend(app.import_to_undo().map(|source| {
+        let title = tr("Imported from {}", "{}から取り込みました");
+        Row::new(
+            "import:undo",
+            "undo-2",
+            &title.replace("{}", &source),
+            "",
+            Control::Button(tr("Undo", "元に戻す").into()),
+        )
+    }));
+    rows
+}
+
+/// What the first start offers of another terminal's, once one was found.
+pub fn import_offer(app: &App) -> Option<Row> {
+    let offer = app.import_offer()?;
+    Some(Row::new(
+        "import:offer",
+        "download",
+        &offer.title,
+        &offer.detail,
+        Control::Button(tr("Import…", "取り込む…").into()),
+    ))
+}
+
+/// The row of an import that does it, which has the keyboard at first.
+pub const IMPORT: &str = "import:take";
+
+/// What an import would bring, each with a switch.
+pub fn import(sheet: &ImportSheet) -> Vec<Section> {
+    let rows = sheet.rows.iter().map(|row| Row {
+        swatches: row.swatches.clone(),
+        ..Row::new(
+            &format!("part:{}", row.id),
+            &row.icon,
+            &row.title,
+            &row.detail,
+            Control::Switch(row.on),
+        )
+    });
+    let take = Row::new(
+        IMPORT,
+        "download",
+        &sheet.button,
+        "",
+        Control::Keys("⏎".into()),
+    );
+    vec![
+        Section {
+            note: sheet.stays.clone(),
+            ..Section::new(&sheet.from, rows.collect())
+        },
+        Section::new("", vec![take]),
+    ]
+}
+
 /// What the notifications are about; the sounds are the desk's.
 pub fn tells(app: &App) -> Section {
     let state = app.state.borrow();
@@ -481,6 +552,21 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
                 app.set_hidden(!on);
             }
         }
+        "part" => {
+            let sheet = app.import_sheet();
+            let row = sheet.and_then(|sheet| sheet.rows.into_iter().find(|row| row.id == rest));
+            if let Some(on) = row.and_then(|row| wants(act, row.on)) {
+                app.turn_import(rest, on);
+            }
+        }
+        "import" if *act == Act::Go => match rest {
+            "take" => {
+                app.change(Desk::take_import);
+                app.close_settings();
+            }
+            "undo" => app.change(Desk::take_import_back),
+            _ => app.change(Desk::take_import_offer),
+        },
         "reach" => app.open_settings(SettingsPage::Reach),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),
         "add" => add(app, form),

@@ -1263,6 +1263,20 @@ pub enum Effect {
     WriteConfig(String),
     /// Another look is tried out, or no more: [`Desk::look`] has it.
     Dress,
+    /// Writes this file into the folder with the user's themes. It counts
+    /// already.
+    WriteTheme(ThemeFile),
+    /// Takes the file of the theme with this name away.
+    RemoveTheme(String),
+    /// Looks for what other terminals are set to, then [`Desk::set_imports`].
+    FindImports,
+    /// Lets the user choose a theme or another terminal's configuration, then
+    /// [`Desk::offer_import`].
+    ChooseImport,
+    /// Reads this one, which may begin with `~`, then [`Desk::offer_import`].
+    ReadImport(String),
+    /// Shows [`Desk::import_sheet`].
+    ShowImport,
     /// Opens the app's own settings.
     Settings,
     /// Shows the page of the first start.
@@ -1948,6 +1962,40 @@ pub enum ConnectState {
     NetworkDenied,
     /// Why not, in a sentence. `<CR>` tries again.
     Failed { problem: String },
+}
+
+/// A row that leads to an import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportOffer {
+    /// `Import from Ghostty`.
+    pub title: String,
+    /// `Tokyo Night · JetBrains Mono 13`, or the names of several.
+    pub detail: String,
+}
+
+/// What an import would bring, to choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSheet {
+    /// `Import from Ghostty`.
+    pub title: String,
+    /// The file or the profile it was read from.
+    pub from: String,
+    pub rows: Vec<ImportRow>,
+    /// What the app has nothing like, in one line; empty for none.
+    pub stays: String,
+    pub button: String,
+}
+
+/// Something with a tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportRow {
+    pub id: String,
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    pub on: bool,
+    /// Of colours: the light ones and the dark ones, those there are.
+    pub swatches: Vec<Swatch>,
 }
 
 /// Something of the app's own that stands over the windows.

@@ -111,7 +111,7 @@ pub(crate) struct SplitKey {
 }
 
 impl Import {
-    fn new(source: Source, from: &str) -> Self {
+    pub(crate) fn new(source: Source, from: &str) -> Self {
         Self {
             source,
             from: from.into(),
@@ -146,8 +146,14 @@ impl Import {
         }
     }
 
-    /// Keeps what the app can be set to.
-    fn within_bounds(mut self) -> Self {
+    /// As the app shows it: only what it can be set to, and `~` for the home
+    /// folder.
+    fn told(mut self, places: &Places) -> Self {
+        if let Some(rest) = self.from.strip_prefix(&places.home)
+            && rest.starts_with('/')
+        {
+            self.from = format!("~{rest}");
+        }
         let in_range = |range: std::ops::RangeInclusive<f64>| move |n: &f64| range.contains(n);
         self.font = self.font.filter(|font| !font.trim().is_empty());
         self.font_size = self.font_size.filter(in_range(SMALLEST..=LARGEST));
@@ -305,14 +311,14 @@ pub fn find(places: &Places, world: &dyn World) -> Vec<Import> {
         Source::Foot => foot::find(places, world),
         Source::File => None,
     });
-    all.map(Import::within_bounds)
+    all.map(|import| import.told(places))
         .filter(|import| !import.is_empty())
         .collect()
 }
 
 /// What Ghostty is set to, alone.
 pub fn ghostty(places: &Places, world: &dyn World) -> Option<Import> {
-    let import = ghostty::find(places, world)?.within_bounds();
+    let import = ghostty::find(places, world)?.told(places);
     (!import.is_empty()).then_some(import)
 }
 
@@ -334,7 +340,7 @@ pub fn open(path: &str, places: &Places, world: &dyn World) -> Option<Import> {
     {
         theme.name = stem(path).into();
     }
-    let import = import.within_bounds();
+    let import = import.told(places);
     (!import.is_empty()).then_some(import)
 }
 

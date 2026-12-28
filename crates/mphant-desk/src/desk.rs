@@ -8,6 +8,7 @@ mod context;
 mod diagnosis;
 mod end;
 mod help;
+mod import;
 mod keys;
 mod line;
 mod moment;
@@ -35,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::Instant;
 use crate::config::Config;
+use crate::import::Import;
 use crate::key::{Key, capped, symbols, uncapped};
 use crate::keymap::{Keymap, Map};
 use crate::layout::{HEAD, Layout, Space};
@@ -55,6 +57,7 @@ use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use end::{Closing, Ending};
 use help::Listing;
+use import::{Imported, Importing};
 use keys::{Hold, Resizing, Sequence};
 use numbers::Numbers;
 use options::{Preview, Written};
@@ -83,6 +86,12 @@ pub struct Desk {
     preview: Option<Preview>,
     /// Those of the user's own.
     themes: Themes,
+    /// What other terminals here are set to; none until it is looked for.
+    imports: Option<Vec<Import>>,
+    /// To be offered once they are known: its name as it was typed.
+    wanted_import: Option<String>,
+    importing: Option<Importing>,
+    imported: Option<Imported>,
     terminal_look: TerminalLook,
     /// Where the configuration file is; empty until the app says so.
     config_file: String,
@@ -668,6 +677,10 @@ impl Desk {
             written: Written::default(),
             preview: None,
             themes: Themes::default(),
+            imports: None,
+            wanted_import: None,
+            importing: None,
+            imported: None,
             terminal_look: TerminalLook::default(),
             config_file: String::new(),
             always: Vec::new(),

@@ -10,11 +10,12 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use mphant_desk::{Code, Key};
+use mphant_desk::{Code, Key, Swatch};
 
 use crate::desk::icon::{self, Icon};
 use crate::desk::{keys, set_class};
 use crate::l10n::tr;
+use crate::list;
 use crate::widgets::{self, Pill};
 
 /// Rows under a title.
@@ -51,6 +52,8 @@ pub struct Row {
     pub control: Control,
     /// Whether it can go back to its default; none for one that never can.
     pub reset: Option<bool>,
+    /// Colours in small, before the control.
+    pub swatches: Vec<Swatch>,
 }
 
 impl Row {
@@ -448,6 +451,9 @@ impl View {
             content.append(&reset);
             reset
         });
+        for swatch in &row.swatches {
+            content.append(&list::in_small(swatch));
+        }
         if control.parent().is_none() {
             content.append(&control);
         }

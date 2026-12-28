@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mphant_client::{StepDetail, WaitingPrompt, WantsIn};
+use mphant_desk::import::{self, Computer, Import, World};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
@@ -109,6 +110,10 @@ pub type DeskCursor = mphant_desk::config::Cursor;
 pub type DeskOptionAsAlt = mphant_desk::config::OptionAsAlt;
 pub type DeskThemeChoice = mphant_desk::ThemeChoice;
 pub type DeskThemeFile = mphant_desk::ThemeFile;
+pub type DeskImportOffer = mphant_desk::ImportOffer;
+pub type DeskImportRow = mphant_desk::ImportRow;
+pub type DeskImportSheet = mphant_desk::ImportSheet;
+pub type DeskPlaces = mphant_desk::import::Places;
 pub type DeskView = mphant_desk::View;
 pub type DeskWindow = mphant_desk::Window;
 
@@ -1144,6 +1149,21 @@ pub enum DeskEffect {
     WriteConfig(String),
     /// Another look is tried out, or no more: [`Desk::look`] has it.
     Dress,
+    /// Writes this file into the folder with the user's themes. It counts
+    /// already.
+    WriteTheme(DeskThemeFile),
+    /// Takes the file of the theme with this name away.
+    RemoveTheme(String),
+    /// Looks for what other terminals are set to with [`desk_find_imports`],
+    /// then [`Desk::set_imports`].
+    FindImports,
+    /// Lets the user choose a theme or another terminal's configuration, then
+    /// [`desk_open_import`] and [`Desk::offer_import`].
+    ChooseImport,
+    /// Reads this one, which may begin with `~`, then [`Desk::offer_import`].
+    ReadImport(String),
+    /// Shows [`Desk::import_sheet`].
+    ShowImport,
     /// Opens the app's own settings.
     Settings,
     /// Shows the page of the first start.
@@ -2325,6 +2345,57 @@ pub struct DeskSwatch {
     pub hues: Vec<u32>,
 }
 
+/// A row that leads to an import.
+#[uniffi::remote(Record)]
+pub struct DeskImportOffer {
+    /// `Import from Ghostty`.
+    pub title: String,
+    /// `Tokyo Night · JetBrains Mono 13`, or the names of several.
+    pub detail: String,
+}
+
+/// What an import would bring, to choose from.
+#[uniffi::remote(Record)]
+pub struct DeskImportSheet {
+    /// `Import from Ghostty`.
+    pub title: String,
+    /// The file or the profile it was read from.
+    pub from: String,
+    pub rows: Vec<DeskImportRow>,
+    /// What the app has nothing like, in one line; empty for none.
+    pub stays: String,
+    pub button: String,
+}
+
+/// Something with a tick.
+#[uniffi::remote(Record)]
+pub struct DeskImportRow {
+    pub id: String,
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    pub on: bool,
+    /// Of colours: the light ones and the dark ones, those there are.
+    pub swatches: Vec<DeskSwatch>,
+}
+
+/// Where the terminals of this computer have their files.
+#[uniffi::remote(Record)]
+pub struct DeskPlaces {
+    /// The user's home folder.
+    pub home: String,
+    /// `~/.config`, or where the user has that.
+    pub config: String,
+    /// `~/.local/share`, or where the user has that.
+    pub data: String,
+    /// What comes with the system, such as `/usr/share`.
+    pub shared: Vec<String>,
+    /// More folders with themes as Ghostty has them.
+    pub themes: Vec<String>,
+    /// It is a Mac.
+    pub mac: bool,
+}
+
 /// How the user's terminal looks, as far as its configuration says.
 #[uniffi::remote(Record)]
 pub struct DeskTerminalLook {
@@ -2386,6 +2457,43 @@ pub fn desk_theme_files(folder: String) -> Vec<DeskThemeFile> {
     mphant_desk::theme_files(folder.as_ref())
 }
 
+/// Implemented by the app, and called on the thread that looks for imports.
+#[uniffi::export(with_foreign)]
+pub trait FontNames: Send + Sync {
+    /// The family of a font that is named in another way, such as
+    /// `JetBrainsMono-Regular`; none for one that is not installed.
+    fn family(&self, font: String) -> Option<String>;
+}
+
+/// What other terminals are set to.
+#[derive(uniffi::Object)]
+pub struct DeskImports(Vec<Import>);
+
+/// This computer as the readers see it.
+fn computer(fonts: Arc<dyn FontNames>) -> impl World {
+    Computer {
+        gsettings: |_: &[&str]| None,
+        family: move |font: &str| fonts.family(font.into()),
+    }
+}
+
+/// What there is on this computer. Reads files: not on the main thread.
+#[uniffi::export]
+pub fn desk_find_imports(places: DeskPlaces, fonts: Arc<dyn FontNames>) -> Arc<DeskImports> {
+    Arc::new(DeskImports(import::find(&places, &computer(fonts))))
+}
+
+/// What a file has that the user chose, for [`Desk::offer_import`].
+#[uniffi::export]
+pub fn desk_open_import(
+    path: String,
+    places: DeskPlaces,
+    fonts: Arc<dyn FontNames>,
+) -> Arc<DeskImports> {
+    let import = import::open(&path, &places, &computer(fonts));
+    Arc::new(DeskImports(import.into_iter().collect()))
+}
+
 /// The state of one app window, and what changes it: see
 /// [`mphant_desk::Desk`]. Call it on the main thread.
 #[derive(uniffi::Object)]
@@ -2427,6 +2535,57 @@ impl Desk {
     /// wrong then.
     pub fn set_themes(&self, files: Vec<DeskThemeFile>) -> Vec<String> {
         self.desk().set_themes(&files)
+    }
+
+    /// Answers [`DeskEffect::FindImports`]; the first start may do so unasked.
+    pub fn set_imports(&self, imports: Arc<DeskImports>) -> DeskResponse {
+        self.desk().set_imports(imports.0.clone())
+    }
+
+    /// Answers [`DeskEffect::ReadImport`] and [`DeskEffect::ChooseImport`].
+    pub fn offer_import(&self, file: String, import: Arc<DeskImports>) -> DeskResponse {
+        self.desk().offer_import(&file, import.0.first().cloned())
+    }
+
+    /// What the first start offers beside the colours; none when no other
+    /// terminal is set to anything here.
+    pub fn import_offer(&self) -> Option<DeskImportOffer> {
+        self.desk().import_offer()
+    }
+
+    /// Goes on from that: to the sheet, or to the list first.
+    pub fn take_import_offer(&self) -> DeskResponse {
+        self.desk().take_import_offer()
+    }
+
+    /// What is on the sheet that [`DeskEffect::ShowImport`] opens; none once it
+    /// is done or left.
+    pub fn import_sheet(&self) -> Option<DeskImportSheet> {
+        self.desk().import_sheet()
+    }
+
+    /// Ticks one of the rows, or takes its tick away.
+    pub fn turn_import(&self, id: String, on: bool) {
+        self.desk().turn_import(&id, on);
+    }
+
+    pub fn leave_import(&self) {
+        self.desk().leave_import();
+    }
+
+    /// Brings what is ticked.
+    pub fn take_import(&self) -> DeskResponse {
+        self.desk().take_import()
+    }
+
+    /// Where the last import came from, for the button that takes it back; none
+    /// when it cannot be any more.
+    pub fn import_to_undo(&self) -> Option<String> {
+        self.desk().import_to_undo()
+    }
+
+    pub fn take_import_back(&self) -> DeskResponse {
+        self.desk().take_import_back()
     }
 
     /// What counts now: the file, and over it what is tried out.

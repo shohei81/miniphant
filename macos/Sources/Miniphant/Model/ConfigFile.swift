@@ -66,8 +66,7 @@ final class ConfigFile {
     func read() -> String {
         let now = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         text = now
-        themes = deskThemeFiles(
-            folder: url.deletingLastPathComponent().appending(path: "themes").path)
+        themes = deskThemeFiles(folder: folder.path)
         return now
     }
 
@@ -80,6 +79,20 @@ final class ConfigFile {
         try text.write(to: place, atomically: true, encoding: .utf8)
         self.text = text
     }
+
+    /// Writes a theme of the user's own into its folder.
+    func write(_ theme: DeskThemeFile) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try theme.text.write(
+            to: place(of: theme.name).resolvingSymlinksInPath(), atomically: true, encoding: .utf8)
+    }
+
+    /// It may be gone already.
+    func remove(theme name: String) { try? FileManager.default.removeItem(at: place(of: name)) }
+
+    private var folder: URL { url.deletingLastPathComponent().appending(path: "themes") }
+
+    private func place(of theme: String) -> URL { folder.appending(path: "\(theme).toml") }
 
     /// Opens the file in the user's editor, written out with every setting
     /// as a comment when there was none yet.

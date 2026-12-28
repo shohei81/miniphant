@@ -26,7 +26,7 @@ use super::windows::is_picture;
 use super::{App, SettingsPage};
 use crate::l10n::{japanese, tr};
 use crate::settings::devices;
-use crate::{config, hub, model, texts, usage};
+use crate::{config, host, hub, import, model, texts, usage};
 
 /// How many results a search asks for.
 const FOUND: u32 = 200;
@@ -318,6 +318,24 @@ impl App {
                 self.use_config();
             }
             Effect::Dress => self.dress(),
+            Effect::WriteTheme(theme) => {
+                if let Err(e) = config::write_theme(&theme) {
+                    hub::system(&e);
+                    let why = tr(
+                        "Make the folder themes beside config.toml writable, and import again",
+                        "config.toml の隣の themes フォルダを書き込み可能にして、もう一度取り込んでください",
+                    );
+                    self.say(why, true);
+                }
+            }
+            Effect::RemoveTheme(name) => {
+                // It may be gone already.
+                let _ = config::remove_theme(&name);
+            }
+            Effect::FindImports => self.find_imports(),
+            Effect::ChooseImport => self.choose_import(),
+            Effect::ReadImport(file) => self.read_import(file),
+            Effect::ShowImport => self.open_settings(SettingsPage::Import),
             Effect::Welcome => self.show_welcome(),
             Effect::Settings => {
                 // The sheet with the code leads here only for how it is reached.
@@ -635,6 +653,47 @@ impl App {
         };
         let client = self.state.borrow().machine(machine)?.client.clone()?;
         Some(Message { draft, client })
+    }
+
+    /// Looks for what other terminals are set to.
+    pub(super) fn find_imports(self: &Rc<Self>) {
+        let found = self.rt.spawn_blocking(import::find);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if let (Ok(all), Some(app)) = (found.await, weak.upgrade()) {
+                let response = app.desk.borrow_mut().set_imports(all);
+                app.respond(response);
+            }
+        });
+    }
+
+    fn choose_import(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title(tr(
+                "Choose a theme, or the configuration of a terminal",
+                "テーマか、ターミナルの設定ファイルを選択",
+            ))
+            .accept_label(tr("Choose", "選択"))
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.open(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
+            let path = chosen.ok().and_then(|file| file.path());
+            if let (Some(app), Some(path)) = (weak.upgrade(), path) {
+                app.read_import(host::shorten(&path));
+            }
+        });
+    }
+
+    fn read_import(self: &Rc<Self>, file: String) {
+        let path = host::expand(&file);
+        let read = self.rt.spawn_blocking(move || import::open(&path));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if let (Ok(import), Some(app)) = (read.await, weak.upgrade()) {
+                let response = app.desk.borrow_mut().offer_import(&file, import);
+                app.respond(response);
+            }
+        });
     }
 
     fn choose_files(self: &Rc<Self>, window: WindowId) {

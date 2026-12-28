@@ -162,6 +162,10 @@ impl Settings {
             Some((_, button)) => {
                 button.grab_focus();
             }
+            // Mostly all of it is wanted, and `<CR>` is enough.
+            None if shown == Some(SettingsPage::Import) => {
+                self.form.focus_on(pages::IMPORT);
+            }
             None => {
                 self.form.focus();
             }
@@ -249,8 +253,8 @@ impl Settings {
         };
         let sections = self.sections(app, &page);
         let Some((title, mut sections)) = sections else {
-            // The device is gone.
-            return app.open_settings(SettingsPage::Devices);
+            // The device is gone, or what was imported.
+            return app.open_settings(page.listed());
         };
         if app.settings().broken.is_some() && !page.is_below() {
             sections.splice(0..0, pages::broken(app));
@@ -283,9 +287,7 @@ impl Settings {
                 Some(SettingsPage::Reach) => {
                     self.form.focus_on("reach");
                 }
-                _ => {
-                    self.form.focus();
-                }
+                _ => self.focus(),
             }
         }
         if is_new {
@@ -359,6 +361,13 @@ impl Settings {
                         row.reset = None;
                     }
                 }
+                let is_look = |group: &&mut Section| {
+                    let mut rows = group.rows.iter();
+                    rows.any(|row| row.id == "set:appearance.colors")
+                };
+                if let Some(look) = groups.iter_mut().find(is_look) {
+                    look.rows.extend(pages::import_rows(app));
+                }
                 groups
             }
             SettingsPage::Keys => {
@@ -394,6 +403,11 @@ impl Settings {
             SettingsPage::Devices => pages::devices(app),
             SettingsPage::Permissions => pages::permissions(app),
             SettingsPage::About => about(),
+            SettingsPage::Import => {
+                let sheet = app.import_sheet()?;
+                let sections = pages::import(&sheet);
+                return Some((sheet.title, sections));
+            }
             SettingsPage::Reach => {
                 let state = app.state.borrow();
                 let sections = reach::sections(state.here.reach.as_ref());

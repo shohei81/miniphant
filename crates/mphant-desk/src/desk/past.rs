@@ -337,6 +337,9 @@ impl Desk {
         if self.undoes {
             return;
         }
+        if self.undoes_import() {
+            return self.undo_import(out);
+        }
         let may_start = |ended: &Ended| self.is_ready(&ended.session.machine);
         // One whose machine is away is waited for, not another one opened.
         let is_there = |ended: &Ended| {

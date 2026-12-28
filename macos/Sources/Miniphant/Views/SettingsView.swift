@@ -102,7 +102,7 @@ struct SettingsView: View {
 
     private func head(_ page: AppModel.SettingsPage) -> some View {
         HStack(spacing: Space.x6) {
-            if model.settingsDetail != nil {
+            if let detail = model.settingsDetail, detail != .importing {
                 Button {
                     model.showSettings(page, detail: nil)
                 } label: {
@@ -137,6 +137,7 @@ struct SettingsView: View {
 
     private func heading(_ page: AppModel.SettingsPage) -> String {
         switch model.settingsDetail {
+        case .importing?: model.desk.importSheet?.title ?? ""
         case .reach?: lang.t("How it is reached", "接続方法")
         case .device(let id)?: model.devices.first { $0.id == id }?.name ?? ""
         case nil: title(page)
@@ -173,7 +174,7 @@ extension AppModel {
     /// A key while the settings are open. All of them stay there.
     func settingsKey(_ key: DeskKey) {
         if key.code == .esc, settingsRows.open == nil, settingsRows.awaiting == nil {
-            if settingsDetail != nil {
+            if let detail = settingsDetail, detail != .importing {
                 showSettings(settings ?? .devices, detail: nil)
             } else {
                 settings = nil

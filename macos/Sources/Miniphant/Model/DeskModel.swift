@@ -22,6 +22,12 @@ final class DeskModel {
     private(set) var options: DeskOptions
     /// The settings the configuration file has, as the desk tells them.
     private(set) var settings: DeskSettings
+    /// What another terminal has, to choose from.
+    private(set) var importSheet: DeskImportSheet?
+    /// The row of the first start that leads to an import.
+    private(set) var importOffer: DeskImportOffer?
+    /// Where the last import came from that can be taken back.
+    private(set) var importToUndo: String?
     /// The latest place each conversation was asked to go to.
     private(set) var moves: [UInt32: ConversationMove] = [:]
 
@@ -192,6 +198,7 @@ final class DeskModel {
         optionsChanged()
         commands = desk.commands()
         settings = desk.settings()
+        importsChanged()
     }
 
     private func optionsChanged() {
@@ -241,6 +248,63 @@ final class DeskModel {
         useConfig()
         carryOut(response)
     }
+
+    // MARK: - Another terminal's look
+
+    private func importsChanged() {
+        importSheet = desk.importSheet()
+        importOffer = desk.importOffer()
+        importToUndo = desk.importToUndo()
+    }
+
+    /// Looks for what other terminals are set to.
+    func findImports() {
+        Task {
+            carryOut(desk.setImports(imports: await OtherTerminals.find()))
+            importsChanged()
+        }
+    }
+
+    private func readImport(_ file: String) {
+        Task {
+            carryOut(desk.offerImport(file: file, import: await OtherTerminals.open(file)))
+            importsChanged()
+        }
+    }
+
+    private func chooseImport() {
+        guard let window = MiniphantApp.window else { return }
+        let lang = app.language.resolved
+        let panel = NSOpenPanel()
+        panel.message = lang.t(
+            "Choose a theme, or the configuration of a terminal", "テーマか、ターミナルの設定ファイルを選択")
+        panel.prompt = lang.t("Choose", "選択")
+        panel.showsHiddenFiles = true
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.readImport((url.path as NSString).abbreviatingWithTildeInPath)
+        }
+    }
+
+    func turnImport(_ part: String, _ on: Bool) {
+        desk.turnImport(id: part, on: on)
+        importsChanged()
+    }
+
+    func takeImport() {
+        change { $0.takeImport() }
+        app.settings = nil
+    }
+
+    func leaveImport() {
+        guard importSheet != nil else { return }
+        desk.leaveImport()
+        importsChanged()
+    }
+
+    func takeImportBack() { change { $0.takeImportBack() } }
+
+    func takeImportOffer() { carryOut(desk.takeImportOffer()) }
 
     /// Shows how a setting would be, until it is set or, with `nil`, is as it
     /// was again.
@@ -838,6 +902,19 @@ final class DeskModel {
             useConfig()
         case .dress:
             optionsChanged()
+        case .writeTheme(let theme):
+            do { try config.write(theme) } catch { say(error.told, error: true) }
+        case .removeTheme(let name):
+            config.remove(theme: name)
+        case .findImports:
+            findImports()
+        case .chooseImport:
+            chooseImport()
+        case .readImport(let file):
+            readImport(file)
+        case .showImport:
+            importsChanged()
+            app.showSettings(.appearance, detail: .importing)
         case .settings:
             if case .invite = shown.sheet {
                 app.showSettings(detail: .reach)

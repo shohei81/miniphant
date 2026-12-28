@@ -45,7 +45,6 @@
 //!
 //! [iTerm2-Color-Schemes]: https://github.com/mbadolato/iTerm2-Color-Schemes
 
-#[cfg(test)]
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -206,6 +205,7 @@ pub fn theme_files(folder: &Path) -> Vec<ThemeFile> {
 /// The themes of the user's own, as their files say.
 #[derive(Debug, Default)]
 pub(crate) struct Themes {
+    files: Vec<ThemeFile>,
     own: Vec<ThemeFamily>,
     /// The files that cannot be read, and why.
     broken: Vec<(String, String)>,
@@ -215,7 +215,10 @@ impl Themes {
     /// Of a file that cannot be read any more its theme stays as it was
     /// `before`.
     pub fn read(files: &[ThemeFile], before: &Self, japanese: bool) -> Self {
-        let mut all = Self::default();
+        let mut all = Self {
+            files: files.to_vec(),
+            ..Self::default()
+        };
         for ThemeFile { name, text } in files {
             match read(name, text, japanese) {
                 Ok(theme) => all.own.push(theme),
@@ -228,6 +231,28 @@ impl Themes {
         }
         all.own.sort_by_cached_key(|theme| plain(&theme.name));
         all
+    }
+
+    /// Adds a file, or another text of it: what it had before.
+    pub fn put(&mut self, file: ThemeFile, japanese: bool) -> Option<ThemeFile> {
+        let before = self.take(&file.name);
+        self.files.push(file);
+        *self = Self::read(&self.files, self, japanese);
+        before
+    }
+
+    /// Without the file of this name.
+    pub fn take(&mut self, name: &str) -> Option<ThemeFile> {
+        let at = self.files.iter().position(|file| file.name == name)?;
+        self.own.retain(|theme| theme.name != name);
+        self.broken.retain(|(other, _)| other != name);
+        Some(self.files.remove(at))
+    }
+
+    /// The file of a theme, however its name is written.
+    pub fn file(&self, name: &str) -> Option<&ThemeFile> {
+        let name = plain(name);
+        self.files.iter().find(|file| plain(&file.name) == name)
     }
 
     pub fn own(&self) -> &[ThemeFamily] {
@@ -383,7 +408,6 @@ fn read(name: &str, text: &str, japanese: bool) -> Result<ThemeFamily, String> {
 }
 
 /// The file of a theme, begun with `note` as a comment.
-#[cfg(test)]
 pub(crate) fn written(theme: &ThemeFamily, note: &str) -> String {
     let mut text = format!("# {note}\n");
     for (side, colors) in [("dark", &theme.dark), ("light", &theme.light)] {

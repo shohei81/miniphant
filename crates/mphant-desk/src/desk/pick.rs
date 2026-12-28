@@ -602,8 +602,11 @@ impl Desk {
                     || !picker.said.asked.is_empty();
             }
             Kind::Line(line) => {
-                if out.is_none() {
+                let Some(out) = out else {
                     return;
+                };
+                if self.imports_for_line(&picker.query) {
+                    out.push(Effect::FindImports);
                 }
                 if line.all {
                     picker.rows = self.command_rows(&picker.query);
@@ -613,6 +616,10 @@ impl Desk {
                 }
             }
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
+            Kind::Import => {
+                picker.rows = self.import_rows(&picker.query);
+                picker.busy = self.imports.is_none();
+            }
             Kind::Files(_) | Kind::Text(_) => {
                 if out.is_none() {
                     return;
@@ -896,6 +903,8 @@ impl Desk {
                 self.over = Some(Over::Picker(picker));
                 self.add_machine(candidate, out);
             }
+            (Go::Import(at), _) => self.go_import(at, out),
+            (Go::ImportFile, _) => out.push(Effect::ChooseImport),
             _ => {}
         }
     }

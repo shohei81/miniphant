@@ -497,6 +497,7 @@ impl Desk {
             "help.keys" => self.list_keys(Listing::All),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => self.open_config(out),
+            "app.import" => self.pick_import(out),
             "app.welcome" => out.push(Effect::Welcome),
             "device.add" => self.open_invite(out),
             "machine.add" => self.pick_machine(out),

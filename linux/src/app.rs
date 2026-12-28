@@ -28,8 +28,9 @@ use mphant_client::usage::UsageOverview;
 use mphant_desk::config::Options;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
-    Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response, Scroll,
-    SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View, WindowId,
+    Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, ImportOffer, ImportSheet, Mode,
+    Part, Response, Scroll, SessionRef, Setting, SettingValue, Sheet, SheetAction, Shown, View,
+    WindowId,
 };
 use mphant_protocol::hex;
 
@@ -76,6 +77,8 @@ pub enum SettingsPage {
     Devices,
     Permissions,
     About,
+    /// Below Appearance: what another terminal has.
+    Import,
     /// Below Devices: how this computer is reached.
     Reach,
     /// Below Devices: one of them, by its `Known::id`.
@@ -103,7 +106,7 @@ impl SettingsPage {
         match self {
             Self::General => "general",
             Self::Agents => "agents",
-            Self::Appearance => "appearance",
+            Self::Appearance | Self::Import => "appearance",
             Self::Keys => "keys",
             Self::Notifications => "notifications",
             Self::Devices | Self::Reach | Self::Device(_) => "devices",
@@ -119,10 +122,10 @@ impl SettingsPage {
 
     /// The page the list has for it.
     pub fn listed(&self) -> Self {
-        if self.is_below() {
-            Self::Devices
-        } else {
-            self.clone()
+        match self {
+            Self::Import => Self::Appearance,
+            Self::Reach | Self::Device(_) => Self::Devices,
+            listed => listed.clone(),
         }
     }
 }
@@ -1165,6 +1168,7 @@ impl App {
 
     pub fn close_settings(self: &Rc<Self>) {
         self.awaited.take();
+        self.desk.borrow_mut().leave_import();
         self.state.borrow_mut().settings = None;
         let ui = self.ui();
         if let Some(settings) = ui.settings.take() {
@@ -1299,6 +1303,25 @@ impl App {
         self.dress();
     }
 
+    /// What another terminal has, to choose from.
+    pub fn import_sheet(&self) -> Option<ImportSheet> {
+        self.desk.borrow().import_sheet()
+    }
+
+    pub fn turn_import(self: &Rc<Self>, id: &str, on: bool) {
+        self.desk.borrow_mut().turn_import(id, on);
+        self.changed();
+    }
+
+    /// The row of the first start that leads to an import.
+    pub fn import_offer(&self) -> Option<ImportOffer> {
+        self.desk.borrow().import_offer()
+    }
+
+    pub fn import_to_undo(&self) -> Option<String> {
+        self.desk.borrow().import_to_undo()
+    }
+
     /// Wears a setting without keeping it; with none, what is kept.
     pub fn preview(self: &Rc<Self>, key: &str, value: Option<SettingValue>) {
         match value {
@@ -1395,6 +1418,7 @@ impl App {
         self.welcoming.replace(Some(over));
         self.look_here();
         self.load_start_options();
+        self.find_imports();
         self.ui().welcome.update(self);
         self.changed();
     }

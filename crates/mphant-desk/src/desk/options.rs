@@ -12,7 +12,7 @@ use crate::{Effect, Response};
 /// The configuration file as it was last read or written.
 #[derive(Debug, Default)]
 pub(super) struct Written {
-    text: String,
+    pub text: String,
     problems: Vec<Problem>,
     /// It is no TOML: what it said before still counts.
     broken: bool,
@@ -280,12 +280,12 @@ impl Desk {
         .into()
     }
 
-    fn write_config(&mut self, text: String, out: &mut Vec<Effect>) {
+    pub(super) fn write_config(&mut self, text: String, out: &mut Vec<Effect>) {
         self.configure(&text);
         out.push(Effect::WriteConfig(text));
     }
 
-    fn refusal(&self, refused: Refused, key: &str) -> String {
+    pub(super) fn refusal(&self, refused: Refused, key: &str) -> String {
         match refused {
             Refused::Unreadable => self
                 .tr(

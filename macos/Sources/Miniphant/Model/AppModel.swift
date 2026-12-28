@@ -22,6 +22,8 @@ final class AppModel {
 
     /// What a page of the settings leads to.
     enum SettingsDetail: Equatable {
+        /// What another terminal has.
+        case importing
         /// How this Mac is reached from afar.
         case reach
         /// A device, by its id in `devices`.
@@ -61,6 +63,7 @@ final class AppModel {
                 settingsDetail = nil
                 settingsRows.reset()
                 if settings == nil || oldValue == nil { settingsInPage = false }
+                if settings == nil { desk.leaveImport() }
             }
             frontChanged()
             desk.placeKeyboard()
@@ -92,6 +95,8 @@ final class AppModel {
         switch from {
         case .reach? where detail == nil: settingsRows.reset(to: SettingsRows.reach)
         case .device(let id)? where detail == nil: settingsRows.reset(to: id)
+        // Mostly all of it is wanted, and Enter is enough.
+        case _ where detail == .importing: settingsRows.reset(to: SettingsRows.takeImport)
         default: settingsRows.reset()
         }
         settingsInPage = true

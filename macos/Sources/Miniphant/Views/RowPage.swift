@@ -37,6 +37,8 @@ struct PageRow: Identifiable {
     var off = false
     /// Keys that do the same, beside the control.
     var hint: String?
+    /// Colours in small, before the control.
+    var swatches: [DeskSwatch] = []
     var control = RowControl.none
     /// Something is under way.
     var busy = false
@@ -533,6 +535,9 @@ private struct RowView: View {
                 .padding(.horizontal, -Space.x4)
             }
             if let hint = row.hint { KeyLabel(keys: hint, raised: here) }
+            ForEach(Array(row.swatches.enumerated()), id: \.offset) { _, swatch in
+                SwatchView(swatch: swatch)
+            }
             control
         }
         .foregroundStyle(row.adds ? theme.accent : row.off ? theme.tertiary : theme.ink)
@@ -873,6 +878,10 @@ extension View {
     fileprivate func placed(
         in space: String, _ tell: @escaping (CGRect) -> Void
     ) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { tell($0) }
+        onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(space))
+        } action: {
+            tell($0)
+        }
     }
 }

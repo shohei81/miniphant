@@ -68,6 +68,7 @@ struct WelcomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .task(id: seen) { if seen { await watch() } }
+        .task { model.desk.findImports() }
         // A second Return would ask to stop what the first one started.
         .onChange(of: model.localConnection?.state == .connected) { _, runs in
             if runs { model.welcomeRows.pass("hub") }

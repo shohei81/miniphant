@@ -637,6 +637,10 @@ impl Desk {
                 self.tr("Add a machine", "マシンを追加").into(),
                 self.tr("Search, or paste a link", "検索、またはリンクを貼り付け"),
             ),
+            Kind::Import => (
+                self.tr("Import from", "取り込み元").into(),
+                self.tr("Name of a terminal", "ターミナルの名前"),
+            ),
             Kind::Line(line) => (
                 self.tr("Commands", "コマンド").into(),
                 if line.all {

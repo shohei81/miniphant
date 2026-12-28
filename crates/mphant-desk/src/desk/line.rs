@@ -45,6 +45,8 @@ enum Takes {
     Model,
     Setting,
     Theme,
+    /// Another terminal, or a file.
+    Import,
     Number,
     Words,
 }
@@ -191,6 +193,7 @@ const ALL: &[Ex] = &[
     ex("Pin", Takes::Nothing, "session.pin"),
     ex("Settings", Takes::Nothing, "app.settings"),
     ex("Config", Takes::Nothing, "app.config"),
+    ex("Import", Takes::Import, "app.import"),
 ];
 
 /// As the page of keys has them.
@@ -303,6 +306,7 @@ enum Order {
         last: bool,
     },
     Set(&'static str, SettingValue),
+    Import(String),
     Tell(&'static str),
     Say(String),
     Saved,
@@ -552,6 +556,7 @@ impl Desk {
             Takes::Model => self.model_named(rest),
             Takes::Setting => self.read_setting(rest),
             Takes::Theme => self.read_setting(&format!("{COLORS}={rest}")),
+            Takes::Import => self.read_import(rest).map(Order::Import),
             Takes::Number => match rest.parse::<u32>() {
                 Ok(number) if number as usize > self.layout.tab_count() => Err(self.last_tab()),
                 Ok(number) if full == "tabmove" => Ok(Order::MoveTab(number)),
@@ -1424,6 +1429,7 @@ impl Desk {
                     self.tell_setting(key);
                 }
             }
+            Order::Import(wanted) => self.import_this(wanted, out),
             Order::Tell(key) => self.tell_setting(key),
             Order::Say(text) => self.say(&text, false),
             Order::Saved => {
@@ -1789,6 +1795,7 @@ impl Desk {
             Order::NameSession(what) => (with("session.rename", what), icon_of("session.rename")),
             Order::NameTab(what) => (with("tab.rename", what), icon_of("tab.rename")),
             Order::MoveTab(to) => (with("tab.move", &to.to_string()), icon_of("tab.move")),
+            Order::Import(what) => (with("app.import", what), icon_of("app.import")),
             Order::Help(what) => (with("help.keys", what), icon_of("help.keys")),
             Order::Line(Some(number)) => {
                 let text = self.tr("Go to line {}", "{}行目へ");
@@ -1847,6 +1854,15 @@ impl Desk {
             Takes::Session | Takes::Sessions | Takes::Place => self.session_completions(name, rest),
             Takes::Setting => self.setting_completions(name, rest),
             Takes::Theme => self.theme_completions(name, rest),
+            Takes::Import => {
+                let found = self.import_rows(rest).into_iter();
+                let named = found.filter(|row| matches!(row.go, Go::Import(_)));
+                let line = |row: Row| Row {
+                    go: Go::Line(format!("{name} {}", row.shown.text)),
+                    ..row
+                };
+                named.map(line).collect()
+            }
             Takes::Agent => {
                 let near = self.near();
                 let options = near.and_then(|near| self.start_options.get(&near.machine));
@@ -2001,6 +2017,26 @@ impl Desk {
         self.asks += 1;
         let finds = self.file_in_line(query).is_some();
         self.find_since = finds.then(Instant::now);
+    }
+
+    /// What `:Import` completes is looked for once it is typed.
+    pub(super) fn imports_for_line(&self, query: &str) -> bool {
+        let ex = Ex::find(typed(query).name);
+        self.imports.is_none() && ex.is_some_and(|ex| ex.takes == Takes::Import)
+    }
+
+    /// It is known by now.
+    pub(super) fn list_line_again(&mut self) {
+        if let Some(Over::Picker(picker)) = &self.over
+            && let Kind::Line(line) = &picker.kind
+            && !line.all
+            && Ex::find(typed(&picker.query).name).is_some_and(|ex| ex.takes == Takes::Import)
+        {
+            let rows = self.line_rows(&picker.query);
+            if let Some(Over::Picker(picker)) = &mut self.over {
+                picker.rows = rows;
+            }
+        }
     }
 
     pub(super) fn find_for_line(&mut self, out: &mut Vec<Effect>) {

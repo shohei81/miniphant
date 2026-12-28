@@ -149,6 +149,8 @@ private enum MonoFonts {
 struct SettingsRows {
     /// The row that leads to how this Mac is reached.
     static let reach = "reach"
+    /// The row that brings what is ticked.
+    static let takeImport = "import.take"
 
     private let model: AppModel
     private var desk: DeskModel { model.desk }
@@ -159,6 +161,7 @@ struct SettingsRows {
 
     var sections: [RowSection] {
         switch model.settingsDetail {
+        case .importing?: return importing
         case .reach?: return reach
         case .device(let id)?:
             // It may be gone since.
@@ -251,8 +254,58 @@ struct SettingsRows {
                     set($0.rawValue)
                 }
             }
+            if section.rows.contains(where: { $0.id == "appearance.colors" }) {
+                section.rows += importRows
+            }
             return section
         }
+    }
+
+    /// The way to another terminal's look, and back from it.
+    private var importRows: [PageRow] {
+        var rows = [
+            PageRow(
+                id: "import", icon: "download",
+                title: lang.t("Import from another terminal", "ほかのターミナルから取り込む"),
+                detail: lang.t(
+                    "Colours, font and keys, from Ghostty, iTerm2, Terminal and others",
+                    "Ghostty、iTerm2、ターミナルなどの配色・フォント・キー"),
+                control: .button(lang.t("Import…", "取り込む…")) {
+                    model.settings = nil
+                    desk.run("app.import")
+                })
+        ]
+        if let source = desk.importToUndo {
+            rows.append(
+                PageRow(
+                    id: "import.undo", icon: "undo-2",
+                    title: lang.t("Imported from \(source)", "\(source)から取り込みました"),
+                    control: .button(lang.t("Undo", "元に戻す")) { desk.takeImportBack() }))
+        }
+        return rows
+    }
+
+    /// What an import would bring, each with a switch.
+    private var importing: [RowSection] {
+        guard let sheet = desk.importSheet else { return [] }
+        let parts = sheet.rows.map { row in
+            PageRow(
+                id: row.id, icon: row.icon, title: row.title, detail: row.detail,
+                swatches: row.swatches,
+                control: .toggle(row.on) { desk.turnImport(row.id, $0) })
+        }
+        return [
+            RowSection(
+                id: "parts", title: sheet.from, rows: parts,
+                note: sheet.stays.isEmpty ? nil : sheet.stays),
+            RowSection(
+                id: "take",
+                rows: [
+                    PageRow(
+                        id: Self.takeImport, icon: "download", title: sheet.button,
+                        control: .keys("⏎") { desk.takeImport() })
+                ]),
+        ]
     }
 
     private var keys: [RowSection] {
@@ -883,7 +936,15 @@ struct WelcomeRows {
                 rows: AgentRows(model: model).rows(on: machine)),
             RowSection(
                 id: "look", title: lang.t("Appearance", "外観"),
-                rows: ["appearance.colors", "appearance.theme"].compactMap(file.row).map(plain)),
+                rows: ["appearance.colors", "appearance.theme"].compactMap(file.row).map(plain)
+                    + [desk.importOffer].compactMap { $0 }.map { offer in
+                        PageRow(
+                            id: "import", icon: "download", title: offer.title,
+                            detail: offer.detail,
+                            control: .button(lang.t("Import…", "取り込む…")) {
+                                desk.takeImportOffer()
+                            })
+                    }),
             RowSection(
                 id: "keys", title: lang.t("Keys", "キー"),
                 rows: ["agents.vim", "leader"].compactMap(file.row).map(plain)),
