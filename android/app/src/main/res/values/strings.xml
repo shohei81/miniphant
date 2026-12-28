@@ -213,7 +213,7 @@
     <string name="new_session_search">Search, or type a path</string>
     <string name="new_session_browse">Browse folders</string>
     <string name="new_session_browse_this">Browse %1$s</string>
-    <string name="new_session_no_folder">Browse, or type a path that starts with / or ~.</string>
+    <string name="new_session_no_folder">Browse, type a path that starts with / or ~, or make the folder first.</string>
     <string name="new_session_choose">Choose a folder</string>
     <string name="new_session_opening">Starting…</string>
     <string name="new_session_reading">Asking the machine…</string>

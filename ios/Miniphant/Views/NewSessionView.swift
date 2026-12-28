@@ -17,6 +17,9 @@ struct NewSessionView: View {
     @ViewState private var lacking: Lacking?
     @ViewState private var showsModels = false
     @ViewState private var query = ""
+    /// What the machine found for it, and whether it still looks.
+    @ViewState private var found: [KnownFolder] = []
+    @ViewState private var looks = false
     @ViewState private var folder: String?
     @ViewState private var browses = false
     @ViewState private var starting = false
@@ -30,6 +33,11 @@ struct NewSessionView: View {
 
     private struct InSight: Equatable {
         let active: Bool
+        let machine: UUID?
+    }
+
+    private struct Search: Equatable {
+        let words: String
         let machine: UUID?
     }
 
@@ -81,6 +89,7 @@ struct NewSessionView: View {
         .task(id: InSight(active: model.active, machine: machine?.id)) {
             if model.active { await load() }
         }
+        .task(id: Search(words: typed, machine: machine?.id)) { await look() }
         .sheet(isPresented: $browses) {
             if let machine {
                 FolderBrowser(machine: machine, start: folder ?? "~") { path, isRepository in
@@ -267,7 +276,7 @@ struct NewSessionView: View {
     }
 
     private func folders(_ options: StartOptions, on machine: HubSession) -> some View {
-        let found = shown(options)
+        let listed = shown(options)
         return VStack(alignment: .leading, spacing: Space.x8) {
             FieldBox(placeholder: "Search, or type a path", text: $query, searches: true) {
                 if FolderSearch.isPath(typed) { choose(typed) }
@@ -281,8 +290,10 @@ struct NewSessionView: View {
                         CardRow(symbol: .folder, title: String(localized: "Use \(typed)"))
                     }
                 }
-                ForEach(found, id: \.path) { known in
+                ForEach(listed, id: \.path) { known in
                     Button {
+                        // The machine may not know it from elsewhere.
+                        if known.repo { picks.repository = known.path }
                         choose(known.path)
                     } label: {
                         FolderRow(folder: known, machine: machine) {
@@ -300,8 +311,8 @@ struct NewSessionView: View {
                 }
             }
             .buttonStyle(.cardRow)
-            if found.isEmpty, !typed.isEmpty, !FolderSearch.isPath(typed) {
-                Text("Browse, or type a path that starts with / or ~.")
+            if listed.isEmpty, !looks, !typed.isEmpty, !FolderSearch.isPath(typed) {
+                Text("Browse, type a path that starts with / or ~, or make the folder first.")
                     .type(.caption).foregroundStyle(Theme.secondary)
                     .padding(.horizontal, Space.x16)
             }
@@ -318,10 +329,8 @@ struct NewSessionView: View {
             // As much of a path as is typed narrows them down like any words;
             // `~` stands for the home folder they all start with.
             let words = typed.hasPrefix("~") ? options.home + typed.dropFirst() : typed
-            let known = Dictionary(
-                options.folders.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-            return FolderSearch.matches(words, in: options.folders.map(\.path)).prefix(30)
-                .compactMap { known[$0] }
+            let listed = FolderSearch.listed(words, known: options.folders, found: found)
+            return Array(listed.prefix(30))
         }
         let first = Array((recent.isEmpty ? options.folders : recent).prefix(6))
         guard let folder, !first.contains(where: { $0.path == folder }) else { return first }
@@ -339,6 +348,24 @@ struct NewSessionView: View {
         browses = false
         if let options, let machine, !plan(options, on: machine).inRepository {
             picks.worktree = false
+        }
+    }
+
+    /// Has the machine look for what is typed below its home folder, again while
+    /// it finds more. An older one refuses, and what it knows is all there is.
+    private func look() async {
+        guard let machine, !typed.isEmpty, !FolderSearch.isPath(typed) else {
+            (found, looks) = ([], false)
+            return
+        }
+        looks = true
+        while !Task.isCancelled {
+            let answer = try? await machine.findFolders(typed)
+            guard !Task.isCancelled else { return }
+            found = answer?.folders ?? []
+            looks = answer?.more == true
+            guard looks else { return }
+            try? await Task.sleep(for: .milliseconds(200))
         }
     }
 

@@ -14,9 +14,12 @@ use crate::keymap::Scope;
 use crate::picker::{Go, Kind, Line, Picker, Row, Said, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
-    Effect, Found, ListedFolder, PickerRow, Position, Response, SessionRef, StartOptions, Status,
-    StripPart, Target, View, fuzzy, icon,
+    Effect, Found, FoundFolders, ListedFolder, PickerRow, Position, Response, SessionRef,
+    StartOptions, Status, StripPart, Target, View, fuzzy, icon,
 };
+
+/// The hubs that find folders by their names, by their protocol.
+const FINDS_FOLDERS: u32 = 23;
 
 impl Desk {
     /// The text of the native field of the prompt or the picker changed.
@@ -547,7 +550,10 @@ impl Desk {
                 let known = self.start_options.get(&start.machine);
                 let options = known.unwrap_or(&unknown);
                 let folder = start.folder(&picker.query, options);
-                if let (Some(folder), Some(out)) = (&folder, out)
+                let machine = self.machines.iter().find(|one| one.id == start.machine);
+                let finds = machine.is_some_and(|one| one.protocol >= FINDS_FOLDERS);
+                let mut out = out;
+                if let (Some(folder), Some(out)) = (&folder, &mut out)
                     && !start.listed.contains_key(folder)
                 {
                     start.listed.insert(folder.clone(), None);
@@ -556,10 +562,25 @@ impl Desk {
                         path: folder.clone(),
                     });
                 }
+                if let Some(out) = out {
+                    self.find_since = None;
+                    // What is still searched for comes too late.
+                    self.asks += 1;
+                    let words = start.words(&picker.query, options).filter(|_| finds);
+                    start.asked = words.is_some();
+                    match words {
+                        Some(words) => out.push(Effect::FindFolders {
+                            ask: self.asks,
+                            machine: start.machine.clone(),
+                            query: words.into(),
+                        }),
+                        None => start.found = FoundFolders::default(),
+                    }
+                }
                 picker.rows = start.rows(&picker.query, options, self.japanese);
                 picker.busy = match &folder {
                     Some(folder) => start.listed.get(folder).is_none_or(Option::is_none),
-                    None => known.is_none(),
+                    None => known.is_none() || start.asked || start.found.more,
                 };
                 self.complete_quietly(picker);
             }
@@ -772,6 +793,7 @@ impl Desk {
             Kind::Text(session) => (session.clone(), true),
             Kind::Sessions | Kind::Past => return self.find_said(out),
             Kind::Line(_) => return self.find_for_line(out),
+            Kind::Start(_) => return self.find_folders(out),
             _ => return,
         };
         self.asks += 1;
@@ -781,6 +803,31 @@ impl Desk {
             text,
             query: picker.query.clone(),
         });
+    }
+
+    /// Asks once more for what the machine was still looking for.
+    fn find_folders(&mut self, out: &mut Vec<Effect>) {
+        if let Some(Over::Picker(picker)) = &self.over
+            && let Kind::Start(start) = &picker.kind
+        {
+            self.asks += 1;
+            out.push(Effect::FindFolders {
+                ask: self.asks,
+                machine: start.machine.clone(),
+                query: picker.query.trim().into(),
+            });
+        }
+    }
+
+    pub(super) fn folders_found(&mut self, found: FoundFolders) {
+        if let Some(Over::Picker(picker)) = &mut self.over
+            && let Kind::Start(start) = &mut picker.kind
+        {
+            self.find_since = found.more.then(Instant::now);
+            start.asked = false;
+            start.found = found;
+            self.refresh_picker();
+        }
     }
 
     pub(super) fn found(&mut self, found: Vec<Found>) {

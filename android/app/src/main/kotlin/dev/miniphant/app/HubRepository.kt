@@ -35,6 +35,7 @@ import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.Folders
 import uniffi.mphant_ffi.FoundConversations
 import uniffi.mphant_ffi.FoundFiles
+import uniffi.mphant_ffi.FoundFolders
 import uniffi.mphant_ffi.FoundText
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
@@ -456,6 +457,10 @@ class HubRepository(
     /** The folders in [path] on the machine: absolute, or `~` for the home folder. */
     @Throws(HubException::class)
     suspend fun folders(machineId: String, path: String): Folders = hub(machineId).folders(path)
+
+    /** Folders below the home folder of the machine whose name has the last word of [query]: ask again while there may be more. */
+    @Throws(HubException::class)
+    suspend fun findFolders(machineId: String, query: String): FoundFolders = hub(machineId).findFolders(query, 50u)
 
     /** What the agents on the machine kept of earlier conversations and can go on with, the one used last first. */
     @Throws(HubException::class)

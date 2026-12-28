@@ -83,6 +83,9 @@ public final class HubSession: Identifiable {
     /// The devices paired with the machine; `nil` until they are known, and
     /// always where this one has no control.
     public private(set) var devices: [DeviceInfo]?
+    /// When the machine is kept awake and what is done about it, from
+    /// `refreshAwake()`; `nil` until it is known, and where the hub is too old.
+    public private(set) var awake: Awake?
     /// Another machine that asks to be let in to this one now.
     public private(set) var wantsIn: WantsIn?
     /// The machine id the hub is announced with on the local network while
@@ -288,6 +291,13 @@ public final class HubSession: Identifiable {
     /// The folders in `path`, an absolute folder of the machine or `~`.
     public func folders(in path: String) async throws -> Folders {
         try await liveHub().folders(path: path)
+    }
+
+    /// Folders below the home folder of the machine whose name has the last of
+    /// `words`, as far as a moment goes: while there may be `more`, ask again.
+    /// Only for a hub of protocol 23. A new search has the one before refused.
+    public func findFolders(_ words: String, limit: UInt32 = 50) async throws -> FoundFolders {
+        try await liveHub().findFolders(query: words, limit: limit)
     }
 
     /// Opens a session in `folder`, running `harness` or, without one, a
@@ -634,6 +644,15 @@ public final class HubSession: Identifiable {
         onChange?()
     }
 
+    /// Asks what is done about keeping the machine awake now, from now on as
+    /// `when` has it.
+    public func refreshAwake(when: AwakeWhen? = nil) async {
+        guard state == .connected, control, let hub else { return }
+        let awake = try? await hub.awake(when: when)
+        guard self.hub === hub, self.awake != awake else { return }
+        self.awake = awake
+    }
+
     public func rename(device: String, to name: String) async throws {
         devices = try await liveHub().renameDevice(from: device, to: name)
     }
@@ -728,6 +747,7 @@ public final class HubSession: Identifiable {
         forget()
         usageAnswer = nil
         devices = nil
+        awake = nil
         onReset?()
     }
 

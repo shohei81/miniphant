@@ -1,3 +1,4 @@
+import MphantFFI
 import Testing
 
 @testable import Miniphant
@@ -16,6 +17,17 @@ struct FolderSearchTests {
         #expect(FolderSearch.matches("phan", in: folders).count == 2)
         #expect(FolderSearch.matches("not", in: folders).first == "/Users/a/notes")
         #expect(FolderSearch.matches("xyz", in: folders).isEmpty)
+    }
+
+    @Test func whatTheMachineFoundGoesBeforeLettersSomewhere() {
+        let known = folders.map { KnownFolder(path: $0, usedAt: nil) }
+        let found = ["/Users/a/deep/docs", "/Users/a/src/phantom-docs"].map {
+            KnownFolder(path: $0, usedAt: nil)
+        }
+        let listed = FolderSearch.listed("docs", known: known, found: found).map(\.path)
+        #expect(listed == ["/Users/a/src/phantom-docs", "/Users/a/deep/docs"])
+        let far = FolderSearch.listed("dos", known: known, found: found).map(\.path)
+        #expect(far.first == "/Users/a/deep/docs")
     }
 
     @Test func aPathIsToldFromWords() {

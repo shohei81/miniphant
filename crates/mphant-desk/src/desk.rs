@@ -46,10 +46,10 @@ use crate::picker::Picker;
 use crate::reader::{Reader, Search};
 use crate::themes::Themes;
 use crate::{
-    AgentCommand, Block, Circle, CommandInfo, Conversation, Effect, Found, JoinRequest, Line,
-    ListedFolder, Machine, Message, Nearby, NewWorktree, Position, Question, Response, SessionInfo,
-    SessionRef, SshHost, StartOptions, Status, StepDetail, Target, TerminalInfo, Text, Typing,
-    View, WindowId, icon,
+    AgentCommand, Block, Circle, CommandInfo, Conversation, Effect, Found, FoundFolders,
+    JoinRequest, Line, ListedFolder, Machine, Message, Nearby, NewWorktree, Position, Question,
+    Response, SessionInfo, SessionRef, SshHost, StartOptions, Status, StepDetail, Target,
+    TerminalInfo, Text, Typing, View, WindowId, icon,
 };
 use away::Wanted;
 use circle::{Asked, Came, Card, Seen};
@@ -1163,6 +1163,14 @@ impl Desk {
     /// Answers [`crate::Effect::ListFolders`]: the folders in `path`.
     pub fn set_folders(&mut self, machine: &str, path: &str, folders: Vec<ListedFolder>) {
         self.folders_listed(machine, path, folders);
+    }
+
+    /// Answers [`crate::Effect::FindFolders`], with none when it failed.
+    pub fn set_found_folders(&mut self, ask: u32, found: Option<FoundFolders>) -> Response {
+        if ask == self.asks {
+            self.folders_found(found.unwrap_or_default());
+        }
+        self.respond(true, Vec::new())
     }
 
     /// Answers [`crate::Effect::Find`].

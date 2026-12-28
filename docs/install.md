@@ -47,6 +47,8 @@ it is required:
 
 - **Run agents on this Mac**: `Enter` turns it on. The app starts the hub at
   every login from then on. Leave it off on a Mac you only look from.
+- **Keep this Mac awake**, in Settings › Devices: while an agent works or waits
+  for you, from the start ([more](#a-computer-that-sleeps)).
 - **Agents**: which are installed, and whether you are signed in. **Install**
   and **Sign in** run the agent's own command in a terminal over the page.
 - **Appearance** and **Keys**: the colours, the Vim keys, the leader. What you
@@ -234,6 +236,28 @@ its model and its effort. They are filled in with what you started there last. A
 agent you still have to sign in to or to install has a button for that in the list: tap
 it, and its own command runs in a terminal of the machine. What you attach
 is copied to `~/.mphant/uploads` there and deleted after a week.
+
+### A computer that sleeps
+
+Nobody reaches a computer that sleeps, and its agents stand still. So Miniphant
+keeps it awake while an agent works or waits for your answer, and lets it sleep
+otherwise. The screen goes dark as always. Settings › Devices, **Keep this Mac
+awake** or **Keep this computer awake**, says what it does now and has three choices;
+without an app, `mphd awake` does the same:
+
+| | It is kept awake |
+|---|---|
+| **While agents work** (`agents`) | while an agent works or waits for you. On battery one that only waits keeps it awake for 30 minutes |
+| **When plugged in** (`plugged-in`) | whenever it is plugged in, and else as above. For starting work from the phone |
+| **Never** (`never`) | as the system has it |
+
+- **A closed lid** still puts most laptops to sleep: leave it open, or work with a
+  screen and power connected.
+- **How**: with `caffeinate` on a Mac; on Linux with `gnome-session-inhibit`,
+  `kde-inhibit` or `systemd-inhibit`, the first that does it. None asks for a
+  password, and all end with the hub. Where none does it, Settings, the hub's log and
+  Diagnostics say so: turn off automatic suspend in the system's settings then.
+- **A shell does not count**, whatever runs in it.
 
 ### Another computer
 

@@ -1045,12 +1045,12 @@
         }
       }
     },
-    "Browse, or type a path that starts with / or ~." : {
+    "Browse, type a path that starts with / or ~, or make the folder first." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一覧から選ぶか、/ または ~ で始まるパスを入力してください。"
+            "value" : "一覧から選ぶか、/ または ~ で始まるパスを入力してください。新しいフォルダは先に作ってください。"
           }
         }
       }
@@ -2707,6 +2707,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新しい鍵を作る"
+          }
+        }
+      }
+    },
+    "May be asleep · away since %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スリープ中かもしれません · %1$@から切断"
           }
         }
       }

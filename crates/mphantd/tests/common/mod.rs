@@ -44,6 +44,8 @@ impl Home {
             let first = Command::new(&claude).arg("--version").output().unwrap();
             assert!(first.status.success());
         }
+        // The computer of whoever runs the tests may sleep.
+        fs::write(dir.join("awake.json"), r#"{"when":"never"}"#).unwrap();
         Self(dir.canonicalize().unwrap())
     }
 

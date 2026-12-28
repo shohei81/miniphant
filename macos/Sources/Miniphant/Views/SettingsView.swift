@@ -219,6 +219,7 @@ extension AppModel {
             await localHub.poll()
             if page == .devices {
                 await localHub.loadReach()
+                await localConnection?.refreshAwake()
                 if rounds % 10 == 0 { await refreshDevices() }
             }
             rounds += 1

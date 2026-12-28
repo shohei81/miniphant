@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use mphant_protocol::{
-    Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, MeantFor, ServerMessage, UsageSpent, Why,
+    Awake, AwakeWhen, Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, MeantFor, ServerMessage,
+    UsageSpent, Why,
 };
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -15,7 +16,7 @@ use tokio::time::timeout;
 use crate::devices::Device;
 use crate::refusal::{self, refuse};
 use crate::worktree::Reader;
-use crate::{Hub, files, transcript, usage, worktree};
+use crate::{Hub, awake, files, transcript, usage, worktree};
 
 const MAX_READ_LINES: u32 = 2000;
 /// How long an answer waits for what is paid by use.
@@ -49,6 +50,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::SeenNotice { .. } => true,
         Command::StartOptions
         | Command::Folders { .. }
+        | Command::FindFolders { .. }
         | Command::NewSession(_)
         | Command::Conversations { .. }
         | Command::FindConversations { .. }
@@ -69,6 +71,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::CloseInvite { .. }
         | Command::Devices
         | Command::Diagnostics
+        | Command::Awake { .. }
         | Command::RenameDevice { .. }
         | Command::RevokeDevice { .. }
         | Command::Introduce { .. }
@@ -141,8 +144,13 @@ impl Hub {
                 });
             }
             Command::Folders { path } => {
-                let (path, folders, truncated) =
-                    spawn_blocking(move || files::folders(&path)).await??;
+                let finder = terminals.finder();
+                let listed = spawn_blocking(move || {
+                    let listed = files::folders(&path, |inner| finder.is_closed(inner))?;
+                    finder.listed(&listed.0);
+                    anyhow::Ok(listed)
+                });
+                let (path, folders, truncated) = listed.await??;
                 return Ok(ServerMessage::Folders {
                     id,
                     path: path.display().to_string(),
@@ -292,6 +300,10 @@ impl Hub {
                 let report = Box::new(self.diagnostics().await?);
                 return Ok(ServerMessage::Diagnostics { id, report });
             }
+            Command::Awake { when } => {
+                let awake = self.stay_awake(when).await?;
+                return Ok(ServerMessage::Awake { id, awake });
+            }
             Command::Notify {
                 title,
                 body,
@@ -307,6 +319,7 @@ impl Hub {
             | Command::FindFiles { .. }
             | Command::FindText { .. }
             | Command::FindConversations { .. }
+            | Command::FindFolders { .. }
             | Command::Download { .. }
             | Command::Upload { .. }
             | Command::Invite { .. }
@@ -324,6 +337,21 @@ impl Hub {
             | Command::AnswerAsk { .. } => unreachable!("carried out by the connection"),
         }
         Ok(ServerMessage::Done { id, notice })
+    }
+
+    /// Follows the user's choice, if there is one, and says what comes of it.
+    async fn stay_awake(&self, when: Option<AwakeWhen>) -> Result<Awake> {
+        let mut now = self.awake.subscribe();
+        if let Some(when) = when {
+            awake::choose(&self.config.home, when)?;
+            self.refresh_awake()?;
+            // Starting a program for it may take a moment.
+            let follows = now.wait_for(|now| now.when == when);
+            let _ = timeout(Duration::from_secs(5), follows).await;
+        }
+        let choice = *self.awake_when.borrow();
+        let now = now.borrow().now;
+        Ok(Awake { when: choice, now })
     }
 
     /// What the harnesses used by key. The first time a month of conversations

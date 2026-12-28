@@ -2,6 +2,9 @@ package dev.miniphant.app
 
 import uniffi.mphant_ffi.KnownFolder
 
+/** Where what the machine found stands among the ranks of the folders known before. */
+private const val FOUND = 2
+
 /** [path] as people write it: below [home] with `~`. */
 fun shortPath(path: String, home: String): String = when {
     home.isEmpty() -> path
@@ -23,22 +26,25 @@ fun typedPath(query: String): String? {
 /**
  * The folders whose path has the letters of [query] in order, the best
  * first: with the query in the folder's own name, then with it anywhere in
- * the path, then the rest, each as [folders] has them. All without a query.
+ * the path, then the rest, each as [folders] has them. What the machine
+ * [found] itself comes after those with it in the name. All without a query.
  */
-fun foldersFor(query: String, folders: List<KnownFolder>): List<KnownFolder> {
+fun foldersFor(query: String, folders: List<KnownFolder>, found: List<KnownFolder> = emptyList()): List<KnownFolder> {
     val wanted = query.filterNot { it.isWhitespace() }
     if (wanted.isEmpty()) return folders
-    return folders
+    val known = folders.mapTo(HashSet()) { it.path }
+    val ranked = folders
         .mapNotNull { folder ->
             val rank = when {
                 folderName(folder.path).startsWith(wanted, ignoreCase = true) -> 0
                 folderName(folder.path).contains(wanted, ignoreCase = true) -> 1
-                folder.path.contains(wanted, ignoreCase = true) -> 2
-                hasInOrder(folder.path, wanted) -> 3
+                folder.path.contains(wanted, ignoreCase = true) -> 3
+                hasInOrder(folder.path, wanted) -> 4
                 else -> return@mapNotNull null
             }
             rank to folder
         }
+    return (ranked + found.filter { it.path !in known }.map { FOUND to it })
         .sortedBy { it.first }
         .map { it.second }
 }

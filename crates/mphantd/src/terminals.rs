@@ -44,6 +44,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::agents::{Choice, Offers, Uses};
 use crate::diagnostics::Troubles;
+use crate::folders::Finder;
 use crate::git::{Place, Places, Tallies};
 use crate::refusal::{Refused, refuse};
 use crate::status::Doing;
@@ -169,6 +170,7 @@ struct Inner {
     crews: Notify,
     /// What sessions can be started with.
     offers: Offers,
+    finder: Arc<Finder>,
     /// What the harnesses kept.
     past: Past,
     /// Held while a session goes on with a conversation, until it is listed: so
@@ -263,6 +265,7 @@ impl Terminals {
             resuming: tokio::sync::Mutex::default(),
             prompted: once::Prompted::default(),
             setup,
+            finder: Arc::new(Finder::new(&user)),
             user,
             host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
             terminals: Mutex::default(),
@@ -291,6 +294,11 @@ impl Terminals {
     /// The sessions by number, whenever they change.
     pub fn sessions(&self) -> watch::Receiver<Arc<[Session]>> {
         self.0.list.subscribe()
+    }
+
+    /// Finds the folders below the user's home folder.
+    pub fn finder(&self) -> Arc<Finder> {
+        self.0.finder.clone()
     }
 
     /// The user's home folder, the harnesses the hub knows, the installed

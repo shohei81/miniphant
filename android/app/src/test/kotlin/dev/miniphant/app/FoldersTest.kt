@@ -17,6 +17,12 @@ class FoldersTest {
             foldersFor("mini", folders).map { it.path },
         )
         assertEquals(folders, foldersFor(" ", folders))
+        // What the machine found comes before those that only have the letters somewhere, each once.
+        val found = listOf("/home/me/deep/mini-x", "/home/me/mini/docs").map { KnownFolder(it, null) }
+        assertEquals(
+            listOf("/home/me/src/miniphant", "/home/me/deep/mini-x", "/home/me/mini/docs", "/srv/m-i-n-i"),
+            foldersFor("mini", folders, found).map { it.path },
+        )
     }
 
     @Test

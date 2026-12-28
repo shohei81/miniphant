@@ -9,7 +9,7 @@ use mphant_client::usage::MachineUsage;
 use mphant_client::{Client, Route};
 use mphant_desk::{Changes as Edits, SessionInfo, SessionRef, Status};
 use mphant_protocol::login::{Login, Reach};
-use mphant_protocol::{DeviceInfo, DeviceKind, Harness, Session, SessionStatus};
+use mphant_protocol::{Awake, DeviceInfo, DeviceKind, Harness, Session, SessionStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::ChatLog;
@@ -250,6 +250,9 @@ pub struct Machine {
     pub answered: Option<u64>,
     /// What may reach it, once it has said so.
     pub devices: Option<Vec<DeviceInfo>>,
+    /// When its hub keeps it awake and what it does about it, once it has said
+    /// so. Asked of this computer's alone.
+    pub awake: Option<Awake>,
     pub control: bool,
     /// The protocol its hub speaks, as it said last; 0 until then.
     protocol: u32,
@@ -288,6 +291,7 @@ impl Machine {
             hub_name: None,
             answered: None,
             devices: None,
+            awake: None,
             control: true,
             protocol: 0,
             sessions: Vec::new(),

@@ -280,6 +280,8 @@ pub enum TroubleKind {
     Terminals,
     /// A conversation could not be read.
     Transcript,
+    /// The computer could not be kept awake.
+    Awake,
     /// A kind added after this client.
     #[serde(other)]
     Unknown,

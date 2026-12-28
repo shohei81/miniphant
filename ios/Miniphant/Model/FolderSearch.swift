@@ -1,4 +1,5 @@
 import Foundation
+import MphantFFI
 
 /// Which of the folders a machine proposes match what was typed.
 enum FolderSearch {
@@ -14,6 +15,21 @@ enum FolderSearch {
             // Equal ones stay in the machine's order: the latest first.
             .sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.0 < $1.0 }
             .map(\.1)
+    }
+
+    /// What to list for `query`: those of the `known` folders whose name has its
+    /// last word as it is written, then what the machine `found`, then the known
+    /// ones that only have its letters somewhere.
+    static func listed(_ query: String, known: [KnownFolder], found: [KnownFolder])
+        -> [KnownFolder]
+    {
+        let byPath = Dictionary(known.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let matches = matches(query, in: known.map(\.path))
+        let word = query.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+        let named = matches.filter { name(of: $0).localizedCaseInsensitiveContains(word) }
+        let far = matches.filter { !named.contains($0) }
+        return named.compactMap { byPath[$0] } + found.filter { byPath[$0.path] == nil }
+            + far.compactMap { byPath[$0] }
     }
 
     /// Whether `text` is a path to go to rather than words to look for.

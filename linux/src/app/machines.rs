@@ -11,7 +11,7 @@ use mphant_client::hosts::Host;
 use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive};
 use mphant_protocol::circle::Fingerprint;
 use mphant_protocol::login::{InvalidLink, Login, Reach};
-use mphant_protocol::{Command, ServerMessage};
+use mphant_protocol::{AwakeWhen, Command, ServerMessage};
 
 use super::App;
 use super::adding::too_new;
@@ -457,6 +457,33 @@ impl App {
         for machine in machines {
             self.load_devices(&machine);
         }
+    }
+
+    /// Asks this computer's hub what it does to keep it awake, from now on as
+    /// `when` has it.
+    pub fn load_awake(self: &Rc<Self>, when: Option<AwakeWhen>) {
+        let here = {
+            let state = self.state.borrow();
+            let own = state.machines.iter().find(|m| m.is_local());
+            own.filter(|m| m.connected()).map(|m| m.id.clone())
+        };
+        let Some(id) = here else { return };
+        let machine = id.clone();
+        self.call(&machine, Command::Awake { when }, move |app, answer| {
+            let awake = match answer {
+                Ok(ServerMessage::Awake { awake, .. }) => Some(awake),
+                // It is too old for it.
+                _ => None,
+            };
+            let is_new = app
+                .state
+                .borrow_mut()
+                .machine_mut(&id)
+                .is_some_and(|machine| std::mem::replace(&mut machine.awake, awake) != awake);
+            if is_new {
+                app.machines_changed();
+            }
+        });
     }
 
     /// A command that is answered with the devices as they are now.

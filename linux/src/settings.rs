@@ -301,6 +301,8 @@ impl Settings {
             SettingsPage::Devices => {
                 app.load_all_devices();
                 app.look_here();
+                app.load_awake(None);
+                self.look_again(app);
             }
             SettingsPage::Permissions => app.look_here(),
             SettingsPage::Agents => app.load_start_options(),
@@ -312,8 +314,9 @@ impl Settings {
         }
     }
 
-    /// How the hub is reached is asked for as long as the page shows it: this
-    /// computer goes to another network, or Tailscale is turned on.
+    /// How the hub is reached, and whether it keeps this computer awake, is
+    /// asked for as long as the page shows it: this computer goes to another
+    /// network, Tailscale is turned on, an agent goes to work.
     fn look_again(self: &Rc<Self>, app: &Rc<App>) {
         if self.looking.replace(true) {
             return;
@@ -323,12 +326,16 @@ impl Settings {
             let (Some(app), Some(settings)) = (weak.upgrade(), settings.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            let on_show = *settings.shown.borrow() == Some(SettingsPage::Reach);
+            let page = settings.shown.borrow().clone();
+            let on_show = matches!(page, Some(SettingsPage::Reach | SettingsPage::Devices));
             if !on_show || settings.root.parent().is_none() {
                 settings.looking.set(false);
                 return glib::ControlFlow::Break;
             }
-            app.load_reach();
+            match page {
+                Some(SettingsPage::Reach) => app.load_reach(),
+                _ => app.load_awake(None),
+            }
             glib::ControlFlow::Continue
         });
     }

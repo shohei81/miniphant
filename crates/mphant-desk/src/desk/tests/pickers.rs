@@ -208,6 +208,116 @@ fn a_folder_that_is_not_listed_can_still_be_opened() {
     assert_eq!(start(&app).1, "/Users/me/repo/other");
 }
 
+/// The picker for a new agent on a machine that finds folders itself.
+fn new_agent_there() -> App {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let mut machines = machines();
+    machines[0].protocol = 23;
+    app.machines(machines);
+    app.keys("<Space>an");
+    app
+}
+
+fn finds(app: &mut App, query: &str) -> u32 {
+    let effects = app.types(query).to_vec();
+    let [
+        Effect::FindFolders {
+            ask,
+            machine,
+            query: asked,
+        },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((machine.as_str(), asked.as_str()), ("m1", query.trim()));
+    *ask
+}
+
+fn found(paths: &[&str], more: bool, closed: &[&str]) -> Option<FoundFolders> {
+    let folder = |path: &&str| Folder {
+        path: (*path).into(),
+        used_at: None,
+        repo: true,
+    };
+    Some(FoundFolders {
+        folders: paths.iter().map(folder).collect(),
+        more,
+        closed: closed.iter().map(|path| (*path).into()).collect(),
+    })
+}
+
+#[test]
+fn a_machine_finds_folders_that_nothing_knew() {
+    let mut app = new_agent_there();
+    let old = finds(&mut app, "sho");
+    let ask = finds(&mut app, "shop");
+    assert!(app.picker().busy && app.picker().footnote.is_empty());
+    app.desk
+        .set_found_folders(old, found(&["/Users/me/shoe"], false, &[]));
+    assert_eq!(folders(&app), [""; 0], "its query is gone");
+
+    let response = app
+        .desk
+        .set_found_folders(ask, found(&["/Users/me/shop"], true, &[]));
+    app.take(response);
+    assert_eq!(folders(&app), ["~/shop"]);
+    assert!(app.picker().busy);
+    // It looks on, and is asked again.
+    app.waits();
+    let [Effect::FindFolders { ask, .. }] = app.effects[..] else {
+        panic!("{:?}", app.effects);
+    };
+    let all = ["/Users/me/shop", "/Users/me/old/shop-2"];
+    app.desk.set_found_folders(ask, found(&all, false, &[]));
+    assert_eq!(folders(&app), ["~/shop", "~/old/shop-2"]);
+    assert!(!app.picker().busy);
+    app.keys("<CR>");
+    assert_eq!(start(&app).1, "/Users/me/shop");
+}
+
+#[test]
+fn a_name_goes_before_letters_somewhere() {
+    let mut app = new_agent_there();
+    let ask = finds(&mut app, "ite");
+    app.desk.set_found_folders(
+        ask,
+        found(&["/Users/me/item", "/Users/me/repo/site"], false, &[]),
+    );
+    assert_eq!(folders(&app), ["~/repo/site", "~/item"], "each once");
+    let ask = finds(&mut app, "mp");
+    app.desk
+        .set_found_folders(ask, found(&["/Users/me/mpeg"], false, &[]));
+    assert_eq!(folders(&app), ["~/mpeg", "~/repo/miniphant"]);
+}
+
+#[test]
+fn where_nothing_is_called_so_it_says_what_to_do() {
+    let mut app = new_agent_there();
+    let ask = finds(&mut app, "zebra");
+    app.desk.set_found_folders(ask, found(&[], false, &[]));
+    assert_eq!(
+        app.picker().footnote,
+        "Type a path such as ~/code/ to look into a folder, or make the folder first."
+    );
+    let ask = finds(&mut app, "zebras");
+    let closed = ["/Users/me/Desktop", "/Users/me/Documents"];
+    app.desk.set_found_folders(ask, found(&[], false, &closed));
+    assert_eq!(
+        app.picker().footnote,
+        "Not searched, as macOS asks you first: ~/Desktop, ~/Documents. Type ~/Desktop/ to look there, or make the folder first."
+    );
+    app.types("site");
+    let last = app.desk.asks;
+    app.desk.set_found_folders(last, None);
+    assert_eq!(app.picker().footnote, "");
+
+    // One that is too old for that is not asked.
+    let mut app = new_agent();
+    assert_eq!(app.types("zebra"), []);
+    assert!(!app.picker().busy && app.picker().footnote.contains("make the folder"));
+}
+
 #[test]
 fn a_known_folder_can_be_looked_into() {
     let mut app = new_agent();

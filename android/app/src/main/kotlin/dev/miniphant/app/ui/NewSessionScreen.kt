@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.Folders
 import uniffi.mphant_ffi.Harness
 import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.KnownFolder
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.NewWorktree
 import uniffi.mphant_ffi.SetUpStep
@@ -78,6 +79,9 @@ private const val MODELS_SHARE = 0.7f
 
 /** How long to wait before the machine is asked again for what it is still finding out. */
 private const val MORE_MILLIS = 1_000L
+
+/** The same while it looks for folders. */
+private const val FINDS_MILLIS = 200L
 
 /** Starts a session: in which folder, which agent, model and effort, and on which machine; at first on [on] and in [at], where the user came from one. */
 @Composable
@@ -146,6 +150,29 @@ fun NewSessionScreen(
     }
 
     val typed = typedPath(query)
+    var found by remember(machine?.id) { mutableStateOf(emptyList<KnownFolder>()) }
+    var looks by remember(machine?.id) { mutableStateOf(false) }
+    LaunchedEffect(machine?.id, query.trim()) {
+        val words = query.trim()
+        if (machine == null || words.isEmpty() || typed != null) {
+            found = emptyList()
+            looks = false
+            return@LaunchedEffect
+        }
+        looks = true
+        try {
+            while (looks) {
+                val answer = hubs.findFolders(machine.id, words)
+                found = answer.folders
+                looks = answer.more
+                if (looks) delay(FINDS_MILLIS)
+            }
+        } catch (_: HubException) {
+            // An older machine: what it knows is all there is.
+            found = emptyList()
+            looks = false
+        }
+    }
     val cwd = typed ?: folder
     val place = if (machine != null && known != null && cwd != null) Starts.placeOf(machine.id, longPath(cwd, known.home)) else null
     val starts by habits.starts.flow.collectAsStateWithLifecycle()
@@ -200,7 +227,7 @@ fun NewSessionScreen(
                 }
                 Column {
                     SearchField(query, { query = it }, stringResource(R.string.new_session_search))
-                    FolderCard(machine, known, query, typed, folder, browsed, onChoose = { chosenFolder = it }, onBrowse = { browsing = it })
+                    FolderCard(machine, known, found, looks, query, typed, folder, browsed, onChoose = { chosenFolder = it.path; if (it.repo) browsed = it.path }, onBrowse = { browsing = it })
                 }
                 StartCard(
                     known,
@@ -283,15 +310,18 @@ private val pickedSaver = listSaver<Picked, String?>(save = { listOf(it.agent, i
 private fun FolderCard(
     machine: MachineState,
     known: StartOptions,
+    /** What the machine found for [query], and whether it still [looks]. */
+    discovered: List<KnownFolder>,
+    looks: Boolean,
     query: String,
     typed: String?,
     chosen: String?,
     browsed: String?,
-    onChoose: (String) -> Unit,
+    onChoose: (KnownFolder) -> Unit,
     onBrowse: (String) -> Unit,
 ) {
     val searching = query.isNotBlank()
-    val found = if (typed == null) foldersFor(query, known.folders).take(if (searching) FOLDERS_FOUND else FOLDERS_SHOWN) else emptyList()
+    val found = if (typed == null) foldersFor(query, known.folders, discovered).take(if (searching) FOLDERS_FOUND else FOLDERS_SHOWN) else emptyList()
     // A folder found by browsing may not be among the machine's own.
     val apart = chosen?.takeIf { !searching && found.none { folder -> folder.path == it } }
     SettingsGroup(label = null, Modifier.padding(top = Theme.space.x8)) {
@@ -300,12 +330,12 @@ private fun FolderCard(
         }
         for (folder in found) {
             row {
-                FolderCell(folder.path, known.home, folder.usedAt, folder.repo || isRepo(machine, folder.path), onClick = { onChoose(folder.path) }) {
+                FolderCell(folder.path, known.home, folder.usedAt, folder.repo || isRepo(machine, folder.path), onClick = { onChoose(folder) }) {
                     if (folder.path == chosen) EndIcon(R.drawable.ic_check, Theme.colors.accent, stringResource(R.string.chosen))
                 }
             }
         }
-        if (searching && found.isEmpty() && typed == null) {
+        if (searching && !looks && found.isEmpty() && typed == null) {
             row { SettingsRow(stringResource(R.string.new_session_no_folder), icon = R.drawable.ic_search) }
         }
         row {

@@ -70,6 +70,7 @@ The hub, for its own machine:
 | `mphd devices` | Who is let in, and when each was last there |
 | `mphd rename`, `mphd revoke` | Name one, or take its access away |
 | `mphd distrust` | Forget [your devices](install.md#your-devices) here |
+| `mphd awake` | When this computer is kept awake: `agents`, `plugged-in` or `never` ([more](install.md#a-computer-that-sleeps)) |
 | `mphd reach` | Where other machines find this one ([more](reach.md#mphd-reach)) |
 | `mphd doctor` | Which agents it can start, and what is in the way ([more](install.md#checking-a-machine)) |
 | `mphd terminals stop` | End every session |

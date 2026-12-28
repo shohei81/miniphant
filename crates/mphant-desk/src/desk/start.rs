@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 use super::compose::Draft;
 use super::run::{New, Where};
 use super::{Desk, Over, label};
-use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start, below};
+use crate::picker::{
+    Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start, below, is_named, short,
+};
 use crate::{
     Effect, Harness, HarnessRow, HarnessState, Machine, Model, NewWorktree, PickerRow, SessionRef,
-    SetUpStep, StripItem, StripPart, effort_title, fuzzy, icon,
+    SetUpStep, StartOptions, StripItem, StripPart, effort_title, fuzzy, icon,
 };
 
 /// How many folders are remembered.
@@ -363,6 +365,15 @@ impl Desk {
                 )
                 .into();
         }
+        if let Kind::Start(start) = &picker.kind
+            && start.choosing.is_none()
+            && !picker.busy
+            && let Some(options) = self.start_options.get(&start.machine)
+            && self.is_ready(&start.machine)
+            && let Some(words) = start.words(&picker.query, options)
+        {
+            return self.nothing_named(start, words, options);
+        }
         // It is about the session `<C-x>` was pressed on.
         if let Kind::Sessions = picker.kind
             && let Some((message, _)) = &self.message
@@ -377,6 +388,36 @@ impl Desk {
             return text.into();
         }
         String::new()
+    }
+
+    /// What to do when no folder is called as typed.
+    fn nothing_named(&self, start: &Start, words: &str, options: &StartOptions) -> String {
+        let known = options.folders.iter().map(|folder| &folder.path);
+        let found = start.found.folders.iter().map(|folder| &folder.path);
+        let mut all = known.chain(found).chain(&start.here);
+        if all.any(|path| is_named(words, path)) {
+            return String::new();
+        }
+        let closed = &start.found.closed;
+        let Some(first) = closed.first() else {
+            return self
+                .tr(
+                    "Type a path such as ~/code/ to look into a folder, or make the folder first.",
+                    "~/code/ のようにパスを入力するとフォルダの中を探せます。新しいフォルダは先に作ってください。",
+                )
+                .into();
+        };
+        let all: Vec<String> = closed
+            .iter()
+            .map(|path| short(path, &options.home))
+            .collect();
+        let first = short(first, &options.home);
+        self.tr(
+            "Not searched, as macOS asks you first: {all}. Type {first}/ to look there, or make the folder first.",
+            "macOSの確認が必要なため、{all}は探していません。中を探すには {first}/ と入力してください。新しいフォルダは先に作ってください。",
+        )
+        .replace("{all}", &all.join(self.tr(", ", "、")))
+        .replace("{first}", &first)
     }
 
     /// The harnesses of a machine are still being asked.

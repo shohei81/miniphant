@@ -9,8 +9,8 @@ use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, Choice, ChoiceKind, Conversation, DeviceKind,
-    FolderEntry, InputArea, NewWorktree, Question, QuestionKind, Role, SessionStatus, SetUpStep,
-    StepKind, Subagent, SubagentStatus, TerminalState, Typing,
+    FolderEntry, InputArea, KnownFolder, NewWorktree, Question, QuestionKind, Role, SessionStatus,
+    SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
 };
 
 use crate::circle::{Circle, CircleDevice, Joining, Newcomer};
@@ -1077,6 +1077,14 @@ pub enum DeskEffect {
     /// Lists the folders in `path` of the machine, then
     /// [`Desk::set_folders`].
     ListFolders { machine: String, path: String },
+    /// Looks for folders of the machine ([`crate::Hub::find_folders`]), then
+    /// [`Desk::set_found_folders`] with the same `ask`. One that comes back after
+    /// a later one is ignored.
+    FindFolders {
+        ask: u32,
+        machine: String,
+        query: String,
+    },
     /// Searches the session's folder, then [`Desk::set_found`] with the same
     /// `ask`. One that comes back after a later one is ignored.
     Find {
@@ -2716,6 +2724,20 @@ impl Desk {
         self.desk().set_folders(&machine, &path, folders);
     }
 
+    /// Answers [`DeskEffect::FindFolders`], with none when it failed.
+    pub fn set_found_folders(
+        &self,
+        ask: u32,
+        found: Option<mphant_client::FoundFolders>,
+    ) -> DeskResponse {
+        let found = found.map(|found| mphant_desk::FoundFolders {
+            folders: found.folders.into_iter().map(folder).collect(),
+            more: found.more,
+            closed: found.closed,
+        });
+        self.desk().set_found_folders(ask, found)
+    }
+
     /// Answers [`DeskEffect::Find`].
     pub fn set_found(&self, ask: u32, found: Vec<DeskFound>) {
         self.desk().set_found(ask, found);
@@ -3153,16 +3175,16 @@ fn start_options(options: StartOptions) -> mphant_desk::StartOptions {
     mphant_desk::StartOptions {
         home: options.home,
         harnesses,
-        folders: options
-            .folders
-            .into_iter()
-            .map(|folder| mphant_desk::Folder {
-                path: folder.path,
-                used_at: folder.used_at,
-                repo: folder.repo,
-            })
-            .collect(),
+        folders: options.folders.into_iter().map(folder).collect(),
         more: options.more,
+    }
+}
+
+fn folder(folder: KnownFolder) -> mphant_desk::Folder {
+    mphant_desk::Folder {
+        path: folder.path,
+        used_at: folder.used_at,
+        repo: folder.repo,
     }
 }
 

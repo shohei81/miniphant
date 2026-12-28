@@ -66,7 +66,7 @@ impl Troubles {
         self.note(TroubleKind::Connection, None, what);
     }
 
-    fn latest(&self) -> Vec<Trouble> {
+    pub(crate) fn latest(&self) -> Vec<Trouble> {
         let troubles = self.0.lock().expect("troubles lock");
         troubles.iter().rev().cloned().collect()
     }

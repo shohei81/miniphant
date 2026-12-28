@@ -63,8 +63,12 @@ pub fn folder(path: &str, home: &Path) -> Result<PathBuf> {
 }
 
 /// The folders in `path` as [`mphant_protocol::Command::Folders`] lists
-/// them, by name, and whether there were more.
-pub fn folders(path: &str) -> Result<(PathBuf, Vec<FolderEntry>, bool)> {
+/// them, by name, and whether there were more. Nothing is looked for in those
+/// that `is_closed`.
+pub fn folders(
+    path: &str,
+    is_closed: impl Fn(&Path) -> bool,
+) -> Result<(PathBuf, Vec<FolderEntry>, bool)> {
     let folder = folder(path, &home())?;
     let mut names: Vec<String> = fs::read_dir(&folder)
         .with_context(|| format!("cannot look into `{}`", folder.display()))?
@@ -81,10 +85,11 @@ pub fn folders(path: &str) -> Result<(PathBuf, Vec<FolderEntry>, bool)> {
     names.truncate(MAX_FOLDER_ENTRIES);
     let entries = names
         .into_iter()
-        .map(|name| FolderEntry {
+        .map(|name| {
+            let inner = folder.join(&name);
             // A linked worktree has a file there instead of a folder.
-            repo: folder.join(&name).join(".git").exists(),
-            name,
+            let repo = !is_closed(&inner) && inner.join(".git").exists();
+            FolderEntry { name, repo }
         })
         .collect();
     Ok((folder, entries, more))
@@ -282,7 +287,7 @@ mod tests {
         }
         fs::write(root.join("file"), "").unwrap();
         std::os::unix::fs::symlink(root.join("zebra"), root.join("link")).unwrap();
-        let (path, entries, more) = folders(&format!("{}/", root.display())).unwrap();
+        let (path, entries, more) = folders(&format!("{}/", root.display()), |_| false).unwrap();
         assert_eq!(path, root);
         assert!(!more);
         let shown: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.repo)).collect();
@@ -295,8 +300,8 @@ mod tests {
                 ("zebra", false)
             ]
         );
-        assert!(folders("relative").is_err());
-        assert!(folders(root.join("file").to_str().unwrap()).is_err());
+        assert!(folders("relative", |_| false).is_err());
+        assert!(folders(root.join("file").to_str().unwrap(), |_| false).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

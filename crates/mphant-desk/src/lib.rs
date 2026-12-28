@@ -501,6 +501,16 @@ pub struct Folder {
     pub repo: bool,
 }
 
+/// What [`Desk::set_found_folders`] is told, the best first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundFolders {
+    pub folders: Vec<Folder>,
+    /// The machine still looks.
+    pub more: bool,
+    /// Where it did not look, absolute, as macOS would ask the user first.
+    pub closed: Vec<String>,
+}
+
 /// A folder in another one, for [`Desk::set_folders`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListedFolder {
@@ -1207,6 +1217,14 @@ pub enum Effect {
     /// Lists the folders in `path` of the machine, then
     /// [`Desk::set_folders`].
     ListFolders { machine: String, path: String },
+    /// Looks for folders of the machine by letters of their names, then
+    /// [`Desk::set_found_folders`] with the same `ask`. One that comes back after
+    /// a later one is ignored.
+    FindFolders {
+        ask: u32,
+        machine: String,
+        query: String,
+    },
     /// Searches the session's folder, then [`Desk::set_found`] with the same
     /// `ask`. One that comes back after a later one is ignored.
     Find {

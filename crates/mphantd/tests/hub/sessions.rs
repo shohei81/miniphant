@@ -1013,6 +1013,57 @@ async fn ctrl_c_ends_a_flood_nobody_reads() {
 }
 
 #[tokio::test]
+async fn a_folder_is_found_by_its_name_and_no_other_program() {
+    let home = Home::new("folders");
+    let below = |path: &str| home.user().canonicalize().unwrap().join(path);
+    for folder in ["shop", "Documents/shopping"] {
+        std::fs::create_dir_all(home.user().join(folder)).unwrap();
+    }
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let find = async |laptop: &mut Device| loop {
+        let find = Command::FindFolders {
+            query: "sho".into(),
+            limit: 9,
+        };
+        let ServerMessage::FoundFolders {
+            folders,
+            more,
+            closed,
+            ..
+        } = laptop.ask(find).await
+        else {
+            panic!("no folders");
+        };
+        if !more {
+            let path = |path: &str| Path::new(path).canonicalize().unwrap();
+            let folders: Vec<_> = folders.iter().map(|one| path(&one.path)).collect();
+            let closed: Vec<_> = closed.iter().map(|one| path(one)).collect();
+            break (folders, closed);
+        }
+    };
+    let (folders, closed) = find(&mut laptop).await;
+    assert_eq!(folders[0], below("shop"));
+    let asks = cfg!(target_os = "macos");
+    assert_eq!(folders.len(), if asks { 1 } else { 2 });
+    assert_eq!(
+        closed,
+        if asks {
+            vec![below("Documents")]
+        } else {
+            vec![]
+        }
+    );
+
+    // Who looks into it is asked by the system, and then the search may too.
+    let path = "~/Documents".into();
+    laptop.ask(Command::Folders { path }).await;
+    let (folders, closed) = find(&mut laptop).await;
+    assert_eq!(folders, [below("shop"), below("Documents/shopping")]);
+    assert!(closed.is_empty(), "{closed:?}");
+}
+
+#[tokio::test]
 async fn a_read_only_device_changes_nothing() {
     let home = Home::new("readonly");
     let hub = Hub::start(&home).await;
@@ -1023,6 +1074,10 @@ async fn a_read_only_device_changes_nothing() {
     for refused in [
         Command::StartOptions,
         Command::Folders { path: "~".into() },
+        Command::FindFolders {
+            query: "pro".into(),
+            limit: 9,
+        },
         Command::NewSession(NewSession {
             cwd: "~".into(),
             ..NewSession::default()

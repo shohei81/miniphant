@@ -3,6 +3,8 @@
 
 mod common;
 
+#[path = "hub/awake.rs"]
+mod awake;
 #[path = "hub/diagnostics.rs"]
 mod diagnostics;
 #[path = "hub/mentions.rs"]

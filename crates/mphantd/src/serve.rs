@@ -61,7 +61,7 @@ use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
 use crate::{
     Config, EVENT_BACKLOG, HANDSHAKE_TIMEOUT, Hub, MAX_CONNECTIONS, MAX_FROM_ELSEWHERE,
-    MAX_PER_DEVICE, circle, files, search, seen, store,
+    MAX_PER_DEVICE, awake, circle, files, search, seen, store,
 };
 
 /// Sessions one connection may follow at once.
@@ -468,8 +468,8 @@ struct Connection {
     channels: Channels,
     following: HashMap<String, Following>,
     unheard: Unheard,
-    /// The search for files, the one for text and the one for conversations.
-    finding: [Option<Search>; 3],
+    /// The search for files, for text, for conversations and for folders.
+    finding: [Option<Search>; 4],
     /// Where the hub is found, for a device on another machine.
     address: Option<watch::Receiver<Option<Address>>>,
     /// Introductions to other machines, and the last this device heard of.
@@ -767,6 +767,19 @@ impl Connection {
                     })
                 });
             }
+            Command::FindFolders { query, limit } => {
+                let finder = self.hub.terminals.finder();
+                self.search(id, 3, move |given_up| {
+                    let limit = limit.min(MAX_FOUND) as usize;
+                    let found = finder.find(&query, limit, given_up);
+                    Ok(ServerMessage::FoundFolders {
+                        id,
+                        folders: found.folders,
+                        more: found.more,
+                        closed: found.closed,
+                    })
+                });
+            }
             // The port others come to may still have to be opened.
             Command::Invite { control } => {
                 let hub = self.hub.clone();
@@ -977,6 +990,7 @@ impl Connection {
             // does an agent before it takes words.
             Command::StartOptions
             | Command::Diagnostics
+            | Command::Awake { .. }
             | Command::Answer { text: Some(_), .. }
             | Command::Folders { .. }
             | Command::NewSession(_)
@@ -1488,7 +1502,7 @@ impl Hub {
             channels: Channels::default(),
             following: HashMap::new(),
             unheard: Unheard::default(),
-            finding: [None, None, None],
+            finding: [None, None, None, None],
             address,
             introduced: self.peer.introduced(),
             heard: 0,
@@ -1720,6 +1734,8 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         peer,
         own,
         circle: watch::Sender::default(),
+        awake_when: watch::Sender::default(),
+        awake: watch::Sender::default(),
         paired: watch::Sender::default(),
         connected: Mutex::default(),
         added: broadcast::Sender::new(EVENT_BACKLOG),
@@ -1751,6 +1767,16 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let hub = hub.clone();
         async move { hub.be_seen().await }
     });
+    if let Err(e) = hub.refresh_awake() {
+        eprintln!("mphd: {e:#}");
+    }
+    tokio::spawn(awake::keep(
+        awake::Ways::of_this_system(),
+        hub.terminals.sessions(),
+        hub.awake_when.subscribe(),
+        hub.awake.clone(),
+        hub.troubles.clone(),
+    ));
     tokio::spawn(transfer::sweep_forever(hub.config.home.clone()));
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));

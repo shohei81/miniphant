@@ -51,7 +51,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   ([`Question::cut`]).
 ///   What is typed says for which agent it is meant ([`Request::meant_for`]),
 ///   and which run of one is there ([`Session::run`]).
-pub const PROTOCOL_VERSION: u32 = 22;
+/// - 23: the hub keeps its computer awake while that is of use
+///   ([`Command::Awake`]). Folders are found by a few letters of their names
+///   ([`Command::FindFolders`]).
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -409,6 +412,50 @@ pub enum SessionStatus {
     /// A status added after this client.
     #[serde(other)]
     Unknown,
+}
+
+/// When a hub keeps its computer awake. The screen may always go dark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwakeWhen {
+    /// While an agent works or waits for an answer; on battery not for long when
+    /// it only waits.
+    #[default]
+    Agents,
+    /// Whenever it is plugged in, and on battery as [`Agents`](Self::Agents).
+    PluggedIn,
+    Never,
+    /// One added after this version.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a hub does about it now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwakeNow {
+    /// The computer may sleep.
+    #[default]
+    Free,
+    /// It is kept awake, as an agent works.
+    Works,
+    /// It is kept awake, as an agent waits for an answer.
+    Waits,
+    /// It is kept awake, as it is plugged in.
+    PluggedIn,
+    /// It may sleep: an agent waits, but has for long, on battery.
+    WaitedLong,
+    /// It should be kept awake, and nothing on the computer does that.
+    Unable,
+    /// One added after this version.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awake {
+    pub when: AwakeWhen,
+    pub now: AwakeNow,
 }
 
 /// The part of a device's screen a terminal is shown in.
@@ -1044,6 +1091,15 @@ pub enum Command {
     /// Hidden ones are left out. Answered with [`ServerMessage::Folders`].
     /// Needs control access: it looks beyond the folders sessions work in.
     Folders { path: String },
+    /// Finds folders below the home folder for a new session, beside those of
+    /// [`ServerMessage::StartOptions`]: the last word of `query` is for the
+    /// folder's name, those before it for anywhere in its path, in any case. A
+    /// new search ends the one before on this connection. Answered with
+    /// [`ServerMessage::FoundFolders`] within a moment, with what was found by
+    /// then: when that says there may be `more`, ask again after another. Hidden
+    /// folders, other volumes and what programs build are left out. Needs control
+    /// access. From [`PROTOCOL_VERSION`] 23 on.
+    FindFolders { query: String, limit: u32 },
     /// Opens a terminal, running a harness or the user's shell. Answered
     /// with [`ServerMessage::SessionOpened`] once the harness takes input or
     /// asks something. Refused with a model or an effort the harness does
@@ -1314,6 +1370,13 @@ pub enum Command {
     /// out what is wrong. Answered with [`ServerMessage::Diagnostics`]. Needs
     /// control access: it names devices and addresses.
     Diagnostics,
+    /// When the hub keeps its computer awake, from now on if `when` says so, and
+    /// what it does now. Answered with [`ServerMessage::Awake`]. From
+    /// [`PROTOCOL_VERSION`] 23 on.
+    Awake {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<AwakeWhen>,
+    },
     /// The devices paired with this machine. Answered with
     /// [`ServerMessage::Devices`].
     Devices,
@@ -1453,6 +1516,19 @@ pub enum ServerMessage {
         /// It held more than [`MAX_FOLDER_ENTRIES`].
         #[serde(default)]
         truncated: bool,
+    },
+    /// Answers [`Command::FindFolders`], the best first.
+    FoundFolders {
+        id: u64,
+        folders: Vec<KnownFolder>,
+        /// The folders are still being looked through.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+        /// Those of the home folder it did not look into, absolute, as macOS would
+        /// ask the user first. It does look once a device listed one of them
+        /// ([`Command::Folders`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closed: Vec<String>,
     },
     /// Answers [`Command::Conversations`], the one used last first.
     Conversations {
@@ -1681,6 +1757,11 @@ pub enum ServerMessage {
     Devices {
         id: u64,
         devices: Vec<DeviceInfo>,
+    },
+    /// Answers [`Command::Awake`].
+    Awake {
+        id: u64,
+        awake: Awake,
     },
     /// Answers [`Command::Diagnostics`].
     Diagnostics {
@@ -1985,6 +2066,7 @@ impl ServerMessage {
             | Self::Text { id, .. }
             | Self::StartOptions { id, .. }
             | Self::Folders { id, .. }
+            | Self::FoundFolders { id, .. }
             | Self::Conversations { id, .. }
             | Self::FoundConversations { id, .. }
             | Self::SessionOpened { id, .. }
@@ -2005,6 +2087,7 @@ impl ServerMessage {
             | Self::Invited { id, .. }
             | Self::Devices { id, .. }
             | Self::Diagnostics { id, .. }
+            | Self::Awake { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Book { id, .. } => *id,
             Self::Welcome { .. }

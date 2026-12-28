@@ -250,6 +250,11 @@ impl App {
                 }
             }
             Effect::ListFolders { machine, path } => self.list_folders(machine, path),
+            Effect::FindFolders {
+                ask,
+                machine,
+                query,
+            } => self.find_folders(ask, &machine, query),
             Effect::Find {
                 ask,
                 session,
@@ -1018,6 +1023,31 @@ impl App {
         });
     }
 
+    fn find_folders(self: &Rc<Self>, ask: u32, machine: &str, query: String) {
+        let command = Command::FindFolders {
+            query,
+            limit: FOUND,
+        };
+        self.call(machine, command, move |app, answer| {
+            let found = match answer {
+                Ok(ServerMessage::FoundFolders {
+                    folders,
+                    more,
+                    closed,
+                    ..
+                }) => Some(mphant_desk::FoundFolders {
+                    folders: folders.into_iter().map(folder).collect(),
+                    more,
+                    closed,
+                }),
+                _ => None,
+            };
+            let response = app.desk.borrow_mut().set_found_folders(ask, found);
+            app.respond(response);
+            app.changed();
+        });
+    }
+
     fn find(self: &Rc<Self>, ask: u32, session: SessionRef, text: bool, query: String) {
         let of = session.session;
         let command = if text {
@@ -1115,14 +1145,7 @@ impl App {
                     home,
                     harnesses: harnesses.into_iter().map(harness).collect(),
                     more,
-                    folders: folders
-                        .into_iter()
-                        .map(|folder| Folder {
-                            path: folder.path,
-                            used_at: folder.used_at,
-                            repo: folder.repo,
-                        })
-                        .collect(),
+                    folders: folders.into_iter().map(folder).collect(),
                 };
                 app.desk.borrow_mut().set_start_options(&of, options);
                 app.setup_done(&of);
@@ -1204,6 +1227,14 @@ impl App {
     /// Tells the hub that a notice was seen here.
     pub(super) fn seen_notice(self: &Rc<Self>, machine: &str, notice: u64) {
         self.call(machine, Command::SeenNotice { notice }, |_, _| {});
+    }
+}
+
+fn folder(known: mphant_protocol::KnownFolder) -> Folder {
+    Folder {
+        path: known.path,
+        used_at: known.used_at,
+        repo: known.repo,
     }
 }
 

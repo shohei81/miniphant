@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mphant_client::introduce::introduce;
 use mphant_client::{Client, WantsIn};
-use mphant_protocol::{AskAnswer, DeviceInfo, DeviceKind, Introduced};
+use mphant_protocol::{AskAnswer, Awake, AwakeNow, AwakeWhen, DeviceInfo, DeviceKind, Introduced};
 
 use crate::background;
 use crate::hub::{Hub, HubError, reply};
@@ -35,6 +35,70 @@ pub struct DeviceInfo {
     /// [`crate::device::login_machine_id`], as the device says
     /// ([`crate::Device::set_machine`]).
     pub machine: Option<String>,
+}
+
+/// When a machine is kept awake. Its screen may always go dark.
+#[uniffi::remote(Enum)]
+pub enum AwakeWhen {
+    /// While an agent works or waits for an answer; on battery not for long when
+    /// it only waits.
+    Agents,
+    /// Whenever it is plugged in, and on battery as `Agents`.
+    PluggedIn,
+    Never,
+    Unknown,
+}
+
+/// What is done about it now.
+#[uniffi::remote(Enum)]
+pub enum AwakeNow {
+    /// The machine may sleep.
+    Free,
+    /// It is kept awake, as an agent works.
+    Works,
+    /// It is kept awake, as an agent waits for an answer.
+    Waits,
+    /// It is kept awake, as it is plugged in.
+    PluggedIn,
+    /// It may sleep: an agent waits, but has for long, on battery.
+    WaitedLong,
+    /// It should be kept awake, and nothing on the machine does that.
+    Unable,
+    Unknown,
+}
+
+#[uniffi::remote(Record)]
+pub struct Awake {
+    pub when: AwakeWhen,
+    pub now: AwakeNow,
+}
+
+/// One of the choices of [`AwakeRow`].
+#[derive(uniffi::Record)]
+pub struct AwakeChoice {
+    pub when: AwakeWhen,
+    pub title: String,
+}
+
+/// [`Awake`] as a row of the settings.
+#[derive(uniffi::Record)]
+pub struct AwakeRow {
+    pub title: String,
+    pub choices: Vec<AwakeChoice>,
+    /// What is done about it now.
+    pub detail: String,
+}
+
+/// What the app on that machine says of it.
+#[uniffi::export]
+pub fn awake_row(awake: Awake, japanese: bool) -> AwakeRow {
+    let row = mphant_client::awake::AwakeRow::of(awake, japanese);
+    let choice = |(when, title)| AwakeChoice { when, title };
+    AwakeRow {
+        title: row.title,
+        choices: row.choices.into_iter().map(choice).collect(),
+        detail: row.detail,
+    }
 }
 
 pub type DeviceInvited = mphant_client::Invited;
@@ -139,6 +203,12 @@ impl Hub {
             introduce(&here, ticket, control, &others).await
         });
         reply(introduced.await)
+    }
+
+    /// When the machine is kept awake, from now on if `when` says so, and what
+    /// is done about it now. Refused by a hub that is too old for it.
+    pub async fn awake(&self, when: Option<AwakeWhen>) -> Result<Awake, HubError> {
+        reply(self.client.awake(when).await)
     }
 
     /// The devices paired with the machine.

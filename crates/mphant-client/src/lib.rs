@@ -1,6 +1,7 @@
 //! Miniphant client core: an authenticated, certificate-pinned connection to
 //! a hub. The CLI and the native apps all connect through this crate.
 
+pub mod awake;
 pub mod check;
 pub mod circle;
 mod client;
@@ -37,8 +38,8 @@ pub use join::{Joined, Step};
 pub use peer::{Device, DeviceKey, Enrolled, LinkFrom};
 pub use prompts::{PromptSink, Unsent, WaitingPrompt};
 pub use replies::{
-    Answered, Changes, FileText, Folder, Folders, FoundConversations, FoundFiles, FoundText,
-    Invited, Opened, Refusal, StartOptions, StepDetail,
+    Answered, Changes, FileText, Folder, Folders, FoundConversations, FoundFiles, FoundFolders,
+    FoundText, Invited, Opened, Refusal, StartOptions, StepDetail,
 };
 pub use terminals::{Terminal, TerminalSink};
 

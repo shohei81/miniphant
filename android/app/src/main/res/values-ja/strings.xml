@@ -208,7 +208,7 @@
     <string name="new_session_search">検索、またはパスを入力</string>
     <string name="new_session_browse">フォルダを選ぶ</string>
     <string name="new_session_browse_this">%1$sの中を見る</string>
-    <string name="new_session_no_folder">一覧から選ぶか、/ または ~ で始まるパスを入力してください。</string>
+    <string name="new_session_no_folder">一覧から選ぶか、/ または ~ で始まるパスを入力してください。新しいフォルダは先に作ってください。</string>
     <string name="new_session_choose">フォルダを選んでください</string>
     <string name="new_session_opening">起動しています…</string>
     <string name="new_session_reading">マシンに問い合わせています…</string>

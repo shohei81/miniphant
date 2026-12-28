@@ -164,7 +164,23 @@ repository brings settings for pi, and offers to trust the folder that has all
 of them.
 
 The folders the hub proposes are the ones you started sessions in, the latest
-first, then those `zoxide` and `ghq` know, when they are installed.
+first, then those `zoxide` and `ghq` know, when they are installed. When you type
+letters of a name, the hub also looks below your home folder itself
+(`Command::FindFolders`, `crates/mphantd/src/folders.rs`): it answers within a
+tenth of a second with what is nearest to it, and with the rest as it is asked
+again. What the letters stand together in comes first, and of that the folders of
+the home folder, then projects (a `.git`, or a file such as `package.json` or
+`Cargo.toml`), then others. It looks only while somebody searches, four seconds and
+eight folders deep at most, and not into hidden folders, `node_modules` and what
+else programs build, other volumes or links.
+
+**On a Mac** the search stays out of `Documents`, `Desktop`, `Downloads`, `Movies`,
+`Music`, `Pictures`, `Library` and the folders of clouds, as macOS would ask you
+about them while you type. Folders there in which you started a session are found all
+the same, as the hub remembers their paths. The others are found once you typed the path of
+one, such as `~/Documents/`: macOS asks then if it has to, and the search goes
+there too until the hub starts again. When no folder is called as you typed, the
+list names those it left out.
 
 ## What the hub makes out
 

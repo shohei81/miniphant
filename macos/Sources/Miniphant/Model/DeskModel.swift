@@ -858,6 +858,8 @@ final class DeskModel {
             move(window, .reveal(seq))
         case .listFolders(let machine, let path):
             listFolders(of: machine, in: path)
+        case .findFolders(let ask, let machine, let query):
+            findFolders(query, on: machine, ask: ask)
         case .find(let ask, let session, let text, let query):
             find(query, text: text, in: session, ask: ask)
         case .send(let session, let text):
@@ -1320,6 +1322,15 @@ final class DeskModel {
             // One that cannot be read has none to offer.
             let folders = (try? await hub.folders(in: path))?.folders ?? []
             desk.setFolders(machine: machine, path: path, folders: folders)
+            refresh()
+        }
+    }
+
+    private func findFolders(_ query: String, on machine: String, ask: UInt32) {
+        guard let hub = app.machine(id: machine) else { return }
+        Task {
+            let found = try? await hub.findFolders(query)
+            carryOut(desk.setFoundFolders(ask: ask, found: found))
             refresh()
         }
     }

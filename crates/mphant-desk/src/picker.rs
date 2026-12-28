@@ -9,8 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::clock::Instant;
 use crate::{
-    Conversation, FoundConversation, ListedFolder, NewWorktree, PickerRow, SessionRef,
-    StartOptions, StripPart, fuzzy, icon,
+    Conversation, Folder, FoundConversation, FoundFolders, ListedFolder, NewWorktree, PickerRow,
+    SessionRef, StartOptions, StripPart, fuzzy, icon,
 };
 
 #[derive(Debug)]
@@ -209,6 +209,11 @@ pub(crate) struct Start {
     /// The folders in the ones looked into so far, by path. None while the
     /// answer is on its way.
     pub listed: HashMap<String, Option<Vec<ListedFolder>>>,
+    /// What the machine found below its home folder for these words, or the
+    /// ones before.
+    pub found: FoundFolders,
+    /// It has not answered yet.
+    pub asked: bool,
 }
 
 /// A query that is a path, up to its last slash and after it.
@@ -286,6 +291,14 @@ pub(crate) fn short(path: &str, home: &str) -> String {
     }
 }
 
+/// The name of the folder `path` has the last word of `query` in it as it is
+/// written, in any case.
+pub(crate) fn is_named(query: &str, path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let word = query.split_whitespace().last().unwrap_or_default();
+    name.contains(&word.to_lowercase())
+}
+
 /// `name` begins with `start`, in any case unless `start` has a capital:
 /// what is left of it.
 pub(crate) fn completes<'a>(start: &str, name: &'a str) -> Option<&'a str> {
@@ -325,7 +338,15 @@ impl Start {
         }
     }
 
-    /// Where the user works now, then the folders the hub knows.
+    /// The words that are looked for below the home folder: a query that is no
+    /// path.
+    pub fn words<'a>(&self, query: &'a str, options: &StartOptions) -> Option<&'a str> {
+        let is_path = self.folder(query, options).is_some();
+        Some(query.trim()).filter(|query| !query.is_empty() && !is_path)
+    }
+
+    /// Where the user works now, then the folders the hub knows; those it found
+    /// come before the ones that only have the letters somewhere.
     fn known(&self, query: &str, options: &StartOptions, japanese: bool) -> Vec<Row> {
         let now = now();
         let here = self.here.iter().map(|path| {
@@ -340,17 +361,32 @@ impl Start {
                 let used = folder.used_at.map(|at| age(now, at, japanese));
                 (&folder.path, used.unwrap_or_default())
             });
-        let mut rows: Vec<(i32, Row)> = here
+        let mut rows: Vec<(bool, i32, Row)> = here
             .chain(others)
             .filter_map(|(path, detail)| {
                 let text = short(path, &options.home);
                 let found = fuzzy::find(query, &text)?;
-                Some((found.score, row(path.clone(), text, detail, found.at)))
+                let row = row(path.clone(), text, detail, found.at);
+                Some((!is_named(query, path), found.score, row))
             })
             .collect();
         // Those that match alike stay in the order of the hub.
-        rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        rows.into_iter().map(|(_, row)| row).collect()
+        rows.sort_by_key(|(is_far, score, _)| (*is_far, std::cmp::Reverse(*score)));
+        let named = rows.iter().take_while(|(is_far, ..)| !is_far).count();
+        let mut rows: Vec<Row> = rows.into_iter().map(|(.., row)| row).collect();
+        let far = rows.split_off(named);
+        let is_new = |path: &String| {
+            let is_known = |known: &Folder| known.path == *path;
+            self.here.as_ref() != Some(path) && !options.folders.iter().any(is_known)
+        };
+        let found = self.found.folders.iter().map(|folder| &folder.path);
+        rows.extend(found.filter(|path| is_new(path)).filter_map(|path| {
+            let text = short(path, &options.home);
+            let found = fuzzy::find(query, &text)?;
+            Some(row(path.clone(), text, String::new(), found.at))
+        }));
+        rows.extend(far);
+        rows
     }
 
     /// The folders one level below what was typed.
@@ -423,10 +459,12 @@ impl Start {
     /// Whether a folder that was looked into, or one of the folders seen in
     /// it, says that this one is in a git repository.
     pub fn is_listed_in_repo(&self, path: &str) -> bool {
-        self.listed.iter().any(|(folder, names)| {
-            let mut repos = names.iter().flatten().filter(|listed| listed.repo);
-            repos.any(|listed| below(path, &join(folder, &listed.name)).is_some())
-        })
+        let mut found = self.found.folders.iter().filter(|folder| folder.repo);
+        found.any(|folder| folder.path == path)
+            || self.listed.iter().any(|(folder, names)| {
+                let mut repos = names.iter().flatten().filter(|listed| listed.repo);
+                repos.any(|listed| below(path, &join(folder, &listed.name)).is_some())
+            })
     }
 
     /// The rest of the name `<Tab>` completes, to show behind the query.

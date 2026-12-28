@@ -143,6 +143,12 @@ table: the one of the screen counts.
 | This computer | このパソコン |
 | Run agents on this Mac | このMacでエージェントを動かす |
 | Run agents on this computer | このパソコンでエージェントを動かす |
+| Keep this Mac awake | このMacを起こしておく |
+| Keep this computer awake | このパソコンを起こしておく |
+| While agents work | エージェントの作業中 |
+| When plugged in | 電源に接続中 |
+| Never | しない |
+| May be asleep · away since {time} | スリープ中かもしれません · {time}から切断 |
 | They go on when Miniphant is closed | Miniphantを閉じても動き続けます |
 | Setting up… | 準備中… |
 | Agents | エージェント |

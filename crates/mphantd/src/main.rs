@@ -7,10 +7,10 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use mphant_client::circle::Card;
 use mphant_client::nearby::Reach;
-use mphant_protocol::DEFAULT_ADDR;
 use mphant_protocol::circle::Fingerprint;
+use mphant_protocol::{AwakeWhen, DEFAULT_ADDR};
 use mphantd::doctor::Reach as Found;
-use mphantd::{Config, circle, devices, machine_name, store};
+use mphantd::{Config, awake, circle, devices, machine_name, store};
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: mphd [command]
@@ -22,10 +22,23 @@ const USAGE: &str = "usage: mphd [command]
   devices                                       list paired devices, their access and when each was last connected
   doctor [--json]                               tell which coding agents the hub finds here, and what is wrong with its terminals or service, and where other machines find this one
   terminals stop [--yes]                        end every session on this machine, with the programs running in them
+  awake [agents|plugged-in|never]               show when this computer is kept awake, or choose: while an agent works or waits for you, whenever it is plugged in, or never
   reach [--json]                                show where devices of other machines find this one
 
 Sessions outlive the hub: stopping or updating it leaves their programs
 running, and the next hub shows them again.";
+
+fn said_awake(when: AwakeWhen) -> &'static str {
+    match when {
+        AwakeWhen::Agents | AwakeWhen::Unknown => {
+            "agents: kept awake while an agent works or waits for you. On battery one that only waits keeps it awake for 30 minutes."
+        }
+        AwakeWhen::PluggedIn => {
+            "plugged-in: kept awake whenever it is plugged in, and on battery while an agent works or, for 30 minutes, waits for you."
+        }
+        AwakeWhen::Never => "never: it sleeps as the system has it.",
+    }
+}
 
 /// `mphd terminals stop`: ends the process that holds the terminals, and
 /// every session with it. `yes` when the user need not be asked.
@@ -111,6 +124,21 @@ async fn main() -> Result<()> {
         ["rename", from, to] => return devices::rename(&home, from, to),
         ["terminals", "stop"] => return stop_terminals(&home, false).await,
         ["terminals", "stop", "--yes"] => return stop_terminals(&home, true).await,
+        ["awake"] => {
+            println!("{}", said_awake(awake::read(&home)?));
+            return Ok(());
+        }
+        ["awake", choice] => {
+            let when = match choice {
+                "agents" => AwakeWhen::Agents,
+                "plugged-in" => AwakeWhen::PluggedIn,
+                "never" => AwakeWhen::Never,
+                _ => bail!("choose agents, plugged-in or never"),
+            };
+            awake::choose(&home, when)?;
+            println!("{}", said_awake(when));
+            return Ok(());
+        }
         ["reach"] | ["reach", "--json"] => {
             let reach = Found::of(&home, &machine_name().await?).await;
             if args.len() > 1 {

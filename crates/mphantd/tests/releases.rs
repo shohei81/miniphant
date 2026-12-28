@@ -53,6 +53,7 @@ const TODAY: &str = env!("CARGO_BIN_EXE_mphd");
 const PINS: u32 = 20;
 const FINDS: u32 = 21;
 const KEEPS_NUMBERS: u32 = 22;
+const FINDS_FOLDERS: u32 = 23;
 
 /// Runs `check` for every release at once, and names each it fails for.
 async fn each<F>(check: impl Fn(PathBuf) -> F)
@@ -649,6 +650,10 @@ async fn a_day(app: &App, studio: &Studio, holder: u32) {
     assert_eq!(installed, ["claude"]);
     let folders = app.gets("the folders", client.folders("~".into())).await;
     assert!(folders.folders.iter().any(|folder| folder.name == "proj"));
+    let found = client.find_folders("pro".into(), 10);
+    if let Some(found) = app.gets_since(FINDS_FOLDERS, "a folder", found).await {
+        assert!(found.folders[0].path.ends_with("/proj"), "{found:?}");
+    }
 
     let id = app.starts(claude(&project)).await;
     let session = || id.clone();

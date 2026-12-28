@@ -674,6 +674,7 @@ impl Text {
             TroubleKind::Reach => ("port for other machines", "他のマシン用のポート"),
             TroubleKind::Terminals => ("terminals", "ターミナル"),
             TroubleKind::Transcript => ("conversation", "会話"),
+            TroubleKind::Awake => ("staying awake", "スリープ防止"),
             TroubleKind::Unknown => ("other", "その他"),
         };
         let mut about = self.tr(kind.0, kind.1).to_owned();
@@ -701,6 +702,10 @@ impl Text {
                 "ハブのマシンで `mphd doctor` を実行してください",
             ),
             TroubleKind::Transcript => ("read it in its terminal", "ターミナルで確認してください"),
+            TroubleKind::Awake => (
+                "turn off automatic suspend in the system's settings",
+                "システムの設定で自動スリープをオフにしてください",
+            ),
             TroubleKind::Unknown => ("", ""),
         };
         let helps = self.tr(helps.0, helps.1);

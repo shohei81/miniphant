@@ -387,11 +387,29 @@ struct SettingsRows {
             control: .toggle(hub.startsAtLogin) { model.setHubStartsAtLogin($0) }, busy: hub.busy)
     }
 
+    /// When its hub keeps this Mac awake, once it has said so.
+    private var staysAwake: PageRow? {
+        guard let machine = model.localConnection, machine.state == .connected,
+            let awake = machine.awake
+        else { return nil }
+        let row = awakeRow(awake: awake, japanese: lang == .ja)
+        return PageRow(
+            id: "awake", icon: "clock", title: row.title, detail: row.detail,
+            control: .choice(
+                "\(awake.when)",
+                among: row.choices.map { RowChoice(value: "\($0.when)", title: $0.title) }
+            ) { chosen in
+                let choice = row.choices.first { "\($0.when)" == chosen }
+                Task { await machine.refreshAwake(when: choice?.when) }
+            })
+    }
+
     // MARK: - Devices
 
     private var devices: [RowSection] {
         let hub = model.localHub
         var here = [ThisMacRow(model: model).row(detail: hereDetail)]
+        if let staysAwake { here.append(staysAwake) }
         if hub.isInstalled { here.append(startsAtLogin) }
         if hub.canPair {
             here.append(

@@ -12,7 +12,7 @@ one.
 ## Start
 
 `Space` `a` `n` asks for a folder. Type a few letters of its name (the ones you used
-last come first, and those `zoxide` and `ghq` know are there too), or a path, which
+last come first; the others are looked for below your home folder), or a path, which
 `Tab` completes. `Enter` starts what that folder ran last. `Ctrl-a` chooses another
 agent, `Ctrl-o` its model, `Ctrl-e` the effort, and `Ctrl-g` gives it a working tree
 of its own, so that several can work in one repository. `Ctrl-v` starts it beside

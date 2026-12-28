@@ -106,7 +106,7 @@ files, on one connection; the types and their meaning are in
   new list before the answer.
 - A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
   status or kind read as "unknown".
-- The hub says in `Welcome` which protocol it speaks. This is protocol **22**. It
+- The hub says in `Welcome` which protocol it speaks. This is protocol **23**. It
   speaks to 17 and later only: a client that meets an older hub says that
   Miniphant must be updated there, and tries again slowly. The hub also names
   its release, which an Android phone then updates itself to
@@ -527,6 +527,22 @@ unless someone turned it off).
 From a phone and from a computer alike, a silent connection is noticed and made
 again as on every route, and the device's sleep and network count here too.
 
+### Keeping the computer awake
+
+An agent on a computer that sleeps does nothing, and nobody reaches it. So the hub
+keeps it awake: while an agent works or waits for an answer, or whenever it is
+plugged in, or never, as its user has it. On battery an agent that only waits does so
+for 30 minutes: longer than a break, and a small part of a charge. A shell does not
+count, as a server in one never rests.
+
+A program of the system does it for as long as a command of the hub's runs, and that
+command ends within seconds of the hub, also when that is killed: `caffeinate -i` on a
+Mac, and on Linux the first that works of `gnome-session-inhibit`, `kde-inhibit` and
+`systemd-inhibit --what=idle`. The last alone would not do: GNOME does not heed it, and
+KDE only leaves the screen on for it. `--what=sleep` is no way either: a hub that is a
+systemd user service belongs to no session, and polkit would ask for an administrator's
+password. When none does it the hub says so once.
+
 ## Notifications
 
 Three things are worth telling: a session waits for an answer, a session has
@@ -569,6 +585,7 @@ the project runs none.
 | `identity.json` | the hub's certificate and key |
 | `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the key it comes with, who let it in |
 | `circle.json` | what the hub knows of [the user's devices](#the-users-devices), and whom this machine shut out |
+| `awake.json` | [when the computer is kept awake](#keeping-the-computer-awake) |
 | `peer-port` | the TCP port for other machines |
 | `hub-login` | what `mphd pair` signs in to the running hub with; good on this machine only and for as long as that hub runs |
 | `terminals/` | the host's socket and log, and the next session's number |

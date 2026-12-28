@@ -274,10 +274,15 @@ final class AppModel {
     func stateText(of machine: HubSession) -> String {
         if isOff(machine) { return String(localized: "Left out") }
         if signingIn.contains(machine.id) { return String(localized: "Connecting…") }
-        guard case .retrying = machine.state, let seen = records[machine.id]?.seen else {
-            return machine.stateText
-        }
-        return String(localized: "Reconnecting · away since \(Self.since(seen))")
+        guard case .retrying(_, let trouble) = machine.state,
+            let seen = records[machine.id]?.seen
+        else { return machine.stateText }
+        let since = Self.since(seen)
+        // Else it answers, or this phone has no network itself.
+        let isSilent = trouble == .silent || trouble == .other
+        return isSilent && network.currentPath.status == .satisfied
+            ? String(localized: "May be asleep · away since \(since)")
+            : String(localized: "Reconnecting · away since \(since)")
     }
 
     /// `14:05`, `Tuesday`, `3 Dec`: as exact as it matters.

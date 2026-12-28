@@ -12,9 +12,9 @@ use mphant_protocol::circle::{self, Entry, Id};
 use mphant_protocol::diagnostics::Diagnostics;
 use mphant_protocol::login::Address;
 use mphant_protocol::{
-    AgentCommand, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn, FileBody, FileDiff,
-    FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder, NewSession, Question,
-    ServerMessage, SetUpStep, Subagent, TextMatch, Viewport, Why,
+    AgentCommand, Awake, AwakeWhen, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn,
+    FileBody, FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder,
+    NewSession, Question, ServerMessage, SetUpStep, Subagent, TextMatch, Viewport, Why,
 };
 
 use crate::usage::UsageAnswer;
@@ -80,6 +80,16 @@ pub struct FileText {
     /// In bytes.
     pub size: u64,
     pub body: FileBody,
+}
+
+/// The folders [`Client::find_folders`] found, the best first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundFolders {
+    pub folders: Vec<KnownFolder>,
+    /// The machine still looks: ask again after a moment.
+    pub more: bool,
+    /// Where it did not look, absolute, as macOS would ask the user first.
+    pub closed: Vec<String>,
 }
 
 /// The files [`Client::find_files`] found, the best first.
@@ -226,6 +236,7 @@ pub type Reply<T> = Result<std::result::Result<T, Refusal>>;
 /// So also for what it would only not see in one it knows.
 pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage> {
     let since = match command {
+        Command::Awake { .. } | Command::FindFolders { .. } => 23,
         Command::Diagnostics => 21,
         Command::Conversations { .. }
         | Command::SetModel { .. }
@@ -260,6 +271,13 @@ impl Client {
     /// The folders in `path`, an absolute folder of the hub's machine or `~`.
     pub async fn folders(&self, path: String) -> Reply<Folders> {
         folders(self.call(Command::Folders { path }).await?)
+    }
+
+    /// Folders below the home folder, for a new session, by letters of their
+    /// names: see [`Command::FindFolders`].
+    pub async fn find_folders(&self, query: String, limit: u32) -> Reply<FoundFolders> {
+        let command = Command::FindFolders { query, limit };
+        found_folders(self.call(command).await?)
     }
 
     /// Opens a session: see [`Command::NewSession`].
@@ -512,6 +530,16 @@ impl Client {
         devices(self.call(Command::Devices).await?)
     }
 
+    /// When the hub keeps its computer awake, from now on if `when` says so, and
+    /// what it does now.
+    pub async fn awake(&self, when: Option<AwakeWhen>) -> Reply<Awake> {
+        let answer = self.call(Command::Awake { when }).await?;
+        read(answer, "when it stays awake", |answer| match answer {
+            ServerMessage::Awake { awake, .. } => Ok(awake),
+            other => Err(Box::new(other)),
+        })
+    }
+
     /// Gives a device another name. Answers with the devices as they are
     /// then.
     pub async fn rename_device(&self, from: String, to: String) -> Reply<Vec<DeviceInfo>> {
@@ -683,6 +711,23 @@ pub fn folders(answer: ServerMessage) -> Reply<Folders> {
             path,
             folders,
             truncated,
+        }),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::FindFolders`].
+pub fn found_folders(answer: ServerMessage) -> Reply<FoundFolders> {
+    read(answer, "the folders found", |answer| match answer {
+        ServerMessage::FoundFolders {
+            folders,
+            more,
+            closed,
+            ..
+        } => Ok(FoundFolders {
+            folders,
+            more,
+            closed,
         }),
         other => Err(Box::new(other)),
     })

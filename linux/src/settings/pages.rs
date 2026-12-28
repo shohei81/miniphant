@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use gtk::gio;
 use gtk::prelude::*;
+use mphant_client::awake::AwakeRow;
 use mphant_desk::{Desk, HarnessRow, ImportSheet, Setting, SettingKind, SettingValue, ThemeChoice};
+use mphant_protocol::AwakeWhen;
 
 use super::devices;
 use crate::app::{App, SettingsPage};
 use crate::form::{Act, Control, Form, Row, Section};
-use crate::l10n::tr;
+use crate::l10n::{japanese, tr};
 use crate::list::{self, Chose, Item};
 use crate::model::{ConnState, Machine};
 use crate::{config, host, sheets, sound};
@@ -278,6 +280,49 @@ pub fn here(app: &App, detail: &str) -> Row {
     }
 }
 
+/// When its hub keeps this computer awake, once it has said so.
+fn stays_awake(app: &App) -> Option<Row> {
+    let state = app.state.borrow();
+    let own = state.machines.iter().find(|m| m.is_local())?;
+    let awake = own.awake.filter(|_| own.connected())?;
+    let row = AwakeRow::of(awake, japanese());
+    let choices = row.choices.into_iter();
+    let options = choices.map(|(when, title)| (awake_value(when).to_owned(), title));
+    Some(Row::new(
+        "awake",
+        "clock",
+        &row.title,
+        &row.detail,
+        Control::Choice {
+            options: options.collect(),
+            chosen: awake_value(awake.when).to_owned(),
+        },
+    ))
+}
+
+fn awake_value(when: AwakeWhen) -> &'static str {
+    match when {
+        AwakeWhen::Agents => "agents",
+        AwakeWhen::PluggedIn => "plugged-in",
+        AwakeWhen::Never => "never",
+        AwakeWhen::Unknown => "",
+    }
+}
+
+/// The choice after an act, if it is another.
+fn chosen_awake(act: &Act, now: AwakeWhen) -> Option<AwakeWhen> {
+    let all = [AwakeWhen::Agents, AwakeWhen::PluggedIn, AwakeWhen::Never];
+    let at = all.iter().position(|when| *when == now).unwrap_or(0);
+    let to = match act {
+        Act::Choose(value) => all.into_iter().find(|when| awake_value(*when) == value)?,
+        Act::Step(by) if *by < 0 => all[at.saturating_sub(1)],
+        Act::Step(_) => all[(at + 1).min(all.len() - 1)],
+        Act::Go => all[(at + 1) % all.len()],
+        _ => return None,
+    };
+    (to != now).then_some(to)
+}
+
 fn at_login(app: &App) -> Option<Row> {
     let on = app.state.borrow().here.at_login?;
     Some(Row::new(
@@ -462,6 +507,7 @@ pub fn tells(app: &App) -> Section {
 
 pub fn devices(app: &App) -> Vec<Section> {
     let mut here = vec![self::here(app, "")];
+    here.extend(stays_awake(app));
     here.extend(at_login(app));
     let state = app.state.borrow();
     if let Some(own) = state.machines.iter().find(|machine| machine.is_local()) {
@@ -521,6 +567,16 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
                     app.changed();
                 }
                 _ => {}
+            }
+        }
+        "awake" => {
+            let now = {
+                let state = app.state.borrow();
+                let own = state.machines.iter().find(|m| m.is_local());
+                own.and_then(|m| m.awake)
+            };
+            if let Some(when) = now.and_then(|now| chosen_awake(act, now.when)) {
+                app.load_awake(Some(when));
             }
         }
         "login" => {
@@ -769,5 +825,17 @@ mod tests {
         assert_eq!(listed, ["agent:m:claude", "agent:m:codex"]);
         // The hub has not said yet.
         assert_eq!(ids(within_reach("m", &[])), ids(usual_agents()));
+    }
+
+    #[test]
+    fn the_choices_to_stay_awake_are_gone_through_by_the_keys() {
+        use AwakeWhen::{Agents, Never, PluggedIn};
+        assert_eq!(chosen_awake(&Act::Step(1), Agents), Some(PluggedIn));
+        assert_eq!(chosen_awake(&Act::Step(1), Never), None);
+        assert_eq!(chosen_awake(&Act::Step(-1), Agents), None);
+        assert_eq!(chosen_awake(&Act::Go, Never), Some(Agents));
+        let never = Act::Choose("never".into());
+        assert_eq!(chosen_awake(&never, Agents), Some(Never));
+        assert_eq!(chosen_awake(&never, Never), None);
     }
 }

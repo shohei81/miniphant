@@ -1,6 +1,7 @@
 //! The Miniphant hub: keeps the terminals of one machine, the coding agents
 //! and shells in them, and serves them to paired devices over TLS.
 
+pub mod awake;
 pub mod circle;
 pub mod devices;
 pub mod doctor;
@@ -16,6 +17,7 @@ mod ask;
 mod diagnostics;
 mod dispatch;
 mod files;
+mod folders;
 mod follow;
 mod git;
 mod nearby;
@@ -53,6 +55,7 @@ use tokio_rustls::TlsAcceptor;
 
 use identity::Identity;
 use mphant_client::circle::Book;
+use mphant_protocol::{Awake, AwakeWhen};
 use terminals::Terminals;
 
 /// How quickly a revoked device loses its open connections.
@@ -103,6 +106,10 @@ struct Hub {
     own: devices::Device,
     /// What it knows of the user's devices ([`circle`]).
     circle: watch::Sender<Arc<Book>>,
+    /// When this computer is kept awake, and what is done about it now
+    /// ([`awake`]).
+    awake_when: watch::Sender<AwakeWhen>,
+    awake: watch::Sender<Awake>,
     /// The devices that may be connected now.
     paired: watch::Sender<Arc<devices::Paired>>,
     /// The connections each device has, by the digest of its secret.
@@ -129,10 +136,17 @@ struct Hub {
 }
 
 impl Hub {
-    /// Reads anew who is paired whenever another process changed that.
+    /// Reads anew who is paired, and when to stay awake, whenever another process
+    /// changed that.
     async fn watch_devices(&self) {
         let home = &self.config.home;
-        let modified = || (devices::modified(home), circle::modified(home));
+        let modified = || {
+            (
+                devices::modified(home),
+                circle::modified(home),
+                awake::modified(home),
+            )
+        };
         let mut seen = modified();
         loop {
             sleep(REVOCATION_POLL).await;
@@ -140,11 +154,25 @@ impl Hub {
             if now == seen {
                 continue;
             }
-            match self.refresh_circle().and_then(|()| self.refresh_devices()) {
+            let refreshed = self
+                .refresh_circle()
+                .and_then(|()| self.refresh_devices())
+                .and_then(|()| self.refresh_awake());
+            match refreshed {
                 Ok(()) => seen = now,
                 Err(e) => eprintln!("mphd: {e:#}"),
             }
         }
+    }
+
+    fn refresh_awake(&self) -> Result<()> {
+        let when = awake::read(&self.config.home)?;
+        self.awake_when.send_if_modified(|before| {
+            let is_new = *before != when;
+            *before = when;
+            is_new
+        });
+        Ok(())
     }
 
     /// Reads who is paired: connections of whoever is not any more end.

@@ -6,7 +6,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 
-use mphant_client::{Answered, Folders, FoundConversations, Opened, StepDetail};
+use mphant_client::{Answered, Folders, FoundConversations, FoundFolders, Opened, StepDetail};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, AgentModel, ChatMessage, Choice, ChoiceKind,
     ContextUse, Conversation, EngineUsage, FolderEntry, FoundConversation, InputArea, KnownFolder,
@@ -444,6 +444,17 @@ pub struct KnownFolder {
     pub repo: bool,
 }
 
+/// The folders [`Hub::find_folders`] found, the best first.
+#[uniffi::remote(Record)]
+pub struct FoundFolders {
+    pub folders: Vec<KnownFolder>,
+    /// The machine still looks: ask again after a moment.
+    pub more: bool,
+    /// Where it did not look, absolute, as macOS would ask the user first. It
+    /// does look once one of them was listed ([`Hub::folders`]).
+    pub closed: Vec<String>,
+}
+
 /// The folders in one of the machine.
 #[uniffi::remote(Record)]
 pub struct Folders {
@@ -719,6 +730,15 @@ impl Hub {
     /// Needs control access.
     pub async fn folders(&self, path: String) -> Result<Folders, HubError> {
         reply(self.client.folders(path).await)
+    }
+
+    /// Folders below the home folder of the machine, beside those of
+    /// [`start_options`](Self::start_options): the last word of `query` is for the
+    /// folder's name, those before it for anywhere in its path. Answers within a
+    /// moment with what was found by then, at most `limit`. A new search ends the
+    /// one before. Refused by hubs before protocol 23. Needs control access.
+    pub async fn find_folders(&self, query: String, limit: u32) -> Result<FoundFolders, HubError> {
+        reply(self.client.find_folders(query, limit).await)
     }
 
     /// Opens a terminal, running a harness or a shell. Returns once it takes
