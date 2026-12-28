@@ -27,10 +27,10 @@ public enum Layout {
 
 /// How long ago something last happened, in a row's trailing slot.
 public enum Age {
-    /// `now`, `4m`, `3h`, `2d`, `3w`; seconds are elapsed time.
-    public static func text(seconds: Double) -> String {
+    /// `now` in its language, `4m`, `3h`, `2d`, `3w`; seconds are elapsed time.
+    public static func text(seconds: Double, now: String) -> String {
         let minutes = Int(max(0, seconds) / 60)
-        if minutes < 1 { return "now" }
+        if minutes < 1 { return now }
         if minutes < 60 { return "\(minutes)m" }
         let hours = minutes / 60
         if hours < 24 { return "\(hours)h" }

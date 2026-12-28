@@ -20,10 +20,10 @@ import Testing
 }
 
 @Test func ageCountsInTheLargestWholeUnit() {
-    #expect(Age.text(seconds: 30) == "now")
-    #expect(Age.text(seconds: 4 * 60 + 59) == "4m")
-    #expect(Age.text(seconds: 3 * 3600) == "3h")
-    #expect(Age.text(seconds: 2 * 86400 + 10) == "2d")
-    #expect(Age.text(seconds: 22 * 86400) == "3w")
-    #expect(Age.text(seconds: -5) == "now")
+    #expect(Age.text(seconds: 30, now: "今") == "今")
+    #expect(Age.text(seconds: 4 * 60 + 59, now: "now") == "4m")
+    #expect(Age.text(seconds: 3 * 3600, now: "now") == "3h")
+    #expect(Age.text(seconds: 2 * 86400 + 10, now: "now") == "2d")
+    #expect(Age.text(seconds: 22 * 86400, now: "now") == "3w")
+    #expect(Age.text(seconds: -5, now: "now") == "now")
 }

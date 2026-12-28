@@ -417,10 +417,12 @@ private struct SessionRow: View {
 private struct AgeText: View {
     let model: AppModel
     let at: UInt64
+    @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(Age.text(seconds: model.now.timeIntervalSince1970 - Double(at)))
+        let seconds = model.now.timeIntervalSince1970 - Double(at)
+        Text(Age.text(seconds: seconds, now: lang.t("now", "今")))
             .text(.detail)
             .foregroundStyle(theme.tertiary)
             .lineLimit(1)
