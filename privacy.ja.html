@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Miniphantのプライバシーポリシー</title>
+  <meta name="description" content="Miniphantがスマートフォンとパソコンに保存するもの、送る内容と相手、権限の目的、すべて消す方法。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://shohei81.github.io/miniphant/privacy.ja.html">
+  <link rel="alternate" hreflang="en" href="https://shohei81.github.io/miniphant/privacy.html">
+  <link rel="alternate" hreflang="ja" href="https://shohei81.github.io/miniphant/privacy.ja.html">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <header class="bar">
+    <a class="brand" href="./"><img src="icon.png" width="28" height="28" alt="">Miniphant</a>
+    <nav aria-label="メイン">
+      <a href="privacy.html" lang="en" hreflang="en">English</a>
+      <a href="https://github.com/shohei81/miniphant">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="policy">
+
+    <section class="text">
+      <h1>プライバシーポリシー</h1>
+      <p class="lead">Miniphantにはサーバーもアカウントもありません。やり取りはあなたのデバイスとパソコンの間だけで行われ、Miniphantの開発者には届きません。</p>
+      <p>
+        対象は、Android、Mac、LinuxのMiniphantアプリと、パソコンで動くハブ（<code>mphd</code>とコマンド<code>mph</code>）です。広告、利用状況の分析、追跡の仕組みは入っていません。
+      </p>
+      <p class="fine">最終更新: 2026年12月28日</p>
+    </section>
+
+    <section class="text">
+      <h2>スマートフォンに保存するもの</h2>
+      <ul class="list">
+        <li><b>パソコンに接続するための情報。</b>ログイン情報、このスマートフォンの鍵、自分のデバイスの一覧。SSHを使う場合は、ホスト、ユーザー、鍵、保存を選んだパスワード。これらのファイルはAndroid
+          Keystoreの鍵で暗号化しています。</li>
+        <li><b>設定と書いた内容。</b>設定、最近使ったフォルダとエージェント、登録したプロンプト、未送信のメッセージと添付ファイルのコピー。アプリ専用の領域に保存します。</li>
+        <li><b>メッセージの画像とファイル。</b>再取得を減らすため、約200 MBまでアプリのキャッシュに残します。キャッシュはAndroidが消すことがあり、自分でも消せます。</li>
+        <li><b>会話とターミナル</b>は、開いたときにパソコンから読み込みます。スマートフォンのストレージには書き込みません。通知にはエージェントの質問が載ることがあります。「設定 › セキュリティ ›
+          <b>通知の内容を隠す</b>」をオンにすると載りません。
+        </li>
+      </ul>
+      <p>Androidのバックアップと新しいスマートフォンへの移行では、これらはすべて対象外です。</p>
+    </section>
+
+    <section class="text">
+      <h2>パソコンに保存するもの</h2>
+      <ul class="list">
+        <li>
+          <b>ハブ</b>は、あなたのユーザーだけが読める<code>~/.mphant</code>に保存します。ハブの証明書と鍵、接続を許可したデバイスの名前・種類・システム・最後に接続した日時、セッションを始めたフォルダ、メッセージに添付したファイルです。添付ファイルは、ハブの動作中に1週間で削除します。
+        </li>
+        <li><b>ハブのログ</b>には、接続したデバイス、接続元のアドレス、切断した時刻、エラーが残ります。場所はMacでは<code>~/Library/Logs</code>、Linuxではシステムのジャーナルです。
+        </li>
+        <li><b>アプリ</b>は、パソコンへのログイン情報（あなたのユーザーだけが読めるファイル）、設定、ウインドウの配置、未送信のメッセージを保存します。場所はMacでは<code>~/Library/Application
+            Support/dev.miniphant.app</code>とアプリの環境設定、Linuxではアプリ専用のデータフォルダです。Macアプリがクラッシュすると、ターミナルの部品が<code>~/.local/state/ghostty/crash</code>に報告を書き込みます。報告がそのMacの外に送られることはありません。
+        </li>
+        <li><b>エージェント</b>の会話は、Claude CodeやCodexなどがそれぞれ保存します。ハブは表示のために読むだけで、書き換えません。</li>
+      </ul>
+    </section>
+
+    <section class="text">
+      <h2>何をどこへ送るか</h2>
+      <ul class="list">
+        <li><b>自分のパソコンへ</b>:
+          書いた内容、添付したもの、操作と、デバイスの名前・種類・システム・Miniphantのバージョンを送ります。パソコンからは、セッション、開いたファイル、変更内容が届きます。両者は直接つながり、通信は暗号化されるため（TLS
+          1.3。SSHを選んだ場合はSSHも）、途中で読まれることはありません。</li>
+        <li><b>接続を許可したほかのデバイスへ</b>:
+          同じ内容が届きます。「<b>表示のみ</b>」のデバイスにも、セッションに表示される内容はすべて見えます。自分のデバイスにしたもの同士は、互いの情報とパソコンの一覧を共有します。</li>
+        <li><b>エージェントの提供元へ</b>:
+          エージェントは、あなたが書いた内容とパソコンで読んだ内容を、あなたのアカウントで、提供元の規約に従って送ります。Miniphantはこの通信に関わりません。Miniphantからエージェントをインストールすると、パソコンが提供元からダウンロードします。
+        </li>
+        <li><b>GitHubへ</b>: Macアプリは1日1回、新しいバージョンがあるか確認します。「設定 › 情報 ›
+          <b>自動で確認</b>」をオフにすると止まります。このサイトのAPKで入れたAndroidアプリは、更新をGitHubからダウンロードします。このときと、Miniphantをダウンロードするとき、GitHubにあなたのIPアドレスが伝わります。
+        </li>
+        <li><b>ウェブサイトへ</b>: リンクを開いたときと、エージェントの返答にあるウェブ上の画像の読み込みを選んだときだけ接続します。そのサイトにあなたのIPアドレスが伝わります。</li>
+        <li><b>同じネットワークの人へ</b>:
+          デバイスを登録している間とコードを表示している間は、パソコンでMiniphantが動いていることが分かります。「<b>近くのデバイスを探す</b>」がオンの間は、パソコンの名前、Miniphantのバージョン、証明書のフィンガープリントも知らせます。最初はオフで、スマートフォンが知らせることはありません。
+        </li>
+      </ul>
+      <p>送るものは以上です。情報を販売することはなく、利用状況やクラッシュの報告もどこにも送りません。Tailscale、Google
+        Play、GitHubを使う場合、それぞれが得る情報には各社のプライバシーポリシーが適用されます。</p>
+    </section>
+
+    <section class="text">
+      <h2>Androidアプリの権限と目的</h2>
+      <p>最初の3つは、Androidが許可を求めます。許可しなくても、その機能以外は使えます。</p>
+      <ul class="list">
+        <li><b>カメラ</b>:
+          パソコンに表示したコードを読み取ります。読み取りはスマートフォンの中で行い、映像は保存も送信もしません。メッセージ用に撮った写真は、そのエージェントのパソコンに送ります。カメラを使わない場合は、リンクを貼り付けてください。
+        </li>
+        <li><b>通知</b>: エージェントが回答を待っていることや、完了したことを知らせます。</li>
+        <li><b>ローカルネットワーク</b>（Android 17以降）: 同じネットワークのパソコンに接続します。Tailscale経由なら不要です。</li>
+        <li><b>インターネットとネットワークの状態</b>: パソコンに接続し、ネットワークが変わったら接続し直します。</li>
+        <li><b>バックグラウンドと再起動後の動作</b>: アプリを閉じていても質問が届くように、パソコンとの接続を保ちます。その間、Androidが通知を表示します。</li>
+        <li><b>指紋、顔、画面ロック</b>: 「<b>アプリをロック</b>」をオンにしたときだけ使います。確認はAndroidが行い、アプリには結果だけが伝わります。</li>
+        <li><b>アプリのインストール</b>（このサイトのAPKのみ）: アプリ自身を更新します。最初に許可を求めます。</li>
+      </ul>
+      <p>位置情報、マイク、連絡先、すべてのファイルへのアクセスは求めません。写真とファイルは、あなたが選んだものだけを受け取ります。</p>
+    </section>
+
+    <section class="text">
+      <h2>MacとLinuxのアプリの権限と目的</h2>
+      <ul class="list">
+        <li><b>Mac</b>: 通知と、ほかのパソコンに接続するためのローカルネットワークを使います。エージェントとシェルはあなたの権限で動くため、それらがフォルダを開くとmacOSが許可を求めることがあります。</li>
+        <li><b>Linux</b>:
+          Flatpakは、ネットワークとSSHエージェントを使います。ホームフォルダは、選んだ通知音とほかのターミナルから取り込む設定のために読みます。書き込み先は自身の設定とダウンロードフォルダです。ハブ、<code>ssh</code>、エディタはサンドボックスの外で実行します。
+        </li>
+      </ul>
+    </section>
+
+    <section class="text">
+      <h2>すべて消す方法</h2>
+      <ul class="list">
+        <li><b>スマートフォン</b>: Miniphantをアンインストールしてください。保存した内容もすべて消えます。</li>
+        <li><b>パソコンに残るスマートフォンの登録</b>: パソコンのMiniphantで「設定 ›
+          デバイス」を開き、そのスマートフォンを選んで「<b>すべてのマシンから外す</b>」を押してください。アプリがない場合は、<code>mphd
+            revoke</code>にスマートフォンの名前を付けて実行します。SSHの鍵で接続していた場合は、<code>~/.ssh/authorized_keys</code>からその行も消してください。</li>
+        <li><b>パソコンのすべて</b>: インストール手順の<a
+            href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#updating-and-removing">Updating and
+            removing</a>（英語）に従って削除し、<code>~/.mphant</code>と<code>~/.config/miniphant</code>を消してください。Macでは<code>~/Library/Application
+            Support/dev.miniphant.app</code>も消し、<code>defaults delete dev.miniphant.app</code>を実行してください。</li>
+      </ul>
+      <p>ほかの場所にコピーはないため、開発者に削除を依頼する必要はありません。エージェントの会話はエージェントのもので、そのまま残ります。</p>
+    </section>
+
+    <section class="text">
+      <h2>問い合わせ</h2>
+      <p>Miniphantは<a href="https://github.com/shohei81">shohei81</a>が開発するオープンソースのアプリです。ここに書いた内容はすべて<a
+          href="https://github.com/shohei81/miniphant">コード</a>で確かめられます。プライバシーについての質問は、メール（<a
+          href="mailto:contact@shohei81.dev">contact@shohei81.dev</a>）か<a
+          href="https://github.com/shohei81/miniphant/issues">GitHubのIssue</a>で送ってください。Issueは誰でも読めるため、名前、アドレス、秘密の情報は書かないでください。
+      </p>
+      <p>セキュリティの問題や公開したくない内容は、メールか<a
+          href="https://github.com/shohei81/miniphant/security/advisories/new">GitHubの非公開の報告</a>で送ってください。非公開の報告は、あなたと開発者だけが読めます。
+      </p>
+      <p>保存する内容や送る内容が変わるときは、このページと上の日付を更新します。</p>
+    </section>
+
+  </main>
+
+  <footer class="foot">
+    <nav aria-label="Miniphantについて">
+      <a href="./">Miniphant</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/security.md">セキュリティ（英語）</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">インストール手順（英語）</a>
+      <a href="https://github.com/shohei81/miniphant/commits/main/site/privacy.ja.html">このページの変更履歴</a>
+    </nav>
+  </footer>
+
+</body>
+
+</html>

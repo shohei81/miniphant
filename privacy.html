@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy of Miniphant</title>
+  <meta name="description"
+    content="What Miniphant keeps on your phone and your computers, what goes to whom, what each permission is for, and how to have it all gone.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://shohei81.github.io/miniphant/privacy.html">
+  <link rel="alternate" hreflang="en" href="https://shohei81.github.io/miniphant/privacy.html">
+  <link rel="alternate" hreflang="ja" href="https://shohei81.github.io/miniphant/privacy.ja.html">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <header class="bar">
+    <a class="brand" href="./"><img src="icon.png" width="28" height="28" alt="">Miniphant</a>
+    <nav aria-label="Main">
+      <a href="privacy.ja.html" lang="ja" hreflang="ja">日本語</a>
+      <a href="https://github.com/shohei81/miniphant">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="policy">
+
+    <section class="text">
+      <h1>Privacy policy</h1>
+      <p class="lead">Miniphant has no server and no account. What you do in it stays between your own devices and
+        computers, and none of it reaches the people who make Miniphant.</p>
+      <p>This is about the Miniphant apps for Android, Mac and Linux, and about the hub: the part that runs on your
+        computer, <code>mphd</code> with its command <code>mph</code>. They contain no advertising, no analytics and
+        nothing that tracks you.</p>
+      <p class="fine">Last changed on 28 December 2026.</p>
+    </section>
+
+    <section class="text">
+      <h2>What is kept on your phone</h2>
+      <ul class="list">
+        <li><b>What lets it into your computers.</b> The logins, the phone’s own key, the list of your devices, and for
+          SSH the host, the user, your keys and a password you chose to keep. These files are encrypted with a key of
+          the Android Keystore.</li>
+        <li><b>What you set and wrote.</b> Settings, the folders and agents you started last, prompts you keep, and
+          messages you have not sent, with copies of the files attached to them. They lie in the app’s private storage.
+        </li>
+        <li><b>Pictures and files of messages.</b> Up to about 200 MB of them stay in the app’s cache, so that they need
+          not be fetched again. Android may clear it at any time, and so may you.</li>
+        <li><b>Conversations and terminals</b> are read from your computer when you look at them, and are not written to
+          the phone’s storage. A notification can have an agent’s question on it: Settings › Security › <b>Hide content
+            in notifications</b> leaves it out.</li>
+      </ul>
+      <p>Android’s backup and the move to a new phone leave all of this out.</p>
+    </section>
+
+    <section class="text">
+      <h2>What is kept on your computer</h2>
+      <ul class="list">
+        <li><b>By the hub</b>, in <code>~/.mphant</code>, which only your user can read: its own certificate and key;
+          the devices you let in, with their name, kind, system and when they were last connected; the folders you
+          started sessions in; and the files you attached to messages. Those are deleted after a week, while the hub
+          runs.</li>
+        <li><b>In the hub’s log</b>: which device connected, from which address and until when, and errors. On a Mac it
+          is in <code>~/Library/Logs</code>, on Linux in the system’s journal.</li>
+        <li><b>By the apps</b>: the logins of your computers, in files that only your user can read; settings, the
+          layout of windows, and messages you have not sent. On a Mac they are in <code>~/Library/Application
+            Support/dev.miniphant.app</code> and in the app’s preferences, on Linux in the app’s own data folder. If the
+          Mac app crashes, its terminal component writes a report to <code>~/.local/state/ghostty/crash</code>, which
+          stays on that Mac.</li>
+        <li><b>By your agents</b>: Claude Code, Codex and others keep their conversations themselves. The hub reads them
+          to show them to you, and does not change them.</li>
+      </ul>
+    </section>
+
+    <section class="text">
+      <h2>What goes to whom</h2>
+      <ul class="list">
+        <li><b>To your own computers</b> goes what you write, attach and press, with the device’s name, kind, system and
+          version of Miniphant. Back come your sessions, the files you open and the changes. The connection runs
+          directly between the two and is encrypted (TLS 1.3, and SSH where you chose that), so nobody in between can
+          read it.</li>
+        <li><b>To other devices you let in</b> goes the same. A device with <b>Only watch</b> sees your sessions too,
+          whatever they show. Among devices you called yours, each learns of the others and of your computers.</li>
+        <li><b>To the makers of your agents.</b> An agent sends what you write to it, and what it reads on your
+          computer, to its own provider, with your account there and by that provider’s terms. Miniphant has no part in
+          that. If you have Miniphant install an agent, your computer downloads it from its maker.</li>
+        <li><b>To GitHub.</b> The Mac app asks there once a day whether there is a newer version, and stops when you
+          turn off Settings › About › <b>Check automatically</b>. An Android app installed with the APK from this site
+          downloads its updates there. GitHub sees your network address when that happens, and when you download
+          Miniphant.</li>
+        <li><b>To a website</b> only when you ask for it: when you open a link, or load a picture from the web that an
+          agent put into its answer. The website sees your network address then.</li>
+        <li><b>To people on the same network</b> it shows that your computer runs Miniphant, while a device is paired or
+          a code is shown. While <b>Find devices nearby</b> is on, your computer also tells its name, its version of
+          Miniphant and the fingerprint of its certificate there. It is off at first, and phones never do this.</li>
+      </ul>
+      <p>That is all of it. Nothing is sold, and no reports of use or of crashes are sent to anybody. If you use
+        Tailscale, Google Play or GitHub with Miniphant, their own privacy policies apply to what they learn.</p>
+    </section>
+
+    <section class="text">
+      <h2>What the Android app may do, and why</h2>
+      <p>Android asks you about the first three. The app works without each of them, with less.</p>
+      <ul class="list">
+        <li><b>Camera</b>: to scan the code your computer shows, on the phone itself; no picture of it is kept or sent.
+          A photo you take for a message goes to that agent’s computer. Without the camera, paste a link.</li>
+        <li><b>Notifications</b>: to tell you that an agent waits or is done.</li>
+        <li><b>Local network</b>, from Android 17 on: to reach your computer on the same network. Over Tailscale it is
+          not needed.</li>
+        <li><b>Internet and state of the network</b>: to reach your computers, and to connect again when the network
+          changes.</li>
+        <li><b>Running in the background and after a restart</b>: to stay connected to your computers, so that a
+          question reaches you while the app is closed. Android shows a notification for as long as it does.</li>
+        <li><b>Fingerprint, face or screen lock</b>: only if you turn on <b>Lock the app</b>. Android checks it, and the
+          app hears no more than yes or no.</li>
+        <li><b>Installing apps</b>, only in the APK from this site: to update itself. You are asked before the first
+          time.</li>
+      </ul>
+      <p>The app does not ask for your location, microphone, contacts or all your files. Of photos and files it gets
+        those you choose.</p>
+    </section>
+
+    <section class="text">
+      <h2>What the Mac and Linux apps may do, and why</h2>
+      <ul class="list">
+        <li><b>Mac</b>: notifications, and the local network to reach your other computers. Agents and shells run there
+          with your rights, so macOS can ask about a folder that one of them opens.</li>
+        <li><b>Linux</b>: the Flatpak may use the network and your SSH agent, read your home folder for sounds you
+          choose and for settings you import from other terminals, write to its own settings and your downloads, and run
+          the hub, <code>ssh</code> and your editor outside of its sandbox.</li>
+      </ul>
+    </section>
+
+    <section class="text">
+      <h2>How to have it all gone</h2>
+      <ul class="list">
+        <li><b>On the phone</b>: uninstall Miniphant. All it kept there goes with it.</li>
+        <li><b>On your computer, what it knows of the phone</b>: open Settings › Devices, choose the phone, then
+          <b>Remove from everywhere</b>. Without an app, run <code>mphd revoke</code> with the phone’s name. If the
+          phone signed in with a key over SSH, also delete its line from <code>~/.ssh/authorized_keys</code>.
+        </li>
+        <li><b>On your computer, all of it</b>: follow <a
+            href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#updating-and-removing">Updating and
+            removing</a> in the install guide, then delete <code>~/.mphant</code> and <code>~/.config/miniphant</code>.
+          On a Mac also delete <code>~/Library/Application Support/dev.miniphant.app</code> and run <code>defaults
+            delete dev.miniphant.app</code>.</li>
+      </ul>
+      <p>There is no copy anywhere else that we could delete for you. Your agents’ conversations are theirs, and stay.
+      </p>
+    </section>
+
+    <section class="text">
+      <h2>Questions</h2>
+      <p>Miniphant is made by <a href="https://github.com/shohei81">shohei81</a> and is open source, so all of this can
+        be read <a href="https://github.com/shohei81/miniphant">in its code</a>. Ask about privacy by mail to <a
+          href="mailto:contact@shohei81.dev">contact@shohei81.dev</a> or in <a
+          href="https://github.com/shohei81/miniphant/issues">an issue on GitHub</a>. Everybody can read issues, so
+        leave out names, addresses and anything secret there.</p>
+      <p>To report a security problem, or anything that should not be public, write a mail or <a
+          href="https://github.com/shohei81/miniphant/security/advisories/new">a private report on GitHub</a>, which
+        only you and the maintainer see.</p>
+      <p>When Miniphant changes what it keeps or sends, this page changes with it, and the date at the top.</p>
+    </section>
+
+  </main>
+
+  <footer class="foot">
+    <nav aria-label="More about Miniphant">
+      <a href="./">Miniphant</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/security.md">Security</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">Install guide</a>
+      <a href="https://github.com/shohei81/miniphant/commits/main/site/privacy.html">Earlier versions of this page</a>
+    </nav>
+  </footer>
+
+</body>
+
+</html>
