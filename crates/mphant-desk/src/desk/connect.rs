@@ -45,6 +45,10 @@ pub(super) struct Invite {
     /// them after the first.
     others: Vec<String>,
     state: InviteState,
+    /// The app's page has the place of the code.
+    app: bool,
+    /// The guide in the settings asked for it, and is there again after it.
+    for_guide: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -155,6 +159,7 @@ impl Desk {
                 invite.quiet_since = Instant::now();
                 invite.others = Vec::new();
                 invite.asks = asks;
+                invite.app = false;
                 invite.state = InviteState::Connected {
                     name,
                     kind,
@@ -361,9 +366,25 @@ impl Desk {
             ends: None,
             others: Vec::new(),
             state: InviteState::Preparing,
+            app: false,
+            for_guide: false,
         });
         self.ask_invite(&mut invite, out);
         self.over = Some(Over::Invite(invite));
+    }
+
+    /// `device.add` for the guide in the settings: once the sheet is closed, it
+    /// leads back there with [`Effect::Settings`].
+    pub fn add_phone_for_guide(&mut self) -> Response {
+        let response = self.run("device.add");
+        if let Some(Over::Invite(invite)) = &mut self.over {
+            invite.for_guide = true;
+        }
+        response
+    }
+
+    pub(super) fn is_for_guide(&self) -> bool {
+        matches!(&self.over, Some(Over::Invite(invite)) if invite.for_guide)
     }
 
     fn ask_invite(&mut self, invite: &mut Invite, out: &mut Vec<Effect>) {
@@ -421,6 +442,7 @@ impl Desk {
             invite.quiet_since = Instant::now();
         }
         let action = match key.code {
+            Code::Esc | Code::Enter if invite.app => Some(SheetAction::App),
             Code::Esc if asks => Some(SheetAction::NotNow),
             Code::Esc => Some(SheetAction::Close),
             Code::Enter => match invite.state {
@@ -433,6 +455,9 @@ impl Desk {
             Code::Char('c') if key.ctrl => Some(SheetAction::Close),
             _ => match key.text() {
                 Some('q') => Some(SheetAction::Close),
+                Some('a') => Some(SheetAction::App),
+                // The buttons of these are not on show.
+                _ if invite.app => None,
                 Some('n') if asks => Some(SheetAction::NotNow),
                 Some('n') => Some(SheetAction::NewCode),
                 Some('c' | 'y') => Some(SheetAction::CopyLink),
@@ -474,8 +499,8 @@ impl Desk {
             }
         };
         match action {
-            SheetAction::Close => return self.close_invite(&invite, out),
-            SheetAction::Reach => {
+            SheetAction::Close if !invite.for_guide => return self.close_invite(&invite, out),
+            SheetAction::Close | SheetAction::Reach => {
                 self.close_invite(&invite, out);
                 return out.push(Effect::Settings);
             }
@@ -485,6 +510,9 @@ impl Desk {
                     self.say(self.tr("Link copied", "リンクをコピーしました"), false);
                     out.push(Effect::Copy(link.clone()));
                 }
+            }
+            SheetAction::App => {
+                invite.app = !invite.app && !matches!(invite.state, InviteState::Connected { .. });
             }
             SheetAction::Give => self.give(&mut invite, out),
             SheetAction::NotNow => invite.asks = None,
@@ -513,6 +541,7 @@ impl Desk {
             machine: invite.name.clone(),
             state,
             control: invite.control,
+            app: invite.app,
         }))
     }
 

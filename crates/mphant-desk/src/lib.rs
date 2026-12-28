@@ -35,6 +35,7 @@
 
 pub mod anywhere;
 mod clock;
+pub mod code;
 pub mod command;
 pub mod config;
 mod desk;
@@ -1089,6 +1090,9 @@ pub enum SheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
+    /// `a`: the page with the app takes the place of the code, for a phone without
+    /// it. Again, or `<Esc>` or `<CR>`: the code is back.
+    App,
     /// `1` … and `<CR>`: this answer of [`Sheet::End`], from 0.
     Answer { index: u32 },
 }
@@ -2056,6 +2060,8 @@ pub struct InviteSheet {
     pub state: InviteState,
     /// The device may type and start sessions, not only watch.
     pub control: bool,
+    /// The one code on show is the app's page.
+    pub app: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

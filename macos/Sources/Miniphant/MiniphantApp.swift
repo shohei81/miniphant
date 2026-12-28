@@ -168,11 +168,14 @@ private struct Shell: View {
         .overlay {
             if case .invite(let invite) = sheet {
                 Scrim { desk.click(.away) }
-                InviteSheetView(
-                    sheet: invite,
-                    isThisMac: invite.machine == model.localConnection?.name
-                ) { desk.click(.sheet(action: $0)) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { window in
+                    InviteSheetView(
+                        sheet: invite,
+                        isThisMac: invite.machine == model.localConnection?.name,
+                        room: window.size.height
+                    ) { desk.click(.sheet(action: $0)) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 .ignoresSafeArea()
             }
             if case .end(let ending) = sheet {

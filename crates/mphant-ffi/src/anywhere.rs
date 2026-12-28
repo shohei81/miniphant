@@ -62,6 +62,19 @@ pub fn invited_from(on_tailscale: bool, elsewhere: Option<String>, japanese: boo
     desk::invited_from(on_tailscale, elsewhere.as_deref(), japanese)
 }
 
+/// The side of the white tile a code `modules` wide stands on: `most`, or less
+/// where there is no `room` for that. `scale` is how many pixels a point has.
+#[uniffi::export]
+pub fn code_tile(most: f64, room: f64, modules: u32, scale: f64) -> f64 {
+    mphant_desk::code::code_tile(most, room, modules, scale)
+}
+
+/// The side of one module on a tile, in pixels of the screen.
+#[uniffi::export]
+pub fn code_module(tile: f64, modules: u32, scale: f64) -> u32 {
+    mphant_desk::code::code_module(tile, modules, scale)
+}
+
 /// Where a phone gets Tailscale.
 #[uniffi::export]
 pub fn tailscale_page() -> String {

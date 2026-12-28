@@ -612,15 +612,17 @@ machine; before that a quiet line says what is missing. A sign-in or an
 installation is a popup of 640 in the middle of the window, titled *Sign in to
 Grok*; it goes when the program ends, and `⌃w c` closes it.
 
-**Add a phone or computer** is a sheet of 440, on a Mac 720 high, over a scrim, 24 inside,
-of the same size in each of its states. *Waiting*: the code, about 240 wide so
+**Add a phone or computer** is a sheet of 440 × 640 over a scrim, 24 inside, of the
+same size in each of its states. In a lower window it leaves 12 above and below, and
+only the code shrinks, down to 3 pixels of the screen a square: at 600 all is in sight. *Waiting*: the code, about 240 wide so
 that each of its squares is a whole number of device pixels, on a white tile
 with 20 around it, radius 16: black on white in every theme, since cameras
 want it so. Under it what to do, 14 in the middle, and `Works once, for 10
-minutes`, 12; a card with May type | Only watch; the button that copies the
-link; a card with a small code of the page the app is on, for a phone without it;
-one quiet line that says from where the code works, with *Use from anywhere*,
-which opens that page of the settings. *Connected*: the device's
+minutes`, 12; a card with *No app on the phone yet?* and *Get the app* (`a`), and
+May type | Only watch; the button that copies the link; one quiet line that says from where the code works, with *Use from anywhere*,
+which opens that page of the settings. Opened from there, the sheet closes to it.
+*Get the app* puts the code of the app's page in the place of the other, so that there
+is never more than one to scan; *Connect the phone* (`⏎`) brings that back. *Connected*: the device's
 icon at 28 in a tile of 56, its name, and a card with the machines it has.
 Then the sheet asks *Is it yours?*, 14 semibold, under it which machines it
 then gets, now and later, *Only studio* (`esc`) and *It is mine* (`⏎`), or

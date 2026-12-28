@@ -19,8 +19,12 @@ table: the one of the screen counts.
 | Only watch | 表示のみ |
 | Copy link for a computer | パソコン用のリンクをコピー |
 | Link copied | リンクをコピーしました |
-| No Miniphant on the phone yet? | スマートフォンにMiniphantがない場合 |
-| Scan this one first. It opens the page with the app. | 先にこちらを読み取ってください。アプリのページが開きます。 |
+| No app on the phone yet? | アプリがない場合 |
+| Get the app | アプリを入手 |
+| Get Miniphant on the phone | スマートフォンにMiniphantを入れる |
+| Point the phone's camera here. It opens the page with the app. | スマートフォンのカメラでこのコードを読み取ると、アプリのページが開きます。 |
+| Install it there, then connect the phone. | インストールしてから、接続に進みます。 |
+| Connect the phone | 接続に進む |
 | Works at home, on the same network | 自宅で使えます（同じネットワーク） |
 | Works at home, and from anywhere once Tailscale is on the phone too | 自宅で使えます。スマートフォンにもTailscaleを入れると、どこからでも使えます |
 | Use from anywhere | どこからでも使う |

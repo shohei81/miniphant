@@ -686,7 +686,7 @@ struct SettingsRows {
             if let tailscale { NSWorkspace.shared.open(tailscale) }
         case .addPhone:
             model.settings = nil
-            desk.run("device.add")
+            desk.addPhoneForGuide()
         case .code: break
         }
     }

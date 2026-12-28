@@ -908,6 +908,9 @@ pub enum DeskSheetAction {
     Control,
     /// `r`: opens the settings, for how this machine is reached.
     Reach,
+    /// `a`: the page with the app takes the place of the code, for a phone without
+    /// it. Again, or `<Esc>` or `<CR>`: the code is back.
+    App,
     /// `1` … and `<CR>`: this answer of [`DeskSheet::End`], from 0.
     Answer { index: u32 },
 }
@@ -1826,6 +1829,8 @@ pub struct DeskInviteSheet {
     pub state: DeskInviteState,
     /// The device may type and start sessions, not only watch.
     pub control: bool,
+    /// The one code on show is the app's page.
+    pub app: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -3128,6 +3133,12 @@ impl Desk {
     /// Runs a command by its name, for menus and buttons.
     pub fn run(&self, command: String) -> DeskResponse {
         self.desk().run(&command)
+    }
+
+    /// `device.add` from the guide in the settings: closed, the sheet leads back
+    /// there with [`DeskEffect::Settings`].
+    pub fn add_phone_for_guide(&self) -> DeskResponse {
+        self.desk().add_phone_for_guide()
     }
 
     pub fn click(&self, click: DeskClick) -> DeskResponse {

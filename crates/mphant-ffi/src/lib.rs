@@ -43,7 +43,9 @@ mod usage;
 mod words;
 
 #[cfg(feature = "desktop")]
-pub use anywhere::{anywhere, anywhere_button, app_page, invited_from, tailscale_page};
+pub use anywhere::{
+    anywhere, anywhere_button, app_page, code_module, code_tile, invited_from, tailscale_page,
+};
 pub use chat::{
     ChatBlock, StepLine, agent_icon, chat_blocks, duration_text, file_icon, step_icon, step_lines,
     steps_summary,

@@ -125,6 +125,12 @@ impl App {
         });
     }
 
+    /// Lets a phone in; the sheet leads back to the guide.
+    pub fn add_phone_for_guide(self: &Rc<Self>) {
+        let response = self.desk.borrow_mut().add_phone_for_guide();
+        self.respond(response);
+    }
+
     /// Runs `command` in a new shell on this computer, if one can be had.
     pub fn run_here(self: &Rc<Self>, command: String) -> bool {
         let response = self.desk.borrow_mut().run_here(command);

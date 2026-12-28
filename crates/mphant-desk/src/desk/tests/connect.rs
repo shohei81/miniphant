@@ -184,6 +184,52 @@ fn proves(app: &mut App, name: &str, machines: &[&str]) {
 }
 
 #[test]
+fn one_code_is_on_show_and_the_apps_page_only_when_asked_for() {
+    let mut app = with_code();
+    assert!(!sheet(&app).app);
+    assert_eq!(app.keys("a"), []);
+    assert!(sheet(&app).app);
+    assert_eq!(app.keys("w"), [], "what is not on show does nothing");
+    assert_eq!(app.keys("<Esc>"), [], "the pairing code is back, unused");
+    assert!(!sheet(&app).app);
+    app.keys("a");
+    assert_eq!(app.keys("<CR>"), []);
+    assert!(!sheet(&app).app);
+    // A phone that came meanwhile is what counts.
+    app.keys("a");
+    added(&mut app, "Pixel", Some(10));
+    assert!(!sheet(&app).app);
+}
+
+#[test]
+fn asked_for_by_the_guide_it_leads_back_there() {
+    let for_guide = || {
+        let mut app = App::on(lab("7"), Typing::Normal);
+        let response = app.desk.add_phone_for_guide();
+        assert_eq!(response.effects, [invite(1, true)]);
+        app.take(response);
+        invited(&mut app, 1, 10);
+        app
+    };
+    let mut app = for_guide();
+    assert_eq!(app.keys("<Esc>"), [close(10), Effect::Settings]);
+    assert_eq!(app.shown().sheet, None);
+    let mut app = for_guide();
+    assert_eq!(app.clicks(Click::Away), [close(10), Effect::Settings]);
+    // Also once the phone is in, and after another code.
+    let mut app = for_guide();
+    app.keys("n");
+    invited(&mut app, 2, 11);
+    added(&mut app, "Pixel", Some(11));
+    app.keys("<Esc>");
+    if app.shown().sheet.is_some() {
+        assert_eq!(app.keys("<Esc>"), [Effect::Settings]);
+    }
+    // Opened from anywhere else, it just closes.
+    assert_eq!(with_code().keys("<Esc>"), [close(10)]);
+}
+
+#[test]
 fn with_one_computer_the_question_names_what_comes_later() {
     let mut app = with_code();
     proves(&mut app, "Pixel", &["mac"]);

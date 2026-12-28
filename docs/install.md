@@ -200,9 +200,8 @@ both. [reach.md](reach.md) says more.
 2. On the computer, choose **Add a phone** in the sidebar (Space, `m`, `d` with
    Vim's keys), or Settings › Devices › **Add a phone or computer**. It shows a code.
 3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
-   phone asks whether Miniphant may use the local network, allow it. A phone
-   without the app scans the small code below it first, which opens the page with
-   the app.
+   phone asks whether Miniphant may use the local network, allow it. For a phone
+   without the app, choose **Get the app** first: that code opens the page with it.
 
 <p align="center">
 <picture>

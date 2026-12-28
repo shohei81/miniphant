@@ -137,6 +137,7 @@ impl Desk {
             return self.respond(true, out);
         }
         let was_over = self.over.is_some();
+        let for_guide = self.is_for_guide();
         self.interrupt(&mut out);
         if let Click::Window { window, .. }
         | Click::Text { window, .. }
@@ -237,6 +238,7 @@ impl Desk {
             Click::Attach { .. } => self.attach(&mut out),
             Click::Detach { index, .. } => self.detach(index),
             Click::Away if !was_over => self.leave_popup(),
+            Click::Away if for_guide => out.push(Effect::Settings),
             Click::Pick { .. }
             | Click::Strip { .. }
             | Click::Sheet { .. }

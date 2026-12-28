@@ -107,7 +107,7 @@ pub fn help(app: &Rc<App>, step: &str) {
         "sign-in" => AnywhereHelp::SignIn,
         "phone" => {
             app.close_settings();
-            return app.run("device.add");
+            return app.add_phone_for_guide();
         }
         _ => return,
     };

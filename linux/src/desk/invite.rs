@@ -1,10 +1,11 @@
 //! The sheet that lets a phone or another computer in: a code to scan, what
 //! the device may do and which machines it gets, then what came of it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
 use mphant_desk::anywhere::{APP, invited_from};
+use mphant_desk::code::{code_module, code_tile};
 use mphant_desk::{InviteQuestion, InviteState, InvitedMachine, InvitedState, SheetAction};
 use mphant_protocol::login::Invitation;
 
@@ -20,6 +21,8 @@ pub struct InviteSheet {
     shown: RefCell<Option<mphant_desk::InviteSheet>>,
     /// The last code, which stays on show, faded, once it is out of date.
     last: RefCell<String>,
+    /// The height of the window it is laid out for.
+    room: Cell<i32>,
     on_act: std::rc::Rc<Callback<dyn Fn(Option<SheetAction>)>>,
 }
 
@@ -46,6 +49,7 @@ impl InviteSheet {
             body,
             shown: RefCell::new(None),
             last: RefCell::default(),
+            room: Cell::new(0),
             on_act: std::rc::Rc::default(),
         };
         super::on_ground(&sheet.root, scroller.upcast_ref(), {
@@ -64,11 +68,15 @@ impl InviteSheet {
         *self.on_act.borrow_mut() = Some(Box::new(action));
     }
 
-    /// `is_here`: the code leads to this computer.
-    pub fn show(&self, sheet: Option<&mphant_desk::InviteSheet>, is_here: bool) {
-        if self.shown.borrow().as_ref() == sheet {
+    /// `is_here`: the code leads to this computer. `room` is the height of the
+    /// window.
+    pub fn show(&self, sheet: Option<&mphant_desk::InviteSheet>, is_here: bool, room: i32) {
+        let before = self.room.replace(room);
+        let same_room = sheet.is_none() || height(before) == height(room);
+        if same_room && self.shown.borrow().as_ref() == sheet {
             return;
         }
+        self.body.set_height_request(height(room));
         self.shown.replace(sheet.cloned());
         self.root.set_visible(sheet.is_some());
         widgets::clear(&self.body);
@@ -76,7 +84,14 @@ impl InviteSheet {
             self.last.take();
             return;
         };
-        let title = tr("Add a phone or computer", "スマートフォンやパソコンを追加");
+        let title = if sheet.app {
+            tr(
+                "Get Miniphant on the phone",
+                "スマートフォンにMiniphantを入れる",
+            )
+        } else {
+            tr("Add a phone or computer", "スマートフォンやパソコンを追加")
+        };
         widgets::name(&self.body, title);
         let head = widgets::hbox(8);
         head.add_css_class("invite-head");
@@ -102,6 +117,7 @@ impl InviteSheet {
                     None => self.done(),
                 }
             }
+            _ if sheet.app => self.app_page(),
             _ => self.code(sheet, is_here),
         }
     }
@@ -133,8 +149,8 @@ impl InviteSheet {
             InviteState::Failed { problem } => (problem.clone(), String::new()),
             _ => (
                 tr(
-                    "Open Miniphant or the camera on the phone and point it here.",
-                    "スマートフォンのMiniphantかカメラで、このコードを読み取ってください。",
+                    "Open Miniphant or the camera\non the phone and point it here.",
+                    "スマートフォンのMiniphantかカメラで、\nこのコードを読み取ってください。",
                 )
                 .to_owned(),
                 tr("Works once, for 10 minutes", "10分間、1回だけ使えます").to_owned(),
@@ -147,7 +163,7 @@ impl InviteSheet {
         if let InviteState::Waiting { link, .. } = &sheet.state {
             self.last.replace(link.clone());
         }
-        let code = qr_code(&self.last.borrow());
+        let code = self.large_code(&self.last.borrow());
         let is_open = matches!(sheet.state, InviteState::Waiting { .. });
         code.set_opacity(if is_open { 1.0 } else { 0.08 });
         tile.set_child(Some(&code));
@@ -169,21 +185,22 @@ impl InviteSheet {
         }
         self.body.append(&tile);
 
-        let say = |text: &str, classes: &[&str]| {
-            let line = widgets::label(text, classes);
-            widgets::wrap(&line);
-            line.set_justify(gtk::Justification::Center);
-            line.set_xalign(0.5);
-            self.body.append(&line);
-        };
-        say(&words, &["body", "invite-say"]);
+        self.say(&words, &["body", "invite-say"]);
         if !small.is_empty() {
-            say(&small, &["detail"]);
+            self.say(&small, &["detail"]);
         }
 
         let group = widgets::vbox(0);
         group.add_css_class("group");
         group.add_css_class("invite-group");
+        let get = widgets::small_pill(tr("Get the app", "アプリを入手"), Pill::Normal);
+        self.acts(&get, SheetAction::App);
+        group.append(&widgets::settings_row(
+            "download",
+            tr("No app on the phone yet?", "アプリがない場合"),
+            "",
+            Some(get.upcast_ref()),
+        ));
         let title = tr("In the sessions", "セッションでできること");
         let (may, choices) = widgets::segments(
             title,
@@ -220,24 +237,6 @@ impl InviteSheet {
             self.acts(&copy, SheetAction::CopyLink);
             self.body.append(&copy);
         }
-        // For a phone without the app: small, and away from the code above.
-        let app = widgets::vbox(0);
-        app.add_css_class("group");
-        app.add_css_class("invite-group");
-        let small = small_code(APP);
-        app.append(&widgets::settings_row(
-            "download",
-            tr(
-                "No Miniphant on the phone yet?",
-                "スマートフォンにMiniphantがない場合",
-            ),
-            tr(
-                "Scan this one first. It opens the page with the app.",
-                "先にこちらを読み取ってください。アプリのページが開きます。",
-            ),
-            Some(small.upcast_ref()),
-        ));
-        self.body.append(&app);
         self.space();
         let foot = widgets::hbox(12);
         foot.add_css_class("invite-foot");
@@ -255,6 +254,52 @@ impl InviteSheet {
             foot.append(&more);
         }
         self.body.append(&foot);
+    }
+
+    /// The page with the app, in the place of the code: there is never more than
+    /// one to scan.
+    fn app_page(&self) {
+        let tile = gtk::Overlay::new();
+        tile.add_css_class("invite-code");
+        tile.set_overflow(gtk::Overflow::Hidden);
+        tile.set_halign(gtk::Align::Center);
+        tile.set_child(Some(&self.large_code(APP)));
+        self.body.append(&tile);
+        self.say(
+            tr(
+                "Point the phone's camera here.\nIt opens the page with the app.",
+                "スマートフォンのカメラでこのコードを読み取ると、\nアプリのページが開きます。",
+            ),
+            &["body", "invite-say"],
+        );
+        self.say(
+            tr(
+                "Install it there, then connect the phone.",
+                "インストールしてから、接続に進みます。",
+            ),
+            &["detail"],
+        );
+        self.space();
+        let next = tr("Connect the phone", "接続に進む");
+        let next = super::connect::keyed(next, "⏎", Pill::Primary);
+        self.acts(&next, SheetAction::App);
+        self.body.append(&next);
+    }
+
+    fn say(&self, text: &str, classes: &[&str]) {
+        let line = widgets::label(text, classes);
+        widgets::wrap(&line);
+        line.set_justify(gtk::Justification::Center);
+        line.set_xalign(0.5);
+        self.body.append(&line);
+    }
+
+    /// A QR code for a camera to read, as large as the window has room for.
+    fn large_code(&self, text: &str) -> gtk::DrawingArea {
+        let room = f64::from(height(self.room.get()) - BESIDE);
+        code_of(text, |modules, scale| {
+            code_tile(f64::from(TILE), room, modules, scale) as i32
+        })
     }
 
     fn connected(&self, control: bool, name: &str, icon: &str, machines: &[InvitedMachine]) {
@@ -392,44 +437,55 @@ fn with_icon(name: &str, text: &str) -> gtk::Button {
 /// The side of the white tile the code is on, and of a small one.
 const TILE: i32 = 280;
 const SMALL: i32 = 112;
+/// What the sheet has beside the code, from its top to its bottom.
+const BESIDE: i32 = 356;
 
-/// A QR code for a camera to read. Dark on light in either theme: not every
-/// scanner reads a code that is light on dark.
-fn qr_code(text: &str) -> gtk::DrawingArea {
-    code_of(text, TILE)
+/// How high the sheet is in a window of that height, with some of the window
+/// around it.
+fn height(room: i32) -> i32 {
+    (room - 2 * 12).clamp(0, TILE + BESIDE)
 }
 
-/// A small one of an address, on a white tile of its own.
+/// A small code of an address, on a white tile of its own.
 pub fn small_code(address: &str) -> gtk::DrawingArea {
-    let code = code_of(address, SMALL);
+    let code = code_of(address, |_, _| SMALL);
     code.add_css_class("small-code");
     code.set_valign(gtk::Align::Center);
     code
 }
 
-fn code_of(text: &str, tile: i32) -> gtk::DrawingArea {
+/// A QR code on a tile, whose side comes of its modules and the scale of the
+/// screen. Dark on light in either theme: not every scanner reads a code that is
+/// light on dark.
+fn code_of(text: &str, tile: impl Fn(u32, f64) -> i32) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    area.set_content_width(tile);
-    area.set_content_height(tile);
     area.set_accessible_role(gtk::AccessibleRole::Img);
     widgets::name(&area, tr("Code to scan", "読み取るコード"));
-    if text.is_empty() {
-        return area;
-    }
-    let Ok(code) = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L) else {
+    let scale = gtk::gdk::Display::default()
+        .and_then(|display| display.monitors().item(0))
+        .and_downcast::<gtk::gdk::Monitor>()
+        .map_or(1.0, |monitor| monitor.scale());
+    let code = Some(text).filter(|text| !text.is_empty()).and_then(|text| {
+        qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L).ok()
+    });
+    // What most codes take: the tile seldom changes when one comes.
+    let width = code.as_ref().map_or(49, qrcode::QrCode::width);
+    let tile = tile(width as u32, scale);
+    area.set_content_width(tile);
+    area.set_content_height(tile);
+    let Some(code) = code else {
         return area;
     };
-    let width = code.width();
     let dark: Vec<bool> = code
         .to_colors()
         .iter()
         .map(|c| *c == qrcode::Color::Dark)
         .collect();
     area.set_draw_func(move |area, cairo, side, _| {
-        let scale = area.scale_factor();
-        let cell = f64::from(module(width as i32, scale, tile)) / f64::from(scale);
-        let margin = ((f64::from(side) - cell * width as f64) / 2.0 * f64::from(scale)).round()
-            / f64::from(scale);
+        let scale = f64::from(area.scale_factor());
+        let side = f64::from(side);
+        let cell = f64::from(code_module(side, width as u32, scale)) / scale;
+        let margin = ((side - cell * width as f64) / 2.0 * scale).round() / scale;
         // Seams between the modules would show otherwise.
         cairo.set_antialias(gtk::cairo::Antialias::None);
         cairo.set_source_rgb(0.0, 0.0, 0.0);
@@ -444,15 +500,6 @@ fn code_of(text: &str, tile: i32) -> gtk::DrawingArea {
     area
 }
 
-/// The side of one module of a code `width` modules wide, in device pixels,
-/// a whole number of them: as large as leaves the four light modules around
-/// the code the standard asks for, without which some cameras never find it.
-fn module(width: i32, scale: i32, tile: i32) -> i32 {
-    ((tile - 2 * 20).max(tile * 3 / 4) * scale / width)
-        .min(tile * scale / (width + 2 * 4))
-        .max(1)
-}
-
 #[cfg(test)]
 mod tests {
     use mphant_protocol::login::Address;
@@ -460,13 +507,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_code_keeps_four_light_modules_on_each_side() {
-        for (width, scale) in [(21, 1), (41, 2), (49, 1), (77, 2)] {
-            for tile in [TILE, SMALL] {
-                let side = module(width, scale, tile);
-                let margin = (tile * scale - side * width) / 2;
-                assert!(side == 1 || margin >= 4 * side, "{width}");
-            }
+    fn the_sheet_fits_the_window_and_the_code_takes_what_is_left() {
+        assert_eq!(height(900), TILE + BESIDE);
+        for room in [600, 660] {
+            assert!(height(room) < room);
+            let left = f64::from(height(room) - BESIDE);
+            assert!(code_tile(f64::from(TILE), left, 49, 1.0) <= left, "{room}");
         }
     }
 

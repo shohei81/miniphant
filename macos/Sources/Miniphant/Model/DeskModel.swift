@@ -507,6 +507,8 @@ final class DeskModel {
     }
 
     func run(_ command: String) { carryOut(desk.run(command: command)) }
+    /// Lets a phone in; the sheet leads back to the guide.
+    func addPhoneForGuide() { carryOut(desk.addPhoneForGuide()) }
     func click(_ click: DeskClick) {
         if case .session = click { app.welcoming = false }
         carryOut(desk.click(click: click))

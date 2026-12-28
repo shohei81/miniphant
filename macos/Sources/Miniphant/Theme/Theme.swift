@@ -401,10 +401,12 @@ enum Size {
         let screen = NSScreen.main?.visibleFrame.height ?? 0
         return max(600, screen - 240)
     }
-    /// The most a QR code takes: enough for a phone held at arm's length.
-    static let code: CGFloat = 230
     /// The sheet with the code, the same in each of its states.
-    static let inviteSheet = CGSize(width: 440, height: 720)
+    static let inviteSheet = CGSize(width: 440, height: 642)
+    /// The white tile of its code, enough for a phone held at arm's length, and
+    /// what the sheet has beside that.
+    static let codeTile: CGFloat = 270
+    static var besideCode: CGFloat { inviteSheet.height - codeTile }
     /// The card of a machine that wants in.
     static let requestCard: CGFloat = 420
     static let badge: CGFloat = 56

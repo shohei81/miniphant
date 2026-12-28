@@ -235,7 +235,9 @@
             sheet.state = .waiting(link: link, until: .max)
             let view = NSHostingView(
                 rootView: Themed {
-                    InviteSheetView(sheet: sheet, isThisMac: true) { _ in }
+                    InviteSheetView(
+                        sheet: sheet, isThisMac: true, room: content.bounds.height
+                    ) { _ in }
                         // The shadow is there already.
                         .clipShape(RoundedRectangle(cornerRadius: Radius.panel))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

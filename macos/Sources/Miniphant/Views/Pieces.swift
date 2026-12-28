@@ -1,6 +1,7 @@
 import AppKit
 import CodeRules
 import LayoutRules
+import MphantFFI
 import SwiftUI
 
 // The pieces every screen is built from. Each has one implementation here,
@@ -840,25 +841,31 @@ struct ScrollerProbe: NSViewRepresentable {
 
 // MARK: - Codes
 
-/// A QR code for a camera to read, black for a white ground in either theme:
+/// A QR code for a camera to read with the light ground around it, black for a white ground in either theme:
 /// not every scanner reads a code that is light on dark.
 struct QRCode: View {
-    /// Rows of modules, true where one is dark. The quiet zone around them is
-    /// whoever draws the ground's.
+    /// Rows of modules, true where one is dark.
     private let modules: [[Bool]]
     private let most: CGFloat
+    /// The height there is for its tile.
+    private let room: CGFloat
     @Environment(\.displayScale) private var scale
 
-    init(text: String, most: CGFloat = Size.code) {
+    /// On a tile of at most that side.
+    init(text: String, most: CGFloat = Size.codeTile, room: CGFloat = .infinity) {
         self.most = most
+        self.room = room
         modules = qrModules(of: text)
     }
 
     var body: some View {
         // Each module is a whole number of device pixels, or some would come
         // out wider than others.
-        let count = CGFloat(max(1, modules.count))
-        let side = max(1, (most * scale / count).rounded(.down)) / scale
+        let width = UInt32(modules.count)
+        let tile = codeTile(
+            most: most, room: min(room, most), modules: width, scale: scale)
+        let count = CGFloat(max(1, width))
+        let side = CGFloat(codeModule(tile: tile, modules: width, scale: scale)) / scale
         Canvas { context, _ in
             // One path for all of them, so neighbours leave no seam.
             var dark = Path()
@@ -872,6 +879,7 @@ struct QRCode: View {
             context.fill(dark, with: .color(.black))
         }
         .frame(width: side * count, height: side * count)
+        .frame(width: tile, height: tile)
         .accessibilityLabel(L10n.now.t("QR code", "QRコード"))
     }
 }
@@ -881,8 +889,7 @@ struct SmallCode: View {
     let address: String
 
     var body: some View {
-        QRCode(text: address, most: 90)
-            .frame(width: 112, height: 112)
+        QRCode(text: address, most: 112)
             .background(.white, in: RoundedRectangle(cornerRadius: Radius.row))
             .padding(.vertical, Space.x6)
     }

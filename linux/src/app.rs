@@ -930,7 +930,7 @@ impl App {
             let mut machines = state.machines.iter();
             machines.any(|m| m.is_local() && m.name() == sheet.machine)
         });
-        ui.invite.show(invite, is_here);
+        ui.invite.show(invite, is_here, self.window.height());
         ui.ending.show(ending);
         ui.request.show(shown.request.as_ref());
         ui.asks.show(shown.asks.as_ref());

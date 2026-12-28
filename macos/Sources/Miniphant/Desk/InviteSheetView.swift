@@ -8,6 +8,8 @@ struct InviteSheetView: View {
     let sheet: DeskInviteSheet
     /// The code leads to this Mac.
     let isThisMac: Bool
+    /// The height of the window.
+    let room: CGFloat
     let act: (DeskSheetAction) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
@@ -15,7 +17,7 @@ struct InviteSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(lang.t("Add a phone or computer", "スマートフォンやパソコンを追加"))
+                Text(title)
                     .font(.system(size: 16, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
@@ -32,8 +34,10 @@ struct InviteSheetView: View {
             .frame(height: 56)
             if case .connected(let name, _, let icon, let machines, let question) = sheet.state {
                 connected(name, icon: icon, machines: machines, question: question)
+            } else if sheet.app {
+                app
             } else {
-                // A small window has not the room for all of it.
+                // Only for a window lower than the smallest code takes.
                 ScrollView { VStack(spacing: 0) { invitation } }
                     .scrollBounceBehavior(.basedOnSize)
             }
@@ -41,13 +45,21 @@ struct InviteSheetView: View {
         .foregroundStyle(theme.ink)
         .padding(.horizontal, Space.x24)
         .padding(.bottom, Space.x20)
-        .frame(width: Size.inviteSheet.width)
-        .frame(maxHeight: Size.inviteSheet.height, alignment: .top)
+        .frame(width: Size.inviteSheet.width, height: height, alignment: .top)
         .panel(floats: true)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        .accessibilityLabel(lang.t("Add a phone or computer", "スマートフォンやパソコンを追加"))
+        .accessibilityLabel(title)
     }
+
+    private var title: String {
+        sheet.app
+            ? lang.t("Get Miniphant on the phone", "スマートフォンにMiniphantを入れる")
+            : lang.t("Add a phone or computer", "スマートフォンやパソコンを追加")
+    }
+
+    /// Some of the window stays in sight around it.
+    private var height: CGFloat { min(Size.inviteSheet.height, room - 2 * Space.x12) }
 
     // MARK: - The code
 
@@ -58,6 +70,12 @@ struct InviteSheetView: View {
             .padding(.horizontal, Space.x24)
             .padding(.top, Space.x14)
         SettingsGroup {
+            GroupRow(
+                icon: Glyph.download.rawValue,
+                label: lang.t("No app on the phone yet?", "アプリがない場合")
+            ) {
+                Button(lang.t("Get the app", "アプリを入手")) { act(.app) }.buttonStyle(.pill)
+            }
             GroupRow(
                 icon: Glyph.keyboard.rawValue,
                 label: lang.t("In the sessions", "セッションでできること")
@@ -86,26 +104,6 @@ struct InviteSheetView: View {
             .buttonStyle(.pill)
             .padding(.top, Space.x14)
         }
-        // For a phone without the app: small, and away from the code above.
-        SettingsGroup {
-            HStack(spacing: Space.x12) {
-                Icon(.download).foregroundStyle(theme.secondary)
-                VStack(alignment: .leading, spacing: Space.x2) {
-                    Text(lang.t("No Miniphant on the phone yet?", "スマートフォンにMiniphantがない場合"))
-                        .text(.name)
-                    DetailText(
-                        lang.t(
-                            "Scan this one first. It opens the page with the app.",
-                            "先にこちらを読み取ってください。アプリのページが開きます。"))
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                SmallCode(address: appPage())
-            }
-            .padding(.horizontal, Space.x16)
-        }
-        .padding(.top, Space.x14)
-        .padding(.bottom, Space.x10)
         if case .waiting = sheet.state, isThisMac {
             // Right after the code was used, and never again.
             DetailText(
@@ -116,7 +114,7 @@ struct InviteSheetView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, Space.x4)
+            .padding(.top, Space.x10)
         }
         if let about {
             HStack(alignment: .firstTextBaseline, spacing: Space.x12) {
@@ -130,33 +128,55 @@ struct InviteSheetView: View {
                         .foregroundStyle(theme.accent)
                 }
             }
+            .padding(.top, Space.x4)
         }
+    }
+
+    /// The page with the app, in the place of the code: there is never more than
+    /// one to scan.
+    @ViewBuilder private var app: some View {
+        code(appPage()).modifier(CodeGround())
+        say(
+            lang.t(
+                "Point the phone's camera here.\nIt opens the page with the app.",
+                "スマートフォンのカメラでこのコードを読み取ると、\nアプリのページが開きます。"),
+            lang.t("Install it there, then connect the phone.", "インストールしてから、接続に進みます。")
+        )
+        .multilineTextAlignment(.center)
+        .padding(.top, Space.x14)
+        Spacer(minLength: 0)
+        button(lang.t("Connect the phone", "接続に進む"), .app, key: "⏎", primary: true)
+    }
+
+    /// As large as the window has room for.
+    private func code(_ text: String) -> QRCode {
+        QRCode(text: text, room: height - Size.besideCode)
     }
 
     private var tile: some View {
         ZStack {
             switch sheet.state {
             case .waiting(let link, _):
-                QRCode(text: link)
+                code(link)
             case .outOfDate:
                 // A code of nothing: the one that was here leads nowhere.
-                QRCode(text: String(repeating: "mphant://pair/", count: 9)).opacity(0.08)
+                code(Self.nothing).opacity(0.08)
                     .accessibilityHidden(true)
                 newCode
             case .failed:
+                code(Self.nothing).hidden()
                 newCode
             case .preparing, .connected:
+                // The tile seldom changes when the code comes.
+                code(Self.nothing).hidden()
                 Spinner()
             }
         }
-        // What most codes take: the tile seldom changes when one comes.
-        .frame(minWidth: 220, minHeight: 220)
-        .padding(Space.x20)
-        .background(.white, in: RoundedRectangle(cornerRadius: Radius.panel))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.panel)
-                .strokeBorder(theme.line, lineWidth: Size.line))
+        .modifier(CodeGround())
     }
+
+    /// As long as most links.
+    private static let nothing = String(repeating: "mphant://pair/", count: 9)
 
     private var newCode: some View {
         Button {
@@ -327,5 +347,18 @@ struct InviteSheetView: View {
         .padding(.vertical, Space.x8)
         .frame(minHeight: 48)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The white a code stands on, in every theme.
+private struct CodeGround: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .background(.white, in: RoundedRectangle(cornerRadius: Radius.panel))
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.panel)
+                    .strokeBorder(theme.line, lineWidth: Size.line))
     }
 }
