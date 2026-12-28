@@ -37,7 +37,8 @@ final class Notifier: NSObject {
         case answer(index: Int, words: String?)
     }
 
-    var onRespond: ((String, NotificationTarget?, Response) -> Void)?
+    /// iOS lets the app run until it returns.
+    var onRespond: ((String, NotificationTarget?, Response) async -> Void)?
     /// Whether the target is already on screen, which makes a banner redundant.
     var isInFront: ((NotificationTarget) -> Bool)?
 
@@ -155,27 +156,36 @@ final class Notifier: NSObject {
     }
 }
 
+/// With completion handlers rather than `async`: UIKit ends the app when it is
+/// told off the main thread that a response was handled, and that is where
+/// Swift calls the handler of an `async` method.
 extension Notifier: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
         let target = Self.target(of: notification.request.content.userInfo)
-        let redundant = await MainActor.run {
-            UIApplication.shared.applicationState == .active
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            let redundant =
+                UIApplication.shared.applicationState == .active
                 && target.map { isInFront?($0) == true } == true
+            done(redundant ? [] : [.banner, .list, .sound])
         }
-        return redundant ? [] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler done: @escaping () -> Void
+    ) {
         let target = Self.target(of: response.notification.request.content.userInfo)
         let id = response.notification.request.identifier
         let words = (response as? UNTextInputNotificationResponse)?.userText
-        guard let answer = Self.response(to: response.actionIdentifier, words: words) else { return }
-        await MainActor.run { onRespond?(id, target, answer) }
+        let answer = Self.response(to: response.actionIdentifier, words: words)
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            if let answer { await onRespond?(id, target, answer) }
+            done()
+        }
     }
 }

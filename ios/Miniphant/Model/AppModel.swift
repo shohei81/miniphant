@@ -148,7 +148,7 @@ final class AppModel {
             if record.off != true, record.ssh != nil { signIn(to: machine) }
         }
         notifier.onRespond = { [weak self] id, target, response in
-            self?.respond(to: id, about: target, with: response)
+            await self?.respond(to: id, about: target, with: response)
         }
         notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
         if !machines.isEmpty { Task { await notifier.requestAuthorization() } }
@@ -207,6 +207,19 @@ final class AppModel {
             MainActor.assumeIsolated { self?.sleep() }
         }
         if leaving == .invalid { sleep() }
+    }
+
+    /// Waits until `machine` is connected, for an answer given behind another
+    /// app: iOS lets this one run for it, and it may have closed its
+    /// connections before.
+    private func reach(_ machine: HubSession) async {
+        if asleep {
+            cameBack()
+            wentAway()
+        }
+        for _ in 0..<150 where machine.state != .connected {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func sleep() {
@@ -1154,7 +1167,7 @@ final class AppModel {
 
     private func respond(
         to id: String, about target: NotificationTarget?, with response: Notifier.Response
-    ) {
+    ) async {
         switch response {
         case .open, .showAll:
             plan { $0.opened(id) }
@@ -1178,25 +1191,24 @@ final class AppModel {
                         problem: String(localized: "Open Miniphant to answer"))
                 }
             }
-            Task {
-                var problem: String?
-                do {
-                    if case .changed = try await machine.answer(
-                        session: session, seen: question.seen, keys: question.choices[index].keys,
-                        text: words)
-                    {
-                        problem = String(
-                            localized:
-                                "Answer what it asks now. The question had changed, and nothing was pressed."
-                        )
-                    }
-                } catch {
+            await reach(machine)
+            var problem: String?
+            do {
+                if case .changed = try await machine.answer(
+                    session: session, seen: question.seen, keys: question.choices[index].keys,
+                    text: words)
+                {
                     problem = String(
-                        localized: "Answer again: the connection broke off before it arrived.")
+                        localized:
+                            "Answer what it asks now. The question had changed, and nothing was pressed."
+                    )
                 }
-                if let problem {
-                    plan { $0.unanswered(session: session, machine: id, problem: problem) }
-                }
+            } catch {
+                problem = String(
+                    localized: "Answer again: the connection broke off before it arrived.")
+            }
+            if let problem {
+                plan { $0.unanswered(session: session, machine: id, problem: problem) }
             }
         }
     }
