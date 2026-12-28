@@ -133,7 +133,8 @@ says() {
 }
 
 mkdir "$tmp/tools"
-for tool in sh sed cut cat tail head tar gzip mktemp mkdir cp mv chmod rm id bash dirname basename openssl grep; do
+for tool in sh sed cut cat tail head tar gzip mktemp mkdir cp mv chmod rm id bash dirname basename openssl grep \
+    dd stty; do
     ln -s "$(command -v "$tool")" "$tmp/tools/$tool"
 done
 printf '#!/bin/sh\n' >"$tmp/tools/apt-get"
@@ -153,15 +154,73 @@ says "without flatpak the last word is the command that leads to the app" 1 \
   sudo apt-get update && sudo apt-get install -y flatpak && curl -fsSL https://*/install.sh | sh -s -- --app --bin '$tmp/it'\\\\''s' --no-service" \
     --bin "$tmp/it's" --service --no-service
 
+# On a terminal it asks where the cursor is, to show how far it is, and reads the
+# answer from its input.
 cat >"$tmp/bin/flatpak" <<'EOS'
 #!/bin/sh
 echo "$*" >>"$(dirname "$0")/../flatpak"
+if [ "$1" = install ] && [ -t 2 ]; then
+    printf '\033[6n' >&2
+    if [ -t 0 ]; then
+        before=$(stty -g)
+        stty -icanon -echo
+        dd bs=1 count=7 of=/dev/null 2>/dev/null
+        stty "$before"
+    fi
+fi
 [ "$1" != info ]
 EOS
-chmod +x "$tmp/bin/flatpak"
+printf '#!/bin/sh\nexec "$@"\n' >"$tmp/bin/setsid"
+chmod +x "$tmp/bin/flatpak" "$tmp/bin/setsid"
 says "with flatpak it leads to the app, which the menu does not have yet" 0 \
     "*mphd runs as a systemd user service.*about
 700 MB*Miniphant 1.2.3 is installed.*after your next login. Until then:
 
   flatpak run dev.miniphant.Miniphant"
 grep -q "^install --user .*--bundle .*x86_64.flatpak$" "$tmp/flatpak"
+
+# The terminal says where its cursor is as often as it is asked, and somebody
+# presses Enter at each question.
+cat >"$tmp/terminal" <<'EOS'
+import os
+import pty
+import sys
+
+child, terminal = pty.fork()
+if child == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+said, answered = b"", {b"\x1b[6n": 0, b"[Y/n] ": 0}
+while True:
+    try:
+        new = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not new:
+        break
+    said += new
+    for asks, answer in ((b"\x1b[6n", b"\x1b[24;1R"), (b"[Y/n] ", b"\r")):
+        while said.count(asks) > answered[asks]:
+            answered[asks] += 1
+            os.write(terminal, answer)
+sys.stdout.buffer.write(said)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+EOS
+cat >"$tmp/shell" <<'EOS'
+# shell <where its app says that it runs> <sleep> <installer>
+sh "$3" || exit
+for _ in {1..50}; do
+    ! grep -qx "run dev.miniphant.Miniphant" "$1" || exit 0
+    "$2" 0.1
+done
+exit 1
+EOS
+python=$(command -v python3)
+sleep=$(command -v sleep)
+: >"$tmp/flatpak"
+if ! env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_DATA_DIRS SYSTEM=Linux MACHINE=x86_64 \
+    DISPLAY=:0 HOME="$tmp/ann" PATH="$tmp/bin:$tmp/tools" \
+    "$python" "$tmp/terminal" bash "$tmp/shell" "$tmp/flatpak" "$sleep" "$here/../packaging/install.sh" >"$tmp/said"; then
+    printf 'FAIL Enter opens the app after Flatpak drew on the terminal\nit said:\n%s\n' "$(cat -v "$tmp/said")" >&2
+    exit 1
+fi
+echo "ok Enter opens the app after Flatpak drew on the terminal"

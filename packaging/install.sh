@@ -446,10 +446,11 @@ again() {
 }
 
 # with_flatpak <argument>...: flatpak, which otherwise remarks on the menu not
-# showing its apps yet. The end of this script says that.
+# showing its apps yet. The end of this script says that. It reads from $keys.
+keys=/dev/null
 with_flatpak() {
     XDG_DATA_DIRS="$exports:/var/lib/flatpak/exports/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
-        flatpak "$@" </dev/null
+        flatpak "$@" <"$keys"
 }
 
 # install_flatpak: the app on Linux; $missing says how to get it when it could
@@ -500,8 +501,10 @@ docs/packaging.md in $repo says how to build it."
         say "Installing the app. Flatpak also fetches the GNOME runtime it runs on, once: about"
         say "700 MB, and 2.5 GB on the disk. That takes some minutes."
     fi
-    # Flatpak shows how far it is on a terminal, and names each part otherwise.
-    if [ -t 2 ]; then quiet=; else quiet=--noninteractive; fi
+    # Flatpak shows how far it is on a terminal, and names each part otherwise. It
+    # asks the terminal where the cursor is: what it does not read of the answers
+    # would stand before the answer to our next question.
+    if attended; then quiet='' keys=/dev/tty; else quiet=--noninteractive; fi
     # The runtime comes from Flathub.
     if with_flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
         with_flatpak install --user $quiet -y --bundle "$work/$bundle" >&2; then
