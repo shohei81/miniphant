@@ -11,8 +11,8 @@ use futures_util::future::join_all;
 use mphant_protocol::Changes;
 use tokio::process::Command;
 
-use crate::trees;
 use crate::worktree::git_in;
+use crate::{start, trees};
 
 /// How long a folder's reading stands. A busy agent's session
 /// changes many times a second; a branch switched meanwhile shows on
@@ -170,13 +170,12 @@ pub async fn place(cwd: &str) -> Option<Place> {
 
 /// Runs `git` in `cwd`, to read only.
 async fn ask_git(cwd: &str, args: &[&str]) -> Option<Output> {
-    Command::from(git_in(Path::new(cwd)))
-        .args(args)
+    let mut git = Command::from(git_in(Path::new(cwd)));
+    git.args(args)
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()
+        .kill_on_drop(true);
+    start::output(&mut git).await.ok()
 }
 
 /// The folder of the repository whose `--git-common-dir` is `common`, and what

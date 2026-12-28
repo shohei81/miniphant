@@ -21,6 +21,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use super::{Known, isolate, tagged_window, with_effort};
+use crate::start;
 
 /// The most of an answer that is read. omp's two hundred models are 80 kB.
 const MOST: u64 = 8 << 20;
@@ -149,7 +150,7 @@ impl Asked<'_> {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         isolate(&mut command);
-        let mut child = command.spawn().ok()?;
+        let mut child = start::spawn(&mut command).await.ok()?;
         let group = i32::try_from(child.id()?).ok()?;
         let mut stdin = child.stdin.take()?;
         let (stdout, stderr) = (child.stdout.take()?, child.stderr.take()?);

@@ -19,7 +19,7 @@ use super::said::{Asked, Env, Models, Said, opencode_effort};
 use super::uses::Listed;
 use super::{KNOWN, Known, isolate, plain, set_up_command};
 use crate::refusal::Refused;
-use crate::{files, transcript};
+use crate::{files, start, transcript};
 
 /// How long an answer waits for what is being asked.
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -567,10 +567,11 @@ async fn environment(shell: &str) -> Env {
         ])
         .env("SHELL", shell)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     isolate(&mut command);
-    let said = match timeout(SHELL_START, command.output()).await {
+    let said = match timeout(SHELL_START, start::output(&mut command)).await {
         Ok(Ok(output)) => output.stdout,
         _ => return Env::own(),
     };

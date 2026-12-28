@@ -513,3 +513,22 @@ async fn the_second_opencode_is_not_asked_for_models() {
     assert!(!program.with_extension("asked").exists());
     fs::remove_dir_all(program.parent().unwrap()).unwrap();
 }
+
+#[tokio::test]
+async fn a_harness_that_an_update_is_writing_is_there() {
+    let program = stand_in("updates", "codex", "echo codex-cli 1.2.3");
+    let env = Env::own();
+    let asked = Asked {
+        program: &program,
+        env: &env,
+        limit: Duration::from_secs(20),
+    };
+    let update = fs::OpenOptions::new().append(true).open(&program).unwrap();
+    let writes = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(update);
+    };
+    let (version, ()) = tokio::join!(asked.version(), writes);
+    assert_eq!(version.as_deref(), Some("1.2.3"));
+    fs::remove_dir_all(program.parent().unwrap()).unwrap();
+}

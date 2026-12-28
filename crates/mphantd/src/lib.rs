@@ -27,6 +27,7 @@ mod refusal;
 mod search;
 mod seen;
 mod serve;
+mod start;
 mod status;
 mod terminals;
 mod transfer;

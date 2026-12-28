@@ -25,8 +25,8 @@ use tokio::time::timeout;
 use crate::agents::{Env, isolate};
 use crate::git::repository;
 use crate::refusal::{self, Refused, refuse};
-use crate::store;
 use crate::worktree::{git_in, is_git};
+use crate::{start, store};
 
 /// Says that the hub made the tree, and which branch it made for it.
 const MARK: &str = "miniphant";
@@ -115,7 +115,7 @@ impl Git {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         isolate(&mut git);
-        let mut child = git.spawn().with_context(refusal::no_git)?;
+        let mut child = start::spawn(&mut git).await.with_context(refusal::no_git)?;
         let mut stdout = child.stdout.take().context("git's output")?;
         let mut stderr = child.stderr.take().context("git's output")?;
         let (mut out, mut err) = (Vec::new(), Vec::new());

@@ -15,8 +15,8 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::refusal::refuse;
-use crate::store;
 use crate::worktree::in_repository;
+use crate::{start, store};
 
 /// The most folders proposed for a new session.
 const MAX_KNOWN: usize = 500;
@@ -188,14 +188,15 @@ async fn ask(limit: Duration, path: &OsStr, name: &str, args: &[&str]) -> String
     let Some(program) = program(path, name) else {
         return String::new();
     };
-    let run = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .env("PATH", path)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    match timeout(limit, run).await {
+        .kill_on_drop(true);
+    match timeout(limit, start::output(&mut command)).await {
         Ok(Ok(output)) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).into_owned()
         }

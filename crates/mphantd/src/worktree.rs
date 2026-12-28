@@ -11,10 +11,11 @@ use std::iter;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
 use crate::refusal::{self, Refused, refuse};
+use crate::start;
 use anyhow::{Context, Result, bail};
 use mphant_protocol::{
     Changes, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, Hunk, MAX_FILE_BYTES,
@@ -344,13 +345,12 @@ fn kind_of(path: &Path) -> (FileKind, Option<u64>) {
 /// the repository `folder` is in. `None` when it cannot tell, as outside one.
 fn ignored<'a>(folder: &Path, paths: impl Iterator<Item = &'a OsStr>) -> Option<HashSet<OsString>> {
     let run = || -> Option<Vec<u8>> {
-        let mut child = git_in(folder)
-            .args(["check-ignore", "-z", "--stdin"])
+        let mut git = git_in(folder);
+        git.args(["check-ignore", "-z", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
+            .stderr(Stdio::null());
+        let mut child = start::spawn_now(&mut git).ok()?;
         let mut stdin = child.stdin.take()?;
         let mut asked = Vec::new();
         for path in paths {
@@ -440,10 +440,9 @@ fn git(cwd: &str, index: Option<&Path>, args: &[&str]) -> Result<String> {
     if let Some(index) = index {
         git.env("GIT_INDEX_FILE", index);
     }
-    let output = git
-        .args(args)
-        .stderr(Stdio::piped())
-        .output()
+    git.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let output = start::spawn_now(&mut git)
+        .and_then(Child::wait_with_output)
         .with_context(refusal::no_git)?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
@@ -627,14 +626,13 @@ pub fn uncommitted(cwd: &str) -> Result<(String, bool)> {
 /// The patch of `which`, two trees and what of them, at most `most` bytes of it,
 /// and whether there is more.
 fn patch(cwd: &str, which: &[&str], most: usize) -> Result<(Vec<u8>, bool)> {
-    let mut child = git_in(Path::new(cwd))
-        .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"])
+    let mut git = git_in(Path::new(cwd));
+    git.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"])
         .args(["-M", "-U3", "--relative"])
         .args(which)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("git cannot run")?;
+        .stderr(Stdio::null());
+    let mut child = start::spawn_now(&mut git).context("git cannot run")?;
     let mut patch = Vec::new();
     child
         .stdout
