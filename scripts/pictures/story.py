@@ -3,9 +3,22 @@ worked on there, and what is said about it. All pictures tell the same one.
 
 Nothing here is anybody's: no name, address, account or key, and no link that
 Miniphant opens.
+
+With MPHANT_STORY=ja in the environment what people and agents say is in
+Japanese (ja.py); what programs print stays as it is.
 """
 import difflib
+import os
 from dataclasses import dataclass, field
+
+import ja
+
+SAID = ja.SAID if os.environ.get("MPHANT_STORY") == "ja" else {}
+
+
+def said(text):
+    return SAID.get(text, text)
+
 
 # ── What is in the folders ───────────────────────────────────────────────
 
@@ -134,11 +147,11 @@ evening ✓ [ 100% ] 120 VUs  1m0s
   http_req_failed:   0.00%  0 out of 14412
   http_reqs:         14412  240.2/s"""
 
-SOLD_TWICE = "Seat 14C was sold twice last night. Find out how, and make sure it can't happen again."
-POOL = "How many database connections do we need on a busy evening? Measure it, don't guess."
-PREVIEWS = "Make the previews 640 pixels wide and build all of them again."
-BACKUP = "Copy the photos to the NAS every night, and tell me when a copy fails."
-PRICING = "Give the pricing page a dark theme."
+SOLD_TWICE = said("Seat 14C was sold twice last night. Find out how, and make sure it can't happen again.")
+POOL = said("How many database connections do we need on a busy evening? Measure it, don't guess.")
+PREVIEWS = said("Make the previews 640 pixels wide and build all of them again.")
+BACKUP = said("Copy the photos to the NAS every night, and tell me when a copy fails.")
+PRICING = said("Give the pricing page a dark theme.")
 
 TURNS = {
     SOLD_TWICE: Turn(
@@ -207,8 +220,15 @@ are in use at a time, and the measurement agrees:
         context=19_000,
     ),
 }
+for turn in TURNS.values():
+    turn.title, turn.answer = said(turn.title), said(turn.answer)
+    turn.asks = tuple(map(said, turn.asks))
+    for step in turn.steps:
+        if "description" in step.given:
+            step.given["description"] = said(step.given["description"])
+
 # What Codex is at all the time.
-CODEX = "Dark theme"
+CODEX = said("Dark theme")
 
 ANSWERS = ["Yes", "Yes, and don't ask again for: cargo run",
            "No, and tell Claude what to do differently"]

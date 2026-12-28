@@ -28,8 +28,8 @@ def build():
     # An older one than the hub would offer its own update.
     version = re.search(r'^version = "(.*)"', (REPO / "Cargo.toml").read_text(), re.M)[1]
     subprocess.run([ANDROID / "build-rust.sh"], env={**os.environ, "MPH_ANDROID_ARM": "1"}, check=True)
-    subprocess.run([ANDROID / "check.sh", "assembleDebug"], env={**os.environ, "MPH_VERSION": version}, check=True)
-    return ANDROID / "app/build/outputs/apk/debug/app-debug.apk"
+    subprocess.run([ANDROID / "check.sh", "assembleApkDebug"], env={**os.environ, "MPH_VERSION": version}, check=True)
+    return ANDROID / "app/build/outputs/apk/apk/debug/app-apk-debug.apk"
 
 
 class Phone:
@@ -50,8 +50,14 @@ class Phone:
 
     def dress(self):
         self.shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
-        self.shell(f"cmd locale set-app-locales {APP} --locales en-US")
+        self.speak("en-US")
         self.shell("settings put global sysui_demo_allowed 1; settings put global hide_error_dialogs 1")
+        # It would update its apps meanwhile, by gigabytes.
+        self.shell("pm disable-user --user 0 com.android.vending")
+
+    def speak(self, language):
+        self.shell(f"cmd locale set-app-locales {APP} --locales {language}")
+        time.sleep(2)
 
     def calm(self):
         """A calm row at the top: the time, a full battery, and no notifications."""
@@ -134,8 +140,12 @@ class Phone:
         self.wait(led, f"from {text} to {to}")
 
     def join(self, link, machine):
-        """Opens a link and takes it. Android may lose the first one, while it is still at its own start."""
+        """Opens a link and takes it. Android may lose the first one, while it is still at its own start,
+        and on a busy computer ask whether to wait for a part of itself."""
         def joined():
+            if self.find("isn't responding"):
+                x, y = self.find("Wait")
+                self.shell(f"input tap {x} {y}")
             if not self.find("Connect"):
                 self.open(link)
             return self.find("Connect")

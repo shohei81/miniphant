@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Takes the pictures of docs/images: `just pictures`, or `just pictures mac`
-and `just pictures phone` for some of them.
+and `just pictures phone` for some of them. `just pictures store` takes those
+of the listing on Google Play instead, in both its languages, from the files of
+the release in dist/<version>, and builds nothing.
 
 The Mac app and the Android app take them themselves, from hubs of their own
 with stand-ins for the agents, which play story.py. Nothing of the user's is
 read or written, no window comes up, and all of it is gone again afterwards.
 """
+import importlib
 import os
 import re
 import shutil
@@ -17,6 +20,7 @@ from pathlib import Path
 import home
 import mac
 import phone
+import store
 import story
 
 REPO = Path(__file__).resolve().parents[2]
@@ -44,6 +48,18 @@ def programs(work):
     for name in ("mphd", "mph"):
         shutil.copy(Path(target) / "debug" / name, work / "bin")
     return work / "bin"
+
+
+def released(work):
+    """The hub, the command line and the Android app of the release."""
+    version = re.search(r'^version = "(.*)"', (REPO / "Cargo.toml").read_text(), re.M)[1]
+    files = REPO / "dist" / version
+    hub, apk = files / f"miniphant-hub-{version}-macos-arm64.tar.gz", files / f"Miniphant-{version}.apk"
+    if not (hub.exists() and apk.exists()):
+        raise SystemExit(f"no release in {files}: gh release download v{version} --dir dist/{version}")
+    (work / "bin").mkdir()
+    subprocess.run(["tar", "-xzf", hub, "-C", work / "bin", "--strip-components", "1"], check=True)
+    return work / "bin", apk
 
 
 # The colour of the hairline around a picture, and how much of it.
@@ -151,6 +167,48 @@ def take_phone(work, device, computers):
             finish(work / f"taken-{theme}/phone-{page}.png", f"phone-{page}-{theme}", theme, corners=72)
 
 
+def take_store(work, device, computers, language):
+    """The pages of the Android app for Google Play. The way there is in English."""
+    device.theme("light")
+    for one in computers:
+        link = one.invitation()
+        device.reach(one.door)
+        device.join(link, one.name)
+        device.tap("Show sessions", to="Search")
+
+    def take(page, sheet=None):
+        taken = work / f"{language}-{page}.png"
+        # A sheet goes with another language.
+        device.speak(language)
+        if sheet:
+            sheet()
+        device.wait(lambda: device.shot(taken, "light"), f"{page} in {language}")
+        if sheet:
+            device.back()
+        device.speak("en-US")
+        store.page(language, page, taken)
+        return taken
+
+    sold = story.TURNS[story.SOLD_TWICE].title
+    device.until("Run this command?")
+    asking = take("sessions")
+    device.tap(sold, to="6 steps")
+    take("session")
+    device.tap("Actions for bookings", to="Execution")
+    device.tap("Execution", to="Edited")
+    take("execution", lambda: device.tap(story.said("See the new test fail"), to="AssertionError"))
+    device.tap("Back", to="6 steps")
+    device.tap("Actions for bookings", to="Changes")
+    device.tap("Changes", to="seats.ts")
+    take("changes")
+    device.tap("Back", to="6 steps")
+    device.tap("Back", to="New session")
+    device.tap("New session", to="Agent")
+    take("new")
+    store.graphic(language, asking)
+    store.icon(language)
+
+
 def together(work, theme):
     """The Mac app with the phone before it, from the pictures of each."""
     both = work / f"both-{theme}.png"
@@ -172,6 +230,19 @@ def main(parts):
     # Short: the path of a socket has to fit into it.
     work = Path(tempfile.mkdtemp(prefix="mphant-pictures-", dir="/tmp"))
     try:
+        if parts == ["store"]:
+            bin_, apk = released(work)
+            for language in store.LINES:
+                os.environ["MPHANT_STORY"] = language[:2]
+                importlib.reload(story)
+                # One for each: an emulator takes gigabytes of the disk while it runs.
+                device = phone.Phone(apk, work / "emulator.log")
+                try:
+                    with home.computers(work / "home", bin_) as computers:
+                        take_store(work, device, computers, language)
+                finally:
+                    device.end()
+            return
         bin_ = programs(work)
         if "phone" in parts:
             device = phone.Phone(phone.build(), work / "emulator.log")
@@ -196,6 +267,6 @@ def main(parts):
 
 
 if __name__ == "__main__":
-    if set(sys.argv[1:]) - {"mac", "phone"}:
+    if set(sys.argv[1:]) - {"mac", "phone"} and sys.argv[1:] != ["store"]:
         raise SystemExit(__doc__)
     main(sys.argv[1:])

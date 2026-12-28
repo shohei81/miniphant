@@ -1,0 +1,41 @@
+Your coding agent stops and waits: may it run this command? You are not at the computer. Miniphant tells you on your phone, shows what it asks, and you answer there. The agent goes on.
+
+Miniphant connects this phone to the coding agents on your own Mac or Linux computer, such as Claude Code and Codex.
+
+WHAT YOU CAN DO FROM THE PHONE
+
+• See which agents wait for you, which work and which are done
+• Read the whole command before you allow it, and answer a short question from the notification
+• Read the conversation and write to the agent, with photos and files
+• See every command it ran, with the output, and every file it changed
+• Start a new session in a folder of your computer
+• Open the live terminal, with keys for Esc, Tab, Ctrl and the arrows
+
+WHAT YOU NEED
+
+• A Mac with Apple silicon and macOS 14 or later, or a Linux computer (x86_64 or arm64), that is on and awake
+• Miniphant on that computer. It is open source, and this app does nothing without it
+• A coding agent on that computer, with your own account for it. Miniphant includes no AI
+
+HOW TO BEGIN
+
+1. On the computer, open shohei81.github.io/miniphant and install Miniphant as the page says.
+2. On the computer, open Miniphant, turn on Run agents on this Mac (on Linux: on this computer), then choose Add a phone. It shows a code.
+3. On this phone, open Miniphant and scan the code. Both have to be on the same network for that.
+
+To reach the computer from anywhere else, install Tailscale on both. It is a service of its own, with an account of its own. If you can sign in to the computer with SSH, the phone can use that instead.
+
+YOUR CODE STAYS YOURS
+
+• Miniphant has no server and no account. The phone connects to your computer directly, and the connection is encrypted
+• No advertising and no analytics
+• A code lets in one device and works for ten minutes. You can remove a phone on the computer at any time
+• You can lock the app with your fingerprint or screen lock, and keep what agents ask out of notifications
+
+A phone you let in can type into your agents, and so do on the computer what you can do there. Let in only your own. A device can also be let in only to watch.
+
+An agent sends what you write to it to its own provider, as it does without Miniphant.
+
+Miniphant works with Claude Code, Codex, OpenCode, Antigravity, Grok Build, Pi and omp as conversations, and with any other agent in its terminal. The names belong to their owners, who neither made nor endorse Miniphant.
+
+Questions and problems: github.com/shohei81/miniphant/issues

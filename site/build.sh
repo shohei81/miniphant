@@ -1,5 +1,6 @@
 #!/bin/sh
-# Assembles the landing page into one directory: `site/build.sh <out>`.
+# Assembles the landing page and the privacy policy into one directory:
+# `site/build.sh <out>`.
 # Needs qrencode. The result is what the gh-pages branch holds, with the
 # installer beside the page.
 set -eu
@@ -9,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 
 mkdir -p "$out"
-cp "$here/index.html" "$here/style.css" "$out/"
+cp "$here"/*.html "$here/style.css" "$out/"
 cp "$root/design/icon/rounded.png" "$out/icon.png"
 cp "$root"/docs/images/*.webp "$out/"
 # The installer, at https://shohei81.github.io/miniphant/install.sh.

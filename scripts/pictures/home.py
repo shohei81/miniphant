@@ -47,7 +47,8 @@ class Computer:
         bin_.mkdir(parents=True)
         for agent in ("claude", "codex"):
             # The hub knows an agent by the name of the script a shell runs.
-            (bin_ / agent).write_text(f'#!/bin/bash\npython3 "{HERE}/agent.py" {agent} "$@"\n')
+            (bin_ / agent).write_text(f'#!/bin/bash\nexport MPHANT_STORY={os.environ.get("MPHANT_STORY", "")}\n'
+                                      f'python3 "{HERE}/agent.py" {agent} "$@"\n')
             (bin_ / agent).chmod(0o755)
         for name, text in {**TOOLS, "hostname": f"#!/bin/sh\necho {self.name}\n"}.items():
             (bin_ / name).write_text(text)
@@ -114,6 +115,8 @@ class Computer:
         for line in self.asking.stdout:
             found = re.search(r"mphant://pair/\S+", line)
             if found:
+                # Another program may have the one it was to take.
+                self.door = int((self.home / ".mphant/peer-port").read_text())
                 return found[0]
         raise SystemExit(f"{self.name} lets nobody in")
 
