@@ -23,6 +23,8 @@ struct QuestionCard: View {
     /// What stands over the command.
     @ViewState private var above: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var textSize
+    @ViewState private var standing = Standing()
+    @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
 
     private var height: CGFloat { compact ? Size.field : Size.button }
 
@@ -68,7 +70,10 @@ struct QuestionCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { standing.show(reader.question) }
+        .onDisappear { standing.show(nil) }
         .onChange(of: reader.question, initial: true) { _, question in
+            standing.show(question)
             chosen = question?.choices.first { $0.isRecommended && !$0.writes }
             writing = nil
             words = ""
@@ -116,6 +121,14 @@ struct QuestionCard: View {
             outcome
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            // VoiceOver presses what it reads, wherever that has moved to.
+            if !isSpoken {
+                GeometryReader { room in
+                    PlaceProbe(moved: room.frame(in: .global)) { standing.move(to: $0) }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -169,6 +182,7 @@ struct QuestionCard: View {
                 .buttonStyle(.pill(kind(choice, first: index == 0), height: height))
             }
         }
+        .takesTaps(standing.takes(question))
     }
 
     private func kind(_ choice: Choice, first: Bool) -> PillStyle.Kind {
@@ -198,6 +212,7 @@ struct QuestionCard: View {
                 .buttonStyle(.pill(.primary, height: height))
                 .disabled(chosen == nil)
         }
+        .takesTaps(standing.takes(question))
     }
 
     private func row(_ choice: Choice) -> some View {
@@ -290,6 +305,7 @@ struct QuestionCard: View {
         }
         .buttonStyle(.pill(.primary, height: height))
         .disabled(!canSend)
+        .takesTaps(standing.takes(reader.question))
     }
 
     /// A refusal needs no reason.
@@ -303,7 +319,51 @@ struct QuestionCard: View {
     }
 
     private func answer(_ choice: Choice, own words: String? = nil) {
+        // It may ask something else already that is not drawn yet.
+        guard standing.takes(reader.question) else { return }
         reader.pick(choice, own: words, session: session.id, on: machine)
+    }
+}
+
+/// Tells where it is, as if nothing around it were scrolled: that moves with
+/// what comes and goes above it, and stays when the user scrolls.
+struct PlaceProbe: UIViewRepresentable {
+    /// Any other value has it look again.
+    let moved: CGRect
+    let tell: (CGRect) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.tell = tell
+        probe.setNeedsLayout()
+    }
+
+    final class Probe: UIView {
+        var tell: ((CGRect) -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard window != nil else { return }
+            let place = place
+            // Not within the update of the views that this one is part of.
+            DispatchQueue.main.async { [weak self] in self?.tell?(place) }
+        }
+
+        var place: CGRect {
+            var (top, scrolled): (UIView, CGPoint) = (self, .zero)
+            while let above = top.superview {
+                top = above
+                guard let scroll = above as? UIScrollView else { continue }
+                scrolled.x += scroll.contentOffset.x
+                scrolled.y += scroll.contentOffset.y
+            }
+            return convert(bounds, to: top).offsetBy(dx: scrolled.x, dy: scrolled.y)
+        }
     }
 }
 
@@ -322,6 +382,10 @@ struct AnswerLine: View {
 }
 
 extension View {
+    /// Buttons that do nothing yet look so. They are others once they do: a
+    /// press that began before is not theirs.
+    fileprivate func takesTaps(_ takes: Bool) -> some View { disabled(!takes).id(takes) }
+
     /// All lines of a text, where it would get an ellipsis for want of room.
     fileprivate func neverCut() -> some View { fixedSize(horizontal: false, vertical: true) }
 

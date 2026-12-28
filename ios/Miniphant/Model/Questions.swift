@@ -141,6 +141,53 @@ struct Answer: Equatable, Identifiable {
     }
 }
 
+/// Which question a card has shown long enough, in one place, to be meant by
+/// a tap. One may come up, change or move under a finger on its way to
+/// something else: that answers nothing.
+@MainActor
+@Observable
+final class Standing {
+    /// Nothing while it is too new.
+    private var settled: Question?
+    @ObservationIgnored private var shown: Question?
+    @ObservationIgnored private var place = CGRect.zero
+    @ObservationIgnored private var wait: Task<Void, Never>?
+    private let pause: Duration
+
+    init(after pause: Duration = .milliseconds(500)) { self.pause = pause }
+
+    func takes(_ question: Question?) -> Bool { question != nil && question == settled }
+
+    /// `question` is on show from now on, if it was not before.
+    func show(_ question: Question?) {
+        guard question != shown else { return }
+        shown = question
+        begin()
+    }
+
+    /// `place`: where it is but for what the user scrolled. The same but for
+    /// how it was rounded is the same.
+    func move(to place: CGRect) {
+        let old = self.place
+        guard
+            abs(place.minX - old.minX) > 1 || abs(place.minY - old.minY) > 1
+                || abs(place.width - old.width) > 1 || abs(place.height - old.height) > 1
+        else { return }
+        self.place = place
+        begin()
+    }
+
+    private func begin() {
+        wait?.cancel()
+        if settled != nil { settled = nil }
+        guard let shown else { return }
+        wait = Task { [weak self, pause] in
+            guard (try? await Task.sleep(for: pause)) != nil else { return }
+            self?.settled = shown
+        }
+    }
+}
+
 /// Reads what a waiting session asks, again and again while that is on show,
 /// and answers it: the hub looks at the question once more before a key is
 /// pressed. The session's screen and the list share one.

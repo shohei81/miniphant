@@ -2,6 +2,7 @@ import Foundation
 import MphantFFI
 import NotificationRules
 import Testing
+import UIKit
 import UserNotifications
 
 @testable import Miniphant
@@ -73,6 +74,80 @@ struct AskedLayoutTests {
         #expect(AskedLayout.isLow(499, command: 380, answer: 120))
         // Without a command there is nothing to keep in sight.
         #expect(!AskedLayout.isLow(100, command: 0, answer: 120))
+    }
+}
+
+@MainActor
+struct StandingTests {
+    private let standing = Standing(after: .milliseconds(200))
+    private let question = approval(code: "ls", [choice("Yes", .allow)])
+
+    private func settle(_ question: Question) async throws {
+        while !standing.takes(question) { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTapCountsOnceTheQuestionHasStoodAWhile() async throws {
+        #expect(Standing().takes(nil) == false)
+        let since = ContinuousClock.now
+        standing.show(question)
+        #expect(!standing.takes(question))
+        try await settle(question)
+        #expect(ContinuousClock.now - since >= .milliseconds(200))
+        // Read again, it is the same.
+        standing.show(question)
+        #expect(standing.takes(question))
+        standing.show(nil)
+        #expect(!standing.takes(question))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anotherQuestionOrOtherAnswersBeginAnew() async throws {
+        standing.show(question)
+        try await settle(question)
+        for other in [
+            approval(code: "rm -rf /", question.choices),
+            approval(code: "ls", [choice("Yes, always", .allowMore)] + question.choices),
+        ] {
+            // Also before the card has heard of it.
+            #expect(!standing.takes(other))
+            standing.show(other)
+            #expect(!standing.takes(other) && !standing.takes(question))
+            try await settle(other)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inAnotherPlaceItBeginsAnew() async throws {
+        standing.show(question)
+        try await settle(question)
+        let since = ContinuousClock.now
+        standing.move(to: CGRect(x: 0, y: 90, width: 300, height: 100))
+        #expect(!standing.takes(question))
+        try await settle(question)
+        #expect(ContinuousClock.now - since >= .milliseconds(200))
+        standing.move(to: CGRect(x: 0, y: 90.4, width: 300, height: 100))
+        #expect(standing.takes(question))
+    }
+
+    /// The card in a list, and its answers in a part that scrolls as well.
+    @Test func scrollingIsNoOtherPlaceButARowAboveIs() {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 100, width: 300, height: 400))
+        let card = UIView(frame: CGRect(x: 0, y: 200, width: 300, height: 300))
+        let part = UIScrollView(frame: CGRect(x: 10, y: 20, width: 280, height: 100))
+        let probe = PlaceProbe.Probe(frame: CGRect(x: 0, y: 30, width: 280, height: 200))
+        let screen = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
+        screen.addSubview(list)
+        list.addSubview(card)
+        card.addSubview(part)
+        part.addSubview(probe)
+        let place = probe.place
+        #expect(place == CGRect(x: 10, y: 350, width: 280, height: 200))
+        list.contentOffset.y = 120
+        part.contentOffset.y = 40
+        #expect(probe.place == place)
+        card.frame.origin.y += 60
+        #expect(probe.place == place.offsetBy(dx: 0, dy: 60))
     }
 }
 
