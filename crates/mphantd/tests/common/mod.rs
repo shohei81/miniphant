@@ -61,8 +61,14 @@ impl Home {
     /// `mphd` for this home, with nothing of the environment of whoever
     /// runs the tests.
     pub fn mphd(&self) -> Command {
-        let mut mphd = Command::new(env!("CARGO_BIN_EXE_mphd"));
-        mphd.env_clear()
+        self.run(Path::new(env!("CARGO_BIN_EXE_mphd")))
+    }
+
+    /// The same with another program, such as the `mphd` of another version.
+    pub fn run(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .env_clear()
             .env("MPHANT_HOME", &self.0)
             .env("HOME", self.user())
             .env("SHELL", "/bin/bash")
@@ -70,9 +76,9 @@ impl Home {
             .env("LANG", "en_US.UTF-8")
             .stdin(Stdio::null());
         if let Some(dir) = std::env::var_os("TMPDIR") {
-            mphd.env("TMPDIR", dir);
+            command.env("TMPDIR", dir);
         }
-        mphd
+        command
     }
 }
 
@@ -115,6 +121,11 @@ impl Hub {
 
     /// One that others with the same `port` on this machine see as nearby.
     pub async fn nearby(home: &Home, port: u16) -> Self {
+        Self::nearby_at(home, home.mphd(), "127.0.0.1:0", port).await
+    }
+
+    /// The same of `mphd`, which may be of another version, at `addr`.
+    pub async fn nearby_at(home: &Home, mut mphd: Command, addr: &str, port: u16) -> Self {
         // The hubs of other tests would all begin with the same one, and take it
         // while this one is started again.
         let kept = home.0.join("peer-port");
@@ -122,8 +133,7 @@ impl Hub {
             let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             fs::write(kept, free.local_addr().unwrap().port().to_string()).unwrap();
         }
-        let mut mphd = home.mphd();
-        mphd.env("MPHANT_LISTEN", "127.0.0.1:0")
+        mphd.env("MPHANT_LISTEN", addr)
             .env("MPHANT_NEARBY_PORT", port.to_string());
         Self::run(home, &mut mphd).await
     }

@@ -11,7 +11,7 @@ default:
 check:
     @scripts/check.sh "{{just_executable()}}" {{checks}}
 
-checks := "rust-check scripts-test icons-check android-check linux-check" + if os() == "macos" { " apple-test ios-check mac-check" } else { "" }
+checks := "rust-check releases-check scripts-test icons-check android-check linux-check" + if os() == "macos" { " apple-test ios-check mac-check" } else { "" }
 
 # Run the checks that what differs from `from` can break, what is not committed
 # included. For while one works: `check` stays the gate.
@@ -32,6 +32,13 @@ rust-check: && feature-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
+
+# Run this tree with the versions people have: today's app on every released hub,
+# every released `mph` on today's hub, and machines that are updated or put back
+# meanwhile. All since 0.1.9, or those named. Fetches each from GitHub once.
+[doc("Run this tree with the released versions, each at the other end.")]
+releases-check *versions:
+    scripts/releases-check.sh {{versions}}
 
 # Lint the client core as the apps build it: the desktop's features alone, the
 # phones' alone, and the terminal's screen without the host of terminals. The
@@ -83,7 +90,9 @@ icons-check:
 # those of the `mac` or the `phone` alone. Needs ImageMagick, and for the phone
 # an Android SDK with an NDK, an emulator and a virtual phone. The emulator
 # ends when Docker Desktop starts meanwhile.
-[doc("Take the pictures in docs/images anew: all, or `mac` or `phone` alone.")]
+#
+# `store` takes those of the listing on Google Play, from a release in dist.
+[doc("Take the pictures in docs/images anew: all, or `mac` or `phone` alone; or `store`, those on Google Play.")]
 pictures *parts:
     python3 -B scripts/pictures/take.py {{parts}}
 

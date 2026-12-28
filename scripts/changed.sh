@@ -14,7 +14,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-all="rust-check scripts-test icons-check android-check linux-check apple-test ios-check mac-check"
+all="rust-check releases-check scripts-test icons-check android-check linux-check apple-test ios-check mac-check"
 
 parts() { # <file>
     case $1 in
@@ -27,9 +27,14 @@ parts() { # <file>
     design/icons/*) echo icons-check rust-check ;;
 
     # The hub and the command line, which no app is built with.
-    crates/mphantd/* | crates/mphant/*) echo rust-check ;;
+    crates/mphantd/*) echo rust-check releases-check ;;
+    crates/mphant/*) echo rust-check ;;
     # The phones' core has it, too; rust-check builds that.
     crates/mphant-desk/*) echo rust-check linux-check mac-check ;;
+    # What a hub and an app of another version have to get on with.
+    crates/mphant-protocol/* | crates/mphant-client/* | crates/mphant-term/*)
+        echo rust-check releases-check android-check linux-check ios-check mac-check
+        ;;
     crates/*) echo rust-check android-check linux-check ios-check mac-check ;;
 
     apple/*) echo apple-test ios-check mac-check ;;
@@ -40,7 +45,8 @@ parts() { # <file>
     android/*) echo android-check ;;
     # scripts/linux-container.test.sh is about a script in there.
     linux/*) echo linux-check scripts-test ;;
-    packaging/*) echo scripts-test ;;
+    # scripts/store-listing.test.sh reads the texts and pictures for Google Play.
+    packaging/* | fastlane/*) echo scripts-test ;;
 
     # Run by hand: `just pictures`.
     scripts/pictures/*) ;;

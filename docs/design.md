@@ -106,7 +106,7 @@ files, on one connection; the types and their meaning are in
   new list before the answer.
 - A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
   status or kind read as "unknown".
-- The hub says in `Welcome` which protocol it speaks. This is protocol **21**. It
+- The hub says in `Welcome` which protocol it speaks. This is protocol **22**. It
   speaks to 17 and later only: a client that meets an older hub says that
   Miniphant must be updated there, and tries again slowly. The hub also names
   its release, which an Android phone then updates itself to

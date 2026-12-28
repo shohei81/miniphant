@@ -74,6 +74,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server lsof
       - if: contains(env.PARTS, 'rust-check')
         run: just rust-check
+      # With every released version at the other end. Comes with rust-check only,
+      # which built most of it.
+      - if: contains(env.PARTS, 'releases-check')
+        run: just releases-check
 
   android-app:
     name: Android app (ubuntu-24.04)

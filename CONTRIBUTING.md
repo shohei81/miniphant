@@ -39,6 +39,7 @@ those that your changes can break.
 | Recipe | Checks | Needs, besides Rust and `just` |
 | --- | --- | --- |
 | `rust-check` | formatting, clippy with warnings denied and the tests of the workspace; the client core with each app's features alone | OpenSSH's `sshd`, `lsof` |
+| `releases-check` | this tree with every released version since 0.1.9 at the other end | the network, for the programs of the releases, each once; without it, those fetched before |
 | `scripts-test` | the helper scripts, and what goes into a hub archive | Python 3 |
 | `icons-check` | that every app has the icons of `design/icons` | Python 3 |
 | `android-check` | unit tests, lint and a debug build, without the native libraries | a JDK from 17 on and an Android SDK; Android Studio has both |
@@ -50,8 +51,9 @@ those that your changes can break.
 The last three run on a Mac only. On a Mac `linux-check` starts Docker Desktop when it is
 not running and stops it again afterwards, but not beside an Android emulator, which
 Docker Desktop would end as it starts. It keeps an image and the volume
-`miniphant-linux-target`, about 4.5 GB together. The tests need no agent, no account and no
-network beyond the machine: agents' screens and transcripts are recorded fixtures.
+`miniphant-linux-target`, about 4.5 GB together. But for `releases-check`, the tests need no
+network beyond the machine, and none needs an agent or an account: agents' screens and
+transcripts are recorded fixtures.
 `just advisories`, by itself, looks for known vulnerabilities in the crates; it needs
 `cargo-deny` and the network.
 

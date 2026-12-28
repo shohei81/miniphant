@@ -39,8 +39,11 @@ ad-hoc signed version for another app and asks for its permissions again.
    user notices, and the metainfo `<release>` entry is what Linux software
    centres show. A release that raises `OLDEST_HUB` in
    `crates/mphant-protocol` says first that hub and apps are updated
-   together. If signing changed, update *Opening the Mac app the first time* in
-   `docs/install.md` and the cask's caveats (below).
+   together, and raises `oldest` in `scripts/releases-check.sh` with it. What
+   needs both ends to be new goes into the table in
+   [upgrading.md](upgrading.md#what-to-update-first). If signing changed, update
+   *Opening the Mac app the first time* in `docs/install.md` and the cask's
+   caveats (below).
    **The pictures** in `docs/images`, which `README.md` and the landing page
    show, are taken by the apps themselves: when something in them looks
    different now, `just pictures` takes all of them anew in about ten minutes,
@@ -48,12 +51,19 @@ ad-hoc signed version for another app and asks for its permissions again.
    you commit it. What is said in them is made up in
    `scripts/pictures/story.py`. The code to scan leads to the project's page,
    and `just check` refuses a picture with one that Miniphant would open.
+   **The listing on Google Play** is in `fastlane/metadata/android`, in English and
+   Japanese. `just pictures store` takes its pictures from the release in
+   `dist/<version>`, and `scripts/store-listing.test.sh` checks that Google takes
+   the texts and pictures as they are.
+   **The privacy policy**, `site/privacy.html` and `site/privacy.ja.html`, says what
+   is kept and sent. A release that changes any of that changes both, with their date.
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
    <version>`. It lists everything that would stop a release (a dirty tree,
    a version not bumped, an existing tag, missing tools), runs `just check`,
    makes the cheap files in `dist/<version>` and checks them. `just check`
-   covers the workspace and all four apps, and stops at the first
-   that fails; [Tools](#tools) says what it needs. On GitHub,
+   covers the workspace, [the versions before](#with-the-versions-before) and all
+   four apps, and stops at the first that fails; [Tools](#tools) says what it
+   needs. On GitHub,
    `gh workflow run release.yml -f version=<version>` builds and checks every
    file of what is pushed to `main`, in about 8 minutes, 15 when nothing is cached, without a tag or a
    release. Its files are there to try: `gh run download <run>`.
@@ -153,6 +163,28 @@ ad-hoc signed version for another app and asks for its permissions again.
    - The Flatpaks: `packaging/linux/test/try.sh` and
      `packaging/linux/test/flatpak-x86_64.sh` ([packaging.md](packaging.md)).
 
+## With the versions before
+
+Google Play updates phones by itself, and nobody updates a phone and a computer at
+the same moment. So `just releases-check` runs the tree with every release since
+0.1.9 at the other end, in about a minute once it is built: today's app on each released
+`mphd`, and each released `mph` on today's. They go through what a person does: let a
+device in, start an agent and a shell, write, read, answer, stop, end, lose the
+connection, and go on after the hub was replaced by a newer one and by an older one.
+Each released `mph` also has to understand every kind of thing that today's hub says,
+as the apps of its version have the same code for that.
+
+It is part of `just check`, and on GitHub of the run of everything before a release and
+of every push that changes the protocol, the client core, the terminals or the hub. The
+programs are fetched from the releases once, checked against their `SHA256SUMS` and
+kept in `target/releases`. A tag whose release is still a draft is left out.
+`just releases-check 0.1.11` takes that one alone.
+
+What it finds is mended in the tree, as what was released stays as it is: the app asks an
+older hub for nothing that one does not know (`too_old` in
+`crates/mphant-client/src/replies.rs`), and the hub sends nothing unasked that an older app
+cannot read, and leaves no field out that one needs.
+
 ## Tools
 
 `release-all.sh` checks for these and says how to get what is missing:
@@ -168,8 +200,8 @@ Android SDK, without an NDK, and Docker Desktop for the Linux app, which it
 starts when no Docker answers and then stops again. It needs no Xcode: the iOS
 app is type-checked and its unit tests run in a Mac Catalyst process, which
 does not replace `just ios`. On Linux it leaves out the Mac and iOS apps and
-the Swift they share. The tests of SSH need `sshd` and `ssh-keygen`: macOS has
-them, Debian in `openssh-server`. `just advisories`, which needs `cargo-deny` and
+the Swift they share. The versions before come over the network. The tests of
+SSH need `sshd` and `ssh-keygen`: macOS has them, Debian in `openssh-server`. `just advisories`, which needs `cargo-deny` and
 the network, looks for known vulnerabilities in the crates; it is not part of
 the gate, but runs on pull requests and every week, so look at it before a
 release.

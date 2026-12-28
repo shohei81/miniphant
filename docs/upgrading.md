@@ -1,9 +1,40 @@
 # Coming from an earlier version
 
+## What to update first
+
+Whatever you like. From 0.1.9 on, the phone, the computer it connects to and `mph` need
+not have the same version: Google Play may bring the phone a new one while the computer
+keeps its own, or the other way round. Each release is tried with all of these versions
+before it goes out.
+
+- **The phone is newer than the computer**: everything the computer's version can do works
+  from the phone. What it cannot do yet, the phone leaves out, or says that Miniphant is to
+  be updated on that computer. Run the installer there again, `brew upgrade`, or take the
+  update the Mac app offers.
+- **The phone is older than the computer**: it goes on as before, without what is new.
+  Update the app on the phone to get that.
+- **While a computer is updated**, its sessions go on. The phone and the other computers
+  connect again by themselves, and what you wrote to an agent meanwhile is sent then. It is
+  the same if you go back to an older version, down to 0.1.9.
+
+The same holds between two computers. This needs at least the version named, both on the
+computer where the session runs and on the device you use:
+
+| | From |
+| --- | --- |
+| Pinning a session | 0.1.11 |
+| A working tree of its own for a session, finding a conversation by what was said in it, the agents an agent started, `@session:3`, what may be wrong with a machine | 0.1.12 |
+| Your devices knowing each other | 0.1.13 |
+| A session that keeps its number when you open it again | 0.1.13, once the computer was restarted after its update |
+
+A phone or computer with 0.1.12 or earlier that you let in with a code of a newer one gets
+that one computer. Update it first, or use a code of each of your other computers too.
+
+Anything before 0.1.9 is updated on both ends, as said below.
+
 ## From 0.1.9 to 0.1.12
 
-Update as usual, the machines first. Machines and apps from 0.1.9 on get on with each
-other, and lack only what is new.
+Update as usual.
 
 ### What to do then
 

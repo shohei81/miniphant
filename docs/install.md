@@ -136,8 +136,10 @@ browser; allow it for this install. It needs Android 8 or later.
 
 From then on the app follows your machines: when one of them has a newer
 Miniphant, the app offers it at the top of its home screen. The first time you
-tap Update, Android asks whether Miniphant may install apps; allow it. After
-that the app updates by itself while you do not use the phone, over Wi-Fi. That
+tap Update, Android asks whether Miniphant may install apps; allow it, and agree
+if Android or Play Protect asks about the update. When it stops on the way, the
+card says at which step, and has the button that goes on from there. After that
+the app updates by itself while you do not use the phone, over Wi-Fi. That
 needs Android 12 or later, and Settings › About switches it off.
 
 **If you have 0.1.10 or earlier**, install the APK by hand once more: the app
@@ -428,8 +430,9 @@ lines and secrets are not. `mph doctor --json` gives the same as JSON.
 Run the installer again, or `brew upgrade`, to update. The Mac app also
 checks GitHub once a day and offers newer releases, and an Android phone follows
 the machines it is connected to ([above](#on-android)). Sessions go on while the
-hub is replaced. Update the hub and the apps together: when their protocols
-differ, the app says which side is too old.
+hub is replaced. Update the hub, the apps and `mph` in any order: from 0.1.9 on
+they work with each other, and [upgrading.md](upgrading.md#what-to-update-first)
+says what is missing until both ends are new.
 
 After restoring a hub from a backup, connect one of your devices, and run `mphd
 revoke` again for those you had shut out there: the hub does not remember them, and

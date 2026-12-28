@@ -19,14 +19,18 @@ expect() { # <what> <expected> <seen>
 line() { tr '\n' ' ' | sed 's/ $//'; }
 of() { printf '%s\n' "$@" | "$here/changed.sh" --files | line; }
 
-all="rust-check scripts-test icons-check android-check linux-check apple-test ios-check mac-check"
+all="rust-check releases-check scripts-test icons-check android-check linux-check apple-test ios-check mac-check"
 expect "all parts are those of \`just check\` on a Mac" \
     "$(sed -n 's/^checks := //p' "$here/../justfile" | tr -d '"+{}' | sed -E 's/ if os\(\) == macos | else //g' | xargs)" "$all"
 expect "--all" "$all" "$("$here/changed.sh" --all | line)"
 
-expect "the hub" "rust-check" "$(of crates/mphantd/src/lib.rs)"
+expect "the hub" "rust-check releases-check" "$(of crates/mphantd/src/lib.rs)"
+expect "the command line" "rust-check" "$(of crates/mphant/src/main.rs)"
 expect "how the desktop is worked" "rust-check linux-check mac-check" "$(of crates/mphant-desk/src/desk.rs)"
-expect "what all apps are built with" "rust-check android-check linux-check ios-check mac-check" "$(of crates/mphant-client/src/lib.rs)"
+shared="rust-check releases-check android-check linux-check ios-check mac-check"
+expect "the protocol" "$shared" "$(of crates/mphant-protocol/src/lib.rs)"
+expect "the client core" "$shared" "$(of crates/mphant-client/src/lib.rs)"
+expect "what all apps are built with" "rust-check android-check linux-check ios-check mac-check" "$(of crates/mphant-ffi/src/lib.rs)"
 expect "one app" "android-check" "$(of android/app/build.gradle.kts)"
 expect "how the Mac app is put together" "scripts-test mac-check" "$(of macos/build-app.sh)"
 expect "two apps" "android-check mac-check" "$(of android/check.sh macos/Package.swift)"
@@ -34,6 +38,7 @@ expect "Swift that two apps share" "apple-test ios-check mac-check" "$(of apple/
 expect "an icon of one app" "icons-check android-check" "$(of android/app/src/main/res/drawable/ic_agent_omp.xml)"
 expect "the page a test reads" "rust-check" "$(of docs/keys.md)"
 expect "a page nothing reads" "" "$(of docs/tour.md README.md)"
+expect "the listing on Google Play" "scripts-test" "$(of fastlane/metadata/android/ja-JP/title.txt)"
 expect "what the parts are run with" "$all" "$(of justfile)"
 expect "a file it does not know" "$all" "$(of docs/tour.md something/new)"
 expect "no file" "" "$(of "")"

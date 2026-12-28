@@ -37,6 +37,9 @@ while [ $# -gt 0 ]; do
   fi
   shift
 done
+# The real one always notes which conversation it has.
+notes="$HOME/.claude/sessions"
+[ -d "$notes" ] && echo "{\"sessionId\":\"$id\"}" >"$notes/$$.json"
 folder="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
 mkdir -p "$folder"
 transcript="$folder/$id.jsonl"
