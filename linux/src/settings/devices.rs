@@ -552,6 +552,7 @@ mod tests {
             platform: None,
             control: true,
             last_seen: Some(seen),
+            from_anywhere: None,
             connected: false,
             this: false,
             id: id.map(str::to_owned),

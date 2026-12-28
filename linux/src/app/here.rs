@@ -7,6 +7,7 @@ use gtk::glib;
 
 use super::App;
 use super::machines::{New, own_name};
+use crate::host;
 use crate::localhub::{self, Reach};
 use crate::model::Machine;
 
@@ -19,6 +20,8 @@ pub struct Here {
     /// Whether it starts at login; none when nobody looks after that here.
     pub at_login: Option<bool>,
     pub reach: Option<Result<Reach, String>>,
+    /// Tailscale is on it.
+    pub tailscale: bool,
 }
 
 impl App {
@@ -114,8 +117,17 @@ impl App {
     }
 
     pub fn load_reach(self: &Rc<Self>) {
-        self.with_hub(localhub::reach, |app, reach| {
-            app.state.borrow_mut().here.reach = Some(reach);
+        let look = || (localhub::reach(), host::find("tailscale").is_some());
+        self.with_hub(look, |app, (reach, tailscale)| {
+            let here = &mut app.state.borrow_mut().here;
+            here.reach = Some(reach);
+            here.tailscale = tailscale;
         });
+    }
+
+    /// Runs `command` in a new shell on this computer, if one can be had.
+    pub fn run_here(self: &Rc<Self>, command: String) -> bool {
+        let response = self.desk.borrow_mut().run_here(command);
+        response.map(|response| self.respond(response)).is_some()
     }
 }

@@ -8,6 +8,8 @@
 //! the same name; the desk's types, whose names a Swift app has other uses
 //! for, with `Desk` in front.
 
+#[cfg(feature = "desktop")]
+mod anywhere;
 mod chat;
 mod check;
 mod circle;
@@ -40,11 +42,13 @@ mod ssh;
 mod usage;
 mod words;
 
+#[cfg(feature = "desktop")]
+pub use anywhere::{anywhere, anywhere_button, app_page, invited_from, tailscale_page};
 pub use chat::{
     ChatBlock, StepLine, agent_icon, chat_blocks, duration_text, file_icon, step_icon, step_lines,
     steps_summary,
 };
-pub use check::{CheckHint, ConnectionCheck, Route, check_connection};
+pub use check::{CheckHint, ConnectionCheck, Route, check_connection, reaches_from_anywhere};
 pub use circle::{
     Circle, CircleDevice, CircleMachine, CircleSink, Joining, Newcomer, OwnDevice, Sharing,
 };

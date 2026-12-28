@@ -309,6 +309,7 @@ impl Settings {
             SettingsPage::Agents => app.load_start_options(),
             SettingsPage::Reach => {
                 app.load_reach();
+                app.load_all_devices();
                 self.look_again(app);
             }
             _ => {}
@@ -334,7 +335,10 @@ impl Settings {
                 return glib::ControlFlow::Break;
             }
             match page {
-                Some(SettingsPage::Reach) => app.load_reach(),
+                Some(SettingsPage::Reach) => {
+                    app.load_reach();
+                    app.load_all_devices();
+                }
                 _ => app.load_awake(None),
             }
             glib::ControlFlow::Continue
@@ -417,9 +421,7 @@ impl Settings {
                 return Some((sheet.title, sections));
             }
             SettingsPage::Reach => {
-                let state = app.state.borrow();
-                let sections = reach::sections(state.here.reach.as_ref());
-                return Some((tr("How it is reached", "接続方法").into(), sections));
+                return Some((reach::title().into(), reach::sections(app)));
             }
             SettingsPage::Device(device) => {
                 let state = app.state.borrow();
@@ -439,13 +441,9 @@ impl Settings {
     fn introduce(&self, page: &SettingsPage) {
         widgets::clear(&self.intro);
         match page {
-            SettingsPage::Reach => self.intro.append(&widgets::text(
-                tr(
-                    "Your devices come to this computer directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer.",
-                    "デバイスは、同じネットワークかTailscaleで、このパソコンに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。",
-                ),
-                &["body", "secondary"],
-            )),
+            SettingsPage::Reach => self
+                .intro
+                .append(&widgets::text(&reach::about(), &["body", "secondary"])),
             SettingsPage::About => {
                 let hello = widgets::vbox(12);
                 hello.set_margin_top(8);

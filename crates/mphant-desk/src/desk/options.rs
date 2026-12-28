@@ -161,16 +161,31 @@ impl Desk {
     /// this computer can be had, else as the app does.
     pub(super) fn open_config(&mut self, out: &mut Vec<Effect>) {
         let line = self.written.problems.first().map(|first| first.line);
-        let here = self.machines.iter();
-        let here = here.filter(|machine| machine.here && machine.connected && machine.control);
-        let here = here.map(|machine| machine.id.clone()).next();
-        let (Some(line), Some(machine), false) = (line, here, self.config_file.is_empty()) else {
+        let (Some(line), Some(machine), false) =
+            (line, self.shell_here(), self.config_file.is_empty())
+        else {
             return out.push(Effect::OpenConfig);
         };
         let file = self.config_file.replace('\'', r"'\''");
         // Not every shell of a user's reads this.
         let edits = format!("sh -c '{}' '{file}' {line}", EDIT.replace('\n', " "));
         self.run_in_shell_on(machine, edits, out);
+    }
+
+    /// This computer, where a shell can be opened on it.
+    fn shell_here(&self) -> Option<String> {
+        let mut machines = self.machines.iter();
+        let here = machines.find(|machine| machine.here && machine.connected && machine.control);
+        here.map(|machine| machine.id.clone())
+    }
+
+    /// Runs `command` in a new shell on this computer; none where there can be no
+    /// such shell.
+    pub fn run_here(&mut self, command: String) -> Option<Response> {
+        let machine = self.shell_here()?;
+        let mut out = Vec::new();
+        self.run_in_shell_on(machine, command, &mut out);
+        Some(self.respond(true, out))
     }
 
     /// What counts now: the file, and over it what is tried out.

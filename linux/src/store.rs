@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Tells;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
     pub machines: Vec<Record>,
     /// Other computers on the network do not see this one.
-    #[serde(default)]
+    #[serde(default = "yes")]
     pub hidden: bool,
     #[serde(default)]
     pub tells: Tells,
@@ -64,6 +64,16 @@ pub struct Record {
     /// Its sessions do not show in this app.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("every field has a default")
+    }
 }
 
 fn path() -> PathBuf {

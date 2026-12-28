@@ -184,6 +184,15 @@ fn proves(app: &mut App, name: &str, machines: &[&str]) {
 }
 
 #[test]
+fn with_one_computer_the_question_names_what_comes_later() {
+    let mut app = with_code();
+    proves(&mut app, "Pixel", &["mac"]);
+    let asked = question(&app).expect("the user is asked");
+    assert_eq!((&*asked.yes, &*asked.no), ("Mine", "Somebody else's"));
+    assert!(asked.text.contains("later"));
+}
+
+#[test]
 fn a_device_that_proves_itself_may_be_the_users_own() {
     let joins = Effect::LetJoin {
         machine: "m1".into(),

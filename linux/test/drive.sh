@@ -24,6 +24,8 @@ start() {
     mkdir -p "$XDG_CONFIG_HOME/miniphant"
     rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/kitty" "$XDG_DATA_HOME/miniphant"
     rm -rf "$XDG_CONFIG_HOME/miniphant"/*
+    # Computers nearby are looked for, which is off at first.
+    printf '{"hidden": false}' >"$XDG_CONFIG_HOME/miniphant/app.json"
     # Who had the app before there was a choice.
     [ "$1" = later ] || printf 'keyboard = "vim"\n' >"$config"
     case $2 in

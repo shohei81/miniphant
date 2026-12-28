@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use gtk::prelude::*;
+use mphant_desk::anywhere::{APP, invited_from};
 use mphant_desk::{InviteQuestion, InviteState, InvitedMachine, InvitedState, SheetAction};
 use mphant_protocol::login::Invitation;
 
@@ -219,6 +220,24 @@ impl InviteSheet {
             self.acts(&copy, SheetAction::CopyLink);
             self.body.append(&copy);
         }
+        // For a phone without the app: small, and away from the code above.
+        let app = widgets::vbox(0);
+        app.add_css_class("group");
+        app.add_css_class("invite-group");
+        let small = small_code(APP);
+        app.append(&widgets::settings_row(
+            "download",
+            tr(
+                "No Miniphant on the phone yet?",
+                "スマートフォンにMiniphantがない場合",
+            ),
+            tr(
+                "Scan this one first. It opens the page with the app.",
+                "先にこちらを読み取ってください。アプリのページが開きます。",
+            ),
+            Some(small.upcast_ref()),
+        ));
+        self.body.append(&app);
         self.space();
         let foot = widgets::hbox(12);
         foot.add_css_class("invite-foot");
@@ -229,7 +248,7 @@ impl InviteSheet {
         foot.append(&line);
         // The settings tell it of this computer only.
         if is_here {
-            let more = gtk::Button::with_label(tr("How it is reached", "接続方法"));
+            let more = gtk::Button::with_label(tr("Use from anywhere", "どこからでも使う"));
             more.add_css_class("link");
             more.set_valign(gtk::Align::Center);
             self.acts(&more, SheetAction::Reach);
@@ -351,24 +370,11 @@ fn way(link: &str, elsewhere: Option<&str>) -> String {
     let Ok(link) = link.parse::<Invitation>() else {
         return String::new();
     };
-    match elsewhere {
-        _ if link.address.on_tailscale() => tr(
-            "On the same network, or from anywhere with Tailscale on",
-            "同じネットワークから。Tailscaleをオンにすれば、どこからでも",
-        )
-        .to_owned(),
-        None => tr(
-            "On the same network. To reach this computer from anywhere, turn Tailscale on.",
-            "同じネットワークから。どこからでも使うには、Tailscaleをオンにしてください。",
-        )
-        .to_owned(),
-        Some(name) => tr(
-            format!("On the same network. To reach {name} from anywhere, turn Tailscale on there."),
-            format!(
-                "同じネットワークから。どこからでも使うには、{name}でTailscaleをオンにしてください。"
-            ),
-        ),
-    }
+    invited_from(
+        link.address.on_tailscale(),
+        elsewhere,
+        crate::l10n::japanese(),
+    )
 }
 
 /// A button with an icon before its words.
@@ -383,16 +389,28 @@ fn with_icon(name: &str, text: &str) -> gtk::Button {
     button
 }
 
-/// The side of the code, and of the white tile it is on.
-const CODE: i32 = 240;
-const TILE: i32 = CODE + 2 * 20;
+/// The side of the white tile the code is on, and of a small one.
+const TILE: i32 = 280;
+const SMALL: i32 = 112;
 
 /// A QR code for a camera to read. Dark on light in either theme: not every
 /// scanner reads a code that is light on dark.
 fn qr_code(text: &str) -> gtk::DrawingArea {
+    code_of(text, TILE)
+}
+
+/// A small one of an address, on a white tile of its own.
+pub fn small_code(address: &str) -> gtk::DrawingArea {
+    let code = code_of(address, SMALL);
+    code.add_css_class("small-code");
+    code.set_valign(gtk::Align::Center);
+    code
+}
+
+fn code_of(text: &str, tile: i32) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    area.set_content_width(TILE);
-    area.set_content_height(TILE);
+    area.set_content_width(tile);
+    area.set_content_height(tile);
     area.set_accessible_role(gtk::AccessibleRole::Img);
     widgets::name(&area, tr("Code to scan", "読み取るコード"));
     if text.is_empty() {
@@ -409,7 +427,7 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
         .collect();
     area.set_draw_func(move |area, cairo, side, _| {
         let scale = area.scale_factor();
-        let cell = f64::from(module(width as i32, scale)) / f64::from(scale);
+        let cell = f64::from(module(width as i32, scale, tile)) / f64::from(scale);
         let margin = ((f64::from(side) - cell * width as f64) / 2.0 * f64::from(scale)).round()
             / f64::from(scale);
         // Seams between the modules would show otherwise.
@@ -429,9 +447,9 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
 /// The side of one module of a code `width` modules wide, in device pixels,
 /// a whole number of them: as large as leaves the four light modules around
 /// the code the standard asks for, without which some cameras never find it.
-fn module(width: i32, scale: i32) -> i32 {
-    (CODE * scale / width)
-        .min(TILE * scale / (width + 2 * 4))
+fn module(width: i32, scale: i32, tile: i32) -> i32 {
+    ((tile - 2 * 20).max(tile * 3 / 4) * scale / width)
+        .min(tile * scale / (width + 2 * 4))
         .max(1)
 }
 
@@ -444,9 +462,11 @@ mod tests {
     #[test]
     fn a_code_keeps_four_light_modules_on_each_side() {
         for (width, scale) in [(21, 1), (41, 2), (49, 1), (77, 2)] {
-            let side = module(width, scale);
-            assert!((TILE * scale - side * width) / 2 >= 4 * side, "{width}");
-            assert!(side * width <= CODE * scale);
+            for tile in [TILE, SMALL] {
+                let side = module(width, scale, tile);
+                let margin = (tile * scale - side * width) / 2;
+                assert!(side == 1 || margin >= 4 * side, "{width}");
+            }
         }
     }
 
@@ -466,10 +486,10 @@ mod tests {
             .to_string()
         };
         let (home, tailscale) = ("192.168.1.20", "100.101.102.103");
-        assert!(way(&link(&[home]), None).ends_with("turn Tailscale on."));
+        assert!(way(&link(&[home]), None).contains("at home"));
         let studio = way(&link(&[home]), Some("studio"));
-        assert!(studio.contains("To reach studio from anywhere"), "{studio}");
-        assert!(way(&link(&[home, tailscale]), None).ends_with("with Tailscale on"));
+        assert!(studio.contains("network of studio"), "{studio}");
+        assert!(way(&link(&[home, tailscale]), None).contains("from anywhere"));
         assert_eq!(way("", None), "");
     }
 }

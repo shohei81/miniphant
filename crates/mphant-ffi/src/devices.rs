@@ -24,6 +24,10 @@ pub struct DeviceInfo {
     /// When it was last connected, in seconds since the Unix epoch; absent
     /// when it never was.
     pub last_seen: Option<u64>,
+    /// When it last came over Tailscale, in seconds since the Unix epoch: it
+    /// reaches the machine from anywhere. Absent when it never did.
+    #[uniffi(default = None)]
+    pub from_anywhere: Option<u64>,
     /// It is connected now.
     pub connected: bool,
     /// It is this one.

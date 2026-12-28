@@ -174,8 +174,8 @@ fn hint_text(hint: Hint, name: &str) -> String {
             "別のネットワークからは、両方でTailscaleをオンにしてください。".to_owned(),
         ),
         Hint::SameNetwork => (
-            "That both are on the same network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.".to_owned(),
-            "両方が同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。".to_owned(),
+            "That both are on the same network. For anywhere else: Settings › Devices › Use from anywhere, on that machine.".to_owned(),
+            "両方が同じネットワークにあること。どこからでも使うには、そのマシンで 設定 › デバイス › どこからでも使う を開いてください。".to_owned(),
         ),
     };
     tr(english, japanese)

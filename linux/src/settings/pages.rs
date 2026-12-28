@@ -514,8 +514,8 @@ pub fn devices(app: &App) -> Vec<Section> {
         here.push(Row::new(
             "reach",
             "waypoints",
-            tr("How it is reached", "接続方法"),
-            &super::reach::detail(state.here.reach.as_ref()),
+            super::reach::title(),
+            &super::reach::detail(app),
             Control::Leads(String::new()),
         ));
         here.push(devices::diagnostics(&format!("doctor:{}", own.id)));
@@ -620,6 +620,7 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
             _ => app.change(Desk::take_import_offer),
         },
         "reach" => app.open_settings(SettingsPage::Reach),
+        "step" if *act == Act::Go => super::reach::help(app, rest),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),
         "add" => add(app, form),
         "circle" if *act == Act::Go => sheets::for_all(app, &devices::act_of(rest)),

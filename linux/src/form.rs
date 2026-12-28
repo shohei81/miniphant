@@ -113,6 +113,8 @@ pub enum Control {
     Keys(String),
     /// The row adds something.
     Add,
+    /// An address as a code for a phone's camera.
+    Code(&'static str),
 }
 
 impl Control {
@@ -806,6 +808,10 @@ fn control(row: &Row, on_act: &OnAct, filling: &Rc<Cell<bool>>) -> (gtk::Widget,
         Control::Keys(shown) => {
             let cap = keys(shown);
             (cap.clone().upcast(), Parts::Keys(cap))
+        }
+        Control::Code(address) => {
+            let code = crate::desk::invite::small_code(address);
+            (code.upcast(), Parts::None)
         }
         Control::Add => {
             let icon = Icon::new("chevrons-up-down", 14);

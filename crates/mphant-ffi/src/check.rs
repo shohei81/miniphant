@@ -90,6 +90,22 @@ impl From<Hint> for CheckHint {
     }
 }
 
+/// Whether the hub of `login` is reached over Tailscale from here, and so from
+/// anywhere: connects once that way alone, also at home, with which the hub
+/// knows it, too. For the guide that sets it up, while its other steps are done.
+#[uniffi::export]
+pub async fn reaches_from_anywhere(login: String, device: Arc<Device>) -> bool {
+    let Ok(login) = read(&login) else {
+        return false;
+    };
+    let device = device.0.clone();
+    let Ok(reaches) = background(async move {
+        Ok::<_, Infallible>(mphant_client::Connection::reaches_from_anywhere(&login, &device).await)
+    })
+    .await;
+    reaches
+}
+
 /// Connects once to the hub of `login`, from whatever network the device is
 /// on, the way [`crate::Hub::connect`] would, and says how it went.
 /// Independent of any [`crate::Hub`]: call [`crate::Hub::reconnect`] after a

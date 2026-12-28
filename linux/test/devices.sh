@@ -58,12 +58,15 @@ hub() {
 computer() {
     hub "$1"
     printf '[Settings]\ngtk-font-name=Cantarell 11\ngtk-hint-font-metrics=true\n' >"$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+    # Computers nearby find it, which is off at first.
+    printf '{"hidden": false}' >"$XDG_CONFIG_HOME/miniphant/app.json"
     # One subscription, which Claude Code spends on every computer.
     printf '{"oauthAccount": {"accountUuid": "ann", "organizationUuid": "home", "organizationType": "claude_max",
         "emailAddress": "ann@example.com"}, "cachedUsageUtilization": {"accountUuid": "ann", "fetchedAtMs": %s000,
         "utilization": {"five_hour": {"utilization": 28, "resets_at": "2099-01-01T00:00:00+00:00"},
         "seven_day": {"utilization": 86, "resets_at": "2099-01-05T00:00:00+00:00"}}}}' "$(date +%s)" >"$HOME/.claude.json"
-    [ "$theme" != dark ] || printf '[appearance]\ntheme = "dark"\n' >"$XDG_CONFIG_HOME/miniphant/config.toml"
+    printf 'keyboard = "vim"\n' >"$XDG_CONFIG_HOME/miniphant/config.toml"
+    [ "$theme" != dark ] || printf '[appearance]\ntheme = "dark"\n' >>"$XDG_CONFIG_HOME/miniphant/config.toml"
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile
     Xvfb "$DISPLAY" -screen 0 2560x1640x24 -nolisten tcp >"$HOME/xvfb.log" 2>&1 &
     sleep 1
@@ -128,7 +131,7 @@ key ctrl+p
 sleep 0.3
 key Return
 at air
-shows "air asks whether it is the user's" "$(either "Is it yours?" "自分のデバイスですか？")"
+shows "air asks whether it is the user's" "$(either "Whose is it?" "だれのデバイスですか？")"
 shot is-it-yours 1
 key Return
 at studio
@@ -248,7 +251,7 @@ kill "$(cat "$HOME/app.pid")"
 sleep 1
 is "what the devices know is the user's alone" "$(stat -c %a "$XDG_DATA_HOME/miniphant/logins/device-circle")" 600
 open_app
-hides "nobody is asked again" "$(either "Is it yours" "自分のデバイスですか")"
+hides "nobody is asked again" "$(either "Whose is it" "だれのデバイスですか")"
 shot again 1
 
 for name in air studio kitchen; do

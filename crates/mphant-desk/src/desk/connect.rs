@@ -279,6 +279,17 @@ impl Desk {
             no,
         };
         Some(match invite.asks.as_ref()? {
+            // Of one computer there is nothing to choose: what differs is later.
+            Asks::Own(machines) if machines.len() == 1 => question(
+                self.tr("Whose is it?", "だれのデバイスですか？"),
+                self.tr(
+                    "Your own also gets the computers you add later.",
+                    "自分のデバイスなら、今後追加するパソコンも使えるようになります。",
+                )
+                .into(),
+                self.tr("Mine", "自分の"),
+                self.tr("Somebody else's", "ほかの人の").into(),
+            ),
             Asks::Own(machines) => question(
                 self.tr("Is it yours?", "自分のデバイスですか？"),
                 self.tr(
