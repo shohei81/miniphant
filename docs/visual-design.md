@@ -52,12 +52,11 @@ in all three at twice its size, and names what is cut or leaves its frame.
 The sidebar, the tab bar, the title bar, the windows, the terminals and the
 status line all stand on `background` and are divided by hairlines alone. No
 wash, grain, gradient or vibrancy of any part. The ground is as opaque
-as `opacity` says, and what is behind it as blurred as `blur` says; while they
-are not set, they are Ghostty's ([when](#in-a-terminal)). Both count evenly for
-the whole window; text and panels stay opaque.
+as `opacity` says, which may be another while it is light and while it is dark,
+and what is behind it as blurred as `blur` says. Both count evenly for the whole
+window; text and panels stay opaque.
 
-Around a terminal there is room of 8 on each side on the Mac, whatever
-Ghostty's `window-padding` says.
+Around a terminal there is room of 8 on each side on the Mac.
 
 ## One kind of panel
 
@@ -166,18 +165,13 @@ reads at 4.5 : 1, on the selection too; a selection it cannot be read on comes
 nearer to the ground. Below an opacity of 1 the hues have to read over a white
 window and over a black one, and the foreground at 7 : 1.
 
-The colours of the user's own terminal configuration are not touched in its
-terminals. Only what the app draws beside them is made from them by the rules
-above.
-
-The opacity of the user's terminal belongs to its look: it counts only while the
-app's colours are light or dark as the terminal's own are. A light theme beside
-a dark terminal is opaque. `opacity` in the app's own settings always counts.
+The colours of a theme of the user's own are not touched in terminals. Only what
+the app draws beside them is made from them by the rules above.
 
 ### Our own terminal theme
 
-For users without a terminal theme, with `colors = "miniphant"`, and on the
-phones:
+With `colors = "miniphant"`, which is what counts until the user chooses, and on
+the phones:
 
 | | light | dark | | light | dark |
 |---|---|---|---|---|---|
@@ -194,8 +188,8 @@ Background and foreground are `background` and `ink`, the cursor is `ink`, the
 selection `accent soft`.
 
 The theme follows the system; `[appearance]` in the configuration file, and
-Settings, choose light, dark or the system's, and whether the colours are the
-terminal's, our own or those of a theme that comes with the app.
+Settings, choose light, dark or the system's, and whether the colours are our
+own, those of a theme that comes with the app or those of a theme of the user's.
 
 **Hairline**: one device pixel.
 
@@ -608,7 +602,9 @@ A session that starts says so there, and why it did not.
 **First start.** In the place of the empty window, beside the sidebar: a column of
 640, 24 from the top, that scrolls. Our mark (32) and *Welcome to Miniphant*, 18
 semibold; then the rows of the settings in their cards: This Mac, Agents,
-Appearance, Keys, Permissions, Other devices. There are no steps, and each row
+Appearance, Keys, Permissions, Other devices. Where another terminal is set to
+something, Appearance ends with *Import from Ghostty*, its theme and font as second
+line, or the names of several. There are no steps, and each row
 counts at once. Until agents run on this Mac, theirs stand there in tertiary
 without a state, so that nothing moves when it comes. Under the page, after a
 hairline, a bar of 56 with *Start* and its key, filled as soon as there is a
@@ -678,8 +674,7 @@ before a hairline, the pages as rows with icons: General, Agents, Appearance,
 Keys, Notifications, Devices, Permissions, About. At the right the page's name,
 18 semibold, and its cards. A section's name stands above its card, 12 in
 secondary. Rows are at least 56 tall: icon, name, a second line where it needs
-one or where the value comes from elsewhere (*From Ghostty*), and the control at
-the right. A row that has one thing to do, a switch, a list, a button, does it on a
+one, and the control at the right. A row that has one thing to do, a switch, a list, a button, does it on a
 click anywhere and has `fill` under the pointer; one with segments, tiles, a slider or
 a number does nothing beside its control. What can be set back has `rotate-ccw` (14,
 in 24) left of the control, only while the configuration file sets it.
@@ -695,12 +690,23 @@ in 24) left of the control, only while the configuration file sets it.
 | a key | a button with the key; while it waits for one, *Press a key…* in accent with an outline |
 | a sound | its name as second line, `play`, and *Choose…* |
 
-*Colours* opens a panel of 304 with the themes: 64 × 20 of each theme's ground
-with six of its colours as dots, as its terminals have them, its name, and
-*Dark only* where that is so. The one the cursor is on colours the whole app;
+*Colours* opens a panel of 304 with the themes, our own first, then the user's,
+then those that come with the app: 64 × 20 of each theme's ground with six of its
+colours as dots, as its terminals have them, its name, and *Dark only* where that is
+so. The one the cursor is on colours the whole app;
 for that the scrim is away while the list is open. When the configuration file
 cannot be read, a card on the removed line's colour says so on top of the page
 with *Open*, and the rows are at half opacity.
+
+**Importing** begins with a picker, *Import from*: a row for each terminal with
+something set, its theme and font at the right, and *From a file…* at the end. What
+comes over is a page of the settings in the place of Appearance, titled *Import from
+Ghostty*. The file it was read from is the section's name; a row for each part has its
+icon, its name and what it is there, and a switch, on at first. Colours show their
+theme in small, the light one and the dark one. What stays is one quiet line under the
+card. The last row, *Import* with `⏎`, has the cursor from the beginning. Afterwards the
+settings are closed, the status line says so with the key that undoes it, and
+Appearance has a row *Undo* below *Import from another terminal*.
 
 **Agents** has two cards for each machine, *Ready* and *Supported*: every agent
 Miniphant knows, with its mark, its version and what it can do here as second

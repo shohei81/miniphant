@@ -117,6 +117,22 @@ table: the one of the screen counts.
 | Browse folders | フォルダを選ぶ |
 | Start in {name} | {name}で開始 |
 
+## Importing from another terminal
+
+| English | 日本語 |
+|---|---|
+| Import from | 取り込み元 |
+| Name of a terminal | ターミナルの名前 |
+| From a file… | ファイルから… |
+| Import from {name} | {name}から取り込む |
+| light and dark | ライトとダーク |
+| Keys for windows | ウィンドウ操作のキー |
+| Stays in {name}: {what} | {name}に残る設定: {what} |
+| Import | 取り込む |
+| Imported from {name}. {keys} undoes it | {name}から取り込みました。{keys} で元に戻せます |
+| What came from {name} is taken back | {name}から取り込んだものを元に戻しました |
+| All of it is here already | すべて取り込み済みです |
+
 ## First start
 
 | English | 日本語 |
@@ -177,8 +193,12 @@ table: the one of the screen counts.
 | Vim mode | Vimモード |
 | Normal and Insert in every text field, the agents' own too | 入力欄でVimのキー操作を使います（エージェントの入力欄も） |
 | Open as | 表示方法 |
-| From Ghostty | Ghosttyの設定 |
-| Your Ghostty theme | Ghosttyのテーマ |
+| Import from another terminal | ほかのターミナルから取り込む |
+| Colours, font and keys, from Ghostty, iTerm2, Terminal and others | Ghostty、iTerm2、ターミナルなどの配色・フォント・キー |
+| Import… | 取り込む… |
+| Imported from {name} | {name}から取り込みました |
+| Undo | 元に戻す |
+| From the desktop | デスクトップの設定 |
 | Blur | 背景のぼかし |
 | Sidebar | サイドバー |
 | Terminals and code | ターミナルとコード |

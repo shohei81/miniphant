@@ -33,7 +33,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ICONS = HERE.parent / "icons"
 
 MAC = (
-    "chat chat-files chat-marked compose compose-files approval question split modes hints keys sidebar-right sidebar-hidden sidebar-hidden-right see-white see-black files changes picker new new-typed new-agent new-model new-effort popup execution empty welcome welcome-agents welcome-sign-in settings settings-file-wrong settings-agents settings-appearance settings-colours settings-keys settings-notifications settings-devices settings-devices-add settings-device settings-reach settings-reach-off settings-permissions settings-about "
+    "chat chat-files chat-marked compose compose-files approval question split modes hints keys sidebar-right sidebar-hidden sidebar-hidden-right see-white see-black files changes picker new new-typed new-agent new-model new-effort popup execution empty welcome welcome-agents welcome-sign-in settings settings-file-wrong settings-agents settings-appearance settings-colours settings-import settings-keys settings-notifications settings-devices settings-devices-add settings-device settings-reach settings-reach-off settings-permissions settings-about "
     ""
     "connect-sidebar connect-phone connect-phone-asks connect-phone-done connect-phone-old "
     "connect-add connect-reaching connect-number connect-confirm connect-confirm-both connect-terminal connect-install connect-asks"

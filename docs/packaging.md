@@ -237,7 +237,7 @@ machine and stays up without the app, which a sandboxed program cannot do;
 | --- | --- |
 | `--share=network` | The hubs it is paired with. |
 | `--socket=pulseaudio` | The sounds you chose for a session that waits or is done. |
-| `--filesystem=home:ro` | Those sounds' files, and Ghostty's key bindings. |
+| `--filesystem=home:ro` | Those sounds' files, and what other terminals are set to when you import it. |
 | `--filesystem=xdg-config/miniphant:create` | The [configuration file](keys.md#the-configuration-file), the same one as outside the sandbox. |
 | `--talk-name=org.freedesktop.Flatpak` | Running `mphd` (pairing with the hub here, its devices) and your editor on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | The window. |

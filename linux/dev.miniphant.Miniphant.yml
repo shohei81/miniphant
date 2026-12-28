@@ -28,7 +28,7 @@ finish-args:
   - --filesystem=xdg-run/mph:create
   # The sounds the user chose for a session that waits or is done.
   - --socket=pulseaudio
-  # Those sounds' files, and Ghostty's key bindings.
+  # Those sounds' files, and what other terminals are set to, to import it.
   - --filesystem=home:ro
   # Files of the sessions that the user saves on this computer.
   - --filesystem=xdg-download

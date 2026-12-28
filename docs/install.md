@@ -49,8 +49,9 @@ it is required:
   every login from then on. Leave it off on a Mac you only look from.
 - **Agents**: which are installed, and whether you are signed in. **Install**
   and **Sign in** run the agent's own command in a terminal over the page.
-- **Appearance** and **Keys**: the colours, the Vim keys, the leader. As long as
-  you choose none, the colours and the font are those of your Ghostty.
+- **Appearance** and **Keys**: the colours, the Vim keys, the leader. What you
+  set in another terminal, its theme, font and keys for splits, comes over with
+  **Import…** ([more](keys.md#importing-from-another-terminal)).
 - **Permissions**: notifications, and finding devices nearby.
 
 Then press Space, `a`, `n`, type a folder's name, and press Enter: an agent

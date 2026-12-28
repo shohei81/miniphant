@@ -16,7 +16,7 @@ tried is at the end.
 | Input methods | One `GtkIMMulticontext` of the app's own (`src/input.rs`), off while an agent's text field is in Normal mode and wherever the app has the keyboard. | VTE's own cannot be switched off, nor asked whether it composes. On Wayland an input method gets the keys before the app does, so Normal mode only works with it off. Keys are read on a Latin layout: one the user has, or else the US one. The same goes for a command's name after `:`, up to its first space (`src/desk/picker.rs`). |
 | Conversation | The app's own field for every agent (`src/desk/talk.rs`), a native text view with the desk's Vim keys over it. What the agent opens itself is its real terminal, the same VTE widget clipped to those rows (`Clip` in `src/panes.rs`), in a popup over the conversation. | One field in the app's design, whatever the agent's looks like, with nothing of the agent's lost. The terminal has the size of the popup's inside, so a popup never cuts a row. |
 | Long conversations | Only the messages and steps near the window are widgets (`src/reel.rs`). How tall the others are is measured while there is nothing else to do, so the scrollbar is right and what is on show never moves. | An agent runs for days, and each message is a dozen widgets: 10,000 steps took 550 MB and four seconds to open. `GtkListView` guesses the heights of what it has not shown, and does not stay at the end of a text that grows. |
-| Colours | The theme chosen in the settings, or the one of Ghostty's configuration (`src/ghostty.rs`); `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. With an opacity below 1 the ground of the window lets the desktop through; what stands on it stays legible. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. GTK cannot blur what is behind a window, so the setting for it is not shown here. |
+| Colours | The theme chosen in the settings, one of the app's or a file of the user's; `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. With an opacity below 1 the ground of the window lets the desktop through; what stands on it stays legible. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. GTK cannot blur what is behind a window, so the setting for it is not shown here. |
 | Settings | `mphant_desk` tells every setting as data; `src/settings/pages.rs` makes rows of it and `src/form.rs` draws them and works them from the keyboard. What is changed is written into the configuration file, whose comments stay. | One source for both apps and for the file. The first start (`src/welcome.rs`) has the same rows. |
 | Icons | One family, `design/icons`, written into `data/icons` as outlines by `design/icons/build.py` and drawn by `src/desk/icon.rs` in the colour of the text beside them. `build.rs` puts them into the program. | The agents' marks and the lines are the same in every Miniphant app. An icon theme's icons would be others on every desktop. |
 | Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. | One API for both. What is on screen in the focused window is not announced. |
@@ -111,12 +111,12 @@ tried is at the end.
 Keys and commands are the desk's: `docs/keys.md`. Beside them a terminal
 keeps what terminals on Linux have: Ctrl+Shift+C and Ctrl+Shift+V for the
 clipboard, Shift+PageUp and Shift+PageDown for the scrollback, Ctrl and a
-click on a link. When Ghostty is installed or configured, its keys for
-splits work everywhere, its defaults and the user's own, and its colours and
-font are the app's.
+click on a link.
 
-The configuration file is `~/.config/miniphant/config.toml`; it is read
-again whenever it changes.
+The configuration file is `~/.config/miniphant/config.toml`, and themes of the
+user's own are beside it in `themes`; both are read again whenever they change.
+The files of other terminals are read only to import from them
+(`src/import.rs`, `mphant_desk::import`).
 
 ## Building and trying
 
@@ -152,8 +152,8 @@ silent speaker, Xvfb), `test/hub.sh` a hub with stand-ins for Claude Code
 (`test/claude.py`) and Grok (`test/grok.py`), and `test/scene.sh` goes through the app
 with the keyboard, checks what reached the agent and what the app says to a
 screen reader (`test/drive.py`), and photographs it: in the light theme, or
-`test/scene.sh dark`, or `test/scene.sh tokyo` with the colours of a Ghostty
-configuration. `test/first.sh`, with the same choices and `ja` for Japanese,
-starts without a hub and goes through the first start and every page of the
-settings with the keyboard alone. `test/composing.sh` types Japanese with an input
+`test/scene.sh dark`, or `test/scene.sh tokyo` in a theme of the user's own.
+`test/first.sh`, with the same choices and `ja` for Japanese, starts without a
+hub and goes through the first start and every page of the settings with the
+keyboard alone; with `tokyo` it brings the theme over from Ghostty. `test/composing.sh` types Japanese with an input
 method.
