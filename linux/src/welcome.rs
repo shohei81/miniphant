@@ -141,7 +141,7 @@ impl Welcome {
         };
         let mut look = of_the_desk(["appearance.colors", "appearance.theme"]);
         look.extend(pages::import_offer(app));
-        let typing = of_the_desk(["agents.vim", "leader"]);
+        let typing = of_the_desk(["keyboard", "leader"]);
         let add = |command: &str, icon, title, detail| {
             Row::new(
                 &format!("run:{command}"),
@@ -152,11 +152,11 @@ impl Welcome {
             )
         };
         let sections = [
+            Some(Section::new(tr("Keys", "キー"), typing)),
             Some(here),
             Some(agents),
             pages::broken(app),
             Some(Section::new(tr("Appearance", "外観"), look)),
-            Some(Section::new(tr("Keys", "キー"), typing)),
             Some(Section::new(
                 tr("Permissions", "権限"),
                 vec![

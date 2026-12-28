@@ -79,7 +79,7 @@ final class AppModel {
     }
     /// The page of the first start stands in place of the windows.
     var welcoming = false {
-        didSet { if oldValue != welcoming { welcomeRows.reset() } }
+        didSet { if oldValue != welcoming { welcomeRows.reset(to: "hub") } }
     }
     @ObservationIgnored private(set) lazy var welcomeRows = RowPage { [unowned self] in
         WelcomeRows(self).sections

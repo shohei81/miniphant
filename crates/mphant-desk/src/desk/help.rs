@@ -7,7 +7,7 @@ use super::read::{painted, wrapped};
 use super::run::Where;
 use super::{Content, Desk};
 use crate::command::{self, Does, Table};
-use crate::key::{Key, written};
+use crate::key::{Key, symbols, written};
 use crate::keymap::{Bind, Origin, Scope, title};
 use crate::trouble;
 use crate::{LineKind, Paint, Text, TextLine, View, WindowId};
@@ -175,6 +175,7 @@ impl Desk {
     fn help(&self, window: WindowId, cells: usize) -> Text {
         let listing = &self.panes[&window].listing;
         let parts = match listing {
+            Listing::All | Listing::Here(_) if !self.is_vim() => self.standard_keys(),
             Listing::All => self.all_keys(),
             Listing::Here(scope) => self.keys_in(*scope),
             Listing::Maps(tables) => self.maps_of(tables),
@@ -252,7 +253,7 @@ impl Desk {
             first = (cells * 2 / 5).clamp(one, first.max(one));
         }
         let room = cells.saturating_sub(first).max(LEAST);
-        if *listing == Listing::All {
+        if *listing == Listing::All && self.is_vim() {
             self.write_modes(first, room, &mut lines);
         }
         for part in &parts {
@@ -334,20 +335,107 @@ impl Desk {
         let commands = command::ALL.iter().filter_map(|spec| {
             let mine = binds.clone();
             let mine = mine.filter(|bind| bind.does == Does::Command(spec.name));
-            let keys: Vec<String> = mine.map(|bind| written(&bind.keys)).collect();
+            let keys: Vec<String> = mine.map(|bind| self.told_keys(&bind.keys)).collect();
             (!keys.is_empty()).then(|| Entry {
                 keys,
-                title: spec.title(self.japanese).into(),
+                title: self.told_title(&Does::Command(spec.name)),
                 name: spec.name.into(),
             })
         });
         let is_other = |bind: &&Bind| matches!(bind.does, Does::Line(_) | Does::Keys(_));
         let others = binds.clone().filter(is_other).map(|bind| Entry {
-            keys: vec![written(&bind.keys)],
-            title: title(&bind.does, self.japanese),
+            keys: vec![self.told_keys(&bind.keys)],
+            title: self.told_title(&bind.does),
             name: String::new(),
         });
         others.chain(commands).collect()
+    }
+
+    /// As Vim writes them, or as the keyboard has them.
+    fn told_keys(&self, keys: &[Key]) -> String {
+        if self.is_vim() {
+            written(keys)
+        } else {
+            symbols(keys, self.signs())
+        }
+    }
+
+    pub(super) fn told_title(&self, does: &Does) -> String {
+        let own = match does {
+            Does::Command(command) if !self.is_vim() => {
+                command::standard_title(command, self.japanese)
+            }
+            _ => None,
+        };
+        own.map_or_else(|| title(does, self.japanese), str::to_owned)
+    }
+
+    /// Every place of the standard keyboard, the one where one writes first.
+    fn standard_keys(&self) -> Vec<Part> {
+        let places = [
+            (Table::Insert, "While you write", "入力中"),
+            (
+                Table::Terminal,
+                "Everywhere, in terminals too",
+                "どこでも（ターミナルでも）",
+            ),
+            (Table::Card, "When something is asked", "質問されたとき"),
+            (
+                Table::Text,
+                "In a conversation, a file or changes",
+                "会話・ファイル・変更",
+            ),
+            (Table::List, "Also in the sidebar", "サイドバーでは"),
+            (
+                Table::Picker,
+                "In a list to choose from",
+                "一覧から選ぶとき",
+            ),
+        ];
+        let part = |(table, english, japanese)| {
+            let mut tables = self.keymap.tables().iter();
+            let (_, binds) = tables.find(|(of, _)| *of == table)?;
+            Some(Part {
+                heading: self.tr(english, japanese).into(),
+                is_group: false,
+                entries: self.as_in(table, self.entries(binds.iter())),
+            })
+        };
+        places.into_iter().filter_map(part).collect()
+    }
+
+    /// In the order of the standard keyboard, the nine numbers on one line.
+    fn as_in(&self, table: Table, mut entries: Vec<Entry>) -> Vec<Entry> {
+        let tables = command::STANDARD.iter();
+        let order = tables.filter(|(of, _)| *of == table);
+        let order: Vec<&str> = order
+            .flat_map(|(_, commands)| commands.iter().map(|(name, ..)| *name))
+            .collect();
+        entries.sort_by_key(|entry| order.iter().position(|name| *name == entry.name));
+        for (family, english, japanese) in [
+            ("tab.", "Tab 1 to 9", "タブ 1〜9"),
+            ("card.", "Answer 1 to 9", "回答 1〜9"),
+        ] {
+            let is_number = |entry: &Entry| {
+                let name = entry.name.strip_prefix(family);
+                name.is_some_and(|name| name.parse::<u8>().is_ok())
+            };
+            let numbers = || entries.iter().filter(|entry| is_number(entry));
+            let (Some(first), 9, Some(last)) =
+                (numbers().next(), numbers().count(), numbers().next_back())
+            else {
+                continue;
+            };
+            let one = Entry {
+                keys: vec![format!("{} … {}", first.keys[0], last.keys[0])],
+                title: self.tr(english, japanese).into(),
+                name: String::new(),
+            };
+            let at = entries.iter().position(is_number).unwrap_or_default();
+            entries.retain(|entry| !is_number(entry));
+            entries.insert(at, one);
+        }
+        entries
     }
 
     /// By mode, those of Normal mode by what they are about.
@@ -451,7 +539,9 @@ impl Desk {
         };
         let mut everywhere = self.together(self.entries(others.into_iter()));
         for (key, name) in [(leader, "<leader>"), (Key::ctrl('w'), "")] {
-            let hints = self.keymap.hints(scope, &[key], self.japanese, self.mac);
+            let hints = self
+                .keymap
+                .hints(scope, &[key], self.japanese, self.signs());
             if name.is_empty() {
                 let title = command::family("window", self.japanese);
                 everywhere.extend((!hints.is_empty()).then(|| Entry {

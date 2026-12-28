@@ -35,6 +35,9 @@ impl Desk {
             self.open_link_here(count, out);
         } else if command == "read.quote" {
             self.quote();
+        } else if command == "read.search" && self.is_live() {
+            // What a program shows is searched as text, until one goes back.
+            self.begin(Begun::Command("read.search", None), out);
         } else if self.rests(self.pane()) {
             self.read_terminal(command, count, out);
         } else if self.reads_text() {
@@ -84,6 +87,15 @@ impl Desk {
                 }
             }
         }
+    }
+
+    /// A terminal that is typed into has the keyboard.
+    fn is_live(&self) -> bool {
+        let pane = self.pane();
+        !self.sidebar.focused
+            && matches!(pane.content, Content::Session(_))
+            && !self.is_chat(pane)
+            && !self.rests(pane)
     }
 
     fn begin(&mut self, begun: Begun, out: &mut Vec<Effect>) {
@@ -146,9 +158,9 @@ impl Desk {
         if self.in_overview() && self.group.is_some() {
             return self.show_group(None);
         }
-        self.marks = false;
-        if self.is_plain() && self.has_composer(self.pane()) && self.pane().reading {
-            return self.write_here();
+        let marked = std::mem::take(&mut self.marks);
+        if !self.is_vim() {
+            return self.step_out(marked, out);
         }
         self.say_what_stops();
         // A shell this device may only watch can be read all the same.
@@ -159,6 +171,20 @@ impl Desk {
             && self.info(session).is_some_and(|info| info.agent.is_none())
         {
             self.leave_shell(out);
+        }
+    }
+
+    /// `<Esc>` on the standard keyboard goes back by one step: the marks of a
+    /// search, then the text.
+    fn step_out(&mut self, marked: bool, out: &mut Vec<Effect>) {
+        let pane = self.pane();
+        if marked {
+        } else if pane.frozen {
+            self.thaw();
+        } else if self.has_composer(pane) {
+            self.write_here();
+        } else if matches!(pane.content, Content::Text(_)) {
+            self.close_text(out);
         }
     }
 
@@ -197,6 +223,7 @@ impl Desk {
 
     fn read_text(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
+        let is_vim = self.is_vim();
         let pane = self.pane_mut();
         let is_list = matches!(pane.content, Content::Text(View::Files { .. }));
         match command {
@@ -232,6 +259,18 @@ impl Desk {
         }
         let Some(text) = &mut pane.text else { return };
         if let Some(step) = Step::of(command) {
+            // The arrows leave a selection, as in any text field.
+            if !is_vim {
+                text.unselect();
+            }
+            return text.go(step, count);
+        }
+        if let Some(side) = command.strip_prefix("read.extend_")
+            && let Some(step) = Step::of(&format!("read.{side}"))
+        {
+            if text.selection().is_none() {
+                text.select(false);
+            }
             return text.go(step, count);
         }
         match command {
@@ -628,6 +667,7 @@ impl Desk {
     fn read_sidebar(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         let times = i64::from(count.unwrap_or(1));
         let place = match command {
+            "read.extend_down" | "read.extend_up" => return,
             "read.down" => return self.move_sidebar(times),
             "read.up" => return self.move_sidebar(-times),
             "read.half_down" => return self.move_sidebar(times * PAGE / 2),

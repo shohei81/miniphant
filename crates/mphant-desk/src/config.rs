@@ -2,12 +2,12 @@
 //! (`$XDG_CONFIG_HOME/miniphant/config.toml`), the same for both apps.
 //!
 //! ```toml
+//! keyboard = "standard"     # or "vim"; without it Vim's, as it was before there were two
 //! leader = "space"          # any key, or a chord such as "ctrl+a"
 //! hint_ms = 200             # how long to hesitate before the keys that may follow show
 //! hints = "always"          # the keys of the moment: or "away", on screens one went to, or "off"
 //!
 //! [agents]
-//! vim = true                # Vim's modes in the text field, the app's and the agents' own
 //! view = "chat"             # or "terminal": how an agent opens
 //!
 //! [appearance]
@@ -71,9 +71,9 @@ pub struct Options {
     pub hint_ms: u32,
     /// Where the keys of the moment show.
     pub hints: Hints,
-    /// Whether agents start with their text field's Vim mode on, and the
-    /// app's own field has one.
-    pub vim: bool,
+    /// Which keys there are. With Vim's the agents start with their text field's
+    /// Vim mode on, too.
+    pub keyboard: Keyboard,
     /// Whether an agent opens as a conversation.
     pub chat: bool,
     /// Whether `<Esc>` at a shell's prompt gives the keyboard to the app.
@@ -114,6 +114,18 @@ pub struct Options {
     /// How many lines above the screen a terminal keeps; none for as many as is
     /// usual with what draws it.
     pub scrollback: Option<u32>,
+}
+
+/// The keys the app is worked with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Keyboard {
+    /// Neovim's, with its modes. What counts while the file says nothing: a new
+    /// file gets the choice of the first start.
+    #[default]
+    Vim,
+    /// Letters are text wherever there is something to write to, and what the
+    /// app does has the keys of the system.
+    Standard,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -221,7 +233,7 @@ impl Default for Options {
         Self {
             hint_ms: 200,
             hints: Hints::Always,
-            vim: true,
+            keyboard: Keyboard::Vim,
             chat: true,
             shell_esc: true,
             text_wrap: false,
@@ -278,6 +290,9 @@ pub(crate) struct Config {
     pub keys: Vec<Map>,
     /// The user's own commands: a name, and the line it stands for.
     pub commands: Vec<(String, String)>,
+    /// The keyboard is the standard one because the file has `vim = false`, as
+    /// it was written before.
+    pub without_vim: bool,
 }
 
 impl Default for Config {
@@ -287,6 +302,7 @@ impl Default for Config {
             leader: ' '.into(),
             keys: Vec::new(),
             commands: Vec::new(),
+            without_vim: false,
         }
     }
 }
@@ -349,6 +365,11 @@ pub(crate) fn read(
     }
     for (name, value) in &table {
         reader.top(name, value);
+    }
+    if !table.contains_key("keyboard") && reader.config.without_vim {
+        reader.config.options.keyboard = Keyboard::Standard;
+    } else {
+        reader.config.without_vim = false;
     }
     reader.keep_needed();
     let Reader {
@@ -421,9 +442,9 @@ impl Reader<'_> {
         let (now, before) = (&mut self.config.options, &self.before.options);
         match key {
             "leader" => self.config.leader = self.before.leader,
+            "keyboard" => now.keyboard = before.keyboard,
             "hint_ms" => now.hint_ms = before.hint_ms,
             "hints" => now.hints = before.hints,
-            "agents.vim" => now.vim = before.vim,
             "agents.view" => now.chat = before.chat,
             "appearance.colors" => now.colors.clone_from(&before.colors),
             "appearance.theme" => now.theme = before.theme,
@@ -492,6 +513,11 @@ impl Reader<'_> {
     fn top(&mut self, name: &str, value: &Value) {
         match (name, value) {
             ("leader", _) => {}
+            ("keyboard", value) => match value.as_str() {
+                Some("vim") => self.config.options.keyboard = Keyboard::Vim,
+                Some("standard") => self.config.options.keyboard = Keyboard::Standard,
+                _ => self.wrong(name, "\"standard\" or \"vim\"", "\"standard\"か\"vim\""),
+            },
             ("hint_ms", value) => match value.as_integer() {
                 Some(ms @ 0..=60_000) => self.config.options.hint_ms = ms as u32,
                 _ => self.wrong(
@@ -544,7 +570,8 @@ impl Reader<'_> {
     fn setting(&mut self, name: &str, value: &Value) {
         let options = &mut self.config.options;
         match (name, value) {
-            ("agents.vim", Value::Boolean(on)) => options.vim = *on,
+            // It was the only choice of keys before.
+            ("agents.vim", Value::Boolean(on)) => self.config.without_vim = !on,
             ("agents.vim", _) => self.wrong(name, "true or false", "trueかfalse"),
             ("agents.view", value) => match value.as_str() {
                 Some("terminal") => options.chat = false,
@@ -891,6 +918,7 @@ mod tests {
     fn everything_can_be_set() {
         let config = good(
             r#"
+            keyboard = "standard"
             [keys.normal]
             "<leader>wl" = "window.right"
             "<C-w>x" = ""
@@ -899,7 +927,6 @@ mod tests {
             [keys.reading]
             "J" = "read.next_message"
             [agents]
-            vim = false
             view = "terminal"
             [appearance]
             colors = "rose pine"
@@ -931,7 +958,7 @@ mod tests {
             Options {
                 hint_ms: 200,
                 hints: Hints::Always,
-                vim: false,
+                keyboard: Keyboard::Standard,
                 chat: false,
                 shell_esc: false,
                 text_wrap: true,
@@ -1009,6 +1036,23 @@ mod tests {
     }
 
     #[test]
+    fn who_has_miniphant_already_keeps_the_keys_he_has() {
+        let keyboard = |text: &str| {
+            let config = good(text);
+            (config.options.keyboard, config.without_vim)
+        };
+        assert_eq!(keyboard(""), (Keyboard::Vim, false));
+        assert_eq!(keyboard("[agents]\nvim = true\n"), (Keyboard::Vim, false));
+        // The one choice there was before.
+        let without = "[agents]\nvim = false\n";
+        assert_eq!(keyboard(without), (Keyboard::Standard, true));
+        for (now, keyboard_now) in [("vim", Keyboard::Vim), ("standard", Keyboard::Standard)] {
+            let both = format!("keyboard = \"{now}\"\n{without}");
+            assert_eq!(keyboard(&both), (keyboard_now, false));
+        }
+    }
+
+    #[test]
     fn what_is_wrong_is_told_and_the_rest_counts() {
         let (config, problems) = read(
             r#"
@@ -1032,7 +1076,7 @@ mod tests {
         );
         let config = config.expect("the file is read");
         assert_eq!(config.options.hint_ms, 200);
-        assert!(!config.options.vim);
+        assert_eq!(config.options.keyboard, Keyboard::Standard);
         assert_eq!(config.keys.len(), 1);
         for part in [
             "“hint_ms” must be a whole number",

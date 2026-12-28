@@ -24,6 +24,8 @@ start() {
     mkdir -p "$XDG_CONFIG_HOME/miniphant"
     rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/kitty" "$XDG_DATA_HOME/miniphant"
     rm -rf "$XDG_CONFIG_HOME/miniphant"/*
+    # Who had the app before there was a choice.
+    [ "$1" = later ] || printf 'keyboard = "vim"\n' >"$config"
     case $2 in
     tokyo)
         # One of the user's own.
@@ -33,9 +35,9 @@ start() {
             printf '    "#%s",\n' $tokyo
             printf ']\n'
         } >"$XDG_CONFIG_HOME/miniphant/themes/Tokyo.toml"
-        printf '[appearance]\ncolors = "Tokyo"\nfont = "DejaVu Sans Mono"\n' >"$config"
+        printf '[appearance]\ncolors = "Tokyo"\nfont = "DejaVu Sans Mono"\n' >>"$config"
         ;;
-    dark) printf '[appearance]\ntheme = "dark"\n' >"$config" ;;
+    dark) printf '[appearance]\ntheme = "dark"\n' >>"$config" ;;
     ja)
         language=ja
         export LANG=ja_JP.UTF-8

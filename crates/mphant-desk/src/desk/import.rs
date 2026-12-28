@@ -457,7 +457,7 @@ impl Desk {
             Part::Blur => import.blur.unwrap_or_default().to_string(),
             Part::Keys => {
                 let keys = self.new_keys(import);
-                let shown = keys.iter().map(|(key, _)| symbols(&[*key], self.mac));
+                let shown = keys.iter().map(|(key, _)| symbols(&[*key], self.signs()));
                 shown.collect::<Vec<_>>().join("  ")
             }
             Part::Cursor => {

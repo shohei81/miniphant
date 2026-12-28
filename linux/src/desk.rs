@@ -17,6 +17,7 @@ pub mod head;
 pub mod hints;
 pub mod icon;
 pub mod invite;
+pub mod menu;
 pub mod moment;
 pub mod picker;
 mod question;

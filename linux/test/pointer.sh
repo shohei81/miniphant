@@ -10,7 +10,7 @@ out=$PWD/target/pointer
 # shellcheck source=linux/test/drive.sh
 . test/drive.sh
 start now light
-printf '[agents]\nvim = false\n' >>"$config"
+printf 'keyboard = "standard"\n' >"$config"
 
 lives() { # what is meant
     grep -q "^State:.[RSD]" "/proc/$app/status" && told 0 "$1" || told 1 "$1" "the app has ended"

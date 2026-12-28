@@ -237,6 +237,16 @@ impl Talk {
         self.composer.composing()
     }
 
+    /// Copies what is selected in the field. False when nothing is.
+    pub fn copy(&self) -> bool {
+        let field = self.field();
+        let has_any = field.buffer().has_selection();
+        if has_any {
+            field.emit_copy_clipboard();
+        }
+        has_any
+    }
+
     /// The system's paste, for its keys while the field has no keyboard.
     pub fn paste(&self) {
         self.composer.paste();

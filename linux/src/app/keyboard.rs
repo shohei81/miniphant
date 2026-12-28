@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
+use mphant_desk::config::Keyboard;
 use mphant_desk::{Click, Code, Key, Mode, Rect, SettingValue, Shown, WindowId};
 
 use super::App;
@@ -178,6 +179,16 @@ impl App {
         self.run(command);
     }
 
+    fn has_standard_keys(&self) -> bool {
+        self.desk.borrow().options().keyboard == Keyboard::Standard
+    }
+
+    /// A letter is no key of the app's own pages with the standard keyboard.
+    fn is_text(&self, key: Key) -> bool {
+        let is_letter = matches!(key.code, Code::Char(c) if c != ' ');
+        is_letter && !(key.ctrl || key.alt || key.cmd) && self.has_standard_keys()
+    }
+
     fn key_pressed(self: &Rc<Self>, event: gdk::Event) -> glib::Propagation {
         use glib::Propagation::{Proceed, Stop};
         if self.retyping.borrow_mut().holds(&event) {
@@ -228,6 +239,7 @@ impl App {
             let answered = asked.then(|| self.desk.borrow_mut().card_key(key));
             match answered.flatten() {
                 Some(response) => self.respond(response),
+                None if self.is_text(key) => {}
                 None => settings.key(self, key),
             }
             return Stop;
@@ -268,6 +280,7 @@ impl App {
         if ui.welcome.root.is_visible()
             && is_free
             && let Some(key) = press.key
+            && !self.is_text(key)
             && ui.welcome.key(self, key)
         {
             return Stop;
@@ -275,6 +288,14 @@ impl App {
         // Switches an input method on and off, which the field knows.
         if writing.is_some() && inserts && press.key.is_some_and(|key| key == Key::ctrl(' ')) {
             return Proceed;
+        }
+        // With the standard keyboard, Ctrl+C copies what is selected.
+        if let Some(talk) = writing.filter(|_| inserts)
+            && press.key.is_some_and(copies)
+            && self.has_standard_keys()
+            && talk.copy()
+        {
+            return Stop;
         }
         if let Some(key) = press.key {
             let number = self.held.borrow_mut().put(press.clone());
@@ -411,6 +432,11 @@ fn put_again(events: [&gdk::Event; 2]) {
 /// Ctrl+V, Ctrl+Shift+V: the system's paste.
 fn pastes(key: Key) -> bool {
     key.ctrl && !key.alt && !key.cmd && matches!(key.code, Code::Char('v' | 'V'))
+}
+
+/// Ctrl+C, Ctrl+Shift+C: the system's copy.
+fn copies(key: Key) -> bool {
+    key.ctrl && !key.alt && !key.cmd && matches!(key.code, Code::Char('c' | 'C'))
 }
 
 /// The keys every terminal on Linux keeps for itself: the clipboard's, and

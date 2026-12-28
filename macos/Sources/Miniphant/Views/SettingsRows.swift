@@ -943,6 +943,9 @@ struct WelcomeRows {
         let usable = machine != nil
         return [
             RowSection(
+                id: "keys", title: lang.t("Keys", "キー"),
+                rows: ["keyboard", "leader"].compactMap(file.row).map(plain)),
+            RowSection(
                 id: "here", title: lang.t("This Mac", "このMac"),
                 rows: [
                     ThisMacRow(model: model).row(
@@ -963,9 +966,6 @@ struct WelcomeRows {
                                 desk.takeImportOffer()
                             })
                     }),
-            RowSection(
-                id: "keys", title: lang.t("Keys", "キー"),
-                rows: ["agents.vim", "leader"].compactMap(file.row).map(plain)),
             RowSection(
                 id: "permissions", title: lang.t("Permissions", "権限"),
                 rows: PermissionRows(model: model).rows),

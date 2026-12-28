@@ -344,11 +344,11 @@ impl fmt::Display for Key {
 }
 
 /// As keys are drawn: `␣an`, and `⌃w v` on a Mac, `^w v` elsewhere.
-pub fn symbols(keys: &[Key], mac: bool) -> String {
+pub fn symbols(keys: &[Key], signs: Signs) -> String {
     let mut drawn = String::new();
     let mut was_wide = false;
     for key in keys {
-        let (symbol, is_wide) = key.symbol(mac);
+        let (symbol, is_wide) = key.symbol(signs);
         if !drawn.is_empty() && (was_wide || is_wide) {
             drawn.push(' ');
         }
@@ -360,7 +360,10 @@ pub fn symbols(keys: &[Key], mac: bool) -> String {
 
 impl Key {
     /// And whether it stands apart from its neighbours: a chord, or a word.
-    fn symbol(self, mac: bool) -> (String, bool) {
+    fn symbol(self, signs: Signs) -> (String, bool) {
+        if signs.words {
+            return (self.in_words(signs.mac), true);
+        }
         let mut shift = self.shift;
         let is_chord = self.ctrl || self.alt || self.cmd;
         let mut name = String::new();
@@ -395,7 +398,7 @@ impl Key {
         };
         name.push_str(word);
         let is_wide = is_chord || shift || name.chars().count() > 1;
-        let marks = if mac {
+        let marks = if signs.mac {
             ["⌃", "⌥", "⇧", "⌘"]
         } else {
             ["^", "Alt+", "⇧", "Super+"]
@@ -406,6 +409,53 @@ impl Key {
             .filter_map(|(held, mark)| held.then_some(mark))
             .collect();
         (held + &name, is_wide)
+    }
+}
+
+/// How keys are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signs {
+    pub mac: bool,
+    /// As menus and keyboards have them, `Ctrl+Shift+P` and `⇧⌘P`, rather than
+    /// as short as can be.
+    pub words: bool,
+}
+
+impl Key {
+    fn in_words(self, mac: bool) -> String {
+        let is_chord = self.ctrl || self.alt || self.cmd;
+        let shift = self.shift || is_chord && matches!(self.code, Code::Char('A'..='Z'));
+        let mut name = String::new();
+        let mut hold = |held: bool, on_a_mac: &str, elsewhere: &str| {
+            if held {
+                name.push_str(if mac { on_a_mac } else { elsewhere });
+            }
+        };
+        hold(self.ctrl, "⌃", "Ctrl+");
+        hold(self.alt, "⌥", "Alt+");
+        hold(shift, "⇧", "Shift+");
+        hold(self.cmd, "⌘", "Super+");
+        match self.code {
+            Code::Char(' ') => name.push_str("Space"),
+            Code::Char(c) if is_chord => name.push(c.to_ascii_uppercase()),
+            Code::Char(c) => name.push(c),
+            Code::Enter if mac => name.push_str(if is_chord || shift { "↩" } else { "Return" }),
+            Code::Enter => name.push_str("Enter"),
+            Code::Esc => name.push_str("Esc"),
+            Code::Tab => name.push_str("Tab"),
+            Code::Backspace => name.push_str(if mac { "⌫" } else { "Backspace" }),
+            Code::Delete => name.push_str(if mac { "⌦" } else { "Delete" }),
+            Code::Up => name.push('↑'),
+            Code::Down => name.push('↓'),
+            Code::Left => name.push('←'),
+            Code::Right => name.push('→'),
+            Code::Home => name.push_str("Home"),
+            Code::End => name.push_str("End"),
+            Code::PageUp => name.push_str("Page Up"),
+            Code::PageDown => name.push_str("Page Down"),
+            Code::F(number) => name.push_str(&format!("F{number}")),
+        }
+        name
     }
 }
 
@@ -467,7 +517,7 @@ mod tests {
 
     #[test]
     fn keys_are_drawn_in_symbols() {
-        let drawn = |text: &str, mac| symbols(&parse(text).unwrap(), mac);
+        let drawn = |text: &str, mac| symbols(&parse(text).unwrap(), Signs { mac, words: false });
         for (keys, mac, linux) in [
             ("<Space>an", "␣an", "␣an"),
             ("<C-w>v", "⌃w v", "^w v"),

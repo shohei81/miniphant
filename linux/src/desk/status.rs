@@ -59,17 +59,20 @@ pub struct StatusBar {
     filling: Cell<bool>,
     on_typed: Callback<dyn Fn(&str)>,
     on_waiting: Callback<dyn Fn()>,
+    on_menu: Callback<dyn Fn(&gtk::Button)>,
 }
 
 /// What the buttons run: the one with the branch, and those at the end.
 const CHANGES: &str = "diff.show";
-const ENDS: [&str; 2] = ["window.vsplit", "help.commands"];
+const ENDS: [&str; 2] = ["window.vsplit", MENU];
+/// No command: it opens the menu.
+const MENU: &str = "";
 
 fn says(command: &str) -> &'static str {
     match command {
         CHANGES => tr("Show the changes", "変更を表示"),
         "window.vsplit" => tr("Split to the right", "右に分割"),
-        _ => tr("Everything one can do", "すべてのコマンド"),
+        _ => tr("Menu", "メニュー"),
     }
 }
 
@@ -245,6 +248,7 @@ impl StatusBar {
             filling: Cell::new(false),
             on_typed: RefCell::new(None),
             on_waiting: RefCell::new(None),
+            on_menu: RefCell::new(None),
         });
         let weak = Rc::downgrade(&bar);
         bar.field.connect_changed(move |field| {
@@ -274,8 +278,11 @@ impl StatusBar {
         for (button, command) in bar.buttons() {
             let weak = Rc::downgrade(&bar);
             button.connect_clicked(move |_| {
-                if let Some(bar) = weak.upgrade() {
+                let Some(bar) = weak.upgrade() else { return };
+                if command != MENU {
                     bar.moment.run(command);
+                } else if let Some(open) = &*bar.on_menu.borrow() {
+                    open(&bar.ends[1]);
                 }
             });
         }
@@ -322,6 +329,11 @@ impl StatusBar {
     /// The prompt's text changed by typing.
     pub fn on_typed(&self, action: impl Fn(&str) + 'static) {
         *self.on_typed.borrow_mut() = Some(Box::new(action));
+    }
+
+    /// The button of the menu was clicked, which opens over it.
+    pub fn on_menu(&self, action: impl Fn(&gtk::Button) + 'static) {
+        *self.on_menu.borrow_mut() = Some(Box::new(action));
     }
 
     /// A key of the moment was clicked: the command it runs.

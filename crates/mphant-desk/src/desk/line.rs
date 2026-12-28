@@ -949,7 +949,7 @@ impl Desk {
     /// Nothing is called as this line, but rows below it may be meant.
     fn leads_below(&self) -> String {
         let keys = self.keymap.key_of(Scope::Picker, "pick.next");
-        let keys = keys.map_or_else(String::new, |keys| capped(&symbols(keys, self.mac)));
+        let keys = keys.map_or_else(String::new, |keys| capped(&symbols(keys, self.signs())));
         self.tr("{} chooses one of these", "{} で選べます")
             .replace("{}", &keys)
     }
@@ -1561,7 +1561,7 @@ impl Desk {
     /// All commands, or those that `query` may mean, by their titles.
     pub(super) fn command_rows(&self, query: &str) -> Vec<Row> {
         if query.trim().is_empty() {
-            let all = command::ALL.iter().filter(|spec| !spec.is_local());
+            let all = command::ALL.iter().filter(|spec| self.is_listed(spec));
             return all
                 .map(|spec| self.command_row(spec, Vec::new(), false))
                 .collect();
@@ -1631,7 +1631,7 @@ impl Desk {
         let called = command::called(&words);
         let mut rows: Vec<((Fit, i32), Row)> = command::ALL
             .iter()
-            .filter(|spec| !spec.is_local() && Some(spec.name) != runs)
+            .filter(|spec| Some(spec.name) != runs && self.is_listed(spec))
             .filter_map(|spec| {
                 let title = spec.title(self.japanese);
                 let other = spec.title(!self.japanese);
@@ -1665,7 +1665,7 @@ impl Desk {
             })
             .collect();
         // Names that are no commands of their own.
-        for ex in ALL.iter().filter(|ex| ex.runs.is_none()) {
+        for ex in ALL.iter().filter(|ex| ex.runs.is_none() && self.is_vim()) {
             let full = ex.full();
             let is_same = typed(query).name == full || !full.starts_with(&*words);
             if !is_same {
@@ -1714,11 +1714,21 @@ impl Desk {
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
+    /// Whether the list of all commands has it. On the standard keyboard that is
+    /// not what only its keys make sense of, but what has no other place.
+    fn is_listed(&self, spec: &Spec) -> bool {
+        if self.is_vim() {
+            return !spec.is_local();
+        }
+        let is_vims = matches!(spec.name, "mark.set" | "mark.go" | "help.here");
+        spec.name == "read.search" || !spec.is_local() && !is_vims
+    }
+
     /// A command with its key at the right, else with its name in the line.
     fn command_row(&self, spec: &Spec, matched: Vec<u32>, quiet: bool) -> Row {
         Row {
             shown: PickerRow {
-                text: spec.title(self.japanese).into(),
+                text: self.told_title(&Does::Command(spec.name)),
                 detail: self.line_for(spec.name),
                 keys: self.keys_of(spec.name).unwrap_or_default(),
                 matched,
@@ -1730,8 +1740,12 @@ impl Desk {
         }
     }
 
-    /// Its name in the line, for one without a key.
+    /// Its name in the line, for one without a key. Only who has Vim's keyboard
+    /// has that line.
     pub(super) fn line_for(&self, command: &str) -> String {
+        if !self.is_vim() {
+            return String::new();
+        }
         let has_none = self.keymap.bound(command).is_empty();
         let ex = Ex::of(command).filter(|_| has_none);
         ex.map_or_else(String::new, |ex| format!(":{}", ex.full()))

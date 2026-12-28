@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::command::{ALL, MAC, MORE, OLD, Table, find};
+use crate::command::{ALL, MAC, MORE, OLD, STANDARD, Table, find, standard_title};
+use crate::key::{self, Signs, symbols};
 
 const PAGE: &str = include_str!("../../../../../docs/keys.md");
 
@@ -97,6 +98,46 @@ fn the_page_has_every_command_with_its_keys_and_no_other() {
     let left: Vec<_> = left.map(|(of, _)| of).collect();
     assert!(left.is_empty(), "not on the page: {left:?}");
     assert_eq!(seen_on_a_mac.len(), MAC.len());
+}
+
+/// The rows of one table of the standard keyboard, as the page has them.
+fn standard_rows(table: &[(&str, &str, &str)]) -> String {
+    let shown = |keys: &str, mac| {
+        let signs = Signs { mac, words: true };
+        let keys = keys.split_whitespace();
+        let keys = keys.map(|keys| symbols(&key::parse(keys).unwrap(), signs));
+        let keys: Vec<_> = keys.map(|keys| format!("`{keys}`")).collect();
+        keys.join(" ")
+    };
+    let mut rows = String::new();
+    for (command, mac, elsewhere) in table {
+        let (family, name) = command.split_once('.').unwrap();
+        // Nine numbers are one row.
+        let numbers = match name.parse::<u8>() {
+            Ok(1) => format!(" … `{family}.9`"),
+            Ok(_) => continue,
+            Err(_) => String::new(),
+        };
+        let to = |keys: String| match numbers.is_empty() {
+            true => keys,
+            false => format!("{keys} … {}", keys.replace('1', "9")),
+        };
+        let title = standard_title(command, false).unwrap();
+        rows += &format!(
+            "| {title} | {} | {} | `{command}`{numbers} |\n",
+            to(shown(mac, true)),
+            to(shown(elsewhere, false)),
+        );
+    }
+    rows
+}
+
+#[test]
+fn the_page_has_the_standard_keyboard() {
+    for (table, commands) in STANDARD {
+        let rows = standard_rows(commands);
+        assert!(PAGE.contains(&rows), "{}:\n{rows}", table.name());
+    }
 }
 
 #[test]

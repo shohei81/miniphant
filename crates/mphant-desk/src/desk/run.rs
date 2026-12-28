@@ -170,7 +170,6 @@ impl Desk {
                 if self.has_composer(self.pane()) {
                     match part {
                         Part::Reading => {
-                            self.vim_moves = false;
                             self.pane_mut().reading = true;
                         }
                         Part::Composer => self.write_here(),
@@ -222,7 +221,7 @@ impl Desk {
             Click::Run { part, .. } => self.pick_change(part, &mut out),
             Click::Compact { .. } => self.write_compact(),
             // The line over the field, which leads to the card while one writes.
-            Click::Screen { .. } if self.go_to_card() => {}
+            Click::Screen { .. } if self.go_to_card() || self.go_to_text() => {}
             Click::Screen { .. } => self.see_screen(),
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
@@ -276,9 +275,6 @@ impl Desk {
     }
 
     fn carry_out(&mut self, command: &'static str, count: Option<u32>, out: &mut Vec<Effect>) {
-        if command.starts_with("window.") || command == "terminal.leave" {
-            self.vim_moves = true;
-        }
         let times = count.unwrap_or(1);
         match command {
             "window.left" => self.go(Side::Left, times),
@@ -386,7 +382,7 @@ impl Desk {
                     }
                 }
             }
-            "agent.chat" => self.flip_chat(),
+            "agent.chat" => self.flip_chat(out),
             "agent.stop" => {
                 if let Some(session) = self.some_session() {
                     if self.rests_among_subagents(&session) {
@@ -502,6 +498,7 @@ impl Desk {
             "help.here" => self.list_keys_here(),
             "help.commands" | "line.open" => self.open_line(command == "help.commands", out),
             "help.keys" => self.list_keys(Listing::All),
+            "app.keyboard" => self.change_keyboard(out),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => self.open_config(out),
             "app.import" => self.pick_import(out),
@@ -1143,7 +1140,7 @@ impl Desk {
         let tree = worktree.clone().filter(|tree| !tree.again);
         start.worktree = tree;
         let window = start.window;
-        let vim = run.is_some() && self.config.options.vim;
+        let vim = run.is_some() && self.is_vim();
         let (harness, model, effort) = run.map_or((None, None, None), |run| {
             (Some(run.harness), run.model, run.effort)
         });
@@ -1225,7 +1222,10 @@ impl Desk {
         self.say(text, false);
     }
 
-    fn flip_chat(&mut self) {
+    fn flip_chat(&mut self, out: &mut Vec<Effect>) {
+        if !self.is_vim() && self.popup(self.pane()).is_some() {
+            return self.leave_terminal(out);
+        }
         let Content::Session(session) = &self.pane().content else {
             return self.offer_session();
         };

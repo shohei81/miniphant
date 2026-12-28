@@ -5,6 +5,7 @@ use super::Desk;
 use crate::config::{self, Options, Problem, TEMPLATE};
 use crate::file::{self, Refused};
 use crate::palette::{Look, UsualFont, look};
+use crate::picker::now;
 use crate::settings::{self, Now, Setting, SettingValue, Settings};
 use crate::themes::{ThemeFile, Themes};
 use crate::{Effect, Response};
@@ -17,6 +18,9 @@ pub(super) struct Written {
     /// It is no TOML: what it said before still counts.
     broken: bool,
 }
+
+/// What was told once to those whose file says `vim = false`.
+const WITHOUT_VIM: &str = "vim = false";
 
 /// A setting that is tried out.
 #[derive(Debug)]
@@ -64,6 +68,10 @@ impl Desk {
             self.map_keys();
             self.tidy();
         }
+        if self.config.without_vim && !self.told.contains_key(WITHOUT_VIM) {
+            self.told.insert(WITHOUT_VIM.into(), now() / (24 * 60 * 60));
+            self.say_keyboard();
+        }
         self.say_mistakes();
         // What is tried out stays so over what the file says now.
         if let Some(before) = self.preview.take() {
@@ -78,6 +86,39 @@ impl Desk {
         self.themes = Themes::read(files, &self.themes, self.japanese);
         let text = std::mem::take(&mut self.written.text);
         self.configure(&text)
+    }
+
+    /// To be called once the configuration file was read. Where the app never ran
+    /// before, the keyboard is the standard one unless the user chooses another;
+    /// who has it already, or a file for it, keeps the keys he has.
+    pub fn first_start(&mut self) -> Response {
+        let mut out = Vec::new();
+        if self.is_new && self.written.text.trim().is_empty() {
+            self.write_setting("keyboard", &SettingValue::Text("standard".into()), &mut out);
+        }
+        self.respond(true, out)
+    }
+
+    pub(super) fn change_keyboard(&mut self, out: &mut Vec<Effect>) {
+        let other = if self.is_vim() { "standard" } else { "vim" };
+        self.write_setting("keyboard", &SettingValue::Text(other.into()), out);
+        self.say_keyboard();
+    }
+
+    /// Which keys there are now, and where they stand.
+    fn say_keyboard(&mut self) {
+        let text = if self.is_vim() {
+            self.tr(
+                "The keys are Vim's now: {keys} lists them",
+                "Vimのキー操作になりました。一覧は {keys} で確認できます",
+            )
+        } else {
+            self.tr(
+                "The keyboard is the standard one now: {keys} lists its keys",
+                "標準のキー操作になりました。一覧は {keys} で確認できます",
+            )
+        };
+        self.propose("help.keys", text);
     }
 
     /// A mistake with its line.

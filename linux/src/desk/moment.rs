@@ -67,7 +67,9 @@ impl Moment {
     /// One of them, as the status line draws it anywhere.
     pub fn key(&self, key: &MomentKey) -> gtk::Widget {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        content.append(&super::keys(&key.shown));
+        if !key.shown.is_empty() {
+            content.append(&super::keys(&key.shown));
+        }
         let text = label(&[], pango::EllipsizeMode::None);
         text.set_text(&key.text);
         content.append(&text);
@@ -77,7 +79,11 @@ impl Moment {
             .valign(gtk::Align::Center)
             .css_classes(["desk-moment"])
             .build();
-        let says = format!("{}, {}", key.text, super::spoken(&key.shown));
+        let says = if key.shown.is_empty() {
+            key.text.clone()
+        } else {
+            format!("{}, {}", key.text, super::spoken(&key.shown))
+        };
         crate::widgets::name(&button, &says);
         // Some only a key can do.
         set_class(&button, "says", key.command.is_empty());

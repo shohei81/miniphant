@@ -27,6 +27,22 @@ shot welcome-agents 2
 modes=$(stat -c %a "$XDG_DATA_HOME/miniphant/logins" "$XDG_DATA_HOME"/miniphant/logins/* | sort -u | tr '\n' ' ')
 is "the logins are the user's alone" "$modes" "600 700 "
 
+# The keyboard is the usual one, until one chooses Vim's.
+holds "the usual keyboard is chosen" "$config" '^keyboard = "standard"'
+until_row "$(either Keyboard キーボード)"
+shot keyboard 0.6
+key l
+sleep 0.5
+holds "Vim's is a key away" "$config" '^keyboard = "vim"'
+shot keyboard-vim 0.6
+key j Return
+shot leader-awaited 0.6
+key comma
+sleep 0.5
+holds "the leader is another key" "$config" '^leader = ","'
+key Return space
+sleep 0.5
+
 # Grok wants a sign-in.
 until_row "Grok Build"
 shot welcome-grok
@@ -78,18 +94,8 @@ holds "the app wears the other theme" "$config" '^theme = "dark"'
 key h h
 sleep 0.5
 holds "the theme is as it was" "$config" '^theme = "system"'
-until_row "$(either "Vim mode" Vimモード)"
+until_row "$(either Notifications 通知)"
 key h
-sleep 0.5
-holds "Vim is off in the file" "$config" '^vim = false'
-key l j Return
-shot leader-awaited 0.6
-key comma
-sleep 0.5
-holds "the leader is another key" "$config" '^leader = ","'
-key Return space
-sleep 0.5
-key j h
 sleep 0.5
 shot notifications-off 0.6
 key l Tab

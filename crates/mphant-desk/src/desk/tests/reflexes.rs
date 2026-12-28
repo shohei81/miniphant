@@ -452,9 +452,7 @@ fn asks(app: &mut App, seen: &str) {
 /// In Vim's modes and without them, in the text field.
 fn fields() -> [App; 2] {
     let mut plain = App::talk();
-    plain.desk.configure("[agents]\nvim = false\n");
-    plain.runs("read.type");
-    assert!(!plain.desk.options().vim);
+    plain.desk.configure("keyboard = \"standard\"\n");
     [App::writing(), plain]
 }
 
@@ -485,10 +483,20 @@ fn a_question_takes_no_key_from_who_writes() {
         assert_eq!(app.hits("j<Space>1"), []);
         assert_eq!(app.field(), "make 1a2yj 1");
         let card = app.window().question.expect("it stands over the field");
-        assert_eq!((card.writing, card.chosen), (true, 0));
+        assert_eq!(
+            (card.writing, card.chosen),
+            (true, 2),
+            "no answer is marked"
+        );
+        let moment = app.shown().status.moment;
+        let enter = moment.iter().find(|key| key.command == "insert.send");
+        assert_eq!(enter.unwrap().text, "send after the answer");
         assert_eq!(app.mode(), Mode::Insert);
         let line = app.window().notice.expect("it says how one gets there");
-        assert_eq!(line.text, "Answer the question with esc; your text stays");
+        assert_eq!(
+            line.text.to_lowercase(),
+            "answer the question with esc; your text stays"
+        );
 
         // Enter answers nothing, and sends once the agent takes it.
         app.looks();
@@ -499,7 +507,11 @@ fn a_question_takes_no_key_from_who_writes() {
         app.keys("<Esc>");
         assert_eq!(app.mode(), Mode::Normal);
         assert!(app.window().composer.is_none());
+        let line = app.window().notice.expect("it says how one gets back");
+        assert!(line.text.starts_with("Go back to your text with "));
+        assert_eq!(app.window().question.unwrap().chosen, 0);
         assert_eq!(app.keys("1"), [], "the pause comes first");
+        assert_eq!(app.message(), "Press it again to answer");
         app.looks();
         assert!(answers(app.keys("1")));
         let sent = Effect::Send {
@@ -535,9 +547,40 @@ fn a_field_that_was_emptied_gives_way_after_a_moment() {
         assert_eq!(app.keys("<CR>"), []);
         app.waits();
         assert!(app.window().composer.is_none());
-        assert_eq!(app.keys("<CR>"), [], "the card has only just the keys");
+        // The question stood there all the while, and nobody typed.
+        assert!(answers(app.keys("<CR>")));
+    }
+}
+
+#[test]
+fn enter_in_an_empty_field_delays_a_card_by_half_a_second() {
+    for mut app in fields() {
+        dialog(&mut app);
+        app.keys("<CR>");
+        asks(&mut app, "q1");
+        for _ in 0..3 {
+            Instant::pass(Duration::from_millis(200));
+            assert_eq!(app.keys("<CR>"), []);
+            assert_eq!(app.message(), "Press it again to answer");
+        }
+        // Also when the app's timer has not fired yet.
         app.looks();
         assert!(answers(app.keys("<CR>")));
+    }
+}
+
+#[test]
+fn a_click_leads_from_the_text_to_the_card_and_back() {
+    for mut app in fields() {
+        app.hits("half");
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        for has_field in [false, true] {
+            app.clicks(Click::Screen { window: 1 });
+            assert_eq!(app.window().composer.is_some(), has_field);
+            assert!(app.window().popup.is_none());
+        }
+        assert_eq!(app.field(), "half");
     }
 }
 

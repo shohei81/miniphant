@@ -106,6 +106,7 @@ pub type DeskText = mphant_desk::Text;
 pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
 pub type DeskHints = mphant_desk::config::Hints;
+pub type DeskKeyboard = mphant_desk::config::Keyboard;
 pub type DeskCursor = mphant_desk::config::Cursor;
 pub type DeskOptionAsAlt = mphant_desk::config::OptionAsAlt;
 pub type DeskThemeChoice = mphant_desk::ThemeChoice;
@@ -2065,9 +2066,7 @@ pub struct DeskOptions {
     pub hint_ms: u32,
     /// Where the keys of the moment show.
     pub hints: DeskHints,
-    /// Whether agents start with their text field's Vim mode on, and the
-    /// app's own field has one.
-    pub vim: bool,
+    pub keyboard: DeskKeyboard,
     /// Whether an agent opens as a conversation.
     pub chat: bool,
     /// Whether `<Esc>` at a shell's prompt gives the keyboard to the app.
@@ -2126,6 +2125,13 @@ pub enum DeskOptionAsAlt {
     Right,
     Both,
     Off,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskKeyboard {
+    Vim,
+    /// The keys any text field knows.
+    Standard,
 }
 
 #[uniffi::remote(Enum)]
@@ -2528,6 +2534,13 @@ impl Desk {
     /// in it is wrong; that keeps its default, the rest counts.
     pub fn configure(&self, toml: String) -> Vec<String> {
         self.desk().configure(&toml)
+    }
+
+    /// To be called once the configuration file was read. Where the app never ran
+    /// before, the keyboard is the standard one unless the user chooses another;
+    /// who has it already, or a file for it, keeps the keys he has.
+    pub fn first_start(&self) -> DeskResponse {
+        self.desk().first_start()
     }
 
     /// Takes the files of the folder with the user's own themes, and the

@@ -87,6 +87,12 @@ impl Table {
         }
     }
 
+    /// The standard keyboard has no such mode: what the user bound there waits
+    /// for Vim's.
+    pub fn is_vims(self) -> bool {
+        matches!(self, Self::Normal | Self::Visual)
+    }
+
     /// For the list of keys.
     pub fn title(self, japanese: bool) -> &'static str {
         let (english, title) = match self {
@@ -224,6 +230,7 @@ impl Spec {
             "help.commands" => "search",
             "help.keys" => "keyboard",
             "app.settings" => "settings",
+            "app.keyboard" => "keyboard",
             "app.config" => "file-cog",
             "app.import" => "download",
             "app.welcome" => "play",
@@ -543,6 +550,7 @@ pub(crate) const ALL: &[Spec] = &[
     spec("help.commands", &["<leader>fc"], "All commands", "すべてのコマンド"),
     spec("help.keys", &["<leader>?"], "All keys", "すべてのキー"),
     spec("help.here", &[], "Keys of this place", "ここで使えるキー"),
+    spec("app.keyboard", &[], "Change keyboard: standard or Vim", "キー操作を切り替え（標準・Vim）"),
     spec("app.settings", &["<leader>,"], "Settings", "設定"),
     spec("app.config", &[], "Edit configuration file", "設定ファイルを編集"),
     spec("app.import", &[], "Import from another terminal", "ほかのターミナルから取り込む"),
@@ -580,6 +588,10 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.search_word", &["*"], "Search this word", "この単語を検索"),
     spec("read.select", &["v"], "Select characters", "文字単位で選択"),
     spec("read.select_lines", &["V"], "Select lines", "行単位で選択"),
+    spec("read.extend_left", &[], "Select to the left", "左へ選択を広げる"),
+    spec("read.extend_down", &[], "Select downwards", "下へ選択を広げる"),
+    spec("read.extend_up", &[], "Select upwards", "上へ選択を広げる"),
+    spec("read.extend_right", &[], "Select to the right", "右へ選択を広げる"),
     spec("read.copy", &["y"], "Copy", "コピー"),
     spec("read.copy_line", &["yy", "Y"], "Copy line or message", "行・メッセージをコピー"),
     spec("read.copy_all", &["C"], "Copy the whole text", "テキスト全体をコピー"),
@@ -826,6 +838,170 @@ pub(crate) const MAC: &[(&str, &str)] = &[
     ("<D-C-s>", "sidebar.toggle"),
     ("<D-S-p>", "help.commands"),
     ("<D-,>", "app.settings"),
+];
+
+/// What a key of the standard keyboard does where that is less than what the
+/// command does with Vim's.
+#[rustfmt::skip]
+const STANDARD_TITLES: &[(&str, &str, &str)] = &[
+    ("insert.leave", "Close the offers, or stop the agent", "候補を閉じる・エージェントを止める"),
+    ("read.cancel", "Back, one step", "1つ戻る"),
+    ("card.leave", "To the text field, or back to the question", "入力欄へ・質問へ戻る"),
+    ("agent.next_mode", "The agent's next mode", "エージェントの次のモード"),
+];
+
+pub(crate) fn standard_title(command: &str, japanese: bool) -> Option<&'static str> {
+    let own = STANDARD_TITLES.iter().find(|(name, ..)| *name == command);
+    match own {
+        Some((_, _, own)) if japanese => Some(own),
+        Some((_, own, _)) => Some(own),
+        None => find(command).map(|spec| spec.title(japanese)),
+    }
+}
+
+/// A command, its keys on a Mac, and those elsewhere.
+type Twofold = (&'static str, &'static str, &'static str);
+
+/// The standard keyboard, in place of all the defaults above: a command with
+/// its keys on a Mac and elsewhere. Letters are text, so none is bound but on
+/// questions about devices, which stand over everything. What works everywhere
+/// has ⌘ on a Mac and mostly Ctrl and Shift elsewhere, as in terminals there:
+/// Ctrl and a letter is a program's.
+#[rustfmt::skip]
+pub(crate) const STANDARD: &[(Table, &[Twofold])] = &[
+    (Table::Terminal, &[
+        ("agent.new", "<D-n>", "<C-S-n>"),
+        ("terminal.new", "<D-A-n>", "<C-A-n>"),
+        ("session.find", "<D-k>", "<C-S-k>"),
+        ("waiting.next", "<D-j>", "<C-S-j>"),
+        ("session.reopen", "<D-S-t>", "<C-A-z>"),
+        ("help.commands", "<D-S-p>", "<C-S-p>"),
+        ("read.search", "<D-f>", "<C-S-f>"),
+        ("file.find", "<D-p>", "<C-A-p>"),
+        ("file.grep", "<D-S-f>", "<C-A-f>"),
+        ("diff.show", "<D-S-g>", "<C-S-g>"),
+        ("agent.chat", "<D-e>", "<C-A-e>"),
+        ("sidebar.toggle", "<D-C-s>", "<C-S-b>"),
+        ("tab.new", "<D-t>", "<C-S-t>"),
+        ("tab.next", "<D-}> <C-Tab>", "<C-Tab> <C-PageDown>"),
+        ("tab.previous", "<D-{> <C-S-Tab>", "<C-S-Tab> <C-PageUp>"),
+        ("tab.close", "<D-S-w>", ""),
+        ("tab.1", "<D-1>", "<A-1>"),
+        ("tab.2", "<D-2>", "<A-2>"),
+        ("tab.3", "<D-3>", "<A-3>"),
+        ("tab.4", "<D-4>", "<A-4>"),
+        ("tab.5", "<D-5>", "<A-5>"),
+        ("tab.6", "<D-6>", "<A-6>"),
+        ("tab.7", "<D-7>", "<A-7>"),
+        ("tab.8", "<D-8>", "<A-8>"),
+        ("tab.9", "<D-9>", "<A-9>"),
+        ("window.vsplit", "<D-d>", "<C-S-o>"),
+        ("window.split", "<D-S-d>", "<C-S-e>"),
+        ("window.close", "<D-w>", "<C-S-w>"),
+        ("window.left", "<D-A-Left>", "<C-A-Left>"),
+        ("window.right", "<D-A-Right>", "<C-A-Right>"),
+        ("window.up", "<D-A-Up>", "<C-A-Up>"),
+        ("window.down", "<D-A-Down>", "<C-A-Down>"),
+        ("window.zoom", "<D-S-CR>", "<C-S-CR>"),
+        ("window.equal", "<D-C-=>", ""),
+        ("window.narrower", "<D-C-Left>", ""),
+        ("window.wider", "<D-C-Right>", ""),
+        ("window.shorter", "<D-C-Up>", ""),
+        ("window.taller", "<D-C-Down>", ""),
+        ("jump.back", "<D-[>", ""),
+        ("jump.forward", "<D-]>", ""),
+        ("help.keys", "<F1>", "<F1>"),
+        ("app.settings", "<D-,>", "<C-,>"),
+        ("app.quit", "", "<C-S-q>"),
+    ]),
+    (Table::Insert, &[
+        ("insert.send", "<CR> <D-CR>", "<CR> <C-CR>"),
+        ("insert.newline", "<S-CR> <A-CR> <C-j>", "<S-CR> <A-CR> <C-j>"),
+        ("insert.leave", "<Esc>", "<Esc>"),
+        ("insert.clear", "<C-c>", "<C-c>"),
+        ("insert.earlier", "<Up> <C-p>", "<Up> <C-p>"),
+        ("insert.later", "<Down> <C-n>", "<Down> <C-n>"),
+        ("insert.complete", "<Tab>", "<Tab>"),
+        ("insert.delete_word", "<C-w>", "<C-w>"),
+        ("insert.delete_line", "<C-u>", "<C-u>"),
+        ("agent.next_mode", "<S-Tab>", "<S-Tab>"),
+        ("read.page_up", "<PageUp>", "<PageUp>"),
+        ("read.page_down", "<PageDown>", "<PageDown>"),
+        ("read.next_match", "<F3> <D-g>", "<F3>"),
+        ("read.previous_match", "<S-F3>", "<S-F3>"),
+    ]),
+    (Table::Text, &[
+        ("read.left", "<Left>", "<Left>"),
+        ("read.down", "<Down>", "<Down>"),
+        ("read.up", "<Up>", "<Up>"),
+        ("read.right", "<Right>", "<Right>"),
+        ("read.extend_left", "<S-Left>", "<S-Left>"),
+        ("read.extend_down", "<S-Down>", "<S-Down>"),
+        ("read.extend_up", "<S-Up>", "<S-Up>"),
+        ("read.extend_right", "<S-Right>", "<S-Right>"),
+        ("read.word", "<A-Right>", "<C-Right>"),
+        ("read.word_back", "<A-Left>", "<C-Left>"),
+        ("read.line_start", "<Home> <D-Left>", "<Home>"),
+        ("read.line_end", "<End> <D-Right>", "<End>"),
+        ("read.top", "<D-Up>", "<C-Home>"),
+        ("read.bottom", "<D-Down>", "<C-End>"),
+        ("read.page_up", "<PageUp>", "<PageUp>"),
+        ("read.page_down", "<PageDown>", "<PageDown>"),
+        ("read.next_match", "<F3> <D-g>", "<F3>"),
+        ("read.previous_match", "<S-F3>", "<S-F3>"),
+        ("read.copy", "<D-c>", "<C-c> <C-S-c>"),
+        ("read.quote", "<D-A-m>", "<C-A-m>"),
+        ("read.open", "<CR>", "<CR>"),
+        ("read.open_right", "<D-CR>", "<C-CR>"),
+        ("read.parent", "<BS>", "<BS>"),
+        ("read.reload", "<F5>", "<F5>"),
+        ("read.cancel", "<Esc>", "<Esc>"),
+        ("jump.back", "", "<A-Left>"),
+        ("jump.forward", "", "<A-Right>"),
+    ]),
+    (Table::List, &[
+        ("session.rename", "<F2>", "<F2>"),
+        ("session.close", "<Del> <D-BS>", "<Del>"),
+    ]),
+    (Table::Picker, &[
+        ("pick.next", "<Down> <C-n>", "<Down> <C-n>"),
+        ("pick.previous", "<Up> <C-p>", "<Up> <C-p>"),
+        ("pick.half_down", "<PageDown>", "<PageDown>"),
+        ("pick.half_up", "<PageUp>", "<PageUp>"),
+        ("pick.open", "<CR>", "<CR>"),
+        ("pick.open_right", "<D-CR>", "<C-CR>"),
+        ("pick.complete", "<Tab>", "<Tab>"),
+        ("pick.delete_word", "<C-w>", "<C-w>"),
+        ("pick.agent", "<C-a>", "<A-a>"),
+        ("pick.model", "<C-o>", "<A-m>"),
+        ("pick.effort", "<C-e>", "<A-e>"),
+        ("pick.machine", "<C-r>", "<A-c>"),
+        ("pick.worktree", "<C-g>", "<A-w>"),
+        ("pick.branch", "<C-b>", "<A-b>"),
+        ("pick.close", "<Esc> <C-c>", "<Esc>"),
+    ]),
+    (Table::Card, &[
+        ("card.1", "1", "1"),
+        ("card.2", "2", "2"),
+        ("card.3", "3", "3"),
+        ("card.4", "4", "4"),
+        ("card.5", "5", "5"),
+        ("card.6", "6", "6"),
+        ("card.7", "7", "7"),
+        ("card.8", "8", "8"),
+        ("card.9", "9", "9"),
+        ("card.next", "<Down>", "<Down>"),
+        ("card.previous", "<Up>", "<Up>"),
+        ("card.half_down", "<PageDown>", "<PageDown>"),
+        ("card.half_up", "<PageUp>", "<PageUp>"),
+        ("card.answer", "<CR>", "<CR>"),
+        ("card.dialog", "<Tab>", "<Tab>"),
+        ("card.yes", "y", "y"),
+        ("card.no", "n", "n"),
+        ("card.both", "b", "b"),
+        ("card.own", "m", "m"),
+        ("card.leave", "<Esc>", "<Esc>"),
+    ]),
 ];
 
 /// From a terminal, too, where the user wants them there.

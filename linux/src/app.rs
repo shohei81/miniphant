@@ -422,6 +422,8 @@ impl App {
         this.read_config();
         this.build();
         if !was_used {
+            let first = this.desk.borrow_mut().first_start();
+            this.respond(first);
             this.own_look.set(true);
         } else if !this.own_look.get() {
             this.adopt();
@@ -655,6 +657,13 @@ impl App {
                 if !app.close_setup() {
                     app.run(command);
                 }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        status.on_menu(move |button| {
+            if let Some(app) = weak.upgrade() {
+                let keyboard = app.desk.borrow().options().keyboard;
+                crate::desk::menu::open(button, &app.commands.borrow(), keyboard);
             }
         });
         let weak = Rc::downgrade(self);
@@ -1397,6 +1406,7 @@ impl App {
         self.load_start_options();
         self.find_imports();
         self.ui().welcome.update(self);
+        self.welcome_form().focus_on("here");
         self.changed();
     }
 

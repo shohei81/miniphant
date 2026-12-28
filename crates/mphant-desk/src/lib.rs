@@ -1690,6 +1690,8 @@ pub struct QuestionCard {
     /// That offer is what is chosen, and none of the answers.
     pub whole: bool,
     pub choices: Vec<CardChoice>,
+    /// Which of them the key gives that answers. As many as there are while the
+    /// user writes his message: none.
     pub chosen: u32,
     /// The user writes his own words for the chosen answer, or was writing a
     /// message when it came up: [`Window::composer`] is the field for that,
@@ -1831,7 +1833,7 @@ pub struct StatusLine {
 /// A key of the moment: `shown` in a cap, `text` quietly behind it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MomentKey {
-    /// In symbols, e.g. `⌃k`.
+    /// In symbols, e.g. `⌃k`; empty where `text` is about all keys.
     pub shown: String,
     /// What it does, in a word or two.
     pub text: String,

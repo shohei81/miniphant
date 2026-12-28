@@ -1,15 +1,188 @@
 # Keys
 
-Everything the desktop apps do has a name, and every name can have keys. The keys
-are those of Neovim wherever there is something like it here, and can be changed
-the way Neovim lets one: in the [configuration file](#the-configuration-file), by
-mode, or with `:map` while the app runs. This page has all of them as they are
-before you change any.
+Everything the desktop apps do can be done with the mouse, from the menus and
+from *All commands*, which finds everything by its name. Most of it has a key, too.
 
-You need not learn it. The status line shows the four or five keys that count
-now, Space and a moment's wait show what can follow, `g?` is a short page of the
-place you are in, `<leader>?` all there are, and `:` finds every command by any
-of its names.
+There are two keyboards. The first start asks which one you want, and *Settings →
+Keys* changes it at any time:
+
+- **[Standard](#the-standard-keyboard)**: letters are text, and the rest is as in
+  any other app of your system. Nothing to learn.
+- **[Vim](#vims-keyboard)**: Neovim's modes, motions and window commands,
+  everywhere in the app.
+
+If you used Miniphant before there was a choice, you have Vim's as ever.
+
+## The standard keyboard
+
+Letters are always text: no letter runs anything, wherever you are. What the app
+does has the keys other apps use for it, and the menu and *All commands* have
+everything there is. These are all the keys; `F1` lists them in the app. The last
+column has the name by which a key can be [changed](#keys-of-your-own).
+
+`Esc` goes back by one step and never touches what you wrote. The first of these
+that applies is what it does: it closes the offers under the field, leaves a
+selection or a search, closes the list or the text you opened, goes back to the
+field, stops the agent that works. In a terminal it is the program's.
+
+### Everywhere
+
+In terminals, too. A terminal gets every other key, `Ctrl+C` and `Esc` among them.
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| New session | `⌘N` | `Ctrl+Shift+N` | `agent.new` |
+| New terminal | `⌥⌘N` | `Ctrl+Alt+N` | `terminal.new` |
+| Find session | `⌘K` | `Ctrl+Shift+K` | `session.find` |
+| Next session that waits | `⌘J` | `Ctrl+Shift+J` | `waiting.next` |
+| Open what ended last again | `⇧⌘T` | `Ctrl+Alt+Z` | `session.reopen` |
+| All commands | `⇧⌘P` | `Ctrl+Shift+P` | `help.commands` |
+| Search | `⌘F` | `Ctrl+Shift+F` | `read.search` |
+| Find file | `⌘P` | `Ctrl+Alt+P` | `file.find` |
+| Find text in files | `⇧⌘F` | `Ctrl+Alt+F` | `file.grep` |
+| Changes | `⇧⌘G` | `Ctrl+Shift+G` | `diff.show` |
+| Conversation or terminal | `⌘E` | `Ctrl+Alt+E` | `agent.chat` |
+| Show or hide sidebar | `⌃⌘S` | `Ctrl+Shift+B` | `sidebar.toggle` |
+| New tab | `⌘T` | `Ctrl+Shift+T` | `tab.new` |
+| Next tab | `⌘}` `⌃Tab` | `Ctrl+Tab` `Ctrl+Page Down` | `tab.next` |
+| Previous tab | `⌘{` `⌃⇧Tab` | `Ctrl+Shift+Tab` `Ctrl+Page Up` | `tab.previous` |
+| Close tab | `⇧⌘W` |  | `tab.close` |
+| Tab 1 | `⌘1` … `⌘9` | `Alt+1` … `Alt+9` | `tab.1` … `tab.9` |
+| Split right | `⌘D` | `Ctrl+Shift+O` | `window.vsplit` |
+| Split below | `⇧⌘D` | `Ctrl+Shift+E` | `window.split` |
+| Close window | `⌘W` | `Ctrl+Shift+W` | `window.close` |
+| Go left | `⌥⌘←` | `Ctrl+Alt+←` | `window.left` |
+| Go right | `⌥⌘→` | `Ctrl+Alt+→` | `window.right` |
+| Go up | `⌥⌘↑` | `Ctrl+Alt+↑` | `window.up` |
+| Go down | `⌥⌘↓` | `Ctrl+Alt+↓` | `window.down` |
+| This window alone, or all | `⇧⌘↩` | `Ctrl+Shift+Enter` | `window.zoom` |
+| Same size for all | `⌃⌘=` |  | `window.equal` |
+| Narrower | `⌃⌘←` |  | `window.narrower` |
+| Wider | `⌃⌘→` |  | `window.wider` |
+| Shorter | `⌃⌘↑` |  | `window.shorter` |
+| Taller | `⌃⌘↓` |  | `window.taller` |
+| Back to where you were | `⌘[` |  | `jump.back` |
+| Forward again | `⌘]` |  | `jump.forward` |
+| All keys | `F1` | `F1` | `help.keys` |
+| Settings | `⌘,` | `Ctrl+,` | `app.settings` |
+| Quit Miniphant |  | `Ctrl+Shift+Q` | `app.quit` |
+
+### While you write
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| Send | `Return` `⌘↩` | `Enter` `Ctrl+Enter` | `insert.send` |
+| New line | `⇧↩` `⌥↩` `⌃J` | `Shift+Enter` `Alt+Enter` `Ctrl+J` | `insert.newline` |
+| Close the offers, or stop the agent | `Esc` | `Esc` | `insert.leave` |
+| Empty the field, or stop the agent | `⌃C` | `Ctrl+C` | `insert.clear` |
+| What you sent before | `↑` `⌃P` | `↑` `Ctrl+P` | `insert.earlier` |
+| What you sent after that | `↓` `⌃N` | `↓` `Ctrl+N` | `insert.later` |
+| Write out the chosen offer | `Tab` | `Tab` | `insert.complete` |
+| Delete the word before | `⌃W` | `Ctrl+W` | `insert.delete_word` |
+| Delete to the start of the line | `⌃U` | `Ctrl+U` | `insert.delete_line` |
+| The agent's next mode | `⇧Tab` | `Shift+Tab` | `agent.next_mode` |
+| Page up | `Page Up` | `Page Up` | `read.page_up` |
+| Page down | `Page Down` | `Page Down` | `read.page_down` |
+| Next match | `F3` `⌘G` | `F3` | `read.next_match` |
+| Previous match | `⇧F3` | `Shift+F3` | `read.previous_match` |
+
+What you type in a conversation goes into the field, also when its messages have
+the keyboard.
+
+### In conversations, files and changes
+
+An arrow with Shift selects, one without leaves the selection.
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| Left | `←` | `←` | `read.left` |
+| Down | `↓` | `↓` | `read.down` |
+| Up | `↑` | `↑` | `read.up` |
+| Right | `→` | `→` | `read.right` |
+| Select to the left | `⇧←` | `Shift+←` | `read.extend_left` |
+| Select downwards | `⇧↓` | `Shift+↓` | `read.extend_down` |
+| Select upwards | `⇧↑` | `Shift+↑` | `read.extend_up` |
+| Select to the right | `⇧→` | `Shift+→` | `read.extend_right` |
+| Next word | `⌥→` | `Ctrl+→` | `read.word` |
+| Previous word | `⌥←` | `Ctrl+←` | `read.word_back` |
+| Start of line | `Home` `⌘←` | `Home` | `read.line_start` |
+| End of line | `End` `⌘→` | `End` | `read.line_end` |
+| First line | `⌘↑` | `Ctrl+Home` | `read.top` |
+| Last line | `⌘↓` | `Ctrl+End` | `read.bottom` |
+| Page up | `Page Up` | `Page Up` | `read.page_up` |
+| Page down | `Page Down` | `Page Down` | `read.page_down` |
+| Next match | `F3` `⌘G` | `F3` | `read.next_match` |
+| Previous match | `⇧F3` | `Shift+F3` | `read.previous_match` |
+| Copy | `⌘C` | `Ctrl+C` `Ctrl+Shift+C` | `read.copy` |
+| Quote to the agent | `⌥⌘M` | `Ctrl+Alt+M` | `read.quote` |
+| Open | `Return` | `Enter` | `read.open` |
+| Open to the right | `⌘↩` | `Ctrl+Enter` | `read.open_right` |
+| Folder above | `⌫` | `Backspace` | `read.parent` |
+| Load again | `F5` | `F5` | `read.reload` |
+| Back, one step | `Esc` | `Esc` | `read.cancel` |
+| Back to where you were |  | `Alt+←` | `jump.back` |
+| Forward again |  | `Alt+→` | `jump.forward` |
+
+### In the sidebar
+
+The arrows, `Enter` and `Esc` work as in a text, and a letter looks for a session
+by its name.
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| Rename session | `F2` | `F2` | `session.rename` |
+| End session | `⌦` `⌘⌫` | `Delete` | `session.close` |
+
+### Lists to choose from
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| Next row | `↓` `⌃N` | `↓` `Ctrl+N` | `pick.next` |
+| Previous row | `↑` `⌃P` | `↑` `Ctrl+P` | `pick.previous` |
+| Half a page down | `Page Down` | `Page Down` | `pick.half_down` |
+| Half a page up | `Page Up` | `Page Up` | `pick.half_up` |
+| Take it | `Return` | `Enter` | `pick.open` |
+| Open to the right | `⌘↩` | `Ctrl+Enter` | `pick.open_right` |
+| Write it out | `Tab` | `Tab` | `pick.complete` |
+| Delete the last word or folder | `⌃W` | `Ctrl+W` | `pick.delete_word` |
+| Choose the agent | `⌃A` | `Alt+A` | `pick.agent` |
+| Choose the model | `⌃O` | `Alt+M` | `pick.model` |
+| Choose the effort | `⌃E` | `Alt+E` | `pick.effort` |
+| Choose the machine | `⌃R` | `Alt+C` | `pick.machine` |
+| A working tree of its own, or not | `⌃G` | `Alt+W` | `pick.worktree` |
+| Name its branch | `⌃B` | `Alt+B` | `pick.branch` |
+| Close | `Esc` `⌃C` | `Esc` | `pick.close` |
+
+### When something is asked
+
+A letter begins an answer in your own words, in the field. The four letters below
+count only while the app itself asks about one of your devices.
+
+| | On a Mac | On Linux | Command |
+| --- | --- | --- | --- |
+| Answer 1 | `1` … `9` | `1` … `9` | `card.1` … `card.9` |
+| Next answer | `↓` | `↓` | `card.next` |
+| Previous answer | `↑` | `↑` | `card.previous` |
+| Half a page down, in a long one | `Page Down` | `Page Down` | `card.half_down` |
+| Half a page up, in a long one | `Page Up` | `Page Up` | `card.half_up` |
+| Give the chosen answer | `Return` | `Enter` | `card.answer` |
+| The agent's own dialog | `Tab` | `Tab` | `card.dialog` |
+| Yes, to what concerns your devices | `y` | `y` | `card.yes` |
+| No, to what concerns your devices | `n` | `n` | `card.no` |
+| Yes, both ways | `b` | `b` | `card.both` |
+| It is one of mine | `m` | `m` | `card.own` |
+| To the text field, or back to the question | `Esc` | `Esc` | `card.leave` |
+
+## Vim's keyboard
+
+The keys are those of Neovim wherever there is something like it here, and can be
+changed the way Neovim lets one: in the [configuration file](#the-configuration-file),
+by mode, or with `:map` while the app runs. The rest of this page has all of them
+as they are before you change any.
+
+The status line shows the four or five keys that count now, Space and a moment's
+wait show what can follow, `g?` is a short page of the place you are in,
+`<leader>?` all there are, and `:` finds every command by any of its names.
 
 Keys are written as Vim writes them: `<C-w>v` is `Ctrl-w`, then `v`; `<leader>`
 is Space unless you choose another; `<D-k>` is Command-k on a Mac and Super-k on
@@ -37,8 +210,8 @@ text.
 - **In its terminal** an agent has the Vim mode of its own text field on (omp,
   Claude Code and Codex have one), so `Esc` leaves Insert and `i` returns. In
   Normal mode `dw`, `cc`, `p` and the rest are the agent's own. Your settings
-  of the agent are not changed: it is on for that start only, and `vim =
-  false` turns it off. A command under way is the agent's to its end: after
+  of the agent are not changed: it is on for that start only, and never with the
+  standard keyboard. A command under way is the agent's to its end: after
   `d`, `f` or `3`, a Space or `Ctrl-w` still goes to the agent.
 - **Out of any terminal**, whatever runs in it, leads `<C-\><C-n>`, as in
   Neovim: its text stops, scrollback included, the app's keys work, and `i`
@@ -225,6 +398,7 @@ They open in the window you are in; `q` goes back to the session.
 | `<leader>uw` `<leader>ul` | `text.wrap` `.numbers` | Wrap long lines; line numbers |
 | `<leader>ut` | `app.theme` | Light, dark or as the system |
 | `<leader>,` | `app.settings` | Settings |
+| – | `app.keyboard` | Change to the standard keyboard, or back |
 |  | `app.config` | Open the configuration file in your editor |
 |  | `app.import` | Bring the look and the keys of another terminal here |
 |  | `app.welcome` | The page of the first start again |
@@ -315,10 +489,6 @@ the first message of a new session, too; between backticks it is only a word.
 machine and sent with the message. `Backspace` in the empty field takes the last
 one back. A click opens one in a window beside the conversation.
 
-With `vim = false` it is a plain text field without a Normal mode, and the status line
-names no modes. `Esc` then closes the offers, stops a working agent, or goes to the
-messages, where the app's keys work, and `Esc` or `i` comes back.
-
 ## Visual mode
 
 While something is selected, motions extend it and operators take it. Besides those:
@@ -392,6 +562,7 @@ the composer. The message the keyboard is on is marked.
 | `/` `?` `n` `N` | `read.search` `.search_back` `.next_match` `.previous_match` | Any case, unless you type a capital |
 | `*` | `read.search_word` | The word under the cursor |
 | `v` `V` | `read.select` `.select_lines` |  |
+| – | `read.extend_left` `.extend_down` `.extend_up` `.extend_right` | Select in one direction: the standard keyboard's arrows with Shift |
 | `y` | `read.copy` | The selection, or what a motion passes: `yw`, `y3j` |
 | `yy` `Y` | `read.copy_line` | Lines; the message or the step |
 | `yc` | `read.copy_code` | A message's code, with a number that block; what went into a step |
@@ -505,7 +676,9 @@ answers nothing.
 While you write, it leaves you the keys: the card stands over the field, which
 stays where it is as long as there is text in it. `Esc` goes to the card, and from
 there back to the text. `Enter` in the field sends the message as soon as the
-question is answered. A question that has just come up, also one after another,
+question is answered. In the agent's own terminal and on its own screen the
+machine itself keeps such keys from a question; `Esc` and `<C-c>` always go
+through. A question that has just come up, also one after another,
 takes an answer only after half a second without a key, and a click after half a
 second.
 
@@ -594,7 +767,8 @@ too, with a number before it: `:3 tab.next`.
 ### Starting a session
 
 One line asks for a folder. Empty, it lists the one you are in and those you
-used last; words search all known ones, those of `zoxide` and `ghq` included;
+used last; words search those, the ones of `zoxide` and `ghq`, and what is below your
+home folder ([terminals.md](terminals.md#starting-a-session));
 a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time. Below the
 list stands what will be started, each part with its key: the agent, its
 model, the effort and, when you have several, the machine; and in a git
@@ -776,12 +950,12 @@ either, in the first editor there is. `code`, `cursor`, `windsurf`, `zed`, `subl
 `idea` get the line in their own way.
 
 ```toml
+keyboard = "vim"          # or "standard"
 leader = "space"          # any key, or a chord such as "ctrl+a"
 hint_ms = 200             # how long to hesitate before the keys that can follow show
 hints = "always"          # the keys of the moment; or "away", only where q leads back, or "off"
 
 [agents]
-vim = true                # Vim's modes in the composer and in the agents' own text fields
 view = "chat"             # or "terminal": how an agent opens
 
 [appearance]

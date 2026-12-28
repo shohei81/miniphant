@@ -35,9 +35,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Instant;
-use crate::config::Config;
+use crate::config::{Config, Keyboard};
 use crate::import::Import;
-use crate::key::{Key, capped, symbols, uncapped};
+use crate::key::{Key, Signs, capped, symbols, uncapped};
 use crate::keymap::{Keymap, Map};
 use crate::layout::{HEAD, Layout, Space};
 use crate::palette::UsualFont;
@@ -80,6 +80,8 @@ pub struct Desk {
     layout: Layout,
     /// What each window of the layout shows.
     panes: HashMap<WindowId, Pane>,
+    /// The app never ran here before.
+    is_new: bool,
     config: Config,
     written: Written,
     /// Tried out and not in the file.
@@ -245,9 +247,6 @@ pub struct Desk {
     /// A key that means nothing on the card with the keyboard was typed: until
     /// the user pauses, none does.
     mistyped: Option<Instant>,
-    /// Who wants no Vim moved with its keys all the same: the keys of the moment
-    /// are Vim's then, too.
-    vim_moves: bool,
     /// Files that are called nearly as what the line that is run names.
     near_files: Vec<String>,
     /// How often `<Esc>` was pressed in a row.
@@ -648,6 +647,7 @@ impl Desk {
     /// With the tabs and windows [`save`](Self::save) wrote, or one empty
     /// window.
     pub fn new(saved: Option<&str>) -> Self {
+        let is_new = saved.is_none();
         let saved = saved
             .and_then(|saved| serde_json::from_str::<Saved>(saved).ok())
             .filter(|saved| saved.version == SAVED_VERSION && saved.layout.is_sound())
@@ -692,6 +692,7 @@ impl Desk {
             focused: layout.focus(),
             layout,
             panes,
+            is_new,
             config: Config::default(),
             written: Written::default(),
             preview: None,
@@ -789,7 +790,6 @@ impl Desk {
             questions_so_far: 0,
             last_key: None,
             mistyped: None,
-            vim_moves: false,
             near_files: Vec::new(),
             escapes: 0,
             begun: None,
@@ -864,6 +864,18 @@ impl Desk {
         self.keymap = Keymap::new(&self.config, &self.mapped, self.mac);
         self.sequence = None;
         self.write_help();
+    }
+
+    /// The keys are Vim's, and not the standard ones.
+    fn is_vim(&self) -> bool {
+        self.config.options.keyboard == Keyboard::Vim
+    }
+
+    fn signs(&self) -> Signs {
+        Signs {
+            mac: self.mac,
+            words: !self.is_vim(),
+        }
     }
 
     /// How keys are drawn: as on a Mac, or as elsewhere.
@@ -1394,8 +1406,7 @@ impl Desk {
     /// Says what a command would do now, with its keys in place of `{keys}`; a
     /// click on it runs the command.
     fn propose(&mut self, command: &str, text: &str) {
-        let keys = self.keys_said(command);
-        let keys = keys.unwrap_or_else(|| self.line_for(command));
+        let keys = self.way_to(command);
         self.say(&text.replace("{keys}", &keys), false);
         if let Some((message, _)) = &mut self.message {
             message.command = command.into();
@@ -1439,7 +1450,21 @@ impl Desk {
 
     /// Every command with its keys, for menus and settings.
     pub fn commands(&self) -> Vec<CommandInfo> {
-        self.keymap.commands(self.japanese, self.mac)
+        self.keymap.commands(self.japanese, self.signs())
+    }
+
+    /// How one does it, in a sentence: its keys, else its name in the `:` line, or
+    /// in the list of all commands.
+    fn way_to(&self, command: &str) -> String {
+        if let Some(keys) = self.keys_said(command) {
+            return keys;
+        }
+        if self.is_vim() {
+            return self.line_for(command);
+        }
+        let title = crate::command::standard_title(command, self.japanese);
+        let quoted = self.tr("“{}”", "「{}」");
+        quoted.replace("{}", title.unwrap_or(command))
     }
 
     /// The same in a sentence.
@@ -1450,7 +1475,7 @@ impl Desk {
     /// The first keys of a command in symbols.
     fn keys_of(&self, command: &str) -> Option<String> {
         let keys = self.keymap.bound(command);
-        keys.first().map(|keys| symbols(keys, self.mac))
+        keys.first().map(|keys| symbols(keys, self.signs()))
     }
 
     // ── What everything here needs ─────────────────────────────────────

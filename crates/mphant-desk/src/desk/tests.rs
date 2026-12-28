@@ -25,6 +25,7 @@ mod reflexes;
 mod resting;
 mod said;
 mod settings;
+mod standard;
 mod starting;
 mod subagents;
 mod trees;
@@ -216,11 +217,16 @@ impl App {
         let before = std::mem::take(&mut self.got);
         self.press(key);
         let is_left = !std::mem::replace(&mut self.got, before).is_empty();
-        if is_left
-            && self.window().part == Part::Composer
-            && let Some(c) = key.text()
-        {
+        let Some(c) = key.text().filter(|_| is_left) else {
+            return;
+        };
+        if let Some(Over::Prompt(prompt)) = &self.desk.over {
+            let text = format!("{}{c}", prompt.text);
+            self.types(&text);
+        } else if self.window().part == Part::Composer {
             self.writes(&c.to_string());
+        } else {
+            self.reach(self.focus(), key);
         }
     }
 

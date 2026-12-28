@@ -2,7 +2,12 @@
 # and Linux apps. A change counts as soon as the file is saved. Take the "# "
 # away to change a line; what is not set keeps the value shown here.
 
-# The key the app's own commands start with: any key, or a chord such as "ctrl+a".
+# The keys: "standard", where Enter sends, Esc stops the agent and letters are
+# always text, or "vim" for those of Neovim. The first start writes your choice
+# here.
+# keyboard = "vim"
+
+# With Vim's keys, the one the app's own commands start with: any key, or a chord such as "ctrl+a".
 # leader = "space"
 
 # How long to hesitate, in milliseconds, before the keys that may follow show.
@@ -13,10 +18,6 @@
 # hints = "always"
 
 [agents]
-# Vim's modes in the text field, the app's and the agents' own. Agents get
-# theirs only from Miniphant; their own settings stay as they are.
-# vim = true
-
 # How an agent opens: "chat" for the conversation, or "terminal".
 # view = "chat"
 

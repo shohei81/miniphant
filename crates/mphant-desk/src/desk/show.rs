@@ -191,7 +191,13 @@ impl Desk {
         };
         Some(WayBack {
             text,
-            key: self.keys_of("read.close").unwrap_or_default(),
+            key: self
+                .keys_of(if self.is_vim() {
+                    "read.close"
+                } else {
+                    "read.cancel"
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -491,12 +497,8 @@ impl Desk {
             added,
             removed,
             mode: match mode {
-                // Who wants no Vim has no modes.
-                Mode::Normal | Mode::Insert | Mode::Visual | Mode::VisualLine
-                    if !self.config.options.vim =>
-                {
-                    ""
-                }
+                // Only Vim's keyboard has modes.
+                _ if !self.is_vim() => "",
                 Mode::Normal => "NORMAL",
                 Mode::Visual => "VISUAL",
                 Mode::VisualLine => "V-LINE",
@@ -511,7 +513,7 @@ impl Desk {
             pending: self
                 .sequence
                 .as_ref()
-                .map(|sequence| symbols(&sequence.typed, self.mac))
+                .map(|sequence| symbols(&sequence.typed, self.signs()))
                 .or_else(|| self.composer_pending())
                 .unwrap_or_default(),
             ruler: self.search_ruler().unwrap_or_else(|| {
@@ -566,6 +568,9 @@ impl Desk {
         Some(Prompt {
             label: match &prompt.asks {
                 Asks::Search { back: true, .. } => "?",
+                Asks::Search { .. } | Asks::Filter { .. } if !self.is_vim() => {
+                    self.tr("Find", "検索")
+                }
                 Asks::Search { .. } | Asks::Filter { .. } => "/",
                 Asks::Name(_) => self.tr("Name", "名前"),
                 Asks::Tab => self.tr("Name of the tab", "タブの名前"),
@@ -680,9 +685,9 @@ impl Desk {
         let Some(sequence) = self.sequence.as_ref().filter(|sequence| sequence.hinted) else {
             return Vec::new();
         };
-        let mut hints = self
-            .keymap
-            .hints(sequence.scope, &sequence.keys, self.japanese, self.mac);
+        let mut hints =
+            self.keymap
+                .hints(sequence.scope, &sequence.keys, self.japanese, self.signs());
         if hints.is_empty()
             && let Some((from, _)) = sequence.motion
         {
@@ -690,7 +695,7 @@ impl Desk {
                 sequence.scope,
                 &sequence.keys[from..],
                 self.japanese,
-                self.mac,
+                self.signs(),
             );
         }
         hints

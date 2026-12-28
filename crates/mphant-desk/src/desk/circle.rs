@@ -229,7 +229,9 @@ impl Desk {
         let has_keys = self.over.is_none() && self.in_composer() && !self.keeps_field(self.pane());
         let number = self.number_shown(self.pane()).filter(|_| has_keys);
         if Seen::watch(&mut self.question_here, number.map(|number| (here, number))) {
-            self.last_key = Some(Instant::now());
+            // One that stood over a field was seen there.
+            let since = self.questions.get(&here).map(|seen| seen.since);
+            self.last_key = self.last_key.max(since);
         }
     }
 

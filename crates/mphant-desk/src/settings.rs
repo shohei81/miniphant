@@ -5,10 +5,10 @@
 use std::borrow::Cow;
 
 use crate::config::{
-    Colors, Config, Cursor, Hints, LARGEST, LOWEST, Opacity, OptionAsAlt, Options, Problem,
-    SMALLEST, TALLEST, Theme,
+    Colors, Config, Cursor, Hints, Keyboard, LARGEST, LOWEST, Opacity, OptionAsAlt, Options,
+    Problem, SMALLEST, TALLEST, Theme,
 };
-use crate::key::{self, Key, symbols};
+use crate::key::{self, Key, Signs, symbols};
 use crate::palette::{self, UsualFont};
 use crate::themes::{self, ThemeChoice, Themes};
 
@@ -162,18 +162,20 @@ struct Spec {
     detail: Words,
 }
 
+const STANDARD: Words = (
+    "Enter sends, Esc stops the agent, letters are always text",
+    "Enterで送信、Escで停止。文字はいつでもそのまま入力できます",
+);
 const VIM: Words = (
-    "Normal and Insert in every text field, the agents' own too",
-    "入力欄でVimのキー操作を使います（エージェントの入力欄も）",
+    "Modes and keys as in Neovim, in the agents' own fields too",
+    "Neovimのモードとキー操作。エージェントの入力欄でも使えます",
 );
 const NO_DETAIL: Words = ("", "");
 const TERMINALS: Words = ("Terminals", "ターミナル");
 
-/// Vim's modes stand on two pages.
 #[rustfmt::skip]
-const ALL: [Spec; 24] = [
+const ALL: [Spec; 23] = [
     Spec { key: "agents.view", page: "agents", group: ("Sessions", "セッション"), icon: "message-square", title: ("Open as", "表示方法"), detail: NO_DETAIL },
-    Spec { key: "agents.vim", page: "agents", group: ("Sessions", "セッション"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
     Spec { key: "appearance.theme", page: "appearance", group: ("Theme", "テーマ"), icon: "sun-moon", title: ("Theme", "テーマ"), detail: NO_DETAIL },
     Spec { key: "appearance.colors", page: "appearance", group: ("Window", "ウィンドウ"), icon: "palette", title: ("Colours", "配色"), detail: NO_DETAIL },
     Spec { key: "appearance.opacity", page: "appearance", group: ("Window", "ウィンドウ"), icon: "blend", title: ("Opacity", "不透明度"), detail: NO_DETAIL },
@@ -187,12 +189,12 @@ const ALL: [Spec; 24] = [
     Spec { key: "terminal.scrollback", page: "appearance", group: TERMINALS, icon: "history", title: ("Lines to scroll back", "さかのぼれる行数"), detail: NO_DETAIL },
     Spec { key: "text.wrap", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "corner-down-left", title: ("Wrap long lines", "長い行を折り返す"), detail: NO_DETAIL },
     Spec { key: "text.numbers", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "file-text", title: ("Line numbers", "行番号"), detail: NO_DETAIL },
-    Spec { key: "agents.vim", page: "keys", group: ("Vim", "Vim"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
+    Spec { key: "keyboard", page: "keys", group: ("Keyboard", "キーボード"), icon: "keyboard", title: ("Keyboard", "キー操作"), detail: STANDARD },
+    Spec { key: "leader", page: "keys", group: ("Vim", "Vim"), icon: "keyboard", title: ("Leader", "リーダーキー"), detail: ("Begins the app's own commands", "アプリのコマンドの最初に押すキー") },
     Spec { key: "shell.esc", page: "keys", group: ("Vim", "Vim"), icon: "square-terminal", title: ("Esc at a shell's prompt", "シェルでのEscキー"), detail: NO_DETAIL },
     Spec { key: "terminal.window_keys", page: "keys", group: ("Vim", "Vim"), icon: "columns-2", title: ("Ctrl-h, j, k and l in terminals", "ターミナルでのCtrl-h・j・k・l"), detail: ("They go to the window on that side, as everywhere else", "ほかの場所と同じように、その方向のウィンドウへ移ります") },
     Spec { key: "terminal.option_as_alt", page: "keys", group: TERMINALS, icon: "keyboard", title: ("Option as Alt", "OptionキーをAltにする"), detail: ("For the shortcuts of programs in terminals", "ターミナルのプログラムのショートカットに使います") },
     Spec { key: "hints", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Keys of the moment", "使えるキーの表示"), detail: ("At the right of the status line", "ステータスラインの右端に表示します") },
-    Spec { key: "leader", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Leader", "リーダーキー"), detail: ("Begins the app's own commands", "アプリのコマンドの最初に押すキー") },
     Spec { key: "hint_ms", page: "keys", group: ("Commands", "コマンド"), icon: "timer", title: ("Keys that may follow after", "続きのキーを表示するまでの時間"), detail: ("How long to wait before the keys that may follow show", "続きのキーを待つ長さ") },
     Spec { key: "sound.waiting", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one waits", "回答待ちのとき"), detail: NO_DETAIL },
     Spec { key: "sound.done", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one is done", "完了したとき"), detail: NO_DETAIL },
@@ -234,7 +236,12 @@ impl Now<'_> {
             .iter()
             .map(|page| {
                 let mut groups: Vec<SettingGroup> = Vec::new();
-                let here = |spec: &&Spec| self.mac || spec.key != "terminal.option_as_alt";
+                let is_vim = self.options.keyboard == Keyboard::Vim;
+                let here = |spec: &&Spec| match spec.key {
+                    "terminal.option_as_alt" => self.mac,
+                    "leader" | "shell.esc" | "terminal.window_keys" | "hint_ms" => is_vim,
+                    _ => true,
+                };
                 for spec in ALL.iter().filter(here).filter(|spec| spec.page == page.id) {
                     let title = self.tr(spec.group);
                     let row = self.setting(spec);
@@ -272,6 +279,8 @@ impl Now<'_> {
         let Opacity { light, dark } = options.opacity;
         let detail = if spec.key == "appearance.opacity" && light != dark {
             ("While light / while dark", "ライトのとき / ダークのとき")
+        } else if spec.key == "keyboard" && options.keyboard == Keyboard::Vim {
+            VIM
         } else {
             spec.detail
         };
@@ -317,6 +326,7 @@ impl Now<'_> {
                 .collect(),
         };
         match key {
+            "keyboard" => choices(&[("standard", ("Standard", "標準")), ("vim", ("Vim", "Vim"))]),
             "agents.view" => choices(&[
                 ("chat", ("Conversation", "会話")),
                 ("terminal", ("Terminal", "ターミナル")),
@@ -467,7 +477,11 @@ impl Now<'_> {
                 .find(|choice| choice.value == *text)
                 .map_or_else(|| text.clone(), |choice| choice.name.clone()),
             (SettingKind::Key, SettingValue::Text(text)) => {
-                key::parse(text).map_or_else(|| text.clone(), |keys| symbols(&keys, self.mac))
+                let signs = Signs {
+                    mac: self.mac,
+                    words: false,
+                };
+                key::parse(text).map_or_else(|| text.clone(), |keys| symbols(&keys, signs))
             }
             (SettingKind::Sound, SettingValue::Text(path)) => {
                 path.rsplit('/').next().unwrap_or(path).into()
@@ -506,7 +520,7 @@ fn value(options: &Options, leader: Key, key: &str) -> Option<SettingValue> {
         }),
         "terminal.line_height" => SettingValue::Number(options.line_height),
         "terminal.scrollback" => SettingValue::Number(options.scrollback?.into()),
-        "agents.vim" => SettingValue::Bool(options.vim),
+        "keyboard" => either(options.keyboard == Keyboard::Vim, "vim", "standard"),
         "agents.view" => either(options.chat, "chat", "terminal"),
         "shell.esc" => either(options.shell_esc, "normal", "program"),
         "sound.waiting" => SettingValue::some(options.sound_waiting.as_deref()),

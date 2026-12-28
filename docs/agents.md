@@ -15,11 +15,11 @@ they work, wait for you or are done.
 | Pi | a conversation | it has none | yes | yes |
 | Gemini CLI, GitHub Copilot, Cursor, Amp | its terminal | as you configured it | in the agent | in the agent |
 
-- **As a conversation** you write to every agent in the app's own text field, with Vim's
-  modes whether the agent has them or not. The agent runs in its terminal all the
+- **As a conversation** you write to every agent in the app's own text field; with
+  [Vim's keyboard](keys.md) it has Vim's modes, whether the agent has them or not. The agent runs in its terminal all the
   same, and `Space` `a` `c` shows it.
 - **In its terminal** those with *on* get their Vim mode for that start only. No setting
-  of theirs is changed; `vim = false` under `[agents]` leaves it as you have it.
+  of theirs is changed, and with the standard keyboard they start as you have them.
 - **Installing and signing in** go by the agent's own commands, which *Install* and *Sign
   in* in the list of agents run in a terminal. `mphd doctor` says what is in the way
   of one.

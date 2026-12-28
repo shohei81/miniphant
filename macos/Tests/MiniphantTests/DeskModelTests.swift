@@ -304,7 +304,8 @@ private func agent(_ id: String) -> Session {
     let app = try await App()
     defer { app.close() }
     #expect(app.desk.options.colors == .own)
-    #expect(app.desk.config.read() == "")
+    #expect(!app.desk.config.read().contains("Ghostty,"))
+    #expect(app.desk.options.keyboard == .standard)
     #expect(UserDefaults.standard.bool(forKey: "ownLook"))
 }
 

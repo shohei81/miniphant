@@ -123,15 +123,10 @@
             case "beside": desk.click(.session(session: try await session(rest).desk, split: true))
             case "run": desk.run(rest)
             case "key":
-                let (text, code): (String, UInt16) =
-                    switch rest {
-                    case "esc": ("\u{1b}", 53)
-                    case "i": ("i", 34)
-                    default: throw Wrong(text: "no key \(rest)")
-                    }
+                let (text, code, flags) = try Self.key(rest).orWrong("no key \(rest)")
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     let event = NSEvent.keyEvent(
-                        with: type, location: .zero, modifierFlags: [],
+                        with: type, location: .zero, modifierFlags: flags,
                         timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber, context: nil, characters: text,
                         charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
@@ -173,6 +168,30 @@
             case "shot": try await shoot(URL(filePath: rest))
             default: throw Wrong(text: "no step \(name)")
             }
+        }
+
+        /// `esc`, `i` or `cmd+shift+p`, as a keyboard of the United States has it.
+        private static func key(_ name: String) -> (String, UInt16, NSEvent.ModifierFlags)? {
+            let parts = name.split(separator: "+").map(String.init)
+            let all: [String: NSEvent.ModifierFlags] = [
+                "cmd": .command, "ctrl": .control, "opt": .option, "shift": .shift,
+            ]
+            let flags = parts.dropLast().compactMap { all[$0] }
+            guard let key = parts.last, flags.count == parts.count - 1 else { return nil }
+            let named: [String: (String, UInt16)] = [
+                "esc": ("\u{1b}", 53), "enter": ("\r", 36), "tab": ("\t", 48),
+                "delete": ("\u{7f}", 51), "f1": ("\u{f704}", 122), "left": ("\u{f702}", 123),
+                "right": ("\u{f703}", 124), "down": ("\u{f701}", 125), "up": ("\u{f700}", 126),
+            ]
+            let letters = Array("asdfhgzxcv\u{0}bqweryt123465=97-80]ou[ip\u{0}lj'k;\\,/nm.")
+            let union = NSEvent.ModifierFlags(flags)
+            if let (text, code) = named[key] {
+                let own: NSEvent.ModifierFlags = code > 100 ? [.function] : []
+                return (text, code, union.union(own))
+            }
+            guard key.count == 1, let code = letters.firstIndex(of: Character(key)) else { return nil }
+            let text = union.contains(.shift) ? key.uppercased() : key
+            return (text, UInt16(code), union)
         }
 
         private func until(_ what: String, _ isSo: () -> Bool) async throws {

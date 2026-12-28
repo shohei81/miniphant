@@ -42,6 +42,7 @@ struct Menus: Commands {
             Item(model: model, name: "tab.close")
         }
         CommandGroup(after: .textEditing) {
+            Item(model: model, name: "read.search")
             Item(model: model, name: "file.find")
             Item(model: model, name: "file.grep")
         }
@@ -62,9 +63,12 @@ struct Menus: Commands {
         }
         CommandGroup(replacing: .help) {
             Item(model: model, name: "help.keys")
-            Item(model: model, name: "help.here")
             Item(model: model, name: "help.commands")
-            Item(model: model, name: "line.open")
+            // Only Vim's keyboard has the two.
+            if model.desk.options.keyboard == .vim {
+                Item(model: model, name: "help.here")
+                Item(model: model, name: "line.open")
+            }
             Divider()
             Item(model: model, name: "app.welcome")
         }

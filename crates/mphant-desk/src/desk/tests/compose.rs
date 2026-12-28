@@ -1293,23 +1293,6 @@ fn the_agents_own_screen_opens_over_the_conversation() {
 }
 
 #[test]
-fn a_plain_field_has_no_modes() {
-    let mut app = App::talk();
-    app.desk.configure("[agents]\nvim = false\n");
-    assert_eq!(app.mode(), Mode::Insert);
-    app.writes("text");
-    app.status(Status::Working);
-    assert_eq!(app.keys("<Esc>"), [Effect::Stop(mac("1"))]);
-    assert_eq!(app.mode(), Mode::Insert);
-    // The app's keys work beside the messages.
-    app.status(Status::Idle);
-    app.keys("<Esc>");
-    assert_eq!(app.window().part, Part::Reading);
-    app.keys("i");
-    assert_eq!((app.mode(), app.composer().cursor), (Mode::Insert, 4));
-}
-
-#[test]
 fn the_mouse_puts_the_cursor_into_the_field() {
     let mut app = App::writing();
     app.writes("one two");

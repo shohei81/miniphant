@@ -66,10 +66,10 @@ The marks of the terminal the hub itself was started from (`TMUX`,
 A shell is the user's login shell. An agent runs in that shell, so it has the
 `PATH` your own terminal has, and leaves the shell behind when it exits.
 
-Agents with a Vim mode for their text field start with it on, for that start
-only; your own settings files are not changed, and `vim = false` in the
-[configuration](keys.md#the-configuration-file), or `mph new --no-vim`,
-leaves it as you have it:
+With [Vim's keyboard](keys.md#vims-keyboard), agents with a Vim mode for their text
+field start with it on, for that start only; your own settings files are not
+changed, and the standard keyboard, or `mph new --no-vim`, leaves it as you have
+it:
 
 | Agent | How |
 | --- | --- |

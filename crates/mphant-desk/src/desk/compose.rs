@@ -537,7 +537,7 @@ impl Desk {
     /// Every conversation has a draft, and the native fields hear of what
     /// changed in them.
     pub(super) fn tidy_composers(&mut self) {
-        let plain = !self.config.options.vim;
+        let plain = !self.is_vim();
         let is_unsure = |draft: &mut Draft| std::mem::take(&mut draft.unsure);
         if self.draft_here().is_some_and(is_unsure) {
             self.say_unsent(&Unsent::Unknown);
@@ -646,6 +646,11 @@ impl Desk {
             && self.message_of(pane).is_some_and(Draft::is_in_use)
     }
 
+    /// Nothing is written to the agent here.
+    pub(super) fn is_message_empty(&self) -> bool {
+        self.message_of(self.pane()).is_none_or(Draft::is_empty)
+    }
+
     /// What is written to the agent of a conversation, whatever stands there.
     fn message_of(&self, pane: &Pane) -> Option<&Draft> {
         self.drafts.get(pane.content.session()?)
@@ -656,7 +661,7 @@ impl Desk {
         if !self.keeps_field(self.pane()) {
             return false;
         }
-        let vim = self.config.options.vim;
+        let vim = self.is_vim();
         let Some(session) = self.pane().content.session().cloned() else {
             return false;
         };
@@ -670,6 +675,29 @@ impl Desk {
             }
         }
         true
+    }
+
+    /// The card has the keyboard, and a text waits below it.
+    fn has_text_below(&self, pane: &Pane) -> bool {
+        self.card_takes(pane) && self.message_of(pane).is_some_and(|draft| !draft.is_empty())
+    }
+
+    /// Back to that text. False when there is none.
+    pub(super) fn go_to_text(&mut self) -> bool {
+        let session = self.pane().content.session().cloned();
+        let has_text = self.has_text_below(self.pane());
+        let terminal = session.and_then(|of| self.terminals.get_mut(&of));
+        let Some(terminal) = terminal.filter(|_| has_text) else {
+            return false;
+        };
+        terminal.led = false;
+        true
+    }
+
+    /// A key that is no answer yet, as the question has only just the keys.
+    fn say_again(&mut self) {
+        let text = self.tr("Press it again to answer", "もう一度押すと回答します");
+        self.say(text, false);
     }
 
     /// The command that does so with a key.
@@ -739,7 +767,7 @@ impl Desk {
         let asks = self
             .info(session)
             .is_some_and(|info| info.status == Status::Blocked);
-        if asks && self.config.options.vim && self.mode() != Mode::Insert {
+        if asks && self.is_vim() && self.mode() != Mode::Insert {
             let draft = self.drafts.entry(session.clone()).or_default();
             draft.editor.end_insert();
         }
@@ -747,7 +775,7 @@ impl Desk {
 
     pub(super) fn click_composer(&mut self, at: u32, extend: bool) {
         self.pane_mut().reading = false;
-        let vim = self.config.options.vim;
+        let vim = self.is_vim();
         if let Some(draft) = self.draft_here() {
             if !extend {
                 draft.editor.click(at);
@@ -776,7 +804,7 @@ impl Desk {
     /// The keys of a command under way in it.
     pub(super) fn composer_pending(&self) -> Option<String> {
         let draft = self.draft_of(self.pane()).filter(|_| self.in_composer())?;
-        Some(symbols(draft.editor.pending(), self.mac))
+        Some(symbols(draft.editor.pending(), self.signs()))
     }
 
     // ── Keys ───────────────────────────────────────────────────────────
@@ -898,7 +926,7 @@ impl Desk {
     /// field after all.
     pub(super) fn insert_command(&mut self, command: &str, out: &mut Vec<Effect>) -> bool {
         let has_offers = self.has_offers();
-        let vim = self.config.options.vim;
+        let vim = self.is_vim();
         if self.writes_own(self.pane()) && command == "insert.send" {
             self.answer_in_words(out);
             return true;
@@ -923,10 +951,12 @@ impl Desk {
                     draft.editor.end_insert();
                 } else if has_offers {
                     draft.declined = draft.offering.take().map(|offering| offering.word);
-                } else if !self.stop(out) {
-                    // As in a shell: the app's keys work there.
-                    self.vim_moves = false;
-                    self.pane_mut().reading = self.draft_ahead(self.pane()).is_none();
+                } else if !std::mem::take(&mut self.marks) && self.stop(out) {
+                    let text = self.tr(
+                        "Esc told the agent to stop",
+                        "Escでエージェントに停止を伝えました",
+                    );
+                    self.say(text, false);
                 }
             }
             "insert.delete_word" => draft.editor.delete_word(),
@@ -1031,7 +1061,7 @@ impl Desk {
         }
         let pane = self.pane();
         if self.has_composer(pane) {
-            let vim = self.config.options.vim;
+            let vim = self.is_vim();
             if let Some(draft) = self.draft_here().filter(|_| vim) {
                 draft.offering = None;
                 draft.editor.end_insert();
@@ -1206,6 +1236,9 @@ impl Desk {
         if draft.editor.whole().trim().is_empty() && draft.files.is_empty() {
             // Empty lines are nothing to keep either.
             draft.editor.set("");
+            if self.keeps_field(self.pane()) {
+                self.say_again();
+            }
             return;
         }
         let pane = self.pane();
@@ -1576,12 +1609,16 @@ impl Desk {
     ) {
         let does = self.keymap.look(Scope::Card, &[key]).command();
         let is_armed = self.question_here.as_ref().is_some_and(Seen::is_armed);
-        if !is_armed && let Some(draft) = self.drafts.get_mut(session) {
-            // It came up under the fingers: a letter is the first of a text, which
-            // the app hands to the field once that is there.
+        let takes_text = !is_armed || !self.is_vim();
+        if takes_text && let Some(draft) = self.drafts.get_mut(session) {
+            // It came up under the fingers, or letters are always text: this is the
+            // first of one, which the app hands to the field once that is there.
             let begins = |c: char| !c.is_ascii_digit() && c != ' ';
             if draft.editor.is_insert() && key.text().is_some_and(begins) && event != NO_EVENT {
                 draft.keyed = Some(Instant::now());
+                if let Some(terminal) = self.terminals.get_mut(session) {
+                    terminal.led = false;
+                }
                 let events = vec![event];
                 out.push(Effect::Retype { events });
                 return;
@@ -1589,16 +1626,22 @@ impl Desk {
         }
         if does == Some("card.leave") {
             // Whatever comes after the answer, one is in Normal mode now.
-            if self.config.options.vim
+            if self.is_vim()
                 && let Some(draft) = self.drafts.get_mut(session)
             {
                 draft.editor.end_insert();
             }
             // Back to the text he came from.
-            let has_text = self.drafts.get(session).is_some_and(|d| !d.is_empty());
-            if has_text && let Some(terminal) = self.terminals.get_mut(session) {
-                terminal.led = false;
+            if self.go_to_text() {
                 return;
+            }
+            if !self.is_vim() {
+                // To the agent it would mean no.
+                let text = self.tr(
+                    "Answer with a number, or with ↑ ↓ and Enter",
+                    "番号、または ↑ ↓ と Enter で回答できます",
+                );
+                return self.say(text, false);
             }
         }
         // The rest of what was typed when it came up is no answer.
@@ -1608,6 +1651,9 @@ impl Desk {
             draft.is_some_and(|draft| draft.editor.is_insert())
         };
         if !is_armed && (is_its || !key.is_chord() && is_writing()) {
+            if is_its && does != Some("card.leave") {
+                self.say_again();
+            }
             return;
         }
         if self.is_mistyped() {
@@ -1724,7 +1770,7 @@ impl Desk {
     pub(super) fn scroll_keys(&self) -> ScrollKeys {
         let shown = |command| {
             let keys = self.keymap.key_of(Scope::Card, command);
-            keys.map_or(String::new(), |keys| symbols(keys, self.mac))
+            keys.map_or(String::new(), |keys| symbols(keys, self.signs()))
         };
         ScrollKeys {
             down: shown("card.half_down"),
@@ -2047,10 +2093,25 @@ impl Desk {
             } else {
                 (Scope::Composer, "read.cancel")
             };
-            let keys = capped(&symbols(self.keymap.key_of(scope, command)?, self.mac));
+            let keys = capped(&symbols(self.keymap.key_of(scope, command)?, self.signs()));
             let text = self.tr(
                 "Answer the question with {keys}; your text stays",
                 "{keys} で質問に移ります。書いた文章は残ります",
+            );
+            let (text, keys) = uncapped(&text.replace("{keys}", &keys));
+            return Some(Message {
+                text,
+                keys,
+                error: false,
+                command: String::new(),
+            });
+        }
+        if self.has_text_below(pane) {
+            let keys = self.keymap.key_of(Scope::Card, "card.leave")?;
+            let keys = capped(&symbols(keys, self.signs()));
+            let text = self.tr(
+                "Go back to your text with {keys}",
+                "{keys} で書きかけの文章に戻ります",
             );
             let (text, keys) = uncapped(&text.replace("{keys}", &keys));
             return Some(Message {
@@ -2075,7 +2136,7 @@ impl Desk {
             )
         };
         let keys = self.keymap.key_of(Scope::Card, "card.dialog");
-        let keys = keys.map(|keys| capped(&symbols(keys, self.mac)));
+        let keys = keys.map(|keys| capped(&symbols(keys, self.signs())));
         let keys = keys.or_else(|| self.keys_said("agent.dialog"));
         let text = text.replace("{}", &self.agent_title(pane));
         let text = text.replace("{keys}", &keys.unwrap_or_default());
@@ -2128,7 +2189,7 @@ impl Desk {
             text: question.text.clone(),
             code: question.code.clone(),
             cut: question.cut,
-            whole: question.cut && terminal.whole,
+            whole: question.cut && terminal.whole && !self.keeps_field(pane),
             choices: question
                 .choices
                 .iter()
@@ -2139,13 +2200,17 @@ impl Desk {
                     writes: choice.writes,
                 })
                 .collect(),
-            chosen: chosen.min(question.choices.len() as u32 - 1),
+            chosen: if self.keeps_field(pane) {
+                question.choices.len() as u32
+            } else {
+                chosen.min(question.choices.len() as u32 - 1)
+            },
             writing: self.writes_own(pane) || self.keeps_field(pane),
             ask: question.seen.clone(),
             scroll_keys: ScrollKeys {
                 on: if self.reads_on(pane) {
                     let keys = self.keymap.key_of(Scope::Card, "card.answer");
-                    keys.map_or(String::new(), |keys| symbols(keys, self.mac))
+                    keys.map_or(String::new(), |keys| symbols(keys, self.signs()))
                 } else {
                     String::new()
                 },

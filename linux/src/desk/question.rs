@@ -194,10 +194,12 @@ impl QuestionCard {
         {
             let chosen = card.choices.get(card.chosen as usize);
             let words = match chosen.filter(|_| !card.whole) {
-                Some(choice) => said(card.chosen + 1, choice),
-                None => tr("Show all", "全体を表示").to_owned(),
+                Some(choice) => Some(said(card.chosen + 1, choice)),
+                None => (card.whole).then(|| tr("Show all", "全体を表示").to_owned()),
             };
-            widgets::announce(&self.root, &words);
+            if let Some(words) = words {
+                widgets::announce(&self.root, &words);
+            }
         }
         // The field for the user's own words has its own row at the bottom, and
         // the offer to show all of it leads to the same place.

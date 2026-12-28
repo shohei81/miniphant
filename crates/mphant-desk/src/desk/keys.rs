@@ -7,7 +7,7 @@ use super::connect::PAUSE;
 use super::{CONFIRM, Content, Desk, ERROR_STAYS, Over, Pane};
 use crate::clock::Instant;
 use crate::command::Does;
-use crate::config::Config;
+use crate::config::{Config, Options};
 use crate::key::{Code, Key, capped, symbols, written};
 use crate::keymap::{Bind, Keymap, Origin, Scope};
 use crate::picker::{Kind, now};
@@ -188,6 +188,8 @@ impl Desk {
         let stays = self.message_stays;
         self.message
             .take_if(|(message, since)| !message.error && !stays || since.elapsed() >= ERROR_STAYS);
+        // The field may have given way to a question since.
+        self.watch_questions();
         self.arm_card();
         if key.code != Code::Enter {
             self.left_shell = None;
@@ -276,7 +278,6 @@ impl Desk {
                 self.confirm = None;
                 match typing {
                     Typing::Shell if key.is(Code::Esc) && self.config.options.shell_esc => {
-                        self.vim_moves = false;
                         self.leave_shell(out);
                         Fate::Taken
                     }
@@ -343,7 +344,11 @@ impl Desk {
             Place::Nobody if self.is_cut_off(key) => Fate::Taken,
             Place::Nobody => {
                 self.uses_normal();
-                if counts(key) {
+                if !self.is_vim() {
+                    if !self.begins(scope, key, event, out) {
+                        self.is_text(key, event, out);
+                    }
+                } else if counts(key) {
                     self.follow(Sequence::new(scope), key, event, out);
                 } else {
                     self.begins(scope, key, event, out);
@@ -351,6 +356,25 @@ impl Desk {
                 Fate::Taken
             }
         }
+    }
+
+    /// A letter that no key of the standard keyboard takes goes to where one
+    /// writes, or looks for something.
+    fn is_text(&mut self, key: Key, event: u64, out: &mut Vec<Effect>) {
+        if key.text().is_none_or(|c| c == ' ') || event == NO_EVENT {
+            return;
+        }
+        if self.sidebar.focused {
+            self.ask_filter();
+        } else if self.pane().frozen {
+            self.thaw();
+        } else if self.has_composer(self.pane()) {
+            self.write_here();
+        } else {
+            return;
+        }
+        let events = vec![event];
+        out.push(Effect::Retype { events });
     }
 
     /// In the list of a window that was just split off, the keys that lead to
@@ -381,11 +405,12 @@ impl Desk {
         let hit = self.keymap.look(scope, &keys);
         let command = hit.command();
         let is_way = command.is_some_and(|name| GOES[..4].contains(&name));
+        let leads = |key| self.is_vim() && key == Key::ctrl('w');
         let is_users = |key| {
             let bind = self.keymap.look(Scope::Picker, &[key]).bind;
             bind.is_some_and(|bind| bind.from.is_own())
         };
-        if !is_begun && (is_users(key) || key != Key::ctrl('w') && !(is_way && key.is_chord())) {
+        if !is_begun && (is_users(key) || !leads(key) && !(is_way && key.is_chord())) {
             return false;
         }
         let list = self.over.take();
@@ -476,7 +501,10 @@ impl Desk {
         let Content::Session(session) = &pane.content else {
             return false;
         };
-        let is_normal = || self.terminals.get(session).is_some_and(|one| one.normal);
+        let is_normal = || {
+            let terminal = self.terminals.get(session);
+            self.is_vim() && terminal.is_some_and(|one| one.normal)
+        };
         !self.is_chat(pane) && (pane.frozen || !self.can_type(session) || is_normal())
     }
 
@@ -484,7 +512,7 @@ impl Desk {
     /// is back.
     fn uses_normal(&mut self) {
         let pane = self.pane();
-        if self.sidebar.focused || !self.rests(pane) {
+        if !self.is_vim() || self.sidebar.focused || !self.rests(pane) {
             return;
         }
         if let Some(session) = pane.content.session().cloned() {
@@ -526,6 +554,10 @@ impl Desk {
 
     /// Who reads what is typed, as far as is known.
     fn typing(&self, session: &SessionRef) -> Typing {
+        if !self.is_vim() {
+            // All keys are the program's, whatever they mean to it.
+            return Typing::Plain;
+        }
         let terminal = self.terminals.get(session);
         if terminal.is_some_and(|terminal| terminal.assumed.is_some()) {
             return Typing::Insert;
@@ -665,6 +697,9 @@ impl Desk {
             if self.has_selection() {
                 return self.execute("read.copy", None, out);
             }
+            if !self.is_vim() {
+                return self.execute("read.copy_line", None, out);
+            }
             if self.reads_text() {
                 sequence.motion = Some((sequence.keys.len(), sequence.count.take()));
                 self.sequence = Some(sequence);
@@ -745,7 +780,7 @@ impl Desk {
                     "このキーは {new} に変わりました。{old} も引き続き使えます",
                 )
                 .replace("{new}", &new)
-                .replace("{old}", &capped(&symbols(&bind.keys, self.mac)));
+                .replace("{old}", &capped(&symbols(&bind.keys, self.signs())));
             self.say(&text, false);
         }
     }
@@ -783,6 +818,10 @@ impl Desk {
         let plain = Keymap::new(
             &Config {
                 leader: self.config.leader,
+                options: Options {
+                    keyboard: self.config.options.keyboard,
+                    ..Options::default()
+                },
                 ..Config::default()
             },
             &[],

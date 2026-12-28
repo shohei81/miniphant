@@ -2,8 +2,8 @@
 //! and over them the user's own.
 
 use crate::command::{self, Does, Spec, Table};
-use crate::config::Config;
-use crate::key::{self, Code, Key, symbols, written};
+use crate::config::{Config, Keyboard};
+use crate::key::{self, Code, Key, Signs, symbols, written};
 use crate::{CommandInfo, Hint};
 
 /// Where a key was pressed.
@@ -128,6 +128,7 @@ impl Origin {
 #[derive(Debug, Default)]
 pub(crate) struct Keymap {
     leader: Vec<Key>,
+    is_vim: bool,
     /// What works in each of [`SCOPES`]. Of the same keys the first counts.
     places: Vec<Vec<Bind>>,
     /// The keys of each mode, for the lists.
@@ -164,11 +165,15 @@ impl Keymap {
     /// The configuration over the defaults, and over it what was mapped since.
     pub fn new(config: &Config, mapped: &[Map], mac: bool) -> Self {
         let leader = config.leader;
+        let is_vim = config.options.keyboard == Keyboard::Vim;
         let mut own: Vec<(Table, Bind)> = Vec::new();
         let from_file = config.keys.iter().map(|map| (map, Origin::File));
         for ((table, keys, does), from) in
             from_file.chain(mapped.iter().map(|map| (map, Origin::Line)))
         {
+            if table.is_vims() && !is_vim {
+                continue;
+            }
             own.retain(|(other, bind)| other != table || bind.keys != *keys);
             let bind = Bind {
                 keys: keys.clone(),
@@ -177,8 +182,13 @@ impl Keymap {
             };
             own.push((*table, bind));
         }
-        let defaults = defaults(leader, config.options.window_keys, mac);
-        let old = binds(command::OLD, leader, Origin::Before);
+        let defaults = if is_vim {
+            defaults(leader, config.options.window_keys, mac)
+        } else {
+            standard(mac)
+        };
+        let old = if is_vim { command::OLD } else { &[] };
+        let old = binds(old, leader, Origin::Before);
         let is_taken = |table: Table, keys: &[Key]| {
             own.iter()
                 .any(|(other, bind)| *other == table && bind.keys == keys)
@@ -208,7 +218,7 @@ impl Keymap {
                 let all = defaults.iter().filter(|(other, _)| other == table);
                 let free = all.map(|(_, bind)| bind).filter(|bind| {
                     !selecting.iter().any(|keys| bind.keys.starts_with(keys))
-                        && scope.fits(*table, &bind.does, false)
+                        && (!is_vim || scope.fits(*table, &bind.does, false))
                         && (*table != Table::Normal || scope.begins(bind.keys[0], leader))
                         && !hides(at + 1, &bind.keys)
                 });
@@ -235,6 +245,7 @@ impl Keymap {
         let tables = tables.collect();
         Self {
             leader: vec![leader],
+            is_vim,
             places,
             tables,
         }
@@ -308,7 +319,7 @@ impl Keymap {
     }
 
     /// What may follow the keys typed so far.
-    pub fn hints(&self, scope: Scope, typed: &[Key], japanese: bool, mac: bool) -> Vec<Hint> {
+    pub fn hints(&self, scope: Scope, typed: &[Key], japanese: bool, signs: Signs) -> Vec<Hint> {
         struct Next<'a> {
             key: Key,
             binds: Vec<&'a Bind>,
@@ -367,7 +378,7 @@ impl Keymap {
                         },
                         _ => Hint {
                             keys: next.key.to_string(),
-                            shown: symbols(&[next.key], mac),
+                            shown: symbols(&[next.key], signs),
                             text: title,
                             group: false,
                             icon: icon.map(Into::into),
@@ -384,7 +395,7 @@ impl Keymap {
                 };
                 Hint {
                     keys: next.key.to_string(),
-                    shown: symbols(&[next.key], mac),
+                    shown: symbols(&[next.key], signs),
                     text: name,
                     group: true,
                     icon: self.group_icon(&keys).map(Into::into),
@@ -409,7 +420,7 @@ impl Keymap {
         command::group_icon(&self.general(keys))
     }
 
-    pub fn commands(&self, japanese: bool, mac: bool) -> Vec<CommandInfo> {
+    pub fn commands(&self, japanese: bool, signs: Signs) -> Vec<CommandInfo> {
         command::ALL
             .iter()
             .map(|spec: &Spec| {
@@ -418,7 +429,7 @@ impl Keymap {
                     name: spec.name.into(),
                     title: spec.title(japanese).into(),
                     keys: keys.iter().map(|keys| written(keys)).collect(),
-                    shown: keys.iter().map(|keys| symbols(keys, mac)).collect(),
+                    shown: keys.iter().map(|keys| symbols(keys, signs)).collect(),
                     icon: spec.icon().map(Into::into),
                 }
             })
@@ -426,19 +437,23 @@ impl Keymap {
     }
 
     /// The keys that run a command, the user's own first. What only works on a
-    /// selection is not among them.
+    /// selection is not among them, nor on the standard keyboard what only does
+    /// in one place, unless the command does, too.
     pub fn bound(&self, command: &str) -> Vec<&[Key]> {
+        let command = known(command);
+        let is_local = self.is_vim || command::find(command).is_none_or(Spec::is_local);
         let tables = || {
-            self.tables
-                .iter()
-                .filter(|(table, _)| *table != Table::Visual)
+            self.tables.iter().filter(move |(table, _)| {
+                *table != Table::Visual
+                    && (is_local || matches!(table, Table::Terminal | Table::Insert))
+            })
         };
         let binds = |own: bool| {
             let all = tables().flat_map(|(_, binds)| binds);
             all.filter(move |bind| bind.from.is_own() == own)
         };
         let mut keys: Vec<&[Key]> = Vec::new();
-        let does = Does::Command(known(command));
+        let does = Does::Command(command);
         for bind in binds(true).chain(binds(false)) {
             if bind.does == does && !keys.contains(&&bind.keys[..]) {
                 keys.push(&bind.keys);
@@ -513,6 +528,23 @@ fn defaults(leader: Key, window_keys: bool, mac: bool) -> Vec<(Table, Bind)> {
     }
     if mac {
         more(Table::Terminal, command::MAC);
+    }
+    all
+}
+
+/// Those of the standard keyboard.
+fn standard(mac: bool) -> Vec<(Table, Bind)> {
+    let mut all = Vec::new();
+    for (table, commands) in command::STANDARD {
+        for (command, on_a_mac, elsewhere) in *commands {
+            let keys = if mac { on_a_mac } else { elsewhere };
+            let keys: Vec<_> = keys
+                .split_whitespace()
+                .map(|keys| (keys, *command))
+                .collect();
+            let bound = binds(&keys, ' '.into(), Origin::Default);
+            all.extend(bound.into_iter().map(|bind| (*table, bind)));
+        }
     }
     all
 }

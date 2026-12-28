@@ -481,10 +481,7 @@ impl Desk {
 
     fn asks_for_him(&self, does: &Does, machine: &str, what: &str) -> Message {
         let (again, command) = match does {
-            Does::Command { name, .. } => {
-                let keys = self.keys_said(name);
-                (keys.unwrap_or_else(|| self.line_for(name)), *name)
-            }
+            Does::Command { name, .. } => (self.way_to(name), *name),
             Does::Line { .. } => (what.into(), ""),
             _ => {
                 let text = self.tr(
@@ -536,7 +533,7 @@ impl Desk {
     }
 
     fn with_escape(&self, text: &str, machine: &str, what: &str) -> String {
-        let keys = capped(&symbols(&[Code::Esc.into()], self.mac));
+        let keys = capped(&symbols(&[Code::Esc.into()], self.signs()));
         text.replace("{}", what)
             .replace("{machine}", machine)
             .replace("{keys}", &keys)

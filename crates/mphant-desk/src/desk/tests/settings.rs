@@ -57,7 +57,7 @@ fn every_setting_is_written_and_taken_back() {
         ("terminal.option_as_alt", text("both")),
         ("terminal.line_height", SettingValue::Number(1.15)),
         ("terminal.scrollback", SettingValue::Number(20_000.0)),
-        ("agents.vim", SettingValue::Bool(false)),
+        ("keyboard", text("standard")),
         ("agents.view", text("terminal")),
         ("appearance.colors", text("Rosé Pine")),
         ("appearance.theme", text("dark")),
@@ -90,22 +90,23 @@ fn every_setting_is_written_and_taken_back() {
 fn who_has_no_file_gets_one_that_tells_of_everything() {
     let mut app = App::new();
     app.desk.configure("");
-    let written = app.sets("agents.vim", SettingValue::Bool(false));
-    assert_eq!(written, TEMPLATE.replace("# vim = true", "vim = false"));
+    let written = app.sets("agents.view", text("terminal"));
+    let line = "view = \"terminal\"";
+    assert_eq!(written, TEMPLATE.replace("# view = \"chat\"", line));
 }
 
 #[test]
 fn a_file_that_cannot_be_read_is_left_alone() {
     let mut app = App::new();
-    app.desk.configure("[agents]\nvim = false\n");
-    app.desk.configure("[agents\nvim = true\n");
+    app.desk.configure("keyboard = \"standard\"\n");
+    app.desk.configure("keyboard = \"vim\n");
     let settings = app.desk.settings();
     assert!(settings.broken.unwrap().starts_with("Line 1: "));
-    assert_eq!(app.setting("agents.vim").value, SettingValue::Bool(false));
-    let response = app.desk.set_setting("agents.vim", SettingValue::Bool(true));
+    assert_eq!(app.setting("keyboard").value, text("standard"));
+    let response = app.desk.set_setting("keyboard", text("vim"));
     assert_eq!(response.effects, []);
     assert!(app.message().contains(":Config opens it"));
-    let response = app.desk.reset_setting("agents.vim");
+    let response = app.desk.reset_setting("keyboard");
     assert_eq!(response.effects, []);
 }
 
@@ -267,16 +268,16 @@ fn colours_are_tried_out_before_they_are_kept() {
     assert_eq!(ground(&app), 0x2E3440);
     assert_eq!(app.setting("appearance.colors").value, text("Nord"));
     // The file is read again meanwhile.
-    app.desk.configure("[agents]\nvim = false\n");
+    app.desk.configure("[agents]\nview = \"terminal\"\n");
     assert_eq!(ground(&app), 0x2E3440);
     app.desk.end_preview();
     assert_eq!(ground(&app), before);
-    assert!(!app.desk.options().vim);
+    assert!(!app.desk.options().chat);
     app.desk.preview_setting("appearance.colors", text("Nord"));
     let written = app.sets("appearance.colors", text("Dracula"));
     assert_eq!(
         written,
-        "[agents]\nvim = false\n\n[appearance]\ncolors = \"Dracula\"\n"
+        "[agents]\nview = \"terminal\"\n\n[appearance]\ncolors = \"Dracula\"\n"
     );
     assert_eq!(app.desk.options().colors, Colors::Family("Dracula".into()));
 }

@@ -122,6 +122,10 @@ final class DeskModel {
         // Before anything is drawn, so that it is in the user's colours at once.
         desk.setJapanese(japanese: app.language.resolved == .ja)
         configure(config.read())
+        for case .writeConfig(let text) in desk.firstStart().effects {
+            try? config.write(text)
+        }
+        useConfig()
         adopt()
         app.agents.onOptions = { [weak self] id, options in
             self?.desk.setStartOptions(machine: id.uuidString, options: options)
@@ -710,13 +714,15 @@ final class DeskModel {
                 return true
             }
             if key.cmd { return false }
-            app.settingsKey(key)
+            if !isText(key) || app.settingsRows.awaiting != nil { app.settingsKey(key) }
             return true
         }
         if app.welcoming, shown.picker == nil, shown.sheet == nil, shown.prompt == nil,
             !shown.sidebar.focused, shown.status.pending.isEmpty
         {
-            if app.welcomeRows.press(key) { return true }
+            if !isText(key) || app.welcomeRows.awaiting != nil, app.welcomeRows.press(key) {
+                return true
+            }
             if key.code == .esc, !app.machines.isEmpty {
                 app.welcoming = false
                 return true
@@ -727,6 +733,12 @@ final class DeskModel {
                 ? nil : true
         }
         return nil
+    }
+
+    /// A letter is no key of the app's own pages with the standard keyboard.
+    private func isText(_ key: DeskKey) -> Bool {
+        guard case .char(let letter) = key.code, letter != " " else { return false }
+        return options.keyboard == .standard && !key.ctrl && !key.cmd && !key.alt
     }
 
     /// The focused window, while it has the keyboard.

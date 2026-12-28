@@ -129,7 +129,7 @@ struct MomentView: View {
             onRun(key.command)
         } label: {
             HStack(spacing: Space.x6) {
-                KeyLabel(keys: key.shown, sought: lit)
+                if !key.shown.isEmpty { KeyLabel(keys: key.shown, sought: lit) }
                 Text(key.text)
                     .font(TextStyle.detail.font())
                     .foregroundStyle(lit ? theme.ink : theme.tertiary)
