@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "mphant"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-client"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-desk"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "mphant-protocol",
  "serde",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-ffi"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "futures-util",
  "mphant-client",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-protocol"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-render"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "imagesize",
  "ratex-font",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-term"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "mphantd"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
