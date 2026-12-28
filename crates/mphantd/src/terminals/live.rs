@@ -562,7 +562,8 @@ impl Live {
         if bytes.contains(&b'\r') || bytes.windows(4).any(|key| key == b"\x1b[13") {
             self.sent = Some(SystemTime::now());
         }
-        if self.asking.is_some() {
+        // While its agent draws the question anew, nothing seems to be asked.
+        if self.asking.is_some() || self.questions.is_open() {
             self.questions.typed(bytes);
         }
     }

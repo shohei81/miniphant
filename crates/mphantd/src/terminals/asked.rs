@@ -61,8 +61,9 @@ struct One {
     /// What it says: [`Asked::sign`].
     sign: String,
     since: Instant,
-    /// When a key was typed that may have answered it.
+    /// When a key was typed that may have answered it: the first one, and the last.
     answered: Option<Instant>,
+    typed: Option<Instant>,
     /// Its answers are on the screen.
     answers: bool,
     /// The step it is about.
@@ -116,10 +117,16 @@ impl Questions {
         let now = Instant::now();
         if let Some(one) = &mut self.now {
             one.answered.get_or_insert(now);
+            one.typed = Some(now);
         }
         if self.now.as_ref().is_none_or(|one| one.step.is_none()) {
             self.unknown = Some(SystemTime::now());
         }
+    }
+
+    /// A question is known that is not known to be gone.
+    pub fn is_open(&self) -> bool {
+        self.now.is_some()
     }
 
     /// The question does not stand any more.
@@ -161,6 +168,7 @@ impl Questions {
                 sign: String::new(),
                 since,
                 answered: None,
+                typed: None,
                 step: None,
                 whole: None,
                 tried: 0,
@@ -174,7 +182,7 @@ impl Questions {
 
     /// The question was answered just now, which its agent may not have seen.
     pub fn is_answered(&self) -> bool {
-        let at = self.now.as_ref().and_then(|one| one.answered);
+        let at = self.now.as_ref().and_then(|one| one.typed);
         at.is_some_and(|at| at.elapsed() < REACTS)
     }
 
@@ -380,6 +388,10 @@ impl Terminals {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use mphant_term::{Held, Size};
+
     use super::*;
 
     fn step(key: &str, began: Option<i64>) -> Pending {
@@ -453,6 +465,44 @@ mod tests {
         let soon = typed + Duration::from_millis(5);
         assert!(![first, second].contains(&number(&mut questions, "ls", soon, soon)));
         assert!(!questions.is_about(&step("b", None)));
+    }
+
+    #[test]
+    fn an_answer_counts_while_the_question_is_drawn_anew() {
+        let held = Held {
+            id: 1,
+            pid: 1,
+            size: Size { cols: 80, rows: 24 },
+            labels: BTreeMap::new(),
+            started_at: 0,
+            replay: Vec::new(),
+            fresh: 0,
+            offset: 0,
+        };
+        let (mut live, _) = Live::new(held);
+        let now = Instant::now();
+        live.types(b"1");
+        assert!(!live.questions.is_answered(), "nothing was asked");
+        // A device was told of it, and the screen was read half drawn since.
+        live.questions.stands("make".to_owned(), now, None, now);
+        assert!(live.asking.is_none());
+        live.types(b"1");
+        assert!(live.questions.is_answered());
+    }
+
+    #[test]
+    fn the_last_key_is_the_one_an_agent_may_still_react_to() {
+        let now = Instant::now();
+        let mut questions = Questions::default();
+        questions.stands("make".to_owned(), now, None, now);
+        questions.typed(b"x");
+        // It did nothing with that one, long ago.
+        let one = questions.now.as_mut().unwrap();
+        let long_ago = now.checked_sub(REACTS);
+        (one.answered, one.typed) = (long_ago, long_ago);
+        assert!(!questions.is_answered());
+        questions.typed(b"1");
+        assert!(questions.is_answered());
     }
 
     #[test]
