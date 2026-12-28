@@ -277,6 +277,17 @@ fn a_machine_finds_folders_that_nothing_knew() {
 }
 
 #[test]
+fn a_capital_finds_small_letters_too() {
+    let mut app = new_agent_there();
+    let ask = finds(&mut app, "Shop");
+    app.desk
+        .set_found_folders(ask, found(&["/Users/me/shop"], false, &[]));
+    assert_eq!(folders(&app), ["~/shop"]);
+    finds(&mut app, "Site");
+    assert_eq!(folders(&app)[0], "~/repo/site");
+}
+
+#[test]
 fn a_name_goes_before_letters_somewhere() {
     let mut app = new_agent_there();
     let ask = finds(&mut app, "ite");

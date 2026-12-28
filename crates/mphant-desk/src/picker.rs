@@ -299,14 +299,12 @@ pub(crate) fn is_named(query: &str, path: &str) -> bool {
     name.contains(&word.to_lowercase())
 }
 
-/// `name` begins with `start`, in any case unless `start` has a capital:
-/// what is left of it.
+/// `name` begins with `start`, in any case: what is left of it.
 pub(crate) fn completes<'a>(start: &str, name: &'a str) -> Option<&'a str> {
-    let exact = start.chars().any(char::is_uppercase);
     let mut rest = name.chars();
     for c in start.chars() {
         let next = rest.next()?;
-        if next != c && (exact || !next.to_lowercase().eq(c.to_lowercase())) {
+        if !next.to_lowercase().eq(c.to_lowercase()) {
             return None;
         }
     }
@@ -644,7 +642,7 @@ mod tests {
     #[test]
     fn a_name_is_completed_in_any_case() {
         assert_eq!(completes("doc", "Documents"), Some("uments"));
-        assert_eq!(completes("Doc", "documents"), None);
+        assert_eq!(completes("Doc", "documents"), Some("uments"));
         assert_eq!(completes("書", "書類"), Some("類"));
     }
 }
