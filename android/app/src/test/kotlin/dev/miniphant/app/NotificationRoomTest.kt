@@ -44,6 +44,16 @@ class NotificationRoomTest {
     }
 
     @Test
+    fun a_question_keeps_its_answers_where_own_words_have_no_room() {
+        val picks = arrayOf(choice("Half up", ChoiceKind.PICK), choice("Half even", ChoiceKind.PICK))
+        val own = Choice("Type something else", null, ChoiceKind.PICK, emptyList(), true)
+        val wide = Choice("Type something else entirely", null, ChoiceKind.PICK, emptyList(), true)
+        fun labels(vararg choices: Choice) = room().answers(asks(*choices, kind = QuestionKind.QUESTION)).map { it.second }
+        assertEquals(listOf("Half up", "Half even"), labels(*picks, own))
+        assertEquals(listOf("Half up", "Half even"), labels(*picks, wide))
+    }
+
+    @Test
     fun an_answer_whose_label_would_be_cut_is_left_to_the_app() {
         val short = choice("Always", ChoiceKind.ALLOW_MORE)
         val long = choice("Yes, and don't ask again for rm -rf in this folder", ChoiceKind.ALLOW_MORE)

@@ -96,6 +96,8 @@ class HomeWays(
     val agentScreen: (SessionKey) -> Unit,
     val changes: (SessionKey) -> Unit,
     val machine: (String) -> Unit,
+    /** How to reach that machine away from home. */
+    val anywhere: (String) -> Unit,
     /** On this machine at first, if one is given. */
     val newSession: (machine: String?) -> Unit,
     /** The same, for what was written to a session that has ended. */
@@ -237,6 +239,8 @@ private fun Sessions(
     val open = waiting.find { it.card == unfolded } ?: waiting.firstOrNull()
     val stood = remember(open?.card) { Seen() }
     val list = rememberLazyListState()
+    // With another machine there, the line over its sessions is enough.
+    val away = machines.firstOrNull { it.silence != null }.takeIf { machines.none { it.connected } }?.takeIf { rememberSilent(it) }
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
     Told(all, asked)
     val arrived = rememberArrived(hubs)
@@ -251,6 +255,11 @@ private fun Sessions(
         if (yours.untold.isNotEmpty()) {
             item(key = "news") {
                 NewsCards(hubs, yours.untold, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+            }
+        }
+        away?.let { machine ->
+            item(key = "away") {
+                AwayCard(machine, { ways.anywhere(machine.id) }, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
             }
         }
         if (machines.isNotEmpty() && machines.all { it.demo }) {

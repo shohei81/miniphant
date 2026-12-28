@@ -43,11 +43,11 @@ class NotificationRoom(
     /**
      * The answers to offer below [question] with what their buttons say, which Android does not cut. Without room for
      * all, a refusal says no more than that, `No` of `No, and tell Codex what to do differently`, and then those that
-     * allow more stay out.
+     * allow more stay out. To a question, own words are written in the app then.
      */
     fun answers(question: Question): List<Pair<Choice, String>> {
         val shown = answersShown(question).map { it to it.labelled().label }
-        if (question.kind != QuestionKind.APPROVAL) return shown.takeIf(::fit).orEmpty()
+        if (question.kind != QuestionKind.APPROVAL) return listOf(shown, shown.filter { (choice) -> !choice.writes }).firstOrNull(::fit).orEmpty()
         val brief = shown.map { (choice, label) -> choice to if (choice.kind == ChoiceKind.DENY) label.split(',', '、').first() else label }
         return listOf(shown, brief, brief.filter { (choice) -> choice.kind != ChoiceKind.ALLOW_MORE }).firstOrNull(::fit).orEmpty()
     }

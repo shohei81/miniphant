@@ -33,6 +33,16 @@ class QrDecoderTest {
     }
 
     @Test
+    fun ofTwoCodesItReadsTheOneOfMiniphant() {
+        val page = "https://shohei81.github.io/miniphant/#download"
+        val (ours, other) = frame(link, 480, 480) to frame(page, 480, 480)
+        for ((left, right) in listOf(ours to other, other to ours)) {
+            val both = ByteArray(960 * 480) { (if (it % 960 < 480) left else right)[it / 960 * 480 + it % 480] }
+            assertEquals(link, QrDecoder().decode(both, 960, 960, 480))
+        }
+    }
+
+    @Test
     fun aFrameWithoutACodeReadsAsNothing() {
         assertNull(QrDecoder().decode(ByteArray(480 * 480) { 0x80.toByte() }, 480, 480, 480))
     }

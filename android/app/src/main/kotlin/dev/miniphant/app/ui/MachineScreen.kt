@@ -47,6 +47,8 @@ class MachineWays(
     /** The shell over SSH, for which no hub is needed. */
     val sshShell: () -> Unit,
     val diagnostics: () -> Unit,
+    /** How to reach the machine away from home. */
+    val anywhere: () -> Unit,
     val back: () -> Unit,
 )
 
@@ -97,6 +99,15 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                     row { SettingsRow(stringResource(R.string.diagnostics), icon = R.drawable.ic_info, onClick = ways.diagnostics) }
                 }
                 if (reached != null) row { ReachedRow(machine, reached, hubs.sshOf(machine.id), ways.connectAgain) }
+                if (machine.on && machine.ssh == null && !machine.demo) {
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.anywhere_title, machine.name),
+                            icon = R.drawable.ic_globe,
+                            onClick = ways.anywhere,
+                        )
+                    }
+                }
                 row {
                     SettingsRow(
                         stringResource(R.string.machine_shell),
@@ -148,7 +159,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     }
 
     if (checking) {
-        CheckSheet(machine, hubs, onAnswered = { answered = it }, onConnectAgain = ways.connectAgain, onDismiss = { checking = false })
+        CheckSheet(machine, hubs, onAnswered = { answered = it }, onConnectAgain = ways.connectAgain, onAnywhere = ways.anywhere, onDismiss = { checking = false })
     }
     if (renaming) {
         RenameDialog(
@@ -214,6 +225,7 @@ private fun Trouble(machine: MachineState, shutOut: News.ShutOut?, ways: Machine
     val status = machine.status
     if (!machine.on || (status is Status.Connecting && !machine.pairAgain)) return
     if (status is Status.Connected && !machine.readOnly) return
+    if (shutOut == null && machine.silence != null && rememberSilent(machine)) return AwayCard(machine, ways.anywhere)
     Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
         val resources = LocalResources.current
         when {

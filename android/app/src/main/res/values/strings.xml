@@ -93,8 +93,8 @@
     <string name="check_failed">To reach %1$s, check:</string>
     <string name="check_local_network">That Miniphant may reach the local network: \"Nearby devices\" in the app’s permissions.</string>
     <string name="check_hub_awake">That %1$s is awake and its hub is running.</string>
-    <string name="check_tailscale_on">Away from its network, turn Tailscale on there and here.</string>
-    <string name="check_same_network">That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.</string>
+    <string name="check_tailscale_on">Away from home, that Tailscale is on here and there.</string>
+    <string name="check_same_network">That this phone is at home, on the same network.</string>
     <string name="check_revoked">Connect it again: this phone was removed on %1$s, in Settings › Devices.</string>
     <string name="check_other_hub">What answers there. It is not the machine this phone was connected to, and nothing was sent to it.</string>
     <string name="check_again">Check again</string>
@@ -693,4 +693,34 @@
     <string name="more_below">More below</string>
     <string name="show_all_of_it">Show all of it?</string>
     <string name="show_all">Show all</string>
+
+    <!-- Away from home -->
+    <string name="away_since_asleep">May be asleep · away since %1$s</string>
+    <string name="away_since_home">At home only · away since %1$s</string>
+    <string name="away_offline">This phone is offline</string>
+    <string name="away_offline_body">Turn on Wi-Fi or mobile data, and this goes on by itself.</string>
+    <string name="away_not_allowed">Allow the local network</string>
+    <string name="away_not_allowed_body">Miniphant needs it to find %1$s at home.</string>
+    <string name="away_asleep">%1$s may be asleep</string>
+    <string name="away_asleep_body">Wake it, or turn it on, and this goes on by itself.</string>
+    <string name="away_tailscale_off">Turn on Tailscale here</string>
+    <string name="away_tailscale_off_body">Away from home, that is the way to %1$s.</string>
+    <string name="away_home_only">%1$s is reached at home only</string>
+    <string name="away_home_only_body">This goes on by itself once you are back. To reach it from anywhere, set that up: half of it now, the rest at home.</string>
+    <string name="anywhere_set_up">Set it up</string>
+    <string name="anywhere_title">Use %1$s from anywhere</string>
+    <string name="anywhere_works_home">Works at home</string>
+    <string name="anywhere_works_home_hint">Set it up for everywhere</string>
+    <string name="anywhere_about">At home the two find each other. Elsewhere they need a private network, and Tailscale makes one. Tailscale is an app of another company, with an account of its own, free for personal use.</string>
+    <string name="anywhere_get">Get Tailscale on this phone</string>
+    <string name="anywhere_get_button">Get it</string>
+    <string name="anywhere_on">Sign in and turn it on</string>
+    <string name="anywhere_on_body">Remember the account: it has to be the same on %1$s. If another VPN is on, this one takes its place.</string>
+    <string name="anywhere_open">Open Tailscale</string>
+    <string name="anywhere_there">The same on %1$s</string>
+    <string name="anywhere_there_body">At home, open Miniphant there: Settings › Devices › Use from anywhere. Sign in with the same account.</string>
+    <string name="anywhere_try">Miniphant tries it by itself</string>
+    <string name="anywhere_try_body">Leave this page open for a moment.</string>
+    <string name="anywhere_step_done">Done</string>
+    <string name="anywhere_done">Leave Tailscale on here and there: %1$s works from anywhere now.</string>
 </resources>

@@ -93,8 +93,8 @@
     <string name="check_failed">%1$sにつなぐには、次を確認してください:</string>
     <string name="check_local_network">Miniphantがローカルネットワークに接続できること（アプリの権限の「近くのデバイス」）。</string>
     <string name="check_hub_awake">%1$sが起動しており、ハブが動いていること。</string>
-    <string name="check_tailscale_on">別のネットワークからは、両方でTailscaleをオンにしてください。</string>
-    <string name="check_same_network">このスマートフォンが同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにして、同じネットワークで一度つないでください。</string>
+    <string name="check_tailscale_on">外では、両方でTailscaleがオンになっていること。</string>
+    <string name="check_same_network">このスマートフォンが自宅の同じネットワークにあること。</string>
     <string name="check_revoked">接続し直してください。このスマートフォンは%1$sの「設定 › デバイス」で削除されました。</string>
     <string name="check_other_hub">応答している相手。このスマートフォンが接続していたマシンではないため、何も送信していません。</string>
     <string name="check_again">再確認</string>
@@ -678,4 +678,34 @@
     <string name="more_below">続きがあります</string>
     <string name="show_all_of_it">全体を表示しますか？</string>
     <string name="show_all">全体を表示</string>
+
+    <!-- Away from home -->
+    <string name="away_since_asleep">スリープ中かもしれません · %1$sから切断</string>
+    <string name="away_since_home">自宅でのみ接続 · %1$sから切断</string>
+    <string name="away_offline">このスマートフォンはオフラインです</string>
+    <string name="away_offline_body">Wi-Fiかモバイルデータをオンにすると、自動で続きます。</string>
+    <string name="away_not_allowed">ローカルネットワークを許可</string>
+    <string name="away_not_allowed_body">自宅で%1$sを見つけるために必要です。</string>
+    <string name="away_asleep">%1$sはスリープ中かもしれません</string>
+    <string name="away_asleep_body">スリープを解除するか電源を入れると、自動で続きます。</string>
+    <string name="away_tailscale_off">このスマートフォンでTailscaleをオンに</string>
+    <string name="away_tailscale_off_body">外からは、Tailscaleで%1$sにつながります。</string>
+    <string name="away_home_only">%1$sにつながるのは自宅だけです</string>
+    <string name="away_home_only_body">帰宅すると自動でつながります。どこからでもつなぐ準備は、半分は今、残りは自宅でできます。</string>
+    <string name="anywhere_set_up">設定する</string>
+    <string name="anywhere_title">どこからでも%1$sを使う</string>
+    <string name="anywhere_works_home">自宅で使えます</string>
+    <string name="anywhere_works_home_hint">どこからでも使えるように設定</string>
+    <string name="anywhere_about">自宅では自動でつながります。外からつなぐには専用のネットワークが必要で、Tailscaleがそれを作ります。Tailscaleは別の会社のアプリで、専用のアカウントが必要です。個人なら無料で使えます。</string>
+    <string name="anywhere_get">このスマートフォンにTailscaleを入れる</string>
+    <string name="anywhere_get_button">入手する</string>
+    <string name="anywhere_on">サインインしてオンにする</string>
+    <string name="anywhere_on_body">%1$sでも同じアカウントを使うので、覚えておいてください。ほかのVPNがオンなら、これに切り替わります。</string>
+    <string name="anywhere_open">Tailscaleを開く</string>
+    <string name="anywhere_there">%1$sでも同じように</string>
+    <string name="anywhere_there_body">自宅で%1$sのMiniphantを開き、「設定」›「デバイス」›「どこからでも使う」に進みます。同じアカウントでサインインしてください。</string>
+    <string name="anywhere_try">Miniphantが自動で確認します</string>
+    <string name="anywhere_try_body">このページを少しの間開いたままにしてください。</string>
+    <string name="anywhere_step_done">完了</string>
+    <string name="anywhere_done">両方でTailscaleをオンのままにしてください。どこからでも%1$sを使えます。</string>
 </resources>

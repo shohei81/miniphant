@@ -41,7 +41,7 @@ import uniffi.mphant_ffi.SshException
 private sealed interface Found {
     class Reached(val route: Route, val control: Boolean) : Found
 
-    class Unreached(val advice: List<CheckAdvice>, val detail: String) : Found
+    class Unreached(val advice: List<CheckAdvice>) : Found
 
     /** One sentence says it all. */
     class Refused(val problem: String) : Found
@@ -54,7 +54,7 @@ private sealed interface Found {
  * [onConnectAgain] leads to adding the machine anew.
  */
 @Composable
-fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) -> Unit, onConnectAgain: () -> Unit, onDismiss: () -> Unit) {
+fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) -> Unit, onConnectAgain: () -> Unit, onAnywhere: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     var round by remember { mutableIntStateOf(0) }
@@ -68,10 +68,7 @@ fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) ->
             } else {
                 when (val check = hubs.checkConnection(machine.id)) {
                     is ConnectionCheck.Reached -> Found.Reached(check.route, check.control)
-                    is ConnectionCheck.Unreached -> Found.Unreached(
-                        checkAdvice(check.hints, context.hasLocalNetworkAccess()),
-                        check.detail,
-                    )
+                    is ConnectionCheck.Unreached -> Found.Unreached(checkAdvice(check.hints, context.hasLocalNetworkAccess()))
                 }
             }
         } catch (e: HubException) {
@@ -97,13 +94,16 @@ fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) ->
                 null -> Loading(stringResource(R.string.check_running, machine.name), rail = Theme.size.none)
                 is Found.Refused -> Text(result.problem, style = Theme.type.step, color = Theme.colors.danger)
                 is Found.Reached -> Reached(machine, result)
-                is Found.Unreached -> Unreached(machine, result.advice, result.detail)
+                is Found.Unreached -> Unreached(machine, result.advice)
             }
             val advice = (found as? Found.Unreached)?.advice.orEmpty()
             if (CheckAdvice.LocalNetwork in advice) {
                 PillButton(stringResource(R.string.open_settings), context::openAppSettings, Modifier.fillMaxWidth())
             }
             if (CheckAdvice.Outdated in advice) InstallLine()
+            if (CheckAdvice.SameNetwork in advice || CheckAdvice.TailscaleOn in advice) {
+                PillButton(stringResource(R.string.anywhere_title, machine.name), onAnywhere, Modifier.fillMaxWidth())
+            }
             if (CheckAdvice.Revoked in advice || (found is Found.Refused && machine.ssh != null)) {
                 PillButton(stringResource(R.string.connect_again), onConnectAgain, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
             }
@@ -128,7 +128,7 @@ private fun Reached(machine: MachineState, reached: Found.Reached) {
 }
 
 @Composable
-private fun Unreached(machine: MachineState, advice: List<CheckAdvice>, detail: String) {
+private fun Unreached(machine: MachineState, advice: List<CheckAdvice>) {
     if (advice == listOf(CheckAdvice.Revoked)) {
         Text(stringResource(R.string.check_revoked, machine.name), style = Theme.type.step, color = Theme.colors.danger)
     } else {
@@ -149,5 +149,4 @@ private fun Unreached(machine: MachineState, advice: List<CheckAdvice>, detail: 
             )
         }
     }
-    Text(detail, style = Theme.type.label, color = Theme.colors.tertiary)
 }

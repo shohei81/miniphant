@@ -50,6 +50,9 @@ private sealed interface Screen {
 
     data class Machine(val id: String) : Screen
 
+    /** How to reach the machine [id] away from home. */
+    data class Anywhere(val id: String) : Screen
+
     /** The shell over SSH on the machine [id]. */
     data class SshShell(val id: String) : Screen
 
@@ -83,6 +86,7 @@ private sealed interface Screen {
             is Device -> "device|$id"
             is Machine -> "machine|$id"
             is Diagnostics -> "diagnostics|$id"
+            is Anywhere -> "anywhere|$id"
             is SshShell -> "ssh-shell|$id"
             is AddMachine -> "add-machine|${again.orEmpty()}"
             is OverSsh -> "over-ssh|${machine.orEmpty()}"
@@ -106,6 +110,7 @@ private sealed interface Screen {
                 "device" -> Device(parts[1])
                 "machine" -> Machine(parts[1])
                 "diagnostics" -> Diagnostics(parts[1])
+                "anywhere" -> Anywhere(parts[1])
                 "ssh-shell" -> SshShell(parts[1])
                 "add-machine" -> AddMachine(parts.getOrNull(1)?.ifEmpty { null })
                 "over-ssh" -> OverSsh(parts[1].ifEmpty { null })
@@ -236,6 +241,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     agentScreen = { open(Screen.SessionPart(Part.Screen, it)) },
                     changes = { open(Screen.SessionPart(Part.Changes, it)) },
                     machine = { open(Screen.Machine(it)) },
+                    anywhere = { open(Screen.Anywhere(it)) },
                     newSession = { open(Screen.NewSession(it)) },
                     newSessionFor = {
                         carried = it
@@ -317,11 +323,14 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     addMachine = { open(Screen.AddMachine()) },
                     sshShell = { open(Screen.SshShell(screen.id)) },
                     diagnostics = { open(Screen.Diagnostics(screen.id)) },
+                    anywhere = { open(Screen.Anywhere(screen.id)) },
                     back = { leave() },
                 ),
             )
 
             is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+
+            is Screen.Anywhere -> AnywhereScreen(hubs, app.networks, machines.find { it.id == screen.id }, onBack = { leave() })
 
             is Screen.SshShell -> {
                 val signIn = hubs.sshOf(screen.id)
@@ -355,7 +364,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 onBack = { leave() },
             )
 
-            is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onDone = { leave() })
+            is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onAnywhere = { open(Screen.Anywhere(screen.machine)) }, onDone = { leave() })
 
             Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
 

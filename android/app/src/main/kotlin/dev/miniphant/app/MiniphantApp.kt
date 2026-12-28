@@ -46,6 +46,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var newVersions: NewVersions
         private set
+    lateinit var networks: Networks
+        private set
     lateinit var shells: Shells
         private set
     lateinit var sshShells: SshShells
@@ -65,6 +67,8 @@ class MiniphantApp : Application() {
         sshKeys = SshKeys(this)
         phone = ThisPhone(this, habits.mark)
         hubs = HubRepository(MachineStore(this), SealedDevices(this), phone, sshKeys, scope, log) { it.describeStatus(speaking.resources) }
+        networks = Networks(this)
+        scope.launch { networks.place.collect(hubs::placeChanged) }
         shells = Shells(hubs, habits)
         sshShells = SshShells(sshKeys)
         sent = SentFiles(cacheDir, hubs::download)

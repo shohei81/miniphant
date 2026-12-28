@@ -69,8 +69,10 @@ import uniffi.mphant_ffi.demoLogin
 import uniffi.mphant_ffi.demoName
 import uniffi.mphant_ffi.freeMachineName
 import uniffi.mphant_ffi.invitationMachineId
+import uniffi.mphant_ffi.linkAddresses
 import uniffi.mphant_ffi.loginIsDemo
 import uniffi.mphant_ffi.loginMachineId
+import uniffi.mphant_ffi.reachesFromAnywhere
 import uniffi.mphant_ffi.sameHub
 import uniffi.mphant_ffi.sshCheck
 
@@ -104,9 +106,18 @@ data class MachineState(
     val hub: String? = null,
     /** It lives in the app, to try it without a computer. */
     val demo: Boolean = false,
+    /** Where its hub is found, as its login says. */
+    val addresses: List<String> = emptyList(),
+    /** Why it does not answer, while it does not. */
+    val silence: Silence? = null,
+    /** It was reached at its Tailscale address since the app started. */
+    val proven: Boolean = false,
 ) {
     val name: String get() = localName ?: hubName ?: ssh?.substringAfter('@').orEmpty()
     val connected: Boolean get() = on && status is Status.Connected
+
+    /** It has an address of Tailscale, by which it is reached from anywhere. */
+    val anywhere: Boolean get() = addresses.any(::isTailscales)
 
     /** This phone connects to it, now or once it is back. Any other stays [Status.Connecting] until the user does something. */
     val active: Boolean get() = on && !pairAgain
@@ -172,6 +183,9 @@ class HubRepository(
     private val connections = HashMap<String, Connection>()
     private val state = MutableStateFlow(emptyList<MachineState>())
 
+    /** Where this phone is. Guarded by [lock]. */
+    private var place = Place()
+
     private val conversations = MutableStateFlow(emptyMap<SessionKey, List<ChatMessage>>())
 
     private val asking = MutableStateFlow(emptyList<Asks>())
@@ -236,6 +250,7 @@ class HubRepository(
                     awaySince = saved.awaySince,
                     hub = hub,
                     demo = loginIsDemo(saved.login),
+                    addresses = linkAddresses(saved.login),
                 )
             }
             // Before the first connection: a machine is told whose device this is.
@@ -302,6 +317,7 @@ class HubRepository(
                 ssh = ssh?.address,
                 hub = machineIn(login),
                 demo = loginIsDemo(login),
+                addresses = linkAddresses(login),
             )
             connections.remove(machine.id)?.close(machine.id)
             forget(machine.id)
@@ -398,7 +414,11 @@ class HubRepository(
     suspend fun checkConnection(id: String): ConnectionCheck {
         val connection = synchronized(lock) { connections[id] } ?: throw HubException.Closed(about(id))
         val check = uniffi.mphant_ffi.checkConnection(connection.login, phone.device)
-        if (check is ConnectionCheck.Reached) connection.hub?.reconnect()
+        when (check) {
+            is ConnectionCheck.Reached -> connection.hub?.reconnect()
+            // The system's own words are for whoever is to find out why.
+            is ConnectionCheck.Unreached -> state.value.find { it.id == id }?.let { log.add(it.name, check.detail, failed = true) }
+        }
         return check
     }
 
@@ -827,8 +847,22 @@ class HubRepository(
         }
     }
 
+    /** The phone is in another [place]: what its machines' silence means changes with it. */
+    fun placeChanged(place: Place) {
+        synchronized(lock) {
+            this.place = place
+            state.value = state.value.map { it.seenFrom(place) }
+        }
+    }
+
+    /** Looks once whether the machine is reached at its Tailscale address, too. */
+    suspend fun tryAnywhere(id: String) {
+        val login = synchronized(lock) { connections[id]?.login } ?: return
+        if (reachesFromAnywhere(login, phone.device)) synchronized(lock) { update(id) { it.copy(proven = true) } }
+    }
+
     private fun update(id: String, change: (MachineState) -> MachineState) {
-        state.value = state.value.map { if (it.id == id) change(it) else it }
+        state.value = state.value.map { if (it.id == id) change(it).seenFrom(place) else it }
     }
 
     private fun persist() {
@@ -872,6 +906,8 @@ class HubRepository(
                 }
                 if (away != before.awaySince) persist()
                 if (status is Status.Connected) before.hub?.let(yours::letIn)
+                // The machine hears of it, too, and says so in its own guide.
+                if (status is Status.Connected && before.anywhere && before.ssh == null && place.tailscale) scope.launch { tryAnywhere(id) }
                 val machine = state.value.first { it.id == id }
                 if (status !is Status.Connecting) {
                     // The log has what was said, too, for whoever is to find out why.
@@ -901,7 +937,7 @@ class HubRepository(
         }
 
         override fun routeChanged(route: Route) {
-            synchronized(lock) { if (active) update(id) { it.copy(route = route) } }
+            synchronized(lock) { if (active) update(id) { it.copy(route = route, proven = it.proven || (route as? Route.Peer)?.tailscale == true) } }
         }
 
         /** The machine is found elsewhere from now on. */
@@ -909,6 +945,7 @@ class HubRepository(
             synchronized(lock) {
                 if (!active) return
                 connections[id]?.login = login
+                update(id) { it.copy(addresses = linkAddresses(login)) }
                 persist()
             }
         }

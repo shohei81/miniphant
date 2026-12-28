@@ -382,7 +382,7 @@ private const val SHADE = 0.5f
 
 /** The machine [id] was added: it, and the machines it brought along. The user meant [other], if that is not null. */
 @Composable
-fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: String, other: String?, onDone: () -> Unit) {
+fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: String, other: String?, onAnywhere: () -> Unit, onDone: () -> Unit) {
     val machine = machines.find { it.id == id }
     if (machine == null) {
         LaunchedEffect(Unit) { onDone() }
@@ -436,6 +436,18 @@ fun ConnectedScreen(hubs: HubRepository, machines: List<MachineState>, id: Strin
                                     second = stringResource(if (brought.coming) R.string.machine_connecting else R.string.came_not),
                                 ) { if (brought.coming) Spinner() else EndIcon(R.drawable.ic_wifi_off) }
                             }
+                        }
+                    }
+                }
+                if (machine.ssh == null && !machine.demo && !machine.anywhere) {
+                    SettingsGroup(label = null) {
+                        row {
+                            SettingsRow(
+                                stringResource(R.string.anywhere_works_home),
+                                icon = R.drawable.ic_globe,
+                                second = stringResource(R.string.anywhere_works_home_hint),
+                                onClick = onAnywhere,
+                            )
                         }
                     }
                 }

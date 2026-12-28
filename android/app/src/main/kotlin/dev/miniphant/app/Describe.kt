@@ -153,10 +153,17 @@ fun MachineState.state(resources: Resources): String {
     return when (status) {
         Status.Connecting -> resources.getString(R.string.machine_connecting)
         Status.Connected -> resources.getString(R.string.machine_connected)
-        is Status.Retrying -> if (since == null) {
-            resources.getString(R.string.machine_unreachable)
-        } else {
-            resources.getString(R.string.machine_unreachable_since, since(since, System.currentTimeMillis(), resources.language))
+        is Status.Retrying -> {
+            val time = since?.let { since(it, System.currentTimeMillis(), resources.language) }
+            when {
+                silence == Silence.Offline -> resources.getString(R.string.away_offline)
+                silence == Silence.NotAllowed -> resources.getString(R.string.away_not_allowed)
+                silence == Silence.TailscaleOff -> resources.getString(R.string.away_tailscale_off)
+                time == null -> resources.getString(R.string.machine_unreachable)
+                silence == Silence.Asleep -> resources.getString(R.string.away_since_asleep, time)
+                silence == Silence.HomeOnly -> resources.getString(R.string.away_since_home, time)
+                else -> resources.getString(R.string.machine_unreachable_since, time)
+            }
         }
         Status.Outdated -> resources.getString(R.string.machine_old)
         Status.Rejected -> resources.getString(R.string.machine_pair_again)
