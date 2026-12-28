@@ -73,6 +73,46 @@ private final class Bench {
     #expect(bench.written.count == told)
 }
 
+/// Whoever hears of a new text may ask at once how tall the field is, as SwiftUI does.
+/// In the middle of a change that ends the app.
+@MainActor
+@Test func theFieldIsMeasuredOnlyWhenAChangeIsDone() async {
+    let bench = Bench()
+    var heights: [CGFloat] = []
+    bench.view.actions = ComposerActions(
+        written: { text, _ in
+            bench.written.append(text)
+            heights.append(bench.view.height(for: 300))
+        }, compose: { _, _ in }, ground: {}, run: { _ in }, compact: {}, offer: { _ in },
+        send: {}, attach: {}, detach: { _ in }, open: { _ in }, drop: { _ in })
+    bench.show("", revision: 1, cursor: 0, insert: true)
+    await bench.settle()
+    let none = NSRange(location: NSNotFound, length: 0)
+    bench.type("one")
+    bench.type("\ntwo")
+    #expect(heights.last ?? 0 > heights[0], "the height is that of the new text")
+    bench.view.setSelectedRange(NSRange(location: 0, length: 3))
+    bench.type("one")
+    #expect(bench.written.last == "one\ntwo")
+    bench.view.setMarkedText(
+        "かん", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+    bench.type("漢")
+    #expect(bench.written.last == "one漢\ntwo")
+    bench.view.deleteBackward(nil)
+    #expect(bench.written.last == "one\ntwo")
+    bench.view.setSelectedRange(NSRange(location: 3, length: 4))
+    bench.view.delete(nil)
+    #expect(bench.written.last == "one")
+    #expect(heights.last == heights[0])
+    bench.view.breakUndoCoalescing()
+    bench.view.undoManager?.undo()
+    #expect(bench.written.last == bench.view.string && bench.view.string != "one")
+    // A cursor that only moves is told still.
+    let told = bench.written.count
+    bench.view.setSelectedRange(NSRange(location: 1, length: 0))
+    #expect(bench.written.count == told + 1)
+}
+
 @MainActor
 @Test func composerLeavesInputMethodsAlone() async {
     let bench = Bench()

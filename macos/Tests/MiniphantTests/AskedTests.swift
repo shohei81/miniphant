@@ -201,7 +201,10 @@ func whatIsToBeAllowedIsNeverCut(width: CGFloat) {
     try await settle()
     #expect(fields(in: host).map(ObjectIdentifier.init) == [ObjectIdentifier(field)])
     #expect(window.firstResponder === field && field.string == "ab漢")
-    #expect(field.undoManager?.canUndo == true)
+    field.insertText("X", replacementRange: nowhere)
+    try await settle()
+    field.undoManager?.undo()
+    #expect(field.string == "ab漢", "only what came after the question is undone")
 
     // An answer in the user's own words is another text in the same field.
     stage.draft = 2

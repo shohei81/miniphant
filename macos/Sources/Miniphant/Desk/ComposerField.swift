@@ -68,6 +68,8 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
     private(set) var focused = false
     /// The desk's text is being put in: that is nothing the user wrote.
     private var setting = false
+    /// AppKit is in the middle of a change that the user makes.
+    private var changing = false
 
     private let undone = UndoManager()
     /// Lays the same text out at the widths SwiftUI asks about, so that asking
@@ -134,6 +136,8 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
             self.theme = theme
             dress()
         }
+        // What is typed after coming back is undone by itself.
+        if wasEditing, !editing { breakUndoCoalescing() }
         isEditable = editing
         isSelectable = editing
         // In Insert mode the field knows best until the desk itself changed
@@ -266,14 +270,27 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
     }
 
     private func tell() {
-        guard !setting, editing, !hasMarkedText() else { return }
+        guard !setting, !changing, editing, !hasMarkedText() else { return }
         actions?.written(
             string, Self.scalar(of: NSMaxRange(selectedRange()), in: string))
+    }
+
+    /// The selection moves while the text is still being changed. Whoever hears of
+    /// it then may lay out, which AppKit answers with an exception: the desk is told
+    /// when the change is done.
+    override func shouldChangeText(
+        inRanges affectedRanges: [NSValue], replacementStrings: [String]?
+    ) -> Bool {
+        let changes = super.shouldChangeText(
+            inRanges: affectedRanges, replacementStrings: replacementStrings)
+        changing = changes
+        return changes
     }
 
     /// Also called for what an input method composes, of which neither the
     /// delegate nor the desk hears: SwiftUI has to ask for the height again.
     override func didChangeText() {
+        changing = false
         super.didChangeText()
         needsDisplay = true
         enclosingScrollView?.invalidateIntrinsicContentSize()
