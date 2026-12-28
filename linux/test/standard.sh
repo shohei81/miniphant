@@ -108,7 +108,7 @@ sleep 0.4
 say "echo live"
 key Return
 shot live 0.6
-key ctrl+alt+Up
+key alt+shift+Up
 sleep 0.5
 written "the window above has the keyboard" "and then the other thing"
 key ctrl+shift+o

@@ -866,7 +866,8 @@ type Twofold = (&'static str, &'static str, &'static str);
 /// its keys on a Mac and elsewhere. Letters are text, so none is bound but on
 /// questions about devices, which stand over everything. What works everywhere
 /// has ⌘ on a Mac and mostly Ctrl and Shift elsewhere, as in terminals there:
-/// Ctrl and a letter is a program's.
+/// Ctrl and a letter is a program's. GNOME takes Ctrl, Alt and an arrow for its
+/// workspaces, so there is another way to the windows.
 #[rustfmt::skip]
 pub(crate) const STANDARD: &[(Table, &[Twofold])] = &[
     (Table::Terminal, &[
@@ -898,10 +899,10 @@ pub(crate) const STANDARD: &[(Table, &[Twofold])] = &[
         ("window.vsplit", "<D-d>", "<C-S-o>"),
         ("window.split", "<D-S-d>", "<C-S-e>"),
         ("window.close", "<D-w>", "<C-S-w>"),
-        ("window.left", "<D-A-Left>", "<C-A-Left>"),
-        ("window.right", "<D-A-Right>", "<C-A-Right>"),
-        ("window.up", "<D-A-Up>", "<C-A-Up>"),
-        ("window.down", "<D-A-Down>", "<C-A-Down>"),
+        ("window.left", "<D-A-Left>", "<A-S-Left> <C-A-Left>"),
+        ("window.right", "<D-A-Right>", "<A-S-Right> <C-A-Right>"),
+        ("window.up", "<D-A-Up>", "<A-S-Up> <C-A-Up>"),
+        ("window.down", "<D-A-Down>", "<A-S-Down> <C-A-Down>"),
         ("window.zoom", "<D-S-CR>", "<C-S-CR>"),
         ("window.equal", "<D-C-=>", ""),
         ("window.narrower", "<D-C-Left>", ""),

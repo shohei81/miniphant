@@ -112,7 +112,8 @@ lives "another session starts there"
 is "in two windows" "$(windows)" 2
 shot split
 
-press "Everything one can do"
+press Menu button
+press "All commands"
 sleep 0.5
 say "overview"
 sleep 0.5
@@ -131,7 +132,8 @@ press "End session"
 sleep 1.5
 shot ended
 hides "a session can be ended" "2 dotfiles"
-press "has ended"
+# In the status line; the empty window says it, too.
+at 1270 1604
 sleep 4
 shows "and a click on what is said undoes it" "2 dotfiles"
 

@@ -230,7 +230,9 @@ private struct WithComposer<Messages: View>: View {
     private var leave: String? {
         let shown = model.desk.shown
         let moment = shown.hasKeyboard(window) ? shown.status.moment.first(where: \.back) : nil
+        // On the standard keyboard the key that opens it closes it.
         return moment?.shown ?? model.desk.keys(of: "terminal.leave")
+            ?? model.desk.keys(of: "agent.chat")
     }
 
     /// The composer, or the question in its place, has the keyboard.

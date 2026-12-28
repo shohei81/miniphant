@@ -118,10 +118,10 @@ press() {
 }
 # until_row <name>: goes to the row of that name, from the top.
 until_row() {
-    key g
+    key Home
     for _ in $(seq 40); do
         [ "$(python3 test/drive.py focus)" = "$1" ] && return
-        key j
+        key Down
     done
     echo "FAIL  there is no row “$1”"
     failed=1

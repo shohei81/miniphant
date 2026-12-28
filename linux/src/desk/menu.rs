@@ -8,7 +8,7 @@ use mphant_desk::config::Keyboard;
 use mphant_desk::{Code, CommandInfo, key};
 
 use crate::l10n::tr;
-use crate::widgets::give_keyboard_back;
+use crate::widgets::{give_keyboard_back, name};
 
 type Groups = &'static [&'static [&'static str]];
 
@@ -67,6 +67,7 @@ const SPLIT: Groups = &[
 pub fn open(from: &gtk::Button, commands: &[CommandInfo], keyboard: Keyboard) {
     let popover = gtk::PopoverMenu::from_model(Some(&model(commands, keyboard)));
     popover.set_parent(from);
+    name_items(popover.upcast_ref());
     popover.set_position(gtk::PositionType::Top);
     popover.set_halign(gtk::Align::End);
     popover.set_has_arrow(false);
@@ -77,6 +78,18 @@ pub fn open(from: &gtk::Button, commands: &[CommandInfo], keyboard: Keyboard) {
         glib::idle_add_local_once(move || popover.unparent());
     });
     popover.popup();
+}
+
+/// GTK leaves its items without a name for a screen reader.
+fn name_items(under: &gtk::Widget) {
+    let mut children = std::iter::successors(under.first_child(), gtk::Widget::next_sibling);
+    if under.accessible_role() == gtk::AccessibleRole::MenuItem {
+        if let Some(title) = children.find_map(|child| child.downcast::<gtk::Label>().ok()) {
+            name(under, &title.text());
+        }
+    } else {
+        children.for_each(|child| name_items(&child));
+    }
 }
 
 fn model(commands: &[CommandInfo], keyboard: Keyboard) -> gio::Menu {

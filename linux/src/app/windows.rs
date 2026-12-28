@@ -790,7 +790,10 @@ impl App {
             .session(&pane.session)
             .and_then(|(_, session)| session.agent.as_deref())
             .map(|harness| mphant_desk::icon::agent(Some(harness)));
-        talk.show_leave(&self.keys_of("terminal.leave"));
+        // On the standard keyboard the key that opens it closes it.
+        let leaves = self.keys_of("terminal.leave");
+        let leaves = Some(leaves).filter(|keys| !keys.is_empty());
+        talk.show_leave(&leaves.unwrap_or_else(|| self.keys_of("agent.chat")));
         talk.show(window, mark.as_deref(), keyed);
         self.show_log(conversation, &pane.session, window, keyed);
     }

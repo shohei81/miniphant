@@ -31,7 +31,7 @@ is "the logins are the user's alone" "$modes" "600 700 "
 holds "the usual keyboard is chosen" "$config" '^keyboard = "standard"'
 until_row "$(either Keyboard キーボード)"
 shot keyboard 0.6
-key l
+key Right
 sleep 0.5
 holds "Vim's is a key away" "$config" '^keyboard = "vim"'
 shot keyboard-vim 0.6
