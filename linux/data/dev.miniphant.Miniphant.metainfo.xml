@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>dev.miniphant.Miniphant</id>
   <name>Miniphant</name>
-  <summary>A keyboard-first place to run coding agents</summary>
+  <summary>Claude Code and Codex in one app</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <developer id="dev.miniphant">
@@ -10,15 +10,14 @@
   </developer>
   <description>
     <p>
-      Miniphant runs coding agents such as Claude Code, Codex and omp, and
-      shells beside them, on every machine with a Miniphant hub, in one
-      window with tabs and splits. Everything can be done from the keyboard,
-      as in Neovim.
+      Miniphant shows the coding agents you use, such as Claude Code and Codex,
+      in one list and marks those that wait for your answer. They run on any of
+      your computers, and the same sessions are on your phone.
     </p>
     <p>
       An agent shows as a conversation or as its own terminal, with the files
-      and changes of its folder one key away. Sessions go on when the app is
-      closed, and the phone apps show the same ones.
+      and changes of its folder beside it, and goes on when the app is closed.
+      The keys are the usual ones, or Vim's, and everything can be clicked.
     </p>
   </description>
   <launchable type="desktop-id">dev.miniphant.Miniphant.desktop</launchable>

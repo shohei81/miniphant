@@ -13,7 +13,7 @@ line=$(sed -n 's|^<p align="center">\([^<]*\)</p>$|\1|p' README.md | head -n 1)
     echo "about.sh: README.md has no line under its title" >&2
     exit 1
 }
-about="$line Claude Code, Codex and more, from a Mac, a Linux desktop or your phone."
+about="$line For Mac, Linux and Android, with standard keys or Vim's. Free and open source."
 # What GitHub takes.
 [ "${#about}" -le 350 ] || {
     echo "about.sh: the description is ${#about} characters long, 350 are the most" >&2
