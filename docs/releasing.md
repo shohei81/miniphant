@@ -31,8 +31,7 @@ ad-hoc signed version for another app and asks for its permissions again.
    - `site/index.html`\*: the disk image's and the APK's addresses. The APK
      is `Miniphant-<version>.apk` when it is release-signed, else
      `Miniphant-<version>-debug-signed.apk`; the same address is in
-     `README.md` and `docs/install.md`, and `docs/install.md` names the
-     version in its options table.
+     `docs/install.md`, which names the version in its options table, too.
    - `packaging/homebrew/miniphant-app.rb`: `version` (`fill.sh` writes the
      release's copy whatever it says; this keeps the template current).
 2. **What changed.** There is no changelog file: the release's notes are
@@ -40,8 +39,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    user notices, and the metainfo `<release>` entry is what Linux software
    centres show. A release that raises `OLDEST_HUB` in
    `crates/mphant-protocol` says first that hub and apps are updated
-   together. If signing changed, update the Status section of `README.md` and
-   the cask's caveats (below).
+   together. If signing changed, update *Opening the Mac app the first time* in
+   `docs/install.md` and the cask's caveats (below).
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
    <version>`. It lists everything that would stop a release (a dirty tree,
    a version not bumped, an existing tag, missing tools), runs `just check`,
@@ -126,7 +125,11 @@ ad-hoc signed version for another app and asks for its permissions again.
    `-c` has rsync compare what is in the files. By size and time alone a page with
    another version in it can pass for the old one, and the links stay the old ones.
 
-9. **Smoke install**, from what was published:
+9. **What GitHub says about it.** `packaging/about.sh` sets the description beside
+   the repository's files, its link and its topics. The description begins with
+   the line under the README's title, so a new one is on GitHub, too.
+
+10. **Smoke install**, from what was published:
    - The installer in a throwaway home, which touches neither the user's
      hub nor their app nor their Keychain:
      `HOME=$(mktemp -d) sh -c 'curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --version v<version> --app-dir "$HOME/Applications" --no-service'`,
@@ -238,8 +241,8 @@ users are asked once more.
 7. **With the first notarized release**, drop what says the app is unsigned:
    the first paragraph of the cask's caveats
    (`packaging/homebrew/miniphant-app.rb`; `verify-release.sh` fails until
-   it is gone), the Gatekeeper steps in `docs/install.md`, the ad-hoc notes
-   in `README.md`'s Status and in [packaging.md](packaging.md). macOS asks
+   it is gone), the Gatekeeper steps in `docs/install.md` and the ad-hoc notes
+   in [packaging.md](packaging.md). macOS asks
    users of an ad-hoc build once more for the permissions it had after they
    update to the signed one; after that, signed updates no longer ask.
 

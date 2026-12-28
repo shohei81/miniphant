@@ -300,7 +300,7 @@ Google Play Protect looks at every package before Android installs it. A file it
 has not met it asks about, on the screen: the user is to send it to Google for a
 scan. Once one phone has done that, the others install it without a question. So
 each release goes through a trial phone before anybody's own
-([releasing.md](releasing.md#checklist), step 9).
+([releasing.md](releasing.md#checklist), step 10).
 
 ## Building a release on a Mac
 
