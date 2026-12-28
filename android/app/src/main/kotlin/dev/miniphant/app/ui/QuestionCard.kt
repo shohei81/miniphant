@@ -38,6 +38,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -124,10 +126,15 @@ fun Ask(
         return
     }
     val approval = question.kind == QuestionKind.APPROVAL
+    val code = question.code?.trim('\n')?.takeIf { it.isNotBlank() }
+    // Where the command begins, under what stands over it.
+    var above by remember(question.seen) { mutableIntStateOf(0) }
+    val lines = LocalDensity.current.run { (Theme.type.code.lineHeight.toPx() * COMMAND_LINES + Theme.space.x10.toPx()).toInt() }
     Held(
         question.seen,
         gap,
         modifier,
+        command = if (code == null) 0 else above + lines,
         about = {
             Heading(
                 if (approval) R.drawable.ic_shield else R.drawable.ic_message_circle_question,
@@ -136,7 +143,11 @@ fun Ask(
             )
             if (question.cut) ShowAll(onScreen)
             question.said.takeIf { it.isNotEmpty() }?.let { Text(it, style = Theme.type.step, color = Theme.colors.secondary) }
-            question.code?.trim('\n')?.takeIf { it.isNotBlank() }?.let { if (isPatch(it)) Patch(it) else Well(it, wraps = true) }
+            code?.let {
+                Box(Modifier.onPlaced { place -> above = place.positionInParent().y.toInt() }) {
+                    if (isPatch(it)) Patch(it) else Well(it, wraps = true)
+                }
+            }
             Changed(asked)
         },
     ) {
@@ -161,16 +172,37 @@ private const val ASK_SHARE = 0.6f
 /** How much of that the answers may take from what they are about. */
 private const val ANSWERS_SHARE = 0.45f
 
+/** So many lines of a command are always on show, at any size of the text. */
+private const val COMMAND_LINES = 3
+
+/**
+ * How high the answers may be under what they are about, which is [about] high
+ * and shows enough of its command at [command]; null where [room] has no place
+ * for that and [one] answer: then both scroll as one.
+ */
+internal fun answersRoom(room: Int, about: Int, command: Int, one: Int): Int? {
+    if (command > 0 && command + one > room) return null
+    // The answers scroll before the command shrinks further.
+    return maxOf(room - about, minOf((room * ANSWERS_SHARE).toInt(), room - command))
+}
+
 /**
  * What is asked [about] over its [answers], neither ever cut: where both have
  * no room, each scrolls in its own part and says that there is more, so that
  * the answers stay on show. A window too low for two parts scrolls them as one.
- * Something else [asked] begins at its top.
+ * Something else [asked] begins at its top. [command]: how high the upper part
+ * has to be to show some of the command, without the offer of more over its
+ * end.
  */
 @Composable
-private fun Held(asked: Any?, gap: Dp, modifier: Modifier, about: @Composable () -> Unit, answers: @Composable () -> Unit) {
-    val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * ASK_SHARE).toDp() }
-    if (most < Theme.size.askParts) {
+private fun Held(asked: Any?, gap: Dp, modifier: Modifier, command: Int = 0, about: @Composable () -> Unit, answers: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val most = with(density) { (LocalWindowInfo.current.containerSize.height * ASK_SHARE).toDp() }
+    val more = with(density) { (Theme.type.label.lineHeight.toPx() + Theme.space.x12.toPx()).toInt() }
+    val need = if (command == 0) 0 else command + more
+    val one = with(density) { maxOf(Theme.size.button.roundToPx(), Theme.type.body.lineHeight.roundToPx()) } + more
+    val low = answersRoom(with(density) { (most - gap).roundToPx() }, about = need, command = need, one = one) == null
+    if (most < Theme.size.askParts || low) {
         Scrolls(asked, gap, modifier.heightIn(max = most)) {
             about()
             answers()
@@ -186,8 +218,8 @@ private fun Held(asked: Any?, gap: Dp, modifier: Modifier, about: @Composable ()
     ) { (above, below), constraints ->
         val between = gap.roundToPx()
         val room = (minOf(constraints.maxHeight, most.roundToPx()) - between).coerceAtLeast(0)
-        val spare = room - above.maxIntrinsicHeight(constraints.maxWidth)
-        val low = below.measure(Constraints(constraints.maxWidth, constraints.maxWidth, 0, maxOf(spare, (room * ANSWERS_SHARE).toInt())))
+        val spare = answersRoom(room, above.maxIntrinsicHeight(constraints.maxWidth), need, one)
+        val low = below.measure(Constraints(constraints.maxWidth, constraints.maxWidth, 0, spare ?: one.coerceAtMost(room)))
         val high = above.measure(Constraints(constraints.maxWidth, constraints.maxWidth, 0, (room - low.height).coerceAtLeast(0)))
         layout(constraints.maxWidth, high.height + between + low.height) {
             high.place(0, 0)

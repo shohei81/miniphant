@@ -20,19 +20,45 @@ struct QuestionCard: View {
     @ViewState private var writing: Choice?
     @ViewState private var words = ""
     @FocusState private var focused: Bool
+    /// What stands over the command.
+    @ViewState private var above: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var height: CGFloat { compact ? Size.field : Size.button }
 
     private var spacing: CGFloat { compact ? Space.x10 : Space.x12 }
 
+    /// The offer of more under a part that scrolls.
+    private var offer: CGFloat { max(Size.control, TextRole.captionStrong.height(textSize)) }
+
+    /// How high the upper part has to be to show some of the command.
+    private var command: CGFloat {
+        guard reader.question?.code != nil, writing == nil else { return 0 }
+        return above + spacing + CodeLines.edge
+            + AskedLayout.lines * TextRole.mono.height(textSize) + offer
+    }
+
     var body: some View {
         Group {
             if let question = reader.question {
-                AskedLayout(room: room, spacing: spacing) {
-                    Whole { asked(question) }
-                        // Another question begins at its top.
-                        .id([question.text, question.code])
-                    Whole { answers(question) }
+                let answer = max(height, TextRole.button.height(textSize) + Space.x16) + offer
+                // Another question begins at its top.
+                let id = [question.text, question.code]
+                if AskedLayout.isLow(room - spacing, command: command, answer: answer) {
+                    AtMost(height: room) {
+                        Whole {
+                            VStack(alignment: .leading, spacing: spacing) {
+                                asked(question)
+                                answers(question)
+                            }
+                        }
+                        .id(id)
+                    }
+                } else {
+                    AskedLayout(room: room, spacing: spacing, command: command) {
+                        Whole { asked(question) }.id(id)
+                        Whole { answers(question) }
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: spacing) {
@@ -52,16 +78,17 @@ struct QuestionCard: View {
     /// All there is to know before an answer.
     private func asked(_ question: Question) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
-            // Without answers the button under it leads there already.
-            if question.cut, !question.choices.isEmpty { showsAll }
-            heading(question)
-            if writing == nil {
-                if let explanation = question.explanation {
+            VStack(alignment: .leading, spacing: spacing) {
+                // Without answers the button under it leads there already.
+                if question.cut, !question.choices.isEmpty { showsAll }
+                heading(question)
+                if writing == nil, let explanation = question.explanation {
                     Text(verbatim: explanation).type(.detail).foregroundStyle(Theme.secondary)
                         .neverCut()
                 }
-                if let code = question.code { CodeExcerpt(code: code) }
             }
+            .background { measure(\.size.height, $above) }
+            if writing == nil, let code = question.code { CodeExcerpt(code: code) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -297,6 +324,16 @@ struct AnswerLine: View {
 extension View {
     /// All lines of a text, where it would get an ellipsis for want of room.
     fileprivate func neverCut() -> some View { fixedSize(horizontal: false, vertical: true) }
+
+    /// Behind what is measured.
+    fileprivate func measure(_ side: KeyPath<GeometryProxy, CGFloat>, _ into: Binding<CGFloat>)
+        -> some View
+    {
+        GeometryReader { room in
+            let side = room[keyPath: side]
+            Color.clear.onChange(of: side, initial: true) { into.wrappedValue = side }
+        }
+    }
 }
 
 /// What is asked over the answers, no higher than `room`. The answers keep
@@ -304,21 +341,34 @@ extension View {
 struct AskedLayout: Layout {
     let room: CGFloat
     let spacing: CGFloat
+    /// The height at which `lines` lines of the command show.
+    let command: CGFloat
+
+    /// So much of a command is always on show, at any size of the text.
+    static let lines: CGFloat = 3
+
+    /// Whether there is no room for so much of the command and an `answer`:
+    /// then both scroll as one.
+    static func isLow(_ room: CGFloat, command: CGFloat, answer: CGFloat) -> Bool {
+        command > 0 && command + answer > room
+    }
 
     private func heights(_ views: Subviews, _ width: CGFloat?) -> (asked: CGFloat, answers: CGFloat)
     {
         let whole = views.map {
             $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         }
-        return Self.heights(asked: whole[0], answers: whole[1], room: room - spacing)
+        return Self.heights(
+            asked: whole[0], answers: whole[1], room: room - spacing, command: command)
     }
 
     /// Of `room`, all but the space between the two.
-    static func heights(asked: CGFloat, answers: CGFloat, room: CGFloat) -> (
-        asked: CGFloat, answers: CGFloat
-    ) {
+    static func heights(
+        asked: CGFloat, answers: CGFloat, room: CGFloat, command: CGFloat = 0
+    ) -> (asked: CGFloat, answers: CGFloat) {
         guard asked + answers > room else { return (asked, answers) }
-        let answers = min(answers, max(room - asked, room * 0.4))
+        // The answers scroll before the command shrinks further.
+        let answers = min(answers, max(room - asked, min(room * 0.4, room - command)))
         return (max(room - answers, 0), answers)
     }
 
@@ -338,6 +388,22 @@ struct AskedLayout: Layout {
         subviews[1].place(
             at: CGPoint(x: bounds.minX, y: bounds.minY + asked + spacing),
             proposal: ProposedViewSize(width: bounds.width, height: answers))
+    }
+}
+
+/// As high as what is in it, up to `height`.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? whole.width, height: min(whole.height, height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -392,15 +458,6 @@ private struct Whole<Content: View>: View {
             }
         }
     }
-
-    private func measure(_ side: KeyPath<GeometryProxy, CGFloat>, _ into: Binding<CGFloat>)
-        -> some View
-    {
-        GeometryReader { room in
-            let side = room[keyPath: side]
-            Color.clear.onChange(of: side, initial: true) { into.wrappedValue = side }
-        }
-    }
 }
 
 /// The command or the change a question is about, all of it.
@@ -426,6 +483,8 @@ struct CodeLines: View {
     /// Text to select has to be the text itself; other text breaks where it
     /// is easier to read.
     var selectable = true
+    /// The room over the first line and under the last.
+    static let edge = Space.x8
 
     /// Lines that look the same are one text, which is laid out and selected as
     /// one.
@@ -458,7 +517,7 @@ struct CodeLines: View {
                         ? Theme.addedLine : block.sign == "-" ? Theme.removedLine : Theme.clear)
             }
         }
-        .padding(.vertical, Space.x8)
+        .padding(.vertical, Self.edge)
     }
 
     static func blocks(of lines: [String]) -> [Block] {

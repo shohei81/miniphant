@@ -60,6 +60,20 @@ struct AskedLayoutTests {
         #expect(AskedLayout.heights(asked: 9000, answers: 900, room: 500) == (300, 200))
         #expect(AskedLayout.heights(asked: 100, answers: 900, room: 500) == (100, 400))
     }
+
+    @Test func atAnySizeOfTheTextThreeLinesOfTheCommandShow() {
+        // The answers scroll in what the command leaves them.
+        #expect(
+            AskedLayout.heights(asked: 9000, answers: 900, room: 500, command: 380) == (380, 120))
+        // A command of one line needs no more than it has.
+        #expect(
+            AskedLayout.heights(asked: 330, answers: 900, room: 500, command: 380) == (330, 170))
+        #expect(!AskedLayout.isLow(500, command: 380, answer: 120))
+        // No room for that and an answer: both scroll as one.
+        #expect(AskedLayout.isLow(499, command: 380, answer: 120))
+        // Without a command there is nothing to keep in sight.
+        #expect(!AskedLayout.isLow(100, command: 0, answer: 120))
+    }
 }
 
 @MainActor

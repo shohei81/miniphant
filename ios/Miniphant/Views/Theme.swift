@@ -179,6 +179,12 @@ enum TextRole {
         .system(size: environment.scaled(look.size), weight: look.weight, design: look.design)
     }
 
+    /// A line of it with the room to the next.
+    func height(_ type: DynamicTypeSize) -> CGFloat {
+        UIFont.systemFont(ofSize: Self.scaled(look.size, type)).lineHeight
+            + Self.scaled(leading, type)
+    }
+
     func lineSpacing(_ environment: EnvironmentValues) -> CGFloat { environment.scaled(leading) }
 
     /// `size` points as they are at the text size `type`.
