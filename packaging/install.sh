@@ -446,7 +446,7 @@ again() {
 }
 
 # with_flatpak <argument>...: flatpak, which otherwise remarks on the menu not
-# showing its apps yet. The end of this script says that. It reads from $keys.
+# showing its apps yet, for which there is in_menu. It reads from $keys.
 keys=/dev/null
 with_flatpak() {
     XDG_DATA_DIRS="$exports:/var/lib/flatpak/exports/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
@@ -516,12 +516,31 @@ To try once more:
   $(again)"
 }
 
+# in_menu: a desktop that was started before flatpak came looks where that puts
+# its apps only after the next login, but always in the home folder. Links there
+# lead to the app until this runs where the desktop knows.
+in_menu() {
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    for file in "applications/$app_id.desktop" "icons/hicolor/512x512/apps/$app_id.png"; do
+        # What somebody put there himself stays.
+        if [ -e "$data/$file" ] && [ ! -L "$data/$file" ]; then continue; fi
+        case :${XDG_DATA_DIRS:-}: in
+        *":$exports:"* | *":$exports/:"*) rm -f "$data/$file" ;;
+        *)
+            mkdir -p "$data/${file%/*}"
+            ln -sf "$exports/$file" "$data/$file"
+            ;;
+        esac
+    done
+}
+
 missing=
 if [ "$app" = yes ]; then
     if [ $os = macos ]; then
         install_mac_app
     else
         install_flatpak
+        [ -n "$missing" ] || in_menu
     fi
 fi
 
@@ -557,10 +576,7 @@ elif [ "$app" = yes ]; then
         if [ $os = macos ]; then
             say "It is in $app_dir."
         else
-            case :${XDG_DATA_DIRS:-}: in
-            *":$exports:"* | *":$exports/:"*) say "It is in the menu of your desktop. From a terminal:" ;;
-            *) say "The menu of your desktop has it after your next login. Until then:" ;;
-            esac
+            say "It is in the menu of your desktop. From a terminal:"
             say
             say "  flatpak run $app_id"
         fi

@@ -126,8 +126,7 @@ user service. On a desktop it also installs the app, a Flatpak:
 
 At the end it offers to open the app. Turn on **Run agents on this computer**
 there. The same page shows which agents are installed and signed in, and installs
-one or signs in to it. After installing flatpak, the menu of your desktop shows
-Miniphant from your next login on; until then `flatpak run
+one or signs in to it. Later it is in the menu of your desktop, or `flatpak run
 dev.miniphant.Miniphant` opens it. On a server the installer ends with the command
 that connects your phone.
 
@@ -147,7 +146,9 @@ Download the APK on the phone and open it:
 [Miniphant-0.1.16.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.16/Miniphant-0.1.16.apk)
 (the [landing page](https://shohei81.github.io/miniphant/#download) has a
 QR code for it). Android asks you to allow installing apps from your
-browser; allow it for this install. It needs Android 8 or later.
+browser; allow it for this install. Google Play Protect may add that it has not
+seen this app before: choose **Scan app**, then **Install**. It needs Android 8 or
+later.
 
 From then on the app follows your machines: when one of them has a newer
 Miniphant, the app offers it at the top of its home screen. The first time you
@@ -504,7 +505,9 @@ Then:
 - **Homebrew:** `brew services stop miniphant` and `brew uninstall miniphant`.
 - **Linux:** `systemctl --user disable --now mphd.service`, delete the unit
   and the two programs, and `flatpak uninstall --user --delete-data
-  dev.miniphant.Miniphant`, which takes the app's logins along.
+  dev.miniphant.Miniphant`, which takes the app's logins along. If there is a link
+  `~/.local/share/applications/dev.miniphant.Miniphant.desktop`, delete it, too: it
+  put the app into the menu before your next login.
 
 `~/.mphant` (the hub's identity and your paired devices) and
 `~/.config/miniphant` stay until you delete them. The agents' own

@@ -121,7 +121,7 @@ done
 says() {
     local what=$1 status=$2 pattern=$3 seen=0 said
     shift 3
-    said=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_DATA_DIRS SYSTEM=Linux MACHINE=x86_64 \
+    said=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME SYSTEM=Linux MACHINE=x86_64 \
         DISPLAY=:0 HOME="$tmp/ann" PATH="$tmp/bin:$tmp/tools" \
         sh "$here/../packaging/install.sh" "$@" 2>&1 </dev/null) || seen=$?
     # shellcheck disable=SC2053 # a pattern
@@ -132,9 +132,10 @@ says() {
     echo "ok $what"
 }
 
+unset XDG_DATA_DIRS
 mkdir "$tmp/tools"
 for tool in sh sed cut cat tail head tar gzip mktemp mkdir cp mv chmod rm id bash dirname basename openssl grep \
-    dd stty; do
+    dd ln stty; do
     ln -s "$(command -v "$tool")" "$tmp/tools/$tool"
 done
 printf '#!/bin/sh\n' >"$tmp/tools/apt-get"
@@ -159,6 +160,11 @@ says "without flatpak the last word is the command that leads to the app" 1 \
 cat >"$tmp/bin/flatpak" <<'EOS'
 #!/bin/sh
 echo "$*" >>"$(dirname "$0")/../flatpak"
+if [ "$1" = install ]; then
+    exports=$HOME/.local/share/flatpak/exports/share/applications
+    mkdir -p "$exports"
+    echo entry >"$exports/dev.miniphant.Miniphant.desktop"
+fi
 if [ "$1" = install ] && [ -t 2 ]; then
     printf '\033[6n' >&2
     if [ -t 0 ]; then
@@ -172,12 +178,22 @@ fi
 EOS
 printf '#!/bin/sh\nexec "$@"\n' >"$tmp/bin/setsid"
 chmod +x "$tmp/bin/flatpak" "$tmp/bin/setsid"
-says "with flatpak it leads to the app, which the menu does not have yet" 0 \
+share=$tmp/ann/.local/share
+says "with flatpak it leads to the app" 0 \
     "*mphd runs as a systemd user service.*about
-700 MB*Miniphant 1.2.3 is installed.*after your next login. Until then:
+700 MB*Miniphant 1.2.3 is installed.*in the menu of your desktop. From a terminal:
 
   flatpak run dev.miniphant.Miniphant"
 grep -q "^install --user .*--bundle .*x86_64.flatpak$" "$tmp/flatpak"
+entry=$share/applications/dev.miniphant.Miniphant.desktop
+[[ $(cat "$entry") = entry ]]
+echo "ok the menu has the app before the next login"
+XDG_DATA_DIRS=$share/flatpak/exports/share:/usr/share says "a desktop that knows flatpak" 0 "*in the menu*"
+[[ ! -L $entry ]]
+echo mine >"$entry"
+says "an entry that somebody made stays" 0 "*in the menu*"
+[[ $(cat "$entry") = mine ]]
+rm "$entry"
 
 # The terminal says where its cursor is as often as it is asked, and somebody
 # presses Enter at each question.
@@ -217,7 +233,7 @@ EOS
 python=$(command -v python3)
 sleep=$(command -v sleep)
 : >"$tmp/flatpak"
-if ! env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_DATA_DIRS SYSTEM=Linux MACHINE=x86_64 \
+if ! env -u XDG_CONFIG_HOME -u XDG_DATA_HOME SYSTEM=Linux MACHINE=x86_64 \
     DISPLAY=:0 HOME="$tmp/ann" PATH="$tmp/bin:$tmp/tools" \
     "$python" "$tmp/terminal" bash "$tmp/shell" "$tmp/flatpak" "$sleep" "$here/../packaging/install.sh" >"$tmp/said"; then
     printf 'FAIL Enter opens the app after Flatpak drew on the terminal\nit said:\n%s\n' "$(cat -v "$tmp/said")" >&2
