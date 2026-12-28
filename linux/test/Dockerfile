@@ -1,14 +1,19 @@
 # Debian 13 with what the Linux app needs, which linux/test/container.sh
 # builds and runs; the whole file also builds the app's Flatpak.
-FROM rust:1-slim-trixie AS app
+FROM debian:trixie-slim AS app
 # Rust, GTK 4, libadwaita and VTE, and a virtual display: enough to lint the
 # app and to run its tests. The packages are listed in a file of their own,
 # which the CI job installs from too.
 COPY check-packages /tmp/
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive xargs apt-get install -y --no-install-recommends </tmp/check-packages \
-    && rm -rf /var/lib/apt/lists/* /tmp/check-packages \
-    && rustup component add clippy rustfmt
+    && rm -rf /var/lib/apt/lists/* /tmp/check-packages
+# That of rust-toolchain.toml (scripts/toolchain.test.sh), from rustup: images
+# with a new Rust in them come out days after it.
+ARG RUST=1.101.0
+ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | CARGO_HOME=/usr/local/cargo sh -s -- -y --no-modify-path \
+        --profile minimal --component clippy,rustfmt --default-toolchain "$RUST"
 # What is built and downloaded goes to the volume at /target, and is kept
 # small: no debug info, nothing for incremental builds.
 ENV CARGO_HOME=/target/cargo CARGO_TARGET_DIR=/target \

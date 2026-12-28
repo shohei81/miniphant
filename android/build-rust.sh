@@ -46,11 +46,11 @@ fi
 export ANDROID_HOME
 
 # shellcheck disable=SC2086
-rustup target add --toolchain stable $targets
+rustup target add $targets
 
 # The toolchain's own directory goes first: cargo and the rustc it starts
 # must both be rustup's, not another Rust that happens to be earlier in PATH.
-PATH="$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
+PATH="$(dirname "$(rustup which cargo)"):$PATH"
 export PATH
 
 # The .so files are replaced as a set so a dropped ABI cannot linger.

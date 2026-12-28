@@ -2,8 +2,9 @@
 
 ## Building from source
 
-You need a Rust toolchain. Miniphant is developed on macOS (Apple silicon), and the hub
-and the command line are tested on Linux too.
+You need [rustup](https://rustup.rs), which fetches the Rust that `rust-toolchain.toml`
+names. Miniphant is developed on macOS (Apple silicon), and the hub and the command line are
+tested on Linux too.
 
 ```sh
 git clone https://github.com/shohei81/miniphant && cd miniphant
@@ -32,7 +33,7 @@ just ios                                                 # Xcode, XcodeGen; see 
 ## What a change has to pass
 
 `just check`. It runs these one after another, stops at the first failure and says how
-long each took; each is also a recipe of its own:
+long each took; each is also a recipe of its own.
 
 | Recipe | Checks | Needs, besides Rust and `just` |
 | --- | --- | --- |
@@ -52,6 +53,9 @@ Docker Desktop would end as it starts. It keeps an image and the volume
 network beyond the machine: agents' screens and transcripts are recorded fixtures.
 `just advisories`, by itself, looks for known vulnerabilities in the crates; it needs
 `cargo-deny` and the network.
+
+**A newer Rust** is one number, in `rust-toolchain.toml` and `linux/test/Dockerfile`; a test
+holds the two together.
 
 ## Where things are
 

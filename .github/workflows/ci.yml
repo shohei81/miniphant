@@ -25,9 +25,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v4
       # The tests start an sshd of their own, and look at open ports with lsof.
@@ -49,9 +47,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -63,7 +59,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # libghostty, whose version is pinned in core.sh.
       - uses: actions/cache@v6
@@ -81,7 +77,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v4
       - run: just ios-check
@@ -93,7 +89,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-java@v6
         with:
@@ -109,15 +105,17 @@ jobs:
     name: Linux app (Debian 13)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    container: rust:1-slim-trixie
+    container: debian:trixie-slim
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Install GTK, libadwaita, VTE and Xvfb
+      - name: Install GTK, libadwaita, VTE, Xvfb and rustup
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive xargs apt-get install -y --no-install-recommends <linux/test/check-packages
-          rustup component add clippy rustfmt
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: linux

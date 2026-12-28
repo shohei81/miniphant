@@ -45,9 +45,9 @@ command -v rustup >/dev/null || {
     exit 1
 }
 # shellcheck disable=SC2086
-rustup target add --toolchain stable $targets
+rustup target add $targets
 # cargo and the rustc it starts must both be rustup's.
-PATH="$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
+PATH="$(dirname "$(rustup which cargo)"):$PATH"
 export PATH
 
 cd "$repo"
