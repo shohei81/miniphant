@@ -1,5 +1,28 @@
 # Coming from an earlier version
 
+## From 0.1.9 to 0.1.12
+
+Update as usual, the machines first. Machines and apps from 0.1.9 on get on with each
+other, and lack only what is new.
+
+### What to do then
+
+**Have your devices know each other**: let each phone and each other computer in once more,
+with a code, and say **It is mine** when you are asked. From then on a machine or a device
+that you add on one is on all of them, and one you remove is gone from all
+([install.md](install.md#your-devices)). Until then everything works as before, one by one.
+
+### What is different
+
+- **Keys**: what is about a session is after `<leader>b` now, `<leader>bd` ends one and
+  `<leader>bu` brings it back. The keys of before go on, and the status line says the new
+  one ([keys.md](keys.md#keys-of-before)). `Esc` in Normal mode stops no agent any more:
+  `<C-c>` does.
+- **The look**: the app no longer reads what Ghostty is set to. If it wore that, it has
+  written it into your configuration once, and looks as before. `:Import` brings it over
+  again, or from another terminal ([keys.md](keys.md#importing-from-another-terminal)).
+- **A session's number** counts over all machines in the desktop apps.
+
 ## From 0.1.7 or 0.1.8
 
 Machines and devices now connect over TCP: on the same network by themselves,

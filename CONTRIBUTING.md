@@ -92,5 +92,5 @@ recorded configuration for its tests. Nothing that is read there is ever run.
 
 [Open an issue](https://github.com/shohei81/miniphant/issues) with the output of `mph
 doctor`: it is made for that. It names devices, addresses and folders, and nothing that was
-said, so look it over first. For what touches security there is
-[a way of its own](docs/security.md#found-something).
+said, so look it over first. What touches security is
+[reported in private](docs/security.md#found-something).

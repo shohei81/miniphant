@@ -63,8 +63,8 @@ meanwhile, you get it back, and the shell below it gets nothing.
 
 ## Found something?
 
-[Open an issue](https://github.com/shohei81/miniphant/issues) that says only that you
-found something, and we agree there on a private way to tell the rest.
+[Report it in private](https://github.com/shohei81/miniphant/security/advisories/new) on
+GitHub: only you and the maintainer see it until there is a fix.
 
 [design.md](design.md#connections) has the protocol behind all of this, and what it
 cannot do.
