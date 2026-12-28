@@ -87,18 +87,14 @@ fn row(app: &App, setting: &Setting) -> Row {
         },
         SettingKind::Sound => Control::Sound(setting.value != SettingValue::Nothing),
     };
-    // Without Ghostty's the desktop's monospaced font counts.
-    let source = setting.source.as_deref().map(|source| {
-        if app.is_the_desktops(&setting.key) {
-            tr("From the desktop", "デスクトップの設定")
-        } else {
-            source
-        }
-    });
+    // The desktop has a monospaced font of the user's choice.
+    let is_the_desktops =
+        !setting.set && matches!(&*setting.key, "appearance.font" | "appearance.font_size");
     let detail = match (&setting.problem, &setting.kind) {
         (Some(problem), _) => problem.as_str(),
         (None, SettingKind::Sound) => &setting.shown,
-        (None, _) => source.unwrap_or(&setting.detail),
+        (None, _) if is_the_desktops => tr("From the desktop", "デスクトップの設定"),
+        (None, _) => &setting.detail,
     };
     Row {
         wrong: setting.problem.is_some(),

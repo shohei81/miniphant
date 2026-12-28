@@ -188,8 +188,9 @@ impl<'a> Binary<'a> {
             4 => Value::Data(rest.get(..count)?.to_vec()),
             5 => Value::Text(String::from_utf8_lossy(rest.get(..count)?).into_owned()),
             6 => {
-                let units = rest.get(..count.checked_mul(2)?)?.chunks_exact(2);
-                let units: Vec<u16> = units.map(|u| u16::from_be_bytes([u[0], u[1]])).collect();
+                let units = rest.get(..count.checked_mul(2)?)?;
+                let (units, _) = units.as_chunks::<2>();
+                let units: Vec<u16> = units.iter().map(|u| u16::from_be_bytes(*u)).collect();
                 Value::Text(String::from_utf16_lossy(&units))
             }
             8 => Value::Uid(number(rest.get(..low + 1)?)?),

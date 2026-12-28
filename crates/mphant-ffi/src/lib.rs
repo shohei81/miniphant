@@ -66,8 +66,6 @@ pub use hub::{Away, Hub, HubError, HubObserver, Machine, Notice, Status, protoco
 pub use join::{SshJoinListener, SshJoined, SshStep};
 #[cfg(feature = "desktop")]
 pub use nearby::{AskError, Asking, LetIn, Nearby, NearbyListener};
-#[cfg(feature = "desktop")]
-pub use palette::{ThemeSource, ghostty_colors};
 pub use palette::{color_palette, own_colors};
 #[cfg(feature = "desktop")]
 pub use pipe::{TerminalPipe, TerminalPipeListener};

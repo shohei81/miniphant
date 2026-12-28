@@ -100,6 +100,9 @@ final class DeskModel {
     }
 
     private static let layoutKey = "desk"
+    /// What the app wore of Ghostty's configuration before it had a look of its
+    /// own is written down.
+    private static let ownLookKey = "ownLook"
     private static let cellKey = "terminalCell"
 
     init(app: AppModel) {
@@ -119,6 +122,7 @@ final class DeskModel {
         // Before anything is drawn, so that it is in the user's colours at once.
         desk.setJapanese(japanese: app.language.resolved == .ja)
         configure(config.read())
+        adopt()
         app.agents.onOptions = { [weak self] id, options in
             self?.desk.setStartOptions(machine: id.uuidString, options: options)
             self?.refresh()
@@ -131,20 +135,10 @@ final class DeskModel {
         if let response { self?.carryOut(response) } else { self?.refresh() }
     }
 
-    /// Once the window is up: the configuration, the terminal's own keys,
-    /// and from here on every key.
+    /// Once the window is up: the configuration, and from here on every key.
     func start() {
         guard monitor == nil else { return }
         setLanguage()
-        takeSplitKeys()
-        NotificationCenter.default.addObserver(
-            forName: GhosttyRuntime.configDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.takeSplitKeys()
-                self?.dress()
-            }
-        }
         NotificationCenter.default.addObserver(
             forName: GhosttyRuntime.appearanceDidChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -213,25 +207,17 @@ final class DeskModel {
         dress()
     }
 
-    /// Gives the window and its terminals the look the settings and the user's
-    /// own terminal make together.
+    /// Gives the window and its terminals the look the settings make.
     private func dress() {
-        let runtime = GhosttyRuntime.shared
-        if var users = runtime?.users {
-            users.font = Look.shared.terminalFont
-            desk.setTerminalLook(terminal: users)
-        }
+        desk.setUsualFont(family: Look.shared.terminalFont, size: 13)
         let look = desk.look(dark: Self.dark)
         Look.shared.show(look)
-        let theirs = Self.dark ? runtime?.users.dark : runtime?.users.light
-        runtime?.put(
+        GhosttyRuntime.shared?.put(
             on: .init(
-                // A theme has more than the colours the desk knows.
-                colors: look.colors == theirs ? nil : look.colors, font: options.font,
-                fontSize: options.fontSize, blur: look.blur, cursor: options.cursor,
-                blink: options.cursorBlink, optionAsAlt: options.optionAsAlt,
-                lineHeight: options.lineHeight, features: options.fontFeatures,
-                scrollback: options.scrollback))
+                colors: look.colors, font: options.font, fontSize: options.fontSize,
+                blur: look.blur, cursor: options.cursor, blink: options.cursorBlink,
+                optionAsAlt: options.optionAsAlt, lineHeight: options.lineHeight,
+                features: options.fontFeatures, scrollback: options.scrollback))
     }
 
     /// Writes one setting into the configuration file.
@@ -250,6 +236,28 @@ final class DeskModel {
     }
 
     // MARK: - Another terminal's look
+
+    /// Once, where the app was used before it had a look of its own: writes down
+    /// what it wore of Ghostty's configuration until then.
+    private func adopt() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.ownLookKey) else { return }
+        if !saved.isEmpty {
+            guard let response = desk.adopt(ghostty: OtherTerminals.ghostty()) else { return }
+            for effect in response.effects {
+                switch effect {
+                case .writeTheme(let theme): try? config.write(theme)
+                case .writeConfig(let text):
+                    // What cannot be written counts for now, and is tried again.
+                    guard (try? config.write(text)) != nil else { return useConfig() }
+                    useConfig()
+                default: break
+                }
+            }
+            shown = desk.shown()
+        }
+        defaults.set(true, forKey: Self.ownLookKey)
+    }
 
     private func importsChanged() {
         importSheet = desk.importSheet()
@@ -312,13 +320,6 @@ final class DeskModel {
         if let value { desk.previewSetting(key: key, value: value) } else { desk.endPreview() }
         optionsChanged()
         refresh()
-    }
-
-    private func takeSplitKeys() {
-        desk.setAlways(keys: [])
-        desk.setAlways(
-            keys: GhosttyRuntime.shared?.splitKeys(beside: desk.commands()) ?? [])
-        commands = desk.commands()
     }
 
     static var dark: Bool {

@@ -82,25 +82,3 @@ func theKeysOfTheFlowComeFromAJapaneseKeyboard(name: String) throws {
     #expect(press(kVK_ANSI_W, [.control, .capsLock], on: us, ansi) == "<C-w>")
     #expect(press(kVK_ANSI_W, .capsLock, on: us, ansi) == "W")
 }
-
-/// Ghostty has `cmd+[` for its splits without anybody having asked for it: back
-/// and forward keep their keys. What the user wrote there counts.
-@MainActor
-@Test func ghosttysOwnKeysTakeNoneOfTheApps() {
-    func binding(_ key: String, _ command: String) -> DeskBinding {
-        DeskBinding(
-            key: DeskKey(code: .char(key), ctrl: false, alt: false, shift: false, cmd: true),
-            command: command)
-    }
-    func command(_ name: String, _ keys: [String]) -> DeskCommand {
-        DeskCommand(name: name, title: "", keys: keys, shown: [], icon: nil)
-    }
-    let ghosttys = [binding("[", "window.previous"), binding("d", "window.vsplit")]
-    let users = [binding("]", "window.next")]
-    let commands = [
-        command("jump.back", ["<C-o>", "<D-[>"]), command("jump.forward", ["<D-]>"]),
-        command("window.vsplit", ["<D-d>"]),
-    ]
-    let wanted = SplitKeys.wanted(ghosttys + users, ghosttys: ghosttys, beside: commands)
-    #expect(wanted == [ghosttys[1]] + users)
-}

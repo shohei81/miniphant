@@ -7,7 +7,6 @@ mod config;
 mod conversation;
 mod desk;
 mod form;
-mod ghostty;
 mod host;
 mod hub;
 mod import;

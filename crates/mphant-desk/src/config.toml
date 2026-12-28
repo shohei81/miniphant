@@ -21,21 +21,23 @@
 # view = "chat"
 
 [appearance]
-# "terminal" takes the colours of your terminal's theme, "miniphant" the app's
-# own. Or a theme: "Tokyo Night", "Catppuccin", "Gruvbox", "Rosé Pine",
-# "Everforest", "Solarized", "GitHub", "One", "Ayu", "Kanagawa", "Nord", "Dracula".
-# colors = "terminal"
+# "miniphant" is the app's own. Or a theme: "Tokyo Night", "Catppuccin",
+# "Gruvbox", "Rosé Pine", "Everforest", "Solarized", "GitHub", "One", "Ayu",
+# "Kanagawa", "Nord", "Dracula", or the name of a file in the folder themes
+# beside this one. :Import brings the theme of another terminal.
+# colors = "miniphant"
 
 # "system", "light" or "dark".
 # theme = "system"
 
-# How solid the window is, from 0 to 1, and how far what is behind it is
-# blurred: 0 not at all, 20 well. While they are not set they are as in Ghostty,
-# and so is the font.
+# How solid the window is, from 0 to 1, or while it is light and while it is dark,
+# as in {light=1.0, dark=0.85}. And how far what is behind it is blurred, on a
+# Mac: 0 not at all, 20 well.
 # opacity = 1.0
 # blur = 0
 
-# The font of the terminals, of code and of texts, and its size in points.
+# The font of the terminals, of code and of texts, and its size in points. Of
+# several, "Menlo, IBM Plex Mono", the next has what the one before lacks.
 # font = "Menlo"
 # font_size = 13
 

@@ -4,10 +4,14 @@
 bin=${CARGO_TARGET_DIR:-/target}/debug
 failed=0
 number=0
+others=
+# The sixteen colours of Tokyo Night.
+tokyo="15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6
+414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5"
 
 # start <now|later> <theme>: builds everything, and makes a session with hubs,
 # this computer's too unless later, and the look asked for: `light`, `dark`,
-# `tokyo` for the colours of a Ghostty configuration, `ja` for Japanese.
+# `tokyo` for a theme of the user's own, `ja` for Japanese.
 start() {
     rm -rf "$out" && mkdir -p "$out"
     cargo build --manifest-path ../Cargo.toml -q -p mphantd
@@ -18,21 +22,18 @@ start() {
     config=$XDG_CONFIG_HOME/miniphant/config.toml
     language=en
     mkdir -p "$XDG_CONFIG_HOME/miniphant"
-    rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_DATA_HOME/miniphant"
-    rm -f "$XDG_CONFIG_HOME/miniphant"/*
+    rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/kitty" "$XDG_DATA_HOME/miniphant"
+    rm -rf "$XDG_CONFIG_HOME/miniphant"/*
     case $2 in
     tokyo)
-        mkdir -p "$XDG_CONFIG_HOME/ghostty/themes"
-        printf 'theme = Tokyo Night\nfont-family = DejaVu Sans Mono\n' >"$XDG_CONFIG_HOME/ghostty/config"
+        # One of the user's own.
+        mkdir -p "$XDG_CONFIG_HOME/miniphant/themes"
         {
-            printf 'background = 1a1b26\nforeground = c0caf5\ncursor-color = c0caf5\n'
-            n=0
-            for colour in 15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 \
-                414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5; do
-                printf 'palette = %d=#%s\n' "$n" "$colour"
-                n=$((n + 1))
-            done
-        } >"$XDG_CONFIG_HOME/ghostty/themes/Tokyo Night"
+            printf '[dark]\nbackground = "#1a1b26"\nforeground = "#c0caf5"\ncolors = [\n'
+            printf '    "#%s",\n' $tokyo
+            printf ']\n'
+        } >"$XDG_CONFIG_HOME/miniphant/themes/Tokyo.toml"
+        printf '[appearance]\ncolors = "Tokyo"\nfont = "DejaVu Sans Mono"\n' >"$config"
         ;;
     dark) printf '[appearance]\ntheme = "dark"\n' >"$config" ;;
     ja)
@@ -41,6 +42,29 @@ start() {
         ;;
     esac
     touch /tmp/typed && : >/tmp/typed
+}
+
+# Ghostty and kitty are set to something, which nobody has read for two days.
+# From here on nobody may: finish tells.
+other_terminals() {
+    others="$XDG_CONFIG_HOME/ghostty/config $XDG_CONFIG_HOME/kitty/kitty.conf"
+    mkdir -p "$XDG_CONFIG_HOME/ghostty/themes" "$XDG_CONFIG_HOME/kitty"
+    printf '%s\n' 'theme = Tokyo Night' 'font-family = DejaVu Sans Mono' \
+        'window-padding-x = 4' 'keybind = ctrl+alt+n=goto_split:left' \
+        >"$XDG_CONFIG_HOME/ghostty/config"
+    {
+        printf 'background = 1a1b26\nforeground = c0caf5\ncursor-color = c0caf5\n'
+        n=0
+        for colour in $tokyo; do
+            printf 'palette = %d=#%s\n' "$n" "$colour"
+            n=$((n + 1))
+        done
+    } >"$XDG_CONFIG_HOME/ghostty/themes/Tokyo Night"
+    printf 'font_family DejaVu Sans Mono\nbackground #002b36\n' >"$XDG_CONFIG_HOME/kitty/kitty.conf"
+    # shellcheck disable=SC2086 # two files
+    touch -a -d "2 days ago" $others
+    # shellcheck disable=SC2086
+    unread=$(stat -c %X $others)
 }
 
 run_app() {
@@ -54,6 +78,14 @@ run_app() {
 
 # finish: how it went, and what the app itself complained of.
 finish() {
+    if [ -n "$others" ]; then
+        # shellcheck disable=SC2086 # two files
+        is "no file of another terminal was read" "$(stat -c %X $others)" "$unread"
+        # shellcheck disable=SC2086
+        cat $others >/dev/null
+        # shellcheck disable=SC2086
+        [ "$(stat -c %X $others)" != "$unread" ] || told 1 "it would have shown" "no access time is kept here"
+    fi
     ! grep -iE 'panic|critical|warning' /tmp/app.log | sort | uniq -c | head -20
     [ "$failed" = 0 ] && echo "all as expected; photographs in $out"
     exit "$failed"

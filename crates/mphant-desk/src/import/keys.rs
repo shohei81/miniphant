@@ -1,6 +1,6 @@
 //! The keys that work splits, as Ghostty and kitty write them.
 
-use super::SplitKey;
+use super::{SplitKey, World};
 use crate::key::{Code, Key};
 
 pub const NONE: Key = Key {
@@ -93,14 +93,25 @@ pub fn named(name: &str, mut key: Key) -> Option<Key> {
         "escape" | "esc" => Code::Esc,
         "backspace" => Code::Backspace,
         "delete" => Code::Delete,
-        lower => {
-            let typed = character(lower)?;
-            // The terminal names the key; the desk the character it types.
-            let typed = if key.shift { shifted(typed)? } else { typed };
-            key.shift = false;
-            Code::Char(typed)
-        }
+        lower => Code::Char(character(lower)?),
     };
+    Some(key)
+}
+
+/// The terminals name a key and Shift; the desk the character they type, on the
+/// keyboard here.
+pub fn typed(mut key: Key, world: &dyn World) -> Option<Key> {
+    if let Code::Char(named) = key.code {
+        key.code = Code::Char(if key.shift {
+            world.shifted(named).or_else(|| shifted(named))?
+        } else if named == '¥' {
+            // On a Japanese one it is the backslash of all others.
+            '\\'
+        } else {
+            named
+        });
+        key.shift = false;
+    }
     Some(key)
 }
 

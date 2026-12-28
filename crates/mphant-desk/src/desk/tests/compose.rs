@@ -1503,7 +1503,7 @@ fn keys_are_not_held_for_good_when_nobody_says_what_the_agent_asks() {
     for is_away in [false, true] {
         let mut app = leaving("<CR>");
         app.desk
-            .set_always(&[(key::parse("cmd+d").unwrap()[0], "window.vsplit".into())]);
+            .configure("[keys.terminal]\n\"cmd+d\" = \"window.vsplit\"\n");
         app.keys("1<CR>");
         app.terminal(&mac("1"), info(None));
         app.terminal(&mac("1"), info(input(15, 28, true)));

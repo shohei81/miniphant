@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use crate::config::{Colors, Options};
-use crate::themes::{Themes, color};
+use crate::themes::Themes;
 
 /// A terminal's theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,96 +86,6 @@ pub fn own(dark: bool) -> TerminalColors {
         selection: Some(selection),
         selection_text: None,
     }
-}
-
-/// What Ghostty shows without a theme.
-fn ghosttys_own() -> TerminalColors {
-    TerminalColors {
-        background: 0x282C34,
-        foreground: 0xFFFFFF,
-        ansi: vec![
-            0x1D1F21, 0xCC6666, 0xB5BD68, 0xF0C674, 0x81A2BE, 0xB294BB, 0x8ABEB7, 0xC5C8C6,
-            0x666666, 0xD54E53, 0xB9CA4A, 0xE7C547, 0x7AA6DA, 0xC397D8, 0x70C0B1, 0xEAEAEA,
-        ],
-        cursor: None,
-        cursor_text: None,
-        selection: None,
-        selection_text: None,
-    }
-}
-
-/// The colours a Ghostty configuration asks for; `theme` reads a theme by
-/// its name. None when it asks for none, so that the app's own count.
-pub fn ghostty(
-    config: &str,
-    theme: impl Fn(&str) -> Option<String>,
-    dark: bool,
-) -> Option<TerminalColors> {
-    let mut colors = ghosttys_own();
-    let named = settings(config)
-        .filter(|(key, value)| *key == "theme" && !value.is_empty())
-        .last()
-        .and_then(|(_, names)| theme(theme_for(names, dark)));
-    // The configuration counts over its theme, wherever that stands.
-    let by_theme = named.is_some_and(|theme| read(&theme, &mut colors));
-    let by_config = read(config, &mut colors);
-    (by_theme || by_config).then_some(colors)
-}
-
-fn settings(config: &str) -> impl Iterator<Item = (&str, &str)> {
-    config
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            Some((key.trim(), value.trim().trim_matches('"')))
-        })
-}
-
-/// `light:One,dark:Other`, or one for both.
-fn theme_for(names: &str, dark: bool) -> &str {
-    let wanted = if dark { "dark" } else { "light" };
-    names
-        .split(',')
-        .filter_map(|name| name.split_once(':'))
-        .find(|(when, _)| when.trim() == wanted)
-        .map_or(names, |(_, name)| name.trim())
-}
-
-/// Whether there was a colour in it.
-fn read(config: &str, colors: &mut TerminalColors) -> bool {
-    let mut any = false;
-    for (key, value) in settings(config) {
-        let (slot, value) = match key {
-            "background" => (Some(&mut colors.background), value),
-            "foreground" => (Some(&mut colors.foreground), value),
-            // Also words such as `cell-foreground`, which are no colour.
-            "cursor-color" => {
-                colors.cursor = color(value);
-                any |= colors.cursor.is_some();
-                continue;
-            }
-            "selection-background" => {
-                colors.selection = color(value);
-                any |= colors.selection.is_some();
-                continue;
-            }
-            "palette" => {
-                let Some((index, value)) = value.split_once('=') else {
-                    continue;
-                };
-                let index: Option<usize> = index.trim().parse().ok();
-                (index.and_then(|index| colors.ansi.get_mut(index)), value)
-            }
-            _ => continue,
-        };
-        if let (Some(slot), Some(color)) = (slot, color(value.trim())) {
-            *slot = color;
-            any = true;
-        }
-    }
-    any
 }
 
 fn channels(color: u32) -> [u32; 3] {
@@ -317,30 +227,24 @@ pub(crate) fn is_dark(background: u32) -> bool {
     contrast(0xFF_FFFF, background) > contrast(0, background)
 }
 
-/// How the user's terminal looks, as far as its configuration says.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TerminalLook {
-    /// For a light and a dark desktop.
-    pub light: Option<TerminalColors>,
-    pub dark: Option<TerminalColors>,
-    /// Of its ground, up to 1. It counts only with colours that are light or
-    /// dark as its own are.
-    pub opacity: Option<f64>,
-    /// As Ghostty counts it.
-    pub blur: Option<u32>,
-    /// The family.
-    pub font: Option<String>,
+/// The font of everything monospaced where nobody chose one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UsualFont {
+    pub family: Option<String>,
     /// In points.
-    pub font_size: Option<f64>,
+    pub size: f64,
 }
 
-impl TerminalLook {
-    fn theirs(&self, dark: bool) -> Option<&TerminalColors> {
-        if dark { &self.dark } else { &self.light }.as_ref()
+impl Default for UsualFont {
+    fn default() -> Self {
+        Self {
+            family: None,
+            size: 13.0,
+        }
     }
 }
 
-/// How the app looks now, the settings and the user's terminal taken together.
+/// How the app looks now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
     /// Of the terminals.
@@ -354,51 +258,20 @@ pub struct Look {
     pub font_size: f64,
 }
 
-/// The size of a font nobody chose, in points.
-pub(crate) const FONT_SIZE: f64 = 13.0;
-
 /// The theme that is chosen, and whether it is the user's own.
-fn theme(
-    options: &Options,
-    themes: &Themes,
-    terminal: &TerminalLook,
-    dark: bool,
-) -> (TerminalColors, bool) {
+fn theme(options: &Options, themes: &Themes, dark: bool) -> (TerminalColors, bool) {
     let theme = match &options.colors {
-        Colors::Terminal => terminal.theirs(dark).map(|theirs| (theirs.clone(), true)),
         Colors::Own => None,
         Colors::Family(name) => themes.colors(name, dark),
     };
     theme.unwrap_or_else(|| (own(dark), false))
 }
 
-/// The opacity of the user's terminal, where it counts: with a theme that is
-/// light or dark as the terminal is.
-pub(crate) fn their_opacity(
-    options: &Options,
-    themes: &Themes,
-    terminal: &TerminalLook,
-    dark: bool,
-) -> Option<f64> {
-    let ground = terminal.theirs(dark);
-    let ground = ground.map_or_else(|| ghosttys_own().background, |colors| colors.background);
-    let (theme, _) = theme(options, themes, terminal, dark);
-    let is_alike = is_dark(ground) == is_dark(theme.background);
-    terminal.opacity.filter(|_| is_alike)
-}
-
 /// The colours of the theme that is chosen, those of the terminals and the
 /// opacity of the ground. The user's own colours stay as they are.
-fn worn(
-    options: &Options,
-    themes: &Themes,
-    terminal: &TerminalLook,
-    dark: bool,
-) -> (TerminalColors, TerminalColors, f64) {
-    let (theme, is_theirs) = theme(options, themes, terminal, dark);
-    let opacity = options.opacity;
-    let opacity = opacity.or_else(|| their_opacity(options, themes, terminal, dark));
-    let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+fn worn(options: &Options, themes: &Themes, dark: bool) -> (TerminalColors, TerminalColors, f64) {
+    let (theme, is_theirs) = theme(options, themes, dark);
+    let opacity = options.opacity.of(dark);
     let colors = if is_theirs {
         theme.clone()
     } else {
@@ -408,32 +281,19 @@ fn worn(
 }
 
 /// Those of the terminals.
-pub(crate) fn colors(
-    options: &Options,
-    themes: &Themes,
-    terminal: &TerminalLook,
-    dark: bool,
-) -> TerminalColors {
-    worn(options, themes, terminal, dark).1
+pub(crate) fn colors(options: &Options, themes: &Themes, dark: bool) -> TerminalColors {
+    worn(options, themes, dark).1
 }
 
-pub(crate) fn look(
-    options: &Options,
-    themes: &Themes,
-    terminal: &TerminalLook,
-    dark: bool,
-) -> Look {
-    let (theme, colors, opacity) = worn(options, themes, terminal, dark);
+pub(crate) fn look(options: &Options, themes: &Themes, usual: &UsualFont, dark: bool) -> Look {
+    let (theme, colors, opacity) = worn(options, themes, dark);
     Look {
         palette: palette_over(&theme, opacity),
         colors,
         opacity,
-        blur: options.blur.or(terminal.blur).unwrap_or(0),
-        font: options.font.clone().or_else(|| terminal.font.clone()),
-        font_size: options
-            .font_size
-            .or(terminal.font_size)
-            .unwrap_or(FONT_SIZE),
+        blur: options.blur,
+        font: options.font.clone().or_else(|| usual.family.clone()),
+        font_size: options.font_size.unwrap_or(usual.size),
     }
 }
 
@@ -561,6 +421,7 @@ pub fn palette_over(colors: &TerminalColors, opacity: f64) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Opacity;
     use crate::themes;
 
     #[test]
@@ -645,10 +506,10 @@ mod tests {
                 for opacity in [1.0, 0.85, 0.7] {
                     let options = Options {
                         colors: colors.clone(),
-                        opacity: Some(opacity),
+                        opacity: Opacity::both(opacity),
                         ..Options::default()
                     };
-                    let look = look(&options, &Themes::default(), &TerminalLook::default(), dark);
+                    let look = look(&options, &Themes::default(), &UsualFont::default(), dark);
                     let name = format!("{colors:?}, dark {dark}, at {opacity}");
                     all.push((name, opacity, look));
                 }
@@ -818,88 +679,5 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    }
-
-    #[test]
-    fn the_users_own_terminal_colours_stay_as_they_are() {
-        let theirs = TerminalColors {
-            background: 0xFFFFFF,
-            foreground: 0x999999,
-            ansi: vec![0xEEEEEE; 16],
-            cursor: None,
-            cursor_text: None,
-            selection: Some(0x999999),
-            selection_text: None,
-        };
-        let terminal = TerminalLook {
-            light: Some(theirs.clone()),
-            opacity: Some(0.7),
-            ..TerminalLook::default()
-        };
-        let look = look(&Options::default(), &Themes::default(), &terminal, false);
-        assert_eq!((look.colors, look.opacity), (theirs, 0.7));
-        assert_eq!(unreadable(&look.palette, 0.7), [""; 0]);
-    }
-
-    #[test]
-    fn the_terminals_opacity_belongs_to_its_look() {
-        let dark = ghostty("background = 1a1b26", |_| None, false);
-        let terminal = TerminalLook {
-            light: dark.clone(),
-            dark,
-            opacity: Some(0.7),
-            ..TerminalLook::default()
-        };
-        // Ghostty without a theme is dark, whatever the desktop is.
-        let plain = TerminalLook {
-            opacity: Some(0.7),
-            ..TerminalLook::default()
-        };
-        let opacity = |colors: Colors, opacity, terminal: &TerminalLook, dark| {
-            let options = Options {
-                colors,
-                opacity,
-                ..Options::default()
-            };
-            look(&options, &Themes::default(), terminal, dark).opacity
-        };
-        for dark in [false, true] {
-            assert_eq!(opacity(Colors::Terminal, None, &terminal, dark), 0.7);
-            for terminal in [&terminal, &plain] {
-                let expected = if dark { 0.7 } else { 1.0 };
-                assert_eq!(opacity(Colors::Own, None, terminal, dark), expected);
-                let github = Colors::Family("GitHub".into());
-                assert_eq!(opacity(github, None, terminal, dark), expected);
-                // It has only a dark one.
-                let nord = Colors::Family("Nord".into());
-                assert_eq!(opacity(nord, None, terminal, dark), 0.7);
-                assert_eq!(opacity(Colors::Own, Some(0.8), terminal, dark), 0.8);
-            }
-        }
-    }
-
-    #[test]
-    fn a_ghostty_configuration_counts_over_its_theme() {
-        let theme = |name: &str| {
-            let background = match name {
-                "Tokyo Night" => "1a1b26",
-                "Day" => "e1e2e7",
-                _ => return None,
-            };
-            Some(format!(
-                "palette = 4=#7aa2f7\nbackground = #{background}\nforeground = #c0caf5\n"
-            ))
-        };
-        let config = "# mine\nforeground = #abc\ntheme = light:Day,dark:Tokyo Night\npalette = 1=ff0000\ncursor-color = cell-foreground\n";
-        let dark = ghostty(config, theme, true).unwrap();
-        assert_eq!(dark.background, 0x1A1B26);
-        assert_eq!(dark.foreground, 0xAABBCC);
-        assert_eq!((dark.ansi[1], dark.ansi[4]), (0xFF0000, 0x7AA2F7));
-        assert_eq!(ghostty(config, theme, false).unwrap().background, 0xE1E2E7);
-        assert_eq!(ghostty("font-size = 14\ntheme = Lost\n", theme, true), None);
-        assert_eq!(
-            ghostty("theme = \"Tokyo Night\"", theme, false).map(|colors| colors.background),
-            Some(0x1A1B26)
-        );
     }
 }

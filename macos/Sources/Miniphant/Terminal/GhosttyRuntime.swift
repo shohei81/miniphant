@@ -14,24 +14,16 @@ final class GhosttyRuntime {
     /// Posted when the app switches between its light and dark appearance.
     static let appearanceDidChange = Notification.Name("GhosttyRuntime.appearance")
 
-    /// Posted when the user's own configuration was read anew: its keys, and
-    /// how it has terminals look.
-    static let configDidChange = Notification.Name("GhosttyRuntime.config")
-
     /// Starts with the first thing terminals wear.
     private(set) var app: ghostty_app_t?
-    /// The user's configuration as it was read. What terminals wear goes over
-    /// a copy, as nothing can be taken out of one again.
-    private var read: ghostty_config_t
     /// What terminals have.
     private var config: ghostty_config_t?
-    /// How the user's configuration has terminals look, apart from the font,
-    /// which it does not tell.
-    private(set) var users: DeskTerminalLook
 
-    /// What terminals wear instead of what the user's configuration says.
+    /// What the app's settings have terminals wear. What it does not name is as
+    /// libghostty has it by itself.
     struct Wear: Equatable {
         var colors: TerminalColors?
+        /// One family, or several with commas between them.
         var font: String?
         var fontSize: Double?
         var blur: UInt32 = 0
@@ -48,18 +40,8 @@ final class GhosttyRuntime {
 
     private var wear: Wear?
 
-    /// The configuration's keys for splits, without those of Ghostty's own that
-    /// one of the app's `commands` has.
-    func splitKeys(beside commands: [DeskCommand]) -> [DeskBinding] {
-        guard let config, let plain = ghostty_config_new() else { return [] }
-        ghostty_config_finalize(plain)
-        defer { ghostty_config_free(plain) }
-        return SplitKeys.wanted(
-            SplitKeys.all(in: config), ghosttys: SplitKeys.all(in: plain), beside: commands)
-    }
-
-    /// Whether ⌥, the one that is held, is Alt in the user's terminals; `nil`
-    /// where the configuration leaves that to the keyboard's layout.
+    /// Whether ⌥, the one that is held, is Alt in terminals; `nil` where the
+    /// settings leave that to the keyboard's layout.
     func optionIsAlt(_ flags: NSEvent.ModifierFlags) -> Bool? {
         guard let config,
             let set = Self.value("macos-option-as-alt", in: config, UnsafePointer<CChar>?.none),
@@ -78,11 +60,7 @@ final class GhosttyRuntime {
 
     private init?() {
         Self.exportResourcesDirectory()
-        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS, let read = Self.usersConfig(),
-            let users = Self.look(of: read)
-        else { return nil }
-        self.read = read
-        self.users = users
+        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS else { return nil }
     }
 
     private func start(with config: ghostty_config_t) {
@@ -105,7 +83,7 @@ final class GhosttyRuntime {
     }
 
     /// Whether the app is in its dark appearance: the system's, or the one
-    /// chosen in the app's settings. A `light:…,dark:…` theme follows it.
+    /// chosen in the app's settings.
     var colorScheme: ghostty_color_scheme_e {
         Self.dark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
     }
@@ -145,21 +123,16 @@ final class GhosttyRuntime {
         }
     }
 
-    /// Re-reads the user's Ghostty configuration, or with `soft` re-applies
-    /// the loaded one (libghostty asks for that when the color scheme flips).
+    /// Applies the configuration once more, which libghostty asks for when the
+    /// color scheme flips, or without `soft` for a key of its own: there is no
+    /// file to read anew.
     private func reloadConfig(soft: Bool) {
         guard let app else { return }
         if soft {
             ghostty_app_update_config(app, config)
-            return
+        } else if let wear {
+            putOn(wear)
         }
-        if let read = Self.usersConfig() {
-            ghostty_config_free(self.read)
-            self.read = read
-            if let users = Self.look(of: read) { self.users = users }
-        }
-        if let wear { putOn(wear) }
-        NotificationCenter.default.post(name: Self.configDidChange, object: nil)
     }
 
     /// Dresses every terminal, those that run too.
@@ -170,7 +143,7 @@ final class GhosttyRuntime {
     }
 
     private func putOn(_ wear: Wear) {
-        guard let fresh = Self.config(read, in: wear) else { return }
+        guard let fresh = Self.config(in: wear) else { return }
         let old = config
         config = fresh
         if let app { ghostty_app_update_config(app, fresh) } else { start(with: fresh) }
@@ -206,88 +179,33 @@ final class GhosttyRuntime {
         }
     }
 
-    /// The user's Ghostty configuration (font, theme, keybinds) with the few
-    /// settings that cannot apply inside this window overridden, and with what
-    /// terminals wear instead.
-    private static func config(_ read: ghostty_config_t, in wear: Wear) -> ghostty_config_t? {
-        guard let config = ghostty_config_clone(read) else { return nil }
-        if let overrides = overridesFile(wear) {
-            ghostty_config_load_file(config, overrides.path)
-        }
+    /// What libghostty has by itself, and over it what terminals wear. No file of
+    /// a Ghostty on this Mac is read.
+    static func config(in wear: Wear) -> ghostty_config_t? {
+        guard let config = ghostty_config_new() else { return nil }
+        if let worn = file(of: wear) { ghostty_config_load_file(config, worn.path) }
         ghostty_config_finalize(config)
         return config
     }
 
-    /// Not finalized: only then can more be loaded over a copy.
-    private static func usersConfig() -> ghostty_config_t? {
-        guard let config = ghostty_config_new() else { return nil }
-        ghostty_config_load_default_files(config)
-        ghostty_config_load_recursive_files(config)
-        return config
-    }
-
-    /// Colours count as the user's when they are not Ghostty's own.
-    private static func look(of read: ghostty_config_t) -> DeskTerminalLook? {
-        guard let plain = ghostty_config_new(), let users = ghostty_config_clone(read) else {
-            return nil
-        }
-        ghostty_config_finalize(plain)
-        ghostty_config_finalize(users)
-        defer { ghostty_config_free(plain) }
-        let themed = colors(of: users) != colors(of: plain)
-        let blur = value("background-blur", in: users, Int16(0)) ?? 0
-        let opacity = value("background-opacity", in: users, 1.0)
-        let size = value("font-size", in: users, Float(0))
-        // Frees the configuration when it is done.
-        let halves = ThemeHalves(of: users)
-        return DeskTerminalLook(
-            light: themed ? halves.light : nil, dark: themed ? halves.dark : nil, opacity: opacity,
-            // Below 0 are the kinds of glass of a system this window is not made of.
-            blur: blur < 0 ? 20 : UInt32(blur), font: nil, fontSize: size.map(Double.init))
-    }
-
     /// A value of the configuration, by its name there and of the C type it
     /// has.
-    private static func value<Value: BitwiseCopyable>(
+    static func value<Value: BitwiseCopyable>(
         _ key: String, in config: ghostty_config_t, _ initial: Value
     ) -> Value? {
         var value = initial
         return ghostty_config_get(config, &value, key, UInt(key.utf8.count)) ? value : nil
     }
 
-    fileprivate static func colors(of config: ghostty_config_t) -> TerminalColors? {
-        func color(_ key: String) -> UInt32? {
-            value(key, in: config, ghostty_config_color_s()).map(rgb)
-        }
-        guard let background = color("background"), let foreground = color("foreground"),
-            let palette = value("palette", in: config, ghostty_config_palette_s())
-        else { return nil }
-        let ansi = withUnsafeBytes(of: palette.colors) { bytes in
-            bytes.bindMemory(to: ghostty_config_color_s.self).prefix(16).map(rgb)
-        }
-        return TerminalColors(
-            background: background, foreground: foreground, ansi: ansi,
-            cursor: color("cursor-color"), cursorText: color("cursor-text"),
-            selection: color("selection-background"),
-            selectionText: color("selection-foreground"))
-    }
-
-    private static func rgb(_ color: ghostty_config_color_s) -> UInt32 {
-        UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b)
-    }
-
-    /// libghostty only takes overrides as a file loaded after the user's own.
-    private static func overridesFile(_ wear: Wear) -> URL? {
+    /// libghostty takes settings only from a file.
+    private static func file(of wear: Wear) -> URL? {
         // The window itself has the ground, evenly behind everything, and the
         // room around the characters.
         var lines = [
             "background-opacity = 0", "window-padding-x = 0", "window-padding-y = 0",
             "window-padding-balance = false", "background-blur = \(wear.blur)",
         ]
-        if let font = wear.font {
-            // The first line empties the list, which others would go on.
-            lines += ["font-family = \"\"", "font-family = \"\(font)\""]
-        }
+        lines += Look.families(wear.font).map { "font-family = \"\($0)\"" }
         if let size = wear.fontSize { lines.append("font-size = \(size)") }
         lines += terminal(wear)
         if let colors = wear.colors {
@@ -305,7 +223,7 @@ final class GhosttyRuntime {
             }
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(HubInstall.appID).ghostty-overrides.conf")
+            .appendingPathComponent("\(HubInstall.appID).terminals.conf")
         do {
             try (lines.joined(separator: "\n") + "\n")
                 .write(to: url, atomically: true, encoding: .utf8)
@@ -342,65 +260,11 @@ final class GhosttyRuntime {
         return lines
     }
 
-    /// Points libghostty at themes and terminfo before it starts: the copy in
-    /// the app bundle, which matches the embedded engine.
+    /// Points libghostty at terminfo before it starts: the copy in the app
+    /// bundle, which matches the embedded engine.
     private static func exportResourcesDirectory() {
         guard let own = Bundle.main.resourceURL?.appending(path: "ghostty") else { return }
         setenv("GHOSTTY_RESOURCES_DIR", own.path, 1)
-    }
-}
-
-/// Both halves of a `light:…,dark:…` theme, which libghostty only tells an app
-/// that changes between the two. This one has no terminals. Takes the
-/// configuration over.
-private final class ThemeHalves {
-    private(set) var light: TerminalColors?
-    private(set) var dark: TerminalColors?
-    private var told: TerminalColors?
-    private let config: ghostty_config_t
-
-    @MainActor
-    init(of config: ghostty_config_t) {
-        self.config = config
-        var runtime = ghostty_runtime_config_s(
-            userdata: Unmanaged.passUnretained(self).toOpaque(),
-            supports_selection_clipboard: false,
-            wakeup_cb: { _ in },
-            action_cb: { app, _, action in
-                guard let app, let userdata = ghostty_app_userdata(app) else { return false }
-                nonisolated(unsafe) let pointer = userdata
-                nonisolated(unsafe) let place = app
-                nonisolated(unsafe) let action = action
-                return MainActor.assumeIsolated {
-                    Unmanaged<ThemeHalves>.fromOpaque(pointer).takeUnretainedValue()
-                        .perform(action, in: place)
-                }
-            },
-            read_clipboard_cb: { _, _, _, _, _, _ in GHOSTTY_CLIPBOARD_READ_UNSUPPORTED },
-            confirm_read_clipboard_cb: { _, _, _, _ in },
-            write_clipboard_cb: { _, _, _, _, _ in },
-            close_surface_cb: { _, _ in }
-        )
-        guard let app = ghostty_app_new(&runtime, config) else { return }
-        defer { ghostty_app_free(app) }
-        // An app begins with the light one, and tells of a change alone.
-        ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_DARK)
-        dark = told
-        ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_LIGHT)
-        light = told
-    }
-
-    deinit { ghostty_config_free(config) }
-
-    @MainActor
-    private func perform(_ action: ghostty_action_s, in app: ghostty_app_t) -> Bool {
-        switch action.tag {
-        case GHOSTTY_ACTION_RELOAD_CONFIG: ghostty_app_update_config(app, config)
-        case GHOSTTY_ACTION_CONFIG_CHANGE:
-            told = action.action.config_change.config.flatMap(GhosttyRuntime.colors)
-        default: return false
-        }
-        return true
     }
 }
 

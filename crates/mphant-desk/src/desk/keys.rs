@@ -755,7 +755,6 @@ impl Desk {
                 ..Config::default()
             },
             &[],
-            &[],
             self.mac,
         );
         let mapped = std::mem::replace(&mut self.keymap, plain);

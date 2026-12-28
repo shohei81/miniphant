@@ -1,14 +1,20 @@
 #!/bin/sh
 # Goes through the first start and the settings with the keyboard alone, on a
 # computer without a hub, in the container of README.md, and leaves a
-# photograph of each step in linux/target/first. `first.sh tokyo` does it with
-# Ghostty's Tokyo Night, `first.sh ja` in Japanese.
+# photograph of each step in linux/target/first. `first.sh tokyo` brings Tokyo
+# Night over from Ghostty, `first.sh ja` does it in Japanese.
 set -eu
 cd "$(dirname "$0")/.."
 out=$PWD/target/first${1:+-$1}
 # shellcheck source=linux/test/drive.sh
 . test/drive.sh
-start later "${1:-light}"
+case ${1:-light} in
+tokyo)
+    start later light
+    other_terminals
+    ;;
+*) start later "${1:-light}" ;;
+esac
 
 run_app
 shot welcome 2
@@ -29,6 +35,27 @@ shot sign-in 2
 key Return
 shows "it is signed in" "xAI"
 shot signed-in 1
+
+# What Ghostty and kitty have is offered, and comes with two keys.
+if [ "${1:-light}" = tokyo ]; then
+    until_row "Import from another terminal"
+    shot import-offered
+    key Return
+    shot import-list 1
+    shows "each with what it would bring" "Tokyo Night · DejaVu Sans Mono"
+    key Return
+    shot import-sheet 1
+    shows "what stays is said" "Stays in Ghostty: window-padding-x"
+    key Return
+    shot imported 1
+    holds "the colours are a theme of the user's own" "$config" \
+        '^colors = "Ghostty Tokyo Night"  # from Ghostty'
+    holds "the font came along" "$config" '^font = "DejaVu Sans Mono"'
+    holds "a key of a split, too" "$config" '^"<C-M-n>" = "window.left"'
+    key space b u
+    shot import-undone 1
+    lacks "one key takes it back" "$config" 'from Ghostty'
+fi
 
 # The colours are worn while the list is open, and left again with Escape.
 key j j j j j j j
@@ -51,7 +78,8 @@ holds "the app wears the other theme" "$config" '^theme = "dark"'
 key h h
 sleep 0.5
 holds "the theme is as it was" "$config" '^theme = "system"'
-key j h
+until_row "$(either "Vim mode" Vimモード)"
+key h
 sleep 0.5
 holds "Vim is off in the file" "$config" '^vim = false'
 key l j Return
@@ -158,9 +186,11 @@ key q space
 shot hints 1
 key Escape
 
-# A login that is gone is there again without a word.
+# A login that is gone is there again without a word. And what other terminals
+# are set to is nobody's business once the first start is over.
 kill "$app"
 sleep 1
+other_terminals
 rm "$XDG_DATA_HOME"/miniphant/logins/????????*
 run_app
 sleep 3

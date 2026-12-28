@@ -30,7 +30,7 @@ struct FileRows {
         let key = setting.key
         var row = PageRow(
             id: key, icon: setting.icon, title: setting.title,
-            detail: setting.problem ?? setting.source ?? setting.detail,
+            detail: setting.problem ?? setting.detail,
             failed: setting.problem != nil, off: desk.settings.broken != nil,
             mayReset: true)
         if setting.set { row.reset = { desk.resetSetting(key) } }

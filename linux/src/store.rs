@@ -25,6 +25,10 @@ pub struct Saved {
     /// The page of the first start was finished.
     #[serde(default)]
     pub welcomed: bool,
+    /// What the app wore of Ghostty's configuration before it had a look of its
+    /// own is written down.
+    #[serde(default)]
+    pub own_look: bool,
     /// The width the user dragged the sidebar to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<i32>,
@@ -117,6 +121,13 @@ const DEVICE_KEY: &str = "device-key";
 /// The same of what the user's devices know of each other, with the key this
 /// one signs with.
 pub const CIRCLE: &str = "device-circle";
+
+impl Saved {
+    /// There was an app here before that wrote it.
+    pub fn was_used(&self) -> bool {
+        self.welcomed || self.desk.is_some() || !self.machines.is_empty()
+    }
+}
 
 impl Logins {
     /// Those of this app: in its data folder, which a Flatpak has for itself.
@@ -250,5 +261,7 @@ mod tests {
         let saved: Saved = serde_json::from_str(kept).unwrap();
         assert_eq!(saved.machines[0].hub_name.as_deref(), Some("studio"));
         assert!(!saved.machines[0].here && saved.machines[0].hub.is_none());
+        assert!(saved.was_used() && !saved.own_look);
+        assert!(!Saved::default().was_used());
     }
 }

@@ -4,7 +4,7 @@
 use super::Desk;
 use crate::config::{self, Options, Problem, TEMPLATE};
 use crate::file::{self, Refused};
-use crate::palette::{Look, TerminalLook, look};
+use crate::palette::{Look, UsualFont, look};
 use crate::settings::{self, Now, Setting, SettingValue, Settings};
 use crate::themes::{ThemeFile, Themes};
 use crate::{Effect, Response};
@@ -139,16 +139,17 @@ impl Desk {
             .map_or(&self.config.options, |preview| &preview.options)
     }
 
-    /// How the user's own terminal looks, as far as the app can tell. It
-    /// counts for what the configuration file leaves open.
-    pub fn set_terminal_look(&mut self, terminal: TerminalLook) {
-        self.terminal_look = terminal;
+    /// The font of terminals and code while the user has chosen none, and its
+    /// size in points: what the system or the engine of the terminals has. No
+    /// family for one that has no name the user could choose.
+    pub fn set_usual_font(&mut self, family: Option<String>, size: f64) {
+        self.usual_font = UsualFont { family, size };
     }
 
     /// How the app looks on a light or dark desktop. A setting `theme` that
     /// is not `system` decides which of the two that is.
     pub fn look(&self, dark: bool) -> Look {
-        look(self.options(), &self.themes, &self.terminal_look, dark)
+        look(self.options(), &self.themes, &self.usual_font, dark)
     }
 
     /// All settings of the file, as they are now.
@@ -170,7 +171,7 @@ impl Desk {
             config: &self.config,
             options: self.options(),
             themes: &self.themes,
-            terminal: &self.terminal_look,
+            usual: &self.usual_font,
             is_set,
             problems: &self.written.problems,
             japanese: self.japanese,

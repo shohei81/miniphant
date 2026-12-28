@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 /// The look the whole window shares with its terminals, as the desk makes it of
-/// the settings and the user's terminal.
+/// the settings.
 @MainActor
 @Observable
 final class Look {
@@ -20,12 +20,18 @@ final class Look {
     private(set) var theme = Theme.light
     private(set) var ground = Ground()
 
-    /// The font of the user's terminal, when the system has it. Known from the
+    /// The font terminals have by themselves, when the system has it. Known from the
     /// first terminal on that draws with it; until one is up, as it was last.
     @ObservationIgnored private(set) var terminalFont = UserDefaults.standard.string(
         forKey: fontKey)
 
     private static let fontKey = "terminalFont"
+
+    /// Those the setting names.
+    nonisolated static func families(_ font: String?) -> [String] {
+        (font ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
 
     func show(_ look: DeskLook) {
         let next = Theme(look)

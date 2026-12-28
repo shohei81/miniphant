@@ -5,16 +5,21 @@ import MphantFFI
 /// never by itself, and not on the main thread.
 enum OtherTerminals {
     static func find() async -> DeskImports {
-        let places = await places
-        return await Task.detached { deskFindImports(places: places, fonts: Fonts()) }.value
+        let (places, mac) = await (places, ThisMac())
+        return await Task.detached { deskFindImports(places: places, mac: mac) }.value
     }
 
     static func open(_ file: String) async -> DeskImports {
-        let places = await places
+        let (places, mac) = await (places, ThisMac())
         let path = (file as NSString).expandingTildeInPath
         return await Task.detached {
-            deskOpenImport(path: path, places: places, fonts: Fonts())
+            deskOpenImport(path: path, places: places, mac: mac)
         }.value
+    }
+
+    /// What Ghostty is set to: a few small files, read at once.
+    @MainActor static func ghostty() -> DeskImports {
+        deskGhosttyImport(places: places, mac: ThisMac())
     }
 
     @MainActor static var places: DeskPlaces {
@@ -35,7 +40,12 @@ enum OtherTerminals {
             mac: true)
     }
 
-    private final class Fonts: FontNames {
+    private final class ThisMac: FontsAndKeys {
+        private let layout = KeyLayout.current()
+
+        @MainActor init() {}
+
         func family(font: String) -> String? { NSFont(name: font, size: 12)?.familyName }
+        func shifted(key: String) -> String? { layout?.shifted(key) }
     }
 }

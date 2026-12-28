@@ -19,7 +19,7 @@ pub fn find(places: &Places, world: &dyn World) -> Option<Import> {
             ("" | "main", "font") => {
                 let mut parts = value.split(',').next().unwrap_or("").split(':');
                 let name = parts.next().unwrap_or("").trim();
-                import.font = Some(name.into()).filter(|_| name != "monospace");
+                import.font = (name != "monospace").then(|| name.into());
                 let size = parts.find_map(|part| part.trim().strip_prefix("size="));
                 import.font_size = size.and_then(|size| size.parse().ok());
             }

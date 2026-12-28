@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::config::{Colors, TEMPLATE, Theme};
-use crate::{Setting, SettingValue, TerminalLook, palette};
+use crate::{Setting, SettingValue};
 
 fn text(value: &str) -> SettingValue {
     SettingValue::Text(value.into())
@@ -205,7 +205,7 @@ fn a_wrong_value_is_told_beside_its_setting_and_can_be_put_right() {
     app.desk.configure(file);
     let colors = app.setting("appearance.colors");
     assert!(colors.problem.unwrap().contains("“Tokio”"));
-    assert_eq!((colors.value, colors.set), (text("terminal"), true));
+    assert_eq!((colors.value, colors.set), (text("miniphant"), true));
     assert!(app.setting("appearance.opacity").problem.is_some());
     let written = app.sets("appearance.colors", text("Tokyo Night"));
     assert_eq!(written, file.replace("Tokio", "Tokyo Night"));
@@ -219,62 +219,42 @@ fn a_wrong_value_is_told_beside_its_setting_and_can_be_put_right() {
 }
 
 #[test]
-fn what_is_not_set_comes_from_the_terminal() {
+fn a_font_nobody_chose_is_the_usual_one() {
     let mut app = App::new();
     app.desk.configure("");
-    let theirs = palette::own(true);
-    app.desk.set_terminal_look(TerminalLook {
-        dark: Some(crate::TerminalColors {
-            background: 0x101010,
-            ..theirs
-        }),
-        opacity: Some(0.8),
-        font_size: Some(14.0),
-        ..TerminalLook::default()
-    });
-    let opacity = app.setting("appearance.opacity");
-    // On a light desktop the app has its own colours, which are light.
-    let source = opacity.source.as_deref();
-    assert_eq!(source, Some("From Ghostty, while dark"));
-    assert_eq!((opacity.shown.as_str(), opacity.set), ("80%", false));
-    assert_eq!(app.setting("appearance.blur").source, None);
+    app.desk.set_usual_font(None, 11.0);
+    let font = app.setting("appearance.font");
+    assert_eq!((font.shown.as_str(), font.set), ("Default", false));
     let look = app.desk.look(true);
-    assert_eq!((look.colors.background, look.opacity), (0x101010, 0.8));
-    assert_eq!((look.font_size, look.font), (14.0, None));
-    // `h` goes on from there.
-    let response = app.desk.step_setting("appearance.opacity", -1);
+    assert_eq!((look.font_size, look.font), (11.0, None));
+    // `l` goes on from there.
+    let response = app.desk.step_setting("appearance.font_size", 1);
     app.take(response);
-    assert!(app.file().contains("\nopacity = 0.75\n"));
-    assert_eq!(app.setting("appearance.opacity").source, None);
-    assert_eq!(app.desk.look(true).opacity, 0.75);
+    assert!(app.file().contains("\nfont_size = 12\n"));
+    assert_eq!(app.desk.look(true).font_size, 12.0);
 }
 
 #[test]
-fn an_opacity_of_the_terminal_that_does_not_count_is_not_told() {
+fn the_opacity_may_be_another_while_it_is_dark() {
     let mut app = App::new();
-    let dark = Some(palette::own(true));
-    app.desk.set_terminal_look(TerminalLook {
-        light: dark.clone(),
-        dark,
-        opacity: Some(0.7),
-        ..TerminalLook::default()
-    });
-    let mut told = |file: &str| {
-        app.desk.configure(&format!("[appearance]\n{file}"));
-        let setting = app.setting("appearance.opacity");
-        (setting.shown, setting.source.unwrap_or_default())
-    };
-    let theirs = |source: &str| ("70%".to_string(), source.to_string());
-    // Its colours are dark on a light desktop, too.
-    assert_eq!(told("theme = \"light\""), theirs("From Ghostty"));
-    let own = "colors = \"miniphant\"\n";
-    assert_eq!(told(own), theirs("From Ghostty, while dark"));
-    assert_eq!(
-        told(&format!("{own}theme = \"dark\"")),
-        theirs("From Ghostty")
-    );
-    let solid = ("100%".to_string(), String::new());
-    assert_eq!(told(&format!("{own}theme = \"light\"")), solid);
+    app.desk
+        .configure("[appearance]\nopacity = { light = 1.0, dark = 0.7 }\n");
+    let opacity = |app: &App| [false, true].map(|dark| app.desk.look(dark).opacity);
+    assert_eq!(opacity(&app), [1.0, 0.7]);
+    let setting = app.setting("appearance.opacity");
+    assert_eq!(setting.shown, "100% / 70%");
+    assert_eq!(setting.detail, "While light / while dark");
+    let written = app.sets("appearance.opacity", SettingValue::Number(0.85));
+    assert_eq!(written, "[appearance]\nopacity = 0.85\n");
+    assert_eq!(opacity(&app), [0.85, 0.85]);
+    assert_eq!(app.setting("appearance.opacity").shown, "85%");
+}
+
+#[test]
+fn a_file_that_asks_for_the_terminals_colours_is_told_how_to_have_them() {
+    let mut app = App::new();
+    let problems = app.desk.configure("[appearance]\ncolors = \"terminal\"\n");
+    assert!(problems[0].contains(":Import"), "{problems:?}");
 }
 
 #[test]

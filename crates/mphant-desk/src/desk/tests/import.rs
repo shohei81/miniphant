@@ -52,6 +52,14 @@ fn ghostty() -> Import {
     }
 }
 
+/// Another one, that is set to little.
+fn small(source: Source) -> Import {
+    Import {
+        font_size: Some(12.0),
+        ..Import::new(source, "")
+    }
+}
+
 fn app(mac_keys: bool, config: &str) -> App {
     let mut app = App::on(mac("1"), Typing::Normal);
     app.runs("diff.show");
@@ -179,7 +187,7 @@ fn only_what_is_ticked_comes_and_the_users_own_lines_stay() {
     let mut app = app(true, own);
     app.hits(":Import<Space>gho<CR>");
     assert_eq!(app.effects.last(), Some(&Effect::FindImports));
-    app.finds(vec![Import::new(Source::Kitty, ""), ghostty()]);
+    app.finds(vec![small(Source::Kitty), ghostty()]);
     let ids: Vec<_> = app.sheet().rows.into_iter().map(|row| row.id).collect();
     assert!(ids.contains(&"blur".into()) && ids.contains(&"option_as_alt".into()));
     for id in ids {
@@ -204,12 +212,24 @@ fn a_theme_of_the_users_own_is_not_written_over() {
         text: "[dark]\nbackground = \"#000000\"\nforeground = \"#ffffff\"\n".into(),
     };
     app.desk.set_themes(&[own]);
-    for _ in 0..2 {
+    for background in [0x12_3456, 0x65_4321] {
+        let mut import = ghostty();
+        let colors = import.theme.as_mut().and_then(|theme| theme.dark.as_mut());
+        colors.unwrap().background = background;
         app.runs("app.import");
-        app.finds(vec![ghostty()]);
+        app.finds(vec![import.clone()]);
         app.keys("<CR>");
         let (theme, _) = app.imports();
         assert_eq!(theme.unwrap().name, "Ghostty Night- Storm 2");
+        assert_eq!(app.desk.look(true).colors.background, background);
+        // Once more it brings nothing.
+        app.runs("app.import");
+        app.finds(vec![import]);
+        app.keys("<CR>");
+        let response = app.desk.take_import();
+        app.take(response);
+        assert_eq!(app.effects, []);
+        assert_eq!(app.message(), "All of it is here already");
     }
 }
 
@@ -264,7 +284,12 @@ fn the_line_completes_what_was_found() {
     let mut app = app(false, "");
     app.hits(":Import<Space>");
     assert!(app.effects.contains(&Effect::FindImports));
-    app.finds(vec![ghostty(), Import::new(Source::GnomeTerminal, "")]);
+    // Foot has something that only a Mac could take.
+    let foot = Import {
+        blur: Some(20),
+        ..Import::new(Source::Foot, "")
+    };
+    app.finds(vec![ghostty(), foot, small(Source::GnomeTerminal)]);
     let rows = app.rows();
     assert!(rows.contains(&"Ghostty".into()) && rows.contains(&"GNOME Terminal".into()));
     app.types("Import kitty");
@@ -284,4 +309,86 @@ fn a_broken_file_is_put_right_first() {
     app.take(response);
     assert_eq!(app.effects, []);
     assert!(app.message().contains(":Config"));
+}
+
+/// What the desk wrote of Ghostty's configuration for one who had the app
+/// already: the theme's file, and the configuration.
+fn adopts(app: &mut App, ghostty: Option<Import>) -> Option<(Option<ThemeFile>, String)> {
+    let response = app.desk.adopt(ghostty).expect("the file can be read");
+    app.take(response);
+    match &app.effects[..] {
+        [] => None,
+        [Effect::WriteConfig(text)] => Some((None, text.clone())),
+        [Effect::WriteTheme(theme), Effect::WriteConfig(text)] => {
+            Some((Some(theme.clone()), text.clone()))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn one_who_had_the_app_keeps_what_it_wore_of_ghostty() {
+    let mut app = app(true, "[appearance]\nfont_size = 12\n");
+    let (theme, config) = adopts(&mut app, Some(ghostty())).unwrap();
+    assert_eq!(theme.unwrap().name, "Ghostty Night- Storm");
+    assert_eq!(
+        config,
+        "[appearance]\nfont_size = 12\ncolors = \"Ghostty Night- Storm\"  # from Ghostty\n\
+         font = \"JetBrains Mono\"  # from Ghostty\nblur = 20  # from Ghostty\n\
+         opacity = 0.85  # from Ghostty\n\
+         \n[terminal]\ncursor = \"bar\"  # from Ghostty\ncursor_blink = false  # from Ghostty\n\
+         option_as_alt = \"left\"  # from Ghostty\nfont_features = [\"-calt\"]  # from Ghostty\n\
+         \n[keys.terminal]\n# From Ghostty\n\"<C-M-h>\" = \"window.left\"\n\
+         \"<C-M-l>\" = \"window.right\"\n"
+    );
+    assert!(app.message().contains("Miniphant's own now"));
+    assert_eq!(app.desk.import_to_undo(), None);
+    // A second time there is nothing to do.
+    assert_eq!(adopts(&mut app, Some(ghostty())), None);
+}
+
+#[test]
+fn colours_of_the_users_choice_keep_the_opacity_they_had() {
+    let own = "[appearance]\ncolors = \"miniphant\"\n";
+    let mut app = app(false, own);
+    let import = Import {
+        opacity: Some(0.7),
+        theme: Some(theme("Night")),
+        ..Import::new(Source::Ghostty, "")
+    };
+    let (theme, config) = adopts(&mut app, Some(import)).unwrap();
+    assert_eq!(theme, None);
+    // Ghostty is dark, so it did not count while the app was light.
+    let written = "opacity = { light = 1.0, dark = 0.7 }  # from Ghostty\n";
+    assert_eq!(config, format!("{own}{written}"));
+    let opacity = [false, true].map(|dark| app.desk.look(dark).opacity);
+    assert_eq!(opacity, [1.0, 0.7]);
+}
+
+#[test]
+fn the_value_for_the_terminals_colours_goes_once() {
+    let own = "[appearance]\ncolors = \"terminal\" # mine\n";
+    let mut with = app(false, own);
+    let import = Import {
+        theme: Some(theme("Night")),
+        ..Import::new(Source::Ghostty, "")
+    };
+    let (_, config) = adopts(&mut with, Some(import)).unwrap();
+    assert_eq!(config, own.replace("terminal", "Ghostty Night"));
+    let mut without = app(false, own);
+    let (theme, config) = adopts(&mut without, None).unwrap();
+    assert_eq!(
+        (theme, config),
+        (None, own.replace("terminal", "miniphant"))
+    );
+    assert_eq!(without.message(), "");
+}
+
+#[test]
+fn nothing_is_adopted_where_there_was_nothing() {
+    let mut app = app(false, "");
+    assert_eq!(adopts(&mut app, None), None);
+    assert_eq!(app.message(), "");
+    app.desk.configure("[appearance\n");
+    assert!(app.desk.adopt(Some(ghostty())).is_none());
 }

@@ -146,15 +146,22 @@ impl Import {
         }
     }
 
-    /// As the app shows it: only what it can be set to, and `~` for the home
-    /// folder.
-    fn told(mut self, places: &Places) -> Self {
+    /// As the app has it: only what it can be set to, `~` for the home folder,
+    /// and keys by what they type.
+    fn told(mut self, places: &Places, world: &dyn World) -> Self {
         if let Some(rest) = self.from.strip_prefix(&places.home)
             && rest.starts_with('/')
         {
             self.from = format!("~{rest}");
         }
         let in_range = |range: std::ops::RangeInclusive<f64>| move |n: &f64| range.contains(n);
+        self.keys = std::mem::take(&mut self.keys)
+            .into_iter()
+            .filter_map(|bound| {
+                let key = keys::typed(bound.key, world)?;
+                Some(SplitKey { key, ..bound })
+            })
+            .collect();
         self.font = self.font.filter(|font| !font.trim().is_empty());
         self.font_size = self.font_size.filter(in_range(SMALLEST..=LARGEST));
         self.opacity = self.opacity.filter(|opacity| opacity.is_finite());
@@ -225,6 +232,9 @@ pub trait World {
     /// The family of a font that is named in another way, such as
     /// `JetBrainsMono-Regular`.
     fn family(&self, font: &str) -> Option<String>;
+    /// What the key that types this character types with Shift, on the keyboard
+    /// here; none to take an American one.
+    fn shifted(&self, key: char) -> Option<char>;
 }
 
 /// How large a file can be. iTerm2 keeps all its profiles in one.
@@ -233,16 +243,18 @@ const LARGEST_FILE: u64 = 16 << 20;
 const MOST_FILES: usize = 64;
 
 /// The computer the app runs on.
-pub struct Computer<G, F> {
+pub struct Computer<G, F, S> {
     /// Runs `gsettings`.
     pub gsettings: G,
     pub family: F,
+    pub shifted: S,
 }
 
-impl<G, F> World for Computer<G, F>
+impl<G, F, S> World for Computer<G, F, S>
 where
     G: Fn(&[&str]) -> Option<String>,
     F: Fn(&str) -> Option<String>,
+    S: Fn(char) -> Option<char>,
 {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
         // Not a pipe or a device, which may never end.
@@ -269,6 +281,10 @@ where
 
     fn family(&self, font: &str) -> Option<String> {
         (self.family)(font)
+    }
+
+    fn shifted(&self, key: char) -> Option<char> {
+        (self.shifted)(key)
     }
 }
 
@@ -311,15 +327,20 @@ pub fn find(places: &Places, world: &dyn World) -> Vec<Import> {
         Source::Foot => foot::find(places, world),
         Source::File => None,
     });
-    all.map(|import| import.told(places))
+    all.map(|import| import.told(places, world))
         .filter(|import| !import.is_empty())
         .collect()
 }
 
 /// What Ghostty is set to, alone.
 pub fn ghostty(places: &Places, world: &dyn World) -> Option<Import> {
-    let import = ghostty::find(places, world)?.told(places);
+    let import = ghostty::find(places, world)?.told(places, world);
     (!import.is_empty()).then_some(import)
+}
+
+/// The keys of a Ghostty that nobody has set to anything.
+pub fn plain_ghostty(places: &Places, world: &dyn World) -> Import {
+    ghostty::plain(places, world).told(places, world)
 }
 
 /// What a file has that the user chose, whichever of the kinds it is: a theme,
@@ -340,7 +361,7 @@ pub fn open(path: &str, places: &Places, world: &dyn World) -> Option<Import> {
     {
         theme.name = stem(path).into();
     }
-    let import = import.told(places);
+    let import = import.told(places, world);
     (!import.is_empty()).then_some(import)
 }
 

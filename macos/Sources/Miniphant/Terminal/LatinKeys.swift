@@ -56,14 +56,11 @@ final class LatinKeys {
         return event.modifierFlags.contains(.control) ? text.map(KeyLayout.chord) : text
     }
 
-    /// The character the key that types `character` types with shift.
-    func shifted(_ character: String) -> String? { layout?.shifted(character) }
-
     /// The character without shift of the key that types this one with it.
     func plain(of shifted: String) -> String? { layout?.plain(of: shifted) }
 
-    /// What ⌥ makes of a key in a text field, where the user's terminals have
-    /// it type at all.
+    /// What ⌥ makes of a key in a text field, where terminals have it type at
+    /// all.
     func typedWithOption(_ event: NSEvent) -> String? {
         let flags = event.modifierFlags
         guard let layout, flags.contains(.option), flags.isDisjoint(with: [.control, .command]),
@@ -83,7 +80,7 @@ final class LatinKeys {
 }
 
 /// A Latin keyboard layout of macOS.
-struct KeyLayout {
+struct KeyLayout: Sendable {
     /// e.g. `com.apple.keylayout.US`.
     private let id: String
     private let data: Data
@@ -181,6 +178,7 @@ struct KeyLayout {
         }
     }
 
+    /// The character the key that types this one types with shift.
     func shifted(_ character: String) -> String? {
         let code = Self.characters.first { text($0, shift: false) == character }
         return code.flatMap { text($0, shift: true) }

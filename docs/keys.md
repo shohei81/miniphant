@@ -337,10 +337,9 @@ While something is selected, motions extend it and operators take it. Besides th
 
 What you add to `[keys.terminal]` works in every mode, in an agent's text and in an
 editor too. Such a key must start with Ctrl, Alt, Command or Super, or a function
-key, and is best one no program wants. The apps start with the keys you bound to
-Ghostty's splits (`goto_split`, `new_split` and the like in its configuration), so
-the hands that know them find the same in Miniphant. What Ghostty binds by itself
-takes no key of the apps away: `<D-[>` leads back. Yours in this file win.
+key, and is best one no program wants. The keys another terminal works its splits
+with come here with [an import](#importing-from-another-terminal), so the hands that
+know them find the same in Miniphant.
 
 `window_keys = true` under `[terminal]` lets `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` move
 between windows from terminals, too. A program then no longer gets them: a shell
@@ -359,6 +358,10 @@ clears its screen with `<C-l>`.
 | `<D-e>` | `agent.chat` |  |
 | `<D-d>` `<D-S-d>` | `window.vsplit` `.split` |  |
 | `<D-w>` | `window.close` |  |
+| `<D-A-Left>` `<D-A-Right>` | `window.left` `.right` |  |
+| `<D-S-CR>` `<D-C-=>` | `window.zoom` `.equal` |  |
+| `<D-C-Left>` `<D-C-Right>` | `window.narrower` `.wider` |  |
+| `<D-C-Up>` `<D-C-Down>` | `window.shorter` `.taller` |  |
 | `<D-t>` `<D-S-w>` | `tab.new` `.close` |  |
 | `<D-{>` `<D-}>` | `tab.previous` `.next` |  |
 | `<D-[>` `<D-]>` | `jump.back` `.forward` |  |
@@ -775,11 +778,11 @@ vim = true                # Vim's modes in the composer and in the agents' own t
 view = "chat"             # or "terminal": how an agent opens
 
 [appearance]
-colors = "terminal"       # as your Ghostty configuration, "miniphant", or a theme
+colors = "miniphant"      # or a theme, by its name
 theme = "system"          # or "light", "dark"
-opacity = 1.0             # how solid the window is, from 0 to 1
-blur = 0                  # how far what is behind it is blurred; 20 is a good deal
-font = "Menlo"            # of terminals, code and texts
+opacity = 1.0             # how solid the window is, from 0 to 1, or { light = 1.0, dark = 0.85 }
+blur = 0                  # how far what is behind it is blurred, on a Mac; 20 is a good deal
+font = "Menlo"            # of terminals, code and texts; or several, "Menlo, IBM Plex Mono"
 font_size = 13            # in points
 sidebar = "left"          # or "right"
 
@@ -792,6 +795,12 @@ numbers = true            # line numbers
 
 [terminal]
 window_keys = false       # true: <C-h> <C-j> <C-k> <C-l> move between windows from terminals too
+cursor = "block"          # or "bar", "underline"; a program may ask for another
+cursor_blink = true
+option_as_alt = "auto"    # on a Mac: "left", "right", "both" or "off"
+line_height = 1.0         # times what the font has
+font_features = []        # such as ["-calt"] for a font without ligatures
+scrollback = 10000        # how many lines above the screen are kept
 
 [sound]                   # played when a session waits or is done; none by default
 waiting = "~/sounds/request.mp3"
@@ -840,8 +849,7 @@ in the panel that adds a machine stand on their buttons and cannot be moved.
 
 `:map`, `:nmap`, `:imap`, `:vmap` and `:tmap` take a key and what it does, as the file has
 it, until you quit: `:nmap <leader>x session.close`. Alone they list what there is and say of
-each whether it is a default, from the file, from Ghostty or from a `:map`. `:se` writes to the
-file instead.
+each whether it is a default, from the file or from a `:map`. `:se` writes to the file instead.
 
 ### Keys of before
 
@@ -865,20 +873,59 @@ does.
 
 ### Colours
 
-With `colors = "terminal"` the whole app, not only its terminals, takes the
-colours of your Ghostty configuration and its theme. Without one, or with
-`"miniphant"`, it has its own. A theme's name gives it that theme: `Tokyo
-Night`, `Catppuccin`, `Gruvbox`, `Rosé Pine`, `Everforest`, `Solarized`,
-`GitHub`, `One`, `Ayu`, `Kanagawa`, `Nord` or `Dracula`. `theme` then chooses
-between its light and its dark colours; Nord and Dracula have only dark ones.
-Hues of these themes that cannot be read on their ground, in terminals too, are
-made darker or lighter until they can. The colours of your own Ghostty
-configuration stay as they are in terminals.
+The whole app, not only its terminals, takes the colours of a theme. `"miniphant"` is
+its own. Others come with it: `Tokyo Night`, `Catppuccin`, `Gruvbox`, `Rosé Pine`,
+`Everforest`, `Solarized`, `GitHub`, `One`, `Ayu`, `Kanagawa`, `Nord` and `Dracula`.
+`theme` then chooses between its light and its dark colours; Nord and Dracula have only
+dark ones. `:colorscheme` and a space list them all, and the whole app wears each while
+you go through them: `Enter` keeps one, `Esc` goes back.
 
-`opacity`, `blur`, `font` and `font_size` are those of your Ghostty
-configuration while the file does not set them. Its opacity counts only while
-the app is light or dark as your Ghostty is: with a dark Ghostty that lets
-something through, a light theme here is solid. An `opacity` in this file always
-counts. When the window lets something through, the colours of the text, in
-terminals too, are made stronger, so that it can be read over a white window and
-over a black one.
+Hues of these themes that cannot be read on their ground, in terminals too, are made
+darker or lighter until they can. When the window lets something through, the colours of
+the text are made stronger, so that it can be read over a white window and over a black one.
+
+**A theme of your own** is a file in `~/.config/miniphant/themes`, called as the theme is:
+`Night Owl.toml` is `Night Owl`. It counts as soon as it is saved, and stands in the list
+before those of the app. In terminals its colours stay as they are.
+
+```toml
+[dark]                    # and [light]; one of the two is enough, and then counts for both
+background = "#1a1b26"
+foreground = "#c0caf5"
+cursor = "#c0caf5"        # this and the next three may be left out
+cursor_text = "#1a1b26"   # the character under the cursor
+selection = "#283457"
+selection_text = "#c0caf5"
+colors = [                # the sixteen of a terminal, first the normal, then the bright ones
+  "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+  "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+]
+```
+
+### Importing from another terminal
+
+`:Import`, or *Import from another terminal* in Settings › Appearance, lists the terminals of
+this computer that are set to something, each with its theme and font: Ghostty, iTerm2,
+Terminal, Alacritty, kitty, WezTerm, Ptyxis, GNOME Terminal, Konsole and foot. `Enter` shows
+what comes over, with a switch for each part, and what stays there because Miniphant has
+nothing like it. `Enter` once more brings it. `:Import kitty` goes there directly.
+
+*From a file…*, or `:Import ~/Downloads/Nord.itermcolors`, takes a theme or a configuration:
+`.itermcolors`, `.terminal`, base16 and base24, and those of Ghostty, Alacritty and kitty.
+
+| What | Becomes |
+| --- | --- |
+| The colours, light and dark | A theme of your own, such as `Ghostty Tokyo Night`, and `colors` |
+| Font and size, opacity, blur | `font`, `font_size`, `opacity`, `blur` |
+| Cursor, line height, font features, Option key, scrollback | The same under `[terminal]` |
+| The keys that work splits | The same in `[keys.terminal]` |
+
+All of it is yours from then on: lines of the file, each with `# from Ghostty` behind it, and
+a file in `themes`. What you change in the other terminal later changes nothing here until you
+import again. `:undo`, or *Undo* in the settings, takes the last import back as long as you
+have not changed the file since. Nothing in a configuration is run: of WezTerm's, which is a
+program, only what stands there plainly is read.
+
+Miniphant reads none of those files by itself, but on its first page, where it says what
+there is to import. Until 0.1.12 it wore what Ghostty was set to; whoever used it then finds
+that written into this file.

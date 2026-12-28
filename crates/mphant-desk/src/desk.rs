@@ -40,7 +40,7 @@ use crate::import::Import;
 use crate::key::{Key, capped, symbols, uncapped};
 use crate::keymap::{Keymap, Map};
 use crate::layout::{HEAD, Layout, Space};
-use crate::palette::TerminalLook;
+use crate::palette::UsualFont;
 use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
@@ -92,11 +92,9 @@ pub struct Desk {
     wanted_import: Option<String>,
     importing: Option<Importing>,
     imported: Option<Imported>,
-    terminal_look: TerminalLook,
+    usual_font: UsualFont,
     /// Where the configuration file is; empty until the app says so.
     config_file: String,
-    /// From the terminal's configuration.
-    always: Vec<(Key, String)>,
     keymap: Keymap,
     /// What `:map` and `:command` added, for as long as the app runs.
     mapped: Vec<Map>,
@@ -681,9 +679,8 @@ impl Desk {
             wanted_import: None,
             importing: None,
             imported: None,
-            terminal_look: TerminalLook::default(),
+            usual_font: UsualFont::default(),
             config_file: String::new(),
-            always: Vec::new(),
             keymap: Keymap::default(),
             mapped: Vec::new(),
             commanded: Vec::new(),
@@ -840,16 +837,8 @@ impl Desk {
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
 
-    /// Keys that work everywhere, with their commands, which the app found in
-    /// the terminal's own configuration. Those of the configuration file win.
-    /// A command there is none of is left out.
-    pub fn set_always(&mut self, keys: &[(Key, String)]) {
-        self.always = keys.to_vec();
-        self.map_keys();
-    }
-
     fn map_keys(&mut self) {
-        self.keymap = Keymap::new(&self.config, &self.always, &self.mapped, self.mac);
+        self.keymap = Keymap::new(&self.config, &self.mapped, self.mac);
         self.sequence = None;
         self.write_help();
     }

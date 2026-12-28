@@ -55,12 +55,21 @@ fn computer() -> impl World {
         },
         // Fonts are named by their families here.
         family: |_: &str| None,
+        shifted: |_: char| None,
     }
 }
 
 /// What there is on this computer. Runs programs: not on the main thread.
 pub fn find() -> Vec<Import> {
     import::find(&places(), &computer())
+}
+
+/// What Ghostty is set to, or what keys it has where nobody has set anything.
+/// Slow only where the host of a Flatpak has to be asked for it.
+pub fn ghostty() -> Option<Import> {
+    let places = places();
+    import::ghostty(&places, &computer())
+        .or_else(|| host::find("ghostty").map(|_| import::plain_ghostty(&places, &computer())))
 }
 
 /// What a file has that the user chose.

@@ -2,7 +2,7 @@
 //! Application Support after the others, and the files they name.
 
 use super::text::{color, settings, switch, unquoted};
-use super::{Colors, Files, Import, Places, Source, World, keys, one_sided, two_sided};
+use super::{Colors, Files, Import, Places, Source, World, keys, two_sided};
 use crate::TerminalColors;
 use crate::config::{Cursor, MOST_LINES, OptionAsAlt, is_feature};
 use crate::key::Key;
@@ -41,6 +41,10 @@ pub fn find(places: &Places, world: &dyn World) -> Option<Import> {
     }
     let all: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
     Some(read(&all.join("\n"), &from, places, world))
+}
+
+pub fn plain(places: &Places, world: &dyn World) -> Import {
+    read("", "", places, world)
 }
 
 fn included(text: &str, file: &str, places: &Places) -> Vec<String> {
@@ -178,15 +182,17 @@ fn read(text: &str, from: &str, places: &Places, world: &dyn World) -> Import {
         })
     };
     import.theme = match (wear(&light_text), wear(&dark_text)) {
-        (Some(one), Some(other)) => {
-            let name = if light == dark {
-                dark.to_string()
-            } else {
-                format!("{light} + {dark}")
+        (None, None) => None,
+        (one, other) => {
+            let name = match (&light_text, &dark_text) {
+                (Some(_), Some(_)) if light != dark => format!("{light} + {dark}"),
+                (None, _) => dark.to_string(),
+                _ => light.to_string(),
             };
+            // Of a pair of which one is nowhere, Ghostty shows its own there.
+            let [one, other] = [one, other].map(|side| side.unwrap_or_else(|| own.clone()));
             Some(two_sided(&name, one, other))
         }
-        (one, other) => one.or(other).map(|colors| one_sided(light, colors)),
     };
     if places.mac {
         return import;

@@ -114,8 +114,6 @@ pub(crate) enum Origin {
     Default,
     /// It was a default before.
     Before,
-    /// The terminal's configuration.
-    Terminal,
     File,
     /// `:map`, for as long as the app runs.
     Line,
@@ -164,8 +162,7 @@ pub(crate) type Map = (Table, Vec<Key>, Does);
 
 impl Keymap {
     /// The configuration over the defaults, and over it what was mapped since.
-    /// `found` are the keys the app found in the terminal's configuration.
-    pub fn new(config: &Config, found: &[(Key, String)], mapped: &[Map], mac: bool) -> Self {
+    pub fn new(config: &Config, mapped: &[Map], mac: bool) -> Self {
         let leader = config.leader;
         let mut own: Vec<(Table, Bind)> = Vec::new();
         let from_file = config.keys.iter().map(|map| (map, Origin::File));
@@ -180,16 +177,6 @@ impl Keymap {
             };
             own.push((*table, bind));
         }
-        let found: Vec<Bind> = found
-            .iter()
-            .filter_map(|(key, name)| {
-                Some(Bind {
-                    keys: vec![key.canonical()],
-                    does: Does::Command(command::find(name)?.name),
-                    from: Origin::Terminal,
-                })
-            })
-            .collect();
         let defaults = defaults(leader, config.options.window_keys, mac);
         let old = binds(command::OLD, leader, Origin::Before);
         let is_taken = |table: Table, keys: &[Key]| {
@@ -210,11 +197,6 @@ impl Keymap {
                         && !hides(at, &bind.keys)
                 });
                 place.extend(own.map(|(_, bind)| bind.clone()));
-            }
-            if tables.contains(&Table::Terminal) {
-                let free = found.iter();
-                let free = free.filter(|bind| !hides(tables.len(), &bind.keys));
-                place.extend(free.cloned());
             }
             // `d` ends what is selected, and does not wait for `dd`.
             let mut selecting: Vec<Vec<Key>> = Vec::new();
@@ -245,10 +227,6 @@ impl Keymap {
         let tables = Table::ALL.into_iter().map(|table| {
             let mine = own.iter().filter(|(other, _)| *other == table);
             let mut binds: Vec<Bind> = mine.map(|(_, bind)| bind.clone()).collect();
-            if table == Table::Terminal {
-                let free = found.iter().filter(|bind| !is_taken(table, &bind.keys));
-                binds.extend(free.cloned());
-            }
             let all = defaults.iter().filter(|(other, _)| *other == table);
             let free = all.filter(|(_, bind)| !is_taken(table, &bind.keys));
             binds.extend(free.map(|(_, bind)| bind.clone()));

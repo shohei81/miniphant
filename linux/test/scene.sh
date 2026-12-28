@@ -3,7 +3,7 @@
 # starts a session, splits, reads, searches; checks what reached the agent
 # and what did not, and what a screen reader is told; and leaves a photograph
 # of each step in linux/target/scene. `scene.sh dark` does it in the dark
-# theme, `scene.sh tokyo` in the colours of a Ghostty configuration.
+# theme, `scene.sh tokyo` in a theme of the user's own.
 set -eu
 cd "$(dirname "$0")/.."
 out=$PWD/target/scene${1:+-$1}
@@ -20,6 +20,7 @@ shows "the agents have answered" "Claude Max"
 key space f c
 sleep 0.5
 key Escape
+other_terminals
 
 # A new session: the folder is found by a few letters.
 key space a n

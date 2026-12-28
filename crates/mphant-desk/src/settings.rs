@@ -1,15 +1,15 @@
 //! The settings as both apps show them: pages, groups and rows, with what each
-//! is now and where that comes from. What a user changes is written into the
+//! is now. What a user changes is written into the
 //! configuration file, one setting at a time ([`crate::Desk::set_setting`]).
 
 use std::borrow::Cow;
 
 use crate::config::{
-    Colors, Config, Cursor, Hints, LARGEST, LOWEST, OptionAsAlt, Options, Problem, SMALLEST,
-    TALLEST, Theme,
+    Colors, Config, Cursor, Hints, LARGEST, LOWEST, Opacity, OptionAsAlt, Options, Problem,
+    SMALLEST, TALLEST, Theme,
 };
 use crate::key::{self, Key, symbols};
-use crate::palette::{self, TerminalLook, their_opacity};
+use crate::palette::{self, UsualFont};
 use crate::themes::{self, ThemeChoice, Themes};
 
 /// All settings that are in the file.
@@ -57,9 +57,6 @@ pub struct Setting {
     pub default: SettingValue,
     /// The file sets it: only then can it be reset.
     pub set: bool,
-    /// Where the value comes from when neither the file nor the app decides,
-    /// e.g. `From Ghostty`.
-    pub source: Option<String>,
     /// What is wrong with what the file says of it.
     pub problem: Option<String>,
 }
@@ -219,7 +216,7 @@ pub(crate) struct Now<'a> {
     /// The config's own, or with what is tried out.
     pub options: &'a Options,
     pub themes: &'a Themes,
-    pub terminal: &'a TerminalLook,
+    pub usual: &'a UsualFont,
     /// What the file sets.
     pub is_set: &'a dyn Fn(&str) -> bool,
     pub problems: &'a [Problem],
@@ -268,25 +265,26 @@ impl Now<'_> {
         let options = self.options;
         let own = value(options, self.config.leader, spec.key);
         let first = Config::default();
-        let (from_terminal, source) = self.their_value(spec.key);
-        let default = from_terminal
-            .clone()
-            .or_else(|| value(&first.options, first.leader, spec.key))
-            .unwrap_or_else(|| without(spec.key, self.mac));
-        let is_theirs = own.is_none() && from_terminal.is_some();
+        let default =
+            value(&first.options, first.leader, spec.key).unwrap_or_else(|| self.without(spec.key));
         let value = own.unwrap_or_else(|| default.clone());
         let kind = self.kind(spec.key);
+        let Opacity { light, dark } = options.opacity;
+        let detail = if spec.key == "appearance.opacity" && light != dark {
+            ("While light / while dark", "ライトのとき / ダークのとき")
+        } else {
+            spec.detail
+        };
         Setting {
             key: spec.key.into(),
             icon: spec.icon.into(),
             title: self.tr(spec.title).into(),
-            detail: self.tr(spec.detail).into(),
+            detail: self.tr(detail).into(),
             shown: self.shown(spec.key, &kind, &value),
             kind,
             value,
             default,
             set: (self.is_set)(spec.key),
-            source: is_theirs.then(|| self.tr(source).into()),
             problem: self
                 .problems
                 .iter()
@@ -295,32 +293,16 @@ impl Now<'_> {
         }
     }
 
-    /// What the user's terminal says of it, and in which words that is told.
-    /// Its opacity may count only while the app is dark, or only while it is
-    /// light.
-    fn their_value(&self, key: &str) -> (Option<SettingValue>, Words) {
-        const ALWAYS: Words = ("From Ghostty", "Ghosttyの設定");
-        let value = value_of_terminal(self.terminal, key);
-        if key != "appearance.opacity" {
-            return (value, ALWAYS);
-        }
-        let counts = |dark| their_opacity(self.options, self.themes, self.terminal, dark).is_some();
-        let (light, dark) = match self.options.theme {
-            Theme::System => (counts(false), counts(true)),
-            Theme::Light => (counts(false), counts(false)),
-            Theme::Dark => (counts(true), counts(true)),
-        };
-        match (light, dark) {
-            (true, true) => (value, ALWAYS),
-            (true, false) => (
-                value,
-                ("From Ghostty, while light", "Ghosttyの設定（ライトのとき）"),
-            ),
-            (false, true) => (
-                value,
-                ("From Ghostty, while dark", "Ghosttyの設定（ダークのとき）"),
-            ),
-            (false, false) => (None, ALWAYS),
+    /// What it is when nobody decides.
+    fn without(&self, key: &str) -> SettingValue {
+        match key {
+            "terminal.cursor_blink" => SettingValue::Bool(true),
+            "terminal.scrollback" => {
+                SettingValue::Number(if self.mac { 50_000.0 } else { 10_000.0 })
+            }
+            "appearance.font" => SettingValue::some(self.usual.family.as_deref()),
+            "appearance.font_size" => SettingValue::Number(self.usual.size),
+            _ => SettingValue::Nothing,
         }
     }
 
@@ -416,14 +398,7 @@ impl Now<'_> {
                 colors: colors.clone(),
                 ..self.options.clone()
             };
-            crate::Swatch::of(&palette::colors(&options, self.themes, self.terminal, dark))
-        };
-        let choice = |value: &str, name: Words, colors: Colors| ThemeChoice {
-            value: value.into(),
-            name: self.tr(name).into(),
-            light: Some(swatch(&colors, false)),
-            dark: Some(swatch(&colors, true)),
-            apart: false,
+            crate::Swatch::of(&palette::colors(&options, self.themes, dark))
         };
         let family = |name: &str, light: bool, dark: bool, apart: bool| {
             let colors = Colors::Family(name.into());
@@ -435,14 +410,13 @@ impl Now<'_> {
                 apart,
             }
         };
-        let first = [
-            choice(
-                "terminal",
-                ("Your Ghostty theme", "Ghosttyのテーマ"),
-                Colors::Terminal,
-            ),
-            choice("miniphant", ("Miniphant", "Miniphant"), Colors::Own),
-        ];
+        let miniphant = ThemeChoice {
+            value: "miniphant".into(),
+            name: "Miniphant".into(),
+            light: Some(swatch(&Colors::Own, false)),
+            dark: Some(swatch(&Colors::Own, true)),
+            apart: false,
+        };
         let own = self.themes.own().iter().enumerate();
         let own = own.map(|(at, theme)| {
             family(
@@ -457,7 +431,10 @@ impl Now<'_> {
         let shipped = shipped.enumerate();
         let shipped =
             shipped.map(|(at, one)| family(one.name, one.has(false), one.has(true), at == 0));
-        first.into_iter().chain(own).chain(shipped).collect()
+        std::iter::once(miniphant)
+            .chain(own)
+            .chain(shipped)
+            .collect()
     }
 
     fn shown(&self, key: &str, kind: &SettingKind, value: &SettingValue) -> String {
@@ -467,7 +444,15 @@ impl Now<'_> {
             (_, SettingValue::Bool(true)) => self.tr(("On", "オン")).into(),
             (_, SettingValue::Bool(false)) => self.tr(("Off", "オフ")).into(),
             (_, SettingValue::Number(number)) => match key {
-                "appearance.opacity" => format!("{:.0}%", number * 100.0),
+                "appearance.opacity" => {
+                    let percent = |part: f64| format!("{:.0}%", part * 100.0);
+                    let Opacity { light, dark } = self.options.opacity;
+                    if light == dark {
+                        percent(light)
+                    } else {
+                        format!("{} / {}", percent(light), percent(dark))
+                    }
+                }
                 "hint_ms" => format!("{number}{}", self.tr((" ms", "ミリ秒"))),
                 // Without what the steps add up to.
                 "terminal.line_height" => ((number * 100.0).round() / 100.0).to_string(),
@@ -527,7 +512,6 @@ fn value(options: &Options, leader: Key, key: &str) -> Option<SettingValue> {
         "sound.waiting" => SettingValue::some(options.sound_waiting.as_deref()),
         "sound.done" => SettingValue::some(options.sound_done.as_deref()),
         "appearance.colors" => SettingValue::text(match &options.colors {
-            Colors::Terminal => "terminal",
             Colors::Own => "miniphant",
             Colors::Family(name) => name,
         }),
@@ -537,34 +521,12 @@ fn value(options: &Options, leader: Key, key: &str) -> Option<SettingValue> {
             Theme::Dark => "dark",
         }),
         "appearance.sidebar" => either(options.sidebar_right, "right", "left"),
-        "appearance.opacity" => SettingValue::Number(options.opacity?),
-        "appearance.blur" => SettingValue::Number(options.blur?.into()),
+        "appearance.opacity" => SettingValue::Number(options.opacity.light),
+        "appearance.blur" => SettingValue::Number(options.blur.into()),
         "appearance.font" => SettingValue::text(options.font.as_deref()?),
         "appearance.font_size" => SettingValue::Number(options.font_size?),
         _ => return None,
     })
-}
-
-fn value_of_terminal(terminal: &TerminalLook, key: &str) -> Option<SettingValue> {
-    Some(match key {
-        "appearance.opacity" => SettingValue::Number(terminal.opacity?),
-        "appearance.blur" => SettingValue::Number(terminal.blur?.into()),
-        "appearance.font" => SettingValue::text(terminal.font.as_deref()?),
-        "appearance.font_size" => SettingValue::Number(terminal.font_size?),
-        _ => return None,
-    })
-}
-
-/// What it is when nobody decides.
-fn without(key: &str, mac: bool) -> SettingValue {
-    match key {
-        "appearance.opacity" => SettingValue::Number(1.0),
-        "appearance.blur" => SettingValue::Number(0.0),
-        "terminal.cursor_blink" => SettingValue::Bool(true),
-        "terminal.scrollback" => SettingValue::Number(if mac { 50_000.0 } else { 10_000.0 }),
-        "appearance.font_size" => SettingValue::Number(crate::palette::FONT_SIZE),
-        _ => SettingValue::Nothing,
-    }
 }
 
 impl Setting {

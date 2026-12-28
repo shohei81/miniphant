@@ -54,7 +54,6 @@ import Testing
     let plain = try #require(LatinKeys.shared.text(UInt16(kVK_ANSI_W), shift: false))
     let shifted = try #require(LatinKeys.shared.text(UInt16(kVK_ANSI_W), shift: true))
     #expect(plain.uppercased() == shifted)
-    #expect(LatinKeys.shared.shifted(plain) == shifted)
     #expect(
         try press(kVK_ANSI_W, [.control, .shift])
             == DeskKey(code: .char(shifted), ctrl: true, alt: false, shift: false, cmd: false))

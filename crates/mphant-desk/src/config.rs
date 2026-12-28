@@ -11,11 +11,11 @@
 //! view = "chat"             # or "terminal": how an agent opens
 //!
 //! [appearance]
-//! colors = "terminal"       # your terminal's theme, "miniphant", or a theme's name
+//! colors = "miniphant"      # or a theme's name: one of the app's, or a file of the folder themes
 //! theme = "system"          # or "light", "dark"
-//! opacity = 1.0             # these four are your terminal's while they are not set
-//! blur = 20
-//! font = "monospace"
+//! opacity = 1.0             # or { light = 1.0, dark = 0.85 }
+//! blur = 0
+//! font = "monospace"        # or several, "JetBrains Mono, IBM Plex Mono"
 //! font_size = 13
 //! sidebar = "left"          # or "right"
 //!
@@ -90,13 +90,12 @@ pub struct Options {
     pub sound_done: Option<String>,
     pub colors: Colors,
     pub theme: Theme,
-    /// Of the window's ground, up to 1. None where the user's terminal
-    /// decides, as for the next three: [`crate::Desk::look`] has what counts.
-    pub opacity: Option<f64>,
-    /// How far what is behind the ground is blurred, as Ghostty counts it; 0
-    /// for not at all.
-    pub blur: Option<u32>,
-    /// The family of everything monospaced.
+    pub opacity: Opacity,
+    /// How far what is behind the ground is blurred; 0 for not at all.
+    pub blur: u32,
+    /// The family of everything monospaced, or several with commas between
+    /// them: what the first lacks is drawn with the next. None as it is usual on
+    /// the system, as for the size: [`crate::Desk::look`] has what counts.
     pub font: Option<String>,
     /// In points.
     pub font_size: Option<f64>,
@@ -137,13 +136,61 @@ pub enum OptionAsAlt {
     Off,
 }
 
+/// How solid the window's ground is, up to 1, while the app is light and while
+/// it is dark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Opacity {
+    pub light: f64,
+    pub dark: f64,
+}
+
+impl Opacity {
+    pub(crate) const SOLID: Self = Self::both(1.0);
+
+    pub(crate) const fn both(opacity: f64) -> Self {
+        Self {
+            light: opacity,
+            dark: opacity,
+        }
+    }
+
+    pub(crate) fn of(self, dark: bool) -> f64 {
+        if dark { self.dark } else { self.light }
+    }
+
+    /// As the file has it.
+    pub(crate) fn written(self) -> String {
+        let Self { light, dark } = self;
+        if light == dark {
+            light.to_string()
+        } else {
+            format!("{{ light = {light:?}, dark = {dark:?} }}")
+        }
+    }
+
+    /// A number, or one for each; what is not named is solid.
+    fn read(value: &Value) -> Option<Self> {
+        let one = |value: &Value| number(value).filter(|part| (0.0..=1.0).contains(part));
+        let Value::Table(table) = value else {
+            return one(value).map(Self::both);
+        };
+        let mut read = Self::SOLID;
+        for (side, value) in table {
+            match side.as_str() {
+                "light" => read.light = one(value)?,
+                "dark" => read.dark = one(value)?,
+                _ => return None,
+            }
+        }
+        Some(read)
+    }
+}
+
 /// Which colours the apps and their terminals have.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Colors {
-    /// Those of the user's terminal when it has a theme, else the app's own.
-    #[default]
-    Terminal,
     /// Miniphant's own.
+    #[default]
     Own,
     /// A family of themes by its name: one of the user's own, or one that ships
     /// with the apps.
@@ -182,10 +229,10 @@ impl Default for Options {
             window_keys: false,
             sound_waiting: None,
             sound_done: None,
-            colors: Colors::Terminal,
+            colors: Colors::Own,
             theme: Theme::System,
-            opacity: None,
-            blur: None,
+            opacity: Opacity::SOLID,
+            blur: 0,
             font: None,
             font_size: None,
             sidebar_right: false,
@@ -505,8 +552,13 @@ impl Reader<'_> {
                 _ => self.wrong(name, "\"terminal\" or \"chat\"", "\"terminal\"か\"chat\""),
             },
             ("appearance.colors", value) => match value.as_str() {
-                Some("terminal") => options.colors = Colors::Terminal,
                 Some("miniphant") => options.colors = Colors::Own,
+                // What the app wore of itself before it had files of its own.
+                Some("terminal") => self.problem_of(
+                    name,
+                    ":Import brings the theme of your terminal, in place of “terminal”.".into(),
+                    ":Import で使っているターミナルのテーマを取り込めます。「terminal」の代わりに名前が入ります。".into(),
+                ),
                 Some(theme) => match (self.themes.name(theme), self.themes.broken(theme)) {
                     (Some(known), None) => options.colors = Colors::Family(known.into()),
                     // As it was before the mistake.
@@ -526,18 +578,20 @@ impl Reader<'_> {
                 },
                 None => self.wrong(
                     name,
-                    "\"terminal\", \"miniphant\" or the name of a theme",
-                    "\"terminal\"、\"miniphant\"、テーマの名前のどれか",
+                    "\"miniphant\" or the name of a theme",
+                    "\"miniphant\"かテーマの名前",
                 ),
             },
-            ("appearance.opacity", value) => match number(value) {
-                Some(opacity) if (0.0..=1.0).contains(&opacity) => {
-                    options.opacity = Some(opacity);
-                }
-                _ => self.wrong(name, "a number from 0 to 1", "0から1までの数"),
+            ("appearance.opacity", value) => match Opacity::read(value) {
+                Some(opacity) => options.opacity = opacity,
+                None => self.wrong(
+                    name,
+                    "a number from 0 to 1, or { light = 1.0, dark = 0.85 }",
+                    "0から1までの数か、{ light = 1.0, dark = 0.85 } の形",
+                ),
             },
             ("appearance.blur", value) => match value.as_integer() {
-                Some(radius @ 0..=100) => options.blur = Some(radius as u32),
+                Some(radius @ 0..=100) => options.blur = radius as u32,
                 _ => self.wrong(name, "a whole number up to 100", "100までの整数"),
             },
             ("appearance.font", Value::String(family)) => {
@@ -887,8 +941,8 @@ mod tests {
                 sound_done: None,
                 colors: Colors::Family("Rosé Pine".into()),
                 theme: Theme::Dark,
-                opacity: Some(0.85),
-                blur: Some(20),
+                opacity: Opacity::both(0.85),
+                blur: 20,
                 font: Some("PlemolJP".into()),
                 font_size: Some(13.0),
                 sidebar_right: true,
@@ -941,8 +995,8 @@ mod tests {
         let others = Options {
             sound_waiting: None,
             sound_done: None,
-            opacity: None,
-            blur: None,
+            opacity: Opacity::SOLID,
+            blur: 0,
             font: None,
             font_size: None,
             cursor_blink: None,

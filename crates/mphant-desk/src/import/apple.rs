@@ -159,8 +159,9 @@ fn pressed(written: &str) -> Option<Key> {
         0xD => Code::Enter,
         0x9 => Code::Tab,
         character => {
-            let typed = char::from_u32(character).filter(|c| !c.is_control())?;
-            return keys::named(&typed.to_string(), key);
+            // The one that Shift makes of the key.
+            key.shift = false;
+            Code::Char(char::from_u32(character).filter(|c| !c.is_control())?)
         }
     };
     Some(key)

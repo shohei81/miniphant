@@ -79,7 +79,7 @@ struct Theme: Hashable, Sendable {
     }
 
     init(_ look: DeskLook) {
-        self.init(look.colors, look.palette, mono: MonoFont(family: look.font))
+        self.init(look.colors, look.palette, mono: MonoFont(families: Look.families(look.font)))
     }
 
     private init(_ colors: TerminalColors, _ palette: ColorPalette, mono: MonoFont) {
@@ -123,11 +123,25 @@ extension Color {
     }
 }
 
-/// The font of everything monospaced: the one of the user's terminals.
+/// The font of everything monospaced: the one of the terminals.
 struct MonoFont: Hashable, Sendable {
     /// A family; the system's own when nil.
     var family: String?
     var size: CGFloat = 12
+
+    init(family: String? = nil, size: CGFloat = 12) {
+        self.family = family
+        self.size = size
+    }
+
+    /// The first of them that the system has.
+    init(families: [String]) {
+        let has = { (family: String) in
+            NSFont(descriptor: .init(fontAttributes: [.family: family]), size: 12)?.familyName
+                == family
+        }
+        self.init(family: families.count > 1 ? families.first(where: has) : families.first)
+    }
 
     /// The same font at another size, for key caps and code between words.
     func sized(_ size: CGFloat) -> MonoFont { MonoFont(family: family, size: size) }

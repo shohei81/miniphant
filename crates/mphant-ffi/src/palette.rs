@@ -85,24 +85,3 @@ pub struct ThemeFamily {
 pub fn theme_families() -> Vec<ThemeFamily> {
     mphant_desk::theme_families()
 }
-
-/// Implemented by the app: finds Ghostty's theme files.
-#[cfg(feature = "desktop")]
-#[uniffi::export(with_foreign)]
-pub trait ThemeSource: Send + Sync {
-    /// The text of the theme with this name or path; none when there is
-    /// none.
-    fn theme(&self, name: String) -> Option<String>;
-}
-
-/// The colours the user's Ghostty configuration, as text, gives a terminal;
-/// none when it names none.
-#[cfg(feature = "desktop")]
-#[uniffi::export]
-pub fn ghostty_colors(
-    config: String,
-    themes: std::sync::Arc<dyn ThemeSource>,
-    dark: bool,
-) -> Option<TerminalColors> {
-    palette::ghostty(&config, |name| themes.theme(name.to_owned()), dark)
-}

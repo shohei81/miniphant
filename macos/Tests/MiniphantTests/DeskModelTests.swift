@@ -160,11 +160,21 @@ private struct App {
     var desk: DeskModel { model.desk }
     var machine: HubSession { model.machines[0] }
 
-    init(localNetwork: LocalNetworkPermission = .system) async throws {
+    /// `ghostty` is what that is set to where the app was used before.
+    init(localNetwork: LocalNetworkPermission = .system, ghostty: String? = nil) async throws {
         // The user's own logins and settings are not for a test.
         setenv("CFFIXED_USER_HOME", home.path, 1)
         setenv("XDG_CONFIG_HOME", home.appending(path: ".config").path, 1)
-        for key in ["desk", "machines"] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in ["desk", "machines", "ownLook"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        if let ghostty {
+            let folder = home.appending(path: ".config/ghostty")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try ghostty.write(
+                to: folder.appending(path: "config"), atomically: true, encoding: .utf8)
+            UserDefaults.standard.set("{}", forKey: "desk")
+        }
         _ = NSApplication.shared
         model = AppModel(
             localNetwork: localNetwork,
@@ -272,6 +282,30 @@ private func agent(_ id: String) -> Session {
     #expect(desk.shown.status.message?.text == StartingHub.refusal)
     #expect(app.hub.removed.withLock { $0 } == ["7"])
     #expect(desk.shown.windows.first?.view.session?.session == "7")
+}
+
+/// It wore what Ghostty was set to of itself, and goes on looking so.
+@MainActor
+@Test func oneWhoHadTheAppKeepsTheLookOfHisGhostty() async throws {
+    let app = try await App(ghostty: "background = #123456\nforeground = #ffffff\nfont-size = 15\n")
+    defer { app.close() }
+    let desk = app.desk
+    #expect(desk.options.colors == .family("Ghostty"))
+    #expect(desk.options.fontSize == 15)
+    let written = desk.config.read()
+    #expect(written.contains("font_size = 15  # from Ghostty"))
+    #expect(desk.config.themes.map(\.name) == ["Ghostty"])
+    #expect(UserDefaults.standard.bool(forKey: "ownLook"))
+    #expect(desk.shown.status.message != nil)
+}
+
+@MainActor
+@Test func aNewOneTakesNothingOfItself() async throws {
+    let app = try await App()
+    defer { app.close() }
+    #expect(app.desk.options.colors == .own)
+    #expect(app.desk.config.read() == "")
+    #expect(UserDefaults.standard.bool(forKey: "ownLook"))
 }
 
 @MainActor

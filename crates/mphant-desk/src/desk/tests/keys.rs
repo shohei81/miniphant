@@ -249,10 +249,8 @@ fn the_keys_for_everywhere_work_everywhere() {
         Typing::Normal,
     ] {
         let mut app = App::on(mac("1"), typing);
-        app.desk.set_always(&[
-            (key::parse("cmd+d").unwrap()[0], "window.vsplit".into()),
-            (key::parse("cmd+x").unwrap()[0], "no.such".into()),
-        ]);
+        app.desk
+            .configure("[keys.terminal]\n\"cmd+d\" = \"window.vsplit\"\n");
         app.keys("cmd+x");
         assert_eq!(app.got(), "1: <D-x>");
         app.keys("cmd+d");
@@ -269,7 +267,7 @@ fn a_key_for_everywhere_waits_its_turn_after_escape() {
         split: true,
     });
     app.desk
-        .set_always(&[(key::parse("cmd+h").unwrap()[0], "window.left".into())]);
+        .configure("[keys.terminal]\n\"cmd+h\" = \"window.left\"\n");
     app.keys("cmd+h");
     app.keys("<Esc>x");
     app.keys("cmd+h");
@@ -279,12 +277,9 @@ fn a_key_for_everywhere_waits_its_turn_after_escape() {
 }
 
 #[test]
-fn the_configuration_wins_over_the_terminals_keys() {
+fn the_configuration_wins_over_the_keys_of_a_mac() {
     let mut app = App::on(mac("1"), Typing::Insert);
-    app.desk.set_always(&[
-        (key::parse("cmd+d").unwrap()[0], "window.vsplit".into()),
-        (key::parse("cmd+e").unwrap()[0], "window.vsplit".into()),
-    ]);
+    app.desk.set_symbols(true);
     let problems = app
         .desk
         .configure("[keys.always]\n\"cmd+d\" = \"tab.new\"\n\"cmd+e\" = \"\"\n");

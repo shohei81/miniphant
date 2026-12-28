@@ -560,7 +560,7 @@ mod tests {
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(choices.len(), ALL.len() + 2);
+            assert_eq!(choices.len(), ALL.len() + 1);
             for choice in choices {
                 let value = SettingValue::Text(choice.value.clone());
                 desk.preview_setting("appearance.colors", value);

@@ -47,7 +47,6 @@ use crate::desk::status::StatusBar;
 use crate::desk::tabs::TabBar;
 use crate::desk::theme;
 use crate::form::Form;
-use crate::ghostty::Ghostty;
 use crate::hub::Envelope;
 use crate::input::Input;
 use crate::l10n::{japanese, tr};
@@ -56,7 +55,7 @@ use crate::notify::{self, Target};
 use crate::panes::Area;
 use crate::terminal::{Manner, Metrics};
 use crate::welcome::Welcome;
-use crate::{actions, config, settings, sidebar, store, widgets};
+use crate::{actions, config, import, settings, sidebar, store, widgets};
 use here::Here;
 use keyboard::{Held, Retyping};
 use windows::{Pane, SessionPane};
@@ -265,8 +264,8 @@ pub struct App {
     colors: RefCell<TerminalColors>,
     /// Of the ground.
     opacity: Cell<f64>,
-    /// What the user set for Ghostty, if they have it.
-    ghostty: RefCell<Option<Ghostty>>,
+    /// [`store::Saved::own_look`].
+    own_look: Cell<bool>,
     /// The pictures that were sent, in small, by their paths.
     thumbnails: RefCell<HashMap<(SessionRef, String), gtk::gdk::Texture>>,
     /// The windows on show that are no session's.
@@ -330,6 +329,7 @@ pub struct App {
 impl App {
     pub fn new(app: &adw::Application, rt: tokio::runtime::Handle) -> Rc<Self> {
         let saved = store::load();
+        let was_used = saved.was_used();
         let (width, height) = saved.size.unwrap_or((1180, 760));
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -387,7 +387,7 @@ impl App {
             ))),
             colors: RefCell::new(palette::own(false)),
             opacity: Cell::new(1.0),
-            ghostty: RefCell::new(None),
+            own_look: Cell::new(saved.own_look),
             thumbnails: RefCell::default(),
             panes: RefCell::default(),
             starts: RefCell::default(),
@@ -421,6 +421,11 @@ impl App {
         });
         this.read_config();
         this.build();
+        if !was_used {
+            this.own_look.set(true);
+        } else if !this.own_look.get() {
+            this.adopt();
+        }
         actions::install(&this);
         this.watch_config();
         // Events from every hub, applied in order on the main loop.
@@ -1179,14 +1184,9 @@ impl App {
         self.changed();
     }
 
-    /// Reads the configuration file, and the keys of the user's terminal,
-    /// over which it wins.
+    /// Reads the configuration file.
     fn read_config(self: &Rc<Self>) {
         self.written.take();
-        match Ghostty::configured() {
-            Some(ghostty) => self.use_ghostty(Some(ghostty)),
-            None => self.look_for_ghostty(),
-        }
         self.read_themes();
         let problems = match config::read() {
             Ok(text) => {
@@ -1246,26 +1246,19 @@ impl App {
         self.watching.replace(watching);
     }
 
-    /// Asks whether there is a Ghostty that nobody configured, whose own keys
-    /// count. The window does not wait for it: a Flatpak has to ask the host.
-    fn look_for_ghostty(self: &Rc<Self>) {
-        let found = self.rt.spawn_blocking(Ghostty::find);
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            if let (Ok(ghostty), Some(app)) = (found.await, weak.upgrade())
-                && *app.ghostty.borrow() != ghostty
-            {
-                app.use_ghostty(ghostty);
-                app.commands.replace(app.desk.borrow().commands());
-                app.dress();
-            }
-        });
-    }
-
-    fn use_ghostty(&self, ghostty: Option<Ghostty>) {
-        let keys = ghostty.as_ref().map(|ghostty| &ghostty.split_keys[..]);
-        self.desk.borrow_mut().set_always(keys.unwrap_or_default());
-        self.ghostty.replace(ghostty);
+    /// Once, where the app was used before it had a look of its own: writes down
+    /// what it wore of Ghostty's configuration until then.
+    fn adopt(self: &Rc<Self>) {
+        let Some(response) = self.desk.borrow_mut().adopt(import::ghostty()) else {
+            return;
+        };
+        let writes = |effect: &Effect| matches!(effect, Effect::WriteConfig(_));
+        let writes = response.effects.iter().any(writes);
+        self.respond(response);
+        if !writes || self.written.borrow().is_some() {
+            self.own_look.set(true);
+            self.save();
+        }
     }
 
     // MARK: - The settings of the configuration file
@@ -1348,17 +1341,6 @@ impl App {
         self.awaited.borrow().as_deref() == Some(key)
     }
 
-    /// Whether a font setting is the desktop's: Ghostty says nothing of it.
-    pub fn is_the_desktops(&self, key: &str) -> bool {
-        let ghostty = self.ghostty.borrow();
-        let look = ghostty.as_ref().map(|ghostty| &ghostty.look);
-        match key {
-            "appearance.font" => look.is_none_or(|look| look.font.is_none()),
-            "appearance.font_size" => look.is_none_or(|look| look.font_size.is_none()),
-            _ => false,
-        }
-    }
-
     pub fn set_tells(self: &Rc<Self>, tells: Tells) {
         self.state.borrow_mut().tells = tells;
         self.save();
@@ -1377,15 +1359,10 @@ impl App {
             mphant_desk::config::Theme::Dark => adw::ColorScheme::ForceDark,
         });
         let own = FontDescription::from_string(&look.monospace_font_name());
-        let ghostty = |ghostty: &Ghostty| ghostty.look.clone();
-        let terminal = self.ghostty.borrow().as_ref().map(ghostty);
-        let mut terminal = terminal.unwrap_or_default();
-        terminal
-            .font_size
-            .get_or_insert(f64::from(own.size()) / f64::from(gtk::pango::SCALE));
+        let size = f64::from(own.size()) / f64::from(gtk::pango::SCALE);
         let worn = {
             let mut desk = self.desk.borrow_mut();
-            desk.set_terminal_look(terminal);
+            desk.set_usual_font(None, size);
             desk.look(look.is_dark())
         };
         let mut font = own;
@@ -1550,6 +1527,7 @@ impl App {
         let saved = store::Saved {
             tells: state.tells.clone(),
             welcomed: self.welcomed.get(),
+            own_look: self.own_look.get(),
             machines: state
                 .machines
                 .iter()

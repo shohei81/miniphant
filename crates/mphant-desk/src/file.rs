@@ -37,6 +37,12 @@ pub(crate) fn sets(text: &str) -> impl Fn(&str) -> bool {
     }
 }
 
+/// A setting that is a text.
+pub(crate) fn text_of(text: &str, key: &str) -> Option<String> {
+    let file = Document::parse(text).ok()?;
+    item(file.as_table(), key)?.as_str().map(Into::into)
+}
+
 /// The line on which something stands in the file, by its names from the outermost
 /// on; that of what is around it where it has none.
 pub(crate) fn lines_of(text: &str) -> impl Fn(&[String]) -> usize {

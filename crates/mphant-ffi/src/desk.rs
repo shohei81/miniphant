@@ -101,7 +101,7 @@ pub type DeskStripPart = mphant_desk::StripPart;
 pub type DeskSwatch = mphant_desk::Swatch;
 pub type DeskTab = mphant_desk::Tab;
 pub type DeskTarget = mphant_desk::Target;
-pub type DeskTerminalLook = mphant_desk::TerminalLook;
+pub type DeskOpacity = mphant_desk::config::Opacity;
 pub type DeskText = mphant_desk::Text;
 pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
@@ -379,14 +379,6 @@ uniffi::custom_type!(DeskColumns, DeskSpan, {
     lower: |span| DeskSpan { start: span.0, end: span.1 },
     try_lift: |span| Ok((span.start, span.end)),
 });
-
-/// A key that runs a command everywhere, for [`Desk::set_always`].
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct DeskBinding {
-    pub key: DeskKey,
-    /// A [`DeskCommand::name`].
-    pub command: String,
-}
 
 /// A session of a paired machine. `machine` is the app's own id for the
 /// machine, `session` the hub's for the session.
@@ -2084,13 +2076,12 @@ pub struct DeskOptions {
     pub sound_done: Option<String>,
     pub colors: DeskColors,
     pub theme: DeskTheme,
-    /// Of the window's ground, up to 1. None where the user's terminal
-    /// decides, as for the next three: [`Desk::look`] has what counts.
-    pub opacity: Option<f64>,
-    /// How far what is behind the ground is blurred, as Ghostty counts it; 0
-    /// for not at all.
-    pub blur: Option<u32>,
-    /// The family of everything monospaced.
+    pub opacity: DeskOpacity,
+    /// How far what is behind the ground is blurred; 0 for not at all.
+    pub blur: u32,
+    /// The family of everything monospaced, or several with commas between
+    /// them: what the first lacks is drawn with the next. None as it is usual on
+    /// the system, as for the size: [`Desk::look`] has what counts.
     pub font: Option<String>,
     /// In points.
     pub font_size: Option<f64>,
@@ -2264,9 +2255,6 @@ pub struct DeskSetting {
     pub default: DeskSettingValue,
     /// The file sets it: only then can it be reset.
     pub set: bool,
-    /// Where the value comes from when neither the file nor the app decides,
-    /// e.g. `From Ghostty`.
-    pub source: Option<String>,
     /// What is wrong with what the file says of it.
     pub problem: Option<String>,
 }
@@ -2396,23 +2384,15 @@ pub struct DeskPlaces {
     pub mac: bool,
 }
 
-/// How the user's terminal looks, as far as its configuration says.
+/// How solid the window's ground is, up to 1, while the app is light and while
+/// it is dark.
 #[uniffi::remote(Record)]
-pub struct DeskTerminalLook {
-    /// For a light and a dark desktop.
-    pub light: Option<TerminalColors>,
-    pub dark: Option<TerminalColors>,
-    /// Of its ground, up to 1.
-    pub opacity: Option<f64>,
-    /// As Ghostty counts it.
-    pub blur: Option<u32>,
-    /// The family.
-    pub font: Option<String>,
-    /// In points.
-    pub font_size: Option<f64>,
+pub struct DeskOpacity {
+    pub light: f64,
+    pub dark: f64,
 }
 
-/// How the app looks now, the settings and the user's terminal taken together.
+/// How the app looks now.
 #[uniffi::remote(Record)]
 pub struct DeskLook {
     /// Of the terminals.
@@ -2429,8 +2409,6 @@ pub struct DeskLook {
 /// Which colours the apps and their terminals have.
 #[uniffi::remote(Enum)]
 pub enum DeskColors {
-    /// Those of the user's terminal when it has a theme, else the app's own.
-    Terminal,
     /// Miniphant's own.
     Own,
     /// A family of themes by its name: one of the user's own, or one that ships
@@ -2459,10 +2437,13 @@ pub fn desk_theme_files(folder: String) -> Vec<DeskThemeFile> {
 
 /// Implemented by the app, and called on the thread that looks for imports.
 #[uniffi::export(with_foreign)]
-pub trait FontNames: Send + Sync {
+pub trait FontsAndKeys: Send + Sync {
     /// The family of a font that is named in another way, such as
     /// `JetBrainsMono-Regular`; none for one that is not installed.
     fn family(&self, font: String) -> Option<String>;
+    /// What the key that types this character types with Shift, on the user's
+    /// keyboard.
+    fn shifted(&self, key: String) -> Option<String>;
 }
 
 /// What other terminals are set to.
@@ -2470,17 +2451,28 @@ pub trait FontNames: Send + Sync {
 pub struct DeskImports(Vec<Import>);
 
 /// This computer as the readers see it.
-fn computer(fonts: Arc<dyn FontNames>) -> impl World {
+fn computer(mac: Arc<dyn FontsAndKeys>) -> impl World {
     Computer {
         gsettings: |_: &[&str]| None,
-        family: move |font: &str| fonts.family(font.into()),
+        family: {
+            let mac = mac.clone();
+            move |font: &str| mac.family(font.into())
+        },
+        shifted: move |key: char| mac.shifted(key.into())?.chars().next(),
     }
 }
 
 /// What there is on this computer. Reads files: not on the main thread.
 #[uniffi::export]
-pub fn desk_find_imports(places: DeskPlaces, fonts: Arc<dyn FontNames>) -> Arc<DeskImports> {
-    Arc::new(DeskImports(import::find(&places, &computer(fonts))))
+pub fn desk_find_imports(places: DeskPlaces, mac: Arc<dyn FontsAndKeys>) -> Arc<DeskImports> {
+    Arc::new(DeskImports(import::find(&places, &computer(mac))))
+}
+
+/// What Ghostty is set to, for [`Desk::adopt`].
+#[uniffi::export]
+pub fn desk_ghostty_import(places: DeskPlaces, mac: Arc<dyn FontsAndKeys>) -> Arc<DeskImports> {
+    let import = import::ghostty(&places, &computer(mac));
+    Arc::new(DeskImports(import.into_iter().collect()))
 }
 
 /// What a file has that the user chose, for [`Desk::offer_import`].
@@ -2488,9 +2480,9 @@ pub fn desk_find_imports(places: DeskPlaces, fonts: Arc<dyn FontNames>) -> Arc<D
 pub fn desk_open_import(
     path: String,
     places: DeskPlaces,
-    fonts: Arc<dyn FontNames>,
+    mac: Arc<dyn FontsAndKeys>,
 ) -> Arc<DeskImports> {
-    let import = import::open(&path, &places, &computer(fonts));
+    let import = import::open(&path, &places, &computer(mac));
     Arc::new(DeskImports(import.into_iter().collect()))
 }
 
@@ -2547,6 +2539,13 @@ impl Desk {
         self.desk().offer_import(&file, import.0.first().cloned())
     }
 
+    /// Once, where the app was used while it still wore what Ghostty was set to
+    /// of itself: writes that down, as far as the file leaves it open. None
+    /// while the file cannot be read, which is to be tried another time.
+    pub fn adopt(&self, ghostty: Arc<DeskImports>) -> Option<DeskResponse> {
+        self.desk().adopt(ghostty.0.first().cloned())
+    }
+
     /// What the first start offers beside the colours; none when no other
     /// terminal is set to anything here.
     pub fn import_offer(&self) -> Option<DeskImportOffer> {
@@ -2593,10 +2592,10 @@ impl Desk {
         self.desk().options().clone()
     }
 
-    /// How the user's own terminal looks. It counts for what the
-    /// configuration file leaves open.
-    pub fn set_terminal_look(&self, terminal: DeskTerminalLook) {
-        self.desk().set_terminal_look(terminal);
+    /// The font of terminals and code while the user has chosen none, and its
+    /// size in points. No family for one that has no name they could choose.
+    pub fn set_usual_font(&self, family: Option<String>, size: f64) {
+        self.desk().set_usual_font(family, size);
     }
 
     /// How the app looks on a light or dark desktop. A setting `theme` that
@@ -2640,13 +2639,6 @@ impl Desk {
     /// Everything is again as the file has it.
     pub fn end_preview(&self) {
         self.desk().end_preview();
-    }
-
-    /// Keys that work everywhere, with their commands, which the app found in
-    /// the terminal's own configuration. Those of the configuration file win.
-    pub fn set_always(&self, keys: Vec<DeskBinding>) {
-        let keys: Vec<_> = keys.into_iter().map(|b| (b.key, b.command)).collect();
-        self.desk().set_always(&keys);
     }
 
     /// Keys are drawn with the symbols of a Mac.

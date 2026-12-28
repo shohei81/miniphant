@@ -4,10 +4,11 @@
 
 use super::Desk;
 use crate::command::{Does, Table};
-use crate::config::{Cursor, OptionAsAlt, TEMPLATE, refused};
+use crate::config::{Cursor, Opacity, OptionAsAlt, TEMPLATE, refused};
 use crate::file::{self, Refused};
 use crate::import::{Import, Source};
 use crate::key::{self, symbols};
+use crate::palette;
 use crate::picker::{Go, Kind, Row};
 use crate::settings::SettingValue;
 use crate::themes::{Swatch, ThemeFamily, ThemeFile, written};
@@ -115,8 +116,12 @@ pub(super) struct Imported {
 /// What an import comes to in the user's files.
 struct Brought {
     text: String,
+    /// It says something else than before.
+    is_new: bool,
     theme: Option<ThemeFamily>,
 }
+
+const COLORS: &str = "appearance.colors";
 
 /// How a theme's file begins that an import wrote, which another one may write
 /// again.
@@ -133,8 +138,10 @@ impl Desk {
     }
 
     /// Answers [`Effect::FindImports`].
-    pub fn set_imports(&mut self, all: Vec<Import>) -> Response {
+    pub fn set_imports(&mut self, mut all: Vec<Import>) -> Response {
         let mut out = Vec::new();
+        // Of some there is only what counts elsewhere.
+        all.retain(|import| !self.parts_of(import).is_empty());
         self.imports = Some(all);
         if let Some(name) = self.wanted_import.take() {
             match self.import_named(&name) {
@@ -151,7 +158,7 @@ impl Desk {
     /// has, if it is one.
     pub fn offer_import(&mut self, file: &str, import: Option<Import>) -> Response {
         let mut out = Vec::new();
-        match import {
+        match import.filter(|import| !self.parts_of(import).is_empty()) {
             Some(import) => self.offer_parts(import, &mut out),
             None => {
                 let text = self.tr(
@@ -384,6 +391,10 @@ impl Desk {
             let mut parts = self.parts_of(&import);
             parts.retain(|part| !off.contains(part));
             match self.brought(&import, &parts, true) {
+                Ok(brought) if !brought.is_new => {
+                    let text = self.tr("All of it is here already", "すべて取り込み済みです");
+                    self.say(text, false);
+                }
                 Ok(brought) => {
                     let name = source_name(&import);
                     self.bring(name.clone(), brought, &mut out);
@@ -504,6 +515,75 @@ impl Desk {
             .collect()
     }
 
+    /// Once, where the app was used while it still wore what Ghostty was set to
+    /// of itself: writes that down, as far as the file leaves it open, so that
+    /// nothing looks or works otherwise than before. None while the file cannot
+    /// be read, which is to be tried again another time.
+    pub fn adopt(&mut self, ghostty: Option<Import>) -> Option<Response> {
+        let mut out = Vec::new();
+        let import = ghostty.unwrap_or_else(|| Import::new(Source::Ghostty, ""));
+        // Elsewhere nothing else was read.
+        const WORN: [Part; 4] = [Part::Colors, Part::Font, Part::Opacity, Part::Keys];
+        let mut parts = self.parts_of(&import);
+        parts.retain(|part| self.mac || WORN.contains(part));
+        let has_colors = file::sets(&self.written.text)(COLORS);
+        if has_colors && !self.names_the_terminal() {
+            parts.retain(|part| *part != Part::Colors);
+        }
+        let brought = self.brought(&import, &parts, false).ok()?;
+        let is_new = brought.is_new;
+        if is_new {
+            // That the old value counts no more is said there.
+            self.message = None;
+            self.bring(source_name(&import), brought, &mut out);
+            // Later on `:undo` is about sessions, not about an update.
+            self.imported = None;
+        }
+        if is_new && !parts.is_empty() {
+            let text = self.tr(
+                "Your look and keys from Ghostty are Miniphant's own now. {keys} changes them",
+                "Ghosttyの見た目とキーを、Miniphantの設定に写しました。{keys} で変更できます",
+            );
+            self.propose("app.settings", text);
+            self.message_stays = true;
+        }
+        Some(self.respond(true, out))
+    }
+
+    /// The file has the value for “as in Ghostty” that there was.
+    fn names_the_terminal(&self) -> bool {
+        file::text_of(&self.written.text, COLORS).as_deref() == Some("terminal")
+    }
+
+    /// Ghostty's opacity counted only while the app was dark or light as Ghostty
+    /// is, which has a dark ground by itself.
+    fn worn_opacity(&self, opacity: f64, import: &Import, comes: bool) -> Opacity {
+        let theirs = import.theme.as_ref();
+        let is_dark = |theme: Option<&ThemeFamily>, dark: bool| {
+            let (wanted, other) = theme.map(|theme| {
+                if dark {
+                    (&theme.dark, &theme.light)
+                } else {
+                    (&theme.light, &theme.dark)
+                }
+            })?;
+            let colors = wanted.as_ref().or(other.as_ref())?;
+            Some(palette::is_dark(colors.background))
+        };
+        let of = |dark: bool| {
+            let ghostty = is_dark(theirs, dark).unwrap_or(true);
+            let app = match theirs.filter(|_| comes) {
+                Some(theme) => is_dark(Some(theme), dark).unwrap_or(dark),
+                None => palette::is_dark(self.look(dark).colors.background),
+            };
+            if app == ghostty { opacity } else { 1.0 }
+        };
+        Opacity {
+            light: of(false),
+            dark: of(true),
+        }
+    }
+
     /// The configuration file with these parts in it. Where the file says
     /// something already it stays so unless `over`.
     fn brought(&self, import: &Import, parts: &[Part], over: bool) -> Result<Brought, String> {
@@ -512,6 +592,7 @@ impl Desk {
             "" => TEMPLATE.to_string(),
             _ => self.written.text.clone(),
         };
+        let before = text.clone();
         let has = |part: Part| parts.contains(&part);
         let theme = import.theme.as_ref().filter(|_| has(Part::Colors));
         let theme = theme.map(|theme| ThemeFamily {
@@ -521,7 +602,7 @@ impl Desk {
         let mut values: Vec<(&str, SettingValue)> = Vec::new();
         let words = |text: &str| SettingValue::Text(text.into());
         if let Some(theme) = &theme {
-            values.push(("appearance.colors", words(&theme.name)));
+            values.push((COLORS, words(&theme.name)));
         }
         if has(Part::Font) {
             values.extend(
@@ -533,8 +614,15 @@ impl Desk {
             let size = import.font_size.map(SettingValue::Number);
             values.extend(size.map(|size| ("appearance.font_size", size)));
         }
+        let opacity = import.opacity.filter(|_| has(Part::Opacity));
+        let opacity = opacity.map(|opacity| {
+            if over {
+                Opacity::both(opacity)
+            } else {
+                self.worn_opacity(opacity, import, theme.is_some())
+            }
+        });
         let numbers = [
-            (Part::Opacity, "appearance.opacity", import.opacity),
             (Part::Blur, "appearance.blur", import.blur.map(f64::from)),
             (Part::LineHeight, "terminal.line_height", import.line_height),
             (
@@ -571,6 +659,7 @@ impl Desk {
             .into_iter()
             .filter_map(|(key, value)| Some((key, value.written()?)))
             .collect();
+        values.extend(opacity.map(|opacity| ("appearance.opacity", opacity.written())));
         if has(Part::FontFeatures) {
             let all: toml_edit::Array = import.font_features.iter().map(String::as_str).collect();
             let all = toml_edit::Value::Array(all).to_string();
@@ -579,8 +668,13 @@ impl Desk {
         let is_set = file::sets(&self.written.text);
         let note = format!("from {source}");
         let failed = |refused: Refused, key: &str| self.refusal(refused, key);
+        let names_the_terminal = self.names_the_terminal();
+        if names_the_terminal && theme.is_none() {
+            text = file::set(&text, COLORS, "\"miniphant\"")
+                .map_err(|refused| failed(refused, COLORS))?;
+        }
         for (key, value) in values {
-            if over || !is_set(key) {
+            if over || !is_set(key) || key == COLORS && names_the_terminal {
                 text = file::set_noted(&text, key, &value, &note)
                     .map_err(|refused| failed(refused, key))?;
             }
@@ -604,7 +698,15 @@ impl Desk {
             text = file::set_keys(&text, table, &keys, &format!("From {source}"), is_same)
                 .map_err(|refused| failed(refused, "keys.terminal"))?;
         }
-        Ok(Brought { text, theme })
+        let is_new_theme = theme.as_ref().is_some_and(|theme| {
+            let file = self.themes.file(&theme.name);
+            file.is_none_or(|file| file.text != written(theme, &format!("{NOTE}{source}")))
+        });
+        Ok(Brought {
+            is_new: text != before || is_new_theme,
+            text,
+            theme,
+        })
     }
 
     /// What a theme is called that comes from there: by both their names, and not

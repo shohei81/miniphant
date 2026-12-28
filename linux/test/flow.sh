@@ -4,7 +4,7 @@
 # filled with one key, a session that ended and is at its place again.
 # Photographs of each state in linux/target/flow, and the ways back as a table
 # in ways.txt beside them; `flow.sh dark`, `flow.sh tokyo` and `flow.sh ja` do it
-# in the dark theme, in the colours of a Ghostty configuration and in Japanese.
+# in the dark theme, in a theme of the user's own and in Japanese.
 set -eu
 cd "$(dirname "$0")/.."
 out=$PWD/target/flow${1:+-$1}

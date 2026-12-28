@@ -38,6 +38,14 @@ impl World for Laptop {
             .map(|text| (*text).into())
     }
 
+    fn shifted(&self, key: char) -> Option<char> {
+        // As on a Japanese keyboard.
+        [('-', '='), ('¥', '|')]
+            .iter()
+            .find(|(known, _)| *known == key)
+            .map(|(_, typed)| *typed)
+    }
+
     fn family(&self, font: &str) -> Option<String> {
         let known = [("FiraCode-Retina", "Fira Code"), ("Menlo-Regular", "Menlo")];
         known
@@ -181,6 +189,20 @@ fn ghosttys_own_keys_go_along_until_they_are_bound_otherwise() {
         has("keybind = global:ctrl+h=goto_split:left", "<C-h>"),
         None
     );
+    // By the keyboard here, else as an American one has it.
+    let split = Some(("window.split", false));
+    assert_eq!(
+        has("keybind = super+shift+-=new_split:down", "<D-=>"),
+        split
+    );
+    assert_eq!(
+        has("keybind = super+shift+¥=new_split:down", "<D-|>"),
+        split
+    );
+    assert_eq!(
+        has("keybind = super+shift+;=new_split:down", "<D-:>"),
+        split
+    );
 }
 
 #[test]
@@ -205,6 +227,19 @@ fn one_theme_of_ghosttys_is_a_theme_of_one_side() {
         (import.theme, import.stays),
         (None, vec!["theme “Lost”".to_string()])
     );
+    // Of a pair the one that is there, and Ghostty's own beside it.
+    let world = with(&[
+        (
+            "~/.config/ghostty/config",
+            b"theme = light:Lost,dark:Night\n",
+        ),
+        ("~/.config/ghostty/themes/Night", NIGHT),
+    ]);
+    let import = only(&world, false);
+    let (light, dark) = sides(&import);
+    let grounds = [light, dark].map(|side| side.unwrap().background);
+    assert_eq!(grounds, [0x28_2C34, 0x1A_1B26]);
+    assert_eq!(import.theme.unwrap().name, "Night");
     // Only comments, as Ghostty writes one for who has none.
     let world = with(&[("~/.config/ghostty/config", b"# font-size = 11\n")]);
     assert_eq!(
@@ -809,6 +844,7 @@ fn neither_size_nor_number_of_files_goes_without_an_end() {
     let config = folder.join("ghostty/config");
     let computer = Computer {
         gsettings: |_: &[&str]| None,
+        shifted: |_: char| None,
         family: |_: &str| None,
     };
     let here = Places {

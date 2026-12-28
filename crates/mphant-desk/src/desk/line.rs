@@ -888,7 +888,6 @@ impl Desk {
     pub(super) fn origin(&self, from: Origin) -> &'static str {
         match from {
             Origin::Default | Origin::Before => self.tr("default", "デフォルト"),
-            Origin::Terminal => self.tr("terminal's configuration", "ターミナルの設定"),
             Origin::File => self.tr("configuration file", "設定ファイル"),
             Origin::Line => self.tr("this run", "今回のみ"),
         }

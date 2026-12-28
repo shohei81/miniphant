@@ -60,7 +60,7 @@ pub use command::CommandInfo;
 pub use config::Options;
 pub use desk::Desk;
 pub use key::{Code, Key};
-pub use palette::{Look, Palette, TerminalColors, TerminalLook};
+pub use palette::{Look, Palette, TerminalColors};
 pub use settings::{
     Setting, SettingChoice, SettingGroup, SettingKind, SettingPage, SettingValue, Settings,
 };
