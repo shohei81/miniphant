@@ -163,7 +163,7 @@ key Tab j Tab
 shot settings-notifications 0.8
 key Tab j Tab
 shot settings-devices 1.2
-until_row "$(either "How it is reached" 接続方法)"
+until_row "$(either "Use from anywhere" どこからでも使う)"
 key Return
 shot settings-reach 1.5
 shows "it says where other machines find this one" "$(either "On this network" このネットワーク)"
@@ -171,6 +171,17 @@ key Tab j Tab
 shot settings-permissions 0.8
 key Tab j Tab
 shot settings-about 0.8
+shows "without an answer it says so" "$(either "GitHub was silent" GitHubから応答なし)"
+page=https://github.com/shohei81/miniphant/releases/tag/v99.0.0
+printf '[{"tag_name": "v99.0.0", "html_url": "%s", "prerelease": false}]' "$page" >/tmp/releases.json
+until_row "$(either "Newest version" 最新バージョン)"
+key Return
+shows "a newer version is told of" "$(either "Version 99.0.0 is out" バージョン99.0.0が公開)"
+shot settings-update 0.8
+holds "the day's check is remembered" "$XDG_CONFIG_HOME/miniphant/app.json" '"updates_checked": [0-9]'
+key j Return
+sleep 0.5
+holds "it can be switched off" "$XDG_CONFIG_HOME/miniphant/app.json" '"updates_off": true'
 key Escape
 sleep 0.5
 hides "Escape closes the settings" "$(either "Close settings" 設定を閉じる)"

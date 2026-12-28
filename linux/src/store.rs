@@ -20,6 +20,12 @@ pub struct Saved {
     /// Other computers on the network do not see this one.
     #[serde(default = "yes")]
     pub hidden: bool,
+    /// The app does not ask by itself whether there is a newer one.
+    #[serde(default)]
+    pub updates_off: bool,
+    /// When it was last told, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates_checked: Option<u64>,
     #[serde(default)]
     pub tells: Tells,
     /// The page of the first start was finished.

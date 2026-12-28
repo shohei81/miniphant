@@ -619,6 +619,13 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
             "undo" => app.change(Desk::take_import_back),
             _ => app.change(Desk::take_import_offer),
         },
+        "newest" if *act == Act::Go => app.go_on_updating(),
+        "check-daily" => {
+            let now = !app.state.borrow().updates.off;
+            if let Some(on) = wants(act, now) {
+                app.check_daily(on);
+            }
+        }
         "reach" => app.open_settings(SettingsPage::Reach),
         "step" if *act == Act::Go => super::reach::help(app, rest),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),

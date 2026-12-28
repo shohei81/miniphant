@@ -25,8 +25,8 @@ pub struct Here {
 }
 
 impl App {
-    /// Runs something slow of [`localhub`] away from the interface.
-    fn with_hub<T: Send + 'static>(
+    /// Runs something slow, as of [`localhub`], away from the interface.
+    pub(super) fn with_hub<T: Send + 'static>(
         self: &Rc<Self>,
         run: impl FnOnce() -> T + Send + 'static,
         done: impl FnOnce(&Rc<App>, T) + 'static,

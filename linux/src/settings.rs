@@ -414,7 +414,7 @@ impl Settings {
             }
             SettingsPage::Devices => pages::devices(app),
             SettingsPage::Permissions => pages::permissions(app),
-            SettingsPage::About => about(),
+            SettingsPage::About => about(app),
             SettingsPage::Import => {
                 let sheet = app.import_sheet()?;
                 let sections = pages::import(&sheet);
@@ -487,7 +487,7 @@ impl Settings {
 
 const SOURCE: &str = "https://github.com/shohei81/miniphant";
 
-fn about() -> Vec<Section> {
+fn about(app: &App) -> Vec<Section> {
     vec![
         Section::new(
             "",
@@ -511,6 +511,7 @@ fn about() -> Vec<Section> {
                 ),
             ],
         ),
+        app.state.borrow().updates.section(),
         Section::new(
             tr("Licences", "ライセンス"),
             vec![

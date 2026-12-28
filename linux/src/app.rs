@@ -10,6 +10,7 @@ mod here;
 mod keyboard;
 mod machines;
 mod setup;
+mod updates;
 mod windows;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -58,6 +59,7 @@ use crate::welcome::Welcome;
 use crate::{actions, config, import, settings, sidebar, store, widgets};
 use here::Here;
 use keyboard::{Held, Retyping};
+use updates::Updates;
 use windows::{Pane, SessionPane};
 
 /// How often the agents' limits are asked for, and how often what was told is
@@ -137,6 +139,7 @@ pub struct State {
     pub sidebar_width: i32,
     /// Other computers on the network do not see this one, nor it them.
     pub hidden: bool,
+    pub updates: Updates,
     /// The settings page on show; `None` while the settings are closed.
     pub settings: Option<SettingsPage>,
     /// What is wrong in the configuration file, a sentence each.
@@ -372,6 +375,7 @@ impl App {
                 tells: saved.tells,
                 sidebar_width,
                 hidden: saved.hidden,
+                updates: Updates::new(saved.updates_off, saved.updates_checked),
                 settings: None,
                 problems: Vec::new(),
             }),
@@ -443,6 +447,7 @@ impl App {
         }
         this.load_logins();
         this.look_here();
+        this.watch_updates();
         // The agents record their limits as they work.
         let weak = Rc::downgrade(&this);
         glib::timeout_add_local(USAGE, move || match weak.upgrade() {
@@ -1557,6 +1562,8 @@ impl App {
                 })
                 .collect(),
             hidden: state.hidden,
+            updates_off: state.updates.off,
+            updates_checked: state.updates.checked,
             sidebar_width: Some(state.sidebar_width),
             size: Some(self.window.default_size()),
             desk: Some(desk),

@@ -38,8 +38,9 @@ SYSTEMCTL
 cat >"$HOME/bin/curl" <<CURL
 #!/bin/sh
 # What install.sh would do, without its downloads; an agent's installer only
-# says that it ran.
+# says that it ran. GitHub's releases are what a test puts there.
 case "\$*" in
+*api.github.com*) cat /tmp/releases.json; exit ;;
 *miniphant*) ;;
 *) echo "echo Installed."; exit ;;
 esac
