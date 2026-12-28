@@ -20,7 +20,7 @@ use explain::{Misuse, misuse};
 use login::connect;
 use mphant_client::replies::{self, Reply};
 use mphant_client::{Connection, tty};
-use mphant_protocol::{Command, ServerMessage, Session};
+use mphant_protocol::{Command, MeantFor, ServerMessage, Session};
 
 const USAGE: &str = "usage: mph <command>
   login [link]               speak to the hub on this machine, or to the one whose
@@ -66,9 +66,9 @@ const USAGE: &str = "usage: mph <command>
   inbox [--json]             show sessions waiting for an answer
   read <session> [lines] [--json]
                              print the end of a session's terminal
-  prompt <session> <text>    send a prompt, or a command line to a shell. To an
-                             agent, @session:3 in it is a file with what session 3
-                             changed and said; so it is in --text
+  prompt <session> <text>    send a prompt, or a command line to a shell that no
+                             agent has left. To an agent, @session:3 in it is a file
+                             with what session 3 changed and said; so it is in --text
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   stop <session>             stop what the agent does now
   subagents <session> [--json]
@@ -244,7 +244,9 @@ async fn find(hub: &mut Connection, id: &str) -> Result<Session> {
 async fn run(id: &str, command: impl FnOnce(String) -> Command) -> Result<()> {
     let mut hub = connect().await?;
     let session = find(&mut hub, id).await?;
-    reply(replies::done(hub.call(command(session.id)).await?))
+    let agent = MeantFor::in_session(&session);
+    let told = hub.call_for(agent, command(session.id)).await?;
+    reply(replies::done(told))
 }
 
 /// `read <session> [lines] [--json]`, given the words after `read`.

@@ -52,7 +52,7 @@ use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::diagnostics::user_agent;
 use mphant_protocol::login::{Address, Login, Reach, is_tailscales};
 use mphant_protocol::stream::Frame;
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage, Trouble};
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, MeantFor, OLDEST_HUB, ServerMessage, Trouble};
 use rustls::client::WantsClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -614,10 +614,17 @@ impl Connection {
 
     /// Sends a command and returns the id its reply will carry.
     pub async fn send(&mut self, command: Command) -> Result<u64> {
+        self.send_for(None, command).await
+    }
+
+    /// The same for what is meant for an agent ([`Request::meant_for`]).
+    ///
+    /// [`Request::meant_for`]: mphant_protocol::Request::meant_for
+    pub async fn send_for(&mut self, meant_for: Option<MeantFor>, command: Command) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         self.sink
-            .send(outbox::message(id, command))
+            .send(outbox::message(id, meant_for, command))
             .await
             .map_err(|e| Error::Closed(e.to_string()))?;
         Ok(id)
@@ -644,10 +651,19 @@ impl Connection {
     /// between. Clients that display sessions should use
     /// [`send`](Self::send) and [`recv`](Self::recv) instead.
     pub async fn call(&mut self, command: Command) -> Result<ServerMessage> {
+        self.call_for(None, command).await
+    }
+
+    /// The same for what is meant for an agent, as [`send_for`](Self::send_for).
+    pub async fn call_for(
+        &mut self,
+        meant_for: Option<MeantFor>,
+        command: Command,
+    ) -> Result<ServerMessage> {
         if let Some(refused) = replies::too_old(self.protocol, &command) {
             return Ok(refused);
         }
-        let sent = self.send(command).await?;
+        let sent = self.send_for(meant_for, command).await?;
         loop {
             let message = self.recv().await?;
             if message.reply_id() == Some(sent) {

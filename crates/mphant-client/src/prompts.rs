@@ -10,7 +10,7 @@ use std::mem;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, ServerMessage, Why};
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, MeantFor, ServerMessage, Why};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 
@@ -78,6 +78,7 @@ enum State {
 struct Prompt {
     key: u64,
     text: String,
+    meant_for: Option<MeantFor>,
     /// When it is not sent by itself any more.
     until: SystemTime,
     state: State,
@@ -98,6 +99,8 @@ pub(crate) struct New {
     pub session: String,
     pub key: u64,
     pub text: String,
+    /// The agent there was when it was written.
+    pub meant_for: Option<MeantFor>,
     pub until: SystemTime,
     pub sink: Arc<dyn PromptSink>,
 }
@@ -159,6 +162,7 @@ impl Prompts {
         queue.prompts.push_back(Prompt {
             key: new.key,
             text: new.text,
+            meant_for: new.meant_for,
             until: new.until,
             state: State::Waits,
         });
@@ -226,17 +230,18 @@ impl Prompts {
 
     /// Hands what may go out now to `request`, which returns the id the
     /// answer will have.
-    pub fn send(&mut self, mut request: impl FnMut(Command) -> u64) {
+    pub fn send(&mut self, mut request: impl FnMut(Option<MeantFor>, Command) -> u64) {
         self.expire();
         for (session, queue) in &mut self.queues {
             if let Some(first) = queue.prompts.front_mut()
                 && !matches!(first.state, State::Asked(_))
             {
-                let id = request(Command::Prompt {
+                let prompt = Command::Prompt {
                     session: session.clone(),
                     text: first.text.clone(),
                     key: Some(first.key),
-                });
+                };
+                let id = request(first.meant_for.clone(), prompt);
                 first.state = State::Asked(id);
                 queue.changed = true;
             }

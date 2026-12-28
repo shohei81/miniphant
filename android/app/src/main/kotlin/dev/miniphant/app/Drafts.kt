@@ -213,6 +213,12 @@ fun List<MachineState>.mayHave(session: SessionKey): Boolean {
     return machine.snapshot == null || machine.sessions.any { it.id == session.sessionId }
 }
 
+/** Whether [session] may still take what is written to its agent: one that ended may have left its shell behind. */
+fun List<MachineState>.mayTake(session: SessionKey): Boolean {
+    val machine = find { it.id == session.machineId } ?: return false
+    return machine.snapshot == null || machine.sessions.any { it.id == session.sessionId && it.agent != null }
+}
+
 /** A prompt with the files it is about in front, a path a line. */
 fun promptOf(paths: List<String>, text: String): String =
     (paths + text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
@@ -255,7 +261,7 @@ class Drafts(
     }
 
     private fun sort(machines: List<MachineState>) {
-        val now = drafts.filter { (session, draft) -> draft.homeless && !machines.mayHave(session) }
+        val now = drafts.filter { (session, draft) -> draft.homeless && !machines.mayTake(session) }
         if (now != stranded) stranded = now
     }
 

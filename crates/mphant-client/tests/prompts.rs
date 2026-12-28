@@ -13,7 +13,10 @@ use mphant_client::{
     WaitingPrompt, WantsIn,
 };
 use mphant_protocol::login::Login;
-use mphant_protocol::{ChatMessage, Command, Introduced, MAX_MESSAGE_BYTES, ServerMessage};
+use mphant_protocol::{
+    ChatMessage, Command, Introduced, MAX_MESSAGE_BYTES, MeantFor, ServerMessage, Session,
+    SessionStatus,
+};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -401,4 +404,89 @@ async fn a_prompt_no_message_holds_comes_back_at_once() {
     composer.send(&app.client, "short");
     assert_eq!(submit(&mut ws).await, "short");
     composer.hears(waiting(&[])).await;
+}
+
+/// Session 1 with this agent in it.
+fn session(agent: Option<&MeantFor>) -> ServerMessage {
+    let session = Session {
+        id: "1".into(),
+        agent: agent.map(|agent| agent.agent.clone()),
+        run: agent.and_then(|agent| agent.run.clone()),
+        conversation: agent.and_then(|agent| agent.conversation.clone()),
+        name: "web".into(),
+        status: SessionStatus::Idle,
+        title: None,
+        cwd: None,
+        chat: agent.is_some(),
+        repo: None,
+        branch: None,
+        active_at: None,
+        changes: None,
+        model: None,
+        effort: None,
+        pinned: false,
+        worktree: false,
+        program: None,
+        subagents: 0,
+        context: None,
+    };
+    ServerMessage::Sessions {
+        machine: "studio".into(),
+        sessions: vec![session],
+    }
+}
+
+/// Tells the client of session 1, and waits until it heard.
+async fn told(client: &Client, ws: &mut Ws, agent: Option<&MeantFor>) {
+    send(ws, &session(agent)).await;
+    nothing_more(client, ws).await;
+}
+
+#[tokio::test]
+async fn a_prompt_is_for_the_agent_that_was_there_when_it_was_written() {
+    let agent = |name: &str, run: &str, conversation: Option<&str>| MeantFor {
+        agent: name.into(),
+        run: Some(run.into()),
+        conversation: conversation.map(str::to_owned),
+    };
+    let first = agent("claude", "7-1", Some("abc"));
+    let other = agent("codex", "9-2", None);
+    let hub = Hub::start().await;
+    let mut app = App::start(hub.login.clone());
+    let composer = Composer::of("1");
+    let mut ws = hub.accept().await;
+    told(&app.client, &mut ws, Some(&first)).await;
+    app.lose(ws).await;
+    composer.send(&app.client, "one");
+    composer.send(&app.client, "two");
+
+    // Another one is there when the hub is back.
+    app.client.reconnect();
+    let mut ws = hub.accept().await;
+    send(&mut ws, &session(Some(&other))).await;
+    for text in ["one", "two"] {
+        let asked = request(&mut ws).await;
+        let is_it = matches!(&asked.command, Command::Prompt { text: sent, .. } if sent == text);
+        assert!(is_it, "{asked:?}");
+        assert_eq!(asked.meant_for.as_ref(), Some(&first));
+        send(&mut ws, &done(asked.id)).await;
+    }
+
+    // What is written from here on is for that one, also in the moment after it
+    // ended. A key is for whatever is there.
+    nothing_more(&app.client, &mut ws).await;
+    for (now, stops) in [(Some(&other), Some(&other)), (None, None)] {
+        told(&app.client, &mut ws, now).await;
+        composer.send(&app.client, "three");
+        let asked = request(&mut ws).await;
+        assert_eq!(asked.meant_for.as_ref(), Some(&other));
+        send(&mut ws, &done(asked.id)).await;
+        let (stopped, asked) = tokio::join!(app.client.stop("1".into()), async {
+            let asked = request(&mut ws).await;
+            send(&mut ws, &done(asked.id)).await;
+            asked
+        });
+        stopped.unwrap().unwrap();
+        assert_eq!(asked.meant_for.as_ref(), stops);
+    }
 }

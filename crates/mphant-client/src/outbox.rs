@@ -10,7 +10,7 @@ use bytes::Bytes;
 use futures_util::Sink;
 use futures_util::future::poll_fn;
 use mphant_protocol::stream::{Frame, MAX_DATA};
-use mphant_protocol::{Command, Request};
+use mphant_protocol::{Command, MeantFor, Request};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::Error;
@@ -44,9 +44,14 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
 
     /// Queues a command and returns the id its reply will carry.
     pub fn request(&mut self, command: Command) -> u64 {
+        self.request_for(None, command)
+    }
+
+    /// The same for what is meant for an agent.
+    pub fn request_for(&mut self, meant_for: Option<MeantFor>, command: Command) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.urgent.push_back(message(id, command));
+        self.urgent.push_back(message(id, meant_for, command));
         id
     }
 
@@ -125,10 +130,10 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
 }
 
 /// A command as it goes over the connection.
-pub(crate) fn message(id: u64, command: Command) -> Message {
+pub(crate) fn message(id: u64, meant_for: Option<MeantFor>, command: Command) -> Message {
     let request = Request {
         id,
-        meant_for: None,
+        meant_for,
         command,
     };
     let json = serde_json::to_string(&request).expect("a request is JSON");

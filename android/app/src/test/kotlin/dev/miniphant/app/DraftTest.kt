@@ -152,5 +152,12 @@ class DraftTest {
         assertFalse(listOf(there).mayHave(SessionKey("gone", "1")))
         // Nothing was heard of its sessions since the app started.
         assertTrue(listOf(there.copy(snapshot = null)).mayHave(SessionKey("m", "2")))
+
+        // What came back is offered to other sessions once only a shell is left.
+        assertTrue(listOf(there).mayTake(SessionKey("m", "1")))
+        val left = there.copy(snapshot = Machine("mac", 21u, null, true, listOf(session.copy(agent = null))))
+        assertTrue(listOf(left).mayHave(SessionKey("m", "1")))
+        assertFalse(listOf(left).mayTake(SessionKey("m", "1")))
+        assertTrue(listOf(there.copy(snapshot = null)).mayTake(SessionKey("m", "1")))
     }
 }

@@ -329,7 +329,9 @@ whose answer was lost comes back to the user, who can look whether the agent has
 One that is refused comes back with the reason, for example while the agent asks
 something, and one that waited for an hour does too. With it comes back what was
 written behind it for that session, as that was meant for an agent that has read the
-first. What waits is gone with the app, which is told of each change and keeps it as
+first. What waits is for the agent that was in the session when it was written: the
+client notes that with the prompt and says so to the hub, which types it to no other
+and to no shell ([terminals.md](terminals.md)). What waits is gone with the app, which is told of each change and keeps it as
 a draft.
 
 **The firewall of macOS**, when it is on, asks once whether `mphd` may accept

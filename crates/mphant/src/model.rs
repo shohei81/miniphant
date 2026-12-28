@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use mphant_client::replies;
-use mphant_protocol::{Command, Session};
+use mphant_protocol::{Command, MeantFor, Session};
 use serde_json::json;
 
 use crate::explain::misuse;
@@ -60,12 +60,13 @@ pub async fn run(args: &[&str]) -> Result<()> {
     let mut hub = connect().await?;
     let session = find(&mut hub, &session).await?;
     if model.is_some() || effort.is_some() {
+        let agent = MeantFor::in_session(&session);
         let told = Command::SetModel {
             session: session.id,
             model,
             effort,
         };
-        return reply(replies::done(hub.call(told).await?));
+        return reply(replies::done(hub.call_for(agent, told).await?));
     }
     if as_json {
         println!(

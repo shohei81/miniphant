@@ -133,7 +133,7 @@ pub async fn send_data(ws: &mut Ws, channel: u32, bytes: &[u8]) {
 /// What the device sent.
 #[derive(Debug, PartialEq)]
 pub enum Sent {
-    Request(Request),
+    Request(Box<Request>),
     Data(u32, Vec<u8>),
     Credit(u32, u32),
 }
@@ -144,7 +144,7 @@ pub async fn sent(ws: &mut Ws) -> Sent {
         loop {
             match ws.next().await.unwrap().unwrap() {
                 Message::Text(text) => {
-                    return Sent::Request(serde_json::from_str(&text).unwrap());
+                    return Sent::Request(Box::new(serde_json::from_str(&text).unwrap()));
                 }
                 Message::Binary(message) => match Frame::read(&message).unwrap() {
                     Frame::Data { channel, bytes } => return Sent::Data(channel, bytes.to_vec()),
@@ -161,7 +161,7 @@ pub async fn sent(ws: &mut Ws) -> Sent {
 /// The next thing from the device, which is a request.
 pub async fn request(ws: &mut Ws) -> Request {
     match sent(ws).await {
-        Sent::Request(request) => request,
+        Sent::Request(request) => *request,
         other => panic!("{other:?} instead of a request"),
     }
 }

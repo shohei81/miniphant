@@ -14,8 +14,8 @@ use futures_util::FutureExt;
 use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
-    AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, PROMPT_KEY_LASTS,
-    ServerMessage, Session, Viewport, Why,
+    AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, MeantFor,
+    PROMPT_KEY_LASTS, ServerMessage, Session, Viewport, Why,
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -188,7 +188,8 @@ type Downloaded = oneshot::Sender<Reply<Vec<u8>>>;
 
 /// What the client's handles ask of its background task.
 pub(crate) enum Ask {
-    Command(Command, Answer),
+    /// With the agent it is meant for, if it types.
+    Command(Command, Option<MeantFor>, Answer),
     Upload {
         name: String,
         data: Vec<u8>,
@@ -231,6 +232,7 @@ struct Shared {
     shown: introduce::Shown,
     /// What the user's devices are kept in step by.
     news: Mutex<Newsroom>,
+    agents: Mutex<Agents>,
 }
 
 /// What happens on the connection to a hub that concerns the user's devices.
@@ -289,7 +291,50 @@ impl Newsroom {
     }
 }
 
+/// The agent each session has or had last, as far as this client heard, and
+/// whether it is there now.
+#[derive(Default)]
+struct Agents(HashMap<String, (MeantFor, bool)>);
+
+impl Agents {
+    fn heard(&mut self, sessions: &[Session]) {
+        for (_, is_there) in self.0.values_mut() {
+            *is_there = false;
+        }
+        for session in sessions {
+            if let Some(agent) = MeantFor::in_session(session) {
+                self.0.insert(session.id.clone(), (agent, true));
+            }
+        }
+    }
+
+    /// The agent that words for this session are for, also when its end was
+    /// heard of a moment ago.
+    fn last(&self, session: &str) -> Option<MeantFor> {
+        Some(self.0.get(session)?.0.clone())
+    }
+
+    /// Whom `command` is meant for when it is given now.
+    /// Keys are for the program one sees there, which need not be an agent.
+    fn meant_by(&self, command: &Command) -> Option<MeantFor> {
+        match command {
+            Command::Prompt { session, .. }
+            | Command::Answer { session, .. }
+            | Command::SetModel { session, .. } => self.last(session),
+            Command::Keys { session, .. } | Command::Stop { session } => {
+                let (agent, is_there) = self.0.get(session)?;
+                is_there.then(|| agent.clone())
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Shared {
+    fn agents(&self) -> MutexGuard<'_, Agents> {
+        self.agents.lock().expect("agents lock")
+    }
+
     fn link(&self) -> MutexGuard<'_, HubLink> {
         self.link.lock().expect("link lock")
     }
@@ -368,6 +413,7 @@ impl Client {
             tickets: broadcast::Sender::new(32),
             shown: Default::default(),
             news: Mutex::default(),
+            agents: Mutex::default(),
         });
         let fingerprint = login.fingerprint;
         let lasting = Lasting {
@@ -462,7 +508,9 @@ impl Client {
     /// channel have methods of their own: [`attach`](Self::attach),
     /// [`upload`](Self::upload) and [`download`](Self::download).
     pub async fn call(&self, command: Command) -> Result<ServerMessage> {
-        self.ask(|answer| Ask::Command(command, answer)).await
+        let meant_for = self.shared.agents().meant_by(&command);
+        self.ask(|answer| Ask::Command(command, meant_for, answer))
+            .await
     }
 
     /// Submits a prompt as [`Command::Prompt`] does, now or once the hub is
@@ -491,11 +539,14 @@ impl Client {
         let mut key = [0; 8];
         rand::fill(&mut key).expect("the system has random numbers");
         let key = u64::from_ne_bytes(key);
+        // It waits for that one, whoever is there when it goes out.
+        let meant_for = self.shared.agents().last(&session);
         // Fails only when the client is gone.
         let _ = self.asks.send(Ask::Prompt(prompts::What::Send(New {
             session,
             key,
             text,
+            meant_for,
             until,
             sink,
         })));
@@ -603,7 +654,7 @@ impl Drop for Client {
 fn refuse(ask: Ask, lasting: &mut Lasting, observer: &dyn Observer) {
     let error = || Error::Closed("try again once it is back".into());
     match ask {
-        Ask::Command(command, answer) => {
+        Ask::Command(command, _, answer) => {
             // Or the next connection would follow it again.
             if let Command::LeaveSessionChat { session } = &command {
                 lasting.following.remove(session);
@@ -1081,7 +1132,7 @@ async fn pump(
         // What was asked for before a prompt, such as another model, counts
         // for it.
         if early.is_empty() {
-            prompts.send(|command| out.request(command));
+            prompts.send(|meant_for, command| out.request_for(meant_for, command));
         }
         prompts.tell();
         let sent = out.next_id();
@@ -1156,6 +1207,7 @@ async fn pump(
                 Ok(Some(Received::Message(message))) => match message {
                     ServerMessage::Sessions { machine, sessions } => {
                         shared.is_called(&machine);
+                        shared.agents().heard(&sessions);
                         observer.machine_changed(Machine {
                             name: machine,
                             protocol,
@@ -1341,7 +1393,7 @@ async fn pump(
                 // this connection: the hub is not asked twice. Its history
                 // answers the app if still on the way, else the
                 // conversation as passed on.
-                Some(Ask::Command(Command::SessionChat { session, limit }, answer))
+                Some(Ask::Command(Command::SessionChat { session, limit }, _, answer))
                     if following.get(&session) == Some(&limit)
                         && (passed.contains_key(&session)
                             || resumed.iter().any(|(id, s)| *s == session && !asked.contains_key(id))) =>
@@ -1358,7 +1410,7 @@ async fn pump(
                         waiting.insert(id, answer);
                     }
                 }
-                Some(Ask::Command(command, answer)) => {
+                Some(Ask::Command(command, meant_for, answer)) => {
                     if let Some(refused) = crate::replies::too_old(protocol, &command) {
                         let _ = answer.send(Ok(refused));
                         continue;
@@ -1384,7 +1436,7 @@ async fn pump(
                         }
                         _ => {}
                     }
-                    let id = out.request(command);
+                    let id = out.request_for(meant_for, command);
                     if let Some(session) = follows {
                         asked.insert(id, session);
                     }

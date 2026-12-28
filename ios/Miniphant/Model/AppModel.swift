@@ -891,7 +891,7 @@ final class AppModel {
     }
 
     private func sortDrafts() {
-        let now = drafts.filter { $0.value.isHomeless && !mayBeThere($0.key) }.keys
+        let now = drafts.filter { $0.value.isHomeless && !mayTake($0.key) }.keys
             .sorted { ($0.machine.uuidString, $0.session) < ($1.machine.uuidString, $1.session) }
         if now != stranded { stranded = now }
     }
@@ -900,6 +900,13 @@ final class AppModel {
     private func mayBeThere(_ ref: SessionRef) -> Bool {
         guard let machine = machine(id: ref.machine) else { return false }
         return !machine.knowsSessions || machine.session(id: ref.session) != nil
+    }
+
+    /// Its agent may still take what is written to it: one that ended may have
+    /// left its shell behind.
+    private func mayTake(_ ref: SessionRef) -> Bool {
+        guard let machine = machine(id: ref.machine) else { return false }
+        return !machine.knowsSessions || machine.session(id: ref.session)?.agent != nil
     }
 
     /// What reads the session's question, shared by the list and its screen.
