@@ -160,7 +160,13 @@ impl Desk {
             let after = keys.iter().take_while(|key| key.back).count();
             keys.splice(after..after, stop);
         }
-        if !self.sidebar.focused && self.notice(self.pane()).is_some() {
+        let is_beside = !self.sidebar.focused && self.keeps_field(self.pane());
+        if is_beside && matches!(scope, Scope::Insert | Scope::Composer) {
+            let command = self.leads_to_card();
+            keys.retain(|key| key.command != command);
+            let leads = (command, "<Esc>", "answer the question", "質問に回答");
+            keys.splice(0..0, self.keys_for(scope, &[leads]));
+        } else if !self.sidebar.focused && self.notice(self.pane()).is_some() {
             let opens = ("card.dialog", "", "its screen", "エージェントの画面");
             keys.splice(0..0, self.keys_for(Scope::Card, &[opens]));
         }

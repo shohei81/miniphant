@@ -65,7 +65,7 @@ fn answers(card: &AskCard) -> Vec<&str> {
 fn pauses(app: &mut App) {
     app.desk.last_key = Instant::now().checked_sub(Duration::from_secs(1));
     app.desk.mistyped = None;
-    if let Some((_, since)) = &mut app.desk.card {
+    if let Some(crate::desk::circle::Seen { since, .. }) = &mut app.desk.card {
         *since = Instant::now().checked_sub(PAUSE).unwrap();
     }
 }

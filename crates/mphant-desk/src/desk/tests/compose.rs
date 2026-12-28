@@ -603,6 +603,7 @@ fn a_file_for_an_answer_is_written_into_it_while_there_is_one() {
     let mut asked = question("q1");
     asked.choices[1].writes = true;
     app.desk.set_question(&mac("1"), Some(asked));
+    app.looks();
     app.keys("2");
     let answer = app.draft();
     app.desk.attached(answer, "a.png", "/up/a.png", 1);
@@ -906,13 +907,14 @@ fn a_question_is_answered_from_its_card() {
         let mut app = asking();
         assert_eq!(app.window().popup, None, "until it is known what it is");
         app.desk.set_question(&mac("1"), Some(question("q1")));
+        app.looks();
         let window = app.window();
         assert_eq!(window.composer, None);
         let card = window.question.unwrap();
         let labels: Vec<_> = card.choices.iter().map(|choice| &*choice.label).collect();
         assert_eq!(labels, ["Yes", "No"]);
         assert_eq!(app.keys("<Esc>9x"), []);
-        app.desk.mistyped = None;
+        app.looks();
         assert_eq!(app.keys(keys), [answer(&picked)], "{keys}");
         assert!(
             app.window().question.is_some(),
@@ -925,6 +927,7 @@ fn a_question_is_answered_from_its_card() {
     }
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("<Space>fb<Esc>");
     let picked = app
         .clicks(Click::Choice {
@@ -946,6 +949,7 @@ fn the_first_key_shows_all_of_a_question_that_is_not_all_there() {
             ..question("q1")
         };
         app.desk.set_question(&mac("1"), Some(question));
+        app.looks();
         app
     };
     let chosen = |app: &App| {
@@ -976,6 +980,7 @@ fn a_long_question_is_read_to_its_end_before_it_is_answered() {
     };
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     let keys = app.window().question.unwrap().scroll_keys;
     assert_eq!((keys.down.as_str(), keys.up.as_str()), ("^d", "^u"));
     for (key, by) in [
@@ -1046,6 +1051,7 @@ fn a_click_in_a_window_that_is_gone_does_nothing_in_another() {
     for at in 0..clicks(0).len() {
         let mut app = if at == 0 { asking() } else { offering() };
         app.desk.set_question(&mac("1"), Some(question("q1")));
+        app.looks();
         let here = app.focus();
         app.runs("window.split");
         let gone = app.focus();
@@ -1059,18 +1065,6 @@ fn a_click_in_a_window_that_is_gone_does_nothing_in_another() {
         let does = !app.effects.is_empty() || app.shown() != before;
         assert!(does, "{click:?}");
     }
-}
-
-#[test]
-fn a_question_does_not_take_the_rest_of_a_sentence_for_an_answer() {
-    let mut app = App::writing();
-    app.keys("a");
-    app.terminal(&mac("1"), info(input(20, 28, true)));
-    app.desk.set_question(&mac("1"), Some(question("q1")));
-    assert_eq!(app.keys("1<CR>"), []);
-    assert!(app.window().question.is_some());
-    app.desk.typed_at = Instant::now().checked_sub(Duration::from_secs(1));
-    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
 }
 
 #[test]
@@ -1237,6 +1231,7 @@ fn a_question_that_was_lost_with_the_connection_is_asked_for_again() {
         // One on show stays as it is.
         app.desk.set_question(&mac("1"), Some(question("q1")));
         app.desk.set_question(&mac("3"), Some(question("q3")));
+        app.looks();
         app.keys("j");
         let card = app.window().question;
         assert!(card.as_ref().is_some_and(|card| card.chosen == 1));
@@ -1251,6 +1246,7 @@ fn a_question_that_was_lost_with_the_connection_is_asked_for_again() {
 fn tab_shows_the_agents_own_dialog_instead_of_the_card() {
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("<Tab>");
     assert!(app.window().popup.is_some() && app.window().question.is_none());
     app.clicks(Click::Away);
@@ -1564,6 +1560,7 @@ fn an_answer_in_the_users_own_words_is_written_in_the_field() {
         ..Choice::default()
     });
     app.desk.set_question(&mac("1"), Some(asked));
+    app.looks();
     let card = app.window().question.unwrap();
     assert_eq!((&*card.icon, card.writing), ("shield", false));
     assert_eq!((&*card.agent, &*card.agent_icon), ("omp", "agent-omp"));
@@ -1618,12 +1615,14 @@ fn own_words_do_not_outlive_their_question() {
         asked
     };
     app.desk.set_question(&mac("1"), Some(with_words("q1")));
+    app.looks();
     app.keys("2");
     app.writes("for the first");
     app.desk.set_question(&mac("1"), Some(with_words("q1")));
     assert_eq!(app.field(), "for the first");
     app.desk.set_question(&mac("1"), Some(with_words("q2")));
     assert!(!app.window().question.unwrap().writing);
+    app.looks();
     app.clicks(Click::Choice {
         window: 1,
         index: 1,
@@ -1635,6 +1634,7 @@ fn own_words_do_not_outlive_their_question() {
 fn the_steps_of_a_dialog_follow_one_another_in_the_card() {
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("1");
     let title = |app: &App| app.window().question.map(|card| card.text);
     // The hub still sees the old one, then nothing, then the next one.
@@ -1651,6 +1651,7 @@ fn the_steps_of_a_dialog_follow_one_another_in_the_card() {
     next.text = "Which one?".into();
     app.desk.set_question(&mac("1"), Some(next));
     assert_eq!(title(&app).as_deref(), Some("Which one?"));
+    app.looks();
     assert!(matches!(app.keys("2"), [Effect::Answer { .. }]));
     app.terminal(&mac("1"), info(input(26, 28, false)));
     assert_eq!(title(&app), None);
@@ -1662,6 +1663,7 @@ fn the_steps_of_a_dialog_follow_one_another_in_the_card() {
 fn an_answer_that_did_not_arrive_can_be_given_again() {
     let mut app = asking();
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("1");
     let mut asked = 0;
     while app.wait_ms.is_some() {
@@ -1686,6 +1688,7 @@ fn ticking_an_answer_leaves_the_cursor_on_it() {
     };
     app.desk
         .set_question(&mac("1"), Some(list("q1", ["☐ a", "☐ b", "Submit"])));
+    app.looks();
     app.keys("j<CR>");
     app.desk
         .set_question(&mac("1"), Some(list("q2", ["☐ a", "☑ b", "Submit"])));
@@ -1753,6 +1756,7 @@ fn nothing_is_said_of_a_screen_right_after_an_answer() {
     app.status(Status::Blocked);
     app.desk.set_question(&mac("1"), None);
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
     // The dialog leaves and stands there once more, as an agent draws, before
     // the hub tells that the session works.
@@ -1771,6 +1775,7 @@ fn nothing_is_said_of_a_screen_right_after_an_answer() {
     app.status(Status::Blocked);
     app.desk.set_question(&mac("1"), None);
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("1");
     let left = Question {
         choices: Vec::new(),
@@ -1789,6 +1794,7 @@ fn nothing_is_said_of_a_screen_right_after_an_answer() {
     app.status(Status::Blocked);
     app.desk.set_question(&mac("1"), None);
     app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.looks();
     app.keys("1");
     while app.window().notice.is_none() {
         app.waits();

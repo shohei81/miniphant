@@ -60,8 +60,9 @@ fn every_mode_has_a_section_of_its_own() {
     );
     app.terminal(&mac("1"), info(input(20, 28, true)));
     app.desk.set_question(&mac("1"), Some(question("a")));
+    app.looks();
     assert_eq!(app.keys("1"), []);
-    app.desk.mistyped = None;
+    app.looks();
     assert!(matches!(app.keys("y"), [Effect::Answer { .. }]));
 }
 

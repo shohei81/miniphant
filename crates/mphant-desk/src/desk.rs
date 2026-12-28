@@ -52,7 +52,7 @@ use crate::{
     View, WindowId, icon,
 };
 use away::Wanted;
-use circle::{Asked, Came, Card};
+use circle::{Asked, Came, Card, Seen};
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use end::{Closing, Ending};
@@ -232,10 +232,15 @@ pub struct Desk {
     /// What the user is asked and told about the devices, the first one on
     /// show.
     asked: VecDeque<Asked>,
-    /// The card that is on show and came up by itself, and since when.
-    card: Option<(Card, Instant)>,
-    /// The user has paused since it came up: keys are meant for it.
-    card_armed: bool,
+    /// The card about the devices that is on show and came up by itself.
+    card: Option<Seen<Card>>,
+    /// The questions of agents on show, by the window and their
+    /// [`Terminal::number`].
+    questions: HashMap<WindowId, Seen<u64>>,
+    /// The one of them that has the keyboard.
+    question_here: Option<Seen<(WindowId, u64)>>,
+    /// The number the last one got.
+    questions_so_far: u64,
     last_key: Option<Instant>,
     /// A key that means nothing on the card with the keyboard was typed: until
     /// the user pauses, none does.
@@ -502,6 +507,10 @@ struct Terminal {
     /// What the agent shows of its own is what the user wants to see.
     wanted: bool,
     question: Option<Question>,
+    /// Tells it from the one before, unless only an answer of a list was ticked.
+    number: u64,
+    /// The user went from the text he writes to it.
+    led: bool,
     chosen: u32,
     /// Where not all of it is here: the offer to show it is chosen, and no
     /// answer.
@@ -513,6 +522,11 @@ struct Terminal {
     writing: bool,
     /// Those words, also while he looks at the other answers.
     own: Option<Box<Draft>>,
+    /// When text was last typed into the terminal itself.
+    keyed: Option<Instant>,
+    /// A dialog came up meanwhile, and the rest of that text is kept from it;
+    /// when the last of it was typed.
+    kept: Option<Instant>,
 }
 
 /// A session on its way.
@@ -770,7 +784,9 @@ impl Desk {
             came: None,
             asked: VecDeque::new(),
             card: None,
-            card_armed: false,
+            questions: HashMap::new(),
+            question_here: None,
+            questions_so_far: 0,
             last_key: None,
             mistyped: None,
             vim_moves: false,
@@ -1516,6 +1532,7 @@ impl Desk {
     fn tidy(&mut self) {
         self.take_back_split();
         self.watch_card();
+        self.watch_questions();
         self.tidy_composers();
         if !self.sidebar.focused {
             self.sidebar.anchor = None;

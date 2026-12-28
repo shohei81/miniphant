@@ -112,7 +112,14 @@ fn after_an_answer_one_is_in_the_mode_one_came_in() {
     app.writes("half a");
     app.terminal(&mac("1"), info(input(20, 28, true)));
     app.desk.set_question(&mac("1"), Some(question("a")));
-    answers(&mut app, "1");
+    app.looks();
+    app.clicks(Click::Choice {
+        window: 1,
+        index: 0,
+    });
+    assert!(matches!(app.effects[..], [Effect::Answer { .. }]));
+    app.desk.set_question(&mac("1"), None);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
     assert_eq!((app.mode(), app.field().as_str()), (Mode::Insert, "half a"));
     // And from Normal in the same session.
     let mut app = asked();
@@ -277,21 +284,19 @@ fn the_answer_that_changes_nothing_is_the_chosen_one() {
 }
 
 #[test]
-fn escape_on_a_card_says_normal_for_what_comes_after_it() {
-    for escape in ["<Esc>", "<C-c>"] {
-        let mut app = App::writing();
-        app.writes("half a");
-        app.terminal(&mac("1"), info(input(20, 28, true)));
-        app.desk.set_question(&mac("1"), Some(question("a")));
-        // Also right after a letter.
-        assert_eq!(app.keys(escape), []);
-        pauses(&mut app);
-        assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
-        app.desk.set_question(&mac("1"), None);
-        app.terminal(&mac("1"), info(input(26, 28, false)));
-        assert_eq!(app.field(), "half a");
-        assert_eq!(app.mode(), Mode::Normal, "{escape}");
-    }
+fn escape_from_the_text_to_a_card_says_normal_for_what_comes_after_it() {
+    let mut app = App::writing();
+    app.writes("half a");
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("a")));
+    // Also right after a letter.
+    assert_eq!(app.keys("<Esc>"), []);
+    pauses(&mut app);
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+    app.desk.set_question(&mac("1"), None);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.field(), "half a");
+    assert_eq!(app.mode(), Mode::Normal);
 }
 
 #[test]
@@ -436,4 +441,238 @@ fn enter_reads_on_before_it_allows_what_was_not_on_show() {
     assert_eq!(app.keys("<CR>"), page);
     // A number is meant for its answer.
     assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+}
+
+// ── A question that comes up while somebody writes ────────────────────
+
+fn asks(app: &mut App, seen: &str) {
+    app.desk.set_question(&mac("1"), Some(question(seen)));
+}
+
+/// In Vim's modes and without them, in the text field.
+fn fields() -> [App; 2] {
+    let mut plain = App::talk();
+    plain.desk.configure("[agents]\nvim = false\n");
+    plain.runs("read.type");
+    assert!(!plain.desk.options().vim);
+    [App::writing(), plain]
+}
+
+fn answers(effects: &[Effect]) -> bool {
+    matches!(effects, [Effect::Answer { .. }])
+}
+
+fn dialog(app: &mut App) {
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+}
+
+/// The agent goes on.
+fn goes_on(app: &mut App) -> Vec<Effect> {
+    app.desk.set_question(&mac("1"), None);
+    app.terminal(&mac("1"), info(input(26, 28, false))).to_vec()
+}
+
+#[test]
+fn a_question_takes_no_key_from_who_writes() {
+    for mut app in fields() {
+        // Before it, at it and after it, however long that takes.
+        app.hits("make 1".replace(' ', "<Space>").as_str());
+        dialog(&mut app);
+        app.hits("a");
+        asks(&mut app, "q1");
+        app.hits("2y");
+        app.looks();
+        assert_eq!(app.hits("j<Space>1"), []);
+        assert_eq!(app.field(), "make 1a2yj 1");
+        let card = app.window().question.expect("it stands over the field");
+        assert_eq!((card.writing, card.chosen), (true, 0));
+        assert_eq!(app.mode(), Mode::Insert);
+        let line = app.window().notice.expect("it says how one gets there");
+        assert_eq!(line.text, "Answer the question with esc; your text stays");
+
+        // Enter answers nothing, and sends once the agent takes it.
+        app.looks();
+        assert_eq!(app.hits("<CR><CR>"), []);
+        let says = ["Sent as soon as the question is answered"];
+        assert_eq!(app.composer().about, says);
+        assert_eq!(app.field(), "make 1a2yj 1");
+        app.keys("<Esc>");
+        assert_eq!(app.mode(), Mode::Normal);
+        assert!(app.window().composer.is_none());
+        assert_eq!(app.keys("1"), [], "the pause comes first");
+        app.looks();
+        assert!(answers(app.keys("1")));
+        let sent = Effect::Send {
+            session: mac("1"),
+            text: "make 1a2yj 1".into(),
+        };
+        assert!(goes_on(&mut app).contains(&sent));
+        assert_eq!(app.field(), "");
+    }
+}
+
+#[test]
+fn who_writes_on_after_enter_has_not_sent_yet() {
+    for mut app in fields() {
+        app.hits("one");
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        app.hits("<CR>");
+        app.hits("two");
+        assert_eq!(goes_on(&mut app), []);
+        assert_eq!(app.field(), "onetwo");
+    }
+}
+
+#[test]
+fn a_field_that_was_emptied_gives_way_after_a_moment() {
+    for mut app in fields() {
+        app.hits("a");
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        app.keys("<C-u>");
+        assert_eq!((app.field().as_str(), app.mode()), ("", Mode::Insert));
+        assert_eq!(app.keys("<CR>"), []);
+        app.waits();
+        assert!(app.window().composer.is_none());
+        assert_eq!(app.keys("<CR>"), [], "the card has only just the keys");
+        app.looks();
+        assert!(answers(app.keys("<CR>")));
+    }
+}
+
+#[test]
+fn an_input_method_keeps_its_field() {
+    for mut app in fields() {
+        // It has the letter, and the field does not tell of it yet.
+        app.keys("k");
+        dialog(&mut app);
+        app.looks();
+        asks(&mut app, "q1");
+        app.looks();
+        assert!(app.window().composer.is_some());
+        app.writes("書いた");
+        app.looks();
+        assert_eq!(app.keys("<CR>"), []);
+        assert_eq!(app.field(), "書いた");
+    }
+}
+
+#[test]
+fn in_normal_mode_the_text_keeps_the_keys_until_escape() {
+    let mut app = App::writing();
+    app.writes("one two");
+    app.keys("<Esc>");
+    dialog(&mut app);
+    asks(&mut app, "q1");
+    app.looks();
+    assert_eq!(app.keys("0dw"), []);
+    assert_eq!((app.field().as_str(), app.mode()), ("two", Mode::Normal));
+    assert_eq!(app.keys("<CR>"), []);
+    assert_eq!(app.composer().about.len(), 1);
+    // Out of what is begun first, then to the card, and back again.
+    app.keys("v<Esc>");
+    assert!(app.window().composer.is_some());
+    app.keys("<Esc>");
+    assert!(app.window().composer.is_none());
+    app.keys("<Esc>");
+    assert_eq!(app.field(), "two");
+    app.keys("<Esc>");
+    app.looks();
+    assert!(answers(app.keys("2")));
+}
+
+#[test]
+fn no_key_from_before_a_question_answers_it() {
+    for (at, mut app) in fields().into_iter().enumerate() {
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        // Held down, or typed on in a rhythm.
+        for _ in 0..30 {
+            assert_eq!(app.keys("<CR>"), [], "{at}");
+            Instant::pass(Duration::from_millis(100));
+        }
+        for key in ["1", "2", "<CR>", "<Tab>"] {
+            assert_eq!(app.keys(key), [], "{key}");
+        }
+        assert!(app.window().popup.is_none());
+        app.looks();
+        assert!(answers(app.keys("1")));
+    }
+}
+
+#[test]
+fn the_first_letters_after_a_question_stay_in_the_field() {
+    for mut app in fields() {
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        app.keys("j");
+        app.hits("ust<Space>do<CR>");
+        assert_eq!(app.field(), "just do");
+    }
+    // Vim's Normal mode writes nothing.
+    let mut app = asked();
+    app.keys("jw");
+    assert!(app.window().composer.is_none());
+}
+
+#[test]
+fn another_question_counts_as_new() {
+    for mut app in fields() {
+        dialog(&mut app);
+        asks(&mut app, "q1");
+        app.looks();
+        asks(&mut app, "q2");
+        for key in ["<CR>", "1"] {
+            assert_eq!(app.keys(key), [], "{key}");
+        }
+        let click = Click::Choice {
+            window: 1,
+            index: 0,
+        };
+        assert_eq!(app.clicks(click.clone()), []);
+        app.looks();
+        assert!(answers(app.clicks(click)));
+
+        // Who went to the one before writes on beside this one.
+        goes_on(&mut app);
+        app.hits("half");
+        dialog(&mut app);
+        asks(&mut app, "q3");
+        app.keys("<Esc>");
+        app.looks();
+        asks(&mut app, "q4");
+        assert!(app.window().question.unwrap().writing);
+        app.looks();
+        assert_eq!(app.keys("<CR>"), []);
+    }
+}
+
+#[test]
+fn a_dialog_in_the_agents_terminal_gets_nothing_of_what_was_typed() {
+    let terminal = |app: &mut App, is_dialog| {
+        app.terminal(&mac("1"), info(input(20, 28, is_dialog)));
+        app.got()
+    };
+    // The terminal itself, and the overlay of it.
+    let mut overlay = App::writing();
+    overlay.runs("agent.dialog");
+    assert!(overlay.window().popup.is_some());
+    for mut app in [App::on(mac("1"), Typing::Plain), overlay] {
+        terminal(&mut app, false);
+        app.keys("fix");
+        assert_eq!(terminal(&mut app, true), "1: fix");
+        app.keys("<Space>1<CR>");
+        assert_eq!(app.got(), "");
+        app.looks();
+        app.keys("1");
+        assert_eq!(app.got(), "1: 1");
+        // Of a dialog that a key other than text opened, all is the user's.
+        terminal(&mut app, false);
+        app.looks();
+        app.keys("<CR>");
+        terminal(&mut app, true);
+        app.keys("2");
+        assert_eq!(app.got(), "1: 2");
+    }
 }

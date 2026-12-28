@@ -292,6 +292,11 @@ impl App {
         }
     }
 
+    /// The user looks at what is there, and presses nothing.
+    fn looks(&mut self) {
+        Instant::pass(Duration::from_millis(500));
+    }
+
     /// Nothing happens for as long as the desk wanted to wait.
     fn waits(&mut self) -> &[Effect] {
         let wait = self.wait_ms.expect("there is something to wait for");

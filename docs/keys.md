@@ -481,7 +481,7 @@ below.
 
 ## When something is asked
 
-The question stands in the composer's place, with the agent's own answers and
+The question stands in the composer's place, or over it while you write, with the agent's own answers and
 what it says of each. When the agent asks whether it may do something, the
 card shows the command or the change, and the refusal is red. Where the whole
 of it stands on the agent's own screen alone, the card begins with the offer to
@@ -499,8 +499,15 @@ show it, which is chosen first.
 | `<Esc>` `<C-c>` | `card.leave` | Leave it without an answer, where that is possible |
 
 It takes only these keys, `:`, and what starts with `<leader>` or `Ctrl`. For half a
-second after you typed anything else it takes none at all, so neither a sentence you were writing nor
-a `:q` out of habit answers anything.
+second after you typed anything else it takes none at all, so a `:q` out of habit
+answers nothing.
+
+While you write, it leaves you the keys: the card stands over the field, which
+stays where it is as long as there is text in it. `Esc` goes to the card, and from
+there back to the text. `Enter` in the field sends the message as soon as the
+question is answered. A question that has just come up, also one after another,
+takes an answer only after half a second without a key, and a click after half a
+second.
 
 An answer that takes your own words opens a field of one line for them:
 `Enter` gives them, `Esc` goes back to the answers. When the agent asks several

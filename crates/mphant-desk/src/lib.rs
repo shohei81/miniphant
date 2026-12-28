@@ -1522,7 +1522,7 @@ pub struct Window {
     pub outgoing: Vec<Outgoing>,
     /// The field under a conversation.
     pub composer: Option<Composer>,
-    /// Stands in the composer's place.
+    /// Stands in the composer's place, or over it: [`QuestionCard::writing`].
     pub question: Option<QuestionCard>,
     /// What the agent does, while it works.
     pub activity: Option<String>,
@@ -1673,8 +1673,9 @@ pub struct QuestionCard {
     pub whole: bool,
     pub choices: Vec<CardChoice>,
     pub chosen: u32,
-    /// The user writes his own words for the chosen answer:
-    /// [`Window::composer`] is the field for them, below it.
+    /// The user writes his own words for the chosen answer, or was writing a
+    /// message when it came up: [`Window::composer`] is the field for that,
+    /// below it, and has the keyboard.
     pub writing: bool,
     /// Which question it is, for [`crate::Desk::set_card_view`].
     pub ask: String,

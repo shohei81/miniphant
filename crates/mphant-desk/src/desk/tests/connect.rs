@@ -936,7 +936,7 @@ fn a_click_answers_only_the_card_it_was_made_on() {
         answer: JoinAnswer::Allow,
     };
     let seen = |app: &mut App| {
-        let (_, since) = app.desk.card.as_mut().expect("the card is there");
+        let since = &mut app.desk.card.as_mut().expect("the card is there").since;
         *since = Instant::now().checked_sub(PAUSE).unwrap();
     };
     assert_eq!(app.clicks(click.clone()), [], "it has only just come up");

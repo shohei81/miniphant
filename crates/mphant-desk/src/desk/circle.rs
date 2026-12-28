@@ -20,6 +20,43 @@ pub(super) enum Card {
     Question(Question),
 }
 
+/// Something that came up by itself. Nothing answers it before it was on show for
+/// a moment, nor a key that was held or typed on since before that.
+#[derive(Debug)]
+pub(super) struct Seen<T> {
+    pub card: T,
+    pub since: Instant,
+    /// The user has paused since it came up: keys are meant for it.
+    armed: bool,
+}
+
+impl<T: PartialEq> Seen<T> {
+    pub fn new(card: T) -> Self {
+        Self {
+            card,
+            since: Instant::now(),
+            armed: false,
+        }
+    }
+
+    /// `card` is what is on show in `slot` now. True when it was not before.
+    fn watch(slot: &mut Option<Self>, card: Option<T>) -> bool {
+        let is_other = card.as_ref() != slot.as_ref().map(|seen| &seen.card);
+        if is_other {
+            *slot = card.map(Self::new);
+        }
+        is_other
+    }
+
+    pub fn was_seen(&self) -> bool {
+        self.since.elapsed() >= PAUSE
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Question {
     /// Whether to join the devices of another.
@@ -168,29 +205,54 @@ impl Desk {
                 .question()
                 .map(|asked| Card::Question(asked.question.clone())),
         };
-        if card.as_ref() != self.card.as_ref().map(|(card, _)| card) {
-            let now = Instant::now();
-            self.card = card.map(|card| (card, now));
-            self.card_armed = false;
-            self.last_key = Some(now);
+        if Seen::watch(&mut self.card, card) {
+            self.last_key = Some(Instant::now());
+        }
+    }
+
+    /// The same for what agents ask, in every window, and for the one of them
+    /// that has the keyboard.
+    pub(super) fn watch_questions(&mut self) {
+        let windows = self.layout.windows_of(self.layout.current());
+        let shown: Vec<_> = windows
+            .into_iter()
+            .filter_map(|window| Some((window, self.number_shown(self.panes.get(&window)?)?)))
+            .collect();
+        self.questions
+            .retain(|window, seen| shown.contains(&(*window, seen.card)));
+        for (window, number) in shown {
+            self.questions
+                .entry(window)
+                .or_insert_with(|| Seen::new(number));
+        }
+        let here = self.layout.focus();
+        let has_keys = self.over.is_none() && self.in_composer() && !self.keeps_field(self.pane());
+        let number = self.number_shown(self.pane()).filter(|_| has_keys);
+        if Seen::watch(&mut self.question_here, number.map(|number| (here, number))) {
+            self.last_key = Some(Instant::now());
         }
     }
 
     pub(super) fn card_was_seen(&self) -> bool {
-        let since = self.card.as_ref().map(|(_, since)| since);
-        since.is_some_and(|since| since.elapsed() >= PAUSE)
+        self.card.as_ref().is_some_and(Seen::was_seen)
     }
 
     /// A key was pressed: after a pause it is meant for the card.
     pub(super) fn arm_card(&mut self) {
         let last = self.last_key.max(self.typed_at);
-        let paused = last.is_none_or(|at| at.elapsed() >= PAUSE);
-        self.card_armed = self.card.is_some() && (self.card_armed || paused);
+        if last.is_none_or(|at| at.elapsed() >= PAUSE) {
+            if let Some(card) = &mut self.card {
+                card.armed = true;
+            }
+            if let Some(question) = &mut self.question_here {
+                question.armed = true;
+            }
+        }
         self.last_key = Some(Instant::now());
     }
 
     pub(super) fn takes_for_card(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
-        if !self.card_armed || key.cmd {
+        if !self.card.as_ref().is_some_and(Seen::is_armed) || key.cmd {
             return false;
         }
         if self.is_mistyped() {

@@ -1,5 +1,6 @@
 //! What the commands do, and the mouse.
 
+use super::circle::Seen;
 use super::compose::Draft;
 use super::end::End;
 use super::help::Listing;
@@ -220,13 +221,19 @@ impl Desk {
             Click::Pin { session } => self.pin(session, &mut out),
             Click::Run { part, .. } => self.pick_change(part, &mut out),
             Click::Compact { .. } => self.write_compact(),
+            // The line over the field, which leads to the card while one writes.
+            Click::Screen { .. } if self.go_to_card() => {}
             Click::Screen { .. } => self.see_screen(),
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
             Click::Equalize => self.layout.even_out(),
             Click::Compose { at, extend, .. } => self.click_composer(at, extend),
             Click::Offer { index, .. } => self.take_offer(Some(index), true, &mut out),
-            Click::Choice { index, .. } => self.answer(index, &mut out),
+            Click::Choice { window, index } => {
+                if self.questions.get(&window).is_some_and(Seen::was_seen) {
+                    self.answer(index, &mut out);
+                }
+            }
             Click::Send { .. } => self.send_or_stop(&mut out),
             Click::Attach { .. } => self.attach(&mut out),
             Click::Detach { index, .. } => self.detach(index),

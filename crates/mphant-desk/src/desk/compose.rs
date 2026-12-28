@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::keys::UNREAD;
+use super::circle::Seen;
+use super::connect::PAUSE;
+use super::keys::{NO_EVENT, UNREAD};
 use super::numbers::MENTION;
 use super::outbox::is_command;
 use super::past::Ended;
@@ -95,6 +97,11 @@ pub(super) struct Draft {
     cleared: Option<(String, Vec<Attachment>)>,
     /// To be sent as soon as the agent is there.
     pub waits: bool,
+    /// When a key last went into it.
+    keyed: Option<Instant>,
+    /// The native field has a letter that it did not tell of yet, as while an
+    /// input method composes.
+    begun: bool,
     /// Its beginning went out before the app was closed, and nobody knows
     /// whether the agent has it.
     pub unsure: bool,
@@ -138,6 +145,8 @@ impl Default for Draft {
             declined: None,
             cleared: None,
             waits: false,
+            keyed: None,
+            begun: false,
             unsure: false,
             native: Default::default(),
             revision: 0,
@@ -216,6 +225,11 @@ impl Draft {
         self.editor.is_empty() && self.files.is_empty()
     }
 
+    /// Somebody writes here, or stopped only a moment ago.
+    fn is_in_use(&self) -> bool {
+        !self.is_empty() || self.begun || self.keyed.is_some_and(|at| at.elapsed() < TYPING)
+    }
+
     /// None when there is nothing to keep.
     pub fn saved(&self) -> Option<SavedDraft> {
         let keeps = !self.is_empty() || !self.sent.is_empty();
@@ -237,7 +251,11 @@ impl Desk {
     /// paste while the field is not editing.
     pub fn written(&mut self, window: WindowId, text: &str, cursor: u32) -> Response {
         let mut out = Vec::new();
+        let session = self.panes.get(&window);
+        let session = session.and_then(|pane| pane.content.session());
+        let asks = session.is_some_and(|session| self.asks_something(session));
         if let Some(draft) = self.draft_mut(window) {
+            draft.begun = false;
             let is_insert = draft.editor.is_insert();
             // The return key is the desk's. One that reached the field all the
             // same, as while a popup came or went, begins no line.
@@ -245,6 +263,8 @@ impl Desk {
                 draft.native = (text.into(), cursor);
                 return self.respond(true, out);
             }
+            // Who writes on has not finished the message he sent.
+            draft.waits &= !asks || draft.editor.is(text);
             draft.editor.written(text, cursor);
             if is_insert {
                 draft.native = (draft.editor.whole(), draft.editor.cursor_offset());
@@ -360,6 +380,9 @@ impl Desk {
             }
             if !is_same_list {
                 terminal.read = None;
+                self.questions_so_far += 1;
+                terminal.number = self.questions_so_far;
+                terminal.led = false;
             }
             // Nothing is approved with the first key that is not all there.
             terminal.whole = question.as_ref().is_some_and(|question| question.cut);
@@ -412,6 +435,8 @@ impl Desk {
                 terminal.commanded = Some(Instant::now());
             }
             terminal.asks = asks;
+            let goes_on = |at: &Instant| at.elapsed() < PAUSE;
+            terminal.kept = terminal.keyed.filter(|at| asks && goes_on(at));
             terminal.question = None;
             terminal.writing = false;
             terminal.own = None;
@@ -487,7 +512,8 @@ impl Desk {
             && info.rows > 0
             && self.is_heard(session)
         {
-            return !info.starting && !info.input.is_some_and(|input| input.dialog);
+            let is_dialog = info.input.is_some_and(|input| input.dialog);
+            return !info.starting && !is_dialog && !self.asks_something(session);
         }
         // Without its terminal here nobody says when it takes input. Its hub
         // waits for that itself.
@@ -495,6 +521,12 @@ impl Desk {
         !self.is_on_show(session)
             && self.machine(&session.machine).is_some_and(|m| m.connected)
             && self.info(session).is_some_and(is_there)
+    }
+
+    /// The agent wants an answer first, whatever is written to it.
+    fn asks_something(&self, session: &SessionRef) -> bool {
+        let terminal = self.terminals.get(session);
+        terminal.is_some_and(|terminal| terminal.asks)
     }
 
     fn is_starting(&self, session: &SessionRef) -> bool {
@@ -594,6 +626,60 @@ impl Desk {
         (!question.choices.is_empty()).then_some(question)
     }
 
+    /// Its number.
+    pub(super) fn number_shown(&self, pane: &Pane) -> Option<u64> {
+        self.question_shown(pane)?;
+        Some(self.chat_terminal(pane)?.number)
+    }
+
+    /// The question has the keyboard, in the composer's place.
+    pub(super) fn card_takes(&self, pane: &Pane) -> bool {
+        self.question_shown(pane).is_some() && !self.writes_own(pane) && !self.keeps_field(pane)
+    }
+
+    /// Somebody writes while the agent asks something: the field stays below the
+    /// card and has the keyboard, until he goes to the card.
+    pub(super) fn keeps_field(&self, pane: &Pane) -> bool {
+        self.question_shown(pane).is_some()
+            && !self.writes_own(pane)
+            && self.chat_terminal(pane).is_some_and(|one| !one.led)
+            && self.message_of(pane).is_some_and(Draft::is_in_use)
+    }
+
+    /// What is written to the agent of a conversation, whatever stands there.
+    fn message_of(&self, pane: &Pane) -> Option<&Draft> {
+        self.drafts.get(pane.content.session()?)
+    }
+
+    /// From the text to the question beside it. False when there is none.
+    pub(super) fn go_to_card(&mut self) -> bool {
+        if !self.keeps_field(self.pane()) {
+            return false;
+        }
+        let vim = self.config.options.vim;
+        let Some(session) = self.pane().content.session().cloned() else {
+            return false;
+        };
+        if let Some(terminal) = self.terminals.get_mut(&session) {
+            terminal.led = true;
+        }
+        if let Some(draft) = self.drafts.get_mut(&session) {
+            draft.offering = None;
+            if vim {
+                draft.editor.end_insert();
+            }
+        }
+        true
+    }
+
+    /// The command that does so with a key.
+    pub(super) fn leads_to_card(&self) -> &'static str {
+        match self.composer_scope() {
+            Scope::Insert => "insert.leave",
+            _ => "read.cancel",
+        }
+    }
+
     /// The composer takes the user's own words for an answer.
     pub(super) fn writes_own(&self, pane: &Pane) -> bool {
         self.question_shown(pane).is_some()
@@ -673,7 +759,7 @@ impl Desk {
     }
 
     pub(super) fn composer_mode(&self) -> Mode {
-        if self.question_shown(self.pane()).is_some() && !self.writes_own(self.pane()) {
+        if self.card_takes(self.pane()) {
             return Mode::Normal;
         }
         let Some(draft) = self.draft_of(self.pane()) else {
@@ -717,12 +803,21 @@ impl Desk {
             return true;
         }
         let is_insert = draft.editor.is_insert();
+        if is_insert || !draft.is_empty() {
+            draft.keyed = Some(Instant::now());
+        }
         let taken = if is_insert {
             self.insert_key(key, out)
         } else {
             self.command_key(key, event, out);
             true
         };
+        if !taken
+            && key.text().is_some()
+            && let Some(draft) = self.draft_here()
+        {
+            draft.begun = true;
+        }
         if taken {
             self.offer(self.layout.focus(), out);
         }
@@ -806,6 +901,9 @@ impl Desk {
         let vim = self.config.options.vim;
         if self.writes_own(self.pane()) && command == "insert.send" {
             self.answer_in_words(out);
+            return true;
+        }
+        if command == "insert.leave" && (vim || !has_offers) && self.go_to_card() {
             return true;
         }
         let Some(draft) = self.draft_here() else {
@@ -896,7 +994,7 @@ impl Desk {
         };
         if draft.editor.is_busy() {
             draft.editor.give_up();
-        } else {
+        } else if !self.go_to_card() {
             self.marks = false;
             self.say_what_stops();
         }
@@ -1120,7 +1218,8 @@ impl Desk {
         };
         let session = session.clone();
         let is_coming = self.fresh.contains(&session) || self.is_starting(&session);
-        if is_coming && !self.takes_input(&session) {
+        let asks = self.asks_something(&session);
+        if asks || is_coming && !self.takes_input(&session) {
             if let Some(draft) = self.draft_here() {
                 draft.waits = true;
             }
@@ -1151,6 +1250,7 @@ impl Desk {
         }
         draft.editor.set("");
         draft.waits = false;
+        draft.keyed = None;
         draft.back = None;
         draft.offering = None;
         if is_command && let Some(terminal) = self.terminals.get_mut(session) {
@@ -1475,6 +1575,18 @@ impl Desk {
         out: &mut Vec<Effect>,
     ) {
         let does = self.keymap.look(Scope::Card, &[key]).command();
+        let is_armed = self.question_here.as_ref().is_some_and(Seen::is_armed);
+        if !is_armed && let Some(draft) = self.drafts.get_mut(session) {
+            // It came up under the fingers: a letter is the first of a text, which
+            // the app hands to the field once that is there.
+            let begins = |c: char| !c.is_ascii_digit() && c != ' ';
+            if draft.editor.is_insert() && key.text().is_some_and(begins) && event != NO_EVENT {
+                draft.keyed = Some(Instant::now());
+                let events = vec![event];
+                out.push(Effect::Retype { events });
+                return;
+            }
+        }
         if does == Some("card.leave") {
             // Whatever comes after the answer, one is in Normal mode now.
             if self.config.options.vim
@@ -1482,12 +1594,20 @@ impl Desk {
             {
                 draft.editor.end_insert();
             }
+            // Back to the text he came from.
+            let has_text = self.drafts.get(session).is_some_and(|d| !d.is_empty());
+            if has_text && let Some(terminal) = self.terminals.get_mut(session) {
+                terminal.led = false;
+                return;
+            }
         }
-        // The rest of a sentence is no answer.
-        if let Some(at) = self.typed_at
-            && at.elapsed() < TYPING
-        {
-            self.typed_at = Some(Instant::now());
+        // The rest of what was typed when it came up is no answer.
+        let is_its = does.is_some_and(|name| name.starts_with("card."));
+        let is_writing = || {
+            let draft = self.drafts.get(session);
+            draft.is_some_and(|draft| draft.editor.is_insert())
+        };
+        if !is_armed && (is_its || !key.is_chord() && is_writing()) {
             return;
         }
         if self.is_mistyped() {
@@ -1627,10 +1747,26 @@ impl Desk {
     /// When the card on show takes keys again, after others were typed.
     pub(super) fn card_until(&self) -> Option<Instant> {
         let pane = self.pane();
-        self.question_shown(pane)
-            .filter(|_| !self.writes_own(pane))?;
-        let since = self.mistyped.max(self.typed_at)?;
+        self.mistyped
+            .filter(|_| self.card_takes(pane))
+            .map(|since| since + TYPING)
+    }
+
+    /// When the field here, in which nothing is left, gives way to a question,
+    /// also to one that is still on its way.
+    pub(super) fn field_until(&self) -> Option<Instant> {
+        let pane = self.pane();
+        let session = pane.content.session().filter(|_| self.is_chat(pane))?;
+        let draft = self.message_of(pane).filter(|draft| draft.is_empty())?;
+        let since = draft.keyed.filter(|_| self.asks_something(session))?;
         Some(since + TYPING)
+    }
+
+    pub(super) fn leave_field(&mut self) {
+        let session = self.pane().content.session().cloned();
+        if let Some(draft) = session.and_then(|of| self.drafts.get_mut(&of)) {
+            draft.keyed = None;
+        }
     }
 
     /// A key right after one that meant nothing on a card means nothing
@@ -1900,8 +2036,30 @@ impl Desk {
 
     /// The same in words, and how one gets to see it: once no question for a
     /// card can come of it any more.
+    ///
+    /// Beside a question it says which key leads there from the text.
     pub(super) fn notice(&self, pane: &Pane) -> Option<Message> {
         let terminal = self.chat_terminal(pane)?;
+        if self.keeps_field(pane) {
+            let is_insert = self.message_of(pane).is_some_and(|d| d.editor.is_insert());
+            let (scope, command) = if is_insert {
+                (Scope::Insert, "insert.leave")
+            } else {
+                (Scope::Composer, "read.cancel")
+            };
+            let keys = capped(&symbols(self.keymap.key_of(scope, command)?, self.mac));
+            let text = self.tr(
+                "Answer the question with {keys}; your text stays",
+                "{keys} で質問に移ります。書いた文章は残ります",
+            );
+            let (text, keys) = uncapped(&text.replace("{keys}", &keys));
+            return Some(Message {
+                text,
+                keys,
+                error: false,
+                command: String::new(),
+            });
+        }
         if !self.waits_on_screen(pane) || terminal.asks && terminal.is_read() {
             return None;
         }
@@ -1982,7 +2140,7 @@ impl Desk {
                 })
                 .collect(),
             chosen: chosen.min(question.choices.len() as u32 - 1),
-            writing: self.writes_own(pane),
+            writing: self.writes_own(pane) || self.keeps_field(pane),
             ask: question.seen.clone(),
             scroll_keys: ScrollKeys {
                 on: if self.reads_on(pane) {
@@ -2065,11 +2223,15 @@ impl Desk {
                 ..Composer::default()
             });
         }
-        if self.question_shown(pane).is_some() {
+        if self.card_takes(pane) {
             return None;
         }
         let title = self.agent_title(pane);
+        let session = pane.content.session();
+        let asks = session.is_some_and(|session| self.asks_something(session));
         let placeholder = match (draft.waits, self.japanese) {
+            (true, false) if asks => "Sent as soon as the question is answered".into(),
+            (true, true) if asks => "質問に回答したら送信します".into(),
             (false, false) => format!("Message {title}"),
             (false, true) => format!("{title}へのメッセージ"),
             (true, false) => format!("Sent as soon as {title} is there"),

@@ -34,7 +34,7 @@ const BLANK: Duration = Duration::from_secs(1);
 /// up to 2.5 s for all of a long one.
 pub(super) const UNREAD: Duration = Duration::from_secs(3);
 /// The number of a key that a map stands for.
-const NO_EVENT: u64 = u64::MAX;
+pub(super) const NO_EVENT: u64 = u64::MAX;
 /// How often lines and keys may stand for others in turn.
 pub(super) const DEEPEST: u32 = 20;
 /// How long after a key that resizes the next one goes on without its prefix.
@@ -173,6 +173,8 @@ enum Timer {
     Subagents,
     /// The card takes keys again.
     Card,
+    /// Nobody writes in the field any more while a question waits.
+    Field,
 }
 
 impl Desk {
@@ -246,6 +248,9 @@ impl Desk {
         }
         match place {
             Place::Agent(session) => {
+                if self.keeps_from_dialog(&session, key) {
+                    return Fate::Taken;
+                }
                 let terminal = self.terminals.entry(session.clone()).or_default();
                 let scope = if terminal.commands.waits() {
                     Scope::Terminal
@@ -263,7 +268,9 @@ impl Desk {
                 Fate::Pass
             }
             Place::Types(session, typing) => {
-                if self.begins(Scope::Terminal, key, event, out) {
+                if self.begins(Scope::Terminal, key, event, out)
+                    || self.keeps_from_dialog(&session, key)
+                {
                     return Fate::Taken;
                 }
                 self.confirm = None;
@@ -317,6 +324,10 @@ impl Desk {
                     Scope::Terminal
                 };
                 if self.begins(scope, key, event, out) {
+                    return Fate::Taken;
+                }
+                let session = self.pane().content.session().cloned();
+                if session.is_some_and(|session| self.keeps_from_dialog(&session, key)) {
                     return Fate::Taken;
                 }
                 self.confirm = None;
@@ -438,7 +449,7 @@ impl Desk {
                 Place::Popup
             } else if pane.reading {
                 Place::Nobody
-            } else if self.question_shown(pane).is_some() && !self.writes_own(pane) {
+            } else if self.card_takes(pane) {
                 Place::Question(session.clone())
             } else {
                 Place::Composer
@@ -496,6 +507,21 @@ impl Desk {
         }
         self.cut_off = Some(Instant::now());
         true
+    }
+
+    /// The rest of a text that was typed into the agent's terminal when a dialog
+    /// came up there. Sent on, it would answer that.
+    fn keeps_from_dialog(&mut self, session: &SessionRef, key: Key) -> bool {
+        let now = Instant::now();
+        let is_text = key.text().is_some() || key.is(Code::Backspace);
+        let is_chord = key.is_chord() && !is_text;
+        let Some(terminal) = self.terminals.get_mut(session).filter(|_| !is_chord) else {
+            return false;
+        };
+        let goes_on = |at: &mut Instant| at.elapsed() < PAUSE;
+        terminal.kept = terminal.kept.take_if(goes_on).map(|_| now);
+        terminal.keyed = is_text.then_some(now);
+        terminal.kept.is_some()
     }
 
     /// Who reads what is typed, as far as is known.
@@ -1005,6 +1031,9 @@ impl Desk {
         if let Some(at) = self.card_until() {
             timers.push((at, Timer::Card));
         }
+        if let Some(at) = self.field_until() {
+            timers.push((at, Timer::Field));
+        }
         if let Some((_, since)) = &self.confirm {
             timers.push((*since + CONFIRM, Timer::Confirm));
         }
@@ -1070,7 +1099,8 @@ impl Desk {
             Timer::Posted => self.lose_patience(),
             // They are asked for with whatever happens then.
             Timer::Subagents => {}
-            Timer::Card => (self.mistyped, self.typed_at) = (None, None),
+            Timer::Card => self.mistyped = None,
+            Timer::Field => self.leave_field(),
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.assumed = None;

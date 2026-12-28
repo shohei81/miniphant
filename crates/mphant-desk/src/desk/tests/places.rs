@@ -754,6 +754,7 @@ fn the_flows_of_every_day_go_by_keys_from_the_composer() {
         .set_question(&mac("3"), Some(super::compose::question("a")));
     app.goes("<Space>aa");
     assert_eq!(app.views(), ["3 chat*"]);
+    app.looks();
     assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
     app.status_of(&mac("3"), Status::Working);
     app.goes("<C-o>");
