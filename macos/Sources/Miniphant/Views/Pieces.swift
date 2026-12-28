@@ -846,9 +846,11 @@ struct QRCode: View {
     /// Rows of modules, true where one is dark. The quiet zone around them is
     /// whoever draws the ground's.
     private let modules: [[Bool]]
+    private let most: CGFloat
     @Environment(\.displayScale) private var scale
 
-    init(text: String) {
+    init(text: String, most: CGFloat = Size.code) {
+        self.most = most
         modules = qrModules(of: text)
     }
 
@@ -856,7 +858,7 @@ struct QRCode: View {
         // Each module is a whole number of device pixels, or some would come
         // out wider than others.
         let count = CGFloat(max(1, modules.count))
-        let side = max(1, (Size.code * scale / count).rounded(.down)) / scale
+        let side = max(1, (most * scale / count).rounded(.down)) / scale
         Canvas { context, _ in
             // One path for all of them, so neighbours leave no seam.
             var dark = Path()
@@ -871,6 +873,18 @@ struct QRCode: View {
         }
         .frame(width: side * count, height: side * count)
         .accessibilityLabel(L10n.now.t("QR code", "QRコード"))
+    }
+}
+
+/// An address as a small code, on a white tile of its own.
+struct SmallCode: View {
+    let address: String
+
+    var body: some View {
+        QRCode(text: address, most: 90)
+            .frame(width: 112, height: 112)
+            .background(.white, in: RoundedRectangle(cornerRadius: Radius.row))
+            .padding(.vertical, Space.x6)
     }
 }
 

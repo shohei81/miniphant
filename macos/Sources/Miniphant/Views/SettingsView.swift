@@ -138,7 +138,7 @@ struct SettingsView: View {
     private func heading(_ page: AppModel.SettingsPage) -> String {
         switch model.settingsDetail {
         case .importing?: model.desk.importSheet?.title ?? ""
-        case .reach?: lang.t("How it is reached", "接続方法")
+        case .reach?: lang.t("Use from anywhere", "どこからでも使う")
         case .device(let id)?: model.devices.first { $0.id == id }?.name ?? ""
         case nil: title(page)
         }
@@ -224,7 +224,8 @@ extension AppModel {
             if page == .devices {
                 await localHub.loadReach()
                 await localConnection?.refreshAwake()
-                if rounds % 10 == 0 { await refreshDevices() }
+                // The guide waits for a phone that comes from elsewhere.
+                if rounds % (settingsDetail == .reach ? 2 : 10) == 0 { await refreshDevices() }
             }
             rounds += 1
             try? await Task.sleep(for: .seconds(3))

@@ -404,7 +404,7 @@ enum Size {
     /// The most a QR code takes: enough for a phone held at arm's length.
     static let code: CGFloat = 230
     /// The sheet with the code, the same in each of its states.
-    static let inviteSheet = CGSize(width: 440, height: 586)
+    static let inviteSheet = CGSize(width: 440, height: 720)
     /// The card of a machine that wants in.
     static let requestCard: CGFloat = 420
     static let badge: CGFloat = 56

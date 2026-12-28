@@ -166,6 +166,16 @@ struct MachinePage: View {
                     CardRow(symbol: .info, title: String(localized: "Diagnostics")) { Leads() }
                 }
                 reached
+                if !model.isOff(machine), model.ssh(of: machine) == nil {
+                    Button {
+                        model.path.append(.anywhere(machine.id))
+                    } label: {
+                        CardRow(
+                            symbol: .globe,
+                            title: String(localized: "Use \(model.name(of: machine)) from anywhere")
+                        ) { Leads() }
+                    }
+                }
                 Button(action: openShell) {
                     CardRow(symbol: .squareTerminal, title: String(localized: "Open a shell")) {
                         Leads()
@@ -322,6 +332,8 @@ struct MachinePage: View {
                         Button("Open settings", action: openSystemSettings).buttonStyle(.pill)
                     }
                 }
+            } else if shutOut == nil, let silence = model.silence(of: machine) {
+                AwayCard(model: model, machine: machine, silence: silence)
             } else if shutOut == nil, case .retrying(_, let trouble) = machine.state {
                 LoadingLine(text: trouble.reconnecting)
             } else if machine.state == .connected, !machine.control {

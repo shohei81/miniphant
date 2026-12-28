@@ -54,7 +54,7 @@ struct PageRow: Identifiable {
     var acts: Bool {
         switch control {
         case .toggle, .list, .button, .both, .leads, .keys, .key: !off && !busy
-        case .none, .value, .choice, .tiles, .slider, .stepper: false
+        case .none, .value, .code, .choice, .tiles, .slider, .stepper: false
         }
     }
 }
@@ -79,6 +79,8 @@ enum RowControl {
     case leads(String?, action: () -> Void)
     /// Does what the keys in it do.
     case keys(String, action: () -> Void)
+    /// An address as a code for a phone's camera.
+    case code(String)
     /// A key that is pressed to choose it.
     case key(String, set: (DeskKey) -> Void)
 }
@@ -261,7 +263,7 @@ final class RowPage {
         case .list, .leads:
             guard by > 0 else { return false }
             act(row)
-        case .none, .value, .button, .both, .keys, .key: return false
+        case .none, .value, .code, .button, .both, .keys, .key: return false
         }
         return true
     }
@@ -285,7 +287,7 @@ final class RowPage {
             .keys(_, let action):
             action()
         case .key: awaiting = row.id
-        case .none, .value, .slider, .stepper: break
+        case .none, .value, .code, .slider, .stepper: break
         }
     }
 
@@ -611,6 +613,7 @@ private struct RowView: View {
                     .accessibilityAction { act() }
             case .keys(let keys, _):
                 KeyLabel(keys: keys, raised: here)
+            case .code(let address): SmallCode(address: address)
             case .key(let shown, _):
                 Button(action: act) {
                     Text(

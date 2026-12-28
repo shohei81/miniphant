@@ -511,6 +511,19 @@ struct ConnectedPage: View {
                     }
                 }
                 .padding(.top, 6)
+                if model.ssh(of: machine) == nil, !model.isOnTailscale(machine) {
+                    CardGroup {
+                        Button {
+                            model.path.append(.anywhere(machine.id))
+                        } label: {
+                            CardRow(
+                                symbol: .globe, title: String(localized: "Works at home"),
+                                detail: String(localized: "Set it up for everywhere")
+                            ) { Leads() }
+                        }
+                        .buttonStyle(.cardRow)
+                    }
+                }
             }
             .padding(.horizontal, Space.x16)
             .padding(.top, 72)

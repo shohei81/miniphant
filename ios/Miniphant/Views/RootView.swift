@@ -175,6 +175,8 @@ private struct ScreenView: View {
             if let machine = model.machine(id: id) { MachinePage(model: model, machine: machine) }
         case .check(let id):
             if let machine = model.machine(id: id) { CheckView(model: model, machine: machine) }
+        case .anywhere(let id):
+            if let machine = model.machine(id: id) { AnywherePage(model: model, machine: machine) }
         case .diagnostics(let id):
             if let machine = model.machine(id: id) {
                 DiagnosticsPage(model: model, machine: machine)

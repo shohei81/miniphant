@@ -33,13 +33,16 @@ struct InviteSheetView: View {
             if case .connected(let name, _, let icon, let machines, let question) = sheet.state {
                 connected(name, icon: icon, machines: machines, question: question)
             } else {
-                invitation
+                // A small window has not the room for all of it.
+                ScrollView { VStack(spacing: 0) { invitation } }
+                    .scrollBounceBehavior(.basedOnSize)
             }
         }
         .foregroundStyle(theme.ink)
         .padding(.horizontal, Space.x24)
         .padding(.bottom, Space.x20)
-        .frame(width: Size.inviteSheet.width, height: Size.inviteSheet.height, alignment: .top)
+        .frame(width: Size.inviteSheet.width)
+        .frame(maxHeight: Size.inviteSheet.height, alignment: .top)
         .panel(floats: true)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -83,7 +86,26 @@ struct InviteSheetView: View {
             .buttonStyle(.pill)
             .padding(.top, Space.x14)
         }
-        Spacer(minLength: 0)
+        // For a phone without the app: small, and away from the code above.
+        SettingsGroup {
+            HStack(spacing: Space.x12) {
+                Icon(.download).foregroundStyle(theme.secondary)
+                VStack(alignment: .leading, spacing: Space.x2) {
+                    Text(lang.t("No Miniphant on the phone yet?", "スマートフォンにMiniphantがない場合"))
+                        .text(.name)
+                    DetailText(
+                        lang.t(
+                            "Scan this one first. It opens the page with the app.",
+                            "先にこちらを読み取ってください。アプリのページが開きます。"))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                SmallCode(address: appPage())
+            }
+            .padding(.horizontal, Space.x16)
+        }
+        .padding(.top, Space.x14)
+        .padding(.bottom, Space.x10)
         if case .waiting = sheet.state, isThisMac {
             // Right after the code was used, and never again.
             DetailText(
@@ -102,7 +124,7 @@ struct InviteSheetView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isThisMac {
-                    Button(lang.t("How it is reached", "接続方法")) { act(.reach) }
+                    Button(lang.t("Use from anywhere", "どこからでも使う")) { act(.reach) }
                         .buttonStyle(.plain)
                         .font(TextStyle.detail.font())
                         .foregroundStyle(theme.accent)
@@ -177,13 +199,9 @@ struct InviteSheetView: View {
     /// Where the device has to be.
     private var about: String? {
         guard case .waiting(let link, _) = sheet.state else { return nil }
-        return linkOnTailscale(link: link)
-            ? lang.t(
-                "On the same network, or from anywhere with Tailscale on",
-                "同じネットワークから。Tailscaleをオンにすれば、どこからでも")
-            : lang.t(
-                "On the same network. From anywhere with Tailscale on at both ends",
-                "同じネットワークから。どこからでも使うには、両方でTailscaleをオンに")
+        return invitedFrom(
+            onTailscale: linkOnTailscale(link: link), elsewhere: isThisMac ? nil : sheet.machine,
+            japanese: lang == .ja)
     }
 
     // MARK: - Once it was used

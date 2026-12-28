@@ -147,8 +147,8 @@ struct CheckSheet: View {
                 "別のネットワークからは、両方でTailscaleがオンになっていること。")
         case .sameNetwork:
             lang.t(
-                "That this Mac is on the same network. To reach “\(name)” from anywhere, turn Tailscale on there and here, then connect once on that network.",
-                "このMacが同じネットワークにあること。「\(name)」にどこからでもつなぐには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。"
+                "That this Mac is on the same network. For anywhere else: Settings › Devices › Use from anywhere, on that machine.",
+                "このMacが同じネットワークにあること。どこからでも使うには、そのマシンで 設定 › デバイス › どこからでも使う を開いてください。"
             )
         }
     }

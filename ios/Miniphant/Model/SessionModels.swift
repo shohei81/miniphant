@@ -82,6 +82,8 @@ enum Screen: Hashable {
     /// Those that agents kept; `query` is looked for first.
     case earlier(query: String)
     case machine(UUID)
+    /// How to reach the machine away from home.
+    case anywhere(UUID)
     case check(UUID)
     case diagnostics(UUID)
     /// A new one, or connecting this one again.
@@ -118,7 +120,9 @@ enum Screen: Hashable {
     var machine: UUID? {
         switch self {
         case .newSession(let machine, _): machine
-        case .machine(let machine), .check(let machine), .diagnostics(let machine): machine
+        case .machine(let machine), .anywhere(let machine), .check(let machine),
+            .diagnostics(let machine):
+            machine
         case .addMachine(let machine), .connectOverSsh(let machine): machine
         case .connected(let machine, _): machine
         default: session?.machine

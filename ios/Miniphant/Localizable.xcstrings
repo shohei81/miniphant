@@ -11,6 +11,16 @@
         }
       }
     },
+    "%@ is reached at home only" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@につながるのは自宅だけです"
+          }
+        }
+      }
+    },
     "%@ is working" : {
       "localizations" : {
         "ja" : {
@@ -27,6 +37,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@はすべてのマシンに接続できなくなります。電源が入っていないマシンには、あなたのデバイスのどれかが次に接続したときに伝わります。"
+          }
+        }
+      }
+    },
+    "%@ may be asleep" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はスリープ中かもしれません"
           }
         }
       }
@@ -945,6 +965,26 @@
         }
       }
     },
+    "At home the two find each other. Elsewhere they need a private network, and Tailscale makes one. Tailscale is an app of another company, with an account of its own, free for personal use." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自宅では自動でつながります。外からつなぐには専用のネットワークが必要で、Tailscaleがそれを作ります。Tailscaleは別の会社のアプリで、専用のアカウントが必要です。個人なら無料で使えます。"
+          }
+        }
+      }
+    },
+    "At home, open Miniphant there: Settings › Devices › Use from anywhere. Sign in with the same account." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自宅でそのパソコンのMiniphantを開き、「設定」›「デバイス」›「どこからでも使う」に進みます。同じアカウントでサインインしてください。"
+          }
+        }
+      }
+    },
     "Attach" : {
       "localizations" : {
         "ja" : {
@@ -965,12 +1005,22 @@
         }
       }
     },
-    "Away from its network, turn Tailscale on there and here." : {
+    "Away from home, that is the way to %@." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のネットワークからは、両方でTailscaleをオンにしてください。"
+            "value" : "外からは、Tailscaleで%@につながります。"
+          }
+        }
+      }
+    },
+    "Away from its network, turn on Tailscale here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のネットワークからは、このスマートフォンでTailscaleをオンにしてください。"
           }
         }
       }
@@ -1725,6 +1775,16 @@
         }
       }
     },
+    "Done" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了"
+          }
+        }
+      }
+    },
     "Down" : {
       "localizations" : {
         "ja" : {
@@ -1991,6 +2051,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "対象のマシン"
+          }
+        }
+      }
+    },
+    "Get it" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入手する"
+          }
+        }
+      }
+    },
+    "Get Tailscale on this phone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンにTailscaleを入れる"
           }
         }
       }
@@ -2475,6 +2555,26 @@
         }
       }
     },
+    "Leave Tailscale on here and there: %@ works from anywhere now." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両方でTailscaleをオンのままにしてください。どこからでも%@を使えます。"
+          }
+        }
+      }
+    },
+    "Leave this page open for a moment." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このページを少しの間開いたままにしてください。"
+          }
+        }
+      }
+    },
     "Leave your devices?" : {
       "localizations" : {
         "ja" : {
@@ -2757,6 +2857,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Miniphantは停止中"
+          }
+        }
+      }
+    },
+    "Miniphant tries it by itself" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Miniphantが自動で確認します"
           }
         }
       }
@@ -3401,6 +3511,16 @@
         }
       }
     },
+    "Open Tailscale" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tailscaleを開く"
+          }
+        }
+      }
+    },
     "Open the file: it has more changes" : {
       "localizations" : {
         "ja" : {
@@ -3967,6 +4087,16 @@
         }
       }
     },
+    "Remember the account: it has to be the same on %@. If another VPN is on, this one takes its place." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でも同じアカウントを使うので、覚えておいてください。ほかのVPNがオンなら、これに切り替わります。"
+          }
+        }
+      }
+    },
     "Remove" : {
       "localizations" : {
         "ja" : {
@@ -4427,6 +4557,26 @@
         }
       }
     },
+    "Set it up" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定する"
+          }
+        }
+      }
+    },
+    "Set it up for everywhere" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どこからでも使えるように設定"
+          }
+        }
+      }
+    },
     "Settings" : {
       "localizations" : {
         "ja" : {
@@ -4543,6 +4693,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "サインインし直してください"
+          }
+        }
+      }
+    },
+    "Sign in and turn it on" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインしてオンにする"
           }
         }
       }
@@ -4927,12 +5087,12 @@
         }
       }
     },
-    "That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network." : {
+    "That this phone is on its network. To reach it from anywhere, set that up." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンが同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにして、同じネットワークで一度つないでください。"
+            "value" : "このスマートフォンが同じネットワークにあること。どこからでもつなぐには、その設定をしてください。"
           }
         }
       }
@@ -5077,6 +5237,16 @@
         }
       }
     },
+    "The same on %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でも同じように"
+          }
+        }
+      }
+    },
     "Theme" : {
       "localizations" : {
         "ja" : {
@@ -5093,6 +5263,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@のセッションを開けるようになります: %2$@"
+          }
+        }
+      }
+    },
+    "This goes on by itself once you are back. To reach it from anywhere, set that up: half of it now, the rest at home." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帰宅すると自動でつながります。どこからでもつなぐ準備は、半分は今、残りは自宅でできます。"
           }
         }
       }
@@ -5173,6 +5353,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このスマートフォン"
+          }
+        }
+      }
+    },
+    "This phone is offline" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンはオフラインです"
           }
         }
       }
@@ -5327,6 +5517,26 @@
         }
       }
     },
+    "Turn on Tailscale here" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンでTailscaleをオンに"
+          }
+        }
+      }
+    },
+    "Turn on Wi-Fi or mobile data, and this goes on by itself." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fiかモバイルデータをオンにすると、自動で続きます。"
+          }
+        }
+      }
+    },
     "Type more to find the rest" : {
       "localizations" : {
         "ja" : {
@@ -5467,6 +5677,16 @@
         }
       }
     },
+    "Use %@ from anywhere" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どこからでも%@を使う"
+          }
+        }
+      }
+    },
     "Use it once to add this phone’s key" : {
       "localizations" : {
         "ja" : {
@@ -5543,6 +5763,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "あなたを待っています"
+          }
+        }
+      }
+    },
+    "Wake it, or turn it on, and this goes on by itself." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スリープを解除するか電源を入れると、自動で続きます。"
           }
         }
       }
@@ -5693,6 +5923,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "専用のワークツリー"
+          }
+        }
+      }
+    },
+    "Works at home" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自宅で使えます"
           }
         }
       }

@@ -414,7 +414,7 @@ struct SettingsRows {
         if hub.canPair {
             here.append(
                 PageRow(
-                    id: Self.reach, icon: "waypoints", title: lang.t("How it is reached", "接続方法"),
+                    id: Self.reach, icon: "waypoints", title: lang.t("Use from anywhere", "どこからでも使う"),
                     detail: reached,
                     control: .leads(nil) { model.showSettings(detail: .reach) }))
         }
@@ -473,9 +473,7 @@ struct SettingsRows {
     private var reached: String? {
         guard let reach = model.localHub.reach else { return nil }
         if reach.isOffline { return lang.t("Connect to a network", "ネットワークに接続してください") }
-        return reach.tailscale == nil
-            ? lang.t("On the same network", "同じネットワークから")
-            : lang.t("From anywhere, over Tailscale", "どこからでも（Tailscale経由）")
+        return guide.state
     }
 
     private func icon(of device: KnownDevice) -> String {
@@ -651,16 +649,56 @@ struct SettingsRows {
         }
     }
 
-    // MARK: - How this Mac is reached
+    // MARK: - From anywhere
+
+    /// The way to use this Mac from anywhere, as far as it is done.
+    private var guide: Anywhere {
+        let phones = (model.localConnection?.devices ?? []).filter { $0.kind != .computer }
+        let came = phones.filter { $0.fromAnywhere != nil }
+            .max { ($0.fromAnywhere ?? 0) < ($1.fromAnywhere ?? 0) }
+        return anywhere(
+            facts: AnywhereFacts(
+                mac: true, installed: tailscale != nil,
+                on: model.localHub.reach?.tailscale != nil,
+                phone: !phones.isEmpty, came: came?.name),
+            japanese: lang == .ja)
+    }
+
+    private func row(of step: AnywhereStep, at index: Int) -> PageRow {
+        let control: RowControl =
+            switch step.help {
+            case nil: .none
+            case .code: .code(tailscalePage())
+            case .some(let help):
+                .button(anywhereButton(help: help, japanese: lang == .ja)) { act(on: help) }
+            }
+        return PageRow(
+            id: "step.\(index)", icon: step.done ? "circle-check" : "circle",
+            title: step.title, detail: step.detail.isEmpty ? nil : step.detail, control: control)
+    }
+
+    private func act(on help: AnywhereHelp) {
+        switch help {
+        case .install:
+            NSWorkspace.shared.open(
+                URL(string: "https://apps.apple.com/app/tailscale/id1475387142")!)
+        case .signIn:
+            if let tailscale { NSWorkspace.shared.open(tailscale) }
+        case .addPhone:
+            model.settings = nil
+            desk.run("device.add")
+        case .code: break
+        }
+    }
 
     private var reach: [RowSection] {
-        let intro = lang.t(
-            "Your devices come to this Mac directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer.",
-            "デバイスは、同じネットワークかTailscaleで、このMacに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。"
-        )
+        let guide = guide
         guard let reach = model.localHub.reach else {
-            return [RowSection(id: "network", intro: intro, rows: [])]
+            return [RowSection(id: "steps", intro: guide.about, rows: [])]
         }
+        let steps = RowSection(
+            id: "steps", title: guide.state, intro: guide.about,
+            rows: guide.steps.enumerated().map { row(of: $1, at: $0) })
         var network = reach.ips.map { ip in
             PageRow(
                 id: "ip." + ip, icon: "globe", title: ip,
@@ -674,41 +712,33 @@ struct SettingsRows {
                     title: lang.t("Connect this Mac to a network", "このMacをネットワークに接続してください"),
                     off: true))
         }
-        let tailscale =
-            reach.tailscale.map { ip in
-                PageRow(
-                    id: "tailscale", icon: "waypoints", title: ip,
-                    detail: lang.t(
-                        "Reached from anywhere, by devices with Tailscale on",
-                        "Tailscaleがオンのデバイスから、どこからでもつながります"),
-                    control: .value(lang.t("Port \(reach.port)", "ポート \(reach.port)")))
-            }
-            ?? PageRow(
-                id: "tailscale", icon: "waypoints", title: lang.t("Off on this Mac", "このMacではオフ"),
-                detail: lang.t(
-                    "Turn it on here and on your devices to reach this Mac from anywhere",
-                    "このMacと使うデバイスの両方でオンにすると、どこからでもつながります"),
-                control: .button(lang.t("Open Tailscale", "Tailscaleを開く"), action: openTailscale))
-        return [
+        let addresses = reach.tailscale.map { ip in
             RowSection(
-                id: "network", title: lang.t("On this network", "このネットワーク"), intro: intro,
+                id: "tailscale", title: "Tailscale",
+                rows: [
+                    PageRow(
+                        id: "tailscale", icon: "waypoints", title: ip,
+                        control: .value(lang.t("Port \(reach.port)", "ポート \(reach.port)")))
+                ])
+        }
+        return [
+            steps,
+            RowSection(
+                id: "network", title: lang.t("On this network", "このネットワーク"),
                 rows: network,
                 problem: reach.isBlocked
                     ? lang.t(
                         "The firewall of this Mac keeps other machines out. Allow incoming connections for mphd in System Settings › Network › Firewall › Options.",
                         "このMacのファイアウォールが、ほかのマシンからの接続を拒否しています。「システム設定」›「ネットワーク」›「ファイアウォール」›「オプション」で、mphdへの接続を許可してください。"
                     ) : nil),
-            RowSection(id: "tailscale", title: "Tailscale", rows: [tailscale]),
-        ]
+        ] + [addresses].compactMap { $0 }
     }
 
-    /// The app, by either way it is installed, or where it is to be had.
-    private func openTailscale() {
-        let apps = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"]
-        let app = apps.lazy.compactMap {
+    /// The app, by either way it is installed.
+    private var tailscale: URL? {
+        ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"].lazy.compactMap {
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
         }.first
-        NSWorkspace.shared.open(app ?? URL(string: "https://tailscale.com/download")!)
     }
 
     // MARK: - About

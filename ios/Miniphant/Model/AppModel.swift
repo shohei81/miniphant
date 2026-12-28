@@ -64,6 +64,10 @@ final class AppModel {
     /// be added then, since the next start would be a stranger to it.
     @ObservationIgnored private let keyFailure: (any Error)?
     @ObservationIgnored private let network = NWPathMonitor()
+    /// Where this phone is.
+    private(set) var place = Place.now(online: true)
+    /// The machines that were reached over Tailscale.
+    private(set) var proven: Set<UUID> = []
     /// What iOS says about the local network.
     @ObservationIgnored let localNetwork = LocalNetworkPermission.system
     /// The machines iOS keeps the app from.
@@ -179,8 +183,10 @@ final class AppModel {
     private func watchNetwork() {
         // Told of the network there is, too: that changes nothing.
         network.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied else { return }
+            let online = path.status == .satisfied
             Task { @MainActor in
+                self?.place = .now(online: online)
+                guard online else { return }
                 self?.device.networkChanged()
                 self?.reconnectAll()
             }
@@ -188,8 +194,45 @@ final class AppModel {
         network.start(queue: .main)
     }
 
+    /// Looks at the networks again, e.g. for Tailscale, which was just turned on.
+    func lookAround() {
+        let now = Place.now(online: network.currentPath.status == .satisfied)
+        if now != place { place = now }
+    }
+
+    /// Why a machine does not answer; `nil` while it does, or when it says so
+    /// itself.
+    func silence(of machine: HubSession) -> Silence? {
+        guard !isOff(machine), ssh(of: machine) == nil, kept[machine.id] == nil,
+            case .retrying(_, let trouble) = machine.state, trouble == .silent || trouble == .other
+        else { return nil }
+        return Silence(addresses: places(of: machine.id), from: place)
+    }
+
+    /// The first silent machine while none answers: with another there, the line
+    /// over its sessions is enough.
+    var away: (HubSession, Silence)? {
+        guard !shown.contains(where: { $0.state == .connected }) else { return nil }
+        return shown.lazy.compactMap { one in self.silence(of: one).map { (one, $0) } }.first
+    }
+
+    /// Whether the machine has an address on Tailscale.
+    func isOnTailscale(_ machine: HubSession) -> Bool {
+        places(of: machine.id).contains(where: isTailscales)
+    }
+
+    /// Tries the way over Tailscale, also at home, so that the machine knows of
+    /// it, too.
+    func tryFromAnywhere(_ machine: HubSession) async {
+        guard place.tailscale, !proven.contains(machine.id), isOnTailscale(machine),
+            let login = SecretStore.logins.text(machine.id)
+        else { return }
+        if await reachesFromAnywhere(login: login, device: device) { proven.insert(machine.id) }
+    }
+
     /// The app is in front again.
     func cameBack() {
+        lookAround()
         endLeaving()
         if asleep {
             asleep = false
@@ -349,6 +392,9 @@ final class AppModel {
                 machine?.reconnect()
             }
         case .retrying, .connecting: break
+        case .connected:
+            kept.forget(machine.id)
+            Task { await tryFromAnywhere(machine) }
         default: kept.forget(machine.id)
         }
     }

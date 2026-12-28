@@ -120,6 +120,10 @@ struct CheckView: View {
             ForEach(Array(advice.enumerated()), id: \.offset) { _, item in
                 Text(verbatim: "• " + text(for: item)).type(.control).foregroundStyle(Theme.ink)
             }
+            if advice.contains(.tailscaleOn) || advice.contains(.sameNetwork) {
+                Button("Set it up") { model.path.append(.anywhere(machine.id)) }
+                    .buttonStyle(.pill)
+            }
             if advice.contains(.localNetwork) {
                 Button("Open settings", action: openSystemSettings)
                     .buttonStyle(.pill)
@@ -151,11 +155,11 @@ struct CheckView: View {
             )
         case .hubAwake: String(localized: "That \(name) is awake and its hub is running.")
         case .tailscaleOn:
-            String(localized: "Away from its network, turn Tailscale on there and here.")
+            String(localized: "Away from its network, turn on Tailscale here.")
         case .sameNetwork:
             String(
                 localized:
-                    "That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network."
+                    "That this phone is on its network. To reach it from anywhere, set that up."
             )
         }
     }

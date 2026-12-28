@@ -22,6 +22,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case chevronRight = "chevron-right"
     case chevronUp = "chevron-up"
     case chevronsUpDown = "chevrons-up-down"
+    case circle
     case circleAlert = "circle-alert"
     case circleCheck = "circle-check"
     case circleMinus = "circle-minus"
