@@ -106,8 +106,8 @@ stays awake by itself while an agent works or waits for you
 ([more](install.md#a-computer-that-sleeps)).
 
 **Add a phone** in the sidebar shows a code to scan. On the same network that is all; from
-anywhere else it takes [Tailscale](reach.md) on the phone and the computer, for now. [On
-the phone](phone.md) says what it can do.
+anywhere else it takes [Tailscale](reach.md) on the phone and the computer, for now:
+**Use from anywhere** below the code leads you through it. [On the phone](phone.md) says what it can do.
 
 *End session* in a session's menu is what ends one, and it can be opened again where it
 stood, with its conversation and what you had not sent.

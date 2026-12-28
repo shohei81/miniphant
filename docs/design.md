@@ -583,6 +583,7 @@ the project runs none.
 | | |
 | --- | --- |
 | `identity.json` | the hub's certificate and key |
+| `devices-from-anywhere.json` | when each device last came over Tailscale |
 | `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the key it comes with, who let it in |
 | `circle.json` | what the hub knows of [the user's devices](#the-users-devices), and whom this machine shut out |
 | `awake.json` | [when the computer is kept awake](#keeping-the-computer-awake) |

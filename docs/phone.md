@@ -37,6 +37,9 @@ The phone apps are made for touch, and have the sessions of all your machines.
 - **A computer** with an agent at work, or one that waits for you, stays awake for the
   phone, unless its lid is closed ([more](install.md#a-computer-that-sleeps)). To start
   work on it at any time, choose **When plugged in** there.
+- **Away from home** the first line says why nothing comes, and has the button to what
+  helps. *Use … from anywhere* on a machine's page leads you through
+  [Tailscale](reach.md), step by step.
 - **Machines** shows each with its state, what is left of your limits, and a shell. The
   phone reaches them on the same network, over [Tailscale](reach.md), or over SSH.
 

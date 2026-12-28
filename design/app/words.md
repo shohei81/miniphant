@@ -19,8 +19,16 @@ table: the one of the screen counts.
 | Only watch | 表示のみ |
 | Copy link for a computer | パソコン用のリンクをコピー |
 | Link copied | リンクをコピーしました |
+| No Miniphant on the phone yet? | スマートフォンにMiniphantがない場合 |
+| Scan this one first. It opens the page with the app. | 先にこちらを読み取ってください。アプリのページが開きます。 |
+| Works at home, on the same network | 自宅で使えます（同じネットワーク） |
+| Works at home, and from anywhere once Tailscale is on the phone too | 自宅で使えます。スマートフォンにもTailscaleを入れると、どこからでも使えます |
+| Use from anywhere | どこからでも使う |
+| Whose is it? | だれのデバイスですか？ |
+| Your own also gets the computers you add later. | 自分のデバイスなら、今後追加するパソコンも使えるようになります。 |
+| Mine | 自分の |
+| Somebody else's | ほかの人の |
 | On the same network, or from anywhere with Tailscale on | 同じネットワークから。Tailscaleをオンにすれば、どこからでも |
-| On the same network. From anywhere with Tailscale on at both ends | 同じネットワークから。どこからでも使うには、両方でTailscaleをオンに |
 | How it is reached | 接続方法 |
 | macOS may ask about incoming connections for mphd. Allow is right. | macOSがmphdへの接続について尋ねたら、「許可」を選んでください。 |
 | This code is out of date. | このコードは期限切れです。 |
@@ -281,12 +289,9 @@ table: the one of the screen counts.
 | It can no longer use {machines}. | {machines}を使えなくなります。 |
 | Its sessions no longer show here. What runs on it goes on. | セッションはここに表示されなくなります。実行中のセッションは続きます。 |
 | Removed here. Remove this Mac on {name}, too: Settings › Devices. | ここから削除しました。{name}の「設定」›「デバイス」でも、このMacを削除してください。 |
-| Your devices come to this Mac directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer. | デバイスは、同じネットワークかTailscaleで、このMacに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。 |
 | On this network | このネットワーク |
 | Port {n} | ポート {n} |
-| Reached from anywhere, by devices with Tailscale on | Tailscaleがオンのデバイスから、どこからでもつながります |
 | Off on this Mac | このMacではオフ |
-| Turn it on here and on your devices to reach this Mac from anywhere | このMacと使うデバイスの両方でオンにすると、どこからでもつながります |
 | Open Tailscale | Tailscaleを開く |
 | The firewall of this Mac keeps other machines out. Allow incoming connections for mphd in System Settings › Network › Firewall › Options. | このMacのファイアウォールが、ほかのマシンからの接続を拒否しています。「システム設定」›「ネットワーク」›「ファイアウォール」›「オプション」で、mphdへの接続を許可してください。 |
 | macOS asks you only when you turn one of these on. | macOSの確認は、オンにしたときだけ表示されます。 |
@@ -344,8 +349,6 @@ table: the one of the screen counts.
 | Connected | 接続済み |
 | On the same network | 同じネットワーク |
 | Over Tailscale | Tailscale経由 |
-| Away from its network, turn Tailscale on there and here. | 別のネットワークからは、両方でTailscaleをオンにしてください。 |
-| That this phone is on its network. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network. | このスマートフォンが同じネットワークにあること。どこからでも使うには、両方でTailscaleをオンにして、同じネットワークで一度つないでください。 |
 | Open a shell | シェルを開く |
 | Folders used last | 最近使ったフォルダ |
 | This machine | このマシン |
@@ -355,3 +358,56 @@ table: the one of the screen counts.
 | New sessions in the folder used last | 新しいセッションは前回のフォルダ |
 | The agent's own command for it runs in a terminal on {name}. | {name}のターミナルで、エージェント公式のコマンドを実行します。 |
 | Cancel | キャンセル |
+
+## Use from anywhere: the computer
+
+`{here}` is this Mac or this computer.
+
+| English | 日本語 |
+|---|---|
+| {name} reaches {here} from anywhere | {name}は、どこからでも{here}につながります |
+| {here} is ready, now the phone | {here}は準備完了です。次はスマートフォンです |
+| Phones reach {here} at home only | スマートフォンから{here}につながるのは、自宅だけです |
+| At home your devices find {here} by themselves. Elsewhere they need a private network, and Tailscale makes one. It is another company's app, with an account of its own, free for personal use. | 自宅では、デバイスが{here}に自動でつながります。外からつなぐには専用のネットワークが必要で、Tailscaleがそれを作ります。別の会社のアプリで、専用のアカウントが必要です。個人なら無料で使えます。 |
+| Get Tailscale on {here} | {here}にTailscaleを入れる |
+| From the App Store | App Storeから |
+| In a terminal, which asks for your password | ターミナルで行います。パスワードの入力が必要です |
+| Sign in and turn it on | サインインしてオンにする |
+| The first time, make an account there | 初めての場合は、アカウントを作成します |
+| Open the link the terminal shows. The first time, make an account there | ターミナルに出るリンクを開きます。初めての場合は、アカウントを作成します |
+| The same on the phone | スマートフォンでも同じようにする |
+| Scan the code to get Tailscale there. Sign in with the same account, then open Miniphant | コードを読み取って、Tailscaleを入れます。同じアカウントでサインインしてから、Miniphantを開きます |
+| Connect it to {here} first | 先に{here}と接続してください |
+
+## Away from home: the phones
+
+| English | 日本語 |
+|---|---|
+| May be asleep · away since {name} | スリープ中かもしれません · {name}から切断 |
+| At home only · away since {name} | 自宅でのみ接続 · {name}から切断 |
+| This phone is offline | このスマートフォンはオフラインです |
+| Turn on Wi-Fi or mobile data, and this goes on by itself. | Wi-Fiかモバイルデータをオンにすると、自動で続きます。 |
+| Allow the local network | ローカルネットワークを許可 |
+| Miniphant needs it to find {name} at home. | 自宅で{name}を見つけるために必要です。 |
+| {name} may be asleep | {name}はスリープ中かもしれません |
+| Wake it, or turn it on, and this goes on by itself. | スリープを解除するか電源を入れると、自動で続きます。 |
+| Turn on Tailscale here | このスマートフォンでTailscaleをオンに |
+| Away from home, that is the way to {name}. | 外からは、Tailscaleで{name}につながります。 |
+| {name} is reached at home only | {name}につながるのは自宅だけです |
+| This goes on by itself once you are back. To reach it from anywhere, set that up: half of it now, the rest at home. | 帰宅すると自動でつながります。どこからでもつなぐ準備は、半分は今、残りは自宅でできます。 |
+| Set it up | 設定する |
+| Use {name} from anywhere | どこからでも{name}を使う |
+| Works at home | 自宅で使えます |
+| Set it up for everywhere | どこからでも使えるように設定 |
+| At home the two find each other. Elsewhere they need a private network, and Tailscale makes one. Tailscale is an app of another company, with an account of its own, free for personal use. | 自宅では自動でつながります。外からつなぐには専用のネットワークが必要で、Tailscaleがそれを作ります。Tailscaleは別の会社のアプリで、専用のアカウントが必要です。個人なら無料で使えます。 |
+| Get Tailscale on this phone | このスマートフォンにTailscaleを入れる |
+| Get it | 入手する |
+| Sign in and turn it on | サインインしてオンにする |
+| Remember the account: it has to be the same on {name}. If another VPN is on, this one takes its place. | {name}でも同じアカウントを使うので、覚えておいてください。ほかのVPNがオンなら、これに切り替わります。 |
+| Open Tailscale | Tailscaleを開く |
+| The same on {name} | {name}でも同じように |
+| At home, open Miniphant there: Settings › Devices › Use from anywhere. Sign in with the same account. | 自宅で{name}のMiniphantを開き、「設定」›「デバイス」›「どこからでも使う」に進みます。同じアカウントでサインインしてください。 |
+| Miniphant tries it by itself | Miniphantが自動で確認します |
+| Leave this page open for a moment. | このページを少しの間開いたままにしてください。 |
+| Done | 完了 |
+| Leave Tailscale on here and there: {name} works from anywhere now. | 両方でTailscaleをオンのままにしてください。どこからでも{name}を使えます。 |

@@ -180,11 +180,9 @@ agents on this Mac** or **Run agents on this computer** on Linux; for `mph` it t
 `mph login`. Every other device is let in once, with a code or over SSH.
 
 There is no address to type. On the same network a device connects by itself.
-To use it from anywhere else, install [Tailscale](https://tailscale.com/download)
-on the hub's machine and on the device, sign in to the same account on both and
-turn it on; there is nothing to set in Miniphant. Do that before you pair, or
-connect the device once more on the same network afterwards.
-[reach.md](reach.md) says more.
+To use it from anywhere else, open Settings › Devices › **Use from anywhere** on
+the computer: it leads you through [Tailscale](https://tailscale.com/download) on
+both. [reach.md](reach.md) says more.
 
 ### A phone
 
@@ -192,7 +190,9 @@ connect the device once more on the same network afterwards.
 2. On the computer, choose **Add a phone** in the sidebar (Space, `m`, `d` with
    Vim's keys), or Settings › Devices › **Add a phone or computer**. It shows a code.
 3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
-   phone asks whether Miniphant may use the local network, allow it.
+   phone asks whether Miniphant may use the local network, allow it. A phone
+   without the app scans the small code below it first, which opens the page with
+   the app.
 
 <p align="center">
 <picture>
@@ -203,9 +203,10 @@ connect the device once more on the same network afterwards.
 
 (The code in this picture leads to this page's project and lets nobody in.)
 
-The computer says which device has come and asks *Is it yours?* Say **It is mine**,
-and it is one of [your devices](#your-devices): it gets all your machines, now and
-later. Say **Only studio**, or nothing, and it has this machine only. Answer within
+The computer says which device has come and asks *Whose is it?* Say **Mine**, and it
+is one of [your devices](#your-devices): it gets all your machines, now and later.
+Say **Somebody else's**, or nothing, and it has this machine only. (With several
+machines the answers are **It is mine** and **Only studio**.) Answer within
 ten minutes and leave Miniphant open on the phone meanwhile. A phone with an
 earlier version gets the other machines there are now, if you say **Give them**.
 
@@ -339,7 +340,8 @@ reason.
 
 - **On another network** Tailscale has to be on at both ends. `mphd reach` shows
   the machine's address there, or `off`. If you turned it on after the device was
-  paired, connect the device once on the same network, or pair it again.
+  paired and while that was away, connect it once on the same network, or pair it
+  again.
 - **On the same network, but one that keeps devices apart**, as guest Wi-Fi often
   does: use another network, or Tailscale.
 - **macOS with its firewall on** asks once whether `mphd` may accept incoming

@@ -612,18 +612,19 @@ machine; before that a quiet line says what is missing. A sign-in or an
 installation is a popup of 640 in the middle of the window, titled *Sign in to
 Grok*; it goes when the program ends, and `⌃w c` closes it.
 
-**Add a phone or computer** is a sheet of 440 × 570 over a scrim, 24 inside,
+**Add a phone or computer** is a sheet of 440, on a Mac 720 high, over a scrim, 24 inside,
 of the same size in each of its states. *Waiting*: the code, about 240 wide so
 that each of its squares is a whole number of device pixels, on a white tile
 with 20 around it, radius 16: black on white in every theme, since cameras
 want it so. Under it what to do, 14 in the middle, and `Works once, for 10
 minutes`, 12; a card with May type | Only watch; the button that copies the
-link; one quiet line that says from where the code works, with *How it is
-reached*, which opens that page of the settings. *Connected*: the device's
+link; a card with a small code of the page the app is on, for a phone without it;
+one quiet line that says from where the code works, with *Use from anywhere*,
+which opens that page of the settings. *Connected*: the device's
 icon at 28 in a tile of 56, its name, and a card with the machines it has.
 Then the sheet asks *Is it yours?*, 14 semibold, under it which machines it
-then gets, now and later, *Only studio* (`esc`) and *It is mine* (`⏎`); a
-device of an earlier version, or one that only watches, is asked about with
+then gets, now and later, *Only studio* (`esc`) and *It is mine* (`⏎`), or
+with one computer *Whose is it?*, *Somebody else's* and *Mine*; a device of an earlier version, or one that only watches, is asked about with
 *Give it your other machines too?*, *Not now* and *Give them*. Nothing is given
 before the user saw who came. Then each has its own row: a spinner on its way, a
 check in `added`, or `wifi-off` and why; *Add another* and *Done*. *Out of date*:
@@ -728,10 +729,12 @@ sessions of all your machines* as second line; its page says who added it and wh
 each, on, those it let in, the newest first with the date, and *Its machine,
 too*. A machine all of them have is removed *from this computer* or *from all my
 devices*; one only this computer has can be given to the others. *Leave your
-other devices* stands with *This Mac*. How it is reached opens in the same way
-and has nothing to choose. *On this network*: a row for each address, with the
-machine's name and the port. *Tailscale*: its address, or that it is off here; the
-Mac has *Open Tailscale* beside that. What keeps other machines out stands on the
+other devices* stands with *This Mac*. *Use from anywhere* opens in the same way.
+Two sentences say what Tailscale is and what it takes. Under the title, which says
+from where phones reach this computer now, stand three steps, each with `circle`,
+or `circle-check` once the app sees it done, and what helps: a button, or for the
+phone a small code. Below, *On this network*: a row for each address, with the
+machine's name and the port, and *Tailscale*, once it has one there. What keeps other machines out stands on the
 removed line's colour, with where to put it right.
 
 **Permissions** has a switch and one line why for each. Where the system has said

@@ -10,7 +10,7 @@ Miniphant has no server in between, and no account. There are three ways:
 | Wherever it can sign in to the machine with SSH | [SSH](#ssh) |
 
 Where a hub is found, `mphd reach` says on its machine, and in the Mac and
-Linux apps Settings › Devices › How it is reached.
+Linux apps Settings › Devices › **Use from anywhere**.
 
 ## On the same network
 
@@ -30,8 +30,13 @@ use Tailscale.
 ## From anywhere, with Tailscale
 
 [Tailscale](https://tailscale.com) makes a private network between your own
-machines, wherever they are. It is a service of its own, with an account of its
-own; the plan for personal use is free.
+machines, wherever they are. It is a service of another company, with an account
+of its own; the plan for personal use is free.
+
+**The apps lead you through it**: Settings › Devices › *Use from anywhere* on the
+computer, and *Use … from anywhere* on the machine's page on the phone. Each step
+has its button and is ticked once it is done; the last one is your phone coming in
+that way, which it tries at home already. By hand it is this:
 
 1. Install it on the hub's machine and on each phone or computer you use
    elsewhere ([downloads](https://tailscale.com/download)). On a server with
@@ -48,9 +53,9 @@ own; the plan for personal use is free.
 3. Pair the device as always. The code names the machine's Tailscale address,
    too.
 
-In Miniphant there is nothing to configure. **If you turn Tailscale on after a
-device was paired**, connect that device once on the same network: there it
-learns the new address. Or pair it with a new code.
+The order does not matter: a device that is connected while Tailscale is turned on
+learns the new address within seconds, and one that is not learns it the next time
+it connects on the same network, or from a new code.
 
 For a machine that nobody sits at, turn off *key expiry* in Tailscale's list of
 machines. Otherwise it drops out of your network after some months, until
