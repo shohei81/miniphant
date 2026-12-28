@@ -29,6 +29,11 @@ hears() {
     [ "$times" = 1 ] && told 0 "$1" ||
         told 1 "$1" "said $times times: $(tail -n +"$((heard + 1))" "$said" | tr '\n' '|')"
 }
+# unheard <what is meant> <pattern>: it was not said since `quiet`.
+unheard() {
+    tail -n +"$((heard + 1))" "$said" >/tmp/heard
+    lacks "$1" /tmp/heard "$2"
+}
 # types <what is meant> <pattern>: the field with the keyboard, or what is chosen
 # in its list, has the pattern in what is known of it.
 types() {
@@ -94,14 +99,17 @@ quiet
 say "ask long"
 key Return
 sleep 3
-hears "a card is said with all of its command" "May the agent do this?.*the very last one.*1: Yes.*3: No, and tell Claude"
-reads "it is an alert" alert "May the agent do this?.*the very last one"
+hears "a card is said with all of its command" "Bash command.*the very last one.*1: Yes.*3: No, and tell Claude"
+unheard "nor is one sent to the agent's screen while it is read" "own screen"
+reads "it is an alert" alert "Bash command.*the very last one"
 reads "with its answers" "option pane" "Yes, and do not ask again for: rm -rf target/"
 quiet
 key Down
 hears "another answer is said" "^2: Yes, and do not ask again"
+quiet
 key 1
 sleep 2
+unheard "nor after the answer" "own screen"
 
 # The changes, and a file.
 key Escape
