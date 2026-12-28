@@ -93,8 +93,7 @@ ad-hoc signed version for another app and asks for its permissions again.
    leaves a draft, which the notes and the last step turn into a release:
 
    ```sh
-   gh run watch                    # a job without a free runner is cancelled:
-   gh run rerun <run> --failed     # this starts it again, and only it
+   gh run watch                    # a run that got no machine starts again by itself
    gh release edit v<version> --notes-file <notes> --prerelease --draft=false
    gh release download v<version> --dir dist/<version>     # for the tap, below
    ```

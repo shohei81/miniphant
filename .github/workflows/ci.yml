@@ -117,7 +117,8 @@ jobs:
       - run: just linux-check
 
   # Everything that needs a Mac, on one: GitHub has none free for about one job in
-  # five, so three jobs rarely got theirs together.
+  # five, so three jobs rarely got theirs together. When there is none, again.yml
+  # starts this anew.
   mac:
     name: Hub, Mac app and iOS app (macos-26)
     needs: parts
