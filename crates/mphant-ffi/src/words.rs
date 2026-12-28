@@ -18,8 +18,12 @@ pub fn speak(japanese: bool) {
     JAPANESE.store(japanese, Ordering::Relaxed);
 }
 
+pub(crate) fn is_japanese() -> bool {
+    JAPANESE.load(Ordering::Relaxed)
+}
+
 fn of(trouble: &Trouble, said: String) -> String {
-    let japanese = JAPANESE.load(Ordering::Relaxed);
+    let japanese = is_japanese();
     #[cfg(feature = "desktop")]
     return mphant_desk::trouble::explain(trouble, &said, japanese);
     #[cfg(not(feature = "desktop"))]
@@ -61,7 +65,7 @@ pub(crate) fn status(error: &Error) -> String {
 /// What the hub says of an agent.
 pub(crate) fn note(why: Option<Why>, said: Option<String>) -> Option<String> {
     let said = said?;
-    let sentence = why.and_then(|why| why.sentence(JAPANESE.load(Ordering::Relaxed)));
+    let sentence = why.and_then(|why| why.sentence(is_japanese()));
     Some(sentence.unwrap_or(said))
 }
 

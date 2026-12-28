@@ -65,8 +65,11 @@ import uniffi.mphant_ffi.Subagent
 import uniffi.mphant_ffi.TerminalColors
 import uniffi.mphant_ffi.Viewport
 import uniffi.mphant_ffi.WantsIn
+import uniffi.mphant_ffi.demoLogin
+import uniffi.mphant_ffi.demoName
 import uniffi.mphant_ffi.freeMachineName
 import uniffi.mphant_ffi.invitationMachineId
+import uniffi.mphant_ffi.loginIsDemo
 import uniffi.mphant_ffi.loginMachineId
 import uniffi.mphant_ffi.sameHub
 import uniffi.mphant_ffi.sshCheck
@@ -99,6 +102,8 @@ data class MachineState(
     val awaySince: Long? = null,
     /** What tells it from every other machine on each of the user's devices; null for one to [pairAgain]. */
     val hub: String? = null,
+    /** It lives in the app, to try it without a computer. */
+    val demo: Boolean = false,
 ) {
     val name: String get() = localName ?: hubName ?: ssh?.substringAfter('@').orEmpty()
     val connected: Boolean get() = on && status is Status.Connected
@@ -230,6 +235,7 @@ class HubRepository(
                     on = saved.on,
                     awaySince = saved.awaySince,
                     hub = hub,
+                    demo = loginIsDemo(saved.login),
                 )
             }
             // Before the first connection: a machine is told whose device this is.
@@ -260,6 +266,21 @@ class HubRepository(
     fun add(joined: SshJoined, localName: String?, ssh: SshSignIn): String =
         add(joined.login, joined.machine, localName, ssh).also { machineIn(joined.login)?.let(yours::added) }
 
+    /** Adds the machine that lives in the app. */
+    fun addDemo(): String = add(demoLogin(), demoName(), localName = null, ssh = null)
+
+    /** Has the demo begin anew in the language the app speaks now. */
+    fun languageChanged() {
+        synchronized(lock) {
+            val demo = state.value.find { it.demo } ?: return
+            connections.getValue(demo.id).close(demo.id)
+            forget(demo.id)
+            update(demo.id) { it.copy(hubName = nameBeside(it.id, demoName()), status = Status.Connecting, snapshot = null) }
+            connect(demo.id, demoLogin(), ssh = null, demo.on)
+            persist()
+        }
+    }
+
     /** The machine this phone has a login for already, however old, known by its hub's certificate and nothing else. Guarded by [lock]. */
     private fun entryOf(login: String): MachineState? =
         state.value.find { sameHub(connections.getValue(it.id).login, login) }
@@ -280,6 +301,7 @@ class HubRepository(
                 snapshot = null,
                 ssh = ssh?.address,
                 hub = machineIn(login),
+                demo = loginIsDemo(login),
             )
             connections.remove(machine.id)?.close(machine.id)
             forget(machine.id)

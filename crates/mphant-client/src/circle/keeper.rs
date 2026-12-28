@@ -1325,6 +1325,10 @@ impl Circle {
         let last = saved.unwrap_or_default().to_owned();
         let saved: Saved = serde_json::from_str(&last).unwrap_or_default();
         let me = saved.secret.map(|seed| Signer::from_seed(seed.0));
+        #[cfg(feature = "demo")]
+        let logins = logins
+            .into_iter()
+            .filter(|hub| !crate::demo::is_its(&hub.0));
         let inner = Arc::new(Inner {
             device,
             sink,
@@ -1393,6 +1397,11 @@ impl Circle {
     /// for every machine the app connects to, its own too.
     pub fn attach(&self, client: &Arc<Client>) {
         let hub = Fingerprint(client.hub());
+        #[cfg(feature = "demo")]
+        if crate::demo::is_its(&hub.0) {
+            // The others have a demo of their own.
+            return;
+        }
         let news = client.news();
         let keeping = keep(Arc::downgrade(&self.0), hub, Arc::downgrade(client), news);
         self.0.change(|state| {

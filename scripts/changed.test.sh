@@ -39,6 +39,7 @@ expect "an icon of one app" "icons-check android-check" "$(of android/app/src/ma
 expect "the page a test reads" "rust-check" "$(of docs/keys.md)"
 expect "a page nothing reads" "" "$(of docs/tour.md README.md)"
 expect "the listing on Google Play" "scripts-test" "$(of fastlane/metadata/android/ja-JP/title.txt)"
+expect "the story of the demo" "scripts-test" "$(of scripts/pictures/story.py)"
 expect "what the parts are run with" "$all" "$(of justfile)"
 expect "a file it does not know" "$all" "$(of docs/tour.md something/new)"
 expect "no file" "" "$(of "")"

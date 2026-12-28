@@ -17,8 +17,8 @@ default = ["desktop", "mobile"]
 # How the macOS app is worked (mphant-desk), terminals for libghostty, and
 # machines on the same network or behind the system's `ssh`.
 desktop = ["mphant-client/nearby", "mphant-client/openssh", "mphant-client/tty"]
-# Terminals an app draws itself, and machines reached over SSH.
-mobile = ["mphant-client/ssh"]
+# Terminals an app draws itself, machines reached over SSH, and the demo.
+mobile = ["mphant-client/demo", "mphant-client/ssh"]
 
 [dependencies]
 mphant-client = { path = "../mphant-client" }

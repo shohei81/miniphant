@@ -68,6 +68,11 @@
     <string name="notifications_kind_off">オフ</string>
     <string name="close">閉じる</string>
     <string name="add_machine">マシンを追加</string>
+    <string name="demo_try">使い方を見本で試す</string>
+    <string name="demo_title">これは見本です</string>
+    <string name="demo_body">質問に答える、エージェントに頼む、変更を見る、を試せます。すべてこのスマートフォンの中だけで動きます。自分のエージェントを使うには、それが動くパソコンを追加してください。</string>
+    <string name="route_demo">このアプリの中</string>
+    <string name="remove_demo_body">マシンが1台もない間は、最初の画面からまた試せます。</string>
     <string name="actions_for">%1$sの操作</string>
     <string name="offer_actions">操作を表示</string>
     <string name="rename">名前を変更</string>

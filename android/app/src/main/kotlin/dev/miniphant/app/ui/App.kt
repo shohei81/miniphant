@@ -242,6 +242,10 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                         open(Screen.NewSession())
                     },
                     addMachine = { open(Screen.AddMachine()) },
+                    demo = {
+                        hubs.addDemo()
+                        page = HomePage.Sessions
+                    },
                     settings = { open(Screen.Settings) },
                     earlier = { open(Screen.Earlier(it)) },
                 ),
@@ -310,6 +314,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                     opened = ::show,
                     newSession = { open(Screen.NewSession(screen.id, it)) },
                     connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
+                    addMachine = { open(Screen.AddMachine()) },
                     sshShell = { open(Screen.SshShell(screen.id)) },
                     diagnostics = { open(Screen.Diagnostics(screen.id)) },
                     back = { leave() },

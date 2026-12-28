@@ -6,6 +6,8 @@ pub mod check;
 pub mod circle;
 mod client;
 pub mod context;
+#[cfg(feature = "demo")]
+pub mod demo;
 pub mod diagnostics;
 pub mod entry;
 #[cfg(all(unix, feature = "openssh"))]
@@ -254,7 +256,7 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-type Socket = WebSocketStream<TlsStream<Box<dyn Io>>>;
+type Socket = WebSocketStream<Box<dyn Io>>;
 type Sink = SplitSink<Socket, Message>;
 
 /// When the hub last sent anything, down to a part of a message: a long one
@@ -266,6 +268,13 @@ struct Heard {
 }
 
 impl Heard {
+    fn start() -> Arc<Self> {
+        Arc::new(Self {
+            since: Instant::now(),
+            last: AtomicU64::new(0),
+        })
+    }
+
     fn now(&self) {
         let last = self.since.elapsed().as_nanos() as u64;
         self.last.store(last, Ordering::Relaxed);
@@ -444,6 +453,18 @@ impl Connection {
     /// Connects to the hub of `login`. One on another machine is reached with
     /// the key of `device`, which it was paired with.
     pub async fn open(login: &Login, device: Option<&Arc<Device>>) -> Result<Self> {
+        #[cfg(feature = "demo")]
+        if demo::is_demo(login) {
+            let heard = Heard::start();
+            let io = Listening {
+                io: Box::new(demo::connect(login)),
+                heard: heard.clone(),
+            };
+            let io = Box::new(io) as Box<dyn Io>;
+            let side = tokio_tungstenite::tungstenite::protocol::Role::Client;
+            let socket = WebSocketStream::from_raw_socket(io, side, Some(limits())).await;
+            return Self::greeted(socket, heard, Route::Local, None, login).await;
+        }
         match &login.reach {
             Reach::Local(addr) => {
                 let stream = async {
@@ -541,46 +562,57 @@ impl Connection {
             let (Secured { stream, heard }, route, address) = session.await?;
             let ssh = !matches!(route, Route::Local | Route::Peer { .. });
             let socket = upgraded(stream, "/", &login.authorization(), ssh).await?;
-            let (sink, source) = socket.split();
-            let mut hub = Self {
-                sink,
-                incoming: Incoming { source, heard },
-                next_id: 1,
-                control: false,
-                protocol: 0,
-                version: None,
-                route,
-                address,
-                login: login.clone(),
-            };
-            let ServerMessage::Welcome {
-                control,
-                protocol,
-                version,
-            } = hub.incoming.message(1).await?
-            else {
-                return Err(Error::Protocol("the hub did not introduce itself".into()));
-            };
-            if protocol < OLDEST_HUB {
-                return Err(Error::Outdated);
-            }
-            hub.control = control;
-            hub.protocol = protocol;
-            hub.version = version;
-            // From another machine, how it is reached comes next.
-            if matches!(route, Route::Peer { .. }) {
-                let ServerMessage::Reach(address) = hub.incoming.message(1).await? else {
-                    return Err(Error::Protocol(
-                        "the hub did not say how it is reached".into(),
-                    ));
-                };
-                moved(&mut hub.login, address);
-            }
-            Ok(hub)
+            Self::greeted(socket, heard, route, address, login).await
         };
         timeout_at(deadline, opened)
             .await
             .map_err(|_| Error::Unreachable("timed out".into()))?
+    }
+
+    /// The same once the socket is there: hears what the hub says first.
+    async fn greeted(
+        socket: Socket,
+        heard: Arc<Heard>,
+        route: Route,
+        address: Option<SocketAddr>,
+        login: &Login,
+    ) -> Result<Self> {
+        let (sink, source) = socket.split();
+        let mut hub = Self {
+            sink,
+            incoming: Incoming { source, heard },
+            next_id: 1,
+            control: false,
+            protocol: 0,
+            version: None,
+            route,
+            address,
+            login: login.clone(),
+        };
+        let ServerMessage::Welcome {
+            control,
+            protocol,
+            version,
+        } = hub.incoming.message(1).await?
+        else {
+            return Err(Error::Protocol("the hub did not introduce itself".into()));
+        };
+        if protocol < OLDEST_HUB {
+            return Err(Error::Outdated);
+        }
+        hub.control = control;
+        hub.protocol = protocol;
+        hub.version = version;
+        // From another machine, how it is reached comes next.
+        if matches!(route, Route::Peer { .. }) {
+            let ServerMessage::Reach(address) = hub.incoming.message(1).await? else {
+                return Err(Error::Protocol(
+                    "the hub did not say how it is reached".into(),
+                ));
+            };
+            moved(&mut hub.login, address);
+        }
+        Ok(hub)
     }
 
     /// How this connection reaches the hub.
@@ -707,10 +739,7 @@ struct Secured {
 }
 
 async fn secured(io: Box<dyn Io>, tls: Arc<ClientConfig>) -> Result<Secured> {
-    let heard = Arc::new(Heard {
-        since: Instant::now(),
-        last: AtomicU64::new(0),
-    });
+    let heard = Heard::start();
     let io = Box::new(Listening {
         io,
         heard: heard.clone(),
@@ -732,6 +761,12 @@ async fn secured(io: Box<dyn Io>, tls: Arc<ClientConfig>) -> Result<Secured> {
     Ok(Secured { stream, heard })
 }
 
+fn limits() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
+}
+
 /// The WebSocket at `path` of a hub, which hears from which version of
 /// Miniphant this is, and whether it comes over `ssh`.
 async fn upgraded(
@@ -750,10 +785,8 @@ async fn upgraded(
     let agent = user_agent(env!("CARGO_PKG_VERSION"), ssh);
     let agent = agent.parse().expect("a version is a header value");
     upgrade.headers_mut().insert(USER_AGENT, agent);
-    let limits = WebSocketConfig::default()
-        .max_message_size(Some(MAX_MESSAGE_BYTES))
-        .max_frame_size(Some(MAX_MESSAGE_BYTES));
-    let (socket, _) = tokio_tungstenite::client_async_with_config(upgrade, stream, Some(limits))
+    let stream = Box::new(stream) as Box<dyn Io>;
+    let (socket, _) = tokio_tungstenite::client_async_with_config(upgrade, stream, Some(limits()))
         .await
         .map_err(|e| match e {
             WsError::Http(r) if r.status() == StatusCode::UNAUTHORIZED => Error::Rejected,

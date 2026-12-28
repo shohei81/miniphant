@@ -52,6 +52,9 @@ class MiniphantApp : Application() {
         private set
     val log = ConnectionLog()
 
+    /** What the core was told to speak. */
+    private var japanese = false
+
     override fun onCreate() {
         super.onCreate()
         appearance = Appearance(this)
@@ -78,7 +81,7 @@ class MiniphantApp : Application() {
         }
         scope.launch {
             appearance.language.flow.drop(1).collect {
-                sayLanguage()
+                languageChanged()
                 notifier.languageChanged()
             }
         }
@@ -112,9 +115,18 @@ class MiniphantApp : Application() {
 
     override fun onConfigurationChanged(now: Configuration) {
         super.onConfigurationChanged(now)
-        sayLanguage()
+        languageChanged()
     }
 
-    /** For the sentences that come from the core, of what a hub refuses. */
-    private fun sayLanguage() = speak(speaking.resources.language.language == "ja")
+    private fun languageChanged() {
+        val before = japanese
+        sayLanguage()
+        if (japanese != before) hubs.languageChanged()
+    }
+
+    /** For what comes from the core: the sentences on what a hub refuses, and the demo. */
+    private fun sayLanguage() {
+        japanese = speaking.resources.language.language == "ja"
+        speak(japanese)
+    }
 }

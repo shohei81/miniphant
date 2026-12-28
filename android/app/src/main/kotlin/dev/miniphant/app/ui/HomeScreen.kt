@@ -101,6 +101,8 @@ class HomeWays(
     /** The same, for what was written to a session that has ended. */
     val newSessionFor: (SessionKey) -> Unit,
     val addMachine: () -> Unit,
+    /** Adds the machine that lives in the app, and shows its sessions. */
+    val demo: () -> Unit,
     val settings: () -> Unit,
     /** The conversations the agents kept, those with these words first. */
     val earlier: (query: String) -> Unit,
@@ -156,10 +158,23 @@ fun HomeScreen(
                     icon = R.drawable.ic_server,
                 ) {
                     PillButton(stringResource(R.string.add_machine), ways.addMachine, kind = ButtonKind.Primary, icon = R.drawable.ic_plus)
+                    PillButton(stringResource(R.string.demo_try), ways.demo)
                 }
             }
             page == HomePage.Machines -> MachineCards(hubs, newVersions, machines, ways, padding)
             else -> Sessions(hubs, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
+        }
+    }
+}
+
+/** Says that nothing here is real, and leads to the user's own computer. */
+@Composable
+fun DemoCard(onAddMachine: () -> Unit, modifier: Modifier = Modifier) {
+    CardOf(modifier.fillMaxWidth()) {
+        Column(Modifier.padding(Theme.space.x16), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            Text(stringResource(R.string.demo_title), Modifier.semantics { heading() }, style = Theme.type.strong)
+            Text(stringResource(R.string.demo_body), style = Theme.type.label, color = Theme.colors.secondary)
+            PillButton(stringResource(R.string.add_machine), onAddMachine, kind = ButtonKind.Primary, small = true, icon = R.drawable.ic_plus)
         }
     }
 }
@@ -236,6 +251,11 @@ private fun Sessions(
         if (yours.untold.isNotEmpty()) {
             item(key = "news") {
                 NewsCards(hubs, yours.untold, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+            }
+        }
+        if (machines.isNotEmpty() && machines.all { it.demo }) {
+            item(key = "demo") {
+                DemoCard(ways.addMachine, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
             }
         }
         items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) ->

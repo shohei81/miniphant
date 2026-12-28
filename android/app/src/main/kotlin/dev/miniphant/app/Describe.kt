@@ -211,6 +211,7 @@ fun MachineState.describeStatus(resources: Resources): String {
 
 /** How the machine is reached now, in a word or two; null while it is not. */
 fun MachineState.reached(resources: Resources): String? {
+    if (demo) return resources.getString(R.string.route_demo)
     if (ssh != null) return resources.getString(R.string.route_ssh)
     return route?.let { reachedBy(it, resources) }
 }

@@ -11,6 +11,8 @@
 mod chat;
 mod check;
 mod circle;
+#[cfg(feature = "mobile")]
+mod demo;
 #[cfg(feature = "desktop")]
 mod desk;
 mod device;
@@ -46,6 +48,8 @@ pub use check::{CheckHint, ConnectionCheck, Route, check_connection};
 pub use circle::{
     Circle, CircleDevice, CircleMachine, CircleSink, Joining, Newcomer, OwnDevice, Sharing,
 };
+#[cfg(feature = "mobile")]
+pub use demo::{demo_login, demo_name, login_is_demo};
 #[cfg(feature = "desktop")]
 pub use desk::Desk;
 pub use device::{

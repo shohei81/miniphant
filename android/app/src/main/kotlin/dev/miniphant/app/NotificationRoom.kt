@@ -48,7 +48,7 @@ class NotificationRoom(
     fun answers(question: Question): List<Pair<Choice, String>> {
         val shown = answersShown(question).map { it to it.labelled().label }
         if (question.kind != QuestionKind.APPROVAL) return shown.takeIf(::fit).orEmpty()
-        val brief = shown.map { (choice, label) -> choice to if (choice.kind == ChoiceKind.DENY) label.substringBefore(',') else label }
+        val brief = shown.map { (choice, label) -> choice to if (choice.kind == ChoiceKind.DENY) label.split(',', '、').first() else label }
         return listOf(shown, brief, brief.filter { (choice) -> choice.kind != ChoiceKind.ALLOW_MORE }).firstOrNull(::fit).orEmpty()
     }
 

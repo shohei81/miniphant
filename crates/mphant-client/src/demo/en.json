@@ -1,0 +1,298 @@
+{
+ "words": {
+  "machine": "Demo",
+  "themed": "The pricing page follows the system now: light by day, dark where the reader chose that. The colours are in `pricing.css`, and the page builds.",
+  "build_site": "Build the site",
+  "built": "All 18,204 previews are 640 pixels wide now, and none failed.",
+  "not_built": "The previews stay as they are. The new width counts from the next photo on.",
+  "try": "Check that everything works",
+  "reply": "This is where the agent on your own computer answers. Told this, it would read the code, make the change, run the checks and tell you what it did:\n\n> {text}\n\nHere nothing was changed: this is a demo inside the app. Add your computer to have {agent} do it in your own projects.",
+  "not_tried": "Then I leave it at that and run nothing. Tell me what to do instead.",
+  "yes": "Yes",
+  "always": "Yes, and don't ask again for: {command}",
+  "no": "No, and tell {agent} what to do differently",
+  "wants": "Do you want to proceed?",
+  "refused": "You said no.",
+  "shell": "This shell is part of the demo. Try: ls, cat README.md, git status, git diff, npm test",
+  "clear": "Start a new conversation",
+  "compact": "Summarize the conversation so far and go on",
+  "review": "Review the changes of this branch",
+  "own": "Add your own computer for that: this machine is a demo inside the app.",
+  "asks": "Answer what it asks first.",
+  "gone": "Choose another session, or start this one again: it has ended.",
+  "missing": "Choose another one: this is not there.",
+  "everyday": "For everyday work",
+  "hard": "For hard work"
+ },
+ "folders": [
+  {
+   "name": "bookings",
+   "branch": "seats",
+   "then": {
+    "src/seats.ts": "import { db, sql, Taken } from \"./db\";\n\nexport async function hold(seat: Id, who: Id) {\n  const row = await db.one(sql`\n    SELECT guest FROM seats\n    WHERE id = ${seat}`);\n  if (row.guest) throw new Taken(seat);\n  await db.run(sql`\n    UPDATE seats SET guest = ${who}\n    WHERE id = ${seat}`);\n  return { seat, who };\n}\n\nexport async function release(seat: Id) {\n  await db.run(sql`\n    UPDATE seats SET guest = NULL\n    WHERE id = ${seat}`);\n}\n",
+    "src/db.ts": "export class Taken extends Error {}\n",
+    "test/seats.test.ts": "import { expect, test } from \"vitest\";\nimport { hold, release } from \"../src/seats\";\n\ntest(\"a seat can be held again\", async () => {\n  await hold(\"14C\", \"ada\");\n  await release(\"14C\");\n  await hold(\"14C\", \"grace\");\n});\n",
+    "load/evening.js": "// A Friday evening, for k6.\n",
+    "package.json": "{\n  \"name\": \"bookings\",\n  \"scripts\": { \"test\": \"vitest run\" }\n}\n",
+    "README.md": "# Bookings\n\nSeats, held and paid for.\n",
+    "src/pool.ts": "export const pool = new Pool({ max: 40 });\n"
+   },
+   "now": {
+    "src/seats.ts": "import { db, sql, Taken } from \"./db\";\n\nexport async function hold(seat: Id, who: Id) {\n  const held = await db.run(sql`\n    UPDATE seats SET guest = ${who}\n    WHERE id = ${seat} AND guest IS NULL`);\n  if (!held.count) throw new Taken(seat);\n  return { seat, who };\n}\n\nexport async function release(seat: Id) {\n  await db.run(sql`\n    UPDATE seats SET guest = NULL\n    WHERE id = ${seat}`);\n}\n",
+    "test/seats.test.ts": "import { expect, test } from \"vitest\";\nimport { hold, release } from \"../src/seats\";\n\ntest(\"a seat can be held again\", async () => {\n  await hold(\"14C\", \"ada\");\n  await release(\"14C\");\n  await hold(\"14C\", \"grace\");\n});\n\ntest(\"one of fifty gets a seat\", async () => {\n  const all = Array.from({ length: 50 },\n    (_, i) => hold(\"14C\", `guest-${i}`));\n  const got = await Promise.allSettled(all);\n  expect(won(got)).toHaveLength(1);\n});\n"
+   },
+   "command": "npm test",
+   "prints": " ✓ test/refunds.test.ts (5 tests) 212ms\n ✓ test/seats.test.ts (2 tests) 341ms\n ✓ test/prices.test.ts (4 tests) 38ms\n ✓ test/mail.test.ts (2 tests) 19ms\n\n Test Files  4 passed (4)\n      Tests  13 passed (13)\n   Duration  1.84s"
+  },
+  {
+   "name": "website",
+   "branch": "main",
+   "then": {
+    "pricing.css": ":root { color-scheme: light; }\n",
+    "index.html": "<!doctype html>\n<title>Bookings</title>\n"
+   },
+   "now": {},
+   "command": "npm run build",
+   "prints": "✓ built in 412ms"
+  },
+  {
+   "name": "photo-index",
+   "branch": "main",
+   "then": {
+    "src/main.rs": "fn main() {}\n",
+    "src/preview.rs": "const PREVIEW_WIDTH: u32 = 1280;\n",
+    "Cargo.toml": "[package]\nname = \"photo-index\"\n"
+   },
+   "now": {
+    "src/preview.rs": "const PREVIEW_WIDTH: u32 = 640;\n"
+   },
+   "command": "cargo test",
+   "prints": "test result: ok. 31 passed; 0 failed; finished in 0.84s"
+  },
+  {
+   "name": "backup",
+   "branch": "main",
+   "then": {
+    "nightly.sh": "#!/bin/sh\nset -eu\n"
+   },
+   "now": {},
+   "command": "sh nightly.sh --dry-run",
+   "prints": "18204 files, 412 GB, 0 to copy"
+  }
+ ],
+ "sessions": [
+  {
+   "folder": "bookings",
+   "agent": "claude",
+   "told": "Seat 14C was sold twice last night. Find out how, and make sure it can't happen again.",
+   "title": "Seat sold twice",
+   "steps": [
+    {
+     "tool": "Grep",
+     "given": {
+      "pattern": "UPDATE seats"
+     },
+     "said": "src/seats.ts:9\nsrc/seats.ts:16",
+     "seconds": 0.3,
+     "failed": false
+    },
+    {
+     "tool": "Read",
+     "given": {
+      "file_path": "src/seats.ts"
+     },
+     "said": "import { db, sql, Taken } from \"./db\";\n\nexport async function hold(seat: Id, who: Id) {\n  const row = await db.one(sql`\n    SELECT guest FROM seats\n    WHERE id = ${seat}`);\n  if (row.guest) throw new Taken(seat);\n  await db.run(sql`\n    UPDATE seats SET guest = ${who}\n    WHERE id = ${seat}`);\n  return { seat, who };\n}\n\nexport async function release(seat: Id) {\n  await db.run(sql`\n    UPDATE seats SET guest = NULL\n    WHERE id = ${seat}`);\n}\n",
+     "seconds": 0.1,
+     "failed": false
+    },
+    {
+     "tool": "Edit",
+     "given": {
+      "file_path": "test/seats.test.ts",
+      "old_string": "",
+      "new_string": "test(\"one of fifty gets a seat\", async () => {\n  const all = Array.from({ length: 50 },\n    (_, i) => hold(\"14C\", `guest-${i}`));\n  const got = await Promise.allSettled(all);\n  expect(won(got)).toHaveLength(1);\n});"
+     },
+     "said": "The file was updated.",
+     "seconds": 0.2,
+     "failed": false
+    },
+    {
+     "tool": "Bash",
+     "given": {
+      "command": "npm test",
+      "description": "See the new test fail"
+     },
+     "said": " FAIL  test/seats.test.ts > one of fifty gets a seat\nAssertionError: expected 50 to be 1\n\n Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 12 passed (13)",
+     "seconds": 3.1,
+     "failed": true
+    },
+    {
+     "tool": "Edit",
+     "given": {
+      "file_path": "src/seats.ts",
+      "old_string": "  const row = await db.one(sql`\n    SELECT guest FROM seats\n    WHERE id = ${seat}`);\n  if (row.guest) throw new Taken(seat);\n  await db.run(sql`\n    UPDATE seats SET guest = ${who}\n    WHERE id = ${seat}`);\n",
+      "new_string": "  const held = await db.run(sql`\n    UPDATE seats SET guest = ${who}\n    WHERE id = ${seat} AND guest IS NULL`);\n  if (!held.count) throw new Taken(seat);\n"
+     },
+     "said": "The file was updated.",
+     "seconds": 0.2,
+     "failed": false
+    },
+    {
+     "tool": "Bash",
+     "given": {
+      "command": "npm test",
+      "description": "Run all tests"
+     },
+     "said": " ✓ test/refunds.test.ts (5 tests) 212ms\n ✓ test/seats.test.ts (2 tests) 341ms\n ✓ test/prices.test.ts (4 tests) 38ms\n ✓ test/mail.test.ts (2 tests) 19ms\n\n Test Files  4 passed (4)\n      Tests  13 passed (13)\n   Duration  1.84s",
+     "seconds": 2.6,
+     "failed": false
+    }
+   ],
+   "answer": "Both requests saw the seat as free before either had taken it. Now one statement does both, and only the first can win:\n\n```sql\nUPDATE seats SET guest = ${who}\nWHERE id = ${seat} AND guest IS NULL\n```\n\nThe new test has fifty guests ask for 14C at once: **one gets it**, the others hear that it is taken.",
+   "context": 62000
+  },
+  {
+   "folder": "bookings",
+   "agent": "claude",
+   "told": "How many database connections do we need on a busy evening? Measure it, don't guess.",
+   "title": "Pool size",
+   "steps": [
+    {
+     "tool": "Read",
+     "given": {
+      "file_path": "src/pool.ts"
+     },
+     "said": "export const pool = new Pool({ max: 40 });",
+     "seconds": 0.1,
+     "failed": false
+    },
+    {
+     "tool": "Bash",
+     "given": {
+      "command": "k6 run load/evening.js",
+      "description": "Play a busy evening for a minute"
+     },
+     "said": "running (1m00.0s), 000/120 VUs, 14412 complete iterations\nevening ✓ [ 100% ] 120 VUs  1m0s\n\n  http_req_duration: avg=35.1ms p(95)=61.7ms max=184ms\n  http_req_failed:   0.00%  0 out of 14412\n  http_reqs:         14412  240.2/s",
+     "seconds": 61.4,
+     "failed": false
+    }
+   ],
+   "answer": "**12 are enough**, a few of them to spare; today there are 40. With $\\lambda$ requests a second that each hold a connection for $W$ seconds,\n\n$$L = \\lambda W = 240 \\times 0.035 \\approx 8.4$$\n\nare in use at a time, and the measurement agrees:\n\n| | requests/s | time, p95 | in use |\n| --- | ---: | ---: | ---: |\n| a usual evening | 90 | 48 ms | 3 |\n| Friday, 8 pm | 240 | 62 ms | 9 |",
+   "context": 41000
+  },
+  {
+   "folder": "website",
+   "agent": "codex",
+   "told": "Give the pricing page a dark theme.",
+   "title": "Dark theme",
+   "context": 12000,
+   "answer": "The pricing page follows the system now: light by day, dark where the reader chose that. The colours are in `pricing.css`, and the page builds.",
+   "works": true,
+   "steps": [
+    {
+     "tool": "Read",
+     "given": {
+      "file_path": "pricing.css"
+     },
+     "said": ":root { color-scheme: light; }\n",
+     "seconds": 1.0,
+     "failed": false
+    },
+    {
+     "tool": "Edit",
+     "given": {
+      "file_path": "pricing.css",
+      "old_string": ":root { color-scheme: light; }\n",
+      "new_string": ":root {\n  color-scheme: light dark;\n}\n@media (prefers-color-scheme: dark) {\n  .price { background: #16181d; color: #e8e8ea; }\n}\n"
+     },
+     "said": "The file was updated.",
+     "seconds": 25.0,
+     "failed": false
+    },
+    {
+     "tool": "Bash",
+     "given": {
+      "command": "npm run build",
+      "description": "Build the site"
+     },
+     "said": "✓ built in 412ms",
+     "seconds": 8.0,
+     "failed": false
+    }
+   ]
+  },
+  {
+   "folder": "bookings",
+   "agent": null,
+   "told": null
+  },
+  {
+   "folder": "photo-index",
+   "agent": "claude",
+   "told": "Make the previews 640 pixels wide and build all of them again.",
+   "title": "Previews",
+   "steps": [
+    {
+     "tool": "Grep",
+     "given": {
+      "pattern": "PREVIEW_WIDTH"
+     },
+     "said": "src/preview.rs:12",
+     "seconds": 0.6,
+     "failed": false
+    },
+    {
+     "tool": "Edit",
+     "given": {
+      "file_path": "src/preview.rs",
+      "old_string": "const PREVIEW_WIDTH: u32 = 1280;",
+      "new_string": "const PREVIEW_WIDTH: u32 = 640;"
+     },
+     "said": "The file was updated.",
+     "seconds": 0.1,
+     "failed": false
+    }
+   ],
+   "answer": "The width is one constant, now 640. What is left is to build the previews of all 18,204 photos again, in the place of the old ones.",
+   "context": 23000,
+   "asks": {
+    "command": "cargo run --release -- previews --all --replace",
+    "why": "Build all previews again",
+    "prints": "    Finished `release` profile in 2.14s\n18204 of 18204 previews, 0 failed",
+    "yes": "All 18,204 previews are 640 pixels wide now, and none failed.",
+    "no": "The previews stay as they are. The new width counts from the next photo on."
+   }
+  },
+  {
+   "folder": "backup",
+   "agent": "claude",
+   "told": "Copy the photos to the NAS every night, and tell me when a copy fails.",
+   "title": "Nightly copies",
+   "steps": [
+    {
+     "tool": "Write",
+     "given": {
+      "file_path": "nightly.sh",
+      "content": "#!/bin/sh\nset -eu\n"
+     },
+     "said": "The file was written.",
+     "seconds": 0.1,
+     "failed": false
+    },
+    {
+     "tool": "Bash",
+     "given": {
+      "command": "sh nightly.sh --dry-run",
+      "description": "Try it without copying"
+     },
+     "said": "18204 files, 412 GB, 0 to copy",
+     "seconds": 4.2,
+     "failed": false
+    }
+   ],
+   "answer": "It runs at 3 every night, and a copy that fails sends you a notification.",
+   "context": 19000
+  }
+ ],
+ "runs": "npm test"
+}

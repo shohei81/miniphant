@@ -42,6 +42,8 @@ class MachineWays(
     val newSession: (folder: String) -> Unit,
     /** To add the machine anew in place of this one; over SSH when it is reached that way. */
     val connectAgain: () -> Unit,
+    /** To the user's own computer, from the demo. */
+    val addMachine: () -> Unit,
     /** The shell over SSH, for which no hub is needed. */
     val sshShell: () -> Unit,
     val diagnostics: () -> Unit,
@@ -80,17 +82,20 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     Page(top = { DetailBar(machine.name, ways.back, second = machine.state(LocalResources.current)) }, commands = commands) { padding ->
         Form(padding) {
             Trouble(machine, yours.shutOut(machine.hub), ways)
+            if (machine.demo) DemoCard(ways.addMachine)
             SettingsGroup(label = null) {
-                row {
-                    SettingsRow(
-                        stringResource(R.string.check_connection),
-                        icon = R.drawable.ic_activity,
-                        second = if (answered >= 0) stringResource(R.string.check_answered, answered) else null,
-                        enabled = machine.on && !machine.pairAgain,
-                        onClick = { checking = true },
-                    )
+                if (!machine.demo) {
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.check_connection),
+                            icon = R.drawable.ic_activity,
+                            second = if (answered >= 0) stringResource(R.string.check_answered, answered) else null,
+                            enabled = machine.on && !machine.pairAgain,
+                            onClick = { checking = true },
+                        )
+                    }
+                    row { SettingsRow(stringResource(R.string.diagnostics), icon = R.drawable.ic_info, onClick = ways.diagnostics) }
                 }
-                row { SettingsRow(stringResource(R.string.diagnostics), icon = R.drawable.ic_info, onClick = ways.diagnostics) }
                 if (reached != null) row { ReachedRow(machine, reached, hubs.sshOf(machine.id), ways.connectAgain) }
                 row {
                     SettingsRow(
@@ -120,7 +125,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                     }
                 }
             }
-            SettingsGroup(stringResource(R.string.this_machine), footer = stringResource(if (shared) R.string.remove_hint_shared else R.string.remove_hint)) {
+            SettingsGroup(stringResource(R.string.this_machine), footer = if (machine.demo) null else stringResource(if (shared) R.string.remove_hint_shared else R.string.remove_hint)) {
                 row { SettingsRow(stringResource(R.string.rename), icon = R.drawable.ic_pencil, onClick = { renaming = true }) {} }
                 if (to != null) {
                     row {
@@ -158,7 +163,13 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     if (removing) {
         ConfirmDialog(
             title = stringResource(R.string.remove_title, machine.name),
-            text = stringResource(if (shared) R.string.remove_machine_body_shared else R.string.remove_machine_body),
+            text = stringResource(
+                when {
+                    machine.demo -> R.string.remove_demo_body
+                    shared -> R.string.remove_machine_body_shared
+                    else -> R.string.remove_machine_body
+                },
+            ),
             confirm = stringResource(R.string.remove),
             onConfirm = {
                 hubs.remove(machine.id)

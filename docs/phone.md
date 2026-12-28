@@ -21,6 +21,9 @@ The phone apps are made for touch, and have the sessions of all your machines.
 </picture>
 </p>
 
+- **To look around first**, tap **See how it works** on the Android app's first page. A
+  machine called *Demo* lives in the app: it needs no computer and no network, and you
+  can remove it like any other.
 - **The first page** has what waits for you, with its answers on it, then the sessions by
   machine. `+` starts one.
 - **A session** is its conversation. You write in a text field, with photos, files,

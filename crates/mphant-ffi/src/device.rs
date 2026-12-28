@@ -20,11 +20,17 @@ use crate::{background, words};
 
 /// A stored login, read.
 pub(crate) fn login(login: &str) -> Result<Login, HubError> {
-    login
+    let login = login
         .parse()
         .map_err(|e: InvalidLink| HubError::InvalidLogin {
             message: e.to_string(),
-        })
+        })?;
+    // The app may have another language since it was kept.
+    #[cfg(feature = "mobile")]
+    if mphant_client::demo::is_demo(&login) {
+        return Ok(mphant_client::demo::login(crate::words::is_japanese()));
+    }
+    Ok(login)
 }
 
 /// What a device is, for the picture and the words a list shows it with.

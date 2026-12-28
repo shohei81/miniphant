@@ -31,6 +31,8 @@ parts() { # <file>
     crates/mphant/*) echo rust-check ;;
     # The phones' core has it, too; rust-check builds that.
     crates/mphant-desk/*) echo rust-check linux-check mac-check ;;
+    # scripts/demo-story.test.sh compares them with the pictures' story.
+    crates/mphant-client/src/demo/*.json) echo rust-check releases-check scripts-test android-check linux-check ios-check mac-check ;;
     # What a hub and an app of another version have to get on with.
     crates/mphant-protocol/* | crates/mphant-client/* | crates/mphant-term/*)
         echo rust-check releases-check android-check linux-check ios-check mac-check
@@ -48,6 +50,8 @@ parts() { # <file>
     # scripts/store-listing.test.sh reads the texts and pictures for Google Play.
     packaging/* | fastlane/*) echo scripts-test ;;
 
+    # scripts/demo-story.test.sh holds the demo against the story of the pictures.
+    scripts/pictures/demo.py | scripts/pictures/story.py | scripts/pictures/ja.py) echo scripts-test ;;
     # Run by hand: `just pictures`.
     scripts/pictures/*) ;;
     # Tests of the workspace read the page of the keys, and the pictures.

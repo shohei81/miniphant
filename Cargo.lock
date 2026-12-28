@@ -1737,6 +1737,7 @@ dependencies = [
  "getrandom 0.4.4",
  "mdns-sd",
  "mphant-protocol",
+ "mphant-term",
  "rcgen",
  "rsa",
  "russh",

@@ -16,6 +16,8 @@ openssh = ["dep:rustix", "rustix/process", "tokio/io-util", "tokio/process"]
 # Machines on the same network, for computers: found with mDNS, asked to let
 # this one in.
 nearby = ["dep:getrandom", "dep:mdns-sd", "tokio/io-util"]
+# A machine that lives in the app, to try it without a computer.
+demo = ["tokio/io-util"]
 
 [dependencies]
 # rustls' own: seals what goes through a hub that is not to read it.
@@ -46,5 +48,7 @@ ssh-key = { version = "=0.7.1", default-features = false, features = ["encryptio
 rsa = { version = "=0.10.0", default-features = false, features = ["encoding"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["io-util", "rt-multi-thread"] }
+# Draws the terminals of the demo.
+mphant-term = { path = "../mphant-term", default-features = false }
+tokio = { version = "1.54.1", features = ["io-util", "rt-multi-thread", "test-util"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }

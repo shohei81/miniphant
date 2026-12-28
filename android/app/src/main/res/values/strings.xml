@@ -68,6 +68,11 @@
     <string name="notifications_kind_off">Off</string>
     <string name="close">Close</string>
     <string name="add_machine">Add a machine</string>
+    <string name="demo_try">See how it works</string>
+    <string name="demo_title">This is a demo</string>
+    <string name="demo_body">Answer the question, write to an agent, look at its changes. It all happens on this phone alone. To work with your own agents, add the computer they run on.</string>
+    <string name="route_demo">Inside this app</string>
+    <string name="remove_demo_body">While no machine is added, the first page offers the demo again.</string>
     <string name="actions_for">Actions for %1$s</string>
     <string name="offer_actions">see its actions</string>
     <string name="rename">Rename</string>
