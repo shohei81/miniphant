@@ -674,8 +674,8 @@ before a hairline, the pages as rows with icons: General, Agents, Appearance,
 Keys, Notifications, Devices, Permissions, About. At the right the page's name,
 18 semibold, and its cards. A section's name stands above its card, 12 in
 secondary. Rows are at least 56 tall: icon, name, a second line where it needs
-one, and the control at the right. A row that has one thing to do, a switch, a list, a button, does it on a
-click anywhere and has `fill` under the pointer; one with segments, tiles, a slider or
+one, and the control at the right. A row that has one thing to do, a switch, a
+list, a button, does it on a click anywhere and has `fill` under the pointer; one with segments, tiles, a slider or
 a number does nothing beside its control. What can be set back has `rotate-ccw` (14,
 in 24) left of the control, only while the configuration file sets it.
 
@@ -693,8 +693,7 @@ in 24) left of the control, only while the configuration file sets it.
 *Colours* opens a panel of 304 with the themes, our own first, then the user's,
 then those that come with the app: 64 × 20 of each theme's ground with six of its
 colours as dots, as its terminals have them, its name, and *Dark only* where that is
-so. The one the cursor is on colours the whole app;
-for that the scrim is away while the list is open. When the configuration file
+so. The one the cursor is on colours the whole app; for that the scrim is away while the list is open. When the configuration file
 cannot be read, a card on the removed line's colour says so on top of the page
 with *Open*, and the rows are at half opacity.
 

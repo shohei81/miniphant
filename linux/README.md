@@ -155,5 +155,6 @@ screen reader (`test/drive.py`), and photographs it: in the light theme, or
 `test/scene.sh dark`, or `test/scene.sh tokyo` in a theme of the user's own.
 `test/first.sh`, with the same choices and `ja` for Japanese, starts without a
 hub and goes through the first start and every page of the settings with the
-keyboard alone; with `tokyo` it brings the theme over from Ghostty. `test/composing.sh` types Japanese with an input
-method.
+keyboard alone; with `tokyo` it brings the theme over from Ghostty. Whether the
+app reads a file of another terminal unasked is checked in both.
+`test/composing.sh` types Japanese with an input method.
