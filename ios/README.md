@@ -5,25 +5,31 @@ app and the look of [docs/visual-design.md](../docs/visual-design.md).
 Unsigned: it is meant for the simulator, and for a phone with a free personal
 team.
 
-**The app has never been run on a phone, and in a simulator nobody has done
-more than start it.** There is no Xcode on the Mac it was written on. What was
-done:
+**The app has never been run on a phone.** There is no Xcode on the Mac it was
+written on. What was done:
 
 - `just ios-typecheck` type-checks the sources and the tests against Mac
   Catalyst, and `just ios-check` runs the unit tests there, except those of
   the Keychain.
-- On one of GitHub's Macs, Xcode built it, all unit tests passed in the
-  simulator, those of the Keychain, too, and the app started there twice, in
-  both languages, light and dark.
+- On one of GitHub's Macs, Xcode built it, and all unit tests passed in the
+  simulator, those of the Keychain, too.
+- There it was used in the simulators of four devices (iPhone SE, 17 and 17
+  Pro Max, iPad) against real hubs, with stand-ins for the agents: joining by
+  a link and by a computer's code, sessions from their start to going on with
+  them later, questions on the card and from a notification, commands too
+  long for a card, files and changes, the terminal with the keyboard on
+  screen and an attached one's keys, installing on a machine over SSH, a hub
+  that stops and comes back, removing a device; in Japanese, dark, turned,
+  and with the largest text.
+- A conversation of 500 messages was scrolled from its end to its beginning
+  and back on two sizes of phone, also with the largest text.
 - Its pages were drawn at the size of an iPhone as a Mac Catalyst process,
   over made-up machines, and compared with the pictures of
   [design/app](../design/app), light and dark, and once more in Japanese.
 
-Never tried: a touch, a gesture, the keyboard (Japanese or attached), the
-menus, a sheet at the height iOS gives it, scrolling, VoiceOver, the camera
-and the photo library, a notification and its buttons, Face ID, and a real
-machine at the other end, with a code or over SSH.
-See [Without Xcode](#without-xcode).
+Never tried: typing Japanese into the terminal, VoiceOver itself (only the
+names it would read), the camera and the photo library, Face ID, and a change
+of network. See [Without Xcode](#without-xcode).
 
 ## What it does
 
@@ -290,11 +296,9 @@ The simulator has no camera: copy the link `mphd pair` prints, put it on
 the simulator's pasteboard with `pbpaste | xcrun simctl pbcopy booted`, and
 use *Paste a link* under *Add a machine*.
 
-What to look at first, since none of it was ever tried: typing Japanese and
-with an attached keyboard into the terminal, its scrolling with the keyboard
-up, the header's menus, the heights of the sheets, answering from a
-notification, a machine added by a code and those that come along, another
-network meanwhile, and a machine over SSH.
+What to look at first, since none of it was ever tried: typing Japanese into
+the terminal, reading with VoiceOver, scanning a code, and another network
+meanwhile.
 
 ### On a phone, with a free personal team
 
