@@ -27,11 +27,16 @@ computer where the session runs and on the device you use:
 | Your devices knowing each other | 0.1.13 |
 | A session that keeps its number when you open it again | 0.1.13, once the computer was restarted after its update |
 | Finding any folder by its name for a new session, choosing when the computer stays awake | 0.1.15 |
+| The steps for using the computer from anywhere saying that a phone came that way | 0.1.16, on the computer |
 
 A phone or computer with 0.1.12 or earlier that you let in with a code of a newer one gets
 that one computer. Update it first, or use a code of each of your other computers too.
 
 Anything before 0.1.9 is updated on both ends, as said below.
+
+## From 0.1.15
+
+Update as usual.
 
 ## From 0.1.13 or 0.1.14
 

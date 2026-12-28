@@ -12,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-mphant-client = { version = "0.1.15", path = "../mphant-client", features = ["tty"] }
-mphant-protocol = { version = "0.1.15", path = "../mphant-protocol" }
-mphant-term = { version = "0.1.15", path = "../mphant-term" }
+mphant-client = { version = "0.1.16", path = "../mphant-client", features = ["tty"] }
+mphant-protocol = { version = "0.1.16", path = "../mphant-protocol" }
+mphant-term = { version = "0.1.16", path = "../mphant-term" }
 rustix = { version = "1.1.6", features = ["system"] }
 tokio = { version = "1.54.1", features = ["rt", "macros"] }
 serde_json.workspace = true
