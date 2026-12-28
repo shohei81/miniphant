@@ -1804,6 +1804,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
                 for device in hub.connected() {
                     hub.mark_seen(&device);
                 }
+                hub.terminals.done().await;
                 return told;
             }
         };

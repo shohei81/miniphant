@@ -357,7 +357,8 @@ async fn ids_go_on_after_the_host_restarted() {
     exited(&mut events, 2).await;
     let first = home.host().await.unwrap();
     stop(&home.path).await.unwrap();
-    assert!(!is_alive(first));
+    // It let go of its lock, and macOS lists it as ending for a moment.
+    eventually("the host's process ends", || !is_alive(first)).await;
     assert_eq!(running(&home.path).await.unwrap(), None);
     while next(&mut events).await != HostEvent::Gone {}
     assert!(host.open(shell("true")).await.is_err());
@@ -556,6 +557,28 @@ async fn a_hub_that_hangs_does_not_stop_the_next_one() {
     eventually("the program ends", || done.exists()).await;
     assert!(home.host().await.is_some());
     drop((host, events));
+}
+
+#[test]
+fn what_a_hub_ordered_last_is_there_for_the_next_one() {
+    let home = Home::new("last-orders");
+    // A process ends with all its tasks, wherever they are.
+    let ends = runtime();
+    let id = ends.block_on(async {
+        let (host, mut events) = home.connect().await;
+        held(&mut events).await;
+        let id = host.open(shell("exec sleep 60")).await.unwrap();
+        host.label(id, "name", Some("mine"));
+        host.written().await;
+        id
+    });
+    drop(ends);
+    runtime().block_on(async {
+        let (_host, mut events) = home.connect().await;
+        let all = held(&mut events).await;
+        assert_eq!(all[0].id, id);
+        assert_eq!(all[0].labels.get("name").map(String::as_str), Some("mine"));
+    });
 }
 
 #[tokio::test]

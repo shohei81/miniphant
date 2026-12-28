@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Size;
@@ -38,8 +38,15 @@ const EVENTS: usize = 8;
 /// terminals go on.
 #[derive(Clone)]
 pub struct Host {
-    orders: mpsc::UnboundedSender<Order>,
+    orders: mpsc::UnboundedSender<Given>,
     socket: PathBuf,
+}
+
+/// What the connection is given to do.
+enum Given {
+    Order(Order),
+    /// Tells that all before it is written.
+    Written(oneshot::Sender<()>),
 }
 
 /// A terminal to open.
@@ -170,12 +177,19 @@ impl Host {
             tokio::spawn(async move { host.child.wait().await });
         }
 
-        let (orders, mut given) = mpsc::unbounded_channel::<Order>();
+        let (orders, mut given) = mpsc::unbounded_channel();
         let (events, heard) = mpsc::channel(EVENTS);
         let (mut from, mut to) = stream.into_split();
         tokio::spawn(async move {
             let write = async {
-                while let Some(order) = given.recv().await {
+                while let Some(next) = given.recv().await {
+                    let order = match next {
+                        Given::Order(order) => order,
+                        Given::Written(told) => {
+                            let _ = told.send(());
+                            continue;
+                        }
+                    };
                     let Ok(frame) = order.frame() else {
                         continue;
                     };
@@ -266,9 +280,18 @@ impl Host {
         self.order(Order::Checkpoint { id, offset, state });
     }
 
+    /// Comes back once the host was given all that was ordered so far, or is
+    /// gone. A process that ends without this may take its last orders along.
+    pub async fn written(&self) {
+        let (told, written) = oneshot::channel();
+        if self.orders.send(Given::Written(told)).is_ok() {
+            let _ = written.await;
+        }
+    }
+
     fn order(&self, order: Order) {
         // Without a connection there is a `HostEvent::Gone` to act on.
-        let _ = self.orders.send(order);
+        let _ = self.orders.send(Given::Order(order));
     }
 }
 

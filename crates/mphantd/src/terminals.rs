@@ -1266,6 +1266,14 @@ impl Terminals {
         settles
     }
 
+    /// Comes back once all that was done to the terminals has left this process:
+    /// a name, what was typed. To wait for before the hub ends.
+    pub async fn done(&self) {
+        if let Ok(host) = self.host() {
+            let _ = timeout(SOON, host.written()).await;
+        }
+    }
+
     fn host(&self) -> Result<Host> {
         match &*self.0.host.lock().expect("host lock") {
             Link::Up(host) => Ok(host.clone()),
