@@ -140,6 +140,16 @@ while IFS= read -r line; do
     stty "$modes"
     printf '\033[H\033[2Jpicked %s and %s\n' "$one" "$key"
     ;;
+  'permit twice')
+    # Another question comes 0.2 s after the first was answered, and says the same.
+    for key in one two; do
+      printf '\033[H\033[2J%s\nBash command\n\n  rm -rf target\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n' "$rule"
+      IFS= read -rsn1 "${key?}"
+      printf '\033[H\033[2J'
+      sleep 0.2
+    done
+    printf '\033[H\033[2Jpicked %s and %s\n' "$one" "$two"
+    ;;
   list)
     note user "$line"
     entry assistant '{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}' 0

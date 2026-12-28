@@ -115,6 +115,17 @@ impl Asked {
         self.question.choices.len() >= whole.question.choices.len()
     }
 
+    /// Its answers have boxes, of which each ticks one.
+    pub fn ticks(&self) -> bool {
+        let mut choices = self.question.choices.iter();
+        choices.any(|choice| choice.label.starts_with(['☐', '☑']))
+    }
+
+    /// As [`Self::sign`], the same whichever boxes are ticked.
+    pub fn sign_unticked(&self) -> String {
+        self.sign().replace('☑', "☐")
+    }
+
     /// What tells it from another question, whatever of it is marked and
     /// however wide the screen is.
     pub fn sign(&self) -> String {

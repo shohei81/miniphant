@@ -436,6 +436,13 @@ unticks one, and the last choice sends them. Own words for such a list, and a
 question the hub cannot read, which has no choices, are answered in the
 terminal.
 
+**Keys typed into a terminal** (`View::write`) answer no question that nobody can
+have seen (`crates/mphantd/src/terminals/guard.rs`): `Enter`, a digit, a letter or
+Space goes to the agent only once the question has stood for half a second and
+no key came for as long, arrows and Tab after the first half second. This begins
+anew with every other question, and after an answer. `Esc` and Ctrl-C always go
+through, and so does what is written into an answer in words.
+
 **Answering** (`Command::Answer`) presses the keys only if the terminal still
 shows the question that was answered; when it changed, nothing is pressed and
 the device hears what is asked now. What is compared (`Question.seen`) is all of

@@ -74,7 +74,7 @@ struct One {
 
 /// Whether `bytes` may answer a question: anything but keys that move a mark,
 /// and what a terminal says itself of its mouse, its focus or its colours.
-fn answers(bytes: &[u8]) -> bool {
+pub(super) fn answers(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     while let Some((&byte, after)) = rest.split_first() {
         let (0x1b, Some((&kind, tail))) = (byte, after.split_first()) else {

@@ -801,6 +801,31 @@ async fn an_agent_is_prompted_followed_and_answered() {
 }
 
 #[tokio::test]
+async fn keys_typed_before_a_question_was_seen_do_not_answer_it() {
+    let home = Home::new("early-keys");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    laptop.done(prompt(&session, "hello")).await;
+    laptop.row("⏺ you said hello").await;
+    laptop.write("permit twice\r").await;
+    // `Enter` goes on, as fast as the question comes.
+    for _ in 0..2 {
+        laptop.row("❯ 1. Yes").await;
+        for key in ["\r", "1", "\r", "y"] {
+            laptop.write(key).await;
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert!(laptop.has_row("❯ 1. Yes"));
+        sleep(Duration::from_millis(600)).await;
+        laptop.write("1").await;
+        laptop.until("the answer", |d| !d.has_row("❯ 1. Yes")).await;
+    }
+    laptop.row("picked 1 and 1").await;
+}
+
+#[tokio::test]
 async fn a_command_taller_than_the_terminal_is_asked_about_whole() {
     let home = Home::new("tall-question");
     let hub = Hub::start(&home).await;

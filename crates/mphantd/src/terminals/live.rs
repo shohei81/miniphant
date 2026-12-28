@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::asked::Questions;
 use super::commands::{Reading, Source};
+use super::guard::Guard;
 use super::shape::{Healing, Heals, Settling};
 use super::subagents::Crew;
 use super::using::Using;
@@ -122,6 +123,8 @@ pub(super) struct Live {
     /// Since when it asks something.
     pub asking: Option<Instant>,
     pub questions: Questions,
+    /// Keeps keys from a question that nobody has seen yet.
+    pub guard: Guard,
     /// When the session last did something, in seconds since the epoch.
     active: u64,
     pub turns: Turns,
@@ -444,6 +447,7 @@ impl Live {
             status: Status::new(status),
             asking: None,
             questions: Questions::default(),
+            guard: Guard::default(),
             active,
             turns: Turns::default(),
             typed: None,
@@ -546,9 +550,14 @@ impl Live {
         self.printed.is_some_and(|at| at.elapsed() >= QUIET)
     }
 
+    /// A key was pressed for it, whether it gets that or not.
+    pub fn was_typed(&mut self) {
+        self.typed = Some(Instant::now());
+    }
+
     /// `bytes` are typed into it.
     pub fn types(&mut self, bytes: &[u8]) {
-        self.typed = Some(Instant::now());
+        self.was_typed();
         // As it is, or in the kitty protocol.
         if bytes.contains(&b'\r') || bytes.windows(4).any(|key| key == b"\x1b[13") {
             self.sent = Some(SystemTime::now());
@@ -841,6 +850,7 @@ impl Live {
         let heals = self.heal(&look.rows, doing, now);
         self.holds = heals.holds;
         self.asking = (doing == Doing::Asks).then(|| self.asking.unwrap_or(now));
+        self.guards(now);
         let (from, own) = (self.status.told(), self.status.own());
         if self.status.see(doing, shell, now)
             && !status::in_turn(own)

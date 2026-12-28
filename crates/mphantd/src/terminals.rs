@@ -10,6 +10,7 @@
 
 mod asked;
 mod commands;
+mod guard;
 mod live;
 mod meant;
 mod mention;
@@ -1990,6 +1991,10 @@ impl View {
         }
         let host = self.terminals.host()?;
         let mut live = self.terminal.live();
+        if live.keeps_back(bytes) {
+            live.was_typed();
+            return Ok(());
+        }
         live.types(bytes);
         let owns = live
             .owner
