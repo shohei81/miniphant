@@ -13,11 +13,25 @@ check:
 
 checks := "rust-check scripts-test icons-check android-check linux-check" + if os() == "macos" { " apple-test ios-check mac-check" } else { "" }
 
+# Run the checks that what differs from `from` can break, what is not committed
+# included. For while one works: `check` stays the gate.
+[doc("Run the checks that your changes can break.")]
+changed from="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    parts=$(scripts/changed.sh "{{from}}" | grep -xF "$(xargs -n 1 <<<"{{checks}}")" || true)
+    if [[ -z $parts ]]; then
+        echo "Nothing that a check is for differs from {{from}}."
+        exit
+    fi
+    # shellcheck disable=SC2086
+    scripts/check.sh "{{just_executable()}}" $parts
+
 # Format, lint and test the Rust workspace.
 rust-check: && feature-check
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets -- -D warnings
-    cargo test --workspace
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
 
 # Lint the client core as the apps build it: the desktop's features alone, the
 # phones' alone, and the terminal's screen without the host of terminals. The

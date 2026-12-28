@@ -33,7 +33,8 @@ just ios                                                 # Xcode, XcodeGen; see 
 ## What a change has to pass
 
 `just check`. It runs these one after another, stops at the first failure and says how
-long each took; each is also a recipe of its own.
+long each took; each is also a recipe of its own. While you work, `just changed` runs only
+those that your changes can break.
 
 | Recipe | Checks | Needs, besides Rust and `just` |
 | --- | --- | --- |
@@ -53,6 +54,10 @@ Docker Desktop would end as it starts. It keeps an image and the volume
 network beyond the machine: agents' screens and transcripts are recorded fixtures.
 `just advisories`, by itself, looks for known vulnerabilities in the crates; it needs
 `cargo-deny` and the network.
+
+**On GitHub** a push to `main` runs those that what is new can break and that need no Mac, and
+a pull request the Mac's as well. `gh workflow run ci.yml` runs everything: start it once, when
+a piece of work is done, and before a release.
 
 **A newer Rust** is one number, in `rust-toolchain.toml` and `linux/test/Dockerfile`; a test
 holds the two together.
