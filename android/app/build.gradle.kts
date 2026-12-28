@@ -65,6 +65,22 @@ android {
         }
     }
 
+    // One app from two places. `apk` is for the releases on GitHub and updates
+    // itself; Google Play updates `play`, and forbids it to do so.
+    flavorDimensions += "from"
+    productFlavors {
+        create("apk")
+        create("play")
+    }
+
+    bundle {
+        // The app can speak another language than the phone, which Google Play
+        // would leave out.
+        language {
+            enableSplit = false
+        }
+    }
+
     buildTypes {
         release {
             // Without a release key the APK is signed with the debug key,
@@ -131,7 +147,7 @@ dependencies {
 }
 
 if (releaseKeystore == null) {
-    tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    tasks.matching { it.name == "assembleApkRelease" || it.name == "bundlePlayRelease" }.configureEach {
         doLast {
             logger.warn(
                 "No release key (MPH_ANDROID_KEYSTORE), so the release build is signed with the debug key " +

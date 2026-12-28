@@ -25,7 +25,7 @@ cd macos && ./build-app.sh && open "build/Miniphant Dev.app"   # Apple silicon, 
 cd linux && cargo run --release                          # GTK 4.18, libadwaita 1.7, VTE 0.80 for GTK 4
 
 cd android && export JAVA_HOME=<a JDK 21>
-./build-rust.sh && ./gradlew assembleDebug               # Android SDK and NDK, cargo-ndk
+./build-rust.sh && ./gradlew assembleApkDebug            # Android SDK and NDK, cargo-ndk
 
 just ios                                                 # Xcode, XcodeGen; see ios/README.md
 ```

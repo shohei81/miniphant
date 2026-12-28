@@ -55,6 +55,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NewVersions
 import dev.miniphant.app.News
 import dev.miniphant.app.R
 import dev.miniphant.app.openAppSettings
@@ -104,6 +105,7 @@ private sealed interface Stage {
 @Composable
 fun AddMachineScreen(
     hubs: HubRepository,
+    newVersions: NewVersions,
     /** The link the app was opened with, until [onOfferedShown]. */
     offered: String?,
     onOfferedShown: () -> Unit,
@@ -235,7 +237,7 @@ fun AddMachineScreen(
                         PillButton(stringResource(R.string.open_settings), context::openAppSettings, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
                     Trouble.TooOld -> InstallLine()
                     Trouble.PhoneTooOld ->
-                        PillButton(stringResource(R.string.open_downloads), { links.openUri(DOWNLOADS) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
+                        PillButton(stringResource(R.string.new_version), { links.openUri(newVersions.page) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
                     else -> {}
                 }
                 val kind = if (now.trouble == Trouble.PhoneTooOld) ButtonKind.Default else ButtonKind.Primary
@@ -371,8 +373,6 @@ private fun Finder(onCode: (String) -> Boolean, onClose: () -> Unit) {
 }
 
 private const val PAIR_COMMAND = "mphd pair"
-
-private const val DOWNLOADS = "https://github.com/shohei81/miniphant/releases/latest"
 
 /** [text] with [words] in it never on two lines. */
 private fun together(text: String, words: String): String = text.replace(words, words.replace(' ', '\u00A0'))

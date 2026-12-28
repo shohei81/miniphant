@@ -56,5 +56,5 @@ export JAVA_HOME ANDROID_HOME
 
 "$here/build-bindings.sh"
 cd "$here"
-if [ $# -eq 0 ]; then set -- testDebugUnitTest lintDebug assembleDebug; fi
+if [ $# -eq 0 ]; then set -- testApkDebugUnitTest testPlayDebugUnitTest lintApkDebug lintPlayDebug assembleDebug; fi
 ./gradlew "$@"

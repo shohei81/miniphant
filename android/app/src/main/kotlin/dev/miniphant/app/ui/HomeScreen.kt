@@ -52,11 +52,11 @@ import dev.miniphant.app.Asked
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NewVersions
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionFilter
 import dev.miniphant.app.SessionKey
-import dev.miniphant.app.Updates
 import dev.miniphant.app.age
 import dev.miniphant.app.heading
 import dev.miniphant.app.listsEarlier
@@ -110,7 +110,7 @@ fun HomeScreen(
     hubs: HubRepository,
     questions: Questions,
     drafts: Drafts,
-    updates: Updates,
+    newVersions: NewVersions,
     machines: List<MachineState>,
     page: HomePage,
     onPage: (HomePage) -> Unit,
@@ -156,8 +156,8 @@ fun HomeScreen(
                     PillButton(stringResource(R.string.add_machine), ways.addMachine, kind = ButtonKind.Primary, icon = R.drawable.ic_plus)
                 }
             }
-            page == HomePage.Machines -> MachineCards(hubs, updates, machines, ways, padding)
-            else -> Sessions(hubs, questions, drafts, updates, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
+            page == HomePage.Machines -> MachineCards(hubs, newVersions, machines, ways, padding)
+            else -> Sessions(hubs, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
         }
     }
 }
@@ -178,7 +178,7 @@ private fun Sessions(
     hubs: HubRepository,
     questions: Questions,
     drafts: Drafts,
-    updates: Updates,
+    newVersions: NewVersions,
     machines: List<MachineState>,
     commands: Commands,
     ways: HomeWays,
@@ -221,12 +221,12 @@ private fun Sessions(
     val narrowed = query.isNotBlank() || filter != SessionFilter.All
     Told(all, asked)
     val arrived = rememberArrived(hubs)
-    val update by updates.state.collectAsStateWithLifecycle()
+    val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         update?.let {
             item(key = "update") {
-                UpdateCard(updates, it, Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
+                it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
             }
         }
         if (yours.untold.isNotEmpty()) {

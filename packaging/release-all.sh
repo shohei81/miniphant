@@ -207,16 +207,20 @@ if heavy "miniphant-hub-$version-linux-x86_64.tar.gz" "cargo zigbuild"; then
 fi
 
 step "Android app"
-if heavy "$apk" "android/build-rust.sh and ./gradlew assembleRelease"; then
+if heavy "$apk" "android/build-rust.sh and ./gradlew assembleApkRelease bundlePlayRelease"; then
     # In a subshell: build-rust.sh changes directory and PATH. It reads the
     # CARGO_TARGET_DIR resolved above.
     (android/build-rust.sh)
-    (cd android && MPH_VERSION=$tag ./gradlew --quiet assembleRelease)
-    built=android/app/build/outputs/apk/release/app-release.apk
+    (cd android && MPH_VERSION=$tag ./gradlew --quiet assembleApkRelease bundlePlayRelease)
+    built=android/app/build/outputs/apk/apk/release/app-apk-release.apk
     # The APK is named for its version, to which the build adds
     # -debug-signed when it had no release key.
     name=$("$build_tools/aapt2" dump badging "$built" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
     cp "$built" "$out/Miniphant-$name.apk"
+    # For Google Play, and no file of the release: beside its directory.
+    play=$(dirname "$out")/Miniphant-$name.aab
+    cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$play"
+    packaging/verify-release.sh --play "$version" "$play"
 fi
 
 step "Linux app"

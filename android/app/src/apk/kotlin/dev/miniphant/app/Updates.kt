@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
 import androidx.core.content.IntentCompat
+import dev.miniphant.app.ui.UpdateChoices
+import dev.miniphant.app.ui.rememberUpdateCard
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -28,7 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where the project's releases are. Nothing is installed from anywhere else, whatever a machine says. */
-private const val RELEASES = "https://github.com/shohei81/miniphant/releases/download"
+private const val RELEASES = "https://github.com/shohei81/miniphant/releases"
 
 private const val CONNECT_MILLIS = 15_000
 private const val READ_MILLIS = 30_000
@@ -48,7 +51,7 @@ class Release private constructor(private val numbers: List<Int>) : Comparable<R
     override fun toString(): String = numbers.joinToString(".")
 
     /** Where its APK is, for this app and for a browser. */
-    val file: String get() = "$RELEASES/v$this/Miniphant-$this.apk"
+    val file: String get() = "$RELEASES/download/v$this/Miniphant-$this.apk"
 
     companion object {
         private val written = Regex("""(\d{1,4})\.(\d{1,2})\.(\d{1,2})""")
@@ -110,6 +113,11 @@ fun interface Carrier {
     suspend fun bring(release: Release, tell: (Update) -> Unit)
 }
 
+fun newVersions(app: MiniphantApp): NewVersions = Updates(app, app.habits, app.scope, app.log)
+
+/** The one the app has, for what Android starts by itself. */
+val Context.updates: Updates get() = (applicationContext as MiniphantApp).newVersions as Updates
+
 /**
  * Keeps the app at the version of its machines. A machine says which it has
  * as it connects; when that is newer, the same release is fetched from GitHub
@@ -128,7 +136,9 @@ class Updates(
     private val own: Release? = Release.of(context.packageManager.getPackageInfo(context.packageName, 0).versionName),
     private val allows: () -> Boolean = context.packageManager::canRequestPackageInstalls,
     private val carrier: Carrier = Downloads(context),
-) {
+) : NewVersions {
+    override val page = "$RELEASES/latest"
+
     private val now = MutableStateFlow<Update?>(null)
 
     /** The version this phone has. */
@@ -150,7 +160,7 @@ class Updates(
         scope.launch { habits.updatesAlone.flow.drop(1).collect { on -> if (on && now.value != null) plan() } }
     }
 
-    fun machinesChanged(machines: List<MachineState>) {
+    override fun machinesChanged(machines: List<MachineState>) {
         val release = newer(own, machines.filter { it.connected }.map { it.snapshot?.version }) ?: return
         val known = now.value
         if (known != null && (known.release >= release || known is Update.Loading || known is Update.Installing)) return
@@ -159,6 +169,12 @@ class Updates(
         if (known == null && asked(release)) goOn(release)
         plan()
     }
+
+    @Composable
+    override fun card() = rememberUpdateCard(this)
+
+    @Composable
+    override fun Choices() = UpdateChoices(this, habits)
 
     /** Has [UpdateJob] take it. Before Android 12 none comes without a question. */
     private fun plan() {
@@ -338,29 +354,10 @@ private class Downloads(private val context: Context) : Carrier {
 
 /** Hears from Android what became of an update. */
 class InstallReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as MiniphantApp).updates.answered(
+    override fun onReceive(context: Context, intent: Intent) = context.updates.answered(
         intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, PackageInstaller.SessionInfo.INVALID_ID),
         intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
         intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
         IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java),
     )
-}
-
-/** The first thing a new version does: it goes on with what the old one did, and leads back whoever asked for it. */
-class ReplacedReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val app = context.applicationContext as MiniphantApp
-        if (app.habits.updateAsked.value != null) {
-            app.habits.updateAsked.value = null
-            app.notifier.updated()
-        }
-        if (app.hubs.machines.value.any { it.active }) {
-            HubService.startIfAllowed(app)
-            CatchUpJob.schedule(app)
-        } else {
-            // The old version may have left it scheduled.
-            CatchUpJob.cancel(app)
-        }
-    }
 }

@@ -2,7 +2,9 @@
 # Checks a release's files before they are published:
 #
 #   packaging/verify-release.sh [--partial] <version> <release directory>
+#   packaging/verify-release.sh --play <version> <bundle>
 #
+# The second checks the bundle for Google Play, which is no file of a release.
 # Every file a release has must be there and nothing else; --partial lets
 # files be missing (a dry run, or a CI job holding some of them). Each check
 # prints ok, FAIL or skip (a tool this machine lacks: the disk image is
@@ -13,17 +15,19 @@
 set -eu
 
 partial=false
-if [ "${1:-}" = --partial ]; then
-    partial=true
-    shift
-fi
+play=false
+case ${1:-} in
+--partial) partial=true && shift ;;
+--play) play=true && shift ;;
+esac
 [ $# -eq 2 ] || {
     echo "usage: packaging/verify-release.sh [--partial] <version> <release directory>" >&2
+    echo "       packaging/verify-release.sh --play <version> <bundle>" >&2
     exit 2
 }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 v=${1#v}
-dir=$(cd "$2" && pwd)
+if $play; then bundle=$2; else dir=$(cd "$2" && pwd); fi
 
 failures=0
 ok() { echo "  ok    $*"; }
@@ -43,6 +47,55 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+
+finish() {
+    if [ "$failures" -gt 0 ]; then
+        echo "verify-release.sh: $failures check(s) failed." >&2
+        exit 1
+    fi
+    echo "verify-release.sh: every check passed."
+}
+
+# The release key's certificate (docs/releasing.md).
+android_key=1A:E9:6E:87:84:A8:F2:B3:0B:20:82:80:AE:65:47:33:93:5D:0A:B6:AA:E7:E8:B9:78:C5:6F:8C:F4:6F:72:BD
+
+if $play; then
+    echo "Bundle for Google Play"
+    unzip -q "$bundle" -d "$work/play"
+    # The merged manifest is a protobuf, whose texts are as they are.
+    manifest=$work/play/base/manifest/AndroidManifest.xml
+    grep -aq dev.miniphant.app "$manifest" && ok "manifest of dev.miniphant.app" || bad "no manifest of dev.miniphant.app"
+    grep -aqF "$v" "$manifest" && ok "version $v" || bad "the manifest does not have version $v"
+    for permission in REQUEST_INSTALL_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION; do
+        grep -aq "$permission" "$manifest" && bad "asks for $permission" || ok "does not ask for $permission"
+    done
+    grep -arqE 'shohei81/miniphant/releases' "$work/play" && bad "has the address of GitHub's releases" ||
+        ok "no address of GitHub's releases"
+    for abi in arm64-v8a x86_64; do
+        [ -f "$work/play/base/lib/$abi/libmphant_ffi.so" ] && ok "client core for $abi" ||
+            bad "no lib/$abi/libmphant_ffi.so"
+    done
+    # Phones with 16 KB pages load only libraries whose segments lie on such pages.
+    if command -v readelf >/dev/null; then
+        for lib in "$work"/play/base/lib/*/*.so; do
+            readelf -lW "$lib" | awk '$1 == "LOAD" { n++; if ($NF !~ /000$/ || $NF == "0x1000" || $NF == "0x2000") small = 1 } END { exit small || !n }' &&
+                ok "16 KB pages: ${lib#"$work"/play/base/lib/}" || bad "not for 16 KB pages: ${lib#"$work"/play/base/lib/}"
+        done
+    else
+        skip "no readelf: the layout for 16 KB pages is not checked"
+    fi
+    if command -v keytool >/dev/null && cert=$(keytool -printcert -jarfile "$bundle" 2>&1); then
+        case $cert in
+        *"$android_key"*) ok "signed with the release key" ;;
+        *"CN=Android Debug"*) skip "debug-signed: Google Play does not take it" ;;
+        *) bad "not signed with the release key" ;;
+        esac
+    else
+        skip "no Java: the signature is not checked"
+    fi
+    finish
+    exit
+fi
 
 apk=Miniphant-$v.apk
 [ -f "$dir/$apk" ] || apk=Miniphant-$v-debug-signed.apk
@@ -266,8 +319,4 @@ if has install.sh; then
     sh -n "$dir/install.sh" && ok "sh -n" || bad "sh -n install.sh"
 fi
 
-if [ "$failures" -gt 0 ]; then
-    echo "verify-release.sh: $failures check(s) failed." >&2
-    exit 1
-fi
-echo "verify-release.sh: every check passed."
+finish

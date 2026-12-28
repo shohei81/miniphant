@@ -20,8 +20,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,8 +46,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Came
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NewVersions
 import dev.miniphant.app.R
-import dev.miniphant.app.Updates
 import dev.miniphant.app.agentName
 import dev.miniphant.app.name
 import dev.miniphant.app.state
@@ -57,12 +57,12 @@ import uniffi.mphant_ffi.HubException
 
 /** The machines, a card for each, what their agents have left of their limits, and the button that adds a machine. */
 @Composable
-fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineState>, ways: HomeWays, padding: PaddingValues) {
+fun MachineCards(hubs: HubRepository, newVersions: NewVersions, machines: List<MachineState>, ways: HomeWays, padding: PaddingValues) {
     val usage = rememberUsage(hubs, machines)
     val resources = LocalResources.current
     val japanese = isJapanese()
     val arrived = rememberArrived(hubs)
-    val update by updates.state.collectAsStateWithLifecycle()
+    val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
@@ -70,7 +70,7 @@ fun MachineCards(hubs: HubRepository, updates: Updates, machines: List<MachineSt
             contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x8),
             verticalArrangement = Arrangement.spacedBy(Theme.space.x12),
         ) {
-            update?.let { item(key = "update") { UpdateCard(updates, it) } }
+            update?.let { item(key = "update") { it(Modifier) } }
             if (yours.untold.isNotEmpty()) item(key = "news") { NewsCards(hubs, yours.untold) }
             items(arrived.entries.toList(), key = { "arrived/${it.key}" }) { (from, came) -> ArrivedCard(hubs, from, came) }
             items(machines, key = { it.id }) { machine ->

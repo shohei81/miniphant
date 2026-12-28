@@ -92,6 +92,13 @@ ad-hoc signed version for another app and asks for its permissions again.
    archives' contents, architectures and glibc floor, the APK's signature,
    version and native libraries, the formula and cask. It fails on a
    notarized image whose cask still says the app is unsigned.
+   The bundle for Google Play is no file of the release: `release-all.sh` leaves
+   it beside the directory, as `dist/Miniphant-<version>.aab`, and the workflow
+   as its artifact `google-play` (`gh run download <run> -n google-play`).
+   `verify-release.sh --play <version> <bundle>` checks it. Google Play signs
+   what phones get from it. Before the first upload, give Play App Signing the
+   [release key](#the-android-release-key) instead of the one it offers to make:
+   only then can a phone go from the APK to Google Play and keep its pairings.
 6. **Tag and publish.** `release-all.sh` prints these with the commit and
    paths filled in; it runs none of them:
 

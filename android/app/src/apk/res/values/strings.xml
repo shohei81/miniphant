@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_to">Update to %1$s</string>
+    <string name="update_here">This phone has %1$s</string>
+    <string name="update_still">This phone still has %1$s</string>
+    <string name="update_loading">This phone is loading it: %1$d %%</string>
+    <string name="update_installing">Android is installing it. Miniphant closes for a moment.</string>
+    <string name="update_permission">Allow Miniphant to install apps, then come back: the update goes on by itself.</string>
+    <string name="update_question">Android asks before it updates Miniphant. Tap Try again, and agree when Android asks.</string>
+    <string name="update_play_protect">Play Protect checks the update first. Tap Try again. When Play Protect asks, tap Scan app, then Install.</string>
+    <string name="update_missing">GitHub is about to have the file. Try again in a few minutes.</string>
+    <string name="update_broke_off">The connection from this phone to GitHub broke off.</string>
+    <string name="update_refused">Android turned the file down. Open it in the browser: Android shows its reason there.</string>
+    <string name="update_browser">Open in the browser</string>
+    <string name="update_alone">Update by itself</string>
+    <string name="update_alone_hint">When a machine of yours has a newer Miniphant, this phone gets the same one, over Wi-Fi and while you do not use it.</string>
+    <string name="update_alone_first">The first time, tap Update yourself, and allow Miniphant to install apps.</string>
+    <string name="new_version">Open the download page</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_to">%1$sに更新</string>
+    <string name="update_here">このスマートフォンは%1$sです</string>
+    <string name="update_still">このスマートフォンは%1$sのままです</string>
+    <string name="update_loading">このスマートフォンが取得しています: %1$d%%</string>
+    <string name="update_installing">Androidがインストールしています。Miniphantはいったん閉じます。</string>
+    <string name="update_permission">Miniphantにアプリのインストールを許可して、ここに戻ってください。更新が自動で続きます。</string>
+    <string name="update_question">Androidは、Miniphantを更新する前に確認します。「もう一度試す」をタップし、Androidの確認で同意してください。</string>
+    <string name="update_play_protect">Play Protectは、先に更新を確認します。「もう一度試す」をタップし、Play Protectの画面でアプリをスキャンしてから、インストールしてください。</string>
+    <string name="update_missing">GitHubがファイルを公開準備中です。数分後にもう一度試してください。</string>
+    <string name="update_broke_off">このスマートフォンとGitHubの接続が切れました。</string>
+    <string name="update_refused">Androidがファイルを受け付けませんでした。ブラウザで開くと、Androidが理由を表示します。</string>
+    <string name="update_browser">ブラウザで開く</string>
+    <string name="update_alone">自動で更新</string>
+    <string name="update_alone_hint">マシンのMiniphantが新しくなると、Wi-Fi接続中でスマートフォンを使っていないときに、同じバージョンに更新します。</string>
+    <string name="update_alone_first">初回だけは「更新」をタップし、アプリのインストールを許可してください。</string>
+    <string name="new_version">ダウンロードページを開く</string>
+</resources>

@@ -202,9 +202,10 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE" | base64 --decode >"$RUNNER_TEMP/release.jks"
           echo "MPH_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >>"$GITHUB_ENV"
 
-      - name: Build the APK
+      # The bundle is the same app for Google Play, which updates it itself.
+      - name: Build the APK and the bundle
         working-directory: android
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleApkRelease bundlePlayRelease
 
       # Named for its version, which ends in -debug-signed without a release key.
       - name: Name the APK
@@ -212,16 +213,25 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
           # shellcheck disable=SC2012 # version-sorted, and the names are plain
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          apk=android/app/build/outputs/apk/release/app-release.apk
+          apk=android/app/build/outputs/apk/apk/release/app-apk-release.apk
           name=$("$tools/aapt2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
           mkdir out
           cp "$apk" "out/Miniphant-$name.apk"
+          mkdir play
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "play/Miniphant-$name.aab"
       - name: Check the files
-        run: packaging/verify-release.sh --partial "$VERSION" out
+        run: |
+          packaging/verify-release.sh --partial "$VERSION" out
+          packaging/verify-release.sh --play "$VERSION" play/*.aab
       - uses: actions/upload-artifact@v7
         with:
           name: android
           path: out/*.apk
+      # For the owner to give to Google Play; no file of the release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: google-play
+          path: play/*.aab
 
   release:
     name: Draft release
@@ -234,6 +244,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: assets
+          pattern: "!(google-play)"
           merge-multiple: true
 
       - name: Source, installer, Homebrew

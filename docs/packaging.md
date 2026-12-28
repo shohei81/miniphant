@@ -273,7 +273,15 @@ bundle on an x86_64 computer.
 
 ## The Android app
 
-`./gradlew assembleRelease` signs with the key in `MPH_ANDROID_KEYSTORE`
+It is built in two flavours of one app, with the same name, key and version
+numbers, so that a phone can go from one to the other and keeps its pairings:
+
+- `apk` is the file on GitHub. It updates itself (below).
+- `play` is the bundle for Google Play, which updates it and forbids an app to do
+  so itself. What fetches and installs an update is in `android/app/src/apk` and
+  not in this one, nor are its two permissions.
+
+`./gradlew assembleApkRelease bundlePlayRelease` signs with the key in `MPH_ANDROID_KEYSTORE`
 (a keystore file) and `MPH_ANDROID_KEYSTORE_PASSWORD`, with
 `MPH_ANDROID_KEY_ALIAS` (default `miniphant`) and `MPH_ANDROID_KEY_PASSWORD`
 (default the keystore's), each from the environment or else from
@@ -289,7 +297,7 @@ keep the key.
 
 ### Updates on a phone
 
-The app follows the newest of its machines. A hub says in `Welcome` which
+The APK follows the newest of its machines. A hub says in `Welcome` which
 version of Miniphant it comes from, and when a connected one is newer than the
 app, the app offers that release; it asks GitHub for nothing before. It takes
 `Miniphant-<version>.apk` from this project's releases and from nowhere else,
@@ -325,7 +333,7 @@ Each build takes the tag as `MPH_VERSION`, e.g. `v1.2.3`.
 
 ```sh
 packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg and the macOS hub archive
-cd android && ./build-rust.sh && ./gradlew assembleRelease   # the APK
+cd android && ./build-rust.sh && ./gradlew assembleApkRelease bundlePlayRelease   # the APK, and the bundle for Google Play
 ```
 
 The Linux programs are cross-compiled with

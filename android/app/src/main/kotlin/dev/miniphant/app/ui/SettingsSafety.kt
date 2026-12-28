@@ -2,7 +2,6 @@ package dev.miniphant.app.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -47,12 +46,12 @@ import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.Lock
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NewVersions
 import dev.miniphant.app.NotificationKind
 import dev.miniphant.app.Notifier
 import dev.miniphant.app.R
 import dev.miniphant.app.SshKey
 import dev.miniphant.app.SshKeys
-import dev.miniphant.app.Updates
 import dev.miniphant.app.language
 import dev.miniphant.app.shortFingerprint
 import dev.miniphant.app.stepOut
@@ -406,10 +405,8 @@ fun ImportKeyPage(keys: SshKeys, onBack: () -> Unit) {
 
 /** What the app is, whose it is, and what helps when something fails. */
 @Composable
-fun AboutPage(habits: Habits, updates: Updates, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+fun AboutPage(newVersions: NewVersions, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     val links = LocalUriHandler.current
-    val update by updates.state.collectAsStateWithLifecycle()
-    val alone by habits.updatesAlone.flow.collectAsStateWithLifecycle()
     Page(top = { DetailBar(stringResource(R.string.settings_about), onBack) }) { padding ->
         Form(padding) {
             Column(
@@ -423,17 +420,15 @@ fun AboutPage(habits: Habits, updates: Updates, onPage: (SettingsPage) -> Unit, 
                     Text(stringResource(R.string.version_protocol, rememberVersion(), protocolVersion().toInt()), style = Theme.type.second, color = Theme.colors.secondary)
                 }
             }
-            update?.let { UpdateCard(updates, it) }
-            // Android before 12 asks about every update, so there none can happen by itself.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val first = stringResource(R.string.update_alone_first).takeUnless { updates.allowed }
-                SettingsGroup(label = null, footer = listOfNotNull(stringResource(R.string.update_alone_hint), first).joinToString("\n")) {
-                    row { SwitchRow(stringResource(R.string.update_alone), alone, { habits.updatesAlone.value = it }, icon = R.drawable.ic_download) }
-                }
-            }
+            newVersions.card()?.let { it(Modifier) }
+            newVersions.Choices()
             SettingsGroup(label = null, footer = stringResource(R.string.about_marks)) {
                 row {
                     SettingsRow(stringResource(R.string.source_code), icon = R.drawable.ic_code_xml, onClick = { links.openUri(SOURCE) }) { EndIcon(R.drawable.ic_external_link) }
+                }
+                row {
+                    val privacy = if (isJapanese()) PRIVACY_JA else PRIVACY
+                    SettingsRow(stringResource(R.string.privacy), icon = R.drawable.ic_shield, onClick = { links.openUri(privacy) }) { EndIcon(R.drawable.ic_external_link) }
                 }
                 row { SettingsRow(stringResource(R.string.licences), icon = R.drawable.ic_scale, onClick = { onPage(SettingsPage.Licences) }) }
                 row {
@@ -450,6 +445,8 @@ fun AboutPage(habits: Habits, updates: Updates, onPage: (SettingsPage) -> Unit, 
 }
 
 private const val SOURCE = "https://github.com/shohei81/miniphant"
+private const val PRIVACY = "https://shohei81.github.io/miniphant/privacy.html"
+private const val PRIVACY_JA = "https://shohei81.github.io/miniphant/privacy.ja.html"
 
 private class Work(val name: String, val terms: String, val source: String)
 

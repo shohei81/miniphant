@@ -44,7 +44,7 @@ class MiniphantApp : Application() {
         private set
     lateinit var lock: Lock
         private set
-    lateinit var updates: Updates
+    lateinit var newVersions: NewVersions
         private set
     lateinit var shells: Shells
         private set
@@ -68,12 +68,12 @@ class MiniphantApp : Application() {
         drafts = Drafts(speaking, hubs, sent, scope)
         questions = Questions(hubs::question, hubs::answer, scope)
         notifier = Notifier(speaking, hubs, habits, scope)
-        updates = Updates(this, habits, scope, log)
+        newVersions = newVersions(this)
         scope.launch {
             hubs.machines.collect { machines ->
                 notifier.machinesChanged(machines)
                 questions.machinesChanged(machines)
-                updates.machinesChanged(machines)
+                newVersions.machinesChanged(machines)
             }
         }
         scope.launch {

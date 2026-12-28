@@ -20,7 +20,7 @@ class UpdateJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as MiniphantApp
-        running = app.scope.launch { jobFinished(params, app.updates.alone()) }
+        running = app.scope.launch { jobFinished(params, updates.alone()) }
         return true
     }
 

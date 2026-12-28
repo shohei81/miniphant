@@ -226,7 +226,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 hubs,
                 app.questions,
                 app.drafts,
-                app.updates,
+                app.newVersions,
                 machines,
                 page,
                 { page = it },
@@ -330,6 +330,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
 
             is Screen.AddMachine -> AddMachineScreen(
                 hubs,
+                app.newVersions,
                 offered,
                 onOfferedShown = { offered = null },
                 onConnected = { connected(it, screen.again) },
@@ -443,7 +444,7 @@ private fun SettingPage(
         SettingsPage.Security -> SecurityPage(habits, app.sshKeys, app.lock, onPage, onBack)
         SettingsPage.SshKeys -> SshKeysPage(app.sshKeys, app.hubs, machines, onPage, onBack)
         SettingsPage.ImportKey -> ImportKeyPage(app.sshKeys, onBack)
-        SettingsPage.About -> AboutPage(habits, app.updates, onPage, onBack)
+        SettingsPage.About -> AboutPage(app.newVersions, onPage, onBack)
         SettingsPage.Licences -> LicencesPage(onBack)
         SettingsPage.Log -> LogPage(app.log, onBack)
     }
