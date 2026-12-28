@@ -206,7 +206,7 @@ final class AppModel {
         guard !isOff(machine), ssh(of: machine) == nil, kept[machine.id] == nil,
             case .retrying(_, let trouble) = machine.state, trouble == .silent || trouble == .other
         else { return nil }
-        return Silence(addresses: places(of: machine.id), from: place)
+        return Silence(addresses: machine.addresses, from: place)
     }
 
     /// The first silent machine while none answers: with another there, the line
@@ -218,7 +218,7 @@ final class AppModel {
 
     /// Whether the machine has an address on Tailscale.
     func isOnTailscale(_ machine: HubSession) -> Bool {
-        places(of: machine.id).contains(where: isTailscales)
+        machine.addresses.contains(where: isTailscales)
     }
 
     /// Tries the way over Tailscale, also at home, so that the machine knows of
@@ -317,15 +317,16 @@ final class AppModel {
     func stateText(of machine: HubSession) -> String {
         if isOff(machine) { return String(localized: "Left out") }
         if signingIn.contains(machine.id) { return String(localized: "Connecting…") }
-        guard case .retrying(_, let trouble) = machine.state,
-            let seen = records[machine.id]?.seen
+        guard case .retrying = machine.state, let seen = records[machine.id]?.seen
         else { return machine.stateText }
         let since = Self.since(seen)
-        // Else it answers, or this phone has no network itself.
-        let isSilent = trouble == .silent || trouble == .other
-        return isSilent && network.currentPath.status == .satisfied
-            ? String(localized: "May be asleep · away since \(since)")
-            : String(localized: "Reconnecting · away since \(since)")
+        return switch silence(of: machine) {
+        case .asleep: String(localized: "May be asleep · away since \(since)")
+        case .homeOnly: String(localized: "At home only · away since \(since)")
+        // It answers, or it is this phone that has no way there.
+        case .offline, .tailscaleOff, nil:
+            String(localized: "Reconnecting · away since \(since)")
+        }
     }
 
     /// `14:05`, `Tuesday`, `3 Dec`: as exact as it matters.

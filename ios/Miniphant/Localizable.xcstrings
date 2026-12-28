@@ -965,6 +965,16 @@
         }
       }
     },
+    "At home only · away since %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自宅でのみ接続 · %1$@から切断"
+          }
+        }
+      }
+    },
     "At home the two find each other. Elsewhere they need a private network, and Tailscale makes one. Tailscale is an app of another company, with an account of its own, free for personal use." : {
       "localizations" : {
         "ja" : {

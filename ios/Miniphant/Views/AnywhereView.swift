@@ -25,7 +25,7 @@ struct AnywherePage: View {
             )
             .type(.control).foregroundStyle(Theme.secondary)
             CardGroup {
-                step(String(localized: "Get Tailscale on this phone"), done: here) {
+                step(String(localized: "Get Tailscale on this phone"), done: here || proven) {
                     Button("Get it", action: openTailscale).buttonStyle(.smallPill)
                 }
                 step(
@@ -33,7 +33,12 @@ struct AnywherePage: View {
                     detail: String(
                         localized:
                             "Remember the account: it has to be the same on \(name). If another VPN is on, this one takes its place."
-                    ))
+                    )
+                ) {
+                    if proven {
+                        Button("Open Tailscale", action: openTailscale).buttonStyle(.smallPill)
+                    }
+                }
                 step(
                     String(localized: "The same on \(name)"), done: there,
                     detail: String(
@@ -47,7 +52,7 @@ struct AnywherePage: View {
                     if here, there, !proven { Spinner() }
                 }
             }
-            if proven {
+            if proven, here {
                 Text("Leave Tailscale on here and there: \(name) works from anywhere now.")
                     .type(.control).foregroundStyle(Theme.ink)
             }
@@ -83,7 +88,8 @@ struct AwayCard: View {
     @ViewState private var isSilent = false
 
     var body: some View {
-        Group {
+        // There from the start: what is empty has no task.
+        VStack(spacing: 0) {
             if isSilent {
                 VStack(alignment: .leading, spacing: Space.x8) {
                     Text(verbatim: title).type(.contentStrong).foregroundStyle(Theme.ink)
@@ -101,6 +107,7 @@ struct AwayCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.x16)
                 .panel(Theme.card)
+                .padding(.top, Space.x8)
             }
         }
         .task {

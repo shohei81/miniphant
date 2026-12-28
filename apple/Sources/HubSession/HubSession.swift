@@ -59,6 +59,9 @@ public final class HubSession: Identifiable {
     public private(set) var isLocal = false
     /// The host it is reached at over SSH, as the user knows it.
     public private(set) var host: String?
+    /// Where the machine is looked for, as its login names it; empty over SSH
+    /// and for the hub on this device.
+    public private(set) var addresses: [String] = []
     /// How the machine is reached; `nil` while it is not connected.
     public private(set) var route: Route?
     /// What the machine calls itself, with a number behind it while another
@@ -233,6 +236,7 @@ public final class HubSession: Identifiable {
         self.machineId = machineId
         self.host = host
         isLocal = host == nil && loginIsLocal(login: login)
+        addresses = host == nil ? linkAddresses(link: login) : []
         checkOnce = check
         if visible { hub.setVisible(on: true) }
         state = .connecting
@@ -728,6 +732,7 @@ public final class HubSession: Identifiable {
         case .login(let login):
             // Kept in place of the old one, so the next start goes there.
             delegate.keep(login, for: id)
+            if host == nil { addresses = linkAddresses(link: login) }
             let device = device
             checkOnce = { try await checkConnection(login: login, device: device) }
         case .deviceAdded(let device):

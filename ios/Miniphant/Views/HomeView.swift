@@ -65,7 +65,6 @@ struct HomeView: View {
                 CameAlongCards(model: model).padding(.top, Space.x8)
                 if let (machine, silence) = model.away {
                     AwayCard(model: model, machine: machine, silence: silence)
-                        .padding(.top, Space.x8)
                 }
                 ForEach(model.stranded, id: \.self) { ref in
                     StrandedCard(model: model, ref: ref).padding(.top, Space.x8)
