@@ -1507,12 +1507,19 @@ final class DeskModel {
     }
 
     /// Gives the keyboard to what the desk says has it. The picker, the
-    /// prompt and the composer take it themselves.
+    /// prompt and the composer take it themselves, but the composer has it back
+    /// from here when what had it meanwhile is gone.
     func placeKeyboard() {
         guard let window = MiniphantApp.window, app.settings == nil, app.agents.setUp == nil,
-            window.attachedSheet == nil, shown.mode != .prompt, shown.mode != .pick, !composing
+            window.attachedSheet == nil, shown.mode != .prompt, shown.mode != .pick
         else { return }
-        if let terminal = focusedTerminal {
+        if composing {
+            if window.firstResponder === keyboard || window.firstResponder is NSWindow,
+                let field = window.contentView?.composer
+            {
+                window.makeFirstResponder(field)
+            }
+        } else if let terminal = focusedTerminal {
             terminal.focus()
         } else if keyboard.window === window,
             // A selection in a conversation keeps it, to be copied.

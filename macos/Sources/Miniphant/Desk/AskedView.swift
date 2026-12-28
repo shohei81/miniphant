@@ -5,6 +5,9 @@ import SwiftUI
 /// is asked to allow is cut: where it is too much for the window it scrolls,
 /// with a row below that says how much is left, and the answers stay in place.
 struct AskedView<Head: View, Matter: View, Foot: View>: View {
+    /// Nothing is asked: only what stands at the foot is there. It is the same view
+    /// then, and one who writes in it goes on when something is asked.
+    var bare = false
     /// What it is about, by which another question begins at its top.
     let name: String
     let choices: [DeskCardChoice]
@@ -34,35 +37,37 @@ struct AskedView<Head: View, Matter: View, Foot: View>: View {
 
     var body: some View {
         AskedLayout(room: room) {
-            VStack(alignment: .leading, spacing: 0) { head }
-            ScrollView {
-                VStack(alignment: .leading, spacing: AskedLayout.gap) { matter }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ScrollerProbe(scroller: scroller))
-                    .overlayScrollers()
-                    .onGeometryChange(for: CGRect.self) {
-                        $0.frame(in: .scrollView)
-                    } action: {
-                        whole = $0
-                        measured.whole = name
-                    }
+            if !bare {
+                VStack(alignment: .leading, spacing: 0) { head }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: AskedLayout.gap) { matter }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ScrollerProbe(scroller: scroller))
+                        .overlayScrollers()
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .scrollView)
+                        } action: {
+                            whole = $0
+                            measured.whole = name
+                        }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                    shown = $0
+                    measured.shown = name
+                }
+                .id(name)
+                more
+                answers
+                // Without it nobody knew that Refuse is there.
+                SignRow(
+                    key: nil,
+                    says: allAnswers.maxY - shownAnswers < Space.x4
+                        ? lang.t("More answers above", "上にも回答があります")
+                        : lang.t("More answers below", "下にも回答があります")
+                )
+                .accessibilityHidden(allAnswers.height <= shownAnswers + 1)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                shown = $0
-                measured.shown = name
-            }
-            .id(name)
-            more
-            answers
-            // Without it nobody knew that Refuse is there.
-            SignRow(
-                key: nil,
-                says: allAnswers.maxY - shownAnswers < Space.x4
-                    ? lang.t("More answers above", "上にも回答があります")
-                    : lang.t("More answers below", "下にも回答があります")
-            )
-            .accessibilityHidden(allAnswers.height <= shownAnswers + 1)
             VStack(alignment: .leading, spacing: AskedLayout.gap) { foot }
         }
         .onChange(of: move) { if let move = $1 { go(move.by) } }
@@ -157,6 +162,7 @@ private struct SignRow: View {
 
 /// The parts of a card below each other: what it is, what it is about, how much
 /// of that is left, the answers, that there are more, and what stands under them.
+/// Or that alone.
 struct AskedLayout: Layout {
     struct Room: Equatable {
         /// Of the card in its window, where what it is about is too long anyway.
@@ -200,6 +206,7 @@ struct AskedLayout: Layout {
         var heights = subviews.map {
             $0.sizeThatFits(.init(width: width, height: nil)).height
         }
+        guard heights.count > 1 else { return heights }
         let (matter, answers) = (heights[1], heights[3])
         (heights[2], heights[4]) = (0, 0)
         let gaps = CGFloat(heights.filter { $0 > 0 }.count - 1) * Self.gap

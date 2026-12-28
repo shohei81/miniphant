@@ -141,7 +141,8 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
         // the word, and the desk hears of the whole text with it.
         let composing = editing && hasMarkedText()
         let changed =
-            earlier?.revision != next.revision || (!editing && string != next.text)
+            earlier?.draft != next.draft || earlier?.revision != next.revision
+            || (!editing && string != next.text)
         if another || (changed && !composing) {
             set(next.text, cursor: Int(next.cursor))
         } else if editing, !wasEditing {

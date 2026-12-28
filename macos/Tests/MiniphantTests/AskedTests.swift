@@ -112,3 +112,100 @@ func whatIsToBeAllowedIsNeverCut(width: CGFloat) {
     try await Task.sleep(for: .milliseconds(200))
     #expect(ends == [false, true])
 }
+
+/// What is asked, and whether the field below rests.
+@MainActor
+@Observable private final class AskedStage {
+    var card: DeskQuestionCard?
+    var quiet = false
+    var draft: UInt64 = 1
+    var text = ""
+}
+
+/// Whoever writes as something is asked writes on in the same field: with the word an
+/// input method has half done, the cursor, and what can be undone.
+@MainActor
+@Test func theFieldStaysAsAQuestionComesAndGoes() async throws {
+    struct Shown: View {
+        let stage: AskedStage
+        var body: some View {
+            DeskQuestionView(
+                card: stage.card, focused: true, room: .init(usual: 400, most: 500), move: nil,
+                onChoice: { _ in }, onWhole: {}, quiet: stage.quiet
+            ) {
+                DeskComposerView(
+                    composer: DeskComposer(
+                        draft: stage.draft, text: stage.text, revision: 1,
+                        cursor: UInt32(stage.text.unicodeScalars.count), selected: nil,
+                        insert: true,
+                        placeholder: "", attachments: [], strip: [], about: [], working: false,
+                        offers: nil),
+                    session: nil, icon: nil, focused: !stage.quiet, limit: 200,
+                    actions: ComposerActions(
+                        written: { text, _ in stage.text = text }, compose: { _, _ in }, ground: {},
+                        run: { _ in },
+                        compact: {}, offer: { _ in }, send: {}, attach: nil, detach: { _ in },
+                        open: { _ in }, drop: { _ in }))
+            }
+        }
+    }
+    func card(_ ask: String, writing: Bool = true) -> DeskQuestionCard {
+        DeskQuestionCard(
+            agent: "Claude Code", agentIcon: "claude", kind: .approval, icon: "shield",
+            title: "Bash command", text: ask, code: "ls",
+            choices: [DeskCardChoice(label: "Yes", detail: nil, kind: .allow, writes: false)],
+            chosen: 0, writing: writing, ask: ask, scrollKeys: DeskScrollKeys(down: "", up: ""))
+    }
+    let stage = AskedStage()
+    let host = NSHostingView(rootView: Shown(stage: stage).environment(\.theme, .light))
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 500, height: 600), styleMask: .borderless,
+        backing: .buffered, defer: true)
+    window.contentView = host
+    func fields(in view: NSView) -> [ComposerText] {
+        (view as? ComposerText).map { [$0] } ?? view.subviews.flatMap(fields)
+    }
+    func settle() async throws {
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+    }
+    let nowhere = NSRange(location: NSNotFound, length: 0)
+    try await settle()
+    let field = try #require(fields(in: host).first)
+    #expect(window.firstResponder === field)
+    field.insertText("ab", replacementRange: nowhere)
+    field.setMarkedText(
+        "かん", selectedRange: NSRange(location: 2, length: 0), replacementRange: nowhere)
+    let alone = field.enclosingScrollView?.frame.width ?? 0
+
+    for asked in [card("one"), card("two"), nil, card("three")] {
+        stage.card = asked
+        try await settle()
+        #expect(fields(in: host).map(ObjectIdentifier.init) == [ObjectIdentifier(field)])
+        #expect(window.firstResponder === field)
+        #expect(field.string == "abかん" && field.hasMarkedText())
+    }
+    #expect(field.enclosingScrollView?.frame.width ?? 0 < alone, "it stands in the card")
+    field.insertText("漢", replacementRange: nowhere)
+    #expect(field.string == "ab漢")
+
+    // The question has the keyboard, and then the text again.
+    stage.card = card("three", writing: false)
+    stage.quiet = true
+    try await settle()
+    let place = field.convert(NSPoint(x: 5, y: 5), to: host.superview)
+    let hit = host.hitTest(place)
+    #expect(hit == nil || !hit!.isDescendant(of: field), "nobody can press what is out of sight")
+    stage.card = card("three")
+    stage.quiet = false
+    try await settle()
+    #expect(fields(in: host).map(ObjectIdentifier.init) == [ObjectIdentifier(field)])
+    #expect(window.firstResponder === field && field.string == "ab漢")
+    #expect(field.undoManager?.canUndo == true)
+
+    // An answer in the user's own words is another text in the same field.
+    stage.draft = 2
+    stage.text = "No"
+    try await settle()
+    #expect(field.string == "No")
+}

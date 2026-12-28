@@ -153,6 +153,18 @@ private struct WithComposer<Messages: View>: View {
     let terminal: SessionTerminal?
     let room: CGSize
     @ViewBuilder let messages: Messages
+    @ViewState private var written = Written()
+
+    /// The message as it was last on show, for the field while a question has the
+    /// keyboard and the desk shows none.
+    private final class Written {
+        private var composer: DeskComposer?
+
+        func now(_ composer: DeskComposer?) -> DeskComposer? {
+            if let composer { self.composer = composer }
+            return self.composer
+        }
+    }
 
     var body: some View {
         let column = CGFloat(Layout.column(centre: window.frame.width))
@@ -198,21 +210,19 @@ private struct WithComposer<Messages: View>: View {
     @ViewBuilder private var field: some View {
         let desk = model.desk
         let id = window.id
-        if let question = window.question {
+        let question = window.question
+        // One view for both: whoever writes as something is asked goes on writing.
+        if question != nil || window.composer != nil {
             DeskQuestionView(
                 card: question, focused: hasKeyboard, room: cardRoom,
                 move: desk.cardMove.flatMap { $0.window == id ? $0 : nil },
-                onEnd: { desk.cardShown(id, question.ask, ends: $0) },
+                onEnd: { if let question { desk.cardShown(id, question.ask, ends: $0) } },
                 onChoice: { desk.click(.choice(window: id, index: UInt32($0))) },
                 onWhole: {
                     if !hasKeyboard { desk.click(.window(window: id, part: .composer)) }
                     desk.run("card.dialog")
-                }
-            ) {
-                if question.writing { composer }
-            }
-        } else {
-            composer
+                }, quiet: window.composer == nil
+            ) { composer }
         }
     }
 
@@ -251,10 +261,10 @@ private struct WithComposer<Messages: View>: View {
     @ViewBuilder private var composer: some View {
         let desk = model.desk
         let id = window.id
-        if let composer = window.composer {
+        if let composer = written.now(window.composer) {
             DeskComposerView(
                 composer: composer, session: window.view.session, icon: icon,
-                focused: hasKeyboard,
+                focused: hasKeyboard && window.composer != nil,
                 limit: window.frame.height * 0.4,
                 actions: ComposerActions(
                     written: { desk.written(id, $0, cursor: $1) },
