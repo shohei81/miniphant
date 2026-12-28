@@ -518,19 +518,18 @@ To try once more:
 
 # in_menu: a desktop that was started before flatpak came looks where that puts
 # its apps only after the next login, but always in the home folder. Links there
-# lead to the app until this runs where the desktop knows.
+# lead to the app. They stay: GNOME shows it once with both, and not at all until
+# the next login when they go.
 in_menu() {
+    case :${XDG_DATA_DIRS:-}: in
+    *":$exports:"* | *":$exports/:"*) return 0 ;;
+    esac
     data=${XDG_DATA_HOME:-$HOME/.local/share}
     for file in "applications/$app_id.desktop" "icons/hicolor/512x512/apps/$app_id.png"; do
         # What somebody put there himself stays.
         if [ -e "$data/$file" ] && [ ! -L "$data/$file" ]; then continue; fi
-        case :${XDG_DATA_DIRS:-}: in
-        *":$exports:"* | *":$exports/:"*) rm -f "$data/$file" ;;
-        *)
-            mkdir -p "$data/${file%/*}"
-            ln -sf "$exports/$file" "$data/$file"
-            ;;
-        esac
+        mkdir -p "$data/${file%/*}"
+        ln -sf "$exports/$file" "$data/$file"
     done
 }
 

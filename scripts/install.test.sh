@@ -188,7 +188,11 @@ grep -q "^install --user .*--bundle .*x86_64.flatpak$" "$tmp/flatpak"
 entry=$share/applications/dev.miniphant.Miniphant.desktop
 [[ $(cat "$entry") = entry ]]
 echo "ok the menu has the app before the next login"
-XDG_DATA_DIRS=$share/flatpak/exports/share:/usr/share says "a desktop that knows flatpak" 0 "*in the menu*"
+known=$share/flatpak/exports/share:/usr/share
+XDG_DATA_DIRS=$known says "the menu keeps it after the next login" 0 "*in the menu*"
+[[ -L $entry ]]
+rm "$entry"
+XDG_DATA_DIRS=$known says "a desktop that knows flatpak needs no links" 0 "*in the menu*"
 [[ ! -L $entry ]]
 echo mine >"$entry"
 says "an entry that somebody made stays" 0 "*in the menu*"
