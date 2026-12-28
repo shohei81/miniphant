@@ -28,7 +28,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    - `linux/data/dev.miniphant.Miniphant.metainfo.xml`: a new
      `<release version="<version>" date="YYYY-MM-DD"/>` first in
      `<releases>`\*.
-   - `site/index.html`\*: the disk image's and the APK's addresses. The APK
+   - `site/index.html`\* and `site/ja/index.html`\*, the same page in Japanese: the
+     disk image's and the APK's addresses, and the latest version above them. The APK
      is `Miniphant-<version>.apk` when it is release-signed, else
      `Miniphant-<version>-debug-signed.apk`; the same address is in
      `docs/install.md`, which names the version in its options table, too.
@@ -47,7 +48,7 @@ ad-hoc signed version for another app and asks for its permissions again.
    **The pictures** in `docs/images`, which `README.md` and the landing page
    show, are taken by the apps themselves: when something in them looks
    different now, `just pictures` takes all of them anew in about ten minutes,
-   `just pictures mac` and `just pictures phone` a part. Look at each before
+   `just pictures mac`, in English and Japanese, and `just pictures phone` a part. Look at each before
    you commit it. What is said in them is made up in
    `scripts/pictures/story.py`. The code to scan leads to the project's page,
    and `just check` refuses a picture with one that Miniphant would open.

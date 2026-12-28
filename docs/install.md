@@ -5,8 +5,9 @@ It covers which machine gets what, the one-command installer, Homebrew, the
 first launch of the unsigned Mac app, and connecting phones and other
 computers.
 
-The releases so far are pre-releases: early, and not yet used day to day. If
-you have an earlier version, read [upgrading.md](upgrading.md) first.
+Miniphant is young, and its releases are pre-releases so far:
+[say what goes wrong](https://github.com/shohei81/miniphant/issues). If you have
+an earlier version, read [upgrading.md](upgrading.md) first.
 
 ## Which machine gets what
 

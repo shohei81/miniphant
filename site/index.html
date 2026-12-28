@@ -11,13 +11,17 @@
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://shohei81.github.io/miniphant/">
+  <link rel="alternate" hreflang="en" href="https://shohei81.github.io/miniphant/">
+  <link rel="alternate" hreflang="ja" href="https://shohei81.github.io/miniphant/ja/">
+  <link rel="alternate" hreflang="x-default" href="https://shohei81.github.io/miniphant/">
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Miniphant">
   <meta property="og:title" content="Miniphant">
-  <meta property="og:description" content="Claude Code, Codex and the others in one app, on every computer you own and on your phone.">
+  <meta property="og:description"
+    content="Claude Code, Codex and the others in one app, on every computer you own and on your phone.">
   <meta property="og:url" content="https://shohei81.github.io/miniphant/">
   <meta property="og:image" content="https://shohei81.github.io/miniphant/icon.png">
   <meta property="og:image:width" content="256">
@@ -33,6 +37,7 @@
     <nav aria-label="Main">
       <a href="#download">Download</a>
       <a href="https://github.com/shohei81/miniphant">GitHub</a>
+      <a href="ja/" lang="ja" hreflang="ja">日本語</a>
     </nav>
   </header>
 
@@ -61,7 +66,8 @@
         seen, and you have to leave the desk. In Miniphant every session is in one list, and those that wait for you are
         marked. A question comes up with the whole command it is about: click an answer, or give it from the
         notification on your phone.</p>
-      <p><b>What you need.</b> A Mac with Apple silicon or a Linux computer that is on, with the agents and subscriptions
+      <p><b>What you need.</b> A Mac with Apple silicon or a Linux computer that is on, with the agents and
+        subscriptions
         you have already. It stays awake by itself while an agent works. At home the phone finds it on the same network;
         from anywhere else that takes <a href="https://tailscale.com">Tailscale</a> on both, for now.</p>
     </section>
@@ -124,7 +130,8 @@
 
       <h3>One way to write to all of them</h3>
       <p>Agents open as conversations with one text field, the same for each. Type
-        <kbd>/</kbd> for the agent's own commands, <kbd>@</kbd> for files. When it asks something, a click or <kbd>1</kbd>
+        <kbd>/</kbd> for the agent's own commands, <kbd>@</kbd> for files. When it asks something, a click or
+        <kbd>1</kbd>
         answers. Replies have their Markdown, formulas, SVG and pictures drawn, and finished steps fold into one
         line.
       </p>
@@ -211,8 +218,8 @@
     <section class="text" id="download">
       <h2>Download</h2>
       <p>On a Mac or Linux, one command installs the hub and, on a desktop, the app. The hub runs where your coding
-        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.16): Miniphant is
-        early, and nobody uses it day to day yet.</p>
+        agents run; a phone gets only the app. Miniphant is young, and its releases are pre-releases so far (the latest
+        is 0.1.16): <a href="https://github.com/shohei81/miniphant/issues">tell us</a> when something goes wrong.</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>It checks every download against the release's checksums and installs for your user only. <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">The install guide</a> covers its
@@ -223,11 +230,14 @@
         <div class="card">
           <h3>Mac</h3>
           <p class="sub">Apple silicon, macOS 14 or later. The app carries the hub and the <code>mph</code> command.</p>
-          <p>Use the command above, in the Terminal: it puts Miniphant in Applications. Open it, turn on <b>Run agents on this Mac</b>, click
-            <b>Start</b> and choose a folder.</p>
+          <p>Use the command above, in the Terminal: it puts Miniphant in Applications. Open it, turn on <b>Run agents
+              on this Mac</b>, click
+            <b>Start</b> and choose a folder.
+          </p>
           <p>Or download the <a
               href="https://github.com/shohei81/miniphant/releases/download/v0.1.16/Miniphant-0.1.16.dmg">disk image</a>
-            and drag Miniphant to Applications. Apple has not checked that one, so macOS refuses it the first time: try to
+            and drag Miniphant to Applications. Apple has not checked that one, so macOS refuses it the first time: try
+            to
             open it, then choose <b>Open Anyway</b> in System Settings ›
             Privacy &amp; Security (on macOS 14, Control-click it and choose Open).</p>
         </div>

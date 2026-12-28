@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Miniphant: Claude CodeやCodexをひとつのアプリで</title>
+  <meta name="description"
+    content="Claude CodeやCodexなどのセッションを、すべてのパソコンからひとつの一覧に。回答待ちがすぐ分かり、クリックやスマートフォンの通知から答えられます。キー操作は標準とVimから選べます。サーバーもアカウントも不要です。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://shohei81.github.io/miniphant/ja/">
+  <link rel="alternate" hreflang="en" href="https://shohei81.github.io/miniphant/">
+  <link rel="alternate" hreflang="ja" href="https://shohei81.github.io/miniphant/ja/">
+  <link rel="alternate" hreflang="x-default" href="https://shohei81.github.io/miniphant/">
+  <link rel="icon" type="image/png" href="../icon.png">
+  <link rel="apple-touch-icon" href="../icon.png">
+  <link rel="stylesheet" href="../style.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:site_name" content="Miniphant">
+  <meta property="og:title" content="Miniphant: Claude CodeやCodexをひとつのアプリで">
+  <meta property="og:description" content="エージェントの質問に、パソコンでもスマートフォンでも答えられます。Mac、Linux、Android対応。">
+  <meta property="og:url" content="https://shohei81.github.io/miniphant/ja/">
+  <meta property="og:image" content="https://shohei81.github.io/miniphant/icon.png">
+  <meta property="og:image:width" content="256">
+  <meta property="og:image:height" content="256">
+  <meta property="og:image:alt" content="Miniphantのアイコン（小さな象）">
+  <meta name="twitter:card" content="summary">
+</head>
+
+<body>
+
+  <header class="bar">
+    <a class="brand" href="./"><img src="../icon.png" width="28" height="28" alt="">Miniphant</a>
+    <nav aria-label="メイン">
+      <a href="#download">ダウンロード</a>
+      <a href="https://github.com/shohei81/miniphant">GitHub</a>
+      <a href="../" lang="en" hreflang="en">English</a>
+    </nav>
+  </header>
+
+  <main>
+
+    <section class="hero">
+      <img class="mark-icon" src="../icon.png" width="96" height="96" alt="Miniphantのアイコン（小さな象）">
+      <h1>Miniphant</h1>
+      <p class="lead">Claude CodeやCodexを、ひとつのアプリで。すべてのパソコンのセッションを、スマートフォンからも。</p>
+      <p class="actions">
+        <a class="btn primary" href="#download">ダウンロード</a>
+        <a class="btn plain" href="https://github.com/shohei81/miniphant">GitHubで見る</a>
+      </p>
+      <p class="fine">Mac、Linux、Android対応。キー操作は標準とVimから選べます。無料のオープンソースです。</p>
+    </section>
+
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="../split-ja-dark.webp">
+      <img src="../split-ja-light.webp" width="2000" height="1288"
+        alt="Macアプリ。サイドバーに2台のマシンのセッション、中央にClaude Codeとの会話、右にその変更内容とシェル">
+    </picture>
+
+    <section class="text">
+      <h2>回答待ちが、ひと目で分かる</h2>
+      <p>ターミナルでClaude CodeやCodexを使っていると、いつの間にか3つ、4つと増えていきます。そのうちの1つが許可を待ったまま止まっていても、なかなか気づけません。席を外していれば、気づくのは戻ってからです。
+      </p>
+      <p>Miniphantは、すべてのセッションをひとつの一覧にまとめ、回答待ちのものに印を付けます。質問には実行するコマンドの全文が付くので、読んでからクリックで答えられます。外出中なら、スマートフォンの通知から答えられます。
+      </p>
+      <p>
+        <b>必要なもの。</b>Appleシリコン搭載のMacかLinuxパソコンと、いつものエージェントとその契約だけです。エージェントの作業中は、パソコンがスリープしないようにします。スマートフォンは、自宅では同じネットワークで自動的につながります。外から使うには、今のところ両方に<a
+          href="https://tailscale.com">Tailscale</a>が必要です。</p>
+    </section>
+
+    <section class="text">
+      <h2>いつものキーで使える</h2>
+      <p>Enterで送信、Escでエージェントを停止。文字キーは、いつでも文字の入力です。すべての操作はクリックでもできます。</p>
+      <table class="keys">
+        <tr>
+          <td><kbd>⌘N</kbd> <kbd>Ctrl+Shift+N</kbd></td>
+          <td>エージェントを始める。フォルダ名を数文字入力してEnter</td>
+        </tr>
+        <tr>
+          <td><kbd>⌘J</kbd> <kbd>Ctrl+Shift+J</kbd></td>
+          <td>次の回答待ちのエージェントへ移動</td>
+        </tr>
+        <tr>
+          <td><kbd>⌘K</kbd> <kbd>Ctrl+Shift+K</kbd></td>
+          <td>すべてのパソコンからセッションを検索</td>
+        </tr>
+        <tr>
+          <td><kbd>⇧⌘G</kbd> <kbd>Ctrl+Shift+G</kbd></td>
+          <td>エージェントが変更した内容を表示</td>
+        </tr>
+        <tr>
+          <td><kbd>⌘E</kbd> <kbd>Ctrl+Alt+E</kbd></td>
+          <td>会話と、エージェント本来のターミナル画面を切り替え</td>
+        </tr>
+        <tr>
+          <td><kbd>⇧⌘P</kbd> <kbd>Ctrl+Shift+P</kbd></td>
+          <td>すべてのコマンドを名前で検索</td>
+        </tr>
+      </table>
+      <p>1つ目がMac、2つ目がLinuxのキーです。</p>
+      <p><b>Vimに慣れているなら</b>、最初の起動でVimのキー操作を選べます。モード、<kbd>Ctrl-w</kbd>
+        <kbd>v</kbd>での画面分割、<kbd>:</kbd>からのコマンド、ジャンプ、マークなど、アプリ全体をNeovimのように操作できます。リーダーキーはスペースで、続けて押せるキーの候補も表示します。どちらを選んでも、キーは設定ファイルで変更できます。<a
+          href="https://github.com/shohei81/miniphant/blob/main/docs/keys.md">キーの一覧</a>をご覧ください（このページからリンクしているガイドは、すべて英語です）。
+      </p>
+    </section>
+
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="../conversation-ja-dark.webp">
+      <img src="../conversation-ja-light.webp" width="2000" height="1298" loading="lazy"
+        alt="会話の画面。送ったメッセージ、負荷テストの結果を開いた作業の一覧、数式と表を含む返答、入力欄">
+    </picture>
+
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="../commands-ja-dark.webp">
+      <img src="../commands-ja-light.webp" width="2000" height="1309" loading="lazy"
+        alt="入力欄に/mと入力すると、一致するClaude Codeのコマンドが説明付きで並ぶ">
+    </picture>
+
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="../popup-ja-dark.webp">
+      <img src="../popup-ja-light.webp" width="2000" height="1309" loading="lazy" alt="会話の上に開いた、Claude Code本来のモデル選択画面">
+    </picture>
+
+    <section class="text">
+      <h2>できること</h2>
+
+      <h3>どのエージェントにも、同じ入力欄で</h3>
+      <p>
+        エージェントは会話の画面で開き、入力欄はどれも同じです。<kbd>/</kbd>でエージェント自身のコマンド、<kbd>@</kbd>でファイルを選べます。質問には、クリックか<kbd>1</kbd>などの数字キーで答えます。返答のMarkdown、数式、SVG、画像はそのまま表示し、終わった作業は1行にたたみます。
+      </p>
+
+      <h3>中身は、いつものエージェント</h3>
+      <p>エージェントは、本物のターミナルの中で本来の画面のまま動いています。その画面はキーひとつで開けます。モデルの選択のようにエージェントにしか出せない画面は、会話の上にそのまま表示します。エージェントの設定は書き換えません。
+      </p>
+
+      <h3>アプリを閉じても、止まらない</h3>
+      <p>各パソコンで動く「ハブ」という小さなプログラムが、セッションを保ちます。アプリを閉じても、更新しても、ハブを再起動しても、エージェントは動き続けます。</p>
+
+      <h3>好きな配色で</h3>
+      <p>アプリ全体を、ひとつのテーマでそろえます。ライトとダークの標準テーマのほか、10種類以上から選べます。Ghostty、iTerm2、Alacritty、kittyなどの配色も取り込めます。</p>
+
+      <h3>すべてのマシンを、ひとつのウィンドウに</h3>
+      <p>作業中、完了、回答待ち。サイドバーに、すべてのマシンのセッションが並びます。マシンは、近くにあるものやSSHの設定にあるホストの一覧から追加できます。</p>
+
+      <h3>続きは、スマートフォンで</h3>
+      <p>
+        タッチ操作に合わせた画面で、回答待ちの質問が選択肢と一緒に最初に出ます。会話を読んで指示を出す、写真を送る、変更内容や実行したコマンドを確かめる、ターミナルを操作する、新しいセッションを始める。どれもスマートフォンからできます。
+      </p>
+
+      <h3>コードを読み取るだけでつながる</h3>
+      <p>パソコンに表示したコードをスマートフォンで読み取ると、そのマシンにつながります。自分のデバイスだと答えれば、ほかのマシンも使えるようになります。同じネットワークなら、設定はいりません。両方で<a
+          href="https://tailscale.com">Tailscale</a>をオンにすれば、どこからでも使えます。SSHでサインインできるサーバーには、スマートフォンからもSSHで接続できます。</p>
+    </section>
+
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="../connect-ja-dark.webp">
+      <img src="../connect-ja-light.webp" width="2000" height="1309" loading="lazy"
+        alt="スマートフォンを追加する画面。10分間、1回だけ使えるコードと、操作か表示のみかの選択、パソコン用のリンクをコピーするボタン">
+    </picture>
+
+    <div class="phones">
+      <img src="../phone-sessions-ja.webp" width="540" height="1200" loading="lazy"
+        alt="スマートフォンの最初の画面。実行の許可を待つコマンドと選択肢、その下にマシンごとのセッション">
+      <img src="../phone-session-ja.webp" width="540" height="1200" loading="lazy"
+        alt="スマートフォンで開いたセッション。送ったメッセージ、エージェントの作業と返答、入力欄">
+      <img src="../phone-execution-ja.webp" width="540" height="1200" loading="lazy"
+        alt="実行履歴。エージェントのコマンドと編集の一覧と、失敗したテストの出力">
+      <img src="../phone-changes-ja.webp" width="540" height="1200" loading="lazy" alt="変更の画面。エージェントが変えた2つのファイルの差分">
+    </div>
+
+    <section class="text">
+      <h2>セキュリティ</h2>
+      <ul class="list">
+        <li><b>サーバーもアカウントもありません。</b>デバイスは、あなたのマシンに直接つながります。外から使うためのTailscaleは別のサービスで、専用のアカウントが必要ですが、通信の中身は読めません。</li>
+        <li><b>通信は暗号化し、相手を確かめます。</b>接続はすべてTLS 1.3です。デバイスは、コードで受け取った証明書のハブにだけ接続します。ハブもデバイスの鍵を確かめるので、ログイン情報だけをコピーしても使えません。
+        </li>
+        <li>
+          <b>使うときだけ開きます。</b>ハブがほかのマシン向けにポートを1つ開くのは、デバイスを登録しているとき、コードを表示しているとき、近くのパソコンから見つけられるようにしているときだけです。インターネットからの接続には応じません。
+        </li>
+        <li><b>SSHも慎重に扱います。</b>スマートフォンは、初めてのマシンの鍵を信頼する前に確認し、鍵が変わったら警告します。鍵とパスワードはスマートフォンの安全な領域に保存し、秘密鍵は外に出しません。</li>
+        <li>
+          <b>つながるのは、許可したデバイスだけです。</b>1つのコードで登録できるのは1台だけで、有効期間は10分です。近くのパソコンは、両方の画面に同じ数字が出ていることを確かめてから許可します。デバイスを外すと、接続はすぐに切れます。
+        </li>
+        <li><b>「表示のみ」も選べます。</b>ターミナルと会話を見られますが、入力、開始、終了はできません。</li>
+      </ul>
+      <p>
+        エージェントは、パソコンの中であなたと同じ権限で動きます。エージェント自身の許可設定は、これまでどおり大切です。操作を許可したデバイスは、シェルを使えるのと同じことができます。コードは、つなぎたいデバイスにだけ見せてください。
+      </p>
+    </section>
+
+    <section class="text" id="download">
+      <h2>ダウンロード</h2>
+      <p>
+        MacでもLinuxでも、次の1行でハブとアプリが入ります。画面のないサーバーにはハブだけが入ります。ハブはエージェントを動かすパソコンに、スマートフォンにはアプリだけを入れます。今はまだ開発の初期で、公開しているのはプレリリース版です（最新は0.1.16）。うまく動かないことがあれば、<a
+          href="https://github.com/shohei81/miniphant/issues">教えてください</a>（日本語で大丈夫です）。</p>
+      <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
+      <p>ダウンロードしたファイルをチェックサムで確かめ、あなたのユーザーにだけインストールします。オプションや、スマートフォンとほかのパソコンのつなぎ方は、<a
+          href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">インストールガイド</a>にあります。以前のバージョンを使っている場合は、先に<a
+          href="https://github.com/shohei81/miniphant/blob/main/docs/upgrading.md">変更点</a>をご覧ください。</p>
+
+      <div class="dl">
+        <div class="card">
+          <h3>Mac</h3>
+          <p class="sub">Appleシリコン、macOS 14以降。ハブと<code>mph</code>コマンドもアプリに入っています。</p>
+          <p>ターミナルで上の1行を実行すると、「アプリケーション」にMiniphantが入ります。開いて<b>このMacでエージェントを動かす</b>をオンにし、<b>はじめる</b>を押してフォルダを選びます。</p>
+          <p><a
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.16/Miniphant-0.1.16.dmg">ディスクイメージ</a>をダウンロードして、Miniphantを「アプリケーション」にドラッグすることもできます。この場合はAppleの確認を受けていないため、最初の1回はmacOSが開くのを止めます。一度開こうとしてから、「システム設定
+            › プライバシーとセキュリティ」で<b>このまま開く</b>を選んでください（macOS 14では、Controlキーを押しながらクリックして「開く」を選びます）。</p>
+        </div>
+        <div class="card" id="phone">
+          <h3>Android</h3>
+          <p class="sub">Android 8以降。Google Playでは近日公開です。それまでは、こちらから入れてください。</p>
+          <p class="actions"><a class="btn"
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.16/Miniphant-0.1.16.apk">APKをダウンロード</a>
+          </p>
+          <img class="qr" src="../apk-qr.svg" width="132" height="132" alt="APKをダウンロードするためのQRコード">
+          <p>スマートフォンでこのQRコードを読み取ってファイルを開き、ブラウザからのインストールを許可します。次に、パソコンのMiniphantで<b>スマートフォンを追加</b>を選び、表示されたコードを読み取ります。
+          </p>
+          <p>0.1.7以前を使っている場合は、先にアンインストールし、入れた後でつなぎ直してください。それより後のバージョンには、上書きでインストールできます。</p>
+        </div>
+        <div class="card">
+          <h3>Linux</h3>
+          <p class="sub">x86_64またはarm64。アプリはFlatpakです。</p>
+          <p>上の1行で、ハブがsystemdのユーザーサービスとして入ります。デスクトップ環境ではアプリも入り、続けて開くか確認します。開いたら、<b>このパソコンでエージェントを動かす</b>をオンにしてください。</p>
+        </div>
+        <div class="card">
+          <h3>Homebrew</h3>
+          <p class="sub">アプリはcaskで。ハブだけをソースからビルドすることもできます。</p>
+          <div class="code"><code>brew trust --tap shohei81/tap</code><code>brew install --cask
+              shohei81/tap/miniphant-app</code><code>brew install shohei81/tap/miniphant</code></div>
+          <p>1行目は、Homebrew 7で公式以外のtapを使うために必要です。2行目がアプリ、3行目がハブだけです。</p>
+        </div>
+        <div class="card">
+          <h3>iPhone</h3>
+          <p class="sub">自分でビルドする方向けです。</p>
+          <p>iOSアプリはソースコードだけを公開しています。XcodeとXcodeGenでビルドし、シミュレータか、無料のPersonal Teamで自分のiPhoneに入れます。実機ではまだ試していません。手順は<a
+              href="https://github.com/shohei81/miniphant/blob/main/ios/README.md">README</a>にあります。</p>
+        </div>
+        <div class="card">
+          <h3>ソースから</h3>
+          <p class="sub">Rustのツールチェーンが必要です。開発はAppleシリコンのMacで行い、ハブはLinuxでもテストしています。</p>
+          <div class="code"><code>git clone https://github.com/shohei81/miniphant</code><code>cd
+              miniphant</code><code>cargo install --locked --path crates/mphantd</code><code>cargo install --locked
+              --path crates/mphant</code></div>
+          <p>続きは<a href="https://github.com/shohei81/miniphant#from-source">README</a>にあります。</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="foot">
+    <nav aria-label="Miniphantについて">
+      <a href="https://github.com/shohei81/miniphant">GitHub</a>
+      <a href="https://github.com/shohei81/miniphant#readme">README</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">インストールガイド</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/keys.md">キーの一覧</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/design.md">設計とプロトコル</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/reach.md">マシンへの接続方法</a>
+      <a href="https://github.com/shohei81/miniphant/releases">リリース</a>
+      <a href="../privacy.ja.html">プライバシーポリシー</a>
+    </nav>
+    <p>MiniphantはApache-2.0ライセンスのオープンソースソフトウェアです。エージェントの名称とマークは、それぞれの所有者に帰属します。所有者がMiniphantを開発・推奨しているものではありません。</p>
+  </footer>
+
+</body>
+
+</html>

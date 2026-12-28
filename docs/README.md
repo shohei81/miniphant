@@ -1,5 +1,8 @@
 # Documentation
 
+What Miniphant is and how to get it, in Japanese:
+[日本語のページ](https://shohei81.github.io/miniphant/ja/).
+
 ## Using Miniphant
 
 | | |

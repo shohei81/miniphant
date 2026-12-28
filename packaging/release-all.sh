@@ -86,6 +86,7 @@ want linux/Cargo.toml "version = \"$version\""
 want ios/project.yml "MARKETING_VERSION: \"$version\""
 want linux/data/dev.miniphant.Miniphant.metainfo.xml "<release version=\"$version\""
 want site/index.html "/releases/download/$tag/Miniphant-$version.dmg"
+want site/ja/index.html "/releases/download/$tag/Miniphant-$version.dmg"
 
 need() {
     command -v "$1" >/dev/null || problem "$1 not found: $2"

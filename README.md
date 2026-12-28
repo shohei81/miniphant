@@ -9,7 +9,8 @@
 <a href="docs/tour.md">Tour</a> ·
 <a href="docs/keys.md">Keys</a> ·
 <a href="docs/README.md">Docs</a> ·
-<a href="https://github.com/shohei81/miniphant/releases">Releases</a>
+<a href="https://github.com/shohei81/miniphant/releases">Releases</a> ·
+<a href="https://shohei81.github.io/miniphant/ja/">日本語</a>
 </p>
 
 <p align="center">
