@@ -26,6 +26,7 @@ computer where the session runs and on the device you use:
 | A working tree of its own for a session, finding a conversation by what was said in it, the agents an agent started, `@session:3`, what may be wrong with a machine | 0.1.12 |
 | Your devices knowing each other | 0.1.13 |
 | A session that keeps its number when you open it again | 0.1.13, once the computer was restarted after its update |
+| Finding any folder by its name for a new session, choosing when the computer stays awake | 0.1.15 |
 
 A phone or computer with 0.1.12 or earlier that you let in with a code of a newer one gets
 that one computer. Update it first, or use a code of each of your other computers too.
