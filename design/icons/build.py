@@ -14,6 +14,7 @@ box for Space in a key cap, and the marks of agents, `agents/*.svg`. An icon `fi
     Linux     linux/data/icons/file-text.path, agent-claude.path (path data for gsk::Path::parse;
               the app strokes the icons and fills `miniphant`, `key-space` and `agent-*`, by the
               nonzero rule)
+    README    docs/images/agents/claude.svg, the marks alone, in a grey that shows on light and dark
 """
 import json
 import math
@@ -31,6 +32,7 @@ MACOS = ROOT / "macos/Resources/icons"
 IOS = ROOT / "ios/Miniphant/Assets.xcassets"
 ANDROID = ROOT / "android/app/src/main/res/drawable"
 LINUX = ROOT / "linux/data/icons"
+README = ROOT / "docs/images/agents"
 
 # How many numbers each path command takes.
 TAKES = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
@@ -159,11 +161,11 @@ def icons():
         yield (f"agent-{file.stem}", *read(file))
 
 
-def svg(data, filled):
+def svg(data, filled, ink="#000"):
     paint = (
-        'fill="#000"'
+        f'fill="{ink}"'
         if filled
-        else f'fill="none" stroke="#000" stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round"'
+        else f'fill="none" stroke="{ink}" stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round"'
     )
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
@@ -206,6 +208,8 @@ def outputs():
         })
         files[ANDROID / f"ic_{name.replace('-', '_')}.xml"] = vector(data, filled)
         files[LINUX / f"{name}.path"] = data + "\n"
+        if name.startswith("agent-"):
+            files[README / f"{name.removeprefix('agent-')}.svg"] = svg(data, filled, "#7D8590")
     return files
 
 
@@ -214,6 +218,7 @@ def present():
     yield from MACOS.glob("*")
     yield from (file for file in (IOS / "Icons").rglob("*") if file.is_file())
     yield from LINUX.glob("*.path")
+    yield from README.glob("*.svg")
     yield from (file for file in ANDROID.glob("ic_*.xml") if MARK in file.read_text())
 
 

@@ -1,0 +1,45 @@
+# On the phone
+
+The phone apps are made for touch, and have the sessions of all your machines.
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/phone-sessions-dark.webp">
+<img src="images/phone-sessions-light.webp" width="195" alt="The first page: a command that waits for a yes or no, a question below it, then the sessions of a machine">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/phone-session-dark.webp">
+<img src="images/phone-session-light.webp" width="195" alt="A session: the conversation, with the agent's question and its answers at the end">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/phone-execution-dark.webp">
+<img src="images/phone-execution-light.webp" width="195" alt="Execution: the commands, searches and edits of an agent, one of them failed">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/phone-ssh-dark.webp">
+<img src="images/phone-ssh-light.webp" width="195" alt="Connect over SSH: host, user, and the phone's own key to add on the server">
+</picture>
+</p>
+
+- **The first page** has what waits for you, with its answers on it, then the sessions by
+  machine. `+` starts one.
+- **A session** is its conversation. You write in a text field, with photos, files,
+  prompts you keep and, after `/`, the agent's own commands. What you write stays
+  until it is sent, without a connection too.
+- **Its menu** leads to its terminal, with a row for Esc, Tab, Ctrl and the arrows, to its
+  files and changes, and to **Execution**: every command the agent ran and every file
+  it touched, with the output.
+- **Notifications** say when an agent waits or is done. A question that fits is answered
+  from there; a longer one opens the app, which shows all of it.
+- **Machines** shows each with its state, what is left of your limits, and a shell. The
+  phone reaches them on the same network, over [Tailscale](reach.md), or over SSH.
+
+## Getting it
+
+- **Android** 8 or later: [the APK](https://shohei81.github.io/miniphant/#download).
+  From then on it follows your machines and updates itself
+  ([more](install.md#on-android)).
+- **iPhone**: [build it with Xcode](../ios/README.md).
+
+`Space` `m` `d` on a computer, or `mphd pair` on a server, shows the code to scan
+([step by step](install.md#a-phone)).

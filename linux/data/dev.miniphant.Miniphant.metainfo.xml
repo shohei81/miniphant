@@ -13,7 +13,7 @@
       Miniphant runs coding agents such as Claude Code, Codex and omp, and
       shells beside them, on every machine with a Miniphant hub, in one
       window with tabs and splits. Everything can be done from the keyboard,
-      with the keys of Vim.
+      as in Neovim.
     </p>
     <p>
       An agent shows as a conversation or as its own terminal, with the files
