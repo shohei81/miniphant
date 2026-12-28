@@ -1078,6 +1078,7 @@ fn a_dialog_that_is_no_question_opens_with_tab() {
     let mut app = asking();
     assert_eq!(app.window().notice, None, "until it is known what it is");
     app.desk.set_question(&mac("1"), None);
+    app.waits();
     assert_eq!(app.window().popup, None);
     let notice = app.window().notice.unwrap();
     assert_eq!(
@@ -1116,6 +1117,7 @@ fn a_dialog_that_is_no_question_opens_with_tab() {
     app.terminal(&mac("1"), info(input(26, 28, false)));
     app.terminal(&mac("1"), info(input(10, 28, true)));
     app.desk.set_question(&mac("1"), None);
+    app.waits();
     assert!(app.window().notice.is_some() && app.window().popup.is_none());
     app.clicks(Click::Screen { window: 1 });
     assert!(app.window().popup.is_some());
@@ -1171,6 +1173,7 @@ fn the_dialog_of_a_command_the_user_sent_comes_up_by_itself() {
     terminal.commanded = Instant::now().checked_sub(Duration::from_secs(6));
     app.terminal(&mac("1"), info(input(10, 28, true)));
     app.desk.set_question(&mac("1"), None);
+    app.waits();
     assert!(app.window().popup.is_none() && app.window().notice.is_some());
 }
 
@@ -1662,9 +1665,8 @@ fn an_answer_that_did_not_arrive_can_be_given_again() {
     app.keys("1");
     let mut asked = 0;
     while app.wait_ms.is_some() {
-        app.waits();
+        asked += usize::from(!app.waits().is_empty());
         app.desk.set_question(&mac("1"), Some(question("q1")));
-        asked += 1;
     }
     assert_eq!(asked, 12);
     assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
@@ -1692,4 +1694,104 @@ fn ticking_an_answer_leaves_the_cursor_on_it() {
     app.desk
         .set_question(&mac("1"), Some(list("q3", ["☐ c", "☐ d", "Submit"])));
     assert_eq!(app.window().question.unwrap().chosen, 0, "another list");
+}
+
+#[test]
+fn nothing_is_said_of_a_screen_while_the_question_on_it_is_read() {
+    let notice = |app: &App| app.window().notice.map(|notice| notice.text);
+    let wants = |app: &mut App| {
+        app.status(Status::Blocked);
+        assert_eq!(app.effects, [Effect::AskQuestion(mac("1"))]);
+    };
+    // The dialog is on the screen before the hub says that the session waits,
+    // and until then it reads no question.
+    for late in [false, true] {
+        let mut app = asking();
+        if !late {
+            app.desk.set_question(&mac("1"), None);
+        }
+        assert_eq!(notice(&app), None);
+        wants(&mut app);
+        if late {
+            app.desk.set_question(&mac("1"), None);
+        }
+        Instant::pass(Duration::from_millis(2500));
+        assert_eq!(notice(&app), None);
+        app.desk.set_question(&mac("1"), Some(question("q1")));
+        assert!(app.window().question.is_some());
+        app.keys("<Esc>");
+        assert_eq!(notice(&app), None);
+    }
+    // There is none to read.
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), None);
+    wants(&mut app);
+    app.desk.set_question(&mac("1"), None);
+    assert!(notice(&app).is_some());
+    // The hub never says that it waits, or takes too long.
+    for blocked in [false, true] {
+        let mut app = asking();
+        app.desk.set_question(&mac("1"), None);
+        if blocked {
+            Instant::pass(Duration::from_secs(2));
+            wants(&mut app);
+        }
+        let wait = app.wait_ms.unwrap();
+        assert!((2900..=3000).contains(&wait), "{wait}");
+        Instant::pass(Duration::from_millis(u64::from(wait) - 100));
+        assert_eq!(notice(&app), None);
+        Instant::pass(Duration::from_millis(100));
+        let response = app.desk.timeout();
+        app.take(response);
+        assert!(notice(&app).unwrap().contains("waits for an answer"));
+    }
+}
+
+#[test]
+fn nothing_is_said_of_a_screen_right_after_an_answer() {
+    let mut app = asking();
+    app.status(Status::Blocked);
+    app.desk.set_question(&mac("1"), None);
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+    // The dialog leaves and stands there once more, as an agent draws, before
+    // the hub tells that the session works.
+    app.status(Status::Working);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    app.status(Status::Blocked);
+    for _ in 0..3 {
+        app.desk.set_question(&mac("1"), None);
+    }
+    assert_eq!(app.window().notice, None);
+    app.status(Status::Working);
+    assert_eq!(app.window().notice, None);
+
+    // The hub may read what is left of the dialog as another one.
+    let mut app = asking();
+    app.status(Status::Blocked);
+    app.desk.set_question(&mac("1"), None);
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("1");
+    let left = Question {
+        choices: Vec::new(),
+        ..question("q2")
+    };
+    app.desk.set_question(&mac("1"), Some(left));
+    assert_eq!(app.window().question, None);
+    assert_eq!(app.window().notice, None);
+    app.keys("1");
+    app.desk.set_question(&mac("1"), Some(question("q3")));
+    app.desk.set_question(&mac("1"), None);
+    assert_eq!(app.window().notice, None);
+
+    // What stays, and is no question, is told in the end.
+    let mut app = asking();
+    app.status(Status::Blocked);
+    app.desk.set_question(&mac("1"), None);
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("1");
+    while app.window().notice.is_none() {
+        app.waits();
+        app.desk.set_question(&mac("1"), None);
+    }
 }

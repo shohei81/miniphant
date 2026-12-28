@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::keys::UNREAD;
 use super::numbers::MENTION;
 use super::outbox::is_command;
 use super::past::Ended;
@@ -55,6 +56,11 @@ const FOLLOWS: Duration = Duration::from_secs(5);
 const BEGUN: Duration = Duration::from_secs(1);
 
 impl super::Terminal {
+    /// Its question may still be on its way from the hub.
+    fn is_read(&self) -> bool {
+        self.may_ask.is_some_and(|since| since.elapsed() < UNREAD)
+    }
+
     /// What the agent shows now came right after the user's command.
     pub(super) fn follows_command(&mut self) -> bool {
         let commanded = self.commanded.take();
@@ -318,6 +324,7 @@ impl Desk {
         let Some(terminal) = self.terminals.get_mut(session) else {
             return;
         };
+        terminal.unsaid = terminal.unsaid.saturating_sub(1);
         let seen = |question: &Option<Question>| question.as_ref().map(|q| q.seen.clone());
         if terminal.answered.is_some() {
             let is_new = question.is_some() && seen(&question) != terminal.answered;
@@ -327,6 +334,19 @@ impl Desk {
             }
             terminal.answered = None;
             terminal.ask_again = None;
+        }
+        // Of a session that does not wait yet the hub reads no question, and
+        // right after an answer it may wait no more before that is told here.
+        let is_settled = |at: Instant| at.elapsed() >= UNREAD;
+        let is_known =
+            terminal.blocked && terminal.unsaid == 0 && terminal.replied.is_none_or(is_settled);
+        // One without answers gets no card, and may be what is left of the last.
+        let has_card = |question: &Question| !question.choices.is_empty();
+        if question.as_ref().is_some_and(has_card) || is_known {
+            terminal.may_ask = None;
+        } else if terminal.question.as_ref().is_some_and(has_card) && terminal.may_ask.is_none() {
+            // The card goes, and what comes next is not told yet.
+            terminal.may_ask = Some(Instant::now());
         }
         terminal.awaited = false;
         if seen(&question) != seen(&terminal.question) {
@@ -397,6 +417,7 @@ impl Desk {
             terminal.own = None;
             terminal.asked = false;
             terminal.awaited = asks;
+            terminal.may_ask = asks.then(Instant::now);
             terminal.ask_again = None;
             terminal.answered = None;
         }
@@ -405,6 +426,7 @@ impl Desk {
             // The hub reads questions only of a session that waits; what is
             // on show stays until it answers.
             terminal.asked = false;
+            terminal.may_ask = Some(Instant::now());
         }
         terminal.blocked = blocked;
         let has_reason = terminal.asks || terminal.blank;
@@ -438,6 +460,7 @@ impl Desk {
                 && !terminal.asked
             {
                 terminal.asked = true;
+                terminal.unsaid += 1;
                 out.push(Effect::AskQuestion(session));
             }
         }
@@ -1672,6 +1695,9 @@ impl Desk {
             terminal.tries = 0;
             terminal.awaited = true;
             terminal.ask_again = Some(Instant::now());
+            terminal.unsaid += 1;
+            terminal.replied = Some(Instant::now());
+            terminal.may_ask = terminal.replied;
             out.push(Effect::Answer {
                 session,
                 seen,
@@ -1849,12 +1875,34 @@ impl Desk {
         })
     }
 
-    /// The agent shows something that is not here, and how one gets to see it.
+    /// A window would say where the agent waits, but that its question may
+    /// still come.
+    pub(super) fn hides_notice(&self, session: &SessionRef) -> bool {
+        self.panes.values().any(|pane| {
+            let terminal = self.chat_terminal(pane);
+            pane.content.session() == Some(session)
+                && terminal.is_some_and(|terminal| terminal.info.rows > 0)
+                && self.popup(pane).is_none()
+                && (self.question_shown(pane).is_none()
+                    || terminal.is_some_and(|terminal| terminal.answered.is_some()))
+        })
+    }
+
+    /// The agent shows something that is not here.
+    fn waits_on_screen(&self, pane: &Pane) -> bool {
+        let Some(terminal) = self.chat_terminal(pane) else {
+            return false;
+        };
+        let is_here = self.popup(pane).is_some() || self.question_shown(pane).is_some();
+        let is_known = !terminal.awaited || terminal.asks && !terminal.is_read();
+        !is_here && terminal.info.rows > 0 && is_known && (terminal.asks || terminal.blank)
+    }
+
+    /// The same in words, and how one gets to see it: once no question for a
+    /// card can come of it any more.
     pub(super) fn notice(&self, pane: &Pane) -> Option<Message> {
         let terminal = self.chat_terminal(pane)?;
-        let is_here = self.popup(pane).is_some() || self.question_shown(pane).is_some();
-        let is_known = terminal.info.rows > 0 && !terminal.awaited;
-        if is_here || !is_known || !(terminal.asks || terminal.blank) {
+        if !self.waits_on_screen(pane) || terminal.asks && terminal.is_read() {
             return None;
         }
         let text = if terminal.asks {
@@ -1900,7 +1948,7 @@ impl Desk {
         let sees = is_its
             && !self.sidebar.focused
             && !self.has_offers()
-            && self.notice(self.pane()).is_some();
+            && self.waits_on_screen(self.pane());
         if sees {
             self.see_screen();
         }

@@ -30,6 +30,9 @@ pub(super) const FIND_PAUSE: Duration = Duration::from_millis(120);
 /// How long an agent that does not work may show no place to write before its
 /// whole screen is shown.
 const BLANK: Duration = Duration::from_secs(1);
+/// How long the question of an agent that waits may take to come. The hub needs
+/// up to 2.5 s for all of a long one.
+pub(super) const UNREAD: Duration = Duration::from_secs(3);
 /// The number of a key that a map stands for.
 const NO_EVENT: u64 = u64::MAX;
 /// How often lines and keys may stand for others in turn.
@@ -152,6 +155,8 @@ enum Timer {
     Confirm,
     /// An agent has shown no place to write for a while.
     Blank(SessionRef),
+    /// An agent waits, and no question has come.
+    Unread(SessionRef),
     /// Another question may have followed the answer.
     AskAgain(SessionRef),
     /// A code is out of date.
@@ -970,6 +975,11 @@ impl Desk {
             if let Some(since) = terminal.blank_since {
                 timers.push((since + BLANK, Timer::Blank(session.clone())));
             }
+            if let Some(since) = terminal.may_ask
+                && self.hides_notice(session)
+            {
+                timers.push((since + UNREAD, Timer::Unread(session.clone())));
+            }
             if let Some(since) = terminal.ask_again {
                 timers.push((since + ASK_AGAIN, Timer::AskAgain(session.clone())));
             }
@@ -1035,6 +1045,11 @@ impl Desk {
                     terminal.blank_since = None;
                     terminal.blank = true;
                     terminal.wanted |= terminal.follows_command();
+                }
+            }
+            Timer::Unread(session) => {
+                if let Some(terminal) = self.terminals.get_mut(&session) {
+                    terminal.may_ask = None;
                 }
             }
             Timer::AskAgain(session) => {

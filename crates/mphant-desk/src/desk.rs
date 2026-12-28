@@ -489,6 +489,13 @@ struct Terminal {
     tries: u32,
     /// Its answer is on its way.
     awaited: bool,
+    /// How often the hub was asked and has not said yet.
+    unsaid: u32,
+    /// When a question was answered last.
+    replied: Option<Instant>,
+    /// Since when the agent waits, while its question may still come: until
+    /// then nothing is said of its own screen.
+    may_ask: Option<Instant>,
     /// The user sent the agent a command, or was in its screen, which may lead
     /// to another one.
     commanded: Option<Instant>,
