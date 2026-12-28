@@ -115,17 +115,27 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 ```
 
 It puts `mphd` and `mph` in `~/.local/bin` and runs the hub as a systemd
-user service. On a desktop with `flatpak` it also installs the app, whose
-GNOME runtime comes from Flathub. Then open Miniphant and turn on **Run agents
-on this computer**. The same page shows which agents are installed and signed
-in, and installs one or signs in to it.
+user service. On a desktop it also installs the app, a Flatpak:
+
+- Without `flatpak`, as on a fresh Ubuntu, it shows the command that installs it
+  and asks whether to run that. It needs your password; nothing else does. If you
+  say no, the command it ends with installs flatpak and then the app.
+- The GNOME runtime the app runs on comes from Flathub, the first time only:
+  about 700 MB, and 2.5 GB on the disk.
+
+At the end it offers to open the app. Turn on **Run agents on this computer**
+there. The same page shows which agents are installed and signed in, and installs
+one or signs in to it. After installing flatpak, the menu of your desktop shows
+Miniphant from your next login on; until then `flatpak run
+dev.miniphant.Miniphant` opens it. On a server the installer ends with the command
+that connects your phone.
 
 What it cannot do, it says:
 
-- Without `flatpak` it skips the app; install flatpak
-  (`sudo apt install flatpak`, `sudo dnf install flatpak`) and run it again.
 - Without a systemd user session (a container, some WSL setups) run it with
   `--no-service` and start `mphd` yourself.
+- While GitHub does not answer it tries again for half a minute. After that, run it
+  again later; [githubstatus.com](https://www.githubstatus.com) says how things are.
 
 The hub starts when you log in. For it, and your sessions, to go on while you
 are logged out: `loginctl enable-linger $USER`.
@@ -166,7 +176,7 @@ or set the variable beside each.
 | `--service`, `--no-service` | `MINIPHANT_SERVICE=yes\|no` | Yes on Linux; on a Mac only without the app, which runs the hub itself |
 
 Every download is checked against the release's `SHA256SUMS`, nothing runs
-as root, and running the installer again updates what it installed; running
+as root unless you let it install flatpak, and running the installer again updates what it installed; running
 sessions go on meanwhile. The
 service is a launch agent `dev.miniphant.hub` on a Mac (log in
 `~/Library/Logs/Miniphant`) and `~/.config/systemd/user/mphd.service` on
@@ -456,8 +466,10 @@ lines and secrets are not. `mph doctor --json` gives the same as JSON.
 
 ## Updating and removing
 
-Run the installer again, or `brew upgrade`, to update. The Mac app also
-checks GitHub once a day and offers newer releases, and an Android phone follows
+Run the installer again, or `brew upgrade`, to update. The Mac app and the Linux
+app also check GitHub once a day and offer a newer release in Settings › About,
+which switches that off, too. On Linux **Update** there runs the installer for the
+app and the hub, if that is what put them there. An Android phone follows
 the machines it is connected to ([above](#on-android)). Sessions go on while the
 hub is replaced. Update the hub, the apps and `mph` in any order: from 0.1.9 on
 they work with each other, and [upgrading.md](upgrading.md#what-to-update-first)

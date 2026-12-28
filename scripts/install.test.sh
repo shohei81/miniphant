@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks the systemd unit and the launch agent packaging/install.sh writes for
-# folders that have characters with a meaning to systemd or in XML, with
-# stand-ins for the machine and the release.
+# Checks packaging/install.sh with stand-ins for the machine and the release:
+# the systemd unit and the launch agent it writes for folders that have
+# characters with a meaning to systemd or in XML, what it does while GitHub does
+# not answer, and what it says last on a desktop and on a server.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -23,10 +24,30 @@ cat >"$tmp/bin/uname" <<'EOS'
 case $1 in -s) echo "$SYSTEM" ;; -m) echo "$MACHINE" ;; esac
 EOS
 cat >"$tmp/bin/curl" <<'EOS'
-#!/bin/sh
-# curl -fsSL -o <file> <url>
-cp "$(dirname "$0")/../release/${4##*/}" "$3"
+#!/usr/bin/env bash
+# curl <option>... -o <file> <url>, from a GitHub that does not answer as often
+# as the file `silent` says.
+while [ $# -gt 1 ]; do
+    [ "$1" != -o ] || file=$2
+    shift
+done
+here=$(dirname "$0")/..
+left=$(cat "$here/silent" 2>/dev/null || echo 0)
+if [ "$left" -gt 0 ]; then
+    echo $((left - 1)) >"$here/silent"
+    printf '504 %s' "$1"
+    exit 22
+fi
+case $1 in
+*/releases/latest) printf '200 %s' "${1%latest}tag/v1.2.3"; exit ;;
+esac
+if ! [[ $1 == */v1.2.3/* ]] || ! cp "$here/release/${1##*/}" "$file"; then
+    printf '404 %s' "$1"
+    exit 22
+fi
+printf '200 %s' "$1"
 EOS
+printf '#!/bin/sh\n' >"$tmp/bin/sleep"
 cat >"$tmp/bin/sha256sum" <<'EOS'
 #!/bin/sh
 for file; do :; done
@@ -37,7 +58,8 @@ printf '#!/bin/sh\n' >"$tmp/bin/systemctl"
 cp "$tmp/bin/systemctl" "$tmp/bin/launchctl"
 printf '#!/bin/sh\necho yes\n' >"$tmp/bin/loginctl"
 chmod +x "$tmp/bin"/*
-for archive in "$tmp/release"/*.tar.gz; do
+echo bundle >"$tmp/release/Miniphant-1.2.3-linux-x86_64.flatpak"
+for archive in "$tmp/release"/*.tar.gz "$tmp/release"/*.flatpak; do
     sum=$("$tmp/bin/sha256sum" "$archive")
     echo "${sum%% *}  ${archive##*/}" >>"$tmp/release/SHA256SUMS"
 done
@@ -93,3 +115,53 @@ for service in "Linux x86_64 $unit" "Darwin arm64 $agent"; do
     check "the service of a relative folder on $system" "$system" "$machine" "$file" "$tmp/my bin" "../my bin/"
     check "the service of a folder with a quoted ~ on $system" "$system" "$machine" "$file" "$home/my bin" \~/"my bin"
 done
+
+# says <what> <exit status> <pattern of the whole of what it says> [<option>...]:
+# on a Linux desktop, with only the programs of the stand-ins and `tools`.
+says() {
+    local what=$1 status=$2 pattern=$3 seen=0 said
+    shift 3
+    said=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_DATA_DIRS SYSTEM=Linux MACHINE=x86_64 \
+        DISPLAY=:0 HOME="$tmp/ann" PATH="$tmp/bin:$tmp/tools" \
+        sh "$here/../packaging/install.sh" "$@" 2>&1 </dev/null) || seen=$?
+    # shellcheck disable=SC2053 # a pattern
+    if [[ $seen != "$status" || $said != $pattern ]]; then
+        printf 'FAIL %s\nended with %s and said:\n%s\n' "$what" "$seen" "$said" >&2
+        exit 1
+    fi
+    echo "ok $what"
+}
+
+mkdir "$tmp/tools"
+for tool in sh sed cut cat tail head tar gzip mktemp mkdir cp mv chmod rm id bash dirname basename openssl grep; do
+    ln -s "$(command -v "$tool")" "$tmp/tools/$tool"
+done
+printf '#!/bin/sh\n' >"$tmp/tools/apt-get"
+cp "$tmp/tools/apt-get" "$tmp/tools/sudo"
+chmod +x "$tmp/tools/apt-get" "$tmp/tools/sudo"
+
+echo 2 >"$tmp/silent"
+says "it tries again while GitHub does not answer" 0 \
+    "GitHub does not answer (error 504)*again in 4 seconds.
+Installing Miniphant 1.2.3.*Next, connect a phone*/mphd pair *" --no-app
+echo 99 >"$tmp/silent"
+says "it says so when GitHub goes on not answering" 1 "*install.sh: GitHub does not answer (error 504)*run this again*"
+rm "$tmp/silent"
+says "a release that is not there is none" 1 "*install.sh: found no release v9*" --version 9
+says "without flatpak the last word is the command that leads to the app" 1 \
+    "*The hub is installed. The app is still missing*
+  sudo apt-get update && sudo apt-get install -y flatpak && curl -fsSL https://*/install.sh | sh -s -- --app --bin '$tmp/it'\\\\''s' --no-service" \
+    --bin "$tmp/it's" --service --no-service
+
+cat >"$tmp/bin/flatpak" <<'EOS'
+#!/bin/sh
+echo "$*" >>"$(dirname "$0")/../flatpak"
+[ "$1" != info ]
+EOS
+chmod +x "$tmp/bin/flatpak"
+says "with flatpak it leads to the app, which the menu does not have yet" 0 \
+    "*mphd runs as a systemd user service.*about
+700 MB*Miniphant 1.2.3 is installed.*after your next login. Until then:
+
+  flatpak run dev.miniphant.Miniphant"
+grep -q "^install --user .*--bundle .*x86_64.flatpak$" "$tmp/flatpak"

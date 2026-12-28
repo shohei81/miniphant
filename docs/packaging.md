@@ -46,7 +46,12 @@ release, pre-releases included, while there is no release), checks each
 file against `SHA256SUMS`, and installs into the home directory: the
 programs in `~/.local/bin`, the Mac app from the disk image into
 `/Applications` or `~/Applications`, the Flatpak with `flatpak install
---user`. A copy fetched with `curl` carries no quarantine attribute, so the
+--user`. While GitHub does not answer (a 5xx, no connection) it tries
+again four times within half a minute, and says so. It asks its questions,
+whether to install flatpak and whether to open the app, on `/dev/tty`, and none
+when nobody sits at one. Its last lines name the next step; it ends with 1 when
+the app or the service is missing. `scripts/install.test.sh` tries that with
+stand-ins. A copy fetched with `curl` carries no quarantine attribute, so the
 Mac app opens without Gatekeeper's question. The hub's service is a launch
 agent `dev.miniphant.hub` on a Mac, skipped when the app's own
 `dev.miniphant.app.hub` is installed, and a systemd user unit on Linux.
@@ -248,7 +253,7 @@ machine and stays up without the app, which a sandboxed program cannot do;
 | `--socket=pulseaudio` | The sounds you chose for a session that waits or is done. |
 | `--filesystem=home:ro` | Those sounds' files, and what other terminals are set to when you import it. |
 | `--filesystem=xdg-config/miniphant:create` | The [configuration file](keys.md#the-configuration-file), the same one as outside the sandbox. |
-| `--talk-name=org.freedesktop.Flatpak` | Running `mphd` (pairing with the hub here, its devices) and your editor on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
+| `--talk-name=org.freedesktop.Flatpak` | Running `mphd` (pairing with the hub here, its devices), the installer when you update, and your editor on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | The window. |
 
 Notifications go through the notification portal, which needs no
