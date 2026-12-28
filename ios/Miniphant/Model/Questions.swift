@@ -42,6 +42,11 @@ extension Question {
         return changed > 0 && lines.allSatisfy { $0.contains(/^\s*(\d+\s|[+\-]|\d+$|\.\.\.|…)/) }
     }
 
+    /// The title of its notification: what an approval is of. A question is
+    /// said in full under the title, which is one line and would only repeat
+    /// its beginning.
+    var noticeTitle: String? { kind == .approval ? heading : nil }
+
     /// What its notification says, at most six lines of it, from its beginning;
     /// and whether that and its buttons are all there is to know. Else it cannot
     /// be answered there.

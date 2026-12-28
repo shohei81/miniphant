@@ -1103,8 +1103,7 @@ final class AppModel {
             note.subtitle = [self.session(ref)?.runs, planned.subtitle].compactMap { $0 }
                 .joined(separator: " · ")
             if planned.kind == .waiting, !preferences.hidesContent, let question = asked[ref] {
-                note.title =
-                    question.heading.split(separator: "\n").first.map(String.init) ?? note.title
+                note.title = question.noticeTitle ?? note.title
                 note.question = Self.answerable(question, planned.actions, preferences)
                 note.offersAll = !question.notice.isWhole
             }

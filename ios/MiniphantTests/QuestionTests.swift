@@ -187,6 +187,17 @@ struct NotificationAnswerTests {
         #expect(!cut.notice.text.hasPrefix("rm"))
     }
 
+    /// The title is one line: of a long question it would show the beginning,
+    /// over the same words again.
+    @Test func aNotificationSaysAQuestionOnce() {
+        let question = Question(
+            kind: .question, title: "Database", text: "Where should they be kept?", code: nil,
+            choices: [choice("SQLite")], seen: "x")
+        #expect(question.noticeTitle == nil)
+        #expect(question.notice.text == "Where should they be kept?")
+        #expect(approval(code: "ls").noticeTitle?.isEmpty == false)
+    }
+
     @Test func whatANotificationHasNoRoomForIsOneTapAway() throws {
         let show = try #require(Notifier.showAll.actions.first)
         #expect(Notifier.response(to: show.identifier, words: nil) == .showAll)
