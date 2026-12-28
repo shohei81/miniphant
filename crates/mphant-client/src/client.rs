@@ -314,6 +314,12 @@ impl Agents {
         Some(self.0.get(session)?.0.clone())
     }
 
+    /// Whether the session has such an agent now.
+    fn has(&self, session: &str, meant: &MeantFor) -> bool {
+        let now = self.0.get(session);
+        now.is_some_and(|(agent, is_there)| *is_there && agent.agent == meant.agent)
+    }
+
     /// Whom `command` is meant for when it is given now.
     /// Keys are for the program one sees there, which need not be an agent.
     fn meant_by(&self, command: &Command) -> Option<MeantFor> {
@@ -1114,6 +1120,10 @@ async fn pump(
         next_channel,
     });
     prompts.connected(protocol);
+    // An older hub types what is meant for an agent to whoever is there: whether
+    // that one is still there is looked at here, once the hub told.
+    let aims = protocol >= 22;
+    let mut listed = false;
     // The app's last request to follow each session, by id, until answered.
     let mut asked: HashMap<u64, String> = HashMap::new();
     let mut waiting: HashMap<u64, Answer> = HashMap::new();
@@ -1132,7 +1142,13 @@ async fn pump(
         // What was asked for before a prompt, such as another model, counts
         // for it.
         if early.is_empty() {
-            prompts.send(|meant_for, command| out.request_for(meant_for, command));
+            prompts.send(
+                |session, meant| match aims || listed {
+                    true => Some(aims || shared.agents().has(session, meant)),
+                    false => None,
+                },
+                |meant_for, command| out.request_for(meant_for, command),
+            );
         }
         prompts.tell();
         let sent = out.next_id();
@@ -1208,6 +1224,7 @@ async fn pump(
                     ServerMessage::Sessions { machine, sessions } => {
                         shared.is_called(&machine);
                         shared.agents().heard(&sessions);
+                        listed = true;
                         observer.machine_changed(Machine {
                             name: machine,
                             protocol,
@@ -1413,6 +1430,15 @@ async fn pump(
                 Some(Ask::Command(command, meant_for, answer)) => {
                     if let Some(refused) = crate::replies::too_old(protocol, &command) {
                         let _ = answer.send(Ok(refused));
+                        continue;
+                    }
+                    if let Command::Prompt { session, .. } = &command
+                        && let Some(meant) = &meant_for
+                        && !aims
+                        && !shared.agents().has(session, meant)
+                    {
+                        let Refusal { message, why } = prompts::has_ended();
+                        let _ = answer.send(Ok(ServerMessage::Failed { id: 0, message, why }));
                         continue;
                     }
                     let mut follows = None;

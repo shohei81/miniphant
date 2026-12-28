@@ -15,7 +15,7 @@ use mphant_client::{
 use mphant_protocol::login::Login;
 use mphant_protocol::{
     ChatMessage, Command, Introduced, MAX_MESSAGE_BYTES, MeantFor, ServerMessage, Session,
-    SessionStatus,
+    SessionStatus, Why,
 };
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -434,6 +434,47 @@ fn session(agent: Option<&MeantFor>) -> ServerMessage {
         machine: "studio".into(),
         sessions: vec![session],
     }
+}
+
+/// It would type them to the shell.
+#[tokio::test]
+async fn an_older_hub_gets_no_words_for_an_agent_that_ended() {
+    let agent = MeantFor {
+        agent: "claude".into(),
+        run: None,
+        conversation: Some("abc".into()),
+    };
+    let hub = Hub::start().await;
+    let mut app = App::start(hub.login.clone());
+    let mut composer = Composer::of("1");
+    let mut ws = hub.accept_as(21).await;
+    told(&app.client, &mut ws, Some(&agent)).await;
+    app.lose(ws).await;
+    composer.send(&app.client, "one");
+    composer.send(&app.client, "two");
+    app.client.reconnect();
+    let mut ws = hub.accept_as(21).await;
+    // Nothing goes out before the hub told who is there.
+    nothing_more(&app.client, &mut ws).await;
+    told(&app.client, &mut ws, None).await;
+    let ended = |reason: &Unsent| matches!(reason, Unsent::Refused { reason } if reason.why == Some(Why::NoSession));
+    let back = async {
+        loop {
+            if let Heard::Returned(texts, why) = composer.heard.recv().await.unwrap() {
+                return (texts, why);
+            }
+        }
+    };
+    let (texts, why) = timeout(WAIT, back).await.expect("they still wait");
+    assert_eq!(texts, ["one", "two"]);
+    assert!(ended(&why), "{why:?}");
+    let refused = app.client.prompt("1".into(), "three".into()).await;
+    assert_eq!(refused.unwrap().unwrap_err().why, Some(Why::NoSession));
+
+    // Those for whom somebody is there go out as ever.
+    told(&app.client, &mut ws, Some(&agent)).await;
+    composer.send(&app.client, "four");
+    assert_eq!(submit(&mut ws).await, "four");
 }
 
 /// Tells the client of session 1, and waits until it heard.

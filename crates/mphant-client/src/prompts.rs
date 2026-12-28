@@ -19,6 +19,14 @@ use crate::replies::Refusal;
 /// The most a request holds beside the text of its prompt.
 const AROUND: usize = 1024;
 
+/// What a hub says from protocol 22 on of words for an agent that is gone.
+pub(crate) fn has_ended() -> Refusal {
+    Refusal {
+        message: "Start the agent again first: it has ended, and the shell would run this.".into(),
+        why: Some(Why::NoSession),
+    }
+}
+
 /// Hears what becomes of the prompts to one session. Called from the client's
 /// background task; implementations must not block.
 pub trait PromptSink: Send + Sync + 'static {
@@ -229,13 +237,29 @@ impl Prompts {
     }
 
     /// Hands what may go out now to `request`, which returns the id the
-    /// answer will have.
-    pub fn send(&mut self, mut request: impl FnMut(Option<MeantFor>, Command) -> u64) {
+    /// answer will have. `is_there` says whether the session still has the agent
+    /// a prompt is meant for; it waits while that is not known, and comes back
+    /// if not.
+    pub fn send(
+        &mut self,
+        is_there: impl Fn(&str, &MeantFor) -> Option<bool>,
+        mut request: impl FnMut(Option<MeantFor>, Command) -> u64,
+    ) {
         self.expire();
         for (session, queue) in &mut self.queues {
             if let Some(first) = queue.prompts.front_mut()
                 && !matches!(first.state, State::Asked(_))
             {
+                let meant_for = first.meant_for.as_ref();
+                match meant_for.map_or(Some(true), |meant| is_there(session, meant)) {
+                    Some(true) => {}
+                    Some(false) => {
+                        let reason = has_ended();
+                        queue.give_back(0, Unsent::Refused { reason });
+                        continue;
+                    }
+                    None => continue,
+                }
                 let prompt = Command::Prompt {
                     session: session.clone(),
                     text: first.text.clone(),
