@@ -15,7 +15,8 @@ public struct Net: Equatable, Sendable {
         guard let here = numbers(address), let there = numbers(other), here.count == there.count
         else { return false }
         return (0..<bits).allSatisfy { bit in
-            (here[bit / 8] ^ there[bit / 8]) >> (7 - bit % 8) & 1 == 0
+            let differs = here[bit / 8] ^ there[bit / 8]
+            return differs & (0x80 >> (bit % 8)) == 0
         }
     }
 }
