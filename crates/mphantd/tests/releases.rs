@@ -1052,8 +1052,25 @@ impl Talk {
         }
     }
 
-    async fn until(&mut self, is: impl Fn(&ServerMessage) -> bool) {
-        while !is(&self.hears().await) {}
+    /// Waits for one that `is` it among what was said after the first `from`: it
+    /// may have come before the answer to what brought it about.
+    async fn until(&mut self, mut from: usize, is: impl Fn(&ServerMessage) -> bool) {
+        while !self.said[from..].iter().any(&is) {
+            from = self.said.len();
+            self.hears().await;
+        }
+    }
+
+    /// Waits until the hub says after the first `from` whether an agent asks.
+    async fn until_blocked(&mut self, from: usize, blocked: bool) {
+        self.until(from, |message| match message {
+            ServerMessage::Sessions { sessions, .. } => {
+                let mut all = sessions.iter().map(|one| one.status);
+                all.any(|status| status == SessionStatus::Blocked) == blocked
+            }
+            _ => false,
+        })
+        .await;
     }
 
     async fn day(&mut self, project: &Path) {
@@ -1091,8 +1108,9 @@ impl Talk {
             ("list", "listed"),
             ("delegate", "delegated"),
         ] {
+            let from = self.said.len();
             self.asks(prompt(text)).await;
-            self.until(|message| match message {
+            self.until(from, |message| match message {
                 ServerMessage::SessionChat { message, .. } => message.text == answer,
                 _ => false,
             })
@@ -1113,15 +1131,9 @@ impl Talk {
             self.asks(Ask::StepDetail { session: id(), seq }).await;
         }
         for text in ["permit", "ask"] {
+            let from = self.said.len();
             self.asks(prompt(text)).await;
-            self.until(|message| match message {
-                ServerMessage::Sessions { sessions, .. } => {
-                    let mut is_blocked = sessions.iter().map(|one| one.status);
-                    is_blocked.any(|status| status == SessionStatus::Blocked)
-                }
-                _ => false,
-            })
-            .await;
+            self.until_blocked(from, true).await;
             self.asks(prompt("never mind")).await;
             let asked = self.asks(Ask::Question { session: id() }).await;
             let ServerMessage::Question {
@@ -1138,7 +1150,9 @@ impl Talk {
                 text: question.choices[1].writes.then(|| "blue".into()),
             };
             self.asks(answer("another")).await;
+            let from = self.said.len();
             self.asks(answer(&question.seen)).await;
+            self.until_blocked(from, false).await;
         }
         let path = String::new;
         let query = || "t".to_owned();
