@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use mphant_client::{Connection, Received};
 use mphant_protocol::stream::{Frame, WINDOW};
 use mphant_protocol::{
@@ -866,22 +867,37 @@ async fn a_command_taller_than_the_terminal_is_asked_about_whole() {
     // It is the same however often one asks.
     assert_eq!(asked(laptop.ask(question()).await).as_ref(), Some(&first));
 
+    // Of all who answer at once, one does.
+    let mut phones = Vec::new();
+    for n in 1..5 {
+        phones.push(Device::connect(&home, &hub, &format!("phone {n}"), true).await);
+    }
+    let all = phones.iter_mut().chain([&mut laptop]);
+    let answers = join_all(all.map(|device| device.ask(answer(&first.seen)))).await;
+    let taken = |answer: &&ServerMessage| matches!(answer, ServerMessage::Done { .. });
+    assert_eq!(answers.iter().filter(taken).count(), 1, "{answers:?}");
+
     // The next one shows the same rows, and the transcript does not have it: its
     // agent shows it whole while the hub gives it room.
-    laptop.done(answer(&first.seen)).await;
     let second = async {
         loop {
             let next = asked(laptop.ask(question()).await);
-            if let Some(next) = next.filter(|next| next.seen != first.seen) {
+            if let Some(next) = next.filter(|next| next.code == Some(whole("two"))) {
                 return next;
             }
-            // Its answer goes nowhere but to the one that was shown.
-            asked(laptop.ask(answer(&first.seen)).await);
             sleep(Duration::from_millis(100)).await;
         }
     };
-    let second = timeout(WAIT, second).await.expect("another question");
-    assert_eq!(second.code, Some(whole("two")));
+    // Whoever answers what was shown before answers nothing, at any moment.
+    let again = join_all(phones.iter_mut().map(|phone| async {
+        loop {
+            asked(phone.ask(answer(&first.seen)).await);
+        }
+    }));
+    let second = tokio::select! {
+        second = timeout(WAIT, second) => second.expect("another question"),
+        _ = again => unreachable!("they go on"),
+    };
     assert!(!second.cut);
     assert_eq!(asked(laptop.ask(question()).await).as_ref(), Some(&second));
     let refused = asked(laptop.ask(answer(&first.seen)).await);

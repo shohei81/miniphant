@@ -180,6 +180,21 @@ impl Questions {
         one
     }
 
+    /// Takes an answer to question `number`, unless that is another one by now.
+    /// `once`: only the first, as its agent may not have seen it yet, and the
+    /// next question may look the same.
+    pub fn takes(&mut self, number: u64, once: bool) -> bool {
+        let answered = once && self.is_answered();
+        let one = self.now.as_mut().filter(|one| one.number == number);
+        let Some(one) = one.filter(|_| !answered) else {
+            return false;
+        };
+        let now = Instant::now();
+        one.answered.get_or_insert(now);
+        one.typed = Some(now);
+        true
+    }
+
     /// The question was answered just now, which its agent may not have seen.
     pub fn is_answered(&self) -> bool {
         let at = self.now.as_ref().and_then(|one| one.typed);
@@ -314,6 +329,15 @@ impl Terminals {
     }
 
     pub(super) async fn asked(&self, terminal: &Arc<Terminal>) -> Result<Option<Question>> {
+        let asked = self.asked_with_number(terminal).await?;
+        Ok(asked.map(|(question, _)| question))
+    }
+
+    /// What it asks, and the number of that.
+    pub(super) async fn asked_with_number(
+        &self,
+        terminal: &Arc<Terminal>,
+    ) -> Result<Option<(Question, u64)>> {
         let begun = Instant::now();
         loop {
             let now = {
@@ -327,8 +351,9 @@ impl Terminals {
             let Some(now) = now else {
                 return Ok(None);
             };
+            let number = now.number;
             let (Some(shown), Some(conversation)) = (&now.asked.shown, &now.conversation) else {
-                return Ok(Some(now.told(None)));
+                return Ok(Some((now.told(None), number)));
             };
             let stood = now.since.elapsed();
             if !shown.is_whole() && stood < SETTLES {
@@ -338,11 +363,14 @@ impl Terminals {
             let (subagents, conversation) = (now.subagents.clone(), conversation.clone());
             let steps = self.steps(terminal, conversation, subagents).await?;
             let found = shown.find(&steps);
-            let same = |then: &Now| (then.number, &then.asked) == (now.number, &now.asked);
             let step = {
                 let mut live = terminal.live();
-                // It may have gone on meanwhile.
-                let still = live.asks_now().as_ref().is_some_and(same);
+                let then = live.asks_now();
+                // It went on meanwhile, perhaps to one that looks the same.
+                let Some(then) = then.filter(|then| then.number == number) else {
+                    continue;
+                };
+                let still = then.asked == now.asked;
                 match found {
                     Found::Step(step) if still && live.questions.is_about(step) => Some(step),
                     _ => None,
@@ -359,7 +387,7 @@ impl Terminals {
             let other = found == Found::Other && !now.unfolded;
             let mut question = now.told(step);
             question.cut |= other;
-            return Ok(Some(question));
+            return Ok(Some((question, number)));
         }
     }
 
@@ -488,6 +516,25 @@ mod tests {
         assert!(live.asking.is_none());
         live.types(b"1");
         assert!(live.questions.is_answered());
+    }
+
+    #[test]
+    fn an_answer_is_taken_once_and_by_its_own_question() {
+        let now = Instant::now();
+        let mut questions = Questions::default();
+        let stands = |questions: &mut Questions| {
+            let one = questions.stands("make".to_owned(), now, None, now);
+            one.number
+        };
+        let first = stands(&mut questions);
+        assert!(questions.takes(first, true));
+        assert!(!questions.takes(first, true), "another device was quicker");
+        assert!(questions.takes(first, false), "each key ticks a box");
+        questions.gone();
+        assert!(!questions.takes(first, true), "nothing is asked");
+        let second = stands(&mut questions);
+        assert!(!questions.takes(first, true), "it only looks the same");
+        assert!(questions.takes(second, true));
     }
 
     #[test]

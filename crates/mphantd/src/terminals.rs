@@ -1016,18 +1016,14 @@ impl Terminals {
     ) -> Result<Result<(), Option<Question>>> {
         let host = self.host()?;
         let terminal = self.terminal(session)?;
-        let now = self.asked(&terminal).await?;
-        let Some(question) = now.as_ref().filter(|question| question.seen == seen) else {
-            return Ok(Err(now));
+        let now = self.asked_with_number(&terminal).await?;
+        let Some((question, number)) = now.as_ref().filter(|(question, _)| question.seen == seen)
+        else {
+            return Ok(Err(now.map(|(question, _)| question)));
         };
         let to = terminal.live().addressed(meant)?;
+        let approves = question.kind == QuestionKind::Approval;
         let Some(text) = text else {
-            // What stands there still was answered, perhaps on another device,
-            // and the next one may look the same.
-            let approves = question.kind == QuestionKind::Approval;
-            if approves && terminal.live().questions.is_answered() {
-                return Ok(Err(now));
-            }
             // omp leaves out what is pressed in the first moment of an
             // approval, as it may have been meant for its text field.
             let guards = {
@@ -1041,10 +1037,9 @@ impl Terminals {
             };
             if let Some(stood) = guards {
                 sleep(GUARDS.saturating_sub(stood)).await;
-                let now = self.asked(&terminal).await?;
-                if now.as_ref().is_none_or(|now| now.seen != seen) {
-                    return Ok(Err(now));
-                }
+            }
+            if !terminal.live().questions.takes(*number, approves) {
+                return self.asked(&terminal).await.map(Err);
             }
             press(&host, &terminal, names, Some(&to))?;
             return Ok(Ok(()));
@@ -1059,6 +1054,9 @@ impl Terminals {
             bail!("Write an answer first.");
         }
         let _turn = terminal.submitting.lock().await;
+        if !terminal.live().questions.takes(*number, approves) {
+            return self.asked(&terminal).await.map(Err);
+        }
         press(&host, &terminal, names, Some(&to))?;
         if !terminal.shows(TAKES, Live::takes_words).await {
             refuse!(
