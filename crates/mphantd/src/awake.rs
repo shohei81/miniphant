@@ -33,9 +33,13 @@ const WAITS_ON_BATTERY: Duration = Duration::from_secs(30 * 60);
 const LOOK: Duration = Duration::from_secs(60);
 /// How long a program may take to answer.
 const ANSWER: Duration = Duration::from_secs(10);
-/// Says that the computer is kept awake, and ends within seconds of the process
-/// `$1`.
-const WHILE_THE_HUB_RUNS: &str = r#"echo held; while kill -0 "$1" 2>/dev/null; do sleep 3; done"#;
+/// How long a program may take to end once what it runs has.
+const ENDS: Duration = Duration::from_secs(2);
+/// Says that the computer is kept awake and by which process, and ends when that
+/// is told to, or within seconds of the process `$1`.
+const WHILE_THE_HUB_RUNS: &str = r#"trap 'kill "$s" 2>/dev/null; exit 0' TERM
+echo "held $$"
+while kill -0 "$1" 2>/dev/null; do sleep 3 & s=$!; wait "$s"; done"#;
 
 const MAC: &[&[&str]] = &[&["caffeinate", "-i"]];
 const LINUX: &[&[&str]] = &[
@@ -169,8 +173,9 @@ impl Power {
 }
 
 /// What the agents do, all in all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Agents {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Agents {
+    #[default]
     Rest,
     Wait,
     Work,
@@ -178,7 +183,7 @@ enum Agents {
 
 impl Agents {
     /// A shell does not count: a server that runs in one never rests.
-    fn of(sessions: &[Session]) -> Self {
+    pub fn of(sessions: &[Session]) -> Self {
         let agents = sessions.iter().filter(|session| session.agent.is_some());
         let mut all = Self::Rest;
         for agent in agents {
@@ -204,9 +209,19 @@ fn decide(when: AwakeWhen, agents: Agents, plugged_in: bool, too_long: bool) -> 
     }
 }
 
+/// What is done, and what the agents did when it was decided.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Settled {
+    pub awake: Awake,
+    pub agents: Agents,
+}
+
 /// A program that keeps the computer awake.
 struct Held {
     child: Child,
+    /// What it runs, until that was told to end. Some have it in a process group
+    /// of its own, and it would go on without them.
+    runs: Option<libc::pid_t>,
     /// Its place among [`Ways::programs`].
     place: usize,
     /// It could not say anything any more, and might end over it.
@@ -235,7 +250,7 @@ impl Held {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // It is ended with what it runs.
+            // It is ended with all in it.
             .process_group(0);
         let mut child = start::spawn(&mut command).await?;
         let mut out = BufReader::new(child.stdout.take().context("it has no output")?);
@@ -245,11 +260,14 @@ impl Held {
         // KDE's runs the command also when it was refused, and says so before.
         let mut complaint = String::new();
         let _ = timeout(Duration::from_millis(200), err.read_line(&mut complaint)).await;
+        let runs = said.trim().strip_prefix("held ");
+        let runs = runs.and_then(|pid| pid.parse().ok()).filter(|pid| *pid > 1);
         let is_held = matches!(answered, Ok(Ok(_)))
-            && said.trim() == "held"
+            && runs.is_some()
             && !complaint.contains("Inhibit failed");
         let held = Self {
             child,
+            runs,
             place,
             _says: (out, err),
         };
@@ -268,11 +286,22 @@ impl Held {
     }
 
     async fn end(mut self) {
-        self.signal();
-        let _ = self.child.wait().await;
+        self.let_go();
+        if timeout(ENDS, self.child.wait()).await.is_err() {
+            self.kill();
+            let _ = self.child.wait().await;
+        }
     }
 
-    fn signal(&self) {
+    /// Ends what it runs, for which alone it keeps the computer awake.
+    fn let_go(&mut self) {
+        if let Some(pid) = self.runs.take() {
+            // SAFETY: it only sends a signal.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+
+    fn kill(&self) {
         // None once it was waited for: the number may be another's then.
         if let Some(pid) = self.child.id() {
             // SAFETY: it only sends a signal, to the group the child leads.
@@ -283,7 +312,8 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.signal();
+        self.let_go();
+        self.kill();
     }
 }
 
@@ -293,7 +323,7 @@ pub(crate) async fn keep(
     ways: Ways,
     mut sessions: watch::Receiver<Arc<[Session]>>,
     mut when: watch::Receiver<AwakeWhen>,
-    now: watch::Sender<Awake>,
+    now: watch::Sender<Settled>,
     troubles: Arc<Troubles>,
 ) {
     let mut held: Option<Held> = None;
@@ -342,10 +372,11 @@ pub(crate) async fn keep(
                 }
             }
         }
-        now.send_replace(Awake {
+        let awake = Awake {
             when: choice,
             now: does,
-        });
+        };
+        now.send_replace(Settled { awake, agents });
 
         let ended = async {
             match &mut held {
@@ -394,7 +425,7 @@ mod tests {
         folder: PathBuf,
         sessions: watch::Sender<Arc<[Session]>>,
         when: watch::Sender<AwakeWhen>,
-        now: watch::Receiver<Awake>,
+        now: watch::Receiver<Settled>,
         troubles: Arc<Troubles>,
         keeps: tokio::task::JoinHandle<()>,
     }
@@ -428,7 +459,7 @@ mod tests {
             };
             let sessions = watch::Sender::new(Arc::default());
             let when = watch::Sender::new(AwakeWhen::default());
-            let (says, now) = watch::channel(Awake::default());
+            let (says, now) = watch::channel(Settled::default());
             let troubles = Arc::<Troubles>::default();
             let keeps = tokio::spawn(keep(
                 ways,
@@ -467,7 +498,7 @@ mod tests {
         }
 
         async fn says(&mut self, wanted: AwakeNow) {
-            let says = self.now.wait_for(|now| now.now == wanted);
+            let says = self.now.wait_for(|now| now.awake.now == wanted);
             let said = timeout(Duration::from_secs(20), says).await.is_ok();
             assert!(said, "{wanted:?}, and not {:?}", *self.now.borrow());
             let is_held = !matches!(
@@ -583,6 +614,57 @@ mod tests {
         let said = server.troubles.latest();
         assert_eq!((said.len(), said[0].times), (1, 1), "{said:?}");
         assert!(said[0].what.contains("Access denied"), "{said:?}");
+    }
+
+    /// Each has what it runs in a process group of its own, as some do.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_stays_once_it_is_let_go() {
+        let folder =
+            std::env::temp_dir().join(format!("mphantd-awake-stays-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let groups = || -> Vec<libc::pid_t> {
+            let on = fs::read_to_string(folder.join("on")).unwrap_or_default();
+            on.lines().map(|pid| pid.parse().unwrap()).collect()
+        };
+        // SAFETY: no signal is sent.
+        let left = || {
+            let runs = |group: &libc::pid_t| unsafe { libc::kill(-group, 0) } == 0;
+            groups().into_iter().filter(runs).count()
+        };
+        let until_left = async |wanted| {
+            let is_so = async {
+                while left() != wanted {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            };
+            timeout(Duration::from_secs(20), is_so).await.is_ok()
+        };
+        const APART: &str = "#!/bin/bash\nset -m\n\
+            while [ \"$1\" != /bin/sh ]; do shift; done\n\
+            \"$@\" &\necho $! >>\"${0%/*}/on\"\nwait\n";
+        let programs: Vec<_> = MAC.iter().chain(LINUX).collect();
+        for program in &programs {
+            let path = folder.join(program[0]);
+            program::write(&path, APART);
+            let options = program[1..].iter().map(OsString::from);
+            let stands_in: Vec<OsString> = [path.into()].into_iter().chain(options).collect();
+            for round in 0..4 {
+                let held = Held::by_one(&stands_in, 0).await.unwrap();
+                let is_there = until_left(1).await;
+                assert!(is_there, "{}: {} run", program[0], left());
+                // As it is let go, and as the hub drops it.
+                if round % 2 == 0 {
+                    held.end().await;
+                } else {
+                    drop(held);
+                }
+                let is_so = until_left(0).await;
+                assert!(is_so, "{}: {} stay", program[0], left());
+            }
+        }
+        assert_eq!(groups().len(), 4 * programs.len());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[tokio::test]

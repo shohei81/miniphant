@@ -644,6 +644,11 @@ public final class HubSession: Identifiable {
         onChange?()
     }
 
+    /// Until it is asked for again: it is out of date by then.
+    public func forgetAwake() {
+        if awake != nil { awake = nil }
+    }
+
     /// Asks what is done about keeping the machine awake now, from now on as
     /// `when` has it.
     public func refreshAwake(when: AwakeWhen? = nil) async {

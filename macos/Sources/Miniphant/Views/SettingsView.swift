@@ -213,6 +213,10 @@ extension AppModel {
     func watchSettings(_ page: SettingsPage) async {
         guard windowShown, page == .devices || page == .permissions || page == .general
         else { return }
+        if page == .devices {
+            localConnection?.forgetAwake()
+            await localConnection?.refreshAwake()
+        }
         await refreshNotificationPermission()
         var rounds = 0
         repeat {

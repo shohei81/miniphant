@@ -11,7 +11,7 @@ use mphant_client::{Error, Notice, Status};
 use mphant_desk::{SessionRef, Unsent};
 use mphant_protocol::Session;
 
-use super::App;
+use super::{App, SettingsPage};
 use crate::conversation::ChatLog;
 use crate::hub::{self, Envelope, Event};
 use crate::l10n::tr;
@@ -90,7 +90,13 @@ impl App {
                 let is_renamed = machine.hub_name != called;
                 machine.hub_name = called;
                 let name = machine.name();
+                let is_here = machine.is_local();
+                // An agent went to work, say.
+                let shows_awake = is_here && state.settings == Some(SettingsPage::Devices);
                 drop(state);
+                if shows_awake {
+                    self.load_awake(None);
+                }
                 if is_renamed {
                     self.save();
                 }

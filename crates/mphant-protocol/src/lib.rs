@@ -447,7 +447,7 @@ pub enum AwakeNow {
     WaitedLong,
     /// It should be kept awake, and nothing on the computer does that.
     Unable,
-    /// One added after this version.
+    /// The hub is just finding out, or one added after this version.
     #[serde(other)]
     Unknown,
 }

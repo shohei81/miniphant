@@ -301,6 +301,7 @@ impl Settings {
             SettingsPage::Devices => {
                 app.load_all_devices();
                 app.look_here();
+                app.forget_awake();
                 app.load_awake(None);
                 self.look_again(app);
             }

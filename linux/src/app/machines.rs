@@ -459,6 +459,13 @@ impl App {
         }
     }
 
+    /// Until it is asked for again: it is out of date by then.
+    pub fn forget_awake(&self) {
+        for machine in &mut self.state.borrow_mut().machines {
+            machine.awake = None;
+        }
+    }
+
     /// Asks this computer's hub what it does to keep it awake, from now on as
     /// `when` has it.
     pub fn load_awake(self: &Rc<Self>, when: Option<AwakeWhen>) {

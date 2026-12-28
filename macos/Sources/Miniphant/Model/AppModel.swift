@@ -635,6 +635,10 @@ final class AppModel {
             self.asked = Self.stillAsked(self.asked, on: machine.id, by: sessions)
             let snapshot = self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
+            // An agent went to work, say.
+            if self.settings == .devices, self.windowShown, self.isThisMac(machine) {
+                Task { await machine.refreshAwake() }
+            }
         }
         machine.onPrompts = { [weak self, id = machine.id] session, prompts in
             self?.desk.prompts(prompts, to: SessionRef(machine: id, session: session))

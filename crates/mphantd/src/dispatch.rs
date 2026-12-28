@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use mphant_protocol::{
-    Awake, AwakeWhen, Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, MeantFor, ServerMessage,
-    UsageSpent, Why,
+    Awake, AwakeNow, AwakeWhen, Command, MAX_CONVERSATIONS, MAX_MESSAGE_BYTES, MeantFor,
+    ServerMessage, UsageSpent, Why,
 };
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+use crate::awake::Agents;
 use crate::devices::Device;
 use crate::refusal::{self, refuse};
 use crate::worktree::Reader;
@@ -21,6 +22,8 @@ use crate::{Hub, awake, files, transcript, usage, worktree};
 const MAX_READ_LINES: u32 = 2000;
 /// How long an answer waits for what is paid by use.
 const COUNTING: Duration = Duration::from_secs(3);
+/// How long it waits for the hub to follow what the agents do.
+const SETTLES: Duration = Duration::from_secs(1);
 
 /// Whether the device may send the command at all. A device paired
 /// read-only looks at what sessions show; it changes nothing, types
@@ -345,13 +348,21 @@ impl Hub {
         if let Some(when) = when {
             awake::choose(&self.config.home, when)?;
             self.refresh_awake()?;
-            // Starting a program for it may take a moment.
-            let follows = now.wait_for(|now| now.when == when);
-            let _ = timeout(Duration::from_secs(5), follows).await;
         }
-        let choice = *self.awake_when.borrow();
-        let now = now.borrow().now;
-        Ok(Awake { when: choice, now })
+        // An agent may have gone to work this moment, and starting a program for
+        // it takes another.
+        let sessions = self.terminals.sessions();
+        let follows = now.wait_for(|now| {
+            now.awake.when == *self.awake_when.borrow()
+                && now.agents == Agents::of(&sessions.borrow())
+        });
+        match timeout(SETTLES, follows).await {
+            Ok(Ok(settled)) => Ok(settled.awake),
+            _ => Ok(Awake {
+                when: *self.awake_when.borrow(),
+                now: AwakeNow::Unknown,
+            }),
+        }
     }
 
     /// What the harnesses used by key. The first time a month of conversations

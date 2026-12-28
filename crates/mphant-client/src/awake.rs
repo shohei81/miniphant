@@ -49,10 +49,12 @@ impl AwakeRow {
                 "Turn off automatic suspend in the system's settings: Miniphant found no way to do it",
                 "システムの設定で自動スリープをオフにしてください。Miniphantからは止められませんでした",
             ),
-            (AwakeNow::Free | AwakeNow::Unknown, _) => tr(
+            (AwakeNow::Free, _) => tr(
                 "May sleep now: every agent rests",
                 "スリープできます: 作業中のエージェントなし",
             ),
+            // It says so in a moment.
+            (AwakeNow::Unknown, _) => String::new(),
         };
         let lid = tr(
             "A closed lid still puts most laptops to sleep.",
@@ -61,10 +63,10 @@ impl AwakeRow {
         Self {
             title,
             choices: choices(tr),
-            detail: if japanese {
-                format!("{now}。{lid}")
-            } else {
-                format!("{now}. {lid}")
+            detail: match (now.as_str(), japanese) {
+                ("", _) => lid,
+                (now, true) => format!("{now}。{lid}"),
+                (now, false) => format!("{now}. {lid}"),
             },
         }
     }

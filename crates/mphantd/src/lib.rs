@@ -55,7 +55,7 @@ use tokio_rustls::TlsAcceptor;
 
 use identity::Identity;
 use mphant_client::circle::Book;
-use mphant_protocol::{Awake, AwakeWhen};
+use mphant_protocol::AwakeWhen;
 use terminals::Terminals;
 
 /// How quickly a revoked device loses its open connections.
@@ -109,7 +109,7 @@ struct Hub {
     /// When this computer is kept awake, and what is done about it now
     /// ([`awake`]).
     awake_when: watch::Sender<AwakeWhen>,
-    awake: watch::Sender<Awake>,
+    awake: watch::Sender<awake::Settled>,
     /// The devices that may be connected now.
     paired: watch::Sender<Arc<devices::Paired>>,
     /// The connections each device has, by the digest of its secret.

@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use mphant_protocol::{Awake, AwakeNow, AwakeWhen, Command, ServerMessage};
+use mphant_protocol::{Awake, AwakeNow, AwakeWhen, Command, ServerMessage, SessionStatus};
 use tokio::time::{sleep, timeout};
 
 use crate::common::{Home, Hub, program};
@@ -65,6 +65,23 @@ async fn a_computer_is_awake_while_an_agent_works_and_until_the_hub_is_killed() 
 
     let session = laptop.open(&home.project(), Some("claude")).await;
     laptop.done(prompt(&session, "work")).await;
+    laptop
+        .until("the agent at work", |d| {
+            let session = d.session(&session);
+            session.is_some_and(|s| s.status == SessionStatus::Working)
+        })
+        .await;
+    // Whoever saw that hears at once what it means.
+    match laptop.ask(Command::Awake { when: None }).await {
+        ServerMessage::Awake { awake, .. } => {
+            let now = awake.now;
+            assert!(
+                matches!(now, AwakeNow::Works | AwakeNow::Unknown),
+                "{now:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
     until("awake for the agent", || is_kept_awake(&noted)).await;
     std::fs::write(home.user().join("seen-at-work"), "").unwrap();
     until("asleep once it rests", || !is_kept_awake(&noted)).await;
