@@ -676,6 +676,7 @@ impl Demo {
                     platform: None,
                     control: true,
                     last_seen: Some(unix_now()),
+                    from_anywhere: None,
                     connected: true,
                     this: true,
                     id: None,

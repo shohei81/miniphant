@@ -507,6 +507,23 @@ impl Connection {
         }
     }
 
+    /// Whether the hub of `login` is reached over Tailscale from here, and so from
+    /// anywhere: connects once that way alone, also on the hub's own network, so
+    /// that the hub knows it too ([`mphant_protocol::DeviceInfo::from_anywhere`]).
+    pub async fn reaches_from_anywhere(login: &Login, device: &Arc<Device>) -> bool {
+        let Reach::Peer(address) = &login.reach else {
+            return false;
+        };
+        let session = async {
+            let hub = login.fingerprint;
+            let reached = device.reach_on_tailscale(hub, address).await?;
+            let route = Route::Peer { tailscale: true };
+            Ok((reached.session, route, Some(reached.at)))
+        };
+        let hub = Self::welcomed(session, login, Instant::now() + DIAL).await;
+        hub.is_ok()
+    }
+
     /// Connects to the hub of `login` through SSH, at its address as its own
     /// machine reaches it.
     #[cfg(feature = "ssh")]

@@ -342,11 +342,13 @@ pub(crate) fn end_unless(home: &Path, stay: impl Fn(&Device) -> bool) -> Result<
 
 /// Forgets when those were here who are paired no more.
 fn forget_unpaired(home: &Path, paired: &[Device]) -> Result<()> {
-    let mut seen = last_seen(home)?;
-    let before = seen.len();
-    seen.retain(|digest, _| paired.iter().any(|d| d.token_sha256 == *digest));
-    if seen.len() != before {
-        save_seen(home, &seen)?;
+    for list in [SEEN, FROM_ANYWHERE] {
+        let mut seen = times(home, list)?;
+        let before = seen.len();
+        seen.retain(|digest, _| paired.iter().any(|d| d.token_sha256 == *digest));
+        if seen.len() != before {
+            save_times(home, list, &seen)?;
+        }
     }
     Ok(())
 }
@@ -384,14 +386,19 @@ pub fn set_own_hub(home: &Path, token_sha256: &str, hub: Option<String>) -> Resu
     save(home, &devices)
 }
 
-fn seen_path(home: &Path) -> PathBuf {
-    home.join("devices-seen.json")
-}
+/// When each device was last connected.
+const SEEN: &str = "devices-seen.json";
+/// When each last came over Tailscale, which leads here from anywhere.
+const FROM_ANYWHERE: &str = "devices-from-anywhere.json";
 
 /// When each device was last connected, in seconds since the Unix epoch, by
 /// the digest of its secret. A device that never connected is missing.
 pub fn last_seen(home: &Path) -> Result<HashMap<String, u64>> {
-    let path = seen_path(home);
+    times(home, SEEN)
+}
+
+fn times(home: &Path, list: &str) -> Result<HashMap<String, u64>> {
+    let path = home.join(list);
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not valid", path.display())),
@@ -400,16 +407,25 @@ pub fn last_seen(home: &Path) -> Result<HashMap<String, u64>> {
     }
 }
 
-fn save_seen(home: &Path, seen: &HashMap<String, u64>) -> Result<()> {
-    store::write_private(&seen_path(home), &serde_json::to_vec_pretty(seen)?)
+fn save_times(home: &Path, list: &str, seen: &HashMap<String, u64>) -> Result<()> {
+    store::write_private(&home.join(list), &serde_json::to_vec_pretty(seen)?)
 }
 
 /// Notes that the device with this digest is connected now, or has just
 /// left. A device revoked meanwhile is not brought back.
 pub fn mark_seen(home: &Path, token_sha256: &str) -> Result<()> {
+    mark(home, SEEN, token_sha256)
+}
+
+/// Notes that it came over Tailscale.
+pub fn mark_from_anywhere(home: &Path, token_sha256: &str) -> Result<()> {
+    mark(home, FROM_ANYWHERE, token_sha256)
+}
+
+fn mark(home: &Path, kept: &str, token_sha256: &str) -> Result<()> {
     let _held = lock(home)?;
     let paired = list(home)?;
-    let mut seen = last_seen(home)?;
+    let mut seen = times(home, kept)?;
     seen.retain(|digest, _| paired.iter().any(|d| d.token_sha256 == *digest));
     if paired.iter().any(|d| d.token_sha256 == token_sha256) {
         let now = SystemTime::now()
@@ -417,7 +433,7 @@ pub fn mark_seen(home: &Path, token_sha256: &str) -> Result<()> {
             .map_or(0, |d| d.as_secs());
         seen.insert(token_sha256.to_owned(), now);
     }
-    save_seen(home, &seen)
+    save_times(home, kept, &seen)
 }
 
 /// The device this secret belongs to, if any.
@@ -445,8 +461,10 @@ pub fn paired(home: &Path) -> Result<Paired> {
 /// `connected` tells which are, by theirs.
 pub fn info(home: &Path, this: &str, connected: impl Fn(&str) -> bool) -> Result<Vec<DeviceInfo>> {
     let seen = last_seen(home)?;
+    let from_anywhere = times(home, FROM_ANYWHERE)?;
     let info = |device: Device| DeviceInfo {
         last_seen: seen.get(&device.token_sha256).copied(),
+        from_anywhere: from_anywhere.get(&device.token_sha256).copied(),
         connected: connected(&device.token_sha256),
         this: device.token_sha256 == this,
         id: device.keys.iter().min().map(|key| digest(key)),
@@ -537,6 +555,21 @@ mod tests {
         assert!(authenticate(&home, &first).unwrap().is_none());
         assert!(!authenticate(&home, &second).unwrap().unwrap().control);
         assert_eq!(list(&home).unwrap().len(), 2);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn who_came_from_anywhere_is_known_until_it_is_removed() {
+        let home = home("from-anywhere");
+        let secret = join(&home, "phone", PHONE, true).unwrap();
+        let phone = authenticate(&home, &secret).unwrap().unwrap().token_sha256;
+        let came = || info(&home, "", |_| false).unwrap()[0].from_anywhere;
+        mark_seen(&home, &phone).unwrap();
+        assert_eq!(came(), None, "it was only at home");
+        mark_from_anywhere(&home, &phone).unwrap();
+        assert!(came().is_some());
+        revoke(&home, "phone", Revoker::Here).unwrap();
+        assert!(times(&home, FROM_ANYWHERE).unwrap().is_empty());
         fs::remove_dir_all(&home).unwrap();
     }
 

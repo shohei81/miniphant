@@ -218,6 +218,16 @@ impl Presence {
             number,
         };
         presence.mark();
+        if let Origin::Peer { from, .. } = origin
+            && is_tailscales(from.ip())
+        {
+            let (hub, device) = (hub.clone(), presence.token_sha256.clone());
+            spawn_blocking(move || {
+                if let Err(e) = devices::mark_from_anywhere(&hub.config.home, &device) {
+                    eprintln!("mphd: {e:#}");
+                }
+            });
+        }
         Some(presence)
     }
 

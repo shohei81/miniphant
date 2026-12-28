@@ -20,7 +20,7 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::circle::{Entry, Fingerprint, Id, Joiner, Letter, LoginKey, MEMBER_PATH};
 use mphant_protocol::login::{
-    ALPN, Address, ENROLL_PATH, Enroll, Enrolling, Invitation, Login, Reach, key_in,
+    ALPN, Address, ENROLL_PATH, Enroll, Enrolling, Invitation, Login, Reach, is_tailscales, key_in,
 };
 use mphant_protocol::{DeviceKind, OLDEST_HUB, hex};
 use rustls::client::AlwaysResolvesClientRawPublicKeys;
@@ -161,6 +161,12 @@ pub(crate) enum Place {
 }
 
 impl Place {
+    fn on_tailscale(address: &Address) -> Vec<Self> {
+        let ips = address.ips.iter().filter(|ip| is_tailscales(**ip));
+        ips.map(|ip| Self::At(SocketAddr::new(*ip, address.port)))
+            .collect()
+    }
+
     /// All that `address` names, the name last: asking for it takes longer
     /// than any address does.
     fn all(address: &Address) -> Vec<Self> {
@@ -370,6 +376,23 @@ impl Device {
         address: &Address,
     ) -> Result<Reached> {
         self.reach(hub, Place::all(address), ALPN).await
+    }
+
+    /// The same at its addresses on Tailscale alone. Where it answered last stays
+    /// what it was: on its own network that way is the shorter one.
+    pub(crate) async fn reach_on_tailscale(
+        self: &Arc<Self>,
+        hub: [u8; 32],
+        address: &Address,
+    ) -> Result<Reached> {
+        let answered = || self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = answered().get(&hub).copied();
+        let reached = self.reach(hub, Place::on_tailscale(address), ALPN).await;
+        match before {
+            Some(before) => answered().insert(hub, before),
+            None => answered().remove(&hub),
+        };
+        reached
     }
 
     /// Pairs this device with the machine that gave `invitation`, as `name`.

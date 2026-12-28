@@ -173,6 +173,11 @@ pub struct DeviceInfo {
     /// when it never was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
+    /// When it last came over Tailscale, in seconds since the Unix epoch: it
+    /// reaches this machine from anywhere. Absent when it never did, and from a
+    /// hub before 0.1.16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_anywhere: Option<u64>,
     /// It is connected now.
     #[serde(default)]
     pub connected: bool,
