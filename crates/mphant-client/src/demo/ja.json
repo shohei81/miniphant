@@ -170,14 +170,14 @@
      "tool": "Bash",
      "given": {
       "command": "k6 run load/evening.js",
-      "description": "Play a busy evening for a minute"
+      "description": "混雑する夜を1分間再現"
      },
      "said": "running (1m00.0s), 000/120 VUs, 14412 complete iterations\nevening ✓ [ 100% ] 120 VUs  1m0s\n\n  http_req_duration: avg=35.1ms p(95)=61.7ms max=184ms\n  http_req_failed:   0.00%  0 out of 14412\n  http_reqs:         14412  240.2/s",
      "seconds": 61.4,
      "failed": false
     }
    ],
-   "answer": "**12 are enough**, a few of them to spare; today there are 40. With $\\lambda$ requests a second that each hold a connection for $W$ seconds,\n\n$$L = \\lambda W = 240 \\times 0.035 \\approx 8.4$$\n\nare in use at a time, and the measurement agrees:\n\n| | requests/s | time, p95 | in use |\n| --- | ---: | ---: | ---: |\n| a usual evening | 90 | 48 ms | 3 |\n| Friday, 8 pm | 240 | 62 ms | 9 |",
+   "answer": "**12あれば足ります**。余裕を含めた数で、今は40です。1秒あたり $\\lambda$ 件のリクエストが、それぞれ $W$ 秒ずつ接続を使うとすると、\n\n$$L = \\lambda W = 240 \\times 0.035 \\approx 8.4$$\n\nが同時に使われる数です。計測の結果も一致しました。\n\n| | リクエスト/秒 | 時間（p95） | 使用中 |\n| --- | ---: | ---: | ---: |\n| 普段の夜 | 90 | 48 ms | 3 |\n| 金曜の20時 | 240 | 62 ms | 9 |",
    "context": 41000
   },
   {
@@ -283,7 +283,7 @@
      "tool": "Bash",
      "given": {
       "command": "sh nightly.sh --dry-run",
-      "description": "Try it without copying"
+      "description": "コピーせずに試す"
      },
      "said": "18204 files, 412 GB, 0 to copy",
      "seconds": 4.2,

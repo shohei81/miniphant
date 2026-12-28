@@ -243,6 +243,6 @@ SESSIONS = {
 
 # What the shell runs, and what is written to Claude Code but not sent.
 RUNS = "npm test"
-DRAFT = "Add a line to the changelog"
+DRAFT = said("Add a line to the changelog")
 # Where the code to scan leads. The app's own would let somebody in.
 CODE = "https://github.com/shohei81/miniphant"
