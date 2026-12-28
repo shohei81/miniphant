@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests, lints and builds the Android app without its native libraries:
 # `just android-check`. The APK it leaves cannot connect; build-rust.sh makes
-# one that can. Needs a JDK (17 or later) and an Android SDK, no NDK.
+# one that can. Needs a JDK (17 or later) and an Android SDK, no NDK. Other
+# tasks of Gradle than these can be named.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -55,4 +56,5 @@ export JAVA_HOME ANDROID_HOME
 
 "$here/build-bindings.sh"
 cd "$here"
-./gradlew testDebugUnitTest lintDebug assembleDebug
+if [ $# -eq 0 ]; then set -- testDebugUnitTest lintDebug assembleDebug; fi
+./gradlew "$@"

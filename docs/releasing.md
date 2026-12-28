@@ -41,6 +41,13 @@ ad-hoc signed version for another app and asks for its permissions again.
    `crates/mphant-protocol` says first that hub and apps are updated
    together. If signing changed, update *Opening the Mac app the first time* in
    `docs/install.md` and the cask's caveats (below).
+   **The pictures** in `docs/images`, which `README.md` and the landing page
+   show, are taken by the apps themselves: when something in them looks
+   different now, `just pictures` takes all of them anew in about ten minutes,
+   `just pictures mac` and `just pictures phone` a part. Look at each before
+   you commit it. What is said in them is made up in
+   `scripts/pictures/story.py`. The code to scan leads to the project's page,
+   and `just check` refuses a picture with one that Miniphant would open.
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
    <version>`. It lists everything that would stop a release (a dirty tree,
    a version not bumped, an existing tag, missing tools), runs `just check`,

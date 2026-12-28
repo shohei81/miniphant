@@ -4,10 +4,17 @@
 #
 # Needs: rustup, cargo-ndk (`cargo install cargo-ndk`), and an Android SDK
 # with an NDK (`sdkmanager "ndk;<version>"`).
+#
+# With MPH_ANDROID_ARM only for phones and for the emulator of an Apple silicon
+# Mac, in half the time; a release has both.
 set -eu
 
 abis="arm64-v8a x86_64"
 targets="aarch64-linux-android x86_64-linux-android"
+if [ -n "${MPH_ANDROID_ARM:-}" ]; then
+    abis="arm64-v8a"
+    targets="aarch64-linux-android"
+fi
 # Keep in step with minSdk in app/build.gradle.kts.
 min_sdk=26
 

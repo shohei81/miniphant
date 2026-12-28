@@ -40,6 +40,8 @@ parts() { # <file>
     linux/*) echo linux-check scripts-test ;;
     packaging/*) echo scripts-test ;;
 
+    # Run by hand: `just pictures`.
+    scripts/pictures/*) ;;
     # Tests of the workspace read the page of the keys, and the pictures.
     docs/keys.md | docs/images/* | design/* | site/*) echo rust-check ;;
     *.md | LICENSE | .gitignore) ;;

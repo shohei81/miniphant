@@ -22,6 +22,9 @@ let package = Package(
                 .product(name: "ConnectionRules", package: "apple"),
             ],
             path: "Sources/Miniphant",
+            // Only scripts/pictures has the app worked from outside.
+            swiftSettings: Context.environment["MPHANT_PICTURES"] == nil
+                ? [] : [.define("PICTURES")],
             linkerSettings: [
                 // What libghostty needs from the system.
                 .linkedFramework("Metal"),

@@ -78,6 +78,15 @@ ios-check:
 icons-check:
     python3 design/icons/build.py --check
 
+# Take the pictures of the README and the page anew, by the Mac app and the
+# Android app themselves with made-up sessions (scripts/pictures): all, or
+# those of the `mac` or the `phone` alone. Needs ImageMagick, and for the phone
+# an Android SDK with an NDK, an emulator and a virtual phone. The emulator
+# ends when Docker Desktop starts meanwhile.
+[doc("Take the pictures in docs/images anew: all, or `mac` or `phone` alone.")]
+pictures *parts:
+    python3 -B scripts/pictures/take.py {{parts}}
+
 # Run every scripts/*.test.sh.
 scripts-test:
     #!/usr/bin/env bash

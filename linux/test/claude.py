@@ -34,6 +34,7 @@ import tty
 import unicodedata
 import uuid
 
+TYPED = "/tmp/typed"
 ANSWER = r"""The build fails because `target/` is stale.
 
 ## What I changed
@@ -91,6 +92,9 @@ MENU = [
     ("/release-notes", "Write the notes of a release (project)"),
     ("/review", "Review the changes of this branch"),
 ]
+# What it asks before a command: what that is for, and the answers.
+WHY = "Build the release from nothing"
+YES_OR_NO = ["Yes", "Yes, and do not ask again for: rm -rf target/", "No, and tell Claude what to do differently"]
 LONG = ("cargo build --release --target aarch64-apple-darwin && " * 40)[:1980] + " # the very last one"
 ANSWERS = [("Postgres (Recommended)", "Runs on the server already; backups are set up there"),
            ("SQLite", "One file beside the service"), ("Type something else", "")]
@@ -250,10 +254,10 @@ class Agent:
             place = (height, 1)
         elif self.asking:
             fence = "╌" * cols
-            bottom = [rule, " Bash command", " Build the release from nothing", "", fence,
-                      " " + self.asking, fence, "",
-                      " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and do not ask again for: rm -rf target/",
-                      "   3. No, and tell Claude what to do differently", "", " esc to cancel"]
+            bottom = [rule, " Bash command", " " + WHY, "", fence, " " + self.asking, fence, "",
+                      " Do you want to proceed?",
+                      *(f" {' ' if i else '❯'} {i + 1}. {answer}" for i, answer in enumerate(YES_OR_NO)),
+                      "", " esc to cancel"]
             # Where it has no room for all, its beginning is left out, and a row above the keys says so.
             bottom = [part for line in bottom for part in textwrap.wrap(
                 line, cols, subsequent_indent="      " if ". " in line[:6] else " ", drop_whitespace=False) or [""]]
@@ -326,10 +330,7 @@ class Agent:
         self.stopped = False
         if text in ("ask", "ask long"):
             self.work(0.5, "Working")
-            self.asking = LONG if text == "ask long" else "rm -rf target/ && cargo build --release"
-            given = {"command": self.asking, "description": "Build the release from nothing"}
-            self.asked = f"toolu_{uuid.uuid4().hex[:16]}"
-            self.note("assistant", [{"type": "tool_use", "id": self.asked, "name": "Bash", "input": given}])
+            self.ask(LONG if text == "ask long" else "rm -rf target/ && cargo build --release")
             return
         if text == "choose":
             self.choosing, self.words = 0, ""
@@ -361,6 +362,12 @@ class Agent:
                                     "is_error": failed}], **changed)
         self.note("assistant", [{"type": "text", "text": answer}])
         self.lines += [""] + answer.splitlines() + [""]
+
+    def ask(self, command):
+        """Asks whether it may run a command."""
+        self.asking, self.asked = command, f"toolu_{uuid.uuid4().hex[:16]}"
+        given = {"command": command, "description": WHY}
+        self.note("assistant", [{"type": "tool_use", "id": self.asked, "name": "Bash", "input": given}])
 
     def choose(self, key):
         """A key while the question with explained answers stands there."""
@@ -434,7 +441,7 @@ class Agent:
         if not select.select([0], [], [], wait)[0]:
             return False
         data = os.read(0, 4096)
-        with open("/tmp/typed", "ab") as log:
+        with open(TYPED, "ab") as log:
             log.write(data)
         text = data.decode(errors="replace")
         # Kitty's way of writing a key, and arrows and the like, which this
@@ -463,5 +470,5 @@ class Agent:
             sys.stdout.write("\x1b[?1049l")
 
 
-if not about_itself(sys.argv[1:]):
+if __name__ == "__main__" and not about_itself(sys.argv[1:]):
     Agent().run()

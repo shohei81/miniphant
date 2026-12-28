@@ -218,7 +218,11 @@ private struct Shell: View {
         .frame(minWidth: Size.minWindow.width, minHeight: Size.minWindow.height)
         .background(
             WindowLook(
-                background: theme.background, dark: theme.isDark, ground: Look.shared.ground))
+                background: theme.background, dark: theme.isDark, ground: Look.shared.ground)
+        )
+        #if PICTURES
+            .background(PictureStage(model: model))
+        #endif
     }
 
     /// Between the sidebar and the windows.
