@@ -305,6 +305,12 @@ only when it is signed with the same key. A version with a suffix
   needs Android 12, and the permission the first update by hand asked for. A
   version the user turned down does not come by itself again.
 
+When it ends without being installed, the card says which version the phone still
+has and what gets it on: the page of the permission, or *Try again*. Android says
+nothing when its question or Play Protect's is left with Home; the card then says
+that they wait for an answer. A file that Android turned down can be opened in
+the browser, where Android gives its reason.
+
 Google Play Protect looks at every package before Android installs it. A file it
 has not met it asks about, on the screen: the user is to send it to Google for a
 scan. Once one phone has done that, the others install it without a question. So

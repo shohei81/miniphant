@@ -6,27 +6,50 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.R
+import dev.miniphant.app.Stop
 import dev.miniphant.app.Update
 import dev.miniphant.app.Updates
 import dev.miniphant.app.stepOut
+import kotlinx.coroutines.delay
 
-/** That the machines have a newer Miniphant than this phone, and the way to it. */
+/** How long the app stays in front at most while Android puts the new one in its place, unless something waits for the user. */
+private const val INSTALLS_MILLIS = 30_000L
+
+/** That the machines have a newer Miniphant than this phone, and the way to it, also from where it stopped. */
 @Composable
 fun UpdateCard(updates: Updates, update: Update, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val links = LocalUriHandler.current
     // Android asks once whether Miniphant may install apps, on a page of its own.
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (updates.allowed) updates.install()
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    val installing = update is Update.Installing
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, installing) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            updates.back()
+            if (!installing) return@repeatOnLifecycle
+            delay(INSTALLS_MILLIS)
+            updates.unanswered()
+        }
     }
     fun install() {
         updates.install()
@@ -34,29 +57,36 @@ fun UpdateCard(updates: Updates, update: Update, modifier: Modifier = Modifier) 
         context.stepOut()
         allow.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
     }
+    val here = stringResource(R.string.update_here, updates.here)
     CardOf(modifier) {
-        Row(
+        Column(
             Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
-            horizontalArrangement = Arrangement.spacedBy(Theme.space.x12),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(Theme.space.x8),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.update_there, update.release.toString()), style = Theme.type.body)
-                Text(
-                    when (update) {
-                        is Update.There -> stringResource(R.string.update_why)
-                        is Update.Loading -> stringResource(R.string.update_loading, update.percent)
-                        is Update.Installing -> stringResource(R.string.update_installing)
-                        is Update.Failed -> stringResource(update.why)
-                    },
-                    style = Theme.type.second,
-                    color = if (update is Update.Failed) Theme.colors.danger else Theme.colors.secondary,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x12), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Text(stringResource(R.string.update_to, update.release.toString()), style = Theme.type.body)
+                    Text(
+                        when (update) {
+                            is Update.There -> here
+                            is Update.Loading -> stringResource(R.string.update_loading, update.percent)
+                            is Update.Installing -> stringResource(R.string.update_installing)
+                            is Update.Stopped -> stringResource(R.string.update_still, updates.here)
+                        },
+                        style = Theme.type.second,
+                        color = if (update is Update.Stopped) Theme.colors.danger else Theme.colors.secondary,
+                    )
+                }
+                if (update is Update.There) PillButton(stringResource(R.string.update_now), ::install, kind = ButtonKind.Primary, small = true)
             }
-            when (update) {
-                is Update.There -> PillButton(stringResource(R.string.update_now), ::install, kind = ButtonKind.Primary, small = true)
-                is Update.Failed -> PillButton(stringResource(R.string.try_again), ::install, small = true)
-                is Update.Loading, is Update.Installing -> Unit
+            if (update !is Update.Stopped) return@Column
+            Text(stringResource(update.at.how), style = Theme.type.second)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+                val way = if (update.at == Stop.Permission) R.string.open_settings else R.string.try_again
+                PillButton(stringResource(way), ::install, kind = ButtonKind.Primary, small = true)
+                if (update.at == Stop.TurnedDown) {
+                    PillButton(stringResource(R.string.update_browser), { links.openUri(update.release.file) }, small = true)
+                }
             }
         }
     }

@@ -47,6 +47,9 @@ class Release private constructor(private val numbers: List<Int>) : Comparable<R
 
     override fun toString(): String = numbers.joinToString(".")
 
+    /** Where its APK is, for this app and for a browser. */
+    val file: String get() = "$RELEASES/v$this/Miniphant-$this.apk"
+
     companion object {
         private val written = Regex("""(\d{1,4})\.(\d{1,2})\.(\d{1,2})""")
 
@@ -75,10 +78,36 @@ sealed interface Update {
     /** [percent] of it has arrived. */
     data class Loading(override val release: Release, val percent: Int) : Update
 
-    /** Android has it, and ends this app to put the new one in its place. */
-    data class Installing(override val release: Release) : Update
+    /** Android has it under the number [session], and ends this app to put the new one in its place. */
+    data class Installing(override val release: Release, val session: Int) : Update
 
-    data class Failed(override val release: Release, @param:StringRes val why: Int) : Update
+    /** It ended, or waits, without being installed. */
+    data class Stopped(override val release: Release, val at: Stop) : Update
+}
+
+/** The step an update stopped at; [how] says what gets it on from there. */
+enum class Stop(@param:StringRes val how: Int) {
+    /** Miniphant may not install apps yet. */
+    Permission(R.string.update_permission),
+
+    /** GitHub does not have the file yet. */
+    Missing(R.string.update_missing),
+    BrokeOff(R.string.update_broke_off),
+
+    /** Android asks before it installs, and has no yes yet: also when its question was left, of which it tells nothing. */
+    Question(R.string.update_question),
+
+    /** The same of Play Protect. */
+    PlayProtect(R.string.update_play_protect),
+
+    /** Android took the file and turned it down. */
+    TurnedDown(R.string.update_refused),
+}
+
+/** Fetches a release and hands it to Android, and tells how far that is. */
+fun interface Carrier {
+    @Throws(IOException::class)
+    suspend fun bring(release: Release, tell: (Update) -> Unit)
 }
 
 /**
@@ -98,12 +127,18 @@ class Updates(
     private val log: ConnectionLog,
     private val own: Release? = Release.of(context.packageManager.getPackageInfo(context.packageName, 0).versionName),
     private val allows: () -> Boolean = context.packageManager::canRequestPackageInstalls,
+    private val carrier: Carrier = Downloads(context),
 ) {
-    private val installer by lazy { context.packageManager.packageInstaller }
     private val now = MutableStateFlow<Update?>(null)
+
+    /** The version this phone has. */
+    val here: String get() = own.toString()
 
     /** Null while the app is as new as its machines. */
     val state: StateFlow<Update?> = now.asStateFlow()
+
+    /** What Android has last: what it says of one before that is no news. */
+    private var session: Int? = null
 
     /** Held while a release is fetched. */
     private val fetching = Mutex()
@@ -121,7 +156,7 @@ class Updates(
         if (known != null && (known.release >= release || known is Update.Loading || known is Update.Installing)) return
         now.value = Update.There(release)
         // Android may end the app as the user allows it to install: what they asked for goes on.
-        if (known == null && asked(release) && allowed) scope.launch { take(release) }
+        if (known == null && asked(release)) goOn(release)
         plan()
     }
 
@@ -134,10 +169,30 @@ class Updates(
     fun install() {
         val release = now.value?.release ?: return
         habits.updateAsked.value = release.toString()
-        if (!allowed) return
+        goOn(release)
+    }
+
+    /** Goes on with what the user asked for, or says that they have to allow it first. */
+    private fun goOn(release: Release) {
+        if (!allowed) {
+            now.value = Update.Stopped(release, Stop.Permission)
+            return
+        }
         scope.launch { take(release) }
         // Should it break off, it comes by itself later.
         plan()
+    }
+
+    /** The user is back from wherever they were, maybe from allowing it. */
+    fun back() {
+        val known = now.value ?: return
+        if (known is Update.Stopped && known.at == Stop.Permission && allowed) goOn(known.release)
+    }
+
+    /** The user has the app in front, which Android was to end long ago: Play Protect waits for them, and tells nothing of it. */
+    fun unanswered() {
+        val known = now.value
+        if (known is Update.Installing) now.value = Update.Stopped(known.release, Stop.PlayProtect)
     }
 
     private fun asked(release: Release) = habits.updateAsked.value == release.toString()
@@ -148,7 +203,7 @@ class Updates(
         if (update.release.toString() == habits.updateRefused.value) return false
         // It is planned again once the user changes that.
         if (!habits.updatesAlone.value || !allowed) return false
-        if (update is Update.There || update is Update.Failed) {
+        if (update is Update.There || update is Update.Stopped) {
             // Whoever asked for it before they allowed it does not wait for it any more.
             habits.updateAsked.value = null
             take(update.release)
@@ -160,28 +215,83 @@ class Updates(
     private suspend fun take(release: Release) {
         if (!fetching.tryLock()) return
         now.value = Update.Loading(release, 0)
+        // The one before is given up, and Android calls that a refusal.
+        session = null
         try {
-            fetch(release)
+            carrier.bring(release) {
+                if (it is Update.Installing) session = it.session
+                now.value = it
+            }
         } catch (e: CancellationException) {
             now.value = Update.There(release)
             throw e
         } catch (e: FileNotFoundException) {
-            failed(release, R.string.update_missing, e)
+            stopped(release, Stop.Missing, e)
         } catch (e: IOException) {
-            failed(release, R.string.update_broke_off, e)
+            stopped(release, Stop.BrokeOff, e)
         } catch (e: SecurityException) {
             // Whoever is using the phone may not install anything.
-            failed(release, R.string.update_refused, e)
+            stopped(release, Stop.TurnedDown, e)
         } finally {
             fetching.unlock()
         }
     }
 
+    /**
+     * What Android says of the installation [of]: its [status] as
+     * [PackageInstaller] has them, a [message], and the [question] it wants
+     * asked. After one that worked this app is gone, so it is something else.
+     */
+    fun answered(of: Int, status: Int, message: String?, question: Intent?) {
+        val release = now.value?.release ?: return
+        if (of != session) return
+        when (status) {
+            PackageInstaller.STATUS_SUCCESS -> Unit
+
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                if (question != null && asked(release)) {
+                    // Nothing is told when it is left, or cannot be shown as another app is in front.
+                    now.value = Update.Stopped(release, Stop.Question)
+                    // One that was left would only come back itself, and is over.
+                    context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                } else {
+                    refused(release, Stop.Question, message)
+                }
+            }
+
+            // Play Protect's no is a failed verification, and the user's to Android a rejected permission.
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                refused(release, if ("VERIFICATION" in message.orEmpty()) Stop.PlayProtect else Stop.Question, message)
+
+            else -> stopped(release, Stop.TurnedDown, message)
+        }
+    }
+
+    /** It does not happen by itself any more, but can still be asked for. */
+    private fun refused(release: Release, at: Stop, cause: Any?) {
+        habits.updateRefused.value = release.toString()
+        stopped(release, at, cause)
+    }
+
+    private fun stopped(release: Release, at: Stop, cause: Any?) {
+        habits.updateAsked.value = null
+        now.value = Update.Stopped(release, at)
+        log.add(LOGGED_AS, "$release: $cause", failed = true)
+    }
+}
+
+/** What the connection log calls this app. */
+private const val LOGGED_AS = "Miniphant"
+
+/** Takes releases from GitHub. */
+private class Downloads(private val context: Context) : Carrier {
+    private val installer by lazy { context.packageManager.packageInstaller }
+
     /** Hands the release to Android as it arrives. */
-    private suspend fun fetch(release: Release) = withContext(Dispatchers.IO) {
+    override suspend fun bring(release: Release, tell: (Update) -> Unit) = withContext<Unit>(Dispatchers.IO) {
         // What one that was broken off left behind.
         for (old in installer.mySessions) installer.abandonSession(old.sessionId)
-        val from = URL("$RELEASES/v$release/Miniphant-$release.apk").openConnection() as HttpURLConnection
+        val from = URL(release.file).openConnection() as HttpURLConnection
         from.connectTimeout = CONNECT_MILLIS
         from.readTimeout = READ_MILLIS
         try {
@@ -204,11 +314,11 @@ class Updates(
                             ensureActive()
                             to.write(piece, 0, count)
                             arrived += count
-                            now.value = Update.Loading(release, percent(arrived, size))
+                            tell(Update.Loading(release, percent(arrived, size)))
                         }
                         session.fsync(to)
                     }
-                    now.value = Update.Installing(release)
+                    tell(Update.Installing(release, id))
                     session.commit(answer(id).intentSender)
                 }
             }
@@ -224,47 +334,16 @@ class Updates(
         val intent = Intent(context, InstallReceiver::class.java)
         return PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
     }
-
-    /** After an installation that worked this app is gone, so what arrives here is something else. */
-    fun answered(said: Intent) {
-        val release = now.value?.release ?: return
-        when (said.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_SUCCESS -> Unit
-
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val question = IntentCompat.getParcelableExtra(said, Intent.EXTRA_INTENT, Intent::class.java)
-                if (question != null && asked(release)) {
-                    // Until they agree, everything is as it was.
-                    now.value = Update.There(release)
-                    context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } else {
-                    refused(release)
-                }
-            }
-
-            PackageInstaller.STATUS_FAILURE_ABORTED -> refused(release)
-
-            else -> failed(release, R.string.update_refused, said.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
-        }
-    }
-
-    /** It does not happen by itself any more, but can still be asked for. */
-    private fun refused(release: Release) {
-        habits.updateAsked.value = null
-        habits.updateRefused.value = release.toString()
-        now.value = Update.There(release)
-    }
-
-    private fun failed(release: Release, @StringRes why: Int, cause: Any?) {
-        habits.updateAsked.value = null
-        now.value = Update.Failed(release, why)
-        log.add(context.getString(R.string.app_name), "$release: $cause", failed = true)
-    }
 }
 
 /** Hears from Android what became of an update. */
 class InstallReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as MiniphantApp).updates.answered(intent)
+    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as MiniphantApp).updates.answered(
+        intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, PackageInstaller.SessionInfo.INVALID_ID),
+        intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
+        intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java),
+    )
 }
 
 /** The first thing a new version does: it goes on with what the old one did, and leads back whoever asked for it. */
