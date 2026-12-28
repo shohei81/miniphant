@@ -1,7 +1,12 @@
 #!/bin/sh
-# Builds macos/build/Miniphant.app with the Command Line Tools alone:
+# Builds macos/build/Miniphant Dev.app with the Command Line Tools alone:
 # the Rust client core, its Swift bindings, the hub and the command line that
 # the app carries, libghostty, then the Swift package.
+#
+# A build by hand is an app of its own beside the installed one, with settings,
+# logins, a launch agent and hub files of its own. The name and the identifier
+# of the released app are for packaging/macos/release.sh alone: macOS may open
+# any app that has them in place of the installed one.
 #
 # Environment, all optional:
 #   MPH_SIGN_IDENTITY  what to sign with. Default `-`: an ad-hoc signature,
@@ -10,11 +15,10 @@
 #                      bundle that can be notarized (packaging/macos/release.sh).
 #   MPH_KEYCHAIN       a keychain to find that identity in, besides the
 #                      user's own, e.g. one a CI job made for it.
-#   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.app. A copy
-#                      with another identifier has its own settings, logins,
-#                      launch agent and hub files, so it can run beside the
-#                      installed app.
-#   MPH_APP            where the bundle is written. Default build/Miniphant.app.
+#   MPH_NAME           the app's name. Default "Miniphant Dev".
+#   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.dev. Only
+#                      the released app, dev.miniphant.app, opens mphant:// links.
+#   MPH_APP            where the bundle is written. Default build/<name>.app.
 #   MPH_VERSION        the app's version, e.g. from a release tag (v1.2.3).
 #                      Default: the version in Cargo.toml.
 set -eu
@@ -29,8 +33,9 @@ repo=$(dirname "$here")
 # shellcheck disable=SC2154 # cargo_target is set by the sourced file
 target_dir=$cargo_target
 identity=${MPH_SIGN_IDENTITY:--}
-bundle_id=${MPH_BUNDLE_ID:-dev.miniphant.app}
-app=${MPH_APP:-$here/build/Miniphant.app}
+name=${MPH_NAME:-Miniphant Dev}
+bundle_id=${MPH_BUNDLE_ID:-dev.miniphant.dev}
+app=${MPH_APP:-$here/build/$name.app}
 
 # shellcheck source=core.sh
 # shellcheck disable=SC1091
@@ -74,7 +79,10 @@ assemble_app() {
     cp "$here/Resources/Info.plist" "$app/Contents/"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
         -c "Set :CFBundleVersion ${version%%-*}" \
+        -c "Set :CFBundleName $name" \
         -c "Set :CFBundleIdentifier $bundle_id" "$app/Contents/Info.plist"
+    [ "$bundle_id" = dev.miniphant.app ] ||
+        /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$app/Contents/Info.plist"
     # What is no crate, then the crates in the app and its helpers. For most of
     # these it is the Apache License, which they expect in LICENSE beside them.
     cp "$repo/LICENSE" "$app/Contents/Resources/"

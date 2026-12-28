@@ -20,7 +20,7 @@ mphd pair                 # a code for a phone or another computer
 The apps:
 
 ```sh
-cd macos && ./build-app.sh && open build/Miniphant.app   # Apple silicon, Swift 6
+cd macos && ./build-app.sh && open "build/Miniphant Dev.app"   # Apple silicon, Swift 6
 
 cd linux && cargo run --release                          # GTK 4.18, libadwaita 1.7, VTE 0.80 for GTK 4
 

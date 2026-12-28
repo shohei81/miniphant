@@ -33,6 +33,8 @@ parts() { # <file>
     crates/*) echo rust-check android-check linux-check ios-check mac-check ;;
 
     apple/*) echo apple-test ios-check mac-check ;;
+    # scripts/build-app.test.sh runs it.
+    macos/build-app.sh) echo scripts-test mac-check ;;
     macos/*) echo mac-check ;;
     ios/*) echo ios-check ;;
     android/*) echo android-check ;;
