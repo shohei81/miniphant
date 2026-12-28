@@ -65,6 +65,9 @@ pub enum HostError {
     /// The machine shows another host key than the one `ssh` knows it by.
     /// Whether that is right, and what to do then, `ssh` tells in a terminal.
     HostKeyChanged,
+    /// The machine hung up as `ssh` signed in: mostly it lets in some users
+    /// only, as a Mac does with *Remote Login*.
+    HungUp,
     /// There is no Miniphant on the machine. `install`, run in a terminal
     /// window, puts it there.
     NoHub { install: Vec<String> },
@@ -92,6 +95,9 @@ impl fmt::Display for HostError {
                 "the machine shows another SSH key than before: it was set up anew, \
                  or something else answers in its place",
             ),
+            Self::HungUp => {
+                f.write_str("the machine hung up as ssh signed in; it may let in other users only")
+            }
             Self::NoHub { .. } => JoinError::NoHub.fmt(f),
             Self::HubTooOld => JoinError::Outdated.fmt(f),
             Self::HubStopped => f.write_str("Miniphant's hub is not running on that machine"),
@@ -115,6 +121,7 @@ impl HostError {
             Self::Invalid => Trouble::NoHost,
             Self::NeedsPerson { .. } => Trouble::SignIn,
             Self::HostKeyChanged => Trouble::HostKey,
+            Self::HungUp => Trouble::HungUp,
             Self::NoHub { .. } => Trouble::NoHub,
             Self::HubTooOld => Trouble::Outdated,
             Self::HubStopped => Trouble::HubStopped,
@@ -406,12 +413,26 @@ impl Host {
         {
             HostError::HubStopped
         } else {
-            let line = said.lines().rev().find(|line| !line.trim().is_empty());
-            HostError::Unreachable(
-                line.map_or_else(|| "ssh did not say why".into(), |l| l.trim().to_owned()),
-            )
+            let mut lines = said.lines().rev().map(str::trim);
+            match lines.find(|line| !line.is_empty()) {
+                Some(line) if hung_up(line) && !has("kex_exchange_identification") => {
+                    HostError::HungUp
+                }
+                Some(line) => HostError::Unreachable(line.to_owned()),
+                None => HostError::Unreachable("ssh did not say why".into()),
+            }
         }
     }
+}
+
+/// Whether `ssh` says so that the machine ended the connection. Of one that
+/// broke it says why; behind a command of the user's it knows no address.
+fn hung_up(line: &str) -> bool {
+    ["Connection closed by ", "Connection reset by "]
+        .iter()
+        .any(|start| line.starts_with(start))
+        && line.contains(" port ")
+        && !line.contains("UNKNOWN")
 }
 
 fn no_ssh(error: io::Error) -> HostError {

@@ -124,6 +124,8 @@ pub enum Trouble {
     Outdated,
     /// `ssh` has something to ask.
     SignIn,
+    /// The machine hung up as this device signed in over SSH.
+    HungUp,
     /// The machine shows another SSH key than before.
     HostKey,
     /// Not the name of a host.
@@ -166,6 +168,10 @@ impl Trouble {
             Self::SignIn => (
                 "Sign in to the machine with ssh in a terminal first.",
                 "先に、ターミナルのsshでマシンにサインインしてください。",
+            ),
+            Self::HungUp => (
+                "Let your user sign in over SSH on that machine: it hung up. On a Mac: System Settings › General › Sharing › Remote Login.",
+                "相手のマシンで、自分のユーザーのSSHログインを許可してください。サインイン中に切断されました。Macでは「システム設定 › 一般 › 共有 › リモートログイン」で許可できます。",
             ),
             Self::HostKey => (
                 "Run ssh to that machine in a terminal: it shows another key than before.",

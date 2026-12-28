@@ -195,6 +195,7 @@ fun MachineState.describeStatus(resources: Resources): String {
                 Away.SILENT -> R.string.machine_silent
                 Away.NO_HUB -> R.string.machine_no_hub
                 Away.FORWARDING_OFF -> R.string.machine_forwarding_off
+                Away.HUNG_UP -> R.string.machine_hung_up
                 Away.OTHER -> R.string.machine_unreachable
             },
         )

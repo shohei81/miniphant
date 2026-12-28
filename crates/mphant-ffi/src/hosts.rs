@@ -36,6 +36,9 @@ pub enum HostError {
     /// was set up anew, or something else answers in its place. What to do,
     /// `ssh` says in a terminal.
     HostKeyChanged,
+    /// The machine hung up as `ssh` signed in: mostly it lets in some users
+    /// only, as a Mac does with *Remote Login*.
+    HungUp,
     /// Miniphant is not installed there. Ask; `install`, run in a terminal
     /// window, puts it there.
     NoHub { install: Vec<String> },
@@ -64,6 +67,7 @@ impl From<hosts::HostError> for HostError {
             E::Invalid => Self::NotAHost,
             E::NeedsPerson { command } => Self::NeedsPerson { command },
             E::HostKeyChanged => Self::HostKeyChanged,
+            E::HungUp => Self::HungUp,
             E::NoHub { install } => Self::NoHub { install },
             E::HubTooOld => Self::HubTooOld,
             E::HubStopped => Self::HubStopped,
@@ -102,6 +106,7 @@ impl fmt::Display for HostError {
                 E::NeedsPerson { command }.fmt(f)
             }
             Self::HostKeyChanged => E::HostKeyChanged.fmt(f),
+            Self::HungUp => E::HungUp.fmt(f),
             Self::NoHub { .. } => {
                 let install = Vec::new();
                 E::NoHub { install }.fmt(f)

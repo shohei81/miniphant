@@ -433,6 +433,9 @@ async fn a_shell_hears_that_its_connection_is_gone() {
     );
 }
 
+/// The password at which the server hangs up, as it does at every key.
+const HANGS_UP: &str = "not for this user";
+
 /// A server that takes a password only by asking for it, as macOS and many
 /// Linux systems do. An `sshd` without root cannot check a real one.
 #[derive(Clone)]
@@ -453,6 +456,22 @@ impl server::Handler for Asking {
         })
     }
 
+    async fn auth_publickey(
+        &mut self,
+        _: &str,
+        _: server::VerifiedPublicKey<'_>,
+    ) -> Result<server::Auth, Self::Error> {
+        Err(russh::Error::Disconnect)
+    }
+
+    async fn auth_publickey_offered(
+        &mut self,
+        _: &str,
+        _: server::PublicKeyOffer<'_>,
+    ) -> Result<server::Auth, Self::Error> {
+        Err(russh::Error::Disconnect)
+    }
+
     async fn auth_keyboard_interactive<'a>(
         &'a mut self,
         user: &str,
@@ -466,9 +485,11 @@ impl server::Handler for Asking {
                 prompts: vec![("Password: ".into(), false)].into(),
             });
         };
-        let right = response
-            .next()
-            .is_some_and(|answer| &answer[..] == b"right");
+        let answer = response.next().unwrap_or_default();
+        if answer == HANGS_UP.as_bytes() {
+            return Err(russh::Error::Disconnect);
+        }
+        let right = answer == b"right"[..];
         Ok(if right && user == "shohei" {
             server::Auth::Accept
         } else {
@@ -567,6 +588,43 @@ async fn a_password_is_given_to_a_server_that_asks_for_it() {
         .unwrap();
     let refused = sign_in(target, Auth::password("wrong".into())).await;
     assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+}
+
+/// As a Mac does whose *Remote Login* is for other users: it is no network to
+/// look at.
+#[tokio::test]
+async fn a_machine_that_hangs_up_at_the_sign_in_is_told_from_one_out_of_reach() {
+    let (target, _closes) = asking(1).await;
+    let key = mphant_client::ssh::generate_key("phone").to_string();
+    let auth = Auth::key(key.clone(), None).unwrap();
+    for auth in [Auth::password(HANGS_UP.into()), auth] {
+        let ended = sign_in(target.clone(), auth).await;
+        assert_eq!(ended, Err(Error::HungUp));
+    }
+
+    // A computer hears it from its own `ssh`.
+    #[cfg(all(unix, feature = "openssh"))]
+    {
+        use mphant_client::hosts::{Host, HostError};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mphant-ssh-hangs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = dir.join("id");
+        std::fs::write(&id, key).unwrap();
+        std::fs::set_permissions(&id, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let config = format!(
+            "Host box\n  HostName 127.0.0.1\n  Port {}\n  User shohei\n  IdentityFile {}\n  \
+             IdentitiesOnly yes\n  IdentityAgent none\n  StrictHostKeyChecking no\n  \
+             GlobalKnownHostsFile /dev/null\n  UserKnownHostsFile /dev/null\n",
+            target.port,
+            id.display(),
+        );
+        std::fs::write(dir.join("config"), config).unwrap();
+        let host = Host::with("box", Some(&dir.join("config")), &dir.join("sockets")).unwrap();
+        let ended = host.join("laptop", QUIET).await;
+        assert!(matches!(ended, Err(HostError::HungUp)), "{ended:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[tokio::test]

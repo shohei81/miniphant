@@ -2505,6 +2505,16 @@
         }
       }
     },
+    "Let this user sign in over SSH on %@, then try again: it hung up. On a Mac: System Settings › General › Sharing › Remote Login." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でこのユーザーのSSHログインを許可してから、もう一度試してください。サインイン中に切断されました。Macでは「システム設定 › 一般 › 共有 › リモートログイン」で許可できます。"
+          }
+        }
+      }
+    },
     "Licences" : {
       "localizations" : {
         "ja" : {
@@ -3883,6 +3893,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "再接続中: マシンにMiniphantをもう一度インストールしてください"
+          }
+        }
+      }
+    },
+    "Reconnecting: let your user sign in over SSH there" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再接続中: マシンで自分のユーザーのSSHログインを許可してください"
           }
         }
       }

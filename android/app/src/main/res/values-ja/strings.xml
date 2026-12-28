@@ -21,6 +21,7 @@
     <string name="machine_silent">再接続中: 応答を待っています</string>
     <string name="machine_no_hub">再接続中: マシンにMiniphantをもう一度インストールしてください</string>
     <string name="machine_forwarding_off">再接続中: マシンのsshd_configでAllowTcpForwardingをyesにしてください</string>
+    <string name="machine_hung_up">再接続中: マシンで自分のユーザーのSSHログインを許可してください</string>
     <string name="machine_rejected">接続し直してください。マシンにこのスマートフォンの登録がなくなっています。</string>
     <string name="machine_untrusted">このスマートフォンが接続していたマシンではありません。証明書が異なります。Miniphantを入れ直したか、別の何かが代わりに応答しています。マシンを確認してから接続し直してください。</string>
     <string name="read_only">表示のみです。ここから入力するには、「操作」のコードで接続し直してください。</string>
@@ -479,6 +480,7 @@
     <string name="ssh_refused_key">このスマートフォンの行を%1$sの ~/.ssh/authorized_keys に加えるか、一度だけパスワードを使ってください。鍵が受け付けられませんでした。</string>
     <string name="ssh_refused_password">ユーザーとパスワードを確認してください。%1$sに受け付けられませんでした。</string>
     <string name="ssh_forwarding_off">%1$sの sshd_config で AllowTcpForwarding を yes にしてから、もう一度試してください。ハブにはSSH経由で接続します。</string>
+    <string name="ssh_hung_up">%1$sでこのユーザーのSSHログインを許可してから、もう一度試してください。サインイン中に切断されました。Macでは「システム設定 › 一般 › 共有 › リモートログイン」で許可できます。</string>
     <string name="ssh_signed_in">%1$sとしてサインイン済み</string>
     <string name="start_in">%1$sで開始</string>
     <string name="step_began">%1$s開始</string>

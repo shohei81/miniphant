@@ -137,6 +137,11 @@ extension SshError {
                     localized:
                         "Add this phone’s line to ~/.ssh/authorized_keys on \(host), or use the password once. It did not take the key."
                 )
+        case .HungUp:
+            String(
+                localized:
+                    "Let this user sign in over SSH on \(host), then try again: it hung up. On a Mac: System Settings › General › Sharing › Remote Login."
+            )
         case .ForwardingOff:
             String(
                 localized:

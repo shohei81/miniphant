@@ -175,6 +175,9 @@ pub enum Away {
     NoHub,
     /// Over SSH: the machine's SSH server forwards no connections.
     ForwardingOff,
+    /// Over SSH: the machine hung up as the app signed in, mostly because it
+    /// lets in some users only.
+    HungUp,
     /// Anything else, which the reason tells.
     Other,
 }
@@ -185,6 +188,7 @@ impl From<Trouble> for Away {
             Trouble::Away => Self::Silent,
             Trouble::NoHub => Self::NoHub,
             Trouble::ForwardingOff => Self::ForwardingOff,
+            Trouble::HungUp => Self::HungUp,
             _ => Self::Other,
         }
     }

@@ -167,9 +167,9 @@ impl Error {
         match self {
             Self::Outdated => true,
             #[cfg(feature = "ssh")]
-            Self::Ssh(ssh::Error::NoForwarding) => true,
+            Self::Ssh(ssh::Error::NoForwarding | ssh::Error::HungUp) => true,
             #[cfg(all(unix, feature = "openssh"))]
-            Self::Host(hosts::HostError::ForwardingOff) => true,
+            Self::Host(hosts::HostError::ForwardingOff | hosts::HostError::HungUp) => true,
             _ => false,
         }
     }

@@ -94,6 +94,10 @@ func connectProblem(_ error: any Error, name: String?) -> String {
             lang.t(
                 "Set “AllowTcpForwarding yes” in the sshd_config of \(it), then try again.",
                 "\(it)の sshd_config で「AllowTcpForwarding yes」を設定してから、もう一度試してください。")
+        case .HungUp:
+            lang.t(
+                "Let your user sign in over SSH on \(it), then try again: it hung up. On a Mac: System Settings › General › Sharing › Remote Login.",
+                "\(it)で自分のユーザーのSSHログインを許可してから、もう一度試してください。サインイン中に切断されました。Macでは「システム設定 › 一般 › 共有 › リモートログイン」で許可できます。")
         case .JoinAgain:
             lang.t(
                 "Add \(it) again: this Mac was removed there.",

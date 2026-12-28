@@ -11,6 +11,7 @@ fun SshException.explain(resources: Resources, host: String, byKey: Boolean): St
     is SshException.HostKeyUnknown -> resources.getString(R.string.host_key_body, host)
     is SshException.HostKeyChanged -> resources.getString(R.string.host_key_changed_body, host)
     is SshException.SignInRefused -> resources.getString(if (byKey) R.string.ssh_refused_key else R.string.ssh_refused_password, host)
+    is SshException.HungUp -> resources.getString(R.string.ssh_hung_up, host)
     is SshException.NoHub -> resources.getString(R.string.no_hub_title, host)
     is SshException.HubTooOld -> resources.getString(R.string.hub_old_title, host)
     is SshException.HubStopped, is SshException.JoinAgain -> resources.getString(R.string.machine_hub_stopped_hint)

@@ -145,6 +145,9 @@ pub enum SshError {
     /// when it did not say. A key alone: it is not in the machine's
     /// `authorized_keys` yet.
     SignInRefused { methods: Vec<String> },
+    /// The machine hung up as the phone signed in, without a word: mostly it
+    /// lets in some users only, as a Mac does with *Remote Login*.
+    HungUp,
     /// Miniphant is not installed there. A shell can be opened all the same
     /// ([`ssh_terminal`]).
     NoHub,
@@ -180,6 +183,7 @@ impl From<ssh::Error> for SshError {
                 known: trusted.fingerprint(),
             },
             E::Refused { methods } => Self::SignInRefused { methods },
+            E::HungUp => Self::HungUp,
             E::NoHub => Self::NoHub,
             E::Outdated => Self::HubTooOld,
             E::HubStopped => Self::HubStopped,
@@ -223,6 +227,7 @@ impl fmt::Display for SshError {
                 methods: methods.clone(),
             }
             .fmt(f),
+            Self::HungUp => ssh::Error::HungUp.fmt(f),
             Self::NoHub => ssh::Error::NoHub.fmt(f),
             Self::HubTooOld => ssh::Error::Outdated.fmt(f),
             Self::HubStopped => ssh::Error::HubStopped.fmt(f),

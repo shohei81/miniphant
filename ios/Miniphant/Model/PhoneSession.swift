@@ -36,6 +36,7 @@ extension Away {
         case .noHub: "Reconnecting: install Miniphant there again"
         case .forwardingOff:
             "Reconnecting: set AllowTcpForwarding to yes in sshd_config there"
+        case .hungUp: "Reconnecting: let your user sign in over SSH there"
         case .other: "Reconnecting…"
         }
     }

@@ -21,7 +21,7 @@ pub use keys::{Auth, HostKey, KeyError, authorize_command, generate_key, public_
 pub use shell::{Opened, Shell, ShellSink};
 
 use std::fmt;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll};
@@ -75,6 +75,9 @@ pub enum Error {
     /// would take, in SSH's names (`publickey`, `password`,
     /// `keyboard-interactive`), as far as it said.
     Refused { methods: Vec<String> },
+    /// The machine hung up as this device signed in, without a word: mostly it
+    /// lets in some users only, as a Mac does with *Remote Login*.
+    HungUp,
     /// There is no Miniphant on the machine.
     NoHub,
     /// The Miniphant there is too old for this version.
@@ -114,6 +117,10 @@ impl fmt::Display for Error {
                 "the machine refused the sign-in; it takes {}",
                 methods.join(", ")
             ),
+            Self::HungUp => f.write_str(
+                "the machine hung up as this device signed in; \
+                 it may let in other users only",
+            ),
             Self::NoHub => JoinError::NoHub.fmt(f),
             Self::Outdated => crate::Error::Outdated.fmt(f),
             Self::HubStopped => f.write_str("Miniphant's hub is not running on that machine"),
@@ -135,6 +142,7 @@ impl Error {
         match self {
             Self::HostKeyUnknown(_) | Self::HostKeyChanged { .. } => Trouble::HostKey,
             Self::Refused { .. } => Trouble::SignIn,
+            Self::HungUp => Trouble::HungUp,
             Self::NoHub => Trouble::NoHub,
             Self::Outdated => Trouble::Outdated,
             Self::HubStopped => Trouble::HubStopped,
@@ -331,10 +339,10 @@ impl Machine {
             .map_err(unreachable)?;
         // Keys and what they bring to the screen are small and many.
         let _ = tcp.set_nodelay(true);
-        let farewell = Farewell::default();
+        let farewell = Arc::default();
         let watch = Watch {
             trusted: target.host_key.clone(),
-            farewell: farewell.clone(),
+            farewell: Arc::clone(&farewell),
         };
         let mut handle = client::connect_stream(self.config.clone(), tcp, watch)
             .await
@@ -343,50 +351,56 @@ impl Machine {
                 Failure::Ssh(error) => unreachable(error),
             })?;
         step(Step::SigningIn);
-        let refused = match &self.auth {
-            Auth::Key(key) => {
-                let hash = match key.algorithm() {
-                    // Never with SHA-1, whatever the machine would take.
-                    Algorithm::Rsa { .. } => handle
-                        .best_supported_rsa_hash()
-                        .await
-                        .map_err(unreachable)?
-                        .flatten()
-                        .or(Some(HashAlg::Sha512)),
-                    _ => None,
-                };
-                let key = PrivateKeyWithHashAlg::new(key.clone(), hash);
-                let result = handle.authenticate_publickey(&target.user, key).await;
-                refusal(result.map_err(unreachable)?)
-            }
-            Auth::Password(password) => {
-                let result = handle
-                    .authenticate_password(&target.user, password.as_str())
-                    .await;
-                match refusal(result.map_err(unreachable)?) {
-                    // Many systems take a password only in this form.
-                    Some(methods)
-                        if methods.contains(&MethodKind::KeyboardInteractive)
-                            && !methods.contains(&MethodKind::Password) =>
-                    {
-                        answer_prompt(&mut handle, &target.user, password).await?
-                    }
-                    refused => refused,
+        let signing_in = async {
+            Ok(match &self.auth {
+                Auth::Key(key) => {
+                    let hash = match key.algorithm() {
+                        // Never with SHA-1, whatever the machine would take.
+                        Algorithm::Rsa { .. } => handle
+                            .best_supported_rsa_hash()
+                            .await
+                            .map_err(unreachable)?
+                            .flatten()
+                            .or(Some(HashAlg::Sha512)),
+                        _ => None,
+                    };
+                    let key = PrivateKeyWithHashAlg::new(key.clone(), hash);
+                    let result = handle.authenticate_publickey(&target.user, key).await;
+                    refusal(result.map_err(unreachable)?)
                 }
+                Auth::Password(password) => {
+                    let result = handle
+                        .authenticate_password(&target.user, password.as_str())
+                        .await;
+                    match refusal(result.map_err(unreachable)?) {
+                        // Many systems take a password only in this form.
+                        Some(methods)
+                            if methods.contains(&MethodKind::KeyboardInteractive)
+                                && !methods.contains(&MethodKind::Password) =>
+                        {
+                            answer_prompt(&mut handle, &target.user, password).await?
+                        }
+                        refused => refused,
+                    }
+                }
+            })
+        };
+        let refused = signing_in.await;
+        // Without a word about what it would take, the connection ended.
+        let ended = *farewell.lock().unwrap_or_else(PoisonError::into_inner);
+        match (refused, ended) {
+            (Ok(None), _) => Ok(Session(handle)),
+            (Err(_), Farewell::HungUp) => Err(Error::HungUp),
+            (Err(error), _) => Err(error),
+            (Ok(Some(methods)), Farewell::HungUp) if methods.is_empty() => Err(Error::HungUp),
+            (Ok(Some(methods)), Farewell::None) if methods.is_empty() => {
+                Err(Error::Unreachable("the connection broke off".into()))
             }
-        };
-        let Some(methods) = refused else {
-            return Ok(Session(handle));
-        };
-        // Without a word about what it would take, the machine hung up: after
-        // too many attempts, which it says, or because the connection broke.
-        let said = farewell.lock().unwrap_or_else(PoisonError::into_inner);
-        if methods.is_empty() && said.is_none() {
-            return Err(Error::Unreachable("the connection broke off".into()));
+            // Also after too many attempts, which it says.
+            (Ok(Some(methods)), _) => Err(Error::Refused {
+                methods: methods.iter().map(String::from).collect(),
+            }),
         }
-        Err(Error::Refused {
-            methods: methods.iter().map(String::from).collect(),
-        })
     }
 }
 
@@ -500,13 +514,22 @@ impl Session {
     }
 }
 
-/// What the machine said as it hung up.
-type Farewell = Arc<Mutex<Option<String>>>;
+/// How the machine ended the connection.
+#[derive(Clone, Copy, Default)]
+enum Farewell {
+    /// It did not: the connection broke, or is there.
+    #[default]
+    None,
+    /// It said that it would.
+    Said,
+    /// It hung up without a word.
+    HungUp,
+}
 
 /// Checks the host key, and hears why the machine hangs up.
 struct Watch {
     trusted: Option<HostKey>,
-    farewell: Farewell,
+    farewell: Arc<Mutex<Farewell>>,
 }
 
 #[derive(Debug)]
@@ -540,9 +563,22 @@ impl client::Handler for Watch {
         &mut self,
         reason: client::DisconnectReason<Failure>,
     ) -> Result<(), Failure> {
-        if let client::DisconnectReason::ReceivedDisconnect(said) = reason {
-            *self.farewell.lock().unwrap_or_else(PoisonError::into_inner) = Some(said.message);
-        }
+        use client::DisconnectReason::{Error, ReceivedDisconnect};
+        let farewell = match reason {
+            ReceivedDisconnect(_) => Farewell::Said,
+            Error(Failure::Ssh(russh::Error::Disconnect)) => Farewell::HungUp,
+            // What was sent to it was not read any more.
+            Error(Failure::Ssh(russh::Error::IO(error)))
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Farewell::HungUp
+            }
+            Error(_) => Farewell::None,
+        };
+        *self.farewell.lock().unwrap_or_else(PoisonError::into_inner) = farewell;
         Ok(())
     }
 }
