@@ -1,0 +1,9 @@
+[app/devsuite/Ptyxis]
+default-profile-uuid='8b1a9953c4611296a827abf8c47804d7'
+font-name='Fira Code 12'
+use-system-font=false
+cursor-shape='underline'
+[app/devsuite/Ptyxis/Profiles/8b1a9953c4611296a827abf8c47804d7]
+opacity=0.9
+palette='Deep Sea'
+limit-scrollback=false

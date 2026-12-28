@@ -209,7 +209,7 @@ pub(crate) const MOST_LINES: u32 = 1_000_000;
 
 /// A feature of a font as OpenType has it: four letters or digits, on, off or
 /// set to a number.
-fn is_feature(text: &str) -> bool {
+pub(crate) fn is_feature(text: &str) -> bool {
     let name = text.strip_prefix(['+', '-']).unwrap_or(text);
     let (name, value) = name.split_once('=').unwrap_or((name, "1"));
     let is_name = name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_alphanumeric());

@@ -1,0 +1,9 @@
+[Palette]
+Name=Deep Sea
+[Light]
+Background=#f0f8ff
+Foreground=#102030
+[Dark]
+Background=#001020
+Foreground=#a0c0e0
+Color1=#ff6060

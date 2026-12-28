@@ -41,6 +41,7 @@ mod editor;
 mod file;
 mod fuzzy;
 pub mod icon;
+pub mod import;
 pub mod key;
 mod keymap;
 mod layout;

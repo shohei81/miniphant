@@ -108,6 +108,11 @@ impl Family {
     /// The member for a light or dark desktop, else the only one there is, its
     /// text legible.
     pub fn colors(&self, dark: bool) -> TerminalColors {
+        palette::legible(self.plain(dark), 1.0)
+    }
+
+    /// The same as its author has it.
+    pub fn plain(&self, dark: bool) -> TerminalColors {
         let (wanted, other) = if dark {
             (self.dark, self.light)
         } else {
@@ -115,7 +120,7 @@ impl Family {
         };
         let [background, foreground, cursor, selection, ansi @ ..] =
             *wanted.or(other).expect("every family has a member");
-        let colors = TerminalColors {
+        TerminalColors {
             background,
             foreground,
             ansi: ansi.to_vec(),
@@ -123,8 +128,7 @@ impl Family {
             cursor_text: None,
             selection: Some(selection),
             selection_text: None,
-        };
-        palette::legible(colors, 1.0)
+        }
     }
 
     pub fn has(&self, dark: bool) -> bool {

@@ -1,0 +1,10 @@
+system: "base24"
+name: "One Light"
+variant: "light"
+palette:
+  base00: "#fafafa"
+  base02: "#e5e5e6"
+  base05: "#383a42"
+  base08: "#ca1243"
+  base12: "#ec2258"
+  base15: "#0083bc"
