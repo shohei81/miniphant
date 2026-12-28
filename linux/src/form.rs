@@ -118,6 +118,16 @@ pub enum Control {
 }
 
 impl Control {
+    /// Of a row that runs a command: its keys, or the mark of a row that leads
+    /// somewhere when it has none.
+    pub fn runs(keys: String) -> Self {
+        if keys.is_empty() {
+            Self::Leads(keys)
+        } else {
+            Self::Keys(keys)
+        }
+    }
+
     /// All of the row is a button.
     fn is_row(&self) -> bool {
         matches!(self, Self::Leads(_) | Self::Keys(_) | Self::Add)
@@ -856,6 +866,16 @@ mod tests {
         assert_eq!(snapped(0.99, 0.5, 1.0, 0.05), 1.0);
         assert_eq!(snapped(-4.0, 0.0, 60.0, 5.0), 0.0);
         assert_eq!(snapped(23.0, 0.0, 60.0, 5.0), 25.0);
+    }
+
+    #[gtk::test]
+    fn a_row_without_a_key_leads_somewhere_instead_of_showing_an_empty_cap() {
+        assert_eq!(Control::runs(String::new()), Control::Leads(String::new()));
+        assert_eq!(Control::runs("F1".into()), Control::Keys("F1".into()));
+        let cap = keys("");
+        assert!(!cap.get_visible());
+        crate::desk::set_keys(&cap, "F1");
+        assert!(cap.get_visible());
     }
 
     #[gtk::test]

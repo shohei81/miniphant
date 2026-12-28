@@ -148,7 +148,7 @@ impl Welcome {
                 icon,
                 title,
                 detail,
-                Control::Keys(app.keys_of(command)),
+                Control::runs(app.keys_of(command)),
             )
         };
         let sections = [

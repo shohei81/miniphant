@@ -72,7 +72,7 @@ pub fn keys(keys: &str) -> gtk::Box {
     cap
 }
 
-/// Writes other keys on a cap. Fonts have no `␣` to speak of, so that one is
+/// Writes other keys on a cap, which is not there without any. Fonts have no `␣` to speak of, so that one is
 /// an icon.
 pub fn set_keys(cap: &gtk::Box, keys: &str) {
     const SPACE: char = '␣';
@@ -94,6 +94,7 @@ pub fn set_keys(cap: &gtk::Box, keys: &str) {
             cap.append(&space);
         }
     }
+    cap.set_visible(!keys.is_empty());
     cap.update_property(&[gtk::accessible::Property::Label(&spoken(keys))]);
 }
 

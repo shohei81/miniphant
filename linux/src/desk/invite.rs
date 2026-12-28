@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
-use mphant_desk::anywhere::{APP, invited_from};
+use mphant_desk::anywhere::{app_page, invited_from};
 use mphant_desk::code::{code_module, code_tile};
 use mphant_desk::{InviteQuestion, InviteState, InvitedMachine, InvitedState, SheetAction};
 use mphant_protocol::login::Invitation;
@@ -263,7 +263,7 @@ impl InviteSheet {
         tile.add_css_class("invite-code");
         tile.set_overflow(gtk::Overflow::Hidden);
         tile.set_halign(gtk::Align::Center);
-        tile.set_child(Some(&self.large_code(APP)));
+        tile.set_child(Some(&self.large_code(app_page(crate::l10n::japanese()))));
         self.body.append(&tile);
         self.say(
             tr(

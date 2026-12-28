@@ -135,7 +135,7 @@ struct InviteSheetView: View {
     /// The page with the app, in the place of the code: there is never more than
     /// one to scan.
     @ViewBuilder private var app: some View {
-        code(appPage()).modifier(CodeGround())
+        code(appPage(japanese: lang == .ja)).modifier(CodeGround())
         say(
             lang.t(
                 "Point the phone's camera here.\nIt opens the page with the app.",

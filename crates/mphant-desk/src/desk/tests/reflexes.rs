@@ -495,7 +495,7 @@ fn a_question_takes_no_key_from_who_writes() {
         let line = app.window().notice.expect("it says how one gets there");
         assert_eq!(
             line.text.to_lowercase(),
-            "answer the question with esc; your text stays"
+            "esc goes to the question: your text stays, nothing stops"
         );
 
         // Enter answers nothing, and sends once the agent takes it.

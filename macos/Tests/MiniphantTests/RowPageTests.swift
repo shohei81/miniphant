@@ -159,3 +159,18 @@ private func key(_ code: DeskCode, ctrl: Bool = false) -> DeskKey {
     _ = page.press(key(.char("j")))
     #expect(page.here == "colours")
 }
+
+@MainActor
+@Test func aRowWithoutAKeyLeadsSomewhereInsteadOfShowingAnEmptyCap() {
+    for keys in [nil, ""] as [String?] {
+        guard case .leads(nil, _) = RowControl.runs(keys, action: {}) else {
+            Issue.record("it has a cap for \(keys ?? "nil")")
+            continue
+        }
+        #expect(NSHostingView(rootView: KeyLabel(keys: keys ?? "")).fittingSize.width == 0)
+    }
+    guard case .keys("⇧⌘N", _) = RowControl.runs("⇧⌘N", action: {}) else {
+        Issue.record("a key is shown")
+        return
+    }
+}

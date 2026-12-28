@@ -391,7 +391,7 @@ impl Settings {
                             "list-filter",
                             tr("All keys", "キーの一覧"),
                             "",
-                            Control::Keys(app.keys_of("help.keys")),
+                            Control::runs(app.keys_of("help.keys")),
                         ),
                         Row::new(
                             "config",

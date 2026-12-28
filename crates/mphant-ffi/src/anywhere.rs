@@ -83,6 +83,6 @@ pub fn tailscale_page() -> String {
 
 /// Where a phone gets Miniphant.
 #[uniffi::export]
-pub fn app_page() -> String {
-    desk::APP.into()
+pub fn app_page(japanese: bool) -> String {
+    desk::app_page(japanese).into()
 }

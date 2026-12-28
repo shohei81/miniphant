@@ -4,7 +4,13 @@
 /// Where a phone gets Tailscale: the page knows which store it needs.
 pub const TAILSCALE: &str = "https://tailscale.com/download";
 /// Where a phone gets Miniphant.
-pub const APP: &str = "https://shohei81.github.io/miniphant/#phone";
+pub fn app_page(japanese: bool) -> &'static str {
+    if japanese {
+        "https://shohei81.github.io/miniphant/ja/#phone"
+    } else {
+        "https://shohei81.github.io/miniphant/#phone"
+    }
+}
 
 /// Installs Tailscale as its makers say.
 const INSTALL: &str = "if command -v curl >/dev/null; then curl -fsSL https://tailscale.com/install.sh; else wget -qO- https://tailscale.com/install.sh; fi | sh && ";
@@ -267,6 +273,12 @@ mod tests {
                 assert!(reads.unwrap().success(), "{command}");
             }
         }
+    }
+
+    #[test]
+    fn the_apps_page_is_in_the_users_language() {
+        assert!(app_page(false).ends_with("/miniphant/#phone"));
+        assert!(app_page(true).ends_with("/miniphant/ja/#phone"));
     }
 
     #[test]

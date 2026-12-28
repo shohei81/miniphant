@@ -1015,14 +1015,14 @@ struct WelcomeRows {
                         detail: lang.t(
                             "Go on with your sessions from there", "セッションの続きをスマートフォンで"),
                         off: !usable,
-                        control: .keys(desk.keys(of: "device.add") ?? "") {
+                        control: .runs(desk.keys(of: "device.add")) {
                             desk.run("device.add")
                         }),
                     PageRow(
                         id: "machine", icon: "server", title: lang.t("Add a machine", "マシンを追加"),
                         detail: lang.t(
                             "A computer whose sessions show here", "ほかのパソコンのセッションをここに表示"),
-                        control: .keys(desk.keys(of: "machine.add") ?? "") {
+                        control: .runs(desk.keys(of: "machine.add")) {
                             desk.run("machine.add")
                         }),
                 ]),

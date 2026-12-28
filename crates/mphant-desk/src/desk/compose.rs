@@ -2095,8 +2095,8 @@ impl Desk {
             };
             let keys = capped(&symbols(self.keymap.key_of(scope, command)?, self.signs()));
             let text = self.tr(
-                "Answer the question with {keys}; your text stays",
-                "{keys} で質問に移ります。書いた文章は残ります",
+                "{keys} goes to the question: your text stays, nothing stops",
+                "{keys} で質問に移ります。文章は残り、何も止まりません",
             );
             let (text, keys) = uncapped(&text.replace("{keys}", &keys));
             return Some(Message {

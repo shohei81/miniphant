@@ -42,7 +42,7 @@ struct DeskHintsView: View {
     }
 }
 
-/// Keys in symbols, `␣an`, on one cap.
+/// Keys in symbols, `␣an`, on one cap, which is not there without any.
 struct KeyLabel: View {
     let keys: String
     /// The key is what one looks for here, not an aside to what it does.
@@ -54,14 +54,16 @@ struct KeyLabel: View {
     private static let side: CGFloat = 5
 
     var body: some View {
-        KeyText(keys: keys)
-            .foregroundStyle(sought || raised ? theme.secondary : theme.tertiary)
-            .padding(.horizontal, Self.side)
-            .frame(minWidth: Space.x18)
-            .frame(height: Space.x18)
-            .background(
-                raised ? theme.raised : theme.fill,
-                in: RoundedRectangle(cornerRadius: Radius.small))
+        if !keys.isEmpty {
+            KeyText(keys: keys)
+                .foregroundStyle(sought || raised ? theme.secondary : theme.tertiary)
+                .padding(.horizontal, Self.side)
+                .frame(minWidth: Space.x18)
+                .frame(height: Space.x18)
+                .background(
+                    raised ? theme.raised : theme.fill,
+                    in: RoundedRectangle(cornerRadius: Radius.small))
+        }
     }
 }
 

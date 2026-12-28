@@ -83,6 +83,13 @@ enum RowControl {
     case code(String)
     /// A key that is pressed to choose it.
     case key(String, set: (DeskKey) -> Void)
+
+    /// Of a row that runs a command: its keys, or the mark of a row that leads
+    /// somewhere when it has none.
+    static func runs(_ keys: String?, action: @escaping () -> Void) -> RowControl {
+        guard let keys, !keys.isEmpty else { return .leads(nil, action: action) }
+        return .keys(keys, action: action)
+    }
 }
 
 struct RowChoice: Equatable {

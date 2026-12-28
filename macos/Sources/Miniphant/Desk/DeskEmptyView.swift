@@ -45,7 +45,8 @@ struct DeskEmptyView: View {
                 Grid(alignment: .leading, horizontalSpacing: Space.x14, verticalSpacing: Space.x6) {
                     ForEach(keys.indices, id: \.self) { index in
                         GridRow {
-                            KeyLabel(keys: keys[index].keys, sought: true)
+                            // Without a key its place in the grid stays.
+                            ZStack { KeyLabel(keys: keys[index].keys, sought: true) }
                                 .gridColumnAlignment(.trailing)
                             Button {
                                 onRun(index)
