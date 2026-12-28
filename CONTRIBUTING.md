@@ -82,6 +82,9 @@ holds the two together.
 | `scripts` | Helpers the build scripts share |
 | `site` | The landing page, published from the `gh-pages` branch |
 
+One more terminal to import from is one file in `crates/mphant-desk/src/import`, with a
+recorded configuration for its tests. Nothing that is read there is ever run.
+
 [docs/design.md](docs/design.md) has the decisions and the protocol, and
 [docs/visual-design.md](docs/visual-design.md) how the apps look and speak.
 

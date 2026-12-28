@@ -111,8 +111,10 @@ not sent. Quitting the app stops nothing.
 
 ## Make it yours
 
-`:map`, `:set` and `:command` work while it runs; what should stay goes into
-[one file](keys.md#the-configuration-file):
+`:colorscheme` shows each theme on the whole app as you go through the list, and `:Import`
+brings the colours, the font and the split keys over from Ghostty, iTerm2, Alacritty, kitty
+[and others](keys.md#importing-from-another-terminal). `:map`, `:set` and `:command` work
+while it runs; what should stay goes into [one file](keys.md#the-configuration-file):
 
 ```toml
 leader = "space"
