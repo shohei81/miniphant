@@ -307,7 +307,7 @@ h3 {
 }
 
 .keys td:first-child {
-  width: 190px;
+  width: 230px;
   white-space: nowrap;
 }
 
@@ -479,7 +479,8 @@ kbd {
   }
 
   .keys td:first-child {
-    width: 150px;
+    width: 130px;
+    white-space: normal;
   }
 
   .card {

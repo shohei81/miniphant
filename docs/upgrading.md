@@ -32,6 +32,14 @@ that one computer. Update it first, or use a code of each of your other computer
 
 Anything before 0.1.9 is updated on both ends, as said below.
 
+## From 0.1.13 or 0.1.14
+
+Update as usual. There are two keyboards now, and you keep Vim's. The [standard
+one](keys.md#the-standard-keyboard), where letters are always text, is in Settings › Keys,
+or *Change keyboard* in the list of all commands. If your configuration file says
+`vim = false`, you have the standard one from the start, and are told so once: Space opens
+no menu any more, and `Esc` stops the agent or does nothing.
+
 ## From 0.1.9 to 0.1.12
 
 Update as usual.

@@ -4,10 +4,10 @@
 
 | | |
 | --- | --- |
-| [A tour by keyboard](tour.md) | What a day with it looks like, from the first agent to the last |
+| [A tour](tour.md) | What a day with it looks like, from the first agent to the last |
 | [Installing](install.md) | Which machine gets what, connecting phones and computers, updating, removing |
 | [Agents](agents.md) | What works with which |
-| [Keys](keys.md) | Every key and command, the line after `:`, the configuration file |
+| [Keys](keys.md) | The standard keyboard and Vim's: every key and command, the line after `:`, the configuration file |
 | [On the phone](phone.md) | What the phone apps do |
 | [The command line](cli.md) | `mph`, for terminals and scripts, and `mphd` on the hub's machine |
 | [Reaching your machines](reach.md) | The same network, Tailscale, SSH, firewalls |

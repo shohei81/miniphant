@@ -101,17 +101,17 @@ def take_mac(work, theme, app, computers):
     # and the second is split for the shell.
     app(f"open {SOLD}", "until composer: Optional", "run diff.show", "wait 1000", "run window.vsplit",
         "run window.left", "run window.quit", "run window.right", "run window.split", "divide 1 0.57", "wait 500",
-        "open bookings", "wait 1000", "run window.left", "steps", "run window.down", "key esc", "key i",
+        "open bookings", "wait 1000", "run window.left", "steps", "run window.down", "key esc",
         f"write {story.DRAFT}", "wait 1500", f"shot {taken}/split.png")
 
     app("run insert.clear", "run window.only", "size 1140 740", f"open {POOL}", "wait 1000", "key esc", "steps k6",
         "wait 1500", f"shot {taken}/conversation.png", "size 1100 720")
     app(f"open {SOLD}", "wait 1000", "run device.add", "until DeskInviteState.waiting", f"code {story.CODE}",
         "wait 1500", f"shot {taken}/connect.png", "code", "key esc", "wait 500")
-    app("key esc", "key i", "write /m", "until /migrate", "wait 1500", f"shot {taken}/commands.png",
+    app("key esc", "write /m", "until /migrate", "wait 1500", f"shot {taken}/commands.png",
         "run insert.clear")
     app(f"open {PREVIEWS}", "until question: Optional", "wait 1500", f"shot {taken}/question.png")
-    app(f"open {SOLD}", "wait 1000", "key esc", "key i", "write /model", "send", "until popup: Optional", "wait 1500",
+    app(f"open {SOLD}", "wait 1000", "key esc", "write /model", "send", "until popup: Optional", "wait 1500",
         f"shot {taken}/popup.png")
     for name in ("split", "conversation", "commands", "connect", "question", "popup"):
         finish(taken / f"{name}.png", f"{name}-{theme}", theme)

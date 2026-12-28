@@ -1,7 +1,7 @@
 # Agents
 
 Whatever runs in a terminal runs in Miniphant, from a shell. The ones below it can
-also start with `Space` `a` `n`, find when you started them yourself, and tell whether
+also start from *New session*, find when you started them yourself, and tell whether
 they work, wait for you or are done.
 
 | | Opens as | Vim in its text field | Goes on with an earlier conversation | Model and effort |
@@ -17,7 +17,7 @@ they work, wait for you or are done.
 
 - **As a conversation** you write to every agent in the app's own text field; with
   [Vim's keyboard](keys.md) it has Vim's modes, whether the agent has them or not. The agent runs in its terminal all the
-  same, and `Space` `a` `c` shows it.
+  same, and *Conversation or terminal* shows it (`⌘E`, `Ctrl+Alt+E`, or `Space` `a` `c` with Vim's keys).
 - **In its terminal** those with *on* get their Vim mode for that start only. No setting
   of theirs is changed, and with the standard keyboard they start as you have them.
 - **Installing and signing in** go by the agent's own commands, which *Install* and *Sign

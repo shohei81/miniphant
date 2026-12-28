@@ -47,5 +47,5 @@ The phone apps are made for touch, and have the sessions of all your machines.
   ([more](install.md#on-android)).
 - **iPhone**: [build it with Xcode](../ios/README.md).
 
-`Space` `m` `d` on a computer, or `mphd pair` on a server, shows the code to scan
+**Add a phone** in the sidebar on a computer, or `mphd pair` on a server, shows the code to scan
 ([step by step](install.md#a-phone)).

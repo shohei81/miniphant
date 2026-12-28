@@ -4,9 +4,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Miniphant: a home for coding agents, worked like Neovim</title>
+  <title>Miniphant: Claude Code, Codex and the others in one app</title>
   <meta name="description"
-    content="Miniphant runs Claude Code, Codex, omp and other coding agents in windows and tabs beside your shells, on every machine you own. Every action is a key away, and the same sessions are on your phone. No server, no account.">
+    content="All your sessions of Claude Code, Codex and other coding agents in one list, on every computer you own and on your phone. See which one waits, answer with a click or from the notification. Standard keys, or Vim's. No server, no account.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
@@ -17,7 +17,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Miniphant">
   <meta property="og:title" content="Miniphant">
-  <meta property="og:description" content="A home for coding agents, worked like Neovim, on every machine you own.">
+  <meta property="og:description" content="Claude Code, Codex and the others in one app, on every computer you own and on your phone.">
   <meta property="og:url" content="https://shohei81.github.io/miniphant/">
   <meta property="og:image" content="https://shohei81.github.io/miniphant/icon.png">
   <meta property="og:image:width" content="256">
@@ -41,12 +41,12 @@
     <section class="hero">
       <img class="mark-icon" src="icon.png" width="96" height="96" alt="Miniphant icon: a small elephant">
       <h1>Miniphant</h1>
-      <p class="lead">A home for coding agents, worked like Neovim, on every machine you own.</p>
+      <p class="lead">Claude Code, Codex and the others in one app, on every computer you own and on your phone.</p>
       <p class="actions">
         <a class="btn primary" href="#download">Download</a>
         <a class="btn plain" href="https://github.com/shohei81/miniphant">View on GitHub</a>
       </p>
-      <p class="fine">For Mac, Linux and Android. Free and open source.</p>
+      <p class="fine">For Mac, Linux and Android. Standard keys, or Vim's. Free and open source.</p>
     </section>
 
     <picture class="shot">
@@ -56,42 +56,48 @@
     </picture>
 
     <section class="text">
-      <h2>For hands that know Vim</h2>
-      <p>Claude Code, Codex, omp, OpenCode and others run in windows and tabs beside your shells. Splitting, moving,
-        finding a session, starting an agent, reading a diff and answering a question each take a few keys and never
-        the mouse.</p>
+      <h2>See who waits for you</h2>
+      <p>You use Claude Code or Codex in a terminal. Then there are three of them, one waits for a yes you have not
+        seen, and you have to leave the desk. In Miniphant every session is in one list, and those that wait for you are
+        marked. A question comes up with the whole command it is about: click an answer, or give it from the
+        notification on your phone.</p>
+      <p><b>What you need.</b> A Mac with Apple silicon or a Linux computer that is on, with the agents and subscriptions
+        you have already. It stays awake by itself while an agent works. At home the phone finds it on the same network;
+        from anywhere else that takes <a href="https://tailscale.com">Tailscale</a> on both, for now.</p>
+    </section>
+
+    <section class="text">
+      <h2>Keys you know</h2>
+      <p>Enter sends, Esc stops the agent, and letters are always text. Everything can be clicked, too.</p>
       <table class="keys">
         <tr>
-          <td><kbd>Space</kbd> <kbd>a</kbd> <kbd>n</kbd></td>
+          <td><kbd>⌘N</kbd> <kbd>Ctrl+Shift+N</kbd></td>
           <td>Start an agent: a few letters of a folder's name, Enter</td>
         </tr>
         <tr>
-          <td><kbd>Ctrl-w</kbd> <kbd>v</kbd></td>
-          <td>Split the window; <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move between them</td>
-        </tr>
-        <tr>
-          <td><kbd>Space</kbd> <kbd>a</kbd> <kbd>a</kbd></td>
+          <td><kbd>⌘J</kbd> <kbd>Ctrl+Shift+J</kbd></td>
           <td>Go to the next agent that waits for you</td>
         </tr>
         <tr>
-          <td><kbd>Space</kbd> <kbd>a</kbd> <kbd>c</kbd></td>
+          <td><kbd>⌘K</kbd> <kbd>Ctrl+Shift+K</kbd></td>
+          <td>Find any session on any of your computers</td>
+        </tr>
+        <tr>
+          <td><kbd>⇧⌘G</kbd> <kbd>Ctrl+Shift+G</kbd></td>
+          <td>See what the agent changed</td>
+        </tr>
+        <tr>
+          <td><kbd>⌘E</kbd> <kbd>Ctrl+Alt+E</kbd></td>
           <td>Turn the conversation into the agent's own terminal, and back</td>
         </tr>
         <tr>
-          <td><kbd>Space</kbd> <kbd>g</kbd> <kbd>d</kbd></td>
-          <td>See what it changed</td>
-        </tr>
-        <tr>
-          <td><kbd>Space</kbd> <kbd>a</kbd> <kbd>x</kbd></td>
-          <td>See everything it did, step by step</td>
-        </tr>
-        <tr>
-          <td><kbd>Space</kbd> <kbd>t</kbd> <kbd>t</kbd></td>
-          <td>Open a shell in the same folder</td>
+          <td><kbd>⇧⌘P</kbd> <kbd>Ctrl+Shift+P</kbd></td>
+          <td>Every command there is, by its title</td>
         </tr>
       </table>
-      <p>Press the first key and wait, and a panel shows what can follow. Every command has a name, and one
-        configuration file binds your own keys. <a
+      <p><b>If your hands know Vim</b>, choose its keyboard at the first start, and all of Miniphant works like Neovim:
+        modes, <kbd>Ctrl-w</kbd> <kbd>v</kbd> to split, <kbd>:</kbd> for every command, jumps, marks, and Space as the
+        leader, with a panel that shows what can follow. Either way one file binds keys of your own. <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/keys.md">All of them</a>.</p>
     </section>
 
@@ -117,8 +123,8 @@
       <h2>What you get</h2>
 
       <h3>One way to write to all of them</h3>
-      <p>Agents open as conversations with one text field, the same for each, with Vim's Normal and Visual mode. Type
-        <kbd>/</kbd> for the agent's own commands, <kbd>@</kbd> for files. When it asks something, <kbd>1</kbd>
+      <p>Agents open as conversations with one text field, the same for each. Type
+        <kbd>/</kbd> for the agent's own commands, <kbd>@</kbd> for files. When it asks something, a click or <kbd>1</kbd>
         answers. Replies have their Markdown, formulas, SVG and pictures drawn, and finished steps fold into one
         line.
       </p>
@@ -217,19 +223,17 @@
         <div class="card">
           <h3>Mac</h3>
           <p class="sub">Apple silicon, macOS 14 or later. The app carries the hub and the <code>mph</code> command.</p>
-          <p>The command above puts Miniphant in Applications. Open it, turn on <b>Run agents on this Mac</b>, and press
-            Space,
-            <kbd>a</kbd>, <kbd>n</kbd>.
-          </p>
+          <p>Use the command above, in the Terminal: it puts Miniphant in Applications. Open it, turn on <b>Run agents on this Mac</b>, click
+            <b>Start</b> and choose a folder.</p>
           <p>Or download the <a
               href="https://github.com/shohei81/miniphant/releases/download/v0.1.14/Miniphant-0.1.14.dmg">disk image</a>
-            and drag Miniphant to Applications. It is not notarized,
-            so macOS refuses it the first time: try to open it, then choose <b>Open Anyway</b> in System Settings ›
+            and drag Miniphant to Applications. Apple has not checked that one, so macOS refuses it the first time: try to
+            open it, then choose <b>Open Anyway</b> in System Settings ›
             Privacy &amp; Security (on macOS 14, Control-click it and choose Open).</p>
         </div>
         <div class="card">
           <h3>Android</h3>
-          <p class="sub">Android 8 or later.</p>
+          <p class="sub">Android 8 or later. Google Play comes soon; for now this is the way.</p>
           <p class="actions"><a class="btn"
               href="https://github.com/shohei81/miniphant/releases/download/v0.1.14/Miniphant-0.1.14.apk">Download
               the APK</a></p>
@@ -254,7 +258,7 @@
         </div>
         <div class="card">
           <h3>iPhone</h3>
-          <p class="sub">Not distributed yet.</p>
+          <p class="sub">For those who build it themselves.</p>
           <p>The iOS app is source only: it is built with Xcode and XcodeGen, for the simulator or, with a free
             personal team, your own phone, and has not been tried that way yet. <a
               href="https://github.com/shohei81/miniphant/blob/main/ios/README.md">Its README</a> says how.</p>

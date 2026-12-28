@@ -2,7 +2,7 @@
 
 <h1 align="center">Miniphant</h1>
 
-<p align="center">A home for coding agents, worked like Neovim, on every machine you own.</p>
+<p align="center">Claude Code, Codex and the others in one app, on every computer you own and on your phone.</p>
 
 <p align="center">
 <a href="#install"><strong>Install</strong></a> ·
@@ -19,27 +19,40 @@
 </picture>
 </p>
 
-Miniphant runs your coding agents in windows and tabs beside your shells. Start
-one, split, read the diff, answer its question: each takes a few keys. When you
-leave the desk, the same sessions are on your phone.
+You use Claude Code or Codex in a terminal. Then there are three of them, one waits
+for a yes you have not seen, and you have to leave the desk. Miniphant is the app for
+that: every session in one list, those that wait for you marked, and the same sessions
+on your phone.
+
+**You need** a Mac (Apple silicon) or a Linux computer that is on, with the agents and
+subscriptions you have already. The computer stays awake by itself while an agent works.
+At home the phone finds it on the same network; from anywhere else that takes
+[Tailscale](docs/reach.md) on both, for now.
+
+**You need not learn it.** Write, press `Enter`, answer with a click or a number; the
+keys are those of any other app. If your hands know Vim, choose
+[its keyboard](docs/keys.md#vims-keyboard) at the first start, and all of Miniphant works
+like Neovim.
 
 ## What you get
 
-- **The hands you have.** Modes, splits, `:`, a leader key, jumps and marks work
-  as in Neovim. Every key can be yours, and the ones that count now are always
-  on show.
-- **Every agent in one place.** You write to all of them in the same text field.
-  Each still runs in its own interface, in a real terminal, one key away.
-- **Sessions that go on.** A small hub on each machine keeps them. Close the app,
+- **You see who waits.** A question of an agent comes up as a card with the whole
+  command it is about, on the computer and as a notification on the phone.
+- **Every agent in one place.** You write to all of them in the same text field, and
+  replies have their formulas, tables and pictures drawn. Each still runs in its own
+  interface, in a real terminal, one key away.
+- **Sessions that go on.** A small hub on each computer keeps them. Close the app,
   update it, restart the hub: nothing stops.
-- **All your machines in one window.** Nearby, over Tailscale or over SSH. Add one
+- **All your computers in one window.** Nearby, over Tailscale or over SSH. Add one
   once, and all your devices have it.
 - **Your phone.** Read a session as a conversation, answer from the notification,
   start the next one.
 - **Your subscriptions.** It drives the agents you are signed in to, and shows what
   is left of each limit.
 - **Nobody in between.** No account, no server of ours: your devices talk to your
-  machines directly, [encrypted from end to end](docs/security.md).
+  computers directly, [encrypted from end to end](docs/security.md).
+- **Keys as you like them.** The standard ones or Vim's, with modes, splits, `:`, a
+  leader key, jumps and marks. Every key can be yours.
 
 ## Supported agents
 
@@ -74,18 +87,18 @@ On a **Mac** (Apple silicon, macOS 14 or later) or **Linux** (x86_64, arm64):
 curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 ```
 
-Open Miniphant, turn on **Run agents on this Mac**, press `Space` `a` `n` and type
-a folder's name.
+Open Miniphant, turn on **Run agents on this Mac**, click **Start** and choose a
+folder.
 
 | Or | |
 | --- | --- |
 | With Homebrew | `brew trust --tap shohei81/tap`<br>`brew install --cask shohei81/tap/miniphant-app` |
 | On a server, the hub alone | `curl -fsSL https://shohei81.github.io/miniphant/install.sh \| sh -s -- --no-app` |
-| Android 8 or later | [Download the APK](https://shohei81.github.io/miniphant/#download) |
-| iPhone | [Build it with Xcode](ios/README.md) |
+| Android 8 or later | [Scan the code for the APK](https://shohei81.github.io/miniphant/#download); Google Play comes soon |
+| iPhone | For those who build it: [with Xcode](ios/README.md) |
 
-`Space` `m` `d` shows a code that lets your phone in, `Space` `m` `a` adds another
-computer. [docs/install.md](docs/install.md) goes step by step.
+**Add a phone** in the sidebar shows a code that lets your phone in, and *Add a machine*
+in the menu another computer. [docs/install.md](docs/install.md) goes step by step.
 
 Miniphant is young, and its releases are pre-releases.
 [Say what breaks](https://github.com/shohei81/miniphant/issues); `mph doctor` writes
@@ -93,22 +106,24 @@ the report.
 
 ## The first ten keys
 
-| Keys | |
-| --- | --- |
-| `Space` `a` `n` | Start an agent in a folder |
-| `Esc`, `i` | Read and move, write again |
-| `Ctrl-w` `v`, then `Enter` | The last two sessions side by side |
-| `Ctrl-h` `Ctrl-j` `Ctrl-k` `Ctrl-l` | Go to the window there |
-| `Space` `a` `a` | The next session that waits for you |
-| `Space` `g` `d` | What the agent changed |
-| `q`, `Ctrl-o` | Up to where this belongs, back to where you were |
-| `Space` `t` `t` | A shell in the same folder |
-| `Space` `b` `d`, `Space` `b` `u` | End a session, bring it back |
-| `g?`, `:` | The keys of this place, every command |
+`Enter` sends, `Esc` stops the agent, and letters are always text.
+
+| | On a Mac | On Linux | With Vim's keyboard |
+| --- | --- | --- | --- |
+| Start an agent in a folder | `⌘N` | `Ctrl+Shift+N` | `Space` `a` `n` |
+| The next session that waits for you | `⌘J` | `Ctrl+Shift+J` | `Space` `a` `a` |
+| Find a session | `⌘K` | `Ctrl+Shift+K` | `Space` `f` `b` |
+| What the agent changed | `⇧⌘G` | `Ctrl+Shift+G` | `Space` `g` `d` |
+| Out of what you opened | `Esc` | `Esc` | `q`, `Ctrl-o` |
+| Another window to the right | `⌘D` | `Ctrl+Shift+O` | `Ctrl-w` `v` |
+| Go to a window | `⌥⌘` and an arrow | `Alt+Shift` and an arrow | `Ctrl-h` `Ctrl-j` `Ctrl-k` `Ctrl-l` |
+| A shell in the same folder | `⌥⌘N` | `Ctrl+Alt+N` | `Space` `t` `t` |
+| Every command | `⇧⌘P` | `Ctrl+Shift+P` | `:` |
+| Every key | `F1` | `F1` | `g?` |
 
 ## Documentation
 
-- [A tour by keyboard](docs/tour.md)
+- [A tour](docs/tour.md)
 - [Installing and connecting](docs/install.md)
 - [Keys, commands and the configuration file](docs/keys.md)
 - [On the phone](docs/phone.md)

@@ -51,10 +51,10 @@ In terminals, too. A terminal gets every other key, `Ctrl+C` and `Esc` among the
 | Split right | `⌘D` | `Ctrl+Shift+O` | `window.vsplit` |
 | Split below | `⇧⌘D` | `Ctrl+Shift+E` | `window.split` |
 | Close window | `⌘W` | `Ctrl+Shift+W` | `window.close` |
-| Go left | `⌥⌘←` | `Ctrl+Alt+←` | `window.left` |
-| Go right | `⌥⌘→` | `Ctrl+Alt+→` | `window.right` |
-| Go up | `⌥⌘↑` | `Ctrl+Alt+↑` | `window.up` |
-| Go down | `⌥⌘↓` | `Ctrl+Alt+↓` | `window.down` |
+| Go left | `⌥⌘←` | `Alt+Shift+←` `Ctrl+Alt+←` | `window.left` |
+| Go right | `⌥⌘→` | `Alt+Shift+→` `Ctrl+Alt+→` | `window.right` |
+| Go up | `⌥⌘↑` | `Alt+Shift+↑` `Ctrl+Alt+↑` | `window.up` |
+| Go down | `⌥⌘↓` | `Alt+Shift+↓` `Ctrl+Alt+↓` | `window.down` |
 | This window alone, or all | `⇧⌘↩` | `Ctrl+Shift+Enter` | `window.zoom` |
 | Same size for all | `⌃⌘=` |  | `window.equal` |
 | Narrower | `⌃⌘←` |  | `window.narrower` |

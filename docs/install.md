@@ -45,18 +45,20 @@ cannot write to `/Applications`) and `mphd` and `mph` in `~/.local/bin`.
 Then open Miniphant. Its first page has all there is to choose, and nothing on
 it is required:
 
+- **Keyboard**: the standard one, where `Enter` sends, `Esc` stops the agent and
+  letters are always text, or [Vim's](keys.md#vims-keyboard), as in Neovim.
 - **Run agents on this Mac**: `Enter` turns it on. The app starts the hub at
   every login from then on. Leave it off on a Mac you only look from.
 - **Keep this Mac awake**, in Settings › Devices: while an agent works or waits
   for you, from the start ([more](#a-computer-that-sleeps)).
 - **Agents**: which are installed, and whether you are signed in. **Install**
   and **Sign in** run the agent's own command in a terminal over the page.
-- **Appearance** and **Keys**: the colours, the Vim keys, the leader. What you
+- **Appearance**: the colours. What you
   set in another terminal, its theme, font and keys for splits, comes over with
   **Import…** ([more](keys.md#importing-from-another-terminal)).
 - **Permissions**: notifications, and finding devices nearby.
 
-Then press Space, `a`, `n`, type a folder's name, and press Enter: an agent
+Then click **Start**, type a folder's name, and press Enter: an agent
 starts there. The page opens again from Settings › About › First start.
 
 An app installed this way opens with a double click: macOS asks about
@@ -187,8 +189,8 @@ connect the device once more on the same network afterwards.
 ### A phone
 
 1. Have the phone on the same network as the computer, or Tailscale on at both.
-2. On the computer, press Space, `m`, `d`, or choose **Add a phone** in the
-   sidebar, or Settings › Devices › **Add a phone or computer**. It shows a code.
+2. On the computer, choose **Add a phone** in the sidebar (Space, `m`, `d` with
+   Vim's keys), or Settings › Devices › **Add a phone or computer**. It shows a code.
 3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
    phone asks whether Miniphant may use the local network, allow it.
 
@@ -261,7 +263,8 @@ without an app, `mphd awake` does the same:
 
 ### Another computer
 
-Press Space, `m`, `a` on the computer you sit at. The list has
+Choose **Add a machine** in the menu of the computer you sit at (Space, `m`, `a`
+with Vim's keys). The list has
 
 - **machines nearby**: on the same network, with Miniphant open. Choose one, and
   both screens show six digits. If they are the same, choose **Allow** on the
