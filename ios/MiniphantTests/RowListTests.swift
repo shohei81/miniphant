@@ -87,16 +87,16 @@ struct RowListTests {
         scroll(by: -3000)
         settle()
         let read = try #require(view.indexPathsForVisibleItems.min()).item + 1
-        let place = try #require(place(of: read))
+        let before = try #require(place(of: read))
         // An answer goes on far below, and a row above is another one now.
         all[199].words = 2000
         all[read - 20].isOpen = true
         show(all + lines(200..<210))
-        #expect(abs(try #require(self.place(of: read)) - place) < 1)
+        #expect(abs(try #require(place(of: read)) - before) < 1)
         // One that is opened grows downwards.
         all[read].isOpen = true
         show(all + lines(200..<210))
-        #expect(abs(try #require(self.place(of: read)) - place) < 1)
+        #expect(abs(try #require(place(of: read)) - before) < 1)
     }
 
     /// What comes in from above was only guessed: it must not push away what is
