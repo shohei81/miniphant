@@ -105,6 +105,8 @@ pub type DeskText = mphant_desk::Text;
 pub type DeskTextLine = mphant_desk::TextLine;
 pub type DeskTheme = mphant_desk::config::Theme;
 pub type DeskHints = mphant_desk::config::Hints;
+pub type DeskCursor = mphant_desk::config::Cursor;
+pub type DeskOptionAsAlt = mphant_desk::config::OptionAsAlt;
 pub type DeskThemeChoice = mphant_desk::ThemeChoice;
 pub type DeskThemeFile = mphant_desk::ThemeFile;
 pub type DeskView = mphant_desk::View;
@@ -2074,6 +2076,37 @@ pub struct DeskOptions {
     pub font_size: Option<f64>,
     /// The sidebar stands at the right.
     pub sidebar_right: bool,
+    /// The cursor of terminals where a program asks for none of its own.
+    pub cursor: DeskCursor,
+    /// None as the program has it.
+    pub cursor_blink: Option<bool>,
+    /// Which ⌥ is Alt in terminals.
+    pub option_as_alt: DeskOptionAsAlt,
+    /// Of a line in terminals, times what the font has.
+    pub line_height: f64,
+    /// Of the terminals' font, as OpenType names them: `-calt`, `ss01`, `cv02=1`.
+    pub font_features: Vec<String>,
+    /// How many lines above the screen a terminal keeps; none for as many as is
+    /// usual with what draws it.
+    pub scrollback: Option<u32>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskCursor {
+    Block,
+    Bar,
+    Underline,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskOptionAsAlt {
+    /// As the layout of the keyboard has it: on an American one ⌥ types nothing
+    /// people look for.
+    Auto,
+    Left,
+    Right,
+    Both,
+    Off,
 }
 
 #[uniffi::remote(Enum)]

@@ -42,6 +42,8 @@ impl App {
 #[test]
 fn every_setting_is_written_and_taken_back() {
     let mut app = App::new();
+    // Where there is an Option key.
+    app.desk.set_symbols(true);
     app.desk.configure(TEMPLATE);
     for (key, value) in [
         ("leader", text("<C-a>")),
@@ -50,6 +52,11 @@ fn every_setting_is_written_and_taken_back() {
         ("text.wrap", SettingValue::Bool(true)),
         ("text.numbers", SettingValue::Bool(false)),
         ("terminal.window_keys", SettingValue::Bool(true)),
+        ("terminal.cursor", text("bar")),
+        ("terminal.cursor_blink", SettingValue::Bool(false)),
+        ("terminal.option_as_alt", text("both")),
+        ("terminal.line_height", SettingValue::Number(1.15)),
+        ("terminal.scrollback", SettingValue::Number(20_000.0)),
         ("agents.vim", SettingValue::Bool(false)),
         ("agents.view", text("terminal")),
         ("appearance.colors", text("Rosé Pine")),

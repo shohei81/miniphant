@@ -57,6 +57,24 @@
 # terminal, too. A program in it does not get them then.
 # window_keys = false
 
+# The cursor where a program asks for none of its own: "block", "bar" or
+# "underline", and whether it blinks.
+# cursor = "block"
+# cursor_blink = true
+
+# On a Mac, the Option key that is Alt in terminals: "left", "right", "both" or
+# "off". "auto" goes by the keyboard: both on an American one, else none.
+# option_as_alt = "auto"
+
+# The height of a line, times what the font has, from 0.8 to 2, and features of
+# the font, such as ["-calt"] for one without ligatures.
+# line_height = 1.0
+# font_features = []
+
+# How many lines above the screen a terminal keeps. While it is not set, that is
+# 10000 on Linux and about 50000 on a Mac.
+# scrollback = 10000
+
 [sound]
 # Sounds to play when a session waits for an answer and when one is done.
 # None are played by default.

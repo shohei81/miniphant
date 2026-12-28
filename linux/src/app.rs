@@ -25,6 +25,7 @@ use mphant_client::Device;
 use mphant_client::circle::Circle;
 use mphant_client::nearby::{Found, Nearby};
 use mphant_client::usage::UsageOverview;
+use mphant_desk::config::Options;
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
     Click, CommandInfo, ConnectState, Desk, Effect, HarnessRow, Mode, Part, Response, Scroll,
@@ -52,7 +53,7 @@ use crate::l10n::{japanese, tr};
 use crate::model::{self, Machine, MachineId, Tells};
 use crate::notify::{self, Target};
 use crate::panes::Area;
-use crate::terminal::Metrics;
+use crate::terminal::{Manner, Metrics};
 use crate::welcome::Welcome;
 use crate::{actions, config, settings, sidebar, store, widgets};
 use here::Here;
@@ -377,7 +378,10 @@ impl App {
             commands: RefCell::default(),
             ui: OnceCell::new(),
             input: OnceCell::new(),
-            metrics: RefCell::new(Metrics::of(FontDescription::new())),
+            metrics: RefCell::new(Metrics::of(Manner::of(
+                FontDescription::new(),
+                &Options::default(),
+            ))),
             colors: RefCell::new(palette::own(false)),
             opacity: Cell::new(1.0),
             ghostty: RefCell::new(None),
@@ -1372,8 +1376,9 @@ impl App {
             self.opacity.set(worn.opacity);
             self.use_colors();
         }
-        if self.metrics.borrow().font != font {
-            self.metrics.replace(Metrics::of(font));
+        let manner = Manner::of(font, self.desk.borrow().options());
+        if self.metrics.borrow().manner != manner {
+            self.metrics.replace(Metrics::of(manner));
             self.use_metrics();
             if let Some(ui) = self.ui.get() {
                 self.area_resized(ui.area.width(), ui.area.height());

@@ -4,7 +4,10 @@
 
 use std::borrow::Cow;
 
-use crate::config::{Colors, Config, Hints, LARGEST, Options, Problem, SMALLEST, Theme};
+use crate::config::{
+    Colors, Config, Cursor, Hints, LARGEST, LOWEST, OptionAsAlt, Options, Problem, SMALLEST,
+    TALLEST, Theme,
+};
 use crate::key::{self, Key, symbols};
 use crate::palette::{self, TerminalLook, their_opacity};
 use crate::themes::{self, ThemeChoice, Themes};
@@ -167,10 +170,11 @@ const VIM: Words = (
     "入力欄でVimのキー操作を使います（エージェントの入力欄も）",
 );
 const NO_DETAIL: Words = ("", "");
+const TERMINALS: Words = ("Terminals", "ターミナル");
 
 /// Vim's modes stand on two pages.
 #[rustfmt::skip]
-const ALL: [Spec; 19] = [
+const ALL: [Spec; 24] = [
     Spec { key: "agents.view", page: "agents", group: ("Sessions", "セッション"), icon: "message-square", title: ("Open as", "表示方法"), detail: NO_DETAIL },
     Spec { key: "agents.vim", page: "agents", group: ("Sessions", "セッション"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
     Spec { key: "appearance.theme", page: "appearance", group: ("Theme", "テーマ"), icon: "sun-moon", title: ("Theme", "テーマ"), detail: NO_DETAIL },
@@ -180,17 +184,25 @@ const ALL: [Spec; 19] = [
     Spec { key: "appearance.sidebar", page: "appearance", group: ("Window", "ウィンドウ"), icon: "panel-left", title: ("Sidebar", "サイドバー"), detail: NO_DETAIL },
     Spec { key: "appearance.font", page: "appearance", group: ("Terminals and code", "ターミナルとコード"), icon: "type", title: ("Font", "フォント"), detail: NO_DETAIL },
     Spec { key: "appearance.font_size", page: "appearance", group: ("Terminals and code", "ターミナルとコード"), icon: "a-large-small", title: ("Font size", "文字サイズ"), detail: NO_DETAIL },
+    Spec { key: "terminal.line_height", page: "appearance", group: TERMINALS, icon: "rows-2", title: ("Line height", "行の高さ"), detail: NO_DETAIL },
+    Spec { key: "terminal.cursor", page: "appearance", group: TERMINALS, icon: "text-cursor-input", title: ("Cursor", "カーソル"), detail: ("Programs may ask for another", "プログラムが別の形にすることがあります") },
+    Spec { key: "terminal.cursor_blink", page: "appearance", group: TERMINALS, icon: "activity", title: ("Blinking cursor", "カーソルの点滅"), detail: NO_DETAIL },
+    Spec { key: "terminal.scrollback", page: "appearance", group: TERMINALS, icon: "history", title: ("Lines to scroll back", "さかのぼれる行数"), detail: NO_DETAIL },
     Spec { key: "text.wrap", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "corner-down-left", title: ("Wrap long lines", "長い行を折り返す"), detail: NO_DETAIL },
     Spec { key: "text.numbers", page: "appearance", group: ("Files and changes", "ファイルと変更"), icon: "file-text", title: ("Line numbers", "行番号"), detail: NO_DETAIL },
     Spec { key: "agents.vim", page: "keys", group: ("Vim", "Vim"), icon: "text-cursor-input", title: ("Vim mode", "Vimモード"), detail: VIM },
     Spec { key: "shell.esc", page: "keys", group: ("Vim", "Vim"), icon: "square-terminal", title: ("Esc at a shell's prompt", "シェルでのEscキー"), detail: NO_DETAIL },
     Spec { key: "terminal.window_keys", page: "keys", group: ("Vim", "Vim"), icon: "columns-2", title: ("Ctrl-h, j, k and l in terminals", "ターミナルでのCtrl-h・j・k・l"), detail: ("They go to the window on that side, as everywhere else", "ほかの場所と同じように、その方向のウィンドウへ移ります") },
+    Spec { key: "terminal.option_as_alt", page: "keys", group: TERMINALS, icon: "keyboard", title: ("Option as Alt", "OptionキーをAltにする"), detail: ("For the shortcuts of programs in terminals", "ターミナルのプログラムのショートカットに使います") },
     Spec { key: "hints", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Keys of the moment", "使えるキーの表示"), detail: ("At the right of the status line", "ステータスラインの右端に表示します") },
     Spec { key: "leader", page: "keys", group: ("Commands", "コマンド"), icon: "keyboard", title: ("Leader", "リーダーキー"), detail: ("Begins the app's own commands", "アプリのコマンドの最初に押すキー") },
     Spec { key: "hint_ms", page: "keys", group: ("Commands", "コマンド"), icon: "timer", title: ("Keys that may follow after", "続きのキーを表示するまでの時間"), detail: ("How long to wait before the keys that may follow show", "続きのキーを待つ長さ") },
     Spec { key: "sound.waiting", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one waits", "回答待ちのとき"), detail: NO_DETAIL },
     Spec { key: "sound.done", page: "notifications", group: ("Sounds", "通知音"), icon: "volume-2", title: ("When one is done", "完了したとき"), detail: NO_DETAIL },
 ];
+
+/// A list of names has no row: it is written in the file.
+pub(crate) const IN_THE_FILE: &str = "terminal.font_features";
 
 pub(crate) fn is_known(key: &str) -> bool {
     keys().any(|known| known == key)
@@ -225,7 +237,8 @@ impl Now<'_> {
             .iter()
             .map(|page| {
                 let mut groups: Vec<SettingGroup> = Vec::new();
-                for spec in ALL.iter().filter(|spec| spec.page == page.id) {
+                let here = |spec: &&Spec| self.mac || spec.key != "terminal.option_as_alt";
+                for spec in ALL.iter().filter(here).filter(|spec| spec.page == page.id) {
                     let title = self.tr(spec.group);
                     let row = self.setting(spec);
                     match groups.last_mut().filter(|group| group.title == title) {
@@ -259,7 +272,7 @@ impl Now<'_> {
         let default = from_terminal
             .clone()
             .or_else(|| value(&first.options, first.leader, spec.key))
-            .unwrap_or_else(|| without(spec.key));
+            .unwrap_or_else(|| without(spec.key, self.mac));
         let is_theirs = own.is_none() && from_terminal.is_some();
         let value = own.unwrap_or_else(|| default.clone());
         let kind = self.kind(spec.key);
@@ -364,6 +377,29 @@ impl Now<'_> {
                 ("away", ("On screens you went to", "移動した先の画面だけ")),
                 ("off", ("Never", "表示しない")),
             ]),
+            "terminal.line_height" => SettingKind::Number {
+                // VTE makes no line lower than the font has it.
+                min: if self.mac { LOWEST } else { 1.0 },
+                max: TALLEST,
+                step: 0.05,
+            },
+            "terminal.scrollback" => SettingKind::Number {
+                min: 0.0,
+                max: 100_000.0,
+                step: 1000.0,
+            },
+            "terminal.cursor" => choices(&[
+                ("block", ("Block", "ブロック")),
+                ("bar", ("Bar", "縦線")),
+                ("underline", ("Underline", "下線")),
+            ]),
+            "terminal.option_as_alt" => choices(&[
+                ("auto", ("Automatic", "自動")),
+                ("left", ("Left", "左")),
+                ("right", ("Right", "右")),
+                ("both", ("Both", "両方")),
+                ("off", ("Off", "オフ")),
+            ]),
             "shell.esc" => choices(&[
                 ("normal", ("To the app", "アプリへ")),
                 ("program", ("To the shell", "シェルへ")),
@@ -433,6 +469,8 @@ impl Now<'_> {
             (_, SettingValue::Number(number)) => match key {
                 "appearance.opacity" => format!("{:.0}%", number * 100.0),
                 "hint_ms" => format!("{number}{}", self.tr((" ms", "ミリ秒"))),
+                // Without what the steps add up to.
+                "terminal.line_height" => ((number * 100.0).round() / 100.0).to_string(),
                 _ => number.to_string(),
             },
             (SettingKind::Choice { choices }, SettingValue::Text(text)) => choices
@@ -468,6 +506,21 @@ fn value(options: &Options, leader: Key, key: &str) -> Option<SettingValue> {
         "text.wrap" => SettingValue::Bool(options.text_wrap),
         "text.numbers" => SettingValue::Bool(options.text_numbers),
         "terminal.window_keys" => SettingValue::Bool(options.window_keys),
+        "terminal.cursor" => SettingValue::text(match options.cursor {
+            Cursor::Block => "block",
+            Cursor::Bar => "bar",
+            Cursor::Underline => "underline",
+        }),
+        "terminal.cursor_blink" => SettingValue::Bool(options.cursor_blink?),
+        "terminal.option_as_alt" => SettingValue::text(match options.option_as_alt {
+            OptionAsAlt::Auto => "auto",
+            OptionAsAlt::Left => "left",
+            OptionAsAlt::Right => "right",
+            OptionAsAlt::Both => "both",
+            OptionAsAlt::Off => "off",
+        }),
+        "terminal.line_height" => SettingValue::Number(options.line_height),
+        "terminal.scrollback" => SettingValue::Number(options.scrollback?.into()),
         "agents.vim" => SettingValue::Bool(options.vim),
         "agents.view" => either(options.chat, "chat", "terminal"),
         "shell.esc" => either(options.shell_esc, "normal", "program"),
@@ -503,10 +556,12 @@ fn value_of_terminal(terminal: &TerminalLook, key: &str) -> Option<SettingValue>
 }
 
 /// What it is when nobody decides.
-fn without(key: &str) -> SettingValue {
+fn without(key: &str, mac: bool) -> SettingValue {
     match key {
         "appearance.opacity" => SettingValue::Number(1.0),
         "appearance.blur" => SettingValue::Number(0.0),
+        "terminal.cursor_blink" => SettingValue::Bool(true),
+        "terminal.scrollback" => SettingValue::Number(if mac { 50_000.0 } else { 10_000.0 }),
         "appearance.font_size" => SettingValue::Number(crate::palette::FONT_SIZE),
         _ => SettingValue::Nothing,
     }

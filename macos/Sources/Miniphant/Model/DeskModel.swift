@@ -221,7 +221,10 @@ final class DeskModel {
             on: .init(
                 // A theme has more than the colours the desk knows.
                 colors: look.colors == theirs ? nil : look.colors, font: options.font,
-                fontSize: options.fontSize, blur: look.blur))
+                fontSize: options.fontSize, blur: look.blur, cursor: options.cursor,
+                blink: options.cursorBlink, optionAsAlt: options.optionAsAlt,
+                lineHeight: options.lineHeight, features: options.fontFeatures,
+                scrollback: options.scrollback))
     }
 
     /// Writes one setting into the configuration file.

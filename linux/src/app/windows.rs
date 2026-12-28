@@ -460,7 +460,11 @@ impl App {
                 .unwrap_or_default()
         });
         let metrics = self.metrics.borrow();
-        text.set_metrics(&metrics.font, metrics.cell.0.into(), metrics.cell.1.into());
+        text.set_metrics(
+            &metrics.manner.font,
+            metrics.cell.0.into(),
+            metrics.cell.1.into(),
+        );
         let weak = Rc::downgrade(self);
         text.on_click(move |line, column, extend| {
             if let Some(app) = weak.upgrade() {
@@ -1228,7 +1232,11 @@ impl App {
     pub(super) fn use_metrics(&self) {
         let metrics = self.metrics.borrow();
         let set = |text: &TextView| {
-            text.set_metrics(&metrics.font, metrics.cell.0.into(), metrics.cell.1.into());
+            text.set_metrics(
+                &metrics.manner.font,
+                metrics.cell.0.into(),
+                metrics.cell.1.into(),
+            );
         };
         for pane in self.panes.borrow().values() {
             if let Pane::Text(text) | Pane::Diagnosis(_, text) = pane {

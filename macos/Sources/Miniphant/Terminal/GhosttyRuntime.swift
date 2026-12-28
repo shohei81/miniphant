@@ -35,6 +35,15 @@ final class GhosttyRuntime {
         var font: String?
         var fontSize: Double?
         var blur: UInt32 = 0
+        var cursor = DeskCursor.block
+        /// `nil` as the program has it.
+        var blink: Bool?
+        var optionAsAlt = DeskOptionAsAlt.auto
+        /// Times what the font has.
+        var lineHeight = 1.0
+        var features: [String] = []
+        /// In lines; `nil` for what fits in the 50 MB libghostty takes.
+        var scrollback: UInt32?
     }
 
     private var wear: Wear?
@@ -280,6 +289,7 @@ final class GhosttyRuntime {
             lines += ["font-family = \"\"", "font-family = \"\(font)\""]
         }
         if let size = wear.fontSize { lines.append("font-size = \(size)") }
+        lines += terminal(wear)
         if let colors = wear.colors {
             func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }
             lines += [
@@ -303,6 +313,33 @@ final class GhosttyRuntime {
         } catch {
             return nil
         }
+    }
+
+    /// What the settings have of terminals beside colours and font, where it is
+    /// another than libghostty has by itself.
+    private static func terminal(_ wear: Wear) -> [String] {
+        var lines = wear.features.map { "font-feature = \($0)" }
+        switch wear.cursor {
+        case .block: break
+        case .bar: lines.append("cursor-style = bar")
+        case .underline: lines.append("cursor-style = underline")
+        }
+        if let blink = wear.blink { lines.append("cursor-style-blink = \(blink)") }
+        switch wear.optionAsAlt {
+        case .auto: break
+        case .left: lines.append("macos-option-as-alt = left")
+        case .right: lines.append("macos-option-as-alt = right")
+        case .both: lines.append("macos-option-as-alt = true")
+        case .off: lines.append("macos-option-as-alt = false")
+        }
+        if wear.lineHeight != 1 {
+            let more = ((wear.lineHeight - 1) * 100).rounded()
+            lines.append("adjust-cell-height = \(Int(more))%")
+        }
+        if let kept = wear.scrollback {
+            lines += ["scrollback-limit-lines = \(kept)", "scrollback-limit-bytes = unlimited"]
+        }
+        return lines
     }
 
     /// Points libghostty at themes and terminfo before it starts: the copy in

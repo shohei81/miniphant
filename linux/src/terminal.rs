@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use mphant_client::{Client, Refusal, TerminalSink};
+use mphant_desk::config::{Cursor, Options};
 use mphant_desk::{SessionRef, TerminalColors, palette};
 use mphant_protocol::{TerminalState, Viewport};
 use mphant_term::{Modes, Screen, Size, keys};
@@ -55,21 +56,57 @@ impl TerminalSink for Sink {
     }
 }
 
-/// What every terminal and text shares: the font, Ghostty's or else the
-/// desktop's, and the size of its cells.
+/// What the settings have of every terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manner {
+    pub font: pango::FontDescription,
+    /// Times what the font has.
+    pub line_height: f64,
+    pub cursor: vte::CursorShape,
+    pub blink: vte::CursorBlinkMode,
+    /// Rows above the visible ones.
+    pub scrollback: u32,
+}
+
+impl Manner {
+    pub fn of(mut font: pango::FontDescription, options: &Options) -> Self {
+        if !options.font_features.is_empty() {
+            font.set_features(Some(&options.font_features.join(",")));
+        }
+        Self {
+            font,
+            line_height: options.line_height,
+            cursor: match options.cursor {
+                Cursor::Block => vte::CursorShape::Block,
+                Cursor::Bar => vte::CursorShape::Ibeam,
+                Cursor::Underline => vte::CursorShape::Underline,
+            },
+            blink: match options.cursor_blink {
+                None => vte::CursorBlinkMode::System,
+                Some(true) => vte::CursorBlinkMode::On,
+                Some(false) => vte::CursorBlinkMode::Off,
+            },
+            scrollback: options.scrollback.unwrap_or(SCROLLBACK),
+        }
+    }
+}
+
+/// What every terminal and text shares: how it is set, and the size of its
+/// cells.
 #[derive(Debug, Clone)]
 pub struct Metrics {
-    pub font: pango::FontDescription,
+    pub manner: Manner,
     pub cell: (i32, i32),
 }
 
 impl Metrics {
-    pub fn of(font: pango::FontDescription) -> Self {
+    pub fn of(manner: Manner) -> Self {
         // VTE rounds a cell up to whole pixels; the texts follow it.
         let probe = vte::Terminal::new();
-        probe.set_font(Some(&font));
+        probe.set_font(Some(&manner.font));
+        probe.set_cell_height_scale(manner.line_height);
         let cell = (probe.char_width() as i32, probe.char_height() as i32);
-        Self { font, cell }
+        Self { manner, cell }
     }
 
     /// How many cells fit in a space.
@@ -132,7 +169,6 @@ impl Terminal {
         changed: impl Fn(&Rc<Terminal>, Change) + 'static,
     ) -> Rc<Self> {
         let vte = vte::Terminal::new();
-        vte.set_scrollback_lines(i64::from(SCROLLBACK));
         vte.set_scroll_on_output(false);
         vte.set_scroll_on_keystroke(false);
         vte.set_audible_bell(false);
@@ -418,7 +454,12 @@ impl Terminal {
     }
 
     pub fn set_metrics(&self, metrics: &Metrics) {
-        self.vte.set_font(Some(&metrics.font));
+        let manner = &metrics.manner;
+        self.vte.set_font(Some(&manner.font));
+        self.vte.set_cell_height_scale(manner.line_height);
+        self.vte.set_cursor_shape(manner.cursor);
+        self.vte.set_cursor_blink_mode(manner.blink);
+        self.vte.set_scrollback_lines(manner.scrollback.into());
     }
 
     /// `solid`: the terminal has its own ground. Else that of the window

@@ -1106,6 +1106,7 @@ dependencies = [
  "mphant-protocol",
  "mphant-render",
  "mphant-term",
+ "pango",
  "pulldown-cmark",
  "qrcode",
  "serde",

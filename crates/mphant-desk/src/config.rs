@@ -28,6 +28,12 @@
 //!
 //! [terminal]
 //! window_keys = false       # <C-h>, <C-j>, <C-k> and <C-l> go to other windows from a terminal, too
+//! cursor = "block"          # or "bar", "underline"; a program may ask for another
+//! cursor_blink = true
+//! option_as_alt = "auto"    # on a Mac: or "left", "right", "both", "off"
+//! line_height = 1.0         # of what the font has
+//! font_features = []        # such as ["-calt", "ss01"]
+//! scrollback = 10000        # lines
 //!
 //! [sound]                   # played when a session waits or is done; none by default
 //! waiting = "~/sounds/request.mp3"
@@ -96,6 +102,39 @@ pub struct Options {
     pub font_size: Option<f64>,
     /// The sidebar stands at the right.
     pub sidebar_right: bool,
+    /// The cursor of terminals where a program asks for none of its own.
+    pub cursor: Cursor,
+    /// None as the system and the program have it.
+    pub cursor_blink: Option<bool>,
+    /// Which ⌥ is Alt in terminals, on a Mac.
+    pub option_as_alt: OptionAsAlt,
+    /// Of a line in terminals, times what the font has.
+    pub line_height: f64,
+    /// Of the terminals' font, as OpenType names them: `-calt`, `ss01`, `cv02=1`.
+    pub font_features: Vec<String>,
+    /// How many lines above the screen a terminal keeps; none for as many as is
+    /// usual with what draws it.
+    pub scrollback: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OptionAsAlt {
+    /// As the layout of the keyboard has it: on an American one ⌥ types nothing
+    /// people look for.
+    #[default]
+    Auto,
+    Left,
+    Right,
+    Both,
+    Off,
 }
 
 /// Which colours the apps and their terminals have.
@@ -150,6 +189,12 @@ impl Default for Options {
             font: None,
             font_size: None,
             sidebar_right: false,
+            cursor: Cursor::Block,
+            cursor_blink: None,
+            option_as_alt: OptionAsAlt::Auto,
+            line_height: 1.0,
+            font_features: Vec::new(),
+            scrollback: None,
         }
     }
 }
@@ -157,6 +202,19 @@ impl Default for Options {
 /// What `font_size` can be.
 pub(crate) const SMALLEST: f64 = 6.0;
 pub(crate) const LARGEST: f64 = 72.0;
+/// What `line_height` and `scrollback` can be.
+pub(crate) const LOWEST: f64 = 0.8;
+pub(crate) const TALLEST: f64 = 2.0;
+pub(crate) const MOST_LINES: u32 = 1_000_000;
+
+/// A feature of a font as OpenType has it: four letters or digits, on, off or
+/// set to a number.
+fn is_feature(text: &str) -> bool {
+    let name = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (name, value) = name.split_once('=').unwrap_or((name, "1"));
+    let is_name = name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    is_name && value.parse::<u16>().is_ok()
+}
 
 fn number(value: &Value) -> Option<f64> {
     value
@@ -296,7 +354,7 @@ impl Reader<'_> {
 
     fn unknown(&mut self, at: &[&str]) {
         let name = at.join(".");
-        let known = settings::keys().chain(["leader", "hint_ms", "hints"]);
+        let known = settings::keys().chain([settings::IN_THE_FILE]);
         let near = nearest(&name, known.map(str::to_owned));
         let (english, japanese) = match near {
             Some(near) => (
@@ -331,6 +389,12 @@ impl Reader<'_> {
             "text.wrap" => now.text_wrap = before.text_wrap,
             "text.numbers" => now.text_numbers = before.text_numbers,
             "terminal.window_keys" => now.window_keys = before.window_keys,
+            "terminal.cursor" => now.cursor = before.cursor,
+            "terminal.cursor_blink" => now.cursor_blink = before.cursor_blink,
+            "terminal.option_as_alt" => now.option_as_alt = before.option_as_alt,
+            "terminal.line_height" => now.line_height = before.line_height,
+            "terminal.font_features" => now.font_features.clone_from(&before.font_features),
+            "terminal.scrollback" => now.scrollback = before.scrollback,
             "sound.waiting" => now.sound_waiting.clone_from(&before.sound_waiting),
             "sound.done" => now.sound_done.clone_from(&before.sound_done),
             "keys" => self.config.keys.clone_from(&self.before.keys),
@@ -511,9 +575,67 @@ impl Reader<'_> {
             ("text.wrap", Value::Boolean(on)) => options.text_wrap = *on,
             ("text.numbers", Value::Boolean(on)) => options.text_numbers = *on,
             ("terminal.window_keys", Value::Boolean(on)) => options.window_keys = *on,
-            ("text.wrap" | "text.numbers" | "terminal.window_keys", _) => {
+            ("terminal.cursor_blink", Value::Boolean(on)) => options.cursor_blink = Some(*on),
+            (
+                "text.wrap" | "text.numbers" | "terminal.window_keys" | "terminal.cursor_blink",
+                _,
+            ) => {
                 self.wrong(name, "true or false", "trueかfalse");
             }
+            ("terminal.cursor", value) => match value.as_str() {
+                Some("block") => options.cursor = Cursor::Block,
+                Some("bar") => options.cursor = Cursor::Bar,
+                Some("underline") => options.cursor = Cursor::Underline,
+                _ => self.wrong(
+                    name,
+                    "\"block\", \"bar\" or \"underline\"",
+                    "\"block\"、\"bar\"、\"underline\"のどれか",
+                ),
+            },
+            ("terminal.option_as_alt", value) => match value.as_str() {
+                Some("auto") => options.option_as_alt = OptionAsAlt::Auto,
+                Some("left") => options.option_as_alt = OptionAsAlt::Left,
+                Some("right") => options.option_as_alt = OptionAsAlt::Right,
+                Some("both") => options.option_as_alt = OptionAsAlt::Both,
+                Some("off") => options.option_as_alt = OptionAsAlt::Off,
+                _ => self.wrong(
+                    name,
+                    "\"auto\", \"left\", \"right\", \"both\" or \"off\"",
+                    "\"auto\"、\"left\"、\"right\"、\"both\"、\"off\"のどれか",
+                ),
+            },
+            ("terminal.line_height", value) => match number(value) {
+                Some(height) if (LOWEST..=TALLEST).contains(&height) => {
+                    options.line_height = height;
+                }
+                _ => self.wrong(name, "a number from 0.8 to 2", "0.8から2までの数"),
+            },
+            ("terminal.font_features", value) => {
+                let all = value.as_array().map(|all| {
+                    let all = all
+                        .iter()
+                        .map(|one| one.as_str().filter(|one| is_feature(one)));
+                    all.map(|one| one.map(Into::into)).collect()
+                });
+                match all {
+                    Some(Some(all)) => options.font_features = all,
+                    _ => self.wrong(
+                        name,
+                        "a list such as [\"-calt\", \"ss01\"]",
+                        "[\"-calt\", \"ss01\"]のようなリスト",
+                    ),
+                }
+            }
+            ("terminal.scrollback", value) => match value.as_integer() {
+                Some(lines) if (0..=i64::from(MOST_LINES)).contains(&lines) => {
+                    options.scrollback = Some(lines as u32);
+                }
+                _ => self.wrong(
+                    name,
+                    "a whole number of lines up to 1000000",
+                    "1000000までの整数（行数）",
+                ),
+            },
             ("sound.waiting", Value::String(path)) => {
                 options.sound_waiting = Some(path.clone()).filter(|path| !path.is_empty());
             }
@@ -740,6 +862,12 @@ mod tests {
             numbers = false
             [terminal]
             window_keys = true
+            cursor = "bar"
+            cursor_blink = false
+            option_as_alt = "left"
+            line_height = 1.2
+            font_features = ["-calt", "ss01", "cv02=1"]
+            scrollback = 50000
             [sound]
             waiting = "~/a.mp3"
             "#,
@@ -764,6 +892,12 @@ mod tests {
                 font: Some("PlemolJP".into()),
                 font_size: Some(13.0),
                 sidebar_right: true,
+                cursor: Cursor::Bar,
+                cursor_blink: Some(false),
+                option_as_alt: OptionAsAlt::Left,
+                line_height: 1.2,
+                font_features: vec!["-calt".into(), "ss01".into(), "cv02=1".into()],
+                scrollback: Some(50_000),
             }
         );
         let written: Vec<_> = config
@@ -811,6 +945,8 @@ mod tests {
             blur: None,
             font: None,
             font_size: None,
+            cursor_blink: None,
+            scrollback: None,
             ..config.options
         };
         assert_eq!(others, Options::default());
