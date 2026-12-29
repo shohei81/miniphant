@@ -391,7 +391,10 @@ class Notifier(
     }
 
     private fun builder(kind: NotificationKind): NotificationCompat.Builder =
-        NotificationCompat.Builder(context, kind.channel).setSmallIcon(R.drawable.ic_miniphant)
+        NotificationCompat.Builder(context, kind.channel)
+            .setSmallIcon(R.drawable.ic_miniphant)
+            // Android takes test_shop.py for an address, and puts "Open link" beside Yes and No.
+            .setAllowSystemGeneratedContextualActions(false)
 
     private fun show(tag: String, id: Int, notification: Notification) {
         if (manager.areNotificationsEnabled()) manager.notify(tag, id, notification)
@@ -495,6 +498,8 @@ class Notifier(
         val action = NotificationCompat.Action.Builder(null, label, broadcast(intent, filledIn = choice.writes))
             // An answer can let an agent run a command, so a locked phone asks who is holding it.
             .setAuthenticationRequired(true)
+            // Nor does Android think up answers.
+            .setAllowGeneratedReplies(false)
         if (choice.writes) {
             action.addRemoteInput(RemoteInput.Builder(AnswerReceiver.WORDS).setLabel(context.getString(R.string.own_answer_hint)).build())
         }
