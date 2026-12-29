@@ -170,6 +170,8 @@ fun AddMachineScreen(
         BackHandler { scanning = false }
         Finder(
             onCode = { text ->
+                // The next picture of the camera may bring the same code before this page is gone.
+                if (!scanning) return@Finder true
                 val trouble = troubleWith(text)
                 if (trouble != Trouble.Foreign) scanning = false
                 when (trouble) {
@@ -271,7 +273,8 @@ fun rememberPermitted(): (() -> Unit) -> Unit {
         val permissions = context.permissionsToRequestOnPairing()
         if (permissions.isEmpty()) {
             then()
-        } else {
+        } else if (pending == null) {
+            // Asked again meanwhile, Android would answer at once, before the user does.
             pending = then
             ask.launch(permissions)
         }
