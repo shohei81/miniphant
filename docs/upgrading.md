@@ -34,6 +34,37 @@ that one computer. Update it first, or use a code of each of your other computer
 
 Anything before 0.1.9 is updated on both ends, as said below.
 
+## From 0.1.8 to 0.1.18, on a Mac
+
+Update as usual, then quit Miniphant and open it again. The Mac app has another name for
+macOS from 0.1.19 on, `dev.miniphant.Miniphant`: the earlier one ended in `.app`, so macOS
+took three of its folders for applications, and the Finder did not open the one with the
+logs. The first start brings everything over in about a second: logins, settings, the hub,
+the links to `mph`. Your sessions go on, and no phone and no computer has to be connected
+again.
+
+What macOS asks once more, as it asks every new app:
+
+| It asks | When | Answer |
+| --- | --- | --- |
+| Allow "mphd" to find devices on local networks? | **Find devices nearby** is on | Allow |
+| "Miniphant" Notifications | You had turned notifications on | Allow |
+
+It may ask once more for a folder such as Documents too, if a session works in one, and
+say that Miniphant added an item that can run in the background: that is the hub, as before.
+
+- **A link of your own** to `~/Library/Application Support/dev.miniphant.app/bin` has to
+  lead to `~/Library/Application Support/dev.miniphant.Miniphant/bin` now. Those that the
+  app made in `/usr/local/bin` or `~/.local/bin` do so already.
+- **Sessions from before the update** still look for `mph` at the old place. While one of
+  them runs, a link stays there. It goes with the first start after they have ended.
+- **"Quit the Miniphant that is still open"**: do that, and open the new one again.
+  Nothing was moved yet.
+- **"Make some room on the disk or restart this Mac"**: nothing is lost, and the hub runs as
+  before. The next start finishes the update.
+- **An older version opened again** changes nothing of this. If it runs agents on this Mac
+  too, the new one asks you to **Connect again** to this Mac, once.
+
 ## From 0.1.15
 
 Update as usual.

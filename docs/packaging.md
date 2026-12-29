@@ -54,7 +54,7 @@ the app or the service is missing. `scripts/install.test.sh` tries that with
 stand-ins. A copy fetched with `curl` carries no quarantine attribute, so the
 Mac app opens without Gatekeeper's question. The hub's service is a launch
 agent `dev.miniphant.hub` on a Mac, skipped when the app's own
-`dev.miniphant.app.hub` is installed, and a systemd user unit on Linux.
+`dev.miniphant.Miniphant.hub` is installed, and a systemd user unit on Linux.
 The launch agent names `HOME` and `PATH` itself, so a run with a temporary
 `HOME` (and `--app-dir`) tries everything without touching the user's hub or
 app; beside a hub that runs, add `--no-service`, as both would want the same
@@ -139,7 +139,7 @@ The switch **Run agents on this Mac**, on the first start and in Settings ›
 Devices, has the app run a hub. It copies
 `mphd` and `mph` to `~/Library/Application Support/<bundle id>/bin` and
 installs a launch agent `<bundle id>.hub` in `~/Library/LaunchAgents`
-(`dev.miniphant.app.hub` for the released app) that starts at login and
+(`dev.miniphant.Miniphant.hub` for the released app) that starts at login and
 restarts the hub if it fails. Then it gets a login of its own from the bundled
 `mphd join`, as a file of `~/Library/Application Support/<bundle id>/access`,
 which only the user can read. It does not use the Keychain: that asks about

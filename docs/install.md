@@ -101,7 +101,7 @@ Once per installation:
   choose **Open**, and choose Open again.
 
 The app does not use the Keychain. Its logins are files that only you can read,
-in `~/Library/Application Support/dev.miniphant.app/access`.
+in `~/Library/Application Support/dev.miniphant.Miniphant/access`.
 
 **If you had 0.1.7 or earlier**, whose logins were in the Keychain: this Mac
 connects by itself, as a new device. For each other machine choose **Bring its
@@ -441,7 +441,7 @@ what is in the way of the others. It looks at
   are signed in, and how many models it has and which it uses, as `mph agents`
   lists them;
 - **the hub's service**: the installer's launch agent `dev.miniphant.hub`, the
-  Mac app's `dev.miniphant.app.hub`, or the systemd user unit
+  Mac app's `dev.miniphant.Miniphant.hub`, or the systemd user unit
   `mphd.service`, and the `PATH` it starts the hub with;
 - **`zoxide` and `ghq`**, whose folders are proposed for new sessions;
 - **the process that holds the terminals**;
@@ -503,7 +503,7 @@ Then:
 - **Mac app:** turning off **Run agents on this Mac** in Settings › Devices
   offers the same, stops the hub and removes its launch agent and programs; then
   move Miniphant to the Bin. Its logins and settings are in
-  `~/Library/Application Support/dev.miniphant.app`.
+  `~/Library/Application Support/dev.miniphant.Miniphant`.
 - **Installer's hub on a Mac:**
   `launchctl bootout gui/$(id -u)/dev.miniphant.hub`, then delete
   `~/Library/LaunchAgents/dev.miniphant.hub.plist` and `~/.local/bin/mphd`
