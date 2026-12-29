@@ -50,7 +50,8 @@ mph close 3 --remove-worktree         # end it, and remove that tree if all is c
 mph notify "Build" "It is done"       # on every device
 ```
 
-`mph --help` has the rest.
+`mph --help` has the rest, and `mph --version` tells which one you have, as
+`mphd --version` does for the hub.
 
 **In scripts**: `status`, `sessions`, `agents`, `history`, `inbox`, `read`, `subagents`,
 `commands`, `model`, `files`, `diff`, `notify`, `notices`, `doctor` and `usage` take

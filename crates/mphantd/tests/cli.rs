@@ -92,6 +92,20 @@ fn help_after_any_command_shows_the_usage_and_writes_nothing() {
 }
 
 #[test]
+fn the_version_is_told_without_starting_the_hub() {
+    let home = Home::new("version");
+    for asked in ["--version", "-V", "version"] {
+        let output = home.run(&[asked]);
+        assert!(output.status.success(), "{asked}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            concat!("mphd ", env!("CARGO_PKG_VERSION"), "\n")
+        );
+    }
+    assert!(!home.mphant().exists(), "wrote to the home");
+}
+
+#[test]
 fn where_this_machine_is_found_is_told_as_an_app_reads_it() {
     let home = Home::new("reach");
     std::fs::create_dir_all(home.mphant()).unwrap();

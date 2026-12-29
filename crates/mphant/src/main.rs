@@ -101,6 +101,7 @@ const USAGE: &str = "usage: mph <command>
                              checks the hub's machine
   usage [--json]             how much is left of the limits of each account the agents
                              use, and what they used by key, by list prices
+  --version                  tell which version of mph this is
 <session> is the number shown in `sessions`, e.g. 3
 --json prints one JSON object for scripts, and notices one per line as they come:
 status     {machine, sessions: <count>, needs_you, waiting: [session]}
@@ -468,6 +469,10 @@ async fn main() -> ExitCode {
     // a failure, and before anything is read, written or sent.
     if args.first() == Some(&"help") || args.iter().any(|a| matches!(*a, "--help" | "-h")) {
         println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if let ["--version" | "-V" | "version"] = args[..] {
+        println!("mph {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     let done = dispatch(&args).await;

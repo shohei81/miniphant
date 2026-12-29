@@ -24,6 +24,7 @@ const USAGE: &str = "usage: mphd [command]
   terminals stop [--yes]                        end every session on this machine, with the programs running in them
   awake [agents|plugged-in|never]               show when this computer is kept awake, or choose: while an agent works or waits for you, whenever it is plugged in, or never
   reach [--json]                                show where devices of other machines find this one
+  --version                                     tell which version of the hub this is
 
 Sessions outlive the hub: stopping or updating it leaves their programs
 running, and the next hub shows them again.";
@@ -80,6 +81,10 @@ async fn main() -> Result<()> {
     // a failure, and before anything is read or written.
     if args.first() == Some(&"help") || args.iter().any(|a| matches!(*a, "--help" | "-h")) {
         println!("{USAGE}");
+        return Ok(());
+    }
+    if let ["--version" | "-V" | "version"] = args[..] {
+        println!("mphd {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // Before the home is found, which creates it: the doctor only looks.

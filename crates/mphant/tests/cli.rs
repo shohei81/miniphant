@@ -78,6 +78,22 @@ fn misused(home: &Home, args: &[&str]) -> String {
 }
 
 #[test]
+fn the_version_is_told_without_a_hub_and_nothing_written() {
+    let home = Home::new("version");
+    for asked in ["--version", "-V", "version"] {
+        let output = home.run(&[asked]);
+        assert!(output.status.success(), "{asked}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            concat!("mph ", env!("CARGO_PKG_VERSION"), "\n")
+        );
+    }
+    assert!(!home.mphant().exists(), "wrote to the home");
+    let said = misused(&home, &["--version", "3"]);
+    assert!(said.starts_with("mph --version: unexpected `3`"), "{said}");
+}
+
+#[test]
 fn a_misused_listing_shows_its_own_usage_and_why() {
     let home = Home::new("misuse-lists");
     for command in ["status", "sessions", "inbox", "notices", "usage"] {
