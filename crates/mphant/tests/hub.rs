@@ -389,6 +389,34 @@ async fn without_a_link_the_hub_beside_it_gives_the_login() {
     let done = log_in();
     assert!(done.status.success(), "{done:?}");
     assert_eq!(home.json(&["sessions", "--json"])["machine"], "testbox");
+
+    // One the hub knows no more is replaced on the way, whichever command it was.
+    let unknown = login.replace(login.rsplit('.').next().unwrap(), &"00".repeat(32));
+    assert_ne!(unknown, login);
+    for command in [&["sessions", "--json"][..], &["doctor"]] {
+        std::fs::write(&kept, &unknown).unwrap();
+        let mut mph = Process::new(bin.join("mph"));
+        mph.args(command)
+            .env("MPHANT_HOME", home.0.join("client"))
+            .stdin(Stdio::null());
+        let done = home.finish(mph);
+        assert!(done.status.success(), "{command:?}: {done:?}");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), login);
+    }
+
+    // It says why when that hub gives none.
+    std::fs::write(&kept, &unknown).unwrap();
+    mphd(&json!({"problem": "the hub does not start"}).to_string());
+    let mut mph = Process::new(bin.join("mph"));
+    mph.arg("sessions")
+        .env("MPHANT_HOME", home.0.join("client"))
+        .stdin(Stdio::null());
+    let failed = home.finish(mph);
+    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(failed.stderr).unwrap(),
+        "mph: the hub on this machine does not know this device any more: the hub does not start\n"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

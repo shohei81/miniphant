@@ -9,7 +9,7 @@ use std::process::Command as Process;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
-use mphant_client::{Connection, Device, DeviceKey};
+use mphant_client::{Connection, Device, DeviceKey, Error};
 use mphant_protocol::login::{Invitation, Login, Reach};
 use mphant_protocol::{DeviceKind, hex};
 
@@ -108,11 +108,40 @@ pub fn login() -> Result<(Login, Option<Arc<Device>>)> {
     Ok((login, device))
 }
 
-pub async fn connect() -> Result<Connection> {
+/// Another login in place of `login`, which the hub on this machine does not
+/// know any more, e.g. since it was removed from its devices: whoever may run
+/// that hub may have one. None when the hub is on another machine.
+pub fn renew(login: &Login) -> Result<Option<Login>> {
+    if !matches!(login.reach, Reach::Local(_)) {
+        return Ok(None);
+    }
+    let login = here().context("the hub on this machine does not know this device any more")?;
+    store(&login)?;
+    Ok(Some(login))
+}
+
+/// Speaks to the hub, or tells why it cannot, with the login used for it.
+pub async fn open() -> Result<(Login, Result<Connection, Error>)> {
     let (login, device) = login()?;
-    let hub = Connection::open(&login, device.as_ref())
-        .await
-        .with_context(|| place(&login))?;
+    let hub = Connection::open(&login, device.as_ref()).await;
+    if let Err(Error::Rejected) = hub
+        && let Some(login) = renew(&login)?
+    {
+        let hub = Connection::open(&login, None).await;
+        return Ok((login, hub));
+    }
+    Ok((login, hub))
+}
+
+pub async fn connect() -> Result<Connection> {
+    let (login, hub) = open().await?;
+    let hub = match hub {
+        Err(Error::Rejected) if matches!(login.reach, Reach::Peer(_)) => bail!(
+            "run `mphd pair` on the other machine and `mph login <link>` here: \
+             its hub does not know this device any more"
+        ),
+        hub => hub.with_context(|| place(&login))?,
+    };
     // The hub says where to find it next time.
     if *hub.login() != login {
         store(hub.login())?;

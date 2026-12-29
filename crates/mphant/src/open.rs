@@ -6,8 +6,8 @@ use std::io::IsTerminal;
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail};
-use mphant_client::replies;
-use mphant_client::tty::{self, Ended};
+use mphant_client::tty::{self, AttachError, Ended};
+use mphant_client::{Error, replies};
 use mphant_protocol::{Command, NewSession, NewWorktree};
 
 use crate::explain::misuse;
@@ -164,10 +164,13 @@ async fn show(session: &str) -> Result<()> {
     // Shown while it fails, a complaint would only spoil the screen; the next
     // command says the same.
     let store = |login| drop(login::store(&login));
-    let ended = tty::attach(login, device, session.to_owned(), store)
-        .await
-        .context(place)?;
-    match ended {
+    let mut ended = tty::attach(login.clone(), device, session.to_owned(), store).await;
+    if let Err(AttachError::Hub(Error::Rejected)) = ended
+        && let Some(login) = login::renew(&login)?
+    {
+        ended = tty::attach(login, None, session.to_owned(), store).await;
+    }
+    match ended.context(place)? {
         Ended::Detached => eprintln!("[left session {session}, which goes on]"),
         Ended::Closed(None) => eprintln!("[session {session} ended]"),
         Ended::Closed(Some(reason)) => bail!("session {session}: {reason}"),
