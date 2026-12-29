@@ -67,6 +67,17 @@ table {
   margin: 0;
 }
 
+/* Japanese lines break between phrases where the browser knows them. */
+body:lang(ja) {
+  line-break: strict;
+  word-break: auto-phrase;
+}
+
+:is(h1, h2, h3, .lead):lang(ja) {
+  letter-spacing: normal;
+  text-wrap: balance;
+}
+
 code {
   font: .88em var(--mono);
 }
@@ -367,12 +378,6 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-/* Japanese lines break between phrases where the browser knows them. */
-.policy:lang(ja) {
-  line-break: strict;
-  word-break: auto-phrase;
-}
-
 /* ---------- download ---------- */
 #download {
   scroll-margin-top: 16px;
@@ -434,6 +439,10 @@ kbd {
 
   .bar {
     padding: 16px 20px;
+  }
+
+  .bar nav {
+    gap: 8px 16px;
   }
 
   .hero {
