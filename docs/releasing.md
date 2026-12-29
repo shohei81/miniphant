@@ -175,6 +175,15 @@ ad-hoc signed version for another app and asks for its permissions again.
    - The Flatpaks: `packaging/linux/test/try.sh` and
      `packaging/linux/test/flatpak-x86_64.sh` ([packaging.md](packaging.md)).
 
+11. **Google Play.** Its testers get the version by the bundle of step 5. In the Play
+    Console: *Testing › Closed testing*, the track *Alpha*, *Create new release*, with the
+    bundle and what changed for a phone's user, in English and Japanese, each in at most
+    500 characters. *Save* sends nothing yet: that is *Submit for review* in the *Publishing
+    overview*. The first review took nine minutes, and Google says up to a week. Whatever
+    is sent during a review may start it anew, so send everything at once. *Internal
+    testing* needs no review, for a look on a phone before the testers get it; whoever is
+    in that test has to leave it to count in the other.
+
 ## With the versions before
 
 Google Play updates phones by itself, and nobody updates a phone and a computer at
