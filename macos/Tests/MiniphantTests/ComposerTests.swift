@@ -444,3 +444,11 @@ func aDraftStaysWhereItWasScrolledUntilItChanges(insert: Bool) async throws {
     #expect(ChoiceRow.read("1M context (recommended) for this") == ("1M context  for this", true))
     #expect(ChoiceRow.read("Yes, and don't ask again") == ("Yes, and don't ask again", false))
 }
+
+/// SwiftUI hides what a sheet covers, and may leave it so when the sheet is gone.
+@MainActor
+@Test func theFieldIsFoundByVoiceOver() {
+    let scroll = ComposerScroll()
+    scroll.setAccessibilityChildren(nil)
+    #expect(scroll.accessibilityChildren()?.first as? ComposerText === scroll.text)
+}

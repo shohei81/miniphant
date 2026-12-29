@@ -36,6 +36,10 @@ struct ComposerField: NSViewRepresentable {
 final class ComposerScroll: NSScrollView {
     let text = ComposerText()
 
+    /// SwiftUI takes them away while a sheet covers the window, and does not always
+    /// bring them back. VoiceOver and dictation find the field by them.
+    override func accessibilityChildren() -> [Any]? { [text] }
+
     init() {
         super.init(frame: .zero)
         drawsBackground = false
