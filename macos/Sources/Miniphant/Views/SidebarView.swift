@@ -354,7 +354,7 @@ private struct SessionRow: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [session.id, row.name, session.agent ?? lang.t("shell", "シェル"), detail]
+            [row.number, row.name, session.agent ?? lang.t("shell", "シェル"), detail]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
         )
         .accessibilityValue(
