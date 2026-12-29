@@ -14,8 +14,9 @@ pub fn app_page(japanese: bool) -> &'static str {
 
 /// Installs Tailscale as its makers say.
 const INSTALL: &str = "if command -v curl >/dev/null; then curl -fsSL https://tailscale.com/install.sh; else wget -qO- https://tailscale.com/install.sh; fi | sh && ";
-/// Signs in, as root where there is no `sudo`: `$1` is what to do next.
-const SIGN_IN: &str = r#"if [ "$(id -u)" = 0 ]; then tailscale up; else sudo tailscale up; fi && printf "\n%s\n" "$1""#;
+/// Signs in, as root where there is no `sudo`: `$1` is what to do now, as the
+/// installer ends with telling the user to run this himself, and `$2` what comes next.
+const SIGN_IN: &str = r#"printf "\n%s\n\n" "$1" && if [ "$(id -u)" = 0 ]; then tailscale up; else sudo tailscale up; fi && printf "\n%s\n" "$2""#;
 
 /// What the app knows of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -177,12 +178,18 @@ pub fn shell_command(help: AnywhereHelp, japanese: bool) -> Option<String> {
         AnywhereHelp::SignIn => "",
         AnywhereHelp::AddPhone | AnywhereHelp::Code => return None,
     };
-    let next = if japanese {
-        "次はスマートフォンです。設定 › デバイス › どこからでも使う"
+    let (now, next) = if japanese {
+        (
+            "Tailscaleにサインインしています。下にリンクが出たら、開いてください。",
+            "次はスマートフォンです。設定 › デバイス › どこからでも使う",
+        )
     } else {
-        "Now the phone: Settings › Devices › Use from anywhere"
+        (
+            "Signing in to Tailscale. When a link appears below, open it.",
+            "Now the phone: Settings › Devices › Use from anywhere",
+        )
     };
-    Some(format!("sh -c '{first}{SIGN_IN}' sh '{next}'"))
+    Some(format!("sh -c '{first}{SIGN_IN}' sh '{now}' '{next}'"))
 }
 
 /// Under the code that lets a device in: from where it reaches the machine,
@@ -266,13 +273,47 @@ mod tests {
             for help in [AnywhereHelp::Install, AnywhereHelp::SignIn] {
                 let command = shell_command(help, japanese).unwrap();
                 let quoted = command.matches('\'').count();
-                assert_eq!(quoted, 4, "{command}");
+                assert_eq!(quoted, 6, "{command}");
                 let reads = std::process::Command::new("sh")
                     .args(["-n", "-c", &command])
                     .status();
                 assert!(reads.unwrap().success(), "{command}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signing_in_says_what_to_do_before_the_link_and_after_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = std::env::temp_dir().join(format!("mphant-sign-in-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, does) in [
+            ("sudo", "exec \"$@\""),
+            ("tailscale", "echo the link"),
+            // An installer that fails.
+            ("curl", "echo exit 3"),
+        ] {
+            let file = bin.join(name);
+            std::fs::write(&file, format!("#!/bin/sh\n{does}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let says = |help| {
+            let ran = std::process::Command::new("sh")
+                .args(["-c", &shell_command(help, false).unwrap()])
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .unwrap();
+            String::from_utf8(ran.stdout).unwrap()
+        };
+        let (failed, said) = (says(AnywhereHelp::Install), says(AnywhereHelp::SignIn));
+        std::fs::remove_dir_all(&bin).unwrap();
+        assert_eq!(failed, "", "no sign-in without Tailscale");
+        let lines: Vec<_> = said.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 3, "{said}");
+        assert!(lines[0].starts_with("Signing in to Tailscale."), "{said}");
+        assert_eq!(lines[1], "the link");
+        assert!(lines[2].starts_with("Now the phone:"), "{said}");
     }
 
     #[test]
