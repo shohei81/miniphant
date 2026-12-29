@@ -160,9 +160,9 @@ impl QuestionCard {
         let approves = card.kind == QuestionKind::Approval;
         set_class(&self.icon, "attention", approves);
         let title = card.title.as_deref().unwrap_or(if approves {
-            tr("May the agent do this?", "実行してよいですか？")
+            tr("Permission", "許可の確認")
         } else {
-            tr("The agent asks", "エージェントからの質問")
+            tr("Question", "質問")
         });
         self.title.set_text(title);
         self.whole.set_visible(card.cut);
