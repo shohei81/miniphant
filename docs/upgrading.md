@@ -33,6 +33,9 @@ computer where the session runs and on the device you use:
 A phone or computer with 0.1.12 or earlier that you let in with a code of a newer one gets
 that one computer. Update it first, or use a code of each of your other computers too.
 
+A phone or computer with 0.1.18 or earlier does not find a Mac over SSH where the app of
+0.1.19 or later runs. Update it first, or let it in with a code.
+
 Anything before 0.1.9 is updated on both ends, as said below.
 
 ## From 0.1.8 to 0.1.18, on a Mac
