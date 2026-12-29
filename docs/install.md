@@ -142,7 +142,13 @@ are logged out: `loginctl enable-linger $USER`.
 
 ## On Android
 
-Download the APK on the phone and open it:
+**From Google Play, as a tester.** [Join the testers' group](https://groups.google.com/g/miniphant-testers),
+then [become a tester](https://play.google.com/apps/testing/dev.miniphant.app) with the same
+Google account, and install it from there; the store may take some minutes to show it to
+you. Google Play keeps it up to date. Only after 12 people have stayed in the test for 14
+days may it be opened to everybody, so this helps, too.
+
+**Or the APK**, without an account. Download it on the phone and open it:
 [Miniphant-0.1.18.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.18/Miniphant-0.1.18.apk)
 (the [landing page](https://shohei81.github.io/miniphant/#download) has a
 QR code for it). Android asks you to allow installing apps from your
@@ -150,8 +156,8 @@ browser; allow it for this install. Google Play Protect may add that it has not
 seen this app before: choose **Scan app**, then **Install**. It needs Android 8 or
 later.
 
-From then on the app follows your machines: when one of them has a newer
-Miniphant, the app offers it at the top of its home screen. The first time you
+From then on this app follows your machines: when one of them has a newer
+Miniphant, it offers that at the top of its home screen. The first time you
 tap Update, Android asks whether Miniphant may install apps; allow it, and agree
 if Android or Play Protect asks about the update. When it stops on the way, the
 card says at which step, and has the button that goes on from there. After that

@@ -95,7 +95,7 @@ folder.
 | --- | --- |
 | With Homebrew | `brew trust --tap shohei81/tap`<br>`brew install --cask shohei81/tap/miniphant-app` |
 | On a server, the hub alone | `curl -fsSL https://shohei81.github.io/miniphant/install.sh \| sh -s -- --no-app` |
-| Android 8 or later | [Scan the code for the APK](https://shohei81.github.io/miniphant/#download); Google Play comes soon |
+| Android 8 or later | [Google Play, as a tester, or the APK](https://shohei81.github.io/miniphant/#phone) |
 | iPhone | For those who build it: [with Xcode](ios/README.md) |
 
 **Add a phone** in the sidebar shows a code that lets your phone in, and *Add a machine*

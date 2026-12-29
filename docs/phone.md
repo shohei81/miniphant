@@ -45,7 +45,7 @@ The phone apps are made for touch, and have the sessions of all your machines.
 
 ## Getting it
 
-- **Android** 8 or later: [the APK](https://shohei81.github.io/miniphant/#download).
+- **Android** 8 or later: [Google Play, as a tester, or the APK](install.md#on-android).
   From then on it follows your machines and updates itself
   ([more](install.md#on-android)).
 - **iPhone**: [build it with Xcode](../ios/README.md).
