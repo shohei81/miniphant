@@ -166,8 +166,8 @@ private struct Shell: View {
         .disabled(covered)
         .accessibilityHidden(covered)
         .overlay {
+            Scrim(shown: sheet != nil) { desk.click(.away) }
             if case .invite(let invite) = sheet {
-                Scrim { desk.click(.away) }
                 GeometryReader { window in
                     InviteSheetView(
                         sheet: invite,
@@ -179,7 +179,6 @@ private struct Shell: View {
                 .ignoresSafeArea()
             }
             if case .end(let ending) = sheet {
-                Scrim { desk.click(.away) }
                 AskCardView(card: ending, move: cardMove) {
                     desk.click(.sheet(action: .close))
                 } answer: {
@@ -205,9 +204,9 @@ private struct Shell: View {
             }
         }
         .overlay {
+            // It is answered, not put away.
+            Scrim(shown: asked) {}
             if let request {
-                // It is answered, not put away.
-                Scrim {}
                 RequestCardView(card: request, move: cardMove) { answer in
                     // To the request the button was drawn for.
                     desk.click(.request(hub: request.hub, id: request.id, answer: answer))
@@ -215,7 +214,6 @@ private struct Shell: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
             } else if let asks {
-                Scrim {}
                 AskCardView(card: asks, move: cardMove) { desk.click(.answer(index: UInt32($0))) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
@@ -306,8 +304,11 @@ private struct ShowSidebarButton: View {
     }
 }
 
-/// The dark over what lies under a sheet, which takes the clicks beside it.
+/// The dark over what lies under a sheet, which takes the clicks beside it. Over the
+/// windows it is always there, shown or not: after the sheet that lets a phone in,
+/// SwiftUI kept the clicks from the windows for one that was removed.
 struct Scrim: View {
+    var shown = true
     let onAway: () -> Void
     @Environment(\.theme) private var theme
 
@@ -316,6 +317,8 @@ struct Scrim: View {
             .ignoresSafeArea()
             .contentShape(Rectangle())
             .onTapGesture(perform: onAway)
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
             .accessibilityHidden(true)
     }
 }
