@@ -818,8 +818,10 @@ impl Connection {
             Command::RevokeDevice { name } => {
                 let by = self.device.login();
                 let by = by.map_or(Revoker::Here, Revoker::Device);
+                let remover = self.device.name.clone();
                 let revoke = move |hub: &Hub| {
                     let lost = devices::revoke(&hub.config.home, &name, by)?;
+                    eprintln!("mphd: {remover} removed {name} from the devices");
                     if !lost.is_empty() {
                         eprintln!("mphd: with {name}, these are out: {}", lost.join(", "));
                     }
