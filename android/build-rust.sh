@@ -68,12 +68,15 @@ for abi in $abis; do
     ndk_targets="$ndk_targets --target $abi"
 done
 # Only the dynamic library, as Cargo optimises no library as a whole that other
-# crates may use, and for size.
-export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+# crates may use, and for size. The names of its functions stay in: Gradle takes
+# them out, and puts them beside the app in the bundle for Google Play, which
+# finds them by the build ID.
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 # shellcheck disable=SC2086
 cargo ndk $ndk_targets --platform "$min_sdk" \
     --output-dir "$jni_libs" \
     rustc --manifest-path "$repo/Cargo.toml" --package mphant-ffi \
-    --lib --crate-type cdylib --no-default-features --features mobile --release
+    --lib --crate-type cdylib --no-default-features --features mobile --release \
+    -- -C link-arg=-Wl,--build-id
 
 "$android/build-bindings.sh"

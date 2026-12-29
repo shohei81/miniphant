@@ -47,6 +47,8 @@ android {
         // devices it cannot run on.
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+            // For the crash reports in the Play Console; no phone downloads them.
+            debugSymbolLevel = "SYMBOL_TABLE"
         }
     }
 
@@ -107,21 +109,22 @@ android {
         compose = true
     }
 
-    packaging {
-        jniLibs {
-            // build-rust.sh already strips the client core, by far the
-            // largest library. Stripping the rest would save a few kilobytes
-            // and make the build depend on an NDK installed where Gradle
-            // looks for one.
-            keepDebugSymbols += "**/*.so"
-        }
-    }
-
     sourceSets {
         getByName("main") {
             // UniFFI bindings written by build-rust.sh.
             kotlin.directories += "src/bindings/kotlin"
         }
+    }
+}
+
+androidComponents {
+    finalizeDsl { app ->
+        // Strips the libraries: the newest NDK, which build-rust.sh takes as well.
+        val installed = sdkComponents.sdkDirectory.get().dir("ndk").asFile.list().orEmpty()
+        val version = compareBy<List<Int>>({ it[0] }, { it[1] }, { it[2] })
+        installed.filter { it.matches(Regex("""\d+\.\d+\.\d+""")) }
+            .maxWithOrNull(compareBy(version) { it.split('.').map(String::toInt) })
+            ?.let { app.ndkVersion = it }
     }
 }
 

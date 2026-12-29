@@ -74,6 +74,13 @@ if $play; then
     for abi in arm64-v8a x86_64; do
         [ -f "$work/play/base/lib/$abi/libmphant_ffi.so" ] && ok "client core for $abi" ||
             bad "no lib/$abi/libmphant_ffi.so"
+        # What makes the crash reports in the Play Console readable, and nothing for a phone to download.
+        [ -s "$work/play/BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi/libmphant_ffi.so.sym" ] &&
+            ok "names of its functions for $abi" || bad "no names of the client core's functions for $abi"
+        if command -v readelf >/dev/null; then
+            readelf -SW "$work/play/base/lib/$abi/libmphant_ffi.so" | grep -qF .symtab &&
+                bad "phones would download those names for $abi" || ok "phones download it without them"
+        fi
     done
     # Phones with 16 KB pages load only libraries whose segments lie on such pages.
     if command -v readelf >/dev/null; then

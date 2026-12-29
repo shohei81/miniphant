@@ -284,7 +284,9 @@ numbers, so that a phone can go from one to the other and keeps its pairings:
 - `apk` is the file on GitHub. It updates itself (below).
 - `play` is the bundle for Google Play, which updates it and forbids an app to do
   so itself. What fetches and installs an update is in `android/app/src/apk` and
-  not in this one, nor are its two permissions.
+  not in this one, nor are its two permissions. It carries the names of the client
+  core's functions, with which the Play Console makes a crash readable; phones do
+  not download them.
 
 `./gradlew assembleApkRelease bundlePlayRelease` signs with the key in `MPH_ANDROID_KEYSTORE`
 (a keystore file) and `MPH_ANDROID_KEYSTORE_PASSWORD`, with
