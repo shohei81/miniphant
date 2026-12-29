@@ -44,7 +44,9 @@ const FOLDERS: &[(&str, &str)] = &[
 const SCRIPT_LABEL: &str = "dev.miniphant.hub";
 /// The launch agent the Mac app writes: in `LaunchAgents` when the hub
 /// starts at login, in the app's support directory when it does not.
-const APP_LABEL: &str = "dev.miniphant.app.hub";
+const APP_LABEL: &str = "dev.miniphant.Miniphant.hub";
+/// The same up to 0.1.18, and until the app is opened after its update.
+const EARLIER_APP_LABEL: &str = "dev.miniphant.app.hub";
 /// The systemd user unit `packaging/install.sh` writes.
 const UNIT: &str = "mphd.service";
 
@@ -136,7 +138,7 @@ impl Service {
         let dir = dir.display();
         let file = self.path_from.display();
         match (self.manager, self.name) {
-            (Manager::Launchd, APP_LABEL) => format!(
+            (Manager::Launchd, APP_LABEL | EARLIER_APP_LABEL) => format!(
                 "put {dir} on PATH in your login shell's profile, then quit and reopen Miniphant and stop and start its hub: the app writes the agent's PATH from your login shell's"
             ),
             (Manager::Launchd, label) => format!(
@@ -505,15 +507,12 @@ fn service_warnings(services: &[Service], program: &str, found: &Path) -> Vec<Wa
 /// unit of `install.sh`. Only read.
 fn services(home: &Path, xdg_config_home: Option<&Path>) -> Vec<Service> {
     let agents = home.join("Library/LaunchAgents");
-    let launchd = [
-        (SCRIPT_LABEL, agents.join(format!("{SCRIPT_LABEL}.plist"))),
-        (APP_LABEL, agents.join(format!("{APP_LABEL}.plist"))),
-        (
-            APP_LABEL,
-            home.join("Library/Application Support/dev.miniphant.app")
-                .join(format!("{APP_LABEL}.plist")),
-        ),
-    ];
+    let mut launchd = vec![(SCRIPT_LABEL, agents.join(format!("{SCRIPT_LABEL}.plist")))];
+    for label in [APP_LABEL, EARLIER_APP_LABEL] {
+        let app = label.trim_end_matches(".hub");
+        let support = home.join("Library/Application Support").join(app);
+        launchd.extend([&agents, &support].map(|at| (label, at.join(format!("{label}.plist")))));
+    }
     let mut found = Vec::new();
     for (label, file) in launchd {
         let (path, problem) = match std::fs::read(&file) {
@@ -1016,7 +1015,9 @@ mod tests {
             &agent(SCRIPT_LABEL, Some("/opt/a&amp;b:/usr/bin")),
         );
         write(
-            &home.join("Library/Application Support/dev.miniphant.app/dev.miniphant.app.hub.plist"),
+            &home.join(
+                "Library/Application Support/dev.miniphant.Miniphant/dev.miniphant.Miniphant.hub.plist",
+            ),
             &agent(APP_LABEL, None),
         );
         // In the home's .config, which XDG_CONFIG_HOME moves elsewhere.
@@ -1085,7 +1086,7 @@ mod tests {
         );
         write(
             &home.join("Library/LaunchAgents/dev.miniphant.app.hub.plist"),
-            &agent(APP_LABEL, None),
+            &agent(EARLIER_APP_LABEL, None),
         );
         let unit = home.join(".config/systemd/user/mphd.service");
         write(&unit, "[Service]\nExecStart=/bin/mphd\n");

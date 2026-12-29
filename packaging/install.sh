@@ -281,7 +281,9 @@ esac
 
 # What went wrong without keeping the rest from being installed.
 failed=
-app_agent=$HOME/Library/LaunchAgents/dev.miniphant.app.hub.plist
+app_agent=$HOME/Library/LaunchAgents/dev.miniphant.Miniphant.hub.plist
+# The same up to 0.1.18, and until the app is opened after its update.
+earlier_app_agent=$HOME/Library/LaunchAgents/dev.miniphant.app.hub.plist
 if [ -z "$service" ]; then
     if [ $os = macos ] && [ "$app" = yes ]; then
         service=no
@@ -291,7 +293,7 @@ if [ -z "$service" ]; then
 fi
 
 launch_agent() {
-    if [ -e "$app_agent" ]; then
+    if [ -e "$app_agent" ] || [ -e "$earlier_app_agent" ]; then
         say "The Miniphant app already runs a hub on this Mac; not starting a second one."
         return 0
     fi

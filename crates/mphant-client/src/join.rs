@@ -58,6 +58,8 @@ const LOGIN: &str = concat!(
 const JOIN: &str = concat!(
     r#"unset MPHANT_RUN MPHANT_FOR MPHANT_KIND; "#,
     r#"for dir in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin "#,
+    r#""$HOME/Library/Application Support/dev.miniphant.Miniphant/bin" "#,
+    // Up to 0.1.18, and until the Mac app is opened after its update.
     r#""$HOME/Library/Application Support/dev.miniphant.app/bin"; do PATH="$PATH:$dir"; done; "#,
     r#"export PATH; "#,
     r#"if command -v mphd >/dev/null 2>&1; then exec mphd join --name "$1" --kind "$2"; fi; "#,
