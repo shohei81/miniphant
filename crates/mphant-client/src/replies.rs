@@ -14,11 +14,11 @@ use mphant_protocol::login::Address;
 use mphant_protocol::{
     AgentCommand, Awake, AwakeWhen, ChatMessage, Command, Conversation, DeviceInfo, DiffTurn,
     FileBody, FileDiff, FileEntry, FolderEntry, FoundConversation, Harness, KnownFolder,
-    NewSession, Question, ServerMessage, SetUpStep, Subagent, TextMatch, Viewport, Why,
+    NewSession, Page, Question, ServerMessage, SetUpStep, Subagent, TextMatch, Viewport, Why,
 };
 
 use crate::usage::UsageAnswer;
-use crate::{Client, Error, Result};
+use crate::{Client, Error, Result, tunnel};
 
 /// What sessions can be started with, from [`Client::start_options`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +236,7 @@ pub type Reply<T> = Result<std::result::Result<T, Refusal>>;
 /// So also for what it would only not see in one it knows.
 pub(crate) fn too_old(protocol: u32, command: &Command) -> Option<ServerMessage> {
     let since = match command {
+        Command::Pages { .. } => tunnel::SINCE,
         Command::Awake { .. } | Command::FindFolders { .. } => 23,
         Command::Diagnostics => 21,
         Command::Conversations { .. }
@@ -530,6 +531,13 @@ impl Client {
         devices(self.call(Command::Devices).await?)
     }
 
+    /// What programs of the user serve as web pages on the hub's machine, all or
+    /// for `session`: see [`Command::Pages`]. [`Client::page_door`] leads there.
+    pub async fn pages(&self, session: Option<String>) -> Reply<Vec<Page>> {
+        let known = false;
+        pages(self.call(Command::Pages { session, known }).await?)
+    }
+
     /// When the hub keeps its computer awake, from now on if `when` says so, and
     /// what it does now.
     pub async fn awake(&self, when: Option<AwakeWhen>) -> Reply<Awake> {
@@ -676,6 +684,14 @@ pub fn diagnostics(answer: ServerMessage) -> Reply<Diagnostics> {
 pub fn devices(answer: ServerMessage) -> Reply<Vec<DeviceInfo>> {
     read(answer, "the devices", |answer| match answer {
         ServerMessage::Devices { devices, .. } => Ok(devices),
+        other => Err(Box::new(other)),
+    })
+}
+
+/// The answer to [`Command::Pages`].
+pub fn pages(answer: ServerMessage) -> Reply<Vec<Page>> {
+    read(answer, "pages", |answer| match answer {
+        ServerMessage::Pages { pages, .. } => Ok(pages),
         other => Err(Box::new(other)),
     })
 }

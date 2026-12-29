@@ -4,8 +4,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::mem;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
@@ -15,23 +15,25 @@ use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
     AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, MeantFor,
-    PROMPT_KEY_LASTS, ServerMessage, Session, Viewport, Why,
+    PROMPT_KEY_LASTS, Part, ServerMessage, Session, Viewport, Why,
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::diagnostics::HubLink;
 #[cfg(all(unix, feature = "openssh"))]
 use crate::hosts;
 use crate::introduce::Handed;
 use crate::outbox::Outbox;
+use crate::pages::{DoorWay, PageDoor};
 use crate::peer::{Device, Pulse};
 use crate::prompts::{self, New, PromptSink, Prompts};
 use crate::replies::{HubBook, Refusal, Reply};
 #[cfg(feature = "ssh")]
 use crate::ssh;
 use crate::terminals::{self, Line, Terminal, TerminalSink, Terminals, What, number};
+use crate::tunnel::{self, Tunnel, Tunnels};
 use crate::{Connection, Error, Received, Result, Route, Sink, introduce, moved};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -184,7 +186,15 @@ pub trait Observer: Send + Sync + 'static {
 }
 
 type Answer = oneshot::Sender<Result<ServerMessage>>;
-type Downloaded = oneshot::Sender<Reply<Vec<u8>>>;
+type Downloaded = oneshot::Sender<Reply<FilePart>>;
+
+/// A file from the hub's machine, or a part of one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FilePart {
+    pub bytes: Vec<u8>,
+    /// How long the whole file is.
+    pub whole: u64,
+}
 
 /// What the client's handles ask of its background task.
 pub(crate) enum Ask {
@@ -198,8 +208,11 @@ pub(crate) enum Ask {
     Download {
         session: String,
         path: String,
+        part: Option<Part>,
         answer: Downloaded,
     },
+    /// Of the connection to a program on this channel.
+    Tunnel(u32, tunnel::Does),
     /// Whether the hub is to be visible because of this device.
     Visible(bool),
     Prompt(prompts::What),
@@ -215,6 +228,11 @@ pub struct Client {
     asks: mpsc::UnboundedSender<Ask>,
     shared: Arc<Shared>,
     next_terminal: AtomicU64,
+    /// The channels of connections to programs have the upper half of the
+    /// numbers to themselves, as they are given here.
+    next_tunnel: AtomicU32,
+    /// The ways to the machine's pages that somebody has, by [`DoorWay`].
+    doors: Mutex<HashMap<DoorWay, Weak<PageDoor>>>,
     /// The certificate it accepts of its hub.
     fingerprint: [u8; 32],
     task: JoinHandle<()>,
@@ -224,6 +242,8 @@ pub struct Client {
 struct Shared {
     retry_now: Notify,
     route: Mutex<Option<Route>>,
+    /// The hub, while there is a connection.
+    up: watch::Sender<Option<Up>>,
     /// The connection there is, and those there were.
     link: Mutex<HubLink>,
     /// The tickets devices were paired with.
@@ -233,6 +253,14 @@ struct Shared {
     /// What the user's devices are kept in step by.
     news: Mutex<Newsroom>,
     agents: Mutex<Agents>,
+}
+
+/// A hub that is connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Up {
+    pub protocol: u32,
+    pub control: bool,
+    pub route: Route,
 }
 
 /// What happens on the connection to a hub that concerns the user's devices.
@@ -415,6 +443,7 @@ impl Client {
         let shared = Arc::new(Shared {
             retry_now: Notify::new(),
             route: Mutex::new(None),
+            up: watch::Sender::new(None),
             link: Mutex::default(),
             tickets: broadcast::Sender::new(32),
             shown: Default::default(),
@@ -437,6 +466,8 @@ impl Client {
             asks,
             shared,
             next_terminal: AtomicU64::new(0),
+            next_tunnel: AtomicU32::new(0),
+            doors: Mutex::default(),
             fingerprint,
             task,
         }
@@ -512,7 +543,8 @@ impl Client {
     /// minutes later. Only prompts wait, where the user sees them and can take
     /// them back: [`send_prompt`](Self::send_prompt). The commands that name a
     /// channel have methods of their own: [`attach`](Self::attach),
-    /// [`upload`](Self::upload) and [`download`](Self::download).
+    /// [`upload`](Self::upload), [`download`](Self::download) and
+    /// [`tunnel`](Self::tunnel).
     pub async fn call(&self, command: Command) -> Result<ServerMessage> {
         let meant_for = self.shared.agents().meant_by(&command);
         self.ask(|answer| Ask::Command(command, meant_for, answer))
@@ -600,12 +632,64 @@ impl Client {
     /// Reads a file of the session's working folder as it is, `path`
     /// relative to it or, with control access, absolute.
     pub async fn download(&self, session: String, path: String) -> Reply<Vec<u8>> {
+        let whole = self.ask(|answer| Ask::Download {
+            session,
+            path,
+            part: None,
+            answer,
+        });
+        Ok(whole.await?.map(|file| file.bytes))
+    }
+
+    /// Reads a part of such a file, which may be of any size.
+    pub(crate) async fn download_part(
+        &self,
+        session: String,
+        path: String,
+        part: Part,
+    ) -> Reply<FilePart> {
         self.ask(|answer| Ask::Download {
             session,
             path,
+            part: Some(part),
             answer,
         })
         .await
+    }
+
+    /// Connects to a program on the hub's machine that listens on `port` of its
+    /// loopback: see [`Command::Connect`].
+    pub fn tunnel(&self, port: u16) -> Tunnel {
+        let next = self.next_tunnel.fetch_add(1, Ordering::Relaxed);
+        tunnel::open(port, next | 1 << 31, self.asks.clone())
+    }
+
+    /// Leads a web view of this device to the machine's pages. All that ask for
+    /// the same way share one; it closes when the last one lets it go. Must be
+    /// called inside a Tokio runtime.
+    pub fn page_door(self: &Arc<Self>, way: DoorWay) -> Arc<PageDoor> {
+        let mut doors = self.doors.lock().expect("doors lock");
+        if let Some(door) = doors.get(&way).and_then(Weak::upgrade) {
+            return door;
+        }
+        let door = Arc::new(PageDoor::new(self, way));
+        doors.insert(way, Arc::downgrade(&door));
+        door
+    }
+
+    /// The hub once there is a connection, now or soon.
+    pub(crate) async fn up(&self) -> Result<Up> {
+        const SOON: Duration = Duration::from_secs(10);
+        let mut up = self.shared.up.subscribe();
+        let there = timeout(SOON, up.wait_for(Option::is_some)).await;
+        let there = there.ok().and_then(|there| *there.ok()?);
+        there.ok_or_else(|| Error::Closed("try again once it is back".into()))
+    }
+
+    /// Comes back once this client is gone. Does not keep it.
+    pub(crate) fn gone(&self) -> impl Future<Output = ()> + Send + use<> {
+        let asks = self.asks.clone();
+        async move { asks.closed().await }
     }
 
     /// Lets other machines on the local network see the hub's and ask to be
@@ -676,7 +760,8 @@ fn refuse(ask: Ask, lasting: &mut Lasting, observer: &dyn Observer) {
         Ask::Visible(on) => lasting.visible = on,
         Ask::Prompt(what) => lasting.prompts.ask(what),
         Ask::Terminal(key, what) => lasting.terminals.ask::<Sink>(key, what, None),
-        Ask::Ping(_) => {}
+        // Dropped, it is broken.
+        Ask::Tunnel(..) | Ask::Ping(_) => {}
         Ask::LookAt(address) => {
             if moved(&mut lasting.login, address) {
                 observer.login_changed(lasting.login.clone());
@@ -822,6 +907,11 @@ async fn run(
             Ok(hub) => {
                 // Before, so that an app that hears it is connected can ask how.
                 *shared.route.lock().expect("route lock") = Some(hub.route());
+                shared.up.send_replace(Some(Up {
+                    protocol: hub.protocol(),
+                    control: hub.control(),
+                    route: hub.route(),
+                }));
                 shared.link().connected(&hub);
                 observer.route_changed(hub.route());
                 observer.status_changed(Status::Connected);
@@ -848,6 +938,7 @@ async fn run(
                     observer.asked(None);
                 }
                 *shared.route.lock().expect("route lock") = None;
+                shared.up.send_replace(None);
                 shared.tell(News::Away);
                 ended
             }
@@ -946,8 +1037,10 @@ impl Uploads {
 struct Download {
     request: u64,
     answer: Downloaded,
-    /// How long it is, once the hub said.
+    /// How much of it comes, once the hub said.
     size: Option<u64>,
+    /// How long the file is, when that is only a part of it.
+    whole: Option<u64>,
     data: Vec<u8>,
     /// What came since the hub was last given room.
     ungranted: u32,
@@ -970,9 +1063,10 @@ impl Downloads {
             return false;
         };
         match reply {
-            ServerMessage::Download { size, .. } if *size <= MAX_TRANSFER_BYTES => {
+            ServerMessage::Download { size, whole, .. } if *size <= MAX_TRANSFER_BYTES => {
                 let file = self.0.get_mut(&channel).expect("found above");
                 file.size = Some(*size);
+                file.whole = *whole;
                 let missing = (*size as usize).saturating_sub(file.data.len());
                 file.data.reserve_exact(missing);
                 self.arrived(channel, &[], out);
@@ -1019,8 +1113,9 @@ impl Downloads {
         };
         file.data.extend_from_slice(bytes);
         if left == 0 {
-            let data = mem::take(&mut file.data);
-            self.end(channel, Ok(Ok(data)));
+            let bytes = mem::take(&mut file.data);
+            let whole = file.whole.unwrap_or(come);
+            self.end(channel, Ok(Ok(FilePart { bytes, whole })));
             return;
         }
         file.ungranted += bytes.len() as u32;
@@ -1029,7 +1124,7 @@ impl Downloads {
         }
     }
 
-    fn end(&mut self, channel: u32, result: Reply<Vec<u8>>) {
+    fn end(&mut self, channel: u32, result: Reply<FilePart>) {
         if let Some(file) = self.0.remove(&channel) {
             let _ = file.answer.send(result);
         }
@@ -1129,6 +1224,7 @@ async fn pump(
     let mut waiting: HashMap<u64, Answer> = HashMap::new();
     let mut uploads = Uploads::default();
     let mut downloads = Downloads::default();
+    let mut tunnels = Tunnels::default();
     // When the hub is next to be pinged, or found silent; and when it was
     // pinged, while that ping is unanswered.
     let check = sleep(keep_alive.after);
@@ -1193,7 +1289,7 @@ async fn pump(
                 }
             }
             channel = poll_fn(|cx| uploads.poll_given_up(cx)) => {
-                out.cancel_file(channel);
+                out.cancel(channel);
                 out.request(Command::Detach { channel });
             }
             Some(hub) = async {
@@ -1216,10 +1312,14 @@ async fn pump(
                 Ok(Some(Received::Data { channel, bytes })) => {
                     if downloads.0.contains_key(&channel) {
                         downloads.arrived(channel, &bytes, &mut out);
+                    } else if tunnels.has(channel) {
+                        tunnels.arrived(channel, bytes, &mut out);
                     } else {
                         terminals.output(channel, bytes);
                     }
                 }
+                Ok(Some(Received::Credit { channel, bytes })) => tunnels.credit(channel, bytes),
+                Ok(Some(Received::End { channel })) => tunnels.ended(channel),
                 Ok(Some(Received::Message(message))) => match message {
                     ServerMessage::Sessions { machine, sessions } => {
                         shared.is_called(&machine);
@@ -1238,6 +1338,8 @@ async fn pump(
                         if downloads.0.contains_key(&channel) {
                             let reason = reason.unwrap_or_else(|| "the file broke off".into());
                             downloads.end(channel, Ok(Err(reason.into())));
+                        } else if tunnels.has(channel) {
+                            tunnels.broke_off(channel, reason);
                         } else {
                             terminals.detached(channel, reason);
                         }
@@ -1349,11 +1451,14 @@ async fn pump(
                         }
                         if let Some((channel, answer)) = uploads.0.remove(&id) {
                             // Answered before all of it went: refused.
-                            out.cancel_file(channel);
+                            out.cancel(channel);
                             let _ = answer.send(Ok(reply));
                             continue;
                         }
-                        if downloads.answered(&reply, &mut out) || prompts.answered(&reply) {
+                        if downloads.answered(&reply, &mut out)
+                            || tunnels.answered(&reply)
+                            || prompts.answered(&reply)
+                        {
                             continue;
                         }
                         if let Some(answer) = waiting.remove(&id) {
@@ -1395,13 +1500,17 @@ async fn pump(
                     out.file(channel, data);
                     uploads.0.insert(id, (channel, answer));
                 }
-                Some(Ask::Download { session, path, answer }) => {
+                Some(Ask::Tunnel(channel, does)) => {
+                    tunnels.ask(channel, does, protocol, &mut out);
+                }
+                Some(Ask::Download { session, path, part, answer }) => {
                     let channel = number(next_channel);
-                    let request = out.request(Command::Download { session, path, channel });
+                    let request = out.request(Command::Download { session, path, channel, part });
                     downloads.0.insert(channel, Download {
                         request,
                         answer,
                         size: None,
+                        whole: None,
                         data: Vec::new(),
                         ungranted: 0,
                     });

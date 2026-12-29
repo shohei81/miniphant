@@ -68,6 +68,8 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
         | Command::Keys { .. }
         | Command::Answer { .. }
         | Command::Resize { .. }
+        | Command::Connect { .. }
+        | Command::Pages { .. }
         | Command::Upload { .. }
         | Command::Notify { .. }
         | Command::Invite { .. }
@@ -299,6 +301,10 @@ impl Hub {
                     spent: spent?,
                 });
             }
+            Command::Pages { session, known } => {
+                let pages = self.pages(session, known).await?;
+                return Ok(ServerMessage::Pages { id, pages });
+            }
             Command::Diagnostics => {
                 let report = Box::new(self.diagnostics().await?);
                 return Ok(ServerMessage::Diagnostics { id, report });
@@ -317,6 +323,7 @@ impl Hub {
             | Command::Attach { .. }
             | Command::Resize { .. }
             | Command::Detach { .. }
+            | Command::Connect { .. }
             | Command::SessionChat { .. }
             | Command::LeaveSessionChat { .. }
             | Command::FindFiles { .. }

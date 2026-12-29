@@ -28,6 +28,7 @@ mod hub;
 mod join;
 #[cfg(feature = "desktop")]
 mod nearby;
+mod pages;
 mod palette;
 #[cfg(feature = "desktop")]
 mod pipe;
@@ -76,6 +77,7 @@ pub use hub::{Away, Hub, HubError, HubObserver, Machine, Notice, Status, protoco
 pub use join::{SshJoinListener, SshJoined, SshStep};
 #[cfg(feature = "desktop")]
 pub use nearby::{AskError, Asking, LetIn, Nearby, NearbyListener};
+pub use pages::{DoorProxy, DoorWay, PageDoor, PageLink, page_address, page_link};
 pub use palette::{color_palette, own_colors};
 #[cfg(feature = "desktop")]
 pub use pipe::{TerminalPipe, TerminalPipeListener};

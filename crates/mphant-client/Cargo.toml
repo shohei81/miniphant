@@ -8,16 +8,16 @@ license.workspace = true
 [features]
 # Sessions in this process's terminal (`mph attach`), and an app's terminal
 # pane fed over a socket.
-tty = ["dep:getrandom", "dep:rustix", "tokio/io-util", "tokio/signal"]
+tty = ["dep:getrandom", "dep:rustix", "tokio/signal"]
 # Hubs and shells reached over SSH, for the phones.
-ssh = ["dep:russh", "dep:rsa", "dep:ssh-key", "tokio/io-util"]
+ssh = ["dep:russh", "dep:rsa", "dep:ssh-key"]
 # Machines reached through the system's own `ssh`, for computers.
-openssh = ["dep:rustix", "rustix/process", "tokio/io-util", "tokio/process"]
+openssh = ["dep:rustix", "rustix/process", "tokio/process"]
 # Machines on the same network, for computers: found with mDNS, asked to let
 # this one in.
-nearby = ["dep:getrandom", "dep:mdns-sd", "tokio/io-util"]
+nearby = ["dep:getrandom", "dep:mdns-sd"]
 # A machine that lives in the app, to try it without a computer.
-demo = ["tokio/io-util"]
+demo = []
 
 [dependencies]
 # rustls' own: seals what goes through a hub that is not to read it.
@@ -27,7 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 mphant-protocol = { path = "../mphant-protocol" }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
-tokio = { version = "1.54.1", features = ["net", "time", "sync", "rt", "macros"] }
+tokio = { version = "1.54.1", features = ["io-util", "net", "time", "sync", "rt", "macros"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-tungstenite = "0.30.0"
 futures-util = "0.3.34"

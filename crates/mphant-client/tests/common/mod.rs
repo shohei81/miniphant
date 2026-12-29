@@ -136,6 +136,7 @@ pub enum Sent {
     Request(Box<Request>),
     Data(u32, Vec<u8>),
     Credit(u32, u32),
+    End(u32),
 }
 
 /// The next thing from the device.
@@ -149,6 +150,7 @@ pub async fn sent(ws: &mut Ws) -> Sent {
                 Message::Binary(message) => match Frame::read(&message).unwrap() {
                     Frame::Data { channel, bytes } => return Sent::Data(channel, bytes.to_vec()),
                     Frame::Credit { channel, bytes } => return Sent::Credit(channel, bytes),
+                    Frame::End { channel } => return Sent::End(channel),
                 },
                 _ => {}
             }

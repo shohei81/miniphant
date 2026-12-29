@@ -1,6 +1,6 @@
 //! What a [`crate::Client`] has yet to send. Requests and typed bytes go
-//! first; the bytes of files use what room they leave, a piece at a time,
-//! so typing never waits for an upload.
+//! first; the bytes of files, and those for programs on the hub's machine, use
+//! what room they leave, a piece at a time, so typing never waits for an upload.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -19,10 +19,16 @@ pub(crate) struct Outbox<S> {
     sink: S,
     next_id: u64,
     urgent: VecDeque<Message>,
-    /// Files on their way, by channel, and what is left of each.
-    files: VecDeque<(u32, Bytes)>,
+    /// What waits for room, by channel. Several of one channel stay in order.
+    later: VecDeque<(u32, Later)>,
     /// The socket took everything handed to it.
     flushed: bool,
+}
+
+enum Later {
+    /// What is left of a file.
+    File(Bytes),
+    Message(Vec<u8>),
 }
 
 impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
@@ -32,7 +38,7 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
             sink,
             next_id,
             urgent: VecDeque::new(),
-            files: VecDeque::new(),
+            later: VecDeque::new(),
             flushed: true,
         }
     }
@@ -75,13 +81,18 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
     /// Queues a file's bytes, behind the request that announces it.
     pub fn file(&mut self, channel: u32, data: Vec<u8>) {
         if !data.is_empty() {
-            self.files.push_back((channel, data.into()));
+            self.later.push_back((channel, Later::File(data.into())));
         }
     }
 
-    /// Forgets what is left of a file.
-    pub fn cancel_file(&mut self, channel: u32) {
-        self.files.retain(|(file, _)| *file != channel);
+    /// Queues a whole message of a piece at most, of `channel`.
+    pub fn later(&mut self, channel: u32, message: Vec<u8>) {
+        self.later.push_back((channel, Later::Message(message)));
+    }
+
+    /// Forgets what waits for room on a channel, such as the rest of a file.
+    pub fn cancel(&mut self, channel: u32) {
+        self.later.retain(|(waits, _)| *waits != channel);
     }
 
     /// Sends what is queued for as long as it is polled, and returns only
@@ -113,18 +124,21 @@ impl<S: Sink<Message, Error = WsError> + Unpin> Outbox<S> {
             }
             // Only once everything before it left, so that what is typed
             // meanwhile waits behind one piece at most.
-            let Some((channel, mut data)) = self.files.pop_front() else {
+            let Some((channel, next)) = self.later.pop_front() else {
                 return Poll::Pending;
             };
-            let bytes = data.split_to(data.len().min(MAX_DATA));
-            let frame = Frame::Data {
-                channel,
-                bytes: &bytes,
+            let message = match next {
+                Later::Message(message) => message,
+                Later::File(mut data) => {
+                    let bytes = data.split_to(data.len().min(MAX_DATA));
+                    if !data.is_empty() {
+                        self.later.push_back((channel, Later::File(data)));
+                    }
+                    let bytes = &bytes;
+                    Frame::Data { channel, bytes }.write()
+                }
             };
-            self.urgent.push_back(Message::binary(frame.write()));
-            if !data.is_empty() {
-                self.files.push_back((channel, data));
-            }
+            self.urgent.push_back(Message::binary(message));
         }
     }
 }

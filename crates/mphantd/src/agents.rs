@@ -719,7 +719,9 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, memory, open_files, process, program, started};
+pub(crate) use system::{
+    args, folder, foreground, memory, open_files, parent, process, program, started, variable,
+};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
@@ -770,6 +772,11 @@ mod system {
     /// hundreds of times as long to find.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         about(pid).map(|info| start(&info))
+    }
+
+    /// [`Process::parent`] alone.
+    pub(crate) fn parent(pid: u32) -> Option<u32> {
+        about(pid).map(|info| info.pbi_ppid)
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {
@@ -901,17 +908,46 @@ mod system {
     }
 
     /// Its arguments, the program's name first.
-    pub(super) fn args(pid: u32) -> Option<Vec<String>> {
+    pub(crate) fn args(pid: u32) -> Option<Vec<String>> {
+        words(pid, |words, args| {
+            Some(words.take(args).map(text).collect())
+        })
+    }
+
+    /// What the variable `name` was when it started. The system's own programs
+    /// do not tell.
+    pub(crate) fn variable(pid: u32, name: &str) -> Option<String> {
+        words(pid, |words, args| {
+            let mut variables = words.skip(args).take_while(|word| !word.is_empty());
+            variables.find_map(|word| {
+                let value = word.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                Some(text(value))
+            })
+        })
+    }
+
+    type Words<'a> = std::slice::Split<'a, u8, fn(&u8) -> bool>;
+
+    fn text(word: &[u8]) -> String {
+        String::from_utf8_lossy(word).into_owned()
+    }
+
+    /// What `read` makes of the arguments, with the variables behind them, and
+    /// of how many of the words are arguments.
+    fn words<T>(pid: u32, read: impl FnOnce(Words, usize) -> Option<T>) -> Option<T> {
         thread_local! {
             /// As much as a command line and its environment may take. Into
             /// less the system writes the end of them, and calls that a
             /// success. Memory is taken only for what was ever written.
             static BUFFER: RefCell<Box<[u8]>> = RefCell::new(vec![0; 1 << 20].into());
         }
-        BUFFER.with_borrow_mut(|buffer| args_in(pid, buffer))
+        BUFFER.with_borrow_mut(|buffer| {
+            let (words, count) = words_in(pid, buffer)?;
+            read(words, count)
+        })
     }
 
-    fn args_in(pid: u32, buffer: &mut [u8]) -> Option<Vec<String>> {
+    fn words_in(pid: u32, buffer: &mut [u8]) -> Option<(Words<'_>, usize)> {
         let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as c_int];
         let mut size = buffer.len();
         // SAFETY: the buffer is as large as said, and `size` then says how
@@ -929,17 +965,13 @@ mod system {
         if failed != 0 {
             return None;
         }
-        // The number of arguments, the program's path, padding, and the
-        // arguments, each ending in NUL.
+        // The number of arguments, the program's path, padding, the arguments
+        // and the variables, each ending in NUL.
         let (count, rest) = buffer[..size].split_first_chunk::<4>()?;
         let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
         let path = rest.iter().position(|&b| b == 0)?;
         let start = path + rest[path..].iter().position(|&b| b != 0)?;
-        let args = rest[start..].split(|&b| b == 0).take(count);
-        Some(
-            args.map(|arg| String::from_utf8_lossy(arg).into_owned())
-                .collect(),
-        )
+        Some((rest[start..].split(|&b| b == 0), count))
     }
 }
 
@@ -1008,6 +1040,11 @@ mod system {
     /// [`Process::started`] alone.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         after(&stat(pid)?).map(start)
+    }
+
+    /// [`Process::parent`] alone.
+    pub(crate) fn parent(pid: u32) -> Option<u32> {
+        stat(pid)?.get(1)?.parse().ok()
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {
@@ -1128,8 +1165,17 @@ mod system {
         entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
     }
 
+    /// What the variable `name` was when it started.
+    pub(crate) fn variable(pid: u32, name: &str) -> Option<String> {
+        let all = fs::read(format!("/proc/{pid}/environ")).ok()?;
+        all.split(|&b| b == 0).find_map(|one| {
+            let value = one.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+            Some(String::from_utf8_lossy(value).into_owned())
+        })
+    }
+
     /// Its arguments, the program's name first.
-    pub(super) fn args(pid: u32) -> Option<Vec<String>> {
+    pub(crate) fn args(pid: u32) -> Option<Vec<String>> {
         let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
         let line = line.strip_suffix(b"\0").unwrap_or(&line);
         let args = line.split(|&b| b == 0);

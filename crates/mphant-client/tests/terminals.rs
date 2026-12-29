@@ -425,7 +425,15 @@ async fn still_downloads(client: &Client, ws: &mut Ws, size: usize) {
     let (downloaded, ()) = tokio::join!(client.download("3".into(), "b".into()), async {
         let (id, channel) = download(ws).await;
         let size = file.len() as u64;
-        send(ws, &ServerMessage::Download { id, size }).await;
+        send(
+            ws,
+            &ServerMessage::Download {
+                id,
+                size,
+                whole: None,
+            },
+        )
+        .await;
         for piece in file.chunks(MAX_DATA) {
             send_data(ws, channel, piece).await;
         }
@@ -449,7 +457,15 @@ async fn a_file_that_comes_before_its_size_is_refused() {
         assert_eq!(request(&mut ws).await.command, detach);
         // Too late.
         let size = 2 * u64::from(GRANT);
-        send(&mut ws, &ServerMessage::Download { id, size }).await;
+        send(
+            &mut ws,
+            &ServerMessage::Download {
+                id,
+                size,
+                whole: None,
+            },
+        )
+        .await;
     });
     assert!(
         matches!(downloaded, Err(Error::Protocol(_))),
@@ -469,7 +485,15 @@ async fn a_file_longer_than_its_size_is_refused() {
     for pieces in [&[101][..], &[60, 41]] {
         let (downloaded, channel) = tokio::join!(client.download("3".into(), "a".into()), async {
             let (id, channel) = download(&mut ws).await;
-            send(&mut ws, &ServerMessage::Download { id, size: 100 }).await;
+            send(
+                &mut ws,
+                &ServerMessage::Download {
+                    id,
+                    size: 100,
+                    whole: None,
+                },
+            )
+            .await;
             for &piece in pieces {
                 send_data(&mut ws, channel, &vec![b'x'; piece]).await;
             }

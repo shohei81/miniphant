@@ -22,8 +22,8 @@ use mphant_protocol::stream::{Frame, MAX_DATA, WINDOW};
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentModel, Command, Conversation, DeviceInfo, DeviceKind,
     EngineUsage, FileBody, FileEntry, FileKind, FolderEntry, FoundConversation, Harness,
-    KnownFolder, MAX_TRANSFER_BYTES, MessageFile, NewSession, PROTOCOL_VERSION, Request, Role,
-    ServerMessage, SessionStatus, TextMatch, UsageWindow, Why,
+    KnownFolder, MAX_TRANSFER_BYTES, MessageFile, NewSession, PROTOCOL_VERSION, Part, Request,
+    Role, ServerMessage, SessionStatus, TextMatch, UsageWindow, Why,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::time::sleep_until;
@@ -108,7 +108,7 @@ async fn serve(stream: DuplexStream, japanese: bool) {
                 Some(Ok(Message::Binary(bytes))) => match Frame::read(&bytes) {
                     Some(Frame::Data { channel, bytes }) => demo.data(channel, bytes),
                     Some(Frame::Credit { channel, bytes }) => demo.credit(channel, bytes),
-                    None => {}
+                    Some(Frame::End { .. }) | None => {}
                 },
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                 Some(Ok(_)) => {}
@@ -603,6 +603,7 @@ impl Demo {
                 session,
                 path,
                 channel,
+                part,
             } => {
                 let text = self.with(&session, |_, place| {
                     let own = path.strip_prefix(&format!("{}/", place.folder.path));
@@ -610,10 +611,15 @@ impl Demo {
                     text.map(|text| text.clone().into_bytes())
                 })?;
                 let bytes = text.or_else(|| self.kept.get(&path).cloned());
-                let bytes = bytes.ok_or_else(|| self.refuse("missing", Some(Why::Missing)))?;
+                let mut bytes = bytes.ok_or_else(|| self.refuse("missing", Some(Why::Missing)))?;
+                let whole = part.map(|_| bytes.len() as u64);
+                if let Some(Part { from, most }) = part {
+                    bytes.drain(..bytes.len().min(from as usize));
+                    bytes.truncate(most as usize);
+                }
                 let size = bytes.len() as u64;
                 self.downloads.insert(channel, (bytes, WINDOW as usize));
-                ServerMessage::Download { id, size }
+                ServerMessage::Download { id, size, whole }
             }
             Command::Upload {
                 name,
@@ -685,8 +691,10 @@ impl Demo {
             },
             Command::OwnHub { .. } | Command::CloseInvite { .. } => return Ok(None),
             Command::Visible { .. } => ServerMessage::Visible { id, peer: None },
+            Command::Pages { .. } => ServerMessage::Pages { id, pages: vec![] },
             // What needs a real computer.
             Command::SetUpAgent { .. }
+            | Command::Connect { .. }
             | Command::Awake { .. }
             | Command::Invite { .. }
             | Command::RenameDevice { .. }

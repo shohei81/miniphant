@@ -14,6 +14,7 @@ pub mod transcript;
 
 mod agents;
 mod ask;
+mod connect;
 mod diagnostics;
 mod dispatch;
 mod files;
@@ -21,6 +22,7 @@ mod folders;
 mod follow;
 mod git;
 mod nearby;
+mod pages;
 #[cfg(test)]
 #[path = "../../mphant-client/tests/common/program.rs"]
 mod program;
@@ -93,6 +95,8 @@ pub struct Config {
 
 struct Hub {
     config: Config,
+    /// Where it listens for this machine.
+    port: u16,
     /// In seconds since the Unix epoch.
     started_at: u64,
     /// What went wrong lately.
@@ -133,6 +137,8 @@ struct Hub {
     spending: Arc<AsyncMutex<usage::Spending>>,
     /// Changes in followed sessions' conversations.
     session_events: broadcast::Sender<follow::SessionEvent>,
+    /// What programs of the user were found to serve.
+    served: pages::Served,
 }
 
 impl Hub {

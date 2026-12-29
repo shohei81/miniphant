@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use mphant_protocol::ask::shown_name;
 use mphant_protocol::stream::{MAX_DATA, WINDOW};
-use mphant_protocol::{MAX_TRANSFER_BYTES, Why, hex};
+use mphant_protocol::{MAX_TRANSFER_BYTES, Part, Why, hex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::refusal::refuse;
@@ -198,8 +198,10 @@ pub(crate) async fn sweep_forever(home: PathBuf) {
     }
 }
 
-/// A file on its way to a device.
+/// A file, or a part of one, on its way to a device.
 pub(crate) struct Download {
+    /// How long the file is, when it is a part.
+    pub whole: Option<u64>,
     bytes: Vec<u8>,
     sent: usize,
     /// What the device has room for.
@@ -215,16 +217,20 @@ const MOST: usize = (MAX_TRANSFER_BYTES >> 20) as usize;
 /// Room for one file, given back when it is dropped.
 pub(crate) type Room = OwnedSemaphorePermit;
 
-/// Room for the largest file; [`Download::new`] gives back what is too much.
-pub(crate) async fn room(held: Arc<Semaphore>) -> Result<Room> {
-    Ok(held.acquire_many_owned(MOST as u32).await?)
+/// Room for the largest file, or for `part`; [`Download::new`] gives back what is
+/// too much.
+pub(crate) async fn room(held: Arc<Semaphore>, part: Option<Part>) -> Result<Room> {
+    let most = part.map_or(MAX_TRANSFER_BYTES, |part| part.most.min(MAX_TRANSFER_BYTES));
+    let needed = most.div_ceil(1 << 20).max(1);
+    Ok(held.acquire_many_owned(needed as u32).await?)
 }
 
 impl Download {
-    pub(crate) fn new(bytes: Vec<u8>, mut room: Room) -> Self {
+    pub(crate) fn new(bytes: Vec<u8>, whole: Option<u64>, mut room: Room) -> Self {
         let needed = bytes.len().div_ceil(1 << 20).max(1);
         drop(room.split(room.num_permits().saturating_sub(needed)));
         Self {
+            whole,
             _room: room,
             bytes,
             sent: 0,
@@ -260,8 +266,14 @@ impl Download {
 }
 
 /// Reads the file `path` for a device: one inside the session's folder
-/// `cwd`, or, when it is absolute, any the device may read.
-pub(crate) fn read(reader: &Reader, cwd: &str, path: &str) -> Result<Vec<u8>> {
+/// `cwd`, or, when it is absolute, any the device may read. With `part` that
+/// alone, and how long the whole file is.
+pub(crate) fn read(
+    reader: &Reader,
+    cwd: &str,
+    path: &str,
+    part: Option<Part>,
+) -> Result<(Vec<u8>, Option<u64>)> {
     let file = if Path::new(path).is_absolute() {
         reader.anywhere(path)?
     } else {
@@ -270,6 +282,18 @@ pub(crate) fn read(reader: &Reader, cwd: &str, path: &str) -> Result<Vec<u8>> {
     let meta = fs::metadata(&file).with_context(|| format!("cannot read `{path}`"))?;
     if !meta.is_file() {
         refuse!(Why::Missing, "`{path}` is not a file");
+    }
+    if let Some(Part { from, most }) = part {
+        let most = most.min(MAX_TRANSFER_BYTES);
+        let left = meta.len().saturating_sub(from);
+        let mut bytes = Vec::with_capacity(left.min(most) as usize);
+        File::open(&file)
+            .and_then(|mut file| {
+                file.seek(SeekFrom::Start(from))?;
+                file.take(most).read_to_end(&mut bytes)
+            })
+            .with_context(|| format!("cannot read `{path}`"))?;
+        return Ok((bytes, Some(meta.len())));
     }
     let mut bytes = Vec::with_capacity(meta.len().min(MAX_TRANSFER_BYTES) as usize);
     File::open(&file)
@@ -282,7 +306,7 @@ pub(crate) fn read(reader: &Reader, cwd: &str, path: &str) -> Result<Vec<u8>> {
             MAX_TRANSFER_BYTES >> 20
         );
     }
-    Ok(bytes)
+    Ok((bytes, None))
 }
 
 #[cfg(test)]

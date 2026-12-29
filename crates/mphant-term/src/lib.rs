@@ -26,7 +26,7 @@ mod wire;
 pub use screen::{Color, Cursor, CursorShape, Fed, Modes, Mouse, Run, Screen};
 
 #[cfg(feature = "host")]
-pub use link::{Held, Host, HostEvent, Incompatible, Open, Running, report, running, stop};
+pub use link::{Held, Host, HostEvent, Incompatible, Open, Running, report, running, socket, stop};
 #[cfg(feature = "host")]
 pub use pty::runs;
 

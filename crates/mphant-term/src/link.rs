@@ -446,6 +446,12 @@ pub async fn stop(home: &Path) -> Result<()> {
     stopped.await.context("the terminal host does not end")?
 }
 
+/// Where the host of `home` listens, which the programs in its terminals have in
+/// their environment as `MPHANT_TERMINAL_SOCKET`. None when none ever ran.
+pub fn socket(home: &Path) -> Option<PathBuf> {
+    Some(Place::find(home).ok()??.socket)
+}
+
 /// Labels terminal `id` from inside it, for the hub to hear as
 /// [`HostEvent::Labelled`]. `socket` and `id` are in the terminal's
 /// environment, as `MPHANT_TERMINAL_SOCKET` and `MPHANT_SESSION`. Blocks

@@ -41,6 +41,8 @@ pub enum Why {
     /// The working tree is one to remove by hand.
     Kept,
     TooLarge,
+    /// No program serves a page there.
+    NoPage,
     /// The hub is too old for it.
     Outdated,
     /// The agent is not on the machine.
@@ -363,6 +365,10 @@ impl Why {
             Self::TooLarge => (
                 "Choose something smaller: this is too large to send.",
                 "もっと小さいものを選んでください。大きすぎて送信できません。",
+            ),
+            Self::NoPage => (
+                "Start its server again: nothing answers at this address.",
+                "サーバーをもう一度起動してください。このアドレスには応答がありません。",
             ),
             Self::Outdated => (
                 "Update Miniphant on that machine: this app is newer.",

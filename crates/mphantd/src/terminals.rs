@@ -1124,6 +1124,12 @@ impl Terminals {
         cwd.context("this session has no working folder")
     }
 
+    /// The first program of its terminal: for the system it leads a session,
+    /// which all are in that were started there.
+    pub(crate) fn leader(&self, session: &str) -> Result<u32> {
+        Ok(self.terminal(session)?.live().first)
+    }
+
     /// Where the conversation of the session's agent is; none for a shell
     /// and for an agent whose conversation the hub does not read. Of a subagent
     /// by `<session>/<id>`.

@@ -505,6 +505,7 @@ async fn a_device_that_may_only_watch_reads_no_files_of_a_session_at_home() {
             session: session.clone(),
             path: path.into(),
             channel: 1,
+            part: None,
         },
         Command::FindFiles {
             session: session.clone(),
@@ -615,6 +616,7 @@ async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
             session: session.clone(),
             path: "big".into(),
             channel,
+            part: None,
         };
         laptop.send(command).await.unwrap();
     }
@@ -639,6 +641,7 @@ async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
         session,
         path: "big".into(),
         channel: 1,
+        part: None,
     };
     let more = timeout(Duration::from_secs(1), again.call(command)).await;
     assert!(more.is_err(), "{more:?}");

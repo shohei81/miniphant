@@ -54,7 +54,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 23: the hub keeps its computer awake while that is of use
 ///   ([`Command::Awake`]). Folders are found by a few letters of their names
 ///   ([`Command::FindFolders`]).
-pub const PROTOCOL_VERSION: u32 = 23;
+/// - 24: a device sees the pages that programs serve on the hub's machine
+///   ([`Command::Pages`], [`Command::Connect`]), and reads a file in parts
+///   ([`Command::Download`]).
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// The oldest hub a client of this version speaks to. Hubs before it kept
 /// bots and followed another program's terminals; a client leaves such a
@@ -78,7 +81,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// list of one folder.
 pub const MAX_FOLDER_ENTRIES: usize = 1000;
 
-/// The largest file [`Command::Upload`] and [`Command::Download`] carry.
+/// The largest file [`Command::Upload`] and [`Command::Download`] carry, and the
+/// largest part of one.
 pub const MAX_TRANSFER_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The most of a step's output, and of its input, that
@@ -771,6 +775,34 @@ pub struct AgentCommand {
     pub detail: String,
 }
 
+/// What a program serves on the hub's machine, over HTTP:
+/// [`Command::Pages`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub port: u16,
+    /// It speaks TLS: its address begins with `https`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub https: bool,
+    /// The page's title, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The program that serves it, e.g. `vite`.
+    #[serde(default)]
+    pub program: String,
+    /// The [`Session::id`] of the one it was started from, or in whose folder
+    /// it works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+impl Page {
+    /// Its address at the machine.
+    pub fn address(&self) -> String {
+        let scheme = if self.https { "https" } else { "http" };
+        format!("{scheme}://localhost:{}/", self.port)
+    }
+}
+
 /// A line [`Command::FindText`] found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextMatch {
@@ -1070,6 +1102,16 @@ impl MeantFor {
     }
 }
 
+/// A part of a file: [`Command::Download`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// In bytes from its beginning.
+    pub from: u64,
+    /// At most so many, and at most [`MAX_TRANSFER_BYTES`]; fewer where the file
+    /// ends.
+    pub most: u64,
+}
+
 /// `session` is a [`Session::id`]. Commands that change something or type
 /// into a terminal need a device with control access; a read-only device can
 /// look at everything a session shows.
@@ -1248,8 +1290,34 @@ pub enum Command {
     /// Stops showing the terminal; the session goes on. Or gives up a file
     /// that is on its way on `channel`: a [`Command::Download`] stops, and of
     /// a [`Command::Upload`], which is not answered then, nothing is kept. An
-    /// older hub waits for the rest of a file until the connection ends.
+    /// older hub waits for the rest of a file until the connection ends. Or ends
+    /// what [`Command::Connect`] opened.
     Detach { channel: u32 },
+    /// Connects `channel`, a number of the device's choosing not in use, to a
+    /// port of the machine's own loopback, for a page that a program serves
+    /// there: at `127.0.0.1`, or at `::1` when nothing answers at the first.
+    /// Answered with [`ServerMessage::Done`] once it is open. The bytes go both
+    /// ways as [`stream`] data; the device's may follow at once, without waiting
+    /// for the answer. [`ServerMessage::Detached`] says that it broke off.
+    /// Refused for the ports of the hub itself. Needs control access: what
+    /// listens there trusts whoever is on the machine. From
+    /// [`PROTOCOL_VERSION`] 24 on.
+    Connect { port: u16, channel: u32 },
+    /// What programs of the user serve over HTTP on this machine's loopback:
+    /// those started from a session, or that work in a folder below the home
+    /// folder, or with `session` that one's alone. The hub asks each for its
+    /// page, which takes a second at most. Answered with
+    /// [`ServerMessage::Pages`]. Needs control access. From
+    /// [`PROTOCOL_VERSION`] 24 on.
+    Pages {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        /// What the hub heard of a program before will do: only one that is new
+        /// is asked. For a device that has a page on show and wants to know which
+        /// ports there are.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        known: bool,
+    },
     /// Reads the last `limit` messages of a session's conversation, as its
     /// harness wrote them into its transcript, and follows it on this
     /// connection: changes arrive as [`ServerMessage::SessionChat`] and
@@ -1315,6 +1383,10 @@ pub enum Command {
         session: String,
         path: String,
         channel: u32,
+        /// This part of it alone, of a file of any size. A hub before protocol
+        /// 24 sends all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<Part>,
     },
     /// Puts a file of the device on the hub's machine for an agent to read,
     /// e.g. a photo: its `size` bytes, at most [`MAX_TRANSFER_BYTES`],
@@ -1557,7 +1629,8 @@ pub enum ServerMessage {
         state: TerminalState,
     },
     /// The terminal shown as `channel` is not shown any more: its session
-    /// ended, or `reason` says what went wrong.
+    /// ended, or `reason` says what went wrong. Or what [`Command::Connect`]
+    /// opened broke off.
     Detached {
         channel: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1656,10 +1729,19 @@ pub enum ServerMessage {
         #[serde(default)]
         truncated: bool,
     },
-    /// Answers [`Command::Download`]; the file's `size` bytes follow.
+    /// Answers [`Command::Download`]; `size` bytes follow, which are the file's
+    /// or those of the part that was asked for.
     Download {
         id: u64,
         size: u64,
+        /// How long the whole file is, when a part was asked for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<u64>,
+    },
+    /// Answers [`Command::Pages`], by port.
+    Pages {
+        id: u64,
+        pages: Vec<Page>,
     },
     /// Answers [`Command::Upload`] and [`Command::WriteConversation`].
     Uploaded {
@@ -2084,6 +2166,7 @@ impl ServerMessage {
             | Self::FoundFiles { id, .. }
             | Self::FoundText { id, .. }
             | Self::Download { id, .. }
+            | Self::Pages { id, .. }
             | Self::Uploaded { id, .. }
             | Self::FileText { id, .. }
             | Self::Diff { id, .. }

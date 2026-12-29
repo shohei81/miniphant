@@ -18,6 +18,7 @@ mod join;
 #[cfg(feature = "nearby")]
 pub mod nearby;
 mod outbox;
+pub mod pages;
 pub mod peer;
 #[cfg(all(test, any(feature = "ssh", feature = "openssh")))]
 #[path = "../tests/common/program.rs"]
@@ -32,6 +33,7 @@ pub mod surface;
 mod terminals;
 #[cfg(all(unix, feature = "tty"))]
 pub mod tty;
+mod tunnel;
 pub mod usage;
 
 pub use client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Status, WantsIn};
@@ -44,6 +46,7 @@ pub use replies::{
     FoundText, Invited, Opened, Refusal, StartOptions, StepDetail,
 };
 pub use terminals::{Terminal, TerminalSink};
+pub use tunnel::Tunnel;
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -352,10 +355,20 @@ pub enum Route {
 /// What the hub sent.
 pub enum Received {
     Message(ServerMessage),
-    /// Bytes on a channel: of the terminal shown as it, or of a file.
+    /// Bytes on a channel: of the terminal shown as it, of a file, or from a
+    /// program.
     Data {
         channel: u32,
         bytes: Vec<u8>,
+    },
+    /// The hub has room for more on the channel to a program.
+    Credit {
+        channel: u32,
+        bytes: u32,
+    },
+    /// The program sends no more.
+    End {
+        channel: u32,
     },
 }
 
@@ -402,10 +415,18 @@ impl Incoming {
                     return Ok(Some(Received::Message(message)));
                 }
                 Some(Ok(Message::Binary(message))) => {
-                    if let Some(Frame::Data { channel, bytes }) = Frame::read(&message) {
-                        let bytes = bytes.to_vec();
-                        return Ok(Some(Received::Data { channel, bytes }));
-                    }
+                    let received = match Frame::read(&message) {
+                        Some(Frame::Data { channel, bytes }) => {
+                            let bytes = bytes.to_vec();
+                            Received::Data { channel, bytes }
+                        }
+                        Some(Frame::Credit { channel, bytes }) => {
+                            Received::Credit { channel, bytes }
+                        }
+                        Some(Frame::End { channel }) => Received::End { channel },
+                        None => continue,
+                    };
+                    return Ok(Some(received));
                 }
                 Some(Ok(Message::Pong(_))) => return Ok(None),
                 Some(Ok(_)) => {}

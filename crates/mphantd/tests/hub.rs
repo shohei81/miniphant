@@ -9,6 +9,8 @@ mod awake;
 mod diagnostics;
 #[path = "hub/mentions.rs"]
 mod mentions;
+#[path = "hub/pages.rs"]
+mod pages;
 #[path = "hub/pairing.rs"]
 mod pairing;
 #[path = "hub/prompts.rs"]

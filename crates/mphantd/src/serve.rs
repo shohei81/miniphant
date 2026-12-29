@@ -24,7 +24,7 @@ use mphant_protocol::login::{
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{
     Command, DeviceKind, MAX_FOUND, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Request, ServerMessage,
-    Session, hex,
+    Session, Why, hex,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -44,10 +44,11 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, USER_AGENT};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
-use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::tungstenite::{Bytes, Error as WsError, Message};
 
 use crate::ask::Asks;
 use crate::circle::Standing;
+use crate::connect::{self, Tunnels};
 use crate::devices::{self, Device, Revoker};
 use crate::diagnostics::Troubles;
 use crate::dispatch::{failed, permit, serialize};
@@ -55,6 +56,7 @@ use crate::follow::{Change, Followed, History, SessionEvent};
 use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
 use crate::peer::{self, Admitted, Peer};
+use crate::refusal::refuse;
 use crate::terminals::{Setup, Shown, Terminals, View, unix_now};
 use crate::transcript::KEPT;
 use crate::transfer::{self, Download, Upload};
@@ -137,6 +139,7 @@ struct Presence {
     hub: Arc<Hub>,
     token_sha256: String,
     held: Arc<Semaphore>,
+    tunnels: Arc<Semaphore>,
     /// Its [`One::number`].
     number: u64,
 }
@@ -147,6 +150,8 @@ pub(crate) struct Connected {
     pub connections: Vec<One>,
     /// Room for files the device did not take yet, on all of them together.
     held: Arc<Semaphore>,
+    /// Room for connections to programs, on all of them together.
+    tunnels: Arc<Semaphore>,
 }
 
 /// One of them, for [`Command::Diagnostics`].
@@ -188,13 +193,14 @@ impl Presence {
         origin: Origin,
         client: Option<(String, bool)>,
     ) -> Option<Self> {
-        let (held, number) = {
+        let (held, tunnels, number) = {
             let mut connected = hub.connected.lock().expect("connected lock");
             let connections = connected
                 .entry(device.token_sha256.clone())
                 .or_insert_with(|| Connected {
                     connections: Vec::new(),
                     held: Arc::new(Semaphore::new(transfer::HELD)),
+                    tunnels: Arc::new(Semaphore::new(connect::MOST)),
                 });
             let all = &mut connections.connections;
             if all.len() >= MAX_PER_DEVICE {
@@ -209,12 +215,14 @@ impl Presence {
                 version,
                 ssh: ssh.unwrap_or(false),
             });
-            (connections.held.clone(), number)
+            let (held, tunnels) = (&connections.held, &connections.tunnels);
+            (held.clone(), tunnels.clone(), number)
         };
         let presence = Self {
             hub: hub.clone(),
             token_sha256: device.token_sha256.clone(),
             held,
+            tunnels,
             number,
         };
         presence.mark();
@@ -306,23 +314,55 @@ struct Channels {
     /// The channel that was served last: the ones after it come first, so
     /// that one busy terminal does not keep the others waiting.
     last: u32,
+    /// Those to programs on this machine.
+    tunnels: Tunnels,
+    /// One of these was served last. They and all others take turns, so that a
+    /// terminal waits for one of them at most, however many a page has.
+    served_tunnel: bool,
 }
 
 impl Channels {
-    fn vacant(&self, channel: u32) -> Result<()> {
-        if self.open.contains_key(&channel) {
+    fn unused(&self, channel: u32) -> Result<()> {
+        if self.open.contains_key(&channel) || self.tunnels.has(channel) {
             bail!("channel {channel} is in use");
         }
+        Ok(())
+    }
+
+    fn vacant(&self, channel: u32) -> Result<()> {
+        self.unused(channel)?;
         if self.open.len() >= MAX_CHANNELS {
             bail!("this connection shows {MAX_CHANNELS} terminals and files already");
         }
         Ok(())
     }
 
-    /// The next thing a channel has for the device. Dropping the future
+    /// The next thing a channel has for the device, once that takes more.
+    /// Meanwhile programs still get what the device sent. Dropping the future
     /// loses nothing.
-    async fn next(&mut self) -> Message {
-        poll_fn(|cx| self.poll_next(cx)).await
+    async fn next(&mut self, takes_more: bool) -> Message {
+        poll_fn(|cx| {
+            self.tunnels.write(cx);
+            match takes_more {
+                true => self.poll_turn(cx),
+                false => Poll::Pending,
+            }
+        })
+        .await
+    }
+
+    fn poll_turn(&mut self, cx: &mut task::Context<'_>) -> Poll<Message> {
+        for tunnel in [!self.served_tunnel, self.served_tunnel] {
+            let next = match tunnel {
+                true => self.tunnels.poll_next(cx),
+                false => self.poll_next(cx),
+            };
+            if next.is_ready() {
+                self.served_tunnel = tunnel;
+                return next;
+            }
+        }
+        Poll::Pending
     }
 
     fn poll_next(&mut self, cx: &mut task::Context<'_>) -> Poll<Message> {
@@ -467,6 +507,11 @@ enum Finished {
         channel: u32,
         download: Result<Download>,
     },
+    Connected {
+        id: u64,
+        channel: u32,
+        stream: Result<TcpStream>,
+    },
 }
 
 /// One device's connection: what it shows, follows and waits for.
@@ -503,11 +548,14 @@ struct Connection {
     finished: mpsc::Sender<Finished>,
     /// Work that ends with the connection.
     beside: JoinSet<()>,
-    /// Requests worked on there, not counting downloads: those wait for the
-    /// device to take what it asked for before, which has to be heard.
+    /// Requests worked on there, not counting downloads and connections to
+    /// programs: those wait for the device to take what it asked for before,
+    /// which has to be heard, and these for programs that may never answer.
     under_way: usize,
     /// Room for files the device did not take yet, on any connection.
     held: Arc<Semaphore>,
+    /// Room for its connections to programs, the same way.
+    tunnels: Arc<Semaphore>,
     /// What the device may read by path.
     reader: Reader,
 }
@@ -660,7 +708,31 @@ impl Connection {
                 if !matches!(self.channels.open.get(&channel), Some(Channel::Reading)) {
                     self.channels.open.remove(&channel);
                 }
+                self.channels.tunnels.close(channel);
                 self.done(id);
+            }
+            Command::Connect { port, channel } => {
+                let room = self.channels.unused(channel).and_then(|()| {
+                    if self.hub.is_own_port(port) {
+                        refuse!(Why::NoPage, "port {port} is Miniphant's own");
+                    }
+                    let room = self.tunnels.clone().try_acquire_owned();
+                    room.with_context(|| {
+                        let most = connect::MOST;
+                        format!("this device has {most} connections to pages already")
+                    })
+                });
+                match room {
+                    Ok(room) => self.channels.tunnels.opens(channel, id, room),
+                    Err(e) => return self.answer(&failed(id, &e)),
+                }
+                self.start(async move {
+                    Finished::Connected {
+                        id,
+                        channel,
+                        stream: connect::reach(port).await,
+                    }
+                });
             }
             Command::Upload {
                 name,
@@ -683,6 +755,7 @@ impl Connection {
                 session,
                 path,
                 channel,
+                part,
             } => {
                 let cwd = self
                     .channels
@@ -696,9 +769,11 @@ impl Connection {
                 let (reader, held) = (self.reader.clone(), self.held.clone());
                 self.start(async move {
                     let read = async {
-                        let room = transfer::room(held).await?;
-                        let read = spawn_blocking(move || transfer::read(&reader, &cwd, &path));
-                        Ok(Download::new(read.await??, room))
+                        let room = transfer::room(held, part).await?;
+                        let read =
+                            spawn_blocking(move || transfer::read(&reader, &cwd, &path, part));
+                        let (bytes, whole) = read.await??;
+                        Ok(Download::new(bytes, whole, room))
                     };
                     Finished::Fetched {
                         id,
@@ -1017,6 +1092,7 @@ impl Connection {
             | Command::Diff { .. }
             | Command::StepDetail { .. }
             | Command::Subagents { .. }
+            | Command::Pages { .. }
             | Command::Usage { .. } => {
                 let (hub, reader) = (self.hub.clone(), self.reader.clone());
                 self.spawn(async move {
@@ -1090,7 +1166,10 @@ impl Connection {
     }
 
     fn finish(&mut self, finished: Finished) {
-        if !matches!(finished, Finished::Fetched { .. }) {
+        if !matches!(
+            finished,
+            Finished::Fetched { .. } | Finished::Connected { .. }
+        ) {
             self.under_way -= 1;
         }
         match finished {
@@ -1138,6 +1217,7 @@ impl Connection {
                         self.answer(&ServerMessage::Download {
                             id,
                             size: download.size(),
+                            whole: download.whole,
                         });
                         if !download.done() {
                             self.channels
@@ -1148,6 +1228,14 @@ impl Connection {
                     Err(e) => self.answer(&failed(id, &e)),
                 }
             }
+            Finished::Connected {
+                id,
+                channel,
+                stream,
+            } => match self.channels.tunnels.opened(channel, id, stream) {
+                Ok(()) => self.done(id),
+                Err(e) => self.answer(&failed(id, &e)),
+            },
         }
     }
 
@@ -1166,7 +1254,10 @@ impl Connection {
 
     /// What the device sent on a channel. One that is not open is skipped:
     /// its session may just have ended, or its upload was refused.
-    fn frame(&mut self, frame: Frame<'_>) {
+    fn frame(&mut self, message: &Bytes) {
+        let Some(frame) = Frame::read(message) else {
+            return;
+        };
         match frame {
             Frame::Data { channel, bytes } => match self.channels.open.get_mut(&channel) {
                 Some(Channel::Terminal(view)) => {
@@ -1175,13 +1266,21 @@ impl Connection {
                     let _ = view.write(bytes);
                 }
                 Some(Channel::Upload(_)) => self.uploaded(channel, bytes),
-                _ => {}
+                Some(_) => {}
+                None => {
+                    let bytes = message.slice_ref(bytes);
+                    if let Some(closed) = self.channels.tunnels.take(channel, bytes) {
+                        self.out.push(closed);
+                    }
+                }
             },
             Frame::Credit { channel, bytes } => match self.channels.open.get_mut(&channel) {
                 Some(Channel::Terminal(view)) => view.credit(bytes),
                 Some(Channel::Download(download)) => download.credit(bytes),
-                _ => {}
+                Some(_) => {}
+                None => self.channels.tunnels.credit(channel, bytes),
             },
+            Frame::End { channel } => self.channels.tunnels.end(channel),
         }
     }
 
@@ -1221,6 +1320,13 @@ impl Hub {
     fn connected(&self) -> Vec<String> {
         let connected = self.connected.lock().expect("connected lock");
         connected.keys().cloned().collect()
+    }
+
+    /// Whether the hub itself listens on this port. A page would get from there
+    /// what is for devices alone.
+    pub(crate) fn is_own_port(&self, port: u16) -> bool {
+        let for_others = self.peer.address().borrow().as_ref().map(|at| at.port);
+        port == self.port || for_others == Some(port)
     }
 
     fn mark_seen(&self, device: &str) {
@@ -1529,6 +1635,7 @@ impl Hub {
             beside: JoinSet::new(),
             under_way: 0,
             held: presence.held.clone(),
+            tunnels: presence.tunnels.clone(),
             reader: Reader::new(&self.config.home, &files::home(), device.control),
             device,
         };
@@ -1581,9 +1688,7 @@ impl Hub {
                     && connection.under_way < MAX_UNDER_WAY => match incoming {
                     None | Some(Ok(Message::Close(_))) => break HUNG_UP.to_owned(),
                     Some(Ok(Message::Binary(data))) => {
-                        if let Some(frame) = Frame::read(&data) {
-                            connection.frame(frame);
-                        }
+                        connection.frame(&data);
                     }
                     Some(Ok(Message::Text(text))) => {
                         let request = serde_json::from_str(&text).context("malformed request")?;
@@ -1649,7 +1754,7 @@ impl Hub {
                     connection.say_ask();
                 }
                 Some(finished) = results.recv(), if idle => connection.finish(finished),
-                message = connection.channels.next(), if idle => connection.out.push(message),
+                message = connection.channels.next(idle) => connection.out.push(message),
             }
         };
         let (name, lasted) = (&connection.device.name, since.elapsed().as_secs());
@@ -1738,6 +1843,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     .await?;
     let hub = Arc::new(Hub {
         config,
+        port: addr.port(),
         started_at: unix_now(),
         troubles,
         fingerprint,
@@ -1759,6 +1865,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         wanted: Wanted::new(),
         let_back: broadcast::Sender::new(16),
         session_events: broadcast::Sender::new(EVENT_BACKLOG),
+        served: Default::default(),
     });
     // One that cannot be read trusts nobody, and is no reason to be away.
     let circle = circle::tidy(&hub.config.home).and_then(|()| hub.refresh_circle());
@@ -1868,13 +1975,13 @@ mod tests {
         let mut channels = Channels::default();
         for (number, pieces) in [(0, 3), (5, 1), (7, 9), (9, 2)] {
             let room = held.clone().try_acquire_owned().unwrap();
-            let file = Download::new(vec![0; pieces * MAX_DATA], room);
+            let file = Download::new(vec![0; pieces * MAX_DATA], None, room);
             channels.open.insert(number, Channel::Download(file));
         }
         channels.open.insert(6, Channel::Reading);
         let served = |channels: &mut Channels| -> Vec<u32> {
             std::iter::from_fn(|| {
-                let message = channels.next().now_or_never()?.into_data();
+                let message = channels.next(true).now_or_never()?.into_data();
                 let Some(Frame::Data { channel, .. }) = Frame::read(&message) else {
                     panic!("no data");
                 };

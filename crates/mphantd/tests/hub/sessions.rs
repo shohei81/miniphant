@@ -76,6 +76,7 @@ impl Device {
                 return None;
             }
             Received::Message(message) => message,
+            Received::Credit { .. } | Received::End { .. } => return None,
         };
         match message {
             ServerMessage::Sessions { sessions, .. } => self.sessions = sessions,
@@ -1204,6 +1205,7 @@ async fn a_file_taken_back_halfway_leaves_nothing() {
             session: session.clone(),
             path: "big".into(),
             channel: 3,
+            part: None,
         };
         let answer = laptop.ask(download).await;
         assert!(
@@ -1299,6 +1301,7 @@ async fn files_go_to_the_hub_and_back() {
         session: session.clone(),
         path: path.into(),
         channel: 4,
+        part: None,
     };
     let refused = tablet.refused(download(&path)).await;
     assert!(refused.contains("read-only"), "{refused}");
@@ -1781,6 +1784,7 @@ async fn a_conversation_asked_for_again_is_followed_though_the_first_time_failed
         session: shell.clone(),
         path: "large".into(),
         channel: 3,
+        part: None,
     };
     phone.ask(download).await;
     // It reads nothing while more comes than the network holds, so that it is
