@@ -99,6 +99,15 @@ fun answersShown(question: Question): List<Choice> {
     return (kinds + (ordered - kinds.toSet())).take(ANSWERS_SHOWN).sortedBy(ordered::indexOf)
 }
 
+/**
+ * Whether the agent in a session has finished since it was as [before]. What had finished before the
+ * app started is not news, nor is a command that ended in a shell. One that was cut off, as by a
+ * restart of its machine, did not finish: another run of the agent is there now.
+ */
+fun hasFinished(before: Session?, now: Session): Boolean =
+    now.status == SessionStatus.DONE && now.agent != null &&
+        before != null && before.status != SessionStatus.DONE && before.run == now.run
+
 /** Channels of earlier versions, for things the app no longer does. */
 private val goneChannels = listOf("approvals", "replies", "routines", "calls")
 
@@ -117,12 +126,8 @@ class Notifier(
     private var machines = emptyList<MachineState>()
     private var blocked = emptySet<SessionKey>()
 
-    /**
-     * How each session stood at the last report. A session counts as having
-     * finished only when it was seen doing something else before: what had
-     * finished before the app started is not news.
-     */
-    private var statuses = emptyMap<SessionKey, SessionStatus>()
+    /** The sessions as they were at the last report. */
+    private var known = emptyMap<SessionKey, Session>()
     private var visible: Visible? = null
 
     /** What the waiting sessions ask, as far as it was read. */
@@ -218,45 +223,36 @@ class Notifier(
     fun machinesChanged(machines: List<MachineState>) {
         this.machines = machines
         val blockedNow = HashSet<SessionKey>()
-        val statusesNow = HashMap<SessionKey, SessionStatus>()
+        val knownNow = HashMap<SessionKey, Session>()
         for (machine in machines) {
             for (session in machine.sessions) {
                 val key = SessionKey(machine.id, session.id)
-                val now = session.status
-                val before = statuses[key]
-                statusesNow[key] = now
-                when (now) {
-                    SessionStatus.BLOCKED -> {
-                        blockedNow += key
-                        if (key !in blocked && !sees(key)) post(key, machine, session, problem = null)
-                    }
-
-                    // A command that ended in a shell is not worth a sound.
-                    SessionStatus.DONE -> if (session.agent != null && before != null && before != now && !sees(key)) {
-                        finished(key, machine, session)
-                    }
-
-                    else -> {}
+                val before = known[key]
+                knownNow[key] = session
+                if (session.status == SessionStatus.BLOCKED) {
+                    blockedNow += key
+                    if (key !in blocked && !sees(key)) post(key, machine, session, problem = null)
                 }
+                if (hasFinished(before, session) && !sees(key)) finished(key, machine, session)
                 // Looked at on another device, or started again.
-                if (before == SessionStatus.DONE && now != before) manager.cancel(key.tag, FINISHED_ID)
+                if (before?.status == SessionStatus.DONE && session.status != SessionStatus.DONE) manager.cancel(key.tag, FINISHED_ID)
             }
         }
         for (answered in blocked - blockedNow) {
             manager.cancel(answered.tag, WAITING_ID)
         }
-        for (gone in statuses.keys - statusesNow.keys) manager.cancel(gone.tag, FINISHED_ID)
+        for (gone in known.keys - knownNow.keys) manager.cancel(gone.tag, FINISHED_ID)
         blocked = blockedNow
         // A machine that is not connected says nothing about its sessions;
         // what it last said stands, so its reconnecting is not a change.
-        statuses = statusesNow
+        known = knownNow
     }
 
     /** Withdraws the notifications about what the user now has in front of them. */
     @Synchronized
     fun setVisible(visible: Visible?) {
         this.visible = visible
-        for (key in statuses.keys) {
+        for (key in known.keys) {
             if (sees(key)) {
                 manager.cancel(key.tag, WAITING_ID)
                 manager.cancel(key.tag, FINISHED_ID)

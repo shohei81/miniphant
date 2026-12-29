@@ -75,14 +75,12 @@ impl Terminals {
                 report.agent_version =
                     offers.listed(agent.known, |listed, _| listed.harness.version.clone());
             }
-            let reference = live.agent.as_ref().map(|agent| Reference {
-                session: agent.conversation(),
-                cwd: live.cwd.clone(),
-            });
+            let reference = live.reference(&self.0.setup.transcripts);
             (report, reference)
         });
         let problem = match &*self.0.host.lock().expect("host lock") {
             Link::Up(_) => None,
+            Link::Soon => Some("The hub lost its terminals for a moment.".to_owned()),
             Link::Down(why) => Some(why.clone()),
         };
         (sessions.collect(), problem)
@@ -141,9 +139,12 @@ impl Live {
 
     fn processes(&self) -> Vec<ProcessReport> {
         let agent = self.agent.as_ref().map(|agent| agent.pid);
-        let mut pids = vec![self.first];
-        for pid in [Some(self.front), agent].into_iter().flatten() {
-            if !pids.contains(&pid) {
+        let mut pids = Vec::new();
+        for pid in [Some(self.first), Some(self.front), agent]
+            .into_iter()
+            .flatten()
+        {
+            if pid != 0 && !pids.contains(&pid) {
                 pids.push(pid);
             }
         }

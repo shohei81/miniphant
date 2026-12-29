@@ -1,0 +1,166 @@
+use super::*;
+
+fn mark(pid: u32, boot: &str) -> Mark {
+    Mark {
+        pid,
+        born: 7,
+        boot: boot.to_owned(),
+    }
+}
+
+fn agent(id: u64, status: SessionStatus) -> Again {
+    Again {
+        id,
+        cwd: format!("/work/p{id}"),
+        agent: Some("claude".into()),
+        conversation: Some(format!("c-{id}")),
+        said: true,
+        status,
+        ..Again::default()
+    }
+}
+
+/// Three sessions at a host, of which the first is at work.
+fn three() -> State {
+    let statuses = [
+        SessionStatus::Working,
+        SessionStatus::Idle,
+        SessionStatus::Done,
+    ];
+    let all = (1..).zip(statuses).map(|(id, status)| agent(id, status));
+    State {
+        host: Some(mark(100, "monday")),
+        linked: true,
+        all: all.map(|one| (one.id, one)).collect(),
+        ..State::default()
+    }
+}
+
+fn title(one: &Again) -> String {
+    format!("p{}", one.id)
+}
+
+fn finds(state: &mut State, host: Mark, held: &[u64]) {
+    state.found(host, &held.iter().copied().collect(), title);
+}
+
+fn lost(state: &State) -> Vec<(u64, NotBackWhy)> {
+    let report = state.report.as_ref();
+    let lost = report.map_or(&[][..], |report| &report.lost);
+    lost.iter()
+        .map(|(id, lost)| (*id, lost.why.clone()))
+        .collect()
+}
+
+/// All of them have a terminal at the host there is now.
+fn all_are_back(state: &mut State) {
+    for one in state.all.values_mut() {
+        one.away = false;
+    }
+}
+
+#[test]
+fn only_what_another_host_held_comes_back() {
+    let mut state = three();
+    finds(&mut state, mark(100, "monday"), &[1, 3]);
+    assert!(state.away().is_empty() && state.report.is_none());
+    assert_eq!(state.all.keys().collect::<Vec<_>>(), [&1, &3]);
+
+    finds(&mut state, mark(100, "tuesday"), &[]);
+    assert_eq!(state.away().len(), 2);
+    let report = state.report.as_ref().unwrap();
+    assert!(report.restarted);
+    assert_eq!(report.cut, [(1, "p1".to_owned())]);
+    assert_eq!(state.all[&1].status, SessionStatus::Done);
+}
+
+/// An older version, say, whose user had them all on hand since.
+#[test]
+fn what_a_hub_that_writes_nothing_left_is_not_opened_beside_it() {
+    let mut state = three();
+    finds(&mut state, mark(200, "monday"), &[8]);
+    assert!(state.all.is_empty() && state.report.is_none());
+}
+
+#[test]
+fn a_return_that_ends_the_host_is_tried_again_with_one_at_a_time() {
+    let mut state = three();
+    finds(&mut state, mark(200, "monday"), &[]);
+    assert_eq!(state.width(), 2);
+    all_are_back(&mut state);
+    finds(&mut state, mark(300, "monday"), &[]);
+    assert_eq!((state.width(), state.away().len()), (1, 3));
+
+    // It ends as the second one is opened.
+    state.round.as_mut().unwrap().opening = Some(2);
+    finds(&mut state, mark(400, "monday"), &[]);
+    assert_eq!((state.width(), state.away().len()), (1, 2));
+    assert_eq!(lost(&state), [(2, NotBackWhy::Blamed)]);
+
+    // Whichever is opened now: it was the last time.
+    state.round.as_mut().unwrap().opening = Some(3);
+    finds(&mut state, mark(500, "monday"), &[]);
+    assert!(state.away().is_empty() && state.round.is_none());
+    assert_eq!(lost(&state).len(), 3);
+    assert_eq!(state.report.as_ref().unwrap().cut.len(), 1, "named once");
+}
+
+#[test]
+fn a_host_that_ends_a_second_time_with_nobody_to_blame_ends_the_returns() {
+    let mut state = three();
+    finds(&mut state, mark(200, "monday"), &[]);
+    finds(&mut state, mark(300, "monday"), &[]);
+    all_are_back(&mut state);
+    finds(&mut state, mark(400, "monday"), &[]);
+    assert!(state.away().is_empty() && state.round.is_none());
+    let again = |(_, why): &(u64, NotBackWhy)| *why == NotBackWhy::Again;
+    assert_eq!(lost(&state).iter().filter(|lost| again(lost)).count(), 3);
+}
+
+#[test]
+fn a_host_that_lived_long_enough_is_not_held_against_them() {
+    let mut state = three();
+    for (pid, boot) in [(200, "tuesday"), (300, "wednesday"), (400, "thursday")] {
+        finds(&mut state, mark(pid, boot), &[]);
+        assert_eq!((state.width(), state.away().len()), (2, 3));
+        all_are_back(&mut state);
+        state.round = None;
+    }
+}
+
+#[test]
+fn an_agent_that_ends_with_the_computer_was_not_quit() {
+    let mut state = three();
+    let shell = Again {
+        id: 1,
+        cwd: "/work/p1".into(),
+        ..Again::default()
+    };
+    let now = || {
+        vec![
+            (1, Some(shell.clone())),
+            (2, Some(agent(2, SessionStatus::Idle))),
+        ]
+    };
+    let start = Instant::now();
+    assert_eq!(state.note(now(), start), Some(LEAVES));
+    assert_eq!(state.all[&1].agent.as_deref(), Some("claude"));
+    assert!(!state.all.contains_key(&3), "a session that ends is over");
+    let half = LEAVES / 2;
+    assert_eq!(state.note(now(), start + half), Some(half));
+    assert_eq!(state.note(now(), start + LEAVES), None);
+    assert_eq!(state.all[&1].agent, None);
+}
+
+#[test]
+fn what_was_closed_is_not_written_down_again() {
+    let mut state = three();
+    finds(&mut state, mark(200, "monday"), &[]);
+    state.forget(1);
+    // The one who writes looked just before.
+    let mut away = agent(1, SessionStatus::Done);
+    away.away = true;
+    state.note(vec![(1, Some(away))], Instant::now());
+    assert!(!state.all.contains_key(&1));
+    assert!(state.report.as_ref().unwrap().cut.is_empty());
+}

@@ -785,7 +785,8 @@ final class AppModel {
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }
             let snapshot = NoticeSnapshot(
-                id: notice.id, title: notice.title, body: notice.body, session: notice.session)
+                id: notice.id, title: notice.title, body: notice.body, session: notice.session,
+                stays: notice.stays)
             let machineSnapshot = Self.snapshot(of: machine)
             self.plan { $0.notice(snapshot, on: machineSnapshot) }
             // Its banner is shown to the user at the app.
@@ -1207,8 +1208,8 @@ final class AppModel {
             case .working, .idle, .unknown: .other
             }
         return SessionSnapshot(
-            id: session.id, agent: session.agent.map(agentTitle), name: session.name,
-            title: session.title, status: status)
+            id: session.id, agent: session.agent.map(agentTitle), run: session.run,
+            name: session.name, title: session.title, status: status)
     }
 
     private func respond(

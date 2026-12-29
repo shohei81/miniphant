@@ -34,7 +34,7 @@
       <p>
         対象は、Android、Mac、LinuxのMiniphantアプリと、パソコンで動くハブ（<code>mphd</code>とコマンド<code>mph</code>）です。広告、利用状況の分析、追跡の仕組みは入っていません。
       </p>
-      <p class="fine">最終更新: 2026年12月29日</p>
+      <p class="fine">最終更新: 2026年12月30日</p>
     </section>
 
     <section class="text">
@@ -55,7 +55,7 @@
       <h2>パソコンに保存するもの</h2>
       <ul class="list">
         <li>
-          <b>ハブ</b>は、あなたのユーザーだけが読める<code>~/.mphant</code>に保存します。ハブの証明書と鍵、接続を許可したデバイスの名前・種類・システム・最後に接続した日時、セッションを始めたフォルダ、メッセージに添付したファイルです。添付ファイルは、ハブの動作中に1週間で削除します。
+          <b>ハブ</b>は、あなたのユーザーだけが読める<code>~/.mphant</code>に保存します。ハブの証明書と鍵、接続を許可したデバイスの名前・種類・システム・最後に接続した日時、セッションを始めたフォルダ、再起動後にセッションを開き直すための情報、メッセージに添付したファイルです。開き直すための情報は、セッションの名前とフォルダ、エージェントとモデル、会話の番号、作業中だったかどうかです。会話の内容は含みません。添付ファイルは、ハブの動作中に1週間で削除します。
         </li>
         <li><b>ハブのログ</b>には、接続したデバイス、接続元のアドレス、切断した時刻、エラーが残ります。場所はMacでは<code>~/Library/Logs</code>、Linuxではシステムのジャーナルです。
         </li>
@@ -126,7 +126,8 @@
         <li><b>パソコンのすべて</b>: インストール手順の<a
             href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#updating-and-removing">Updating and
             removing</a>（英語）に従って削除し、<code>~/.mphant</code>と<code>~/.config/miniphant</code>を消してください。Macでは<code>~/Library/Application
-            Support/dev.miniphant.Miniphant</code>も消し、<code>defaults delete dev.miniphant.Miniphant</code>を実行してください。</li>
+            Support/dev.miniphant.Miniphant</code>も消し、<code>defaults delete dev.miniphant.Miniphant</code>を実行してください。
+        </li>
       </ul>
       <p>ほかの場所にコピーはないため、開発者に削除を依頼する必要はありません。エージェントの会話はエージェントのもので、そのまま残ります。</p>
     </section>

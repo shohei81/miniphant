@@ -1263,6 +1263,7 @@ async fn understands(mph: &Mph, identity: &Identity, message: &ServerMessage) {
             session: None,
             title: "That".into(),
             body: "was all".into(),
+            returned: None,
         };
         for message in [&welcome, message, &notice] {
             let text = serde_json::to_string(message).unwrap();

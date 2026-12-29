@@ -12,7 +12,7 @@ agent ── PTY ── host ── socket ── hub ── TLS ── apps, mp
 
 | Part | What it is | Ends when |
 | --- | --- | --- |
-| The host | A small process of its own that holds the PTYs | a minute after its last terminal ended and the last hub left |
+| The host | A small process of its own that holds the PTYs | a minute after its last terminal ended and the last hub left, or with the computer: then the hub [opens the sessions again](#after-a-restart) |
 | The hub, `mphd` | One per machine; everything devices talk to | it is stopped, restarted or updated: sessions go on |
 | A device | An app or `mph attach` | whenever it likes |
 
@@ -45,9 +45,8 @@ nothing of what terminals show.
 - **A host of another version** goes on with its sessions. When the hub cannot
   talk to it, the hub says so rather than end them.
 
-`mphd terminals stop` ends every session and the host. Do it before removing
-Miniphant. A reboot, or logging out where the system ends a user's processes
-then, ends sessions too.
+`mphd terminals stop` ends every session and the host, and none of them comes
+back by itself. Do it before removing Miniphant.
 
 ### What a program finds
 
@@ -60,6 +59,57 @@ then, ends sessions too.
 
 The marks of the terminal the hub itself was started from (`TMUX`,
 `CLAUDECODE` and the like) are taken out.
+
+## After a restart
+
+A restart of the computer, a crash, an empty battery, or logging out where the
+system ends a user's processes then, ends the host and every program in it. The
+hub opens the sessions again that were open (`crates/mphantd/src/terminals/returns.rs`):
+as it starts, and at once when the host ends while it runs. They have their
+numbers, names, pins and folders, and each agent goes on with
+[its conversation](#starting-a-session).
+
+**What it goes by** is one file, `<home>/terminals/sessions.json`: for each open
+session its number, its agent and the id of its conversation, its folder, its
+name, whether it is pinned, the model and the effort it uses, Vim mode, dark or
+light, when it was used last, and whether it was at work, waited for you or was
+done. Nothing that was said is in it, and nothing of a screen. It is written
+within half a second of a change, whole or not at all, and not while sessions
+rest.
+
+The file also says which host it is about: its process, when that started, and
+which start of the computer it was. As long as that host lives, it is what counts,
+and a session it has not got any more is over, whoever saw it end. Closing a
+session takes it out of the file before its programs are ended, and so does
+`mphd terminals stop` with all of them. An agent that ends is written down as gone
+only after two seconds, as a computer that shuts down ends agents, too.
+
+| | |
+| --- | --- |
+| On the list | From the first moment: no device hears a list without those on their way back. They count as `starting` until their agent runs. What you do to one meanwhile works at once, such as naming or closing it, or waits for it, such as a message |
+| Order | Two at a time: those a message waits for, then pinned ones, then those used last |
+| An agent | With its conversation, model, effort and Vim mode. One in which nothing was said, or whose conversations the hub cannot [go on with](#starting-a-session), starts anew |
+| A shell | Anew in its folder. What ran in it does not come back |
+| Work that was cut off | Is not gone on with: the hub says nothing to an agent by itself. The session is `done`, so that you look at it |
+
+Its folder may be on a disk that comes later than the hub: it is waited for, for
+half a minute. A session whose folder, agent or conversation is gone does not come
+back, and keeps no other waiting. What was said in it is among *Earlier
+conversations*.
+
+**One notice** says what became of them, with the names of those that were at work
+or had a question open, and of those that are not back, with the reason. There is
+none when nothing was cut off and all are back. It leads to the first of them. As
+devices connect only later, each hears it once as it does so, until each session it
+names was looked at or ended, it was opened somewhere, or a day is over.
+`ServerMessage::Notice` has the same in `returned`, for the apps to say in their own
+language.
+
+**A session that ends the host**, or the computer with it, must not do so for ever.
+When the next host ends within two minutes, all are opened once more, one at a time.
+The one that is being opened when it ends again is left out, and the others come
+back. After that none does by itself. A hub that is told to end, as when the computer
+is shut down, forgets that count.
 
 ## Starting a session
 
@@ -131,8 +181,8 @@ It is refused for a repository without a commit, in a submodule, and together
 with `--resume`. When the session cannot start, the tree and its branch go
 again.
 
-Such a session says so (`Session::worktree`), also after the hub was restarted
-and for another session you open there. The hub knows its trees by a file
+Such a session says so (`Session::worktree`), also after the hub or the computer
+was restarted and for another session you open there. The hub knows its trees by a file
 `miniphant` in git's own folder of each.
 
 Ending a session leaves the tree, unless you have it removed too

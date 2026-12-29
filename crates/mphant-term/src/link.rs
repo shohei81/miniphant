@@ -40,6 +40,7 @@ const EVENTS: usize = 8;
 pub struct Host {
     orders: mpsc::UnboundedSender<Given>,
     socket: PathBuf,
+    pid: u32,
 }
 
 /// What the connection is given to do.
@@ -148,9 +149,9 @@ impl Host {
         let place = Place::prepare(home)?;
         let deadline = Instant::now() + START;
         let mut started: Option<Started> = None;
-        let stream = loop {
-            if let Some((stream, _)) = greet(&place.socket, Role::Link).await? {
-                break stream;
+        let (stream, pid) = loop {
+            if let Some(linked) = greet(&place.socket, Role::Link).await? {
+                break linked;
             }
             match &mut started {
                 None => started = Some(Started::launch(start, &place)?),
@@ -222,7 +223,22 @@ impl Host {
             let _ = events.send(HostEvent::Gone).await;
         });
         let socket = place.socket;
-        Ok((Host { orders, socket }, heard))
+        let host = Host {
+            orders,
+            socket,
+            pid,
+        };
+        Ok((host, heard))
+    }
+
+    /// The host's process.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Whether the connection is lost.
+    pub fn is_lost(&self) -> bool {
+        self.orders.is_closed()
     }
 
     /// Opens a terminal and returns its id: one that was never used before,

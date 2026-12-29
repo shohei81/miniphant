@@ -1,7 +1,10 @@
 //! One terminal as the hub follows it: its screen, the agent that runs in
 //! it, and what both say of the session.
 
+mod away;
 mod report;
+
+pub(super) use away::Again;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -118,6 +121,11 @@ pub(super) struct Live {
     /// With what the hub started it, until it runs: pi writes over its own
     /// command line.
     pub chosen: Uses,
+    /// The hub started its harness in Vim mode.
+    pub vim: bool,
+    /// What it was before the process that held it was gone, until its agent
+    /// runs again.
+    back: Option<Again>,
     pub field: Field,
     pub status: Status,
     /// Since when it asks something.
@@ -443,6 +451,8 @@ impl Live {
             noted,
             given,
             chosen: Uses::default(),
+            vim: false,
+            back: None,
             field: Field::default(),
             status: Status::new(status),
             asking: None,
@@ -526,6 +536,9 @@ impl Live {
     /// A harness is on its way and takes no input yet, nor is there anything
     /// of it to look at: no screen, or one it is still drawing.
     fn has_nothing_yet(&self) -> bool {
+        if self.is_away() {
+            return true;
+        }
         let Some(agent) = &self.agent else {
             return self.awaits() && self.fronted.elapsed() < STARTUP;
         };
@@ -541,7 +554,7 @@ impl Live {
     }
 
     /// The harness the hub started is not there yet.
-    fn awaits(&self) -> bool {
+    pub fn awaits(&self) -> bool {
         self.given.is_some() && !self.left()
     }
 
@@ -809,6 +822,7 @@ impl Live {
         if self.agent.is_none() && self.given.is_some() && self.left() {
             self.ended = self.given.take().map(|(name, _)| name);
         }
+        self.settle_back();
         if let Some(agent) = &mut self.agent {
             agent.sees_conversation();
         }
@@ -1111,8 +1125,7 @@ impl Live {
     }
 
     pub fn told_label(&self) -> String {
-        let status = serde_json::to_value(self.status.told()).expect("a status serializes");
-        format!("{} {}", status.as_str().unwrap_or("idle"), self.active)
+        status_label(self.status.told(), self.active)
     }
 
     /// Whether a turn of the agent began or ended with this change of its
@@ -1277,6 +1290,9 @@ impl Live {
     /// The session as every device sees it.
     pub fn session(&self, id: u64, user: &Path, places: &HashMap<String, Place>) -> Session {
         let agent = self.agent.as_ref();
+        let back = self.back.as_ref().filter(|_| agent.is_none());
+        let known = agent.map(|agent| agent.known);
+        let known = known.or_else(|| back?.known());
         let place = self.cwd.as_ref().and_then(|cwd| places.get(cwd));
         let folder = || {
             let cwd = self.cwd.as_deref()?;
@@ -1284,7 +1300,7 @@ impl Live {
         };
         Session {
             id: id.to_string(),
-            agent: agent.map(|agent| agent.known.name.to_owned()),
+            agent: known.map(|known| known.name.to_owned()),
             run: agent.map(Agent::run),
             name: self
                 .name
@@ -1292,29 +1308,45 @@ impl Live {
                 .or_else(folder)
                 .unwrap_or_else(|| id.to_string()),
             pinned: self.pinned,
-            worktree: place.is_some_and(|place| place.ours),
-            program: self.runs.clone().filter(|_| agent.is_none()),
+            worktree: match (place, back) {
+                (Some(place), _) => place.ours,
+                (None, back) => back.is_some_and(|back| back.tree),
+            },
+            program: self.runs.clone().filter(|_| known.is_none()),
             status: self.status.told(),
-            title: self
-                .screen
-                .title()
-                .and_then(|title| clean(title, agent.map(|agent| agent.known))),
+            title: self.screen.title().and_then(|title| clean(title, known)),
             cwd: self.cwd.clone(),
-            chat: agent.is_some_and(Agent::chats),
+            chat: known.is_some_and(|known| transcript::AGENTS.contains(&known.name)),
             repo: place.map(|place| place.repo.clone()),
             branch: place.and_then(|place| place.branch.clone()),
             // Counted beside it.
             changes: None,
             active_at: Some(self.active),
-            conversation: agent
-                .filter(|agent| agent.kept.as_deref() == agent.conversation_id())
-                .and_then(|agent| agent.kept.clone()),
-            model: agent.and_then(|agent| agent.using.told.model.clone()),
-            effort: agent.and_then(|agent| agent.using.told.effort.clone()),
+            conversation: match agent {
+                Some(agent) => (agent.kept.clone())
+                    .filter(|kept| Some(kept.as_str()) == agent.conversation_id()),
+                None => back
+                    .filter(|back| back.said)
+                    .and_then(|back| back.conversation.clone()),
+            },
+            model: match agent {
+                Some(agent) => agent.using.told.model.clone(),
+                None => back.and_then(|back| back.model.clone()),
+            },
+            effort: match agent {
+                Some(agent) => agent.using.told.effort.clone(),
+                None => back.and_then(|back| back.effort.clone()),
+            },
             subagents: self.subagents(),
             context: agent.and_then(|agent| agent.using.context.clone()),
         }
     }
+}
+
+/// A session's status and when it last did something, as its label has them.
+fn status_label(status: SessionStatus, active: u64) -> String {
+    let status = serde_json::to_value(status).expect("a status serializes");
+    format!("{} {active}", status.as_str().unwrap_or("idle"))
 }
 
 /// Whether nothing changed but what the agent says it does.

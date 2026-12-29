@@ -65,9 +65,11 @@ pub mod ask;
 pub mod circle;
 pub mod diagnostics;
 pub mod login;
+pub mod returned;
 pub mod stream;
 pub mod trouble;
 
+pub use returned::Returned;
 pub use trouble::{Trouble, Why};
 
 /// The most of a file [`Command::ReadFile`] sends; a larger one reads as
@@ -1478,7 +1480,7 @@ pub enum ServerMessage {
         sessions: Vec<Session>,
     },
     /// Something an agent or a device wants the user to see now. Not
-    /// replayed to devices that connect later.
+    /// replayed to devices that connect later, but for one with `returned`.
     Notice {
         /// Names the notice in [`Command::SeenNotice`] and
         /// [`ServerMessage::NoticesSeen`]; unique on its hub, also across
@@ -1489,6 +1491,14 @@ pub enum ServerMessage {
         session: Option<String>,
         title: String,
         body: String,
+        /// The hub itself says so: it opened the sessions again that ended with
+        /// the process that held them. `title` and `body` say the same in English,
+        /// and `session` is the first of those that were at work. Each device
+        /// hears it once, also one that connects later, until it was seen. It is
+        /// about all of these sessions: that one of them is on screen does not
+        /// make it seen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        returned: Option<Returned>,
     },
     /// These notices were seen on some device ([`Command::SeenNotice`], or
     /// their session was after they arrived): clear their notifications.

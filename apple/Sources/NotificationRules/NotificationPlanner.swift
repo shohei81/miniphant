@@ -68,6 +68,8 @@ public struct PlannedNotification: Equatable, Sendable {
     /// Shown before and posted again with more in it: not news, so without
     /// a sound.
     public var quiet: Bool
+    /// It goes only once the hub says that it was seen.
+    public var stays = false
 }
 
 /// What the app does about notifications after an event.
@@ -105,13 +107,19 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var id: String
     /// What people call the agent in it; `nil` for a shell.
     public var agent: String?
+    /// Which run of the agent it is.
+    public var run: String?
     public var name: String
     public var title: String?
     public var status: Status
 
-    public init(id: String, agent: String?, name: String, title: String?, status: Status) {
+    public init(
+        id: String, agent: String?, run: String? = nil, name: String, title: String?,
+        status: Status
+    ) {
         self.id = id
         self.agent = agent
+        self.run = run
         self.name = name
         self.title = title
         self.status = status
@@ -125,12 +133,15 @@ public struct NoticeSnapshot: Equatable, Sendable {
     public var body: String
     /// The session it is about, when there is one.
     public var session: String?
+    /// It is about others, too: that this one is in front does not make it seen.
+    public var stays: Bool
 
-    public init(id: UInt64, title: String, body: String, session: String?) {
+    public init(id: UInt64, title: String, body: String, session: String?, stays: Bool = false) {
         self.id = id
         self.title = title
         self.body = body
         self.session = session
+        self.stays = stays
     }
 }
 
@@ -198,7 +209,8 @@ public struct NotificationPlanner: Sendable {
     /// A machine's sessions. Notifies about those that started waiting since
     /// the last report, and those that finished from another state;
     /// withdraws what no longer holds. The first report after connecting is
-    /// only the baseline.
+    /// only the baseline. An agent that was cut off, as by a restart of its
+    /// machine, did not finish: another run of it is there now.
     public mutating func sessions(_ list: [SessionSnapshot], on machine: MachineSnapshot)
         -> [NotificationEffect]
     {
@@ -223,7 +235,7 @@ public struct NotificationPlanner: Sendable {
                 if post(waiting(session, on: machine), into: &effects) {
                     effects.append(.readQuestion(machine: machine.id, session: session.id))
                 }
-            case .done where was != nil && was != .done:
+            case .done where was != nil && was != .done && before[session.id]?.run == session.run:
                 post(finished(session, on: machine), into: &effects)
             default:
                 break
@@ -287,7 +299,7 @@ public struct NotificationPlanner: Sendable {
         let target = notice.session.map {
             NotificationTarget.session(machine: machine.id, session: $0)
         }
-        if let target, inFront.contains(target) {
+        if let target, !notice.stays, inFront.contains(target) {
             return [.seenNotice(machine: machine.id, notice: notice.id)]
         }
         let session = notice.session.flatMap { sessions[machine.id]?[$0] }
@@ -295,8 +307,10 @@ public struct NotificationPlanner: Sendable {
         post(
             PlannedNotification(
                 id: Self.noticeID(machine.id, notice.id), kind: .notices, title: notice.title,
-                subtitle: session.map { place($0, on: machine) } ?? machine.name,
-                body: notice.body, target: target, actions: .none, quiet: false),
+                subtitle: notice.stays
+                    ? machine.name : session.map { place($0, on: machine) } ?? machine.name,
+                body: notice.body, target: target, actions: .none, quiet: false,
+                stays: notice.stays),
             into: &effects)
         return effects
     }
@@ -404,7 +418,8 @@ public struct NotificationPlanner: Sendable {
         -> Bool
     {
         guard enabled.contains(note.kind), let machine = note.machine else { return false }
-        delivered[note.id] = Delivered(kind: note.kind, machine: machine, target: note.target)
+        delivered[note.id] = Delivered(
+            kind: note.kind, machine: machine, target: note.stays ? nil : note.target)
         effects.append(.post(note))
         return true
     }

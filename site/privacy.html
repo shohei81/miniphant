@@ -36,7 +36,7 @@
       <p>This is about the Miniphant apps for Android, Mac and Linux, and about the hub: the part that runs on your
         computer, <code>mphd</code> with its command <code>mph</code>. They contain no advertising, no analytics and
         nothing that tracks you.</p>
-      <p class="fine">Last changed on 29 December 2026.</p>
+      <p class="fine">Last changed on 30 December 2026.</p>
     </section>
 
     <section class="text">
@@ -62,13 +62,16 @@
       <ul class="list">
         <li><b>By the hub</b>, in <code>~/.mphant</code>, which only your user can read: its own certificate and key;
           the devices you let in, with their name, kind, system and when they were last connected; the folders you
-          started sessions in; and the files you attached to messages. Those are deleted after a week, while the hub
-          runs.</li>
+          started sessions in; what it takes to open your sessions again after a restart, which is their names and
+          folders, their agents with the model, the number of each conversation, and what each was doing, but nothing
+          that was said; and the files you attached to messages. Those are deleted after a week, while the hub runs.
+        </li>
         <li><b>In the hub’s log</b>: which device connected, from which address and until when, and errors. On a Mac it
           is in <code>~/Library/Logs</code>, on Linux in the system’s journal.</li>
         <li><b>By the apps</b>: the logins of your computers, in files that only your user can read; settings, the
           layout of windows, and messages you have not sent. On a Mac they are in <code>~/Library/Application
-            Support/dev.miniphant.Miniphant</code> and in the app’s preferences, on Linux in the app’s own data folder. If the
+            Support/dev.miniphant.Miniphant</code> and in the app’s preferences, on Linux in the app’s own data folder.
+          If the
           Mac app crashes, its terminal component writes a report to <code>~/.local/state/ghostty/crash</code>, which
           stays on that Mac.</li>
         <li><b>By your agents</b>: Claude Code, Codex and others keep their conversations themselves. The hub reads them

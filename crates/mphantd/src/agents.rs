@@ -719,7 +719,9 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, memory, open_files, process, program, started};
+pub(crate) use system::{
+    boot, born, folder, foreground, memory, open_files, process, program, started,
+};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
@@ -770,6 +772,33 @@ mod system {
     /// hundreds of times as long to find.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         about(pid).map(|info| start(&info))
+    }
+
+    /// What tells the process from every other one that had its number since the
+    /// system started. None once it has ended.
+    pub(crate) fn born(pid: u32) -> Option<u64> {
+        let info = about(pid)?;
+        Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    /// Another one each time the system starts.
+    pub(crate) fn boot() -> String {
+        let mut id = [0_u8; 64];
+        let mut size = id.len();
+        // SAFETY: the buffer is as large as said, and `size` then says how much
+        // of it was filled.
+        let failed = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                id.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let id = if failed == 0 { &id[..size] } else { &[] };
+        let id = id.split(|&byte| byte == 0).next().unwrap_or_default();
+        String::from_utf8_lossy(id).into_owned()
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {
@@ -1008,6 +1037,20 @@ mod system {
     /// [`Process::started`] alone.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         after(&stat(pid)?).map(start)
+    }
+
+    /// What tells the process from every other one that had its number since the
+    /// system started. None once it has ended, also while nobody has heard of it.
+    pub(crate) fn born(pid: u32) -> Option<u64> {
+        let stat = stat(pid)?;
+        let ended = matches!(stat.first().map(String::as_str), Some("Z" | "X"));
+        stat.get(19)?.parse().ok().filter(|_| !ended)
+    }
+
+    /// Another one each time the system starts.
+    pub(crate) fn boot() -> String {
+        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id");
+        id.unwrap_or_default().trim().to_owned()
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {

@@ -259,6 +259,7 @@ fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
                     session,
                     title: title.trim().into(),
                     body: body.clone(),
+                    returned: None,
                 })
             };
             // Another device's notice with the same words comes first, and
@@ -798,6 +799,7 @@ async fn notices_prints_each_as_it_comes_until_the_hub_goes() {
                 session: session.map(str::to_owned),
                 title: "Build".into(),
                 body: "done".into(),
+                returned: None,
             })
         };
         vec![

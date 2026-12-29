@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use super::said::{Asked, Env, Models, Said, opencode_effort};
 use super::uses::Listed;
 use super::{KNOWN, Known, isolate, plain, set_up_command};
-use crate::refusal::Refused;
+use crate::refusal::{self, Refused};
 use crate::{files, start, transcript};
 
 /// How long an answer waits for what is being asked.
@@ -302,14 +302,48 @@ impl Offers {
         if grok || refusal(&self.of(harness), model, effort).is_some() {
             self.ask_one(harness).await;
         }
-        let about = self.of(harness);
-        if let Some(refused) = refusal(&about, model, effort) {
+        if let Some(refused) = refusal(&self.of(harness), model, effort) {
             return Err(refused.into());
         }
+        Ok(self.choice(harness, model, effort))
+    }
+
+    /// The same for one that goes on as it was before the computer was restarted.
+    /// Its model was right then: it is not asked for again, as the network may take
+    /// a while to be there.
+    pub async fn as_before(
+        &self,
+        harness: &'static Known,
+        model: Option<&str>,
+        effort: Option<&str>,
+        resumes: bool,
+    ) -> Result<Choice> {
+        if harness.name == "grok"
+            && let Err(e) = self.check(harness, None, None).await
+            && matches!(refusal::why(&e), Some(Why::SignedOut { .. }))
+        {
+            return Err(e);
+        }
+        let (model, effort) = match harness.name {
+            // The conversation has them.
+            "opencode" if resumes => (None, None),
+            "grok" if resumes => (model, None),
+            _ => (model, effort),
+        };
+        if model.is_none() && effort.is_none() {
+            return Ok(Choice::default());
+        }
+        if settings_variable(harness.name).is_some() {
+            self.env().await;
+        }
+        Ok(self.choice(harness, model, effort))
+    }
+
+    fn choice(&self, harness: &Known, model: Option<&str>, effort: Option<&str>) -> Choice {
         // Its effort belongs to a model it is told as well.
         let needs_model = harness.name == "opencode" && effort.is_some();
         let model = match model {
-            None if needs_model => about.default_model,
+            None if needs_model => self.of(harness).default_model,
             model => model.map(str::to_owned),
         };
         let env = self.0.told.borrow().env.clone();
@@ -320,12 +354,12 @@ impl Offers {
             .filter(|_| needs_model)
             .and_then(|model| opencode_effort(env.as_ref()?, model))
             .filter(|used| Some(used.as_str()) != effort);
-        Ok(Choice {
+        Choice {
             model,
             effort: effort.map(str::to_owned),
             used,
             settings,
-        })
+        }
     }
 
     /// Hands on what `harness` lists, with the number of the list: another
