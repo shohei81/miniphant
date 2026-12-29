@@ -495,7 +495,7 @@ nothing came, it is taken away. A prompt sent meanwhile moves above it.
 | Agent | Where the text comes from |
 | --- | --- |
 | Claude Code, started by the hub | its `MessageDisplay` hook, given for that start only, which runs `mph hook claude` beside it. Whole lines, in its own Markdown |
-| omp, started by the hub | an extension given for that start only (`-e`), which passes on its `message_update` events through one `mph hook omp`. Every word, in its own Markdown. The prompt comes this way too: omp writes nothing of a conversation's first turn down before it has an answer |
+| omp, started by the hub | an extension given for that start only (`-e`), which passes on its `message_update` events through one `mph hook omp`, except those of subagents. Every word, in its own Markdown. The prompt comes this way too: omp writes nothing of a conversation's first turn down before it has an answer |
 | pi, started by the hub | the same extension with `mph hook pi`, which also tells which conversation pi shows |
 | Antigravity | its database, which has the answer as it grows, also when you started it by hand. In steps of about 0.3 s, in its own Markdown |
 | Codex, opencode, Grok Build, and any other agent you started by hand | its screen |
