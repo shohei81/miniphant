@@ -55,19 +55,22 @@ class MainActivity : ComponentActivity() {
         // At once when the lock is switched on: the list of recent apps gets its picture before the app is stopped.
         lifecycleScope.launch { app.habits.locks.flow.collect(::hideInRecents) }
         lifecycleScope.launch {
-            // A foreground service may only be started while the app is
-            // visible, which is also when the first machine gets paired or
-            // is taken back in.
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // Someone is looking: do not make them wait out a backoff.
                 app.hubs.reconnect()
-                app.hubs.machines.map { machines -> machines.any { it.active } }.distinctUntilChanged().collect { active ->
-                    if (active) {
-                        HubService.start(this@MainActivity)
-                        CatchUpJob.schedule(this@MainActivity)
-                    } else {
-                        CatchUpJob.cancel(this@MainActivity)
-                    }
+                // Android may have refused it, or ended it, while the app was not visible.
+                if (app.hubs.machines.value.any { it.active }) HubService.start(this@MainActivity)
+            }
+        }
+        lifecycleScope.launch {
+            // Also once the app was left: the first machine may be paired only
+            // then, and Android allows the service for some seconds more.
+            app.hubs.machines.map { machines -> machines.any { it.active } }.distinctUntilChanged().collect { active ->
+                if (active) {
+                    HubService.startIfAllowed(this@MainActivity)
+                    CatchUpJob.schedule(this@MainActivity)
+                } else {
+                    CatchUpJob.cancel(this@MainActivity)
                 }
             }
         }

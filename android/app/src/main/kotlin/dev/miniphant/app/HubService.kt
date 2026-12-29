@@ -1,9 +1,12 @@
 package dev.miniphant.app
 
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -12,7 +15,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -23,6 +28,13 @@ import kotlinx.coroutines.launch
  */
 class HubService : Service() {
     private val scope = MainScope()
+
+    /** How often the user switched the app's notifications off or on in Android's settings. */
+    private val switched = MutableStateFlow(0)
+    private var receives = false
+    private val switches = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = switched.update { it + 1 }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -45,11 +57,21 @@ class HubService : Service() {
             }
             throw e
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            receives = true
+            ContextCompat.registerReceiver(
+                this,
+                switches,
+                IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
         scope.launch {
             val manager = NotificationManagerCompat.from(this@HubService)
-            var shown: Pair<Standing, LanguageChoice>? = null
-            app.hubs.machines.combine(app.appearance.language.flow, ::Pair).collect { (machines, language) ->
-                val now = machines.standing to language
+            var shown: Triple<Standing, LanguageChoice, Int>? = null
+            combine(app.hubs.machines, app.appearance.language.flow, switched, ::Triple).collect { (machines, language, switched) ->
+                // Android drops it while notifications are off, and does not bring it back.
+                val now = Triple(machines.standing, language, switched)
                 if (machines.none { it.active }) {
                     stopSelf()
                 } else if (now != shown && manager.areNotificationsEnabled()) {
@@ -66,6 +88,7 @@ class HubService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        if (receives) unregisterReceiver(switches)
         super.onDestroy()
     }
 
