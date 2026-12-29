@@ -11,6 +11,9 @@ root=$(dirname "$here")
 
 mkdir -p "$out/ja"
 cp "$here"/*.html "$here/style.css" "$out/"
+# Why the Android app has a foreground service, seen on a screen. The declaration
+# in Google's Play Console links to it.
+cp "$here/connected-device.mp4" "$out/"
 cp "$here/ja/index.html" "$out/ja/"
 cp "$root/design/icon/rounded.png" "$out/icon.png"
 cp "$root"/docs/images/*.webp "$out/"

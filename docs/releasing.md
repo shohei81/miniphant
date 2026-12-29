@@ -56,6 +56,10 @@ ad-hoc signed version for another app and asks for its permissions again.
    Japanese. `just pictures store` takes its pictures from the release in
    `dist/<version>`, and `scripts/store-listing.test.sh` checks that Google takes
    the texts and pictures as they are.
+   **The video** `site/connected-device.mp4` shows Google why the Android app keeps a
+   foreground service. The declaration in the Play Console links to it on the landing
+   page, so it stays there, and is recorded anew when pairing or the notifications
+   look different.
    **The privacy policy**, `site/privacy.html` and `site/privacy.ja.html`, says what
    is kept and sent. A release that changes any of that changes both, with their date.
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
