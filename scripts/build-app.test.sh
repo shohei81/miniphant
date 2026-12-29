@@ -78,7 +78,7 @@ run "$mac/build-app.sh"
 expect "a build by hand" $'Miniphant Dev,dev.miniphant.dev,1.2.3\ndev.miniphant.dev\nnone' \
     "$(says "$mac/build/Miniphant Dev.app")"
 run "$tmp/repo/packaging/macos/release.sh"
-expect "a release" $'Miniphant,dev.miniphant.app,1.2.3\ndev.miniphant.app\nmphant' \
+expect "a release" $'Miniphant,dev.miniphant.Miniphant,1.2.3\ndev.miniphant.Miniphant\nmphant' \
     "$(says "$tmp/image/Miniphant.app")"
 
 exit "$fail"

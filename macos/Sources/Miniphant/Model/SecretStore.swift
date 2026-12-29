@@ -97,7 +97,7 @@ struct SecretStore: Sendable {
 
 /// Where versions up to 0.1.7 kept the same. macOS asks for a password when
 /// another build than the one that wrote an item reads it, so nothing does
-/// before the user wants a login from there.
+/// before the user wants a login from there. The app had another name then.
 enum EarlierKeychain {
     struct Failure: LocalizedError {
         let status: OSStatus
@@ -130,7 +130,7 @@ enum EarlierKeychain {
     private static func find(_ item: String, account: String) async throws -> Data {
         let request: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "\(HubInstall.appID).\(item)",
+            kSecAttrService: "dev.miniphant.app.\(item)",
             kSecAttrAccount: account,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne,

@@ -156,14 +156,15 @@ if has "Miniphant-$v.dmg"; then
             [ -L "$mounted/Applications" ] && ok "Applications link" || bad "no Applications link"
             got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)
             [ "$got" = "$v" ] && ok "app version $got" || bad "app version is '$got', not $v"
-            # Under these macOS knows the app that is installed already.
-            for known in CFBundleIdentifier=dev.miniphant.app CFBundleName=Miniphant \
+            # Under these macOS knows the app that is installed already. An identifier
+            # that ends in .app would make applications of the folders named after it.
+            for known in CFBundleIdentifier=dev.miniphant.Miniphant CFBundleName=Miniphant \
                 CFBundleURLTypes:0:CFBundleURLSchemes:0=mphant; do
                 got=$(/usr/libexec/PlistBuddy -c "Print :${known%%=*}" "$app/Contents/Info.plist" 2>/dev/null || true)
                 [ "$got" = "${known#*=}" ] && ok "${known%%=*} $got" || bad "${known%%=*} is '$got', not ${known#*=}"
             done
             got=$(codesign -dv "$app" 2>&1 | sed -n 's/^Identifier=//p')
-            [ "$got" = dev.miniphant.app ] && ok "signed as $got" || bad "signed as '$got', not dev.miniphant.app"
+            [ "$got" = dev.miniphant.Miniphant ] && ok "signed as $got" || bad "signed as '$got', not dev.miniphant.Miniphant"
             codesign --verify --strict --deep "$app" 2>/dev/null && ok "app signature" || bad "codesign --verify --strict --deep"
             for code in "$app" "$app/Contents/Helpers/mphd" "$app/Contents/Helpers/mph"; do
                 codesign -dv "$code" 2>&1 | grep -q '^CodeDirectory.*flags=.*runtime' &&

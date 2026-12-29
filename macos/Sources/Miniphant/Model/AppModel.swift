@@ -333,6 +333,12 @@ final class AppModel {
         started = true
         desk.start()
         await refreshNotificationPermission()
+        // The user turned them on, and macOS knows nothing of it under this app's name.
+        if notificationPermission == .notAsked,
+            defaults.object(forKey: DefaultsKey.wantsNotifications) as? Bool == true
+        {
+            setNotifies(true)
+        }
         newer = await localHub.launch()
         // An update replaces the hub, and the connection may have met the one
         // before, for which it waits long.

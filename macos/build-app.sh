@@ -17,7 +17,7 @@
 #                      user's own, e.g. one a CI job made for it.
 #   MPH_NAME           the app's name. Default "Miniphant Dev".
 #   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.dev. Only
-#                      the released app, dev.miniphant.app, opens mphant:// links.
+#                      the released app, dev.miniphant.Miniphant, opens mphant:// links.
 #   MPH_APP            where the bundle is written. Default build/<name>.app.
 #   MPH_VERSION        the app's version, e.g. from a release tag (v1.2.3).
 #                      Default: the version in Cargo.toml.
@@ -81,7 +81,7 @@ assemble_app() {
         -c "Set :CFBundleVersion ${version%%-*}" \
         -c "Set :CFBundleName $name" \
         -c "Set :CFBundleIdentifier $bundle_id" "$app/Contents/Info.plist"
-    [ "$bundle_id" = dev.miniphant.app ] ||
+    [ "$bundle_id" = dev.miniphant.Miniphant ] ||
         /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$app/Contents/Info.plist"
     # What is no crate, then the crates in the app and its helpers. For most of
     # these it is the Apache License, which they expect in LICENSE beside them.

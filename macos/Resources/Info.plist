@@ -9,7 +9,7 @@
 	<key>CFBundleIconFile</key>
 	<string>Miniphant</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.miniphant.app</string>
+	<string>dev.miniphant.Miniphant</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

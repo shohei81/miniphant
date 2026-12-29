@@ -5,6 +5,14 @@ import MphantFFI
 import SwiftUI
 
 @main
+enum Start {
+    @MainActor
+    static func main() {
+        MovingIn.run()
+        MiniphantApp.main()
+    }
+}
+
 struct MiniphantApp: App {
     static let windowID = "main"
 

@@ -8,14 +8,18 @@ import SystemConfiguration
 /// named after the app's bundle identifier, so a copy of the app with
 /// another identifier has a launch agent, binaries and settings of its own.
 enum HubInstall {
-    static let appID = Bundle.main.bundleIdentifier ?? "dev.miniphant.app"
+    /// The released app. Never a name that ends in `.app`: macOS takes the folders
+    /// that are named after it for applications then.
+    static let released = "dev.miniphant.Miniphant"
+    /// Outside a bundle (`swift run`) it is a build by hand.
+    static let appID = Bundle.main.bundleIdentifier ?? "dev.miniphant.dev"
     /// The launch agent's name in launchd.
     static let label = "\(appID).hub"
     /// The name the app joins the hub on this Mac under. Not the Mac's own,
     /// which another Mac may have there too: joining takes the place of the
     /// device that has the name.
     static var device: String {
-        "\(thisMac) (\(appID == "dev.miniphant.app" ? "app" : appID))"
+        "\(thisMac) (\(appID == released ? "app" : appID))"
     }
     /// What the user calls this Mac; the name other machines know it by.
     static var thisMac: String {

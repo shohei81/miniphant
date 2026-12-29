@@ -98,7 +98,7 @@ notarize() {
 # Everything inside the app is signed by build-app.sh, inside out, with the
 # hardened runtime and a secure timestamp when the identity is a real one.
 # The name and the identifier make it the app that is installed already.
-MPH_NAME=Miniphant MPH_BUNDLE_ID=dev.miniphant.app MPH_SIGN_IDENTITY=${identity:--} \
+MPH_NAME=Miniphant MPH_BUNDLE_ID=dev.miniphant.Miniphant MPH_SIGN_IDENTITY=${identity:--} \
     MPH_VERSION=$version MPH_APP=$app "$repo/macos/build-app.sh"
 
 if [ -n "$notary" ]; then
