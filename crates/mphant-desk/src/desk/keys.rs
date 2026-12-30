@@ -142,6 +142,8 @@ enum Place {
     Question(SessionRef),
     /// An agent's terminal over its conversation.
     Popup,
+    /// A page the user works in.
+    Page,
     /// Nobody: a text, the sidebar, an empty window, or a terminal that
     /// cannot be typed into.
     Nobody,
@@ -171,6 +173,8 @@ enum Timer {
     Posted,
     /// Subagents have gone on with their work.
     Subagents,
+    /// A page is to be loaded, once more.
+    Page,
     /// The card takes keys again.
     Card,
     /// Nobody writes in the field any more while a question waits.
@@ -340,6 +344,13 @@ impl Desk {
                 }
                 Fate::Pass
             }
+            Place::Page => {
+                if self.begins(scope, key, event, out) {
+                    return Fate::Taken;
+                }
+                self.confirm = None;
+                Fate::Pass
+            }
             // The rest of a word that was typed when the terminal went away.
             Place::Nobody if self.is_cut_off(key) => Fate::Taken,
             Place::Nobody => {
@@ -435,6 +446,8 @@ impl Desk {
         match place {
             Place::Agent(_) => Scope::Agent,
             Place::Types(..) | Place::Popup => Scope::Terminal,
+            Place::Page if self.is_vim() => Scope::Terminal,
+            Place::Page => Scope::InPage,
             Place::Question(_) => Scope::Card,
             Place::Composer => self.composer_scope(),
             Place::Nobody if self.sidebar.focused || self.in_overview() => {
@@ -444,6 +457,7 @@ impl Desk {
                     Scope::List
                 }
             }
+            Place::Nobody if self.in_page() => Scope::Page,
             Place::Nobody if self.has_selection() => Scope::Selecting,
             // There is nothing to read, but something to open.
             Place::Nobody if self.is_free() => Scope::List,
@@ -463,6 +477,9 @@ impl Desk {
         let pane = self.pane();
         if self.draft_ahead(pane).is_some() {
             return Place::Composer;
+        }
+        if self.page_is_typed() {
+            return Place::Page;
         }
         let Content::Session(session) = &pane.content else {
             return Place::Nobody;
@@ -579,7 +596,7 @@ impl Desk {
     pub(super) fn typing_shown(&self) -> Option<Typing> {
         match self.place() {
             Place::Nobody | Place::Composer | Place::Question(_) => None,
-            Place::Popup => Some(Typing::Program),
+            Place::Popup | Place::Page => Some(Typing::Program),
             Place::Types(_, typing) => Some(typing),
             Place::Agent(session) => {
                 let in_line = self
@@ -685,7 +702,7 @@ impl Desk {
                 // The user took it away.
             } else if scope.is_composer() && sequence.keys.len() == 1 {
                 self.edit_with(sequence.count, &[key], out);
-            } else if scope == Scope::Terminal
+            } else if matches!(scope, Scope::Terminal | Scope::InPage)
                 || scope == Scope::Agent && !scope.begins(sequence.keys[0], self.config.leader)
             {
                 self.pass_on(sequence.events, out);
@@ -799,7 +816,7 @@ impl Desk {
     fn pass_on(&mut self, events: Vec<u64>, out: &mut Vec<Effect>) {
         if matches!(
             self.place(),
-            Place::Types(..) | Place::Agent(_) | Place::Popup
+            Place::Types(..) | Place::Agent(_) | Place::Popup | Place::Page
         ) {
             let window = self.layout.focus();
             out.push(Effect::Pass { window, events });
@@ -1067,6 +1084,9 @@ impl Desk {
         if let Some(at) = self.crews_until() {
             timers.push((at, Timer::Subagents));
         }
+        if let Some(at) = self.pages_until() {
+            timers.push((at, Timer::Page));
+        }
         if let Some(at) = self.card_until() {
             timers.push((at, Timer::Card));
         }
@@ -1137,7 +1157,7 @@ impl Desk {
             Timer::Diagnosis => self.renew_diagnosis(),
             Timer::Posted => self.lose_patience(),
             // They are asked for with whatever happens then.
-            Timer::Subagents => {}
+            Timer::Subagents | Timer::Page => {}
             Timer::Card => self.mistyped = None,
             Timer::Field => self.leave_field(),
             Timer::Assumed(session) => {

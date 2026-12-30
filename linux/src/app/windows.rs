@@ -211,6 +211,12 @@ impl App {
                     self.show_diagnosis(window, keyed(window));
                 }
                 View::Diagnosis { .. } => self.show_empty(window, false),
+                View::Page { .. } => {
+                    let trouble = window.page.as_ref().and_then(|page| page.trouble.as_ref());
+                    let mut window = window.clone();
+                    window.problem = window.problem.or(trouble.map(|one| one.text.clone()));
+                    self.show_empty(&window, false);
+                }
                 View::Files { .. }
                 | View::File { .. }
                 | View::Diff { .. }
@@ -1347,6 +1353,7 @@ fn text_name(view: &View) -> &str {
         View::Diagnosis { .. } => tr("Diagnostics", "診断"),
         View::Help => tr("Keys", "キーの一覧"),
         View::Overview => tr("Overview", "一覧"),
+        View::Page { .. } => tr("Page", "ページ"),
         View::Session { .. } | View::Subagent { .. } | View::Execution { .. } | View::Empty => {
             tr("Text of the terminal", "ターミナルのテキスト")
         }

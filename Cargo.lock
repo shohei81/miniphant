@@ -1757,6 +1757,7 @@ dependencies = [
 name = "mphant-desk"
 version = "0.1.19"
 dependencies = [
+ "mphant-client",
  "mphant-protocol",
  "serde",
  "serde_json",

@@ -17,6 +17,7 @@ mod near;
 mod numbers;
 mod outbox;
 mod overview;
+mod page;
 mod past;
 mod pickers;
 mod places;
@@ -33,7 +34,7 @@ mod windows;
 
 use super::*;
 use crate::{
-    Click, Folder, Harness, Held, LineKind, Mode, Part, Picker, PickerRow, Shown, Status,
+    Click, Folder, Harness, Held, LineKind, Mode, PageAt, Part, Picker, PickerRow, Shown, Status,
     StripPart, TextLine, Window, key,
 };
 
@@ -472,6 +473,14 @@ impl App {
                     View::Diagnosis { machine } => format!("diagnosis {machine}"),
                     View::Subagents { .. } => "subagents".into(),
                     View::Subagent { id, .. } => format!("subagent {id}"),
+                    View::Page {
+                        at: PageAt::Address(address),
+                        ..
+                    } => format!("page {address}"),
+                    View::Page {
+                        at: PageAt::File { path, place },
+                        ..
+                    } => format!("page {path}{place}"),
                 };
                 let star = if window.focused { "*" } else { "" };
                 format!("{view}{star}")

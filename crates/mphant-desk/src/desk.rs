@@ -17,6 +17,7 @@ mod numbers;
 mod options;
 mod outbox;
 mod overview;
+mod page;
 mod past;
 mod peek;
 mod pick;
@@ -47,8 +48,8 @@ use crate::reader::{Reader, Search};
 use crate::themes::Themes;
 use crate::{
     AgentCommand, Block, Circle, CommandInfo, Conversation, Effect, Found, FoundFolders,
-    JoinRequest, Line, ListedFolder, Machine, Message, Nearby, NewWorktree, Position, Question,
-    Response, SessionInfo, SessionRef, SshHost, StartOptions, Status, StepDetail, Target,
+    JoinRequest, Line, ListedFolder, Machine, Message, Nearby, NewWorktree, Page, Position,
+    Question, Response, SessionInfo, SessionRef, SshHost, StartOptions, Status, StepDetail, Target,
     TerminalInfo, Text, Typing, View, WindowId, icon,
 };
 use away::Wanted;
@@ -63,6 +64,7 @@ use numbers::Numbers;
 use options::{Preview, Written};
 use outbox::Posted;
 use overview::Group;
+use page::Shows;
 use past::Ended;
 use places::{InText, Jumps, Spot};
 use read::Begun;
@@ -164,6 +166,17 @@ pub struct Desk {
     changed: Option<Instant>,
     /// The subagents of the sessions whose list was on show.
     crews: HashMap<SessionRef, Crew>,
+    /// The pages whose web views the app has.
+    pages: HashSet<u64>,
+    /// The number the last one got.
+    pages_so_far: u64,
+    /// What is served for a session, as its machine said last.
+    served: HashMap<SessionRef, Vec<Page>>,
+    /// The conversations on show for which that was asked.
+    looked: HashSet<SessionRef>,
+    /// Where the message to an agent goes on behind the address of the page it was
+    /// last told of.
+    told_at: u32,
 
     /// Whether the user wants a session as a conversation.
     chats: HashMap<SessionRef, bool>,
@@ -282,7 +295,8 @@ impl Content {
                 | View::Diff { session, .. }
                 | View::Execution { session }
                 | View::Subagents { session }
-                | View::Subagent { session, .. },
+                | View::Subagent { session, .. }
+                | View::Page { session, .. },
             ) => Some(session),
             _ => None,
         }
@@ -309,7 +323,8 @@ impl Content {
 
     /// The app hands in its lines, or the desk writes them.
     fn has_lines(&self) -> bool {
-        matches!(self, Self::Text(_)) && self.conversation().is_none()
+        matches!(self, Self::Text(view) if !matches!(view, View::Page { .. }))
+            && self.conversation().is_none()
     }
 
     /// The app hands them in.
@@ -429,6 +444,10 @@ struct Pane {
     escaped: bool,
     /// The user wants the agent's own dialog rather than the question card.
     by_hand: bool,
+    /// What there is of a page, with [`View::Page`].
+    page: Option<Shows>,
+    /// The page is as wide as a phone.
+    phone: bool,
 }
 
 /// Where the cursor is in a conversation, and what is unfolded there.
@@ -639,6 +658,8 @@ struct SavedPane {
     /// Where it is on show now.
     #[serde(default)]
     place: Option<Spot>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    phone: bool,
 }
 
 const SAVED_VERSION: u32 = 1;
@@ -682,6 +703,7 @@ impl Desk {
                     jumps: saved.jumps.unwrap_or_else(over),
                     land: saved.place.and_then(Spot::land),
                     agent: saved.agent,
+                    phone: saved.phone,
                     ..Pane::default()
                 };
                 (window, pane)
@@ -748,6 +770,11 @@ impl Desk {
             group: None,
             changed: None,
             crews: HashMap::new(),
+            pages: HashSet::new(),
+            pages_so_far: 0,
+            served: HashMap::new(),
+            looked: HashSet::new(),
+            told_at: 0,
             chats: saved.chats.into_iter().collect(),
             shells: saved.shells.into_iter().collect(),
             starts: Vec::new(),
@@ -817,6 +844,7 @@ impl Desk {
                 agent: info.map_or_else(|| pane.agent.clone(), agent_label),
                 jumps: Some(pane.jumps.clone()),
                 place: pane.content.has_lines().then(|| pane.spot()),
+                phone: pane.phone,
             };
             (*window, saved)
         });
@@ -923,6 +951,7 @@ impl Desk {
                 None => self.give_back_all(&machine.id),
             }
         }
+        self.machines_changed(&before);
         self.remember_ended(&before);
         self.changed = Some(Instant::now());
         let all = |machines: &[Machine]| {
@@ -962,6 +991,7 @@ impl Desk {
         self.blocks.retain(|session, _| !gone(session));
         self.details.retain(|session, _| !gone(session));
         self.crews.retain(|session, _| !gone(session));
+        self.served.retain(|session, _| !gone(session));
         self.chats.retain(|session, _| !gone(session));
         // A machine that is switched off here may come back.
         self.drafts.retain(|session, draft| {
@@ -1543,9 +1573,12 @@ impl Desk {
         self.ask_subagents(&mut effects);
         self.settle_posted();
         self.ask_diagnosis(&mut effects);
+        self.ask_served(&mut effects);
         self.do_wanted(&mut effects);
         self.reach_wanted(&mut effects);
         self.try_colors(&mut effects);
+        self.take_back_split();
+        self.load_pages(&mut effects);
         for effect in &effects {
             if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
                 && let Some(pane) = self.panes.get_mut(window)

@@ -9,8 +9,8 @@ use mphant_desk::palette::TerminalColors;
 use mphant_protocol::ContextUse;
 use mphant_protocol::{
     AgentAccount, AgentCommand, AgentField, Choice, ChoiceKind, Conversation, DeviceKind,
-    FolderEntry, InputArea, KnownFolder, NewWorktree, Question, QuestionKind, Role, SessionStatus,
-    SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
+    FolderEntry, InputArea, KnownFolder, NewWorktree, Page, Question, QuestionKind, Role,
+    SessionStatus, SetUpStep, StepKind, Subagent, SubagentStatus, TerminalState, Typing,
 };
 
 use crate::circle::{Circle, CircleDevice, Joining, Newcomer};
@@ -65,6 +65,12 @@ pub type DeskNearby = mphant_desk::Nearby;
 pub type DeskOffers = mphant_desk::Offers;
 pub type DeskOptions = mphant_desk::config::Options;
 pub type DeskOutgoing = mphant_desk::Outgoing;
+pub type DeskPageAct = mphant_desk::PageAct;
+pub type DeskPageAt = mphant_desk::PageAt;
+pub type DeskPageSaid = mphant_desk::PageSaid;
+pub type DeskPageShown = mphant_desk::PageShown;
+pub type DeskPageSpan = mphant_desk::PageSpan;
+pub type DeskPageTrouble = mphant_desk::PageTrouble;
 pub type DeskPaint = mphant_desk::Paint;
 pub type DeskPaintedSpan = mphant_desk::Span;
 pub type DeskPart = mphant_desk::Part;
@@ -429,6 +435,26 @@ pub enum DeskView {
     /// The conversation of one of them, by its [`Subagent::id`]: to read, not
     /// to write to. It is followed as the session `<session>/<id>`.
     Subagent { session: DeskSessionRef, id: String },
+    /// A page that a program serves on the session's machine, or an HTML file of
+    /// its folder, in a web view: [`DeskWindow::page`]. Where it is changes as the
+    /// user goes on in it.
+    Page {
+        session: DeskSessionRef,
+        at: DeskPageAt,
+    },
+}
+
+/// Where a page is.
+#[uniffi::remote(Enum)]
+pub enum DeskPageAt {
+    /// Its address at the machine, `http://localhost:5173/pricing`.
+    Address(String),
+    /// A file of the session's folder, relative to that.
+    File {
+        path: String,
+        /// The place in it the user went to, `#/7`; empty for its beginning.
+        place: String,
+    },
 }
 
 /// What a key means depends on it; the status line names it.
@@ -452,7 +478,7 @@ pub enum DeskMode {
 /// The part of a window with the keyboard.
 #[uniffi::remote(Enum)]
 pub enum DeskPart {
-    /// The terminal.
+    /// The terminal or the web view.
     Terminal,
     /// The conversation or the text.
     Reading,
@@ -788,6 +814,21 @@ pub enum DeskClick {
     Attachment {
         window: u32,
         path: String,
+    },
+    /// On any other link in what a window shows. One that leads to a page of the
+    /// session's machine opens here, as `gx` does it; the others go to the
+    /// browser.
+    Link {
+        window: u32,
+        link: String,
+    },
+    /// On [`DeskWindow::served`]: opens the page, or the list of several.
+    Served {
+        window: u32,
+    },
+    /// On [`DeskPageTrouble::start`].
+    StartPage {
+        window: u32,
     },
     /// On the button of a message that waits for its machine, by
     /// [`DeskOutgoing::key`]: puts it back into the composer.
@@ -1146,6 +1187,15 @@ pub enum DeskEffect {
     /// Opens an address of the web in the browser. Whoever wrote the text it
     /// stands in chose it.
     OpenLink(String),
+    /// Has the web view of a page do something, by [`DeskPageShown::number`]. There is
+    /// one for each of [`DeskShown::pages`], from the first [`DeskPageAct::Load`] on.
+    Page { page: u64, act: DeskPageAct },
+    /// Asks what programs of a machine serve as pages, for a session alone or all
+    /// of them, then [`Desk::set_pages`] with the same two.
+    AskPages {
+        machine: String,
+        session: Option<String>,
+    },
     /// Opens the configuration file in the user's editor.
     OpenConfig,
     /// Writes the configuration file, which has this text now. It counts
@@ -1250,6 +1300,63 @@ pub enum DeskEffect {
     Quit,
 }
 
+/// What the web view of a page is to do.
+#[uniffi::remote(Enum)]
+pub enum DeskPageAct {
+    /// Asks the machine's page door ([`crate::PageDoor`]) for the address that leads there from this
+    /// device, tells it with [`Desk::page_leads`] and loads it. When nothing
+    /// answers, or it is refused: [`Desk::page_failed`]. With `again` what is on
+    /// show loads anew, at the place it is scrolled to.
+    Load {
+        session: DeskSessionRef,
+        at: DeskPageAt,
+        again: bool,
+    },
+    Back,
+    Forward,
+    Scroll(DeskScroll),
+    /// Goes to the next place with this text, then [`Desk::page_found`]. While it
+    /// is typed (`ahead`) that may be where one is already. An empty text takes the
+    /// mark away.
+    Find {
+        text: String,
+        back: bool,
+        ahead: bool,
+    },
+    /// Takes a picture of what is on show and brings it to the machine of
+    /// `session`, then [`Desk::attached`] with this `draft`; and hands in what is
+    /// selected in the page with [`Desk::page_quoted`]. The page may be off show by
+    /// then.
+    Tell {
+        draft: u64,
+        session: DeskSessionRef,
+    },
+    /// Opens what it shows in the browser, by its address on this device.
+    Browse,
+}
+
+/// What a web view has now.
+#[uniffi::remote(Record)]
+pub struct DeskPageSaid {
+    /// On this device.
+    pub address: String,
+    pub title: String,
+    /// There is something to go back to in it, and forward.
+    pub back: bool,
+    pub forward: bool,
+}
+
+/// A piece of a text that leads to a page, for the apps to draw as a link.
+#[uniffi::remote(Record)]
+pub struct DeskPageSpan {
+    /// In characters (grapheme clusters).
+    pub start: u32,
+    /// Up to but not including.
+    pub end: u32,
+    /// For [`DeskClick::Link`], or the path of a file.
+    pub link: String,
+}
+
 #[uniffi::remote(Enum)]
 pub enum DeskScroll {
     /// Lines of text, down when positive.
@@ -1292,6 +1399,10 @@ pub struct DeskShown {
     /// What may follow the keys typed so far. Empty until the user
     /// hesitates ([`DeskOptions::hint_ms`]).
     pub hints: Vec<DeskHint>,
+    /// The pages whose web views the app keeps, on show or not, by
+    /// [`DeskPageShown::number`]: those of the tabs the user was in lately. All others
+    /// go, with whatever runs in them.
+    pub pages: Vec<u64>,
 }
 
 #[uniffi::remote(Record)]
@@ -1407,6 +1518,50 @@ pub struct DeskWindow {
     /// The agent shows something of its own that is not here: a line over the
     /// composer. A click on it opens that: [`DeskClick::Screen`].
     pub notice: Option<DeskMessage>,
+    /// With [`DeskView::Page`].
+    pub page: Option<DeskPageShown>,
+    /// In a conversation: what is served for its session and not on show beside it,
+    /// by its title or address. A button for [`DeskClick::Served`].
+    pub served: Option<String>,
+}
+
+/// A page in a window. Its head has buttons that run `page.reload`, `page.phone`,
+/// `read.quote` and `read.link`, and in a menu the others of its commands.
+#[uniffi::remote(Record)]
+pub struct DeskPageShown {
+    /// Names its web view, which stays the same wherever the window goes.
+    pub number: u64,
+    /// Its title, else its address.
+    pub title: String,
+    /// At the machine, as one reads it: `localhost:5173/pricing`.
+    pub address: String,
+    /// The same to copy.
+    pub link: String,
+    /// `page.back` and `page.forward` lead somewhere.
+    pub back: bool,
+    pub forward: bool,
+    /// It is as wide as a phone, and is told that it is one.
+    pub phone: bool,
+    /// The web view has it, and is drawn.
+    pub here: bool,
+    /// It is an HTML file: `read.open` shows its source.
+    pub file: bool,
+    /// In place of the page.
+    pub trouble: Option<DeskPageTrouble>,
+}
+
+/// Why there is no page to see, and what helps. It is tried again by itself while
+/// nothing answers.
+#[uniffi::remote(Record)]
+pub struct DeskPageTrouble {
+    pub text: String,
+    /// What the button says that has the agent start its program,
+    /// [`DeskClick::StartPage`], and its key in symbols; empty for none.
+    pub start: Option<String>,
+    pub start_key: String,
+    /// The same of the one that runs `page.reload`.
+    pub again: String,
+    pub again_key: String,
 }
 
 /// A message on its way into a conversation, drawn like one that is in it.
@@ -2823,6 +2978,45 @@ impl Desk {
         self.desk().attached(draft, &name, &path, size);
     }
 
+    /// The web view of a page is led to this address of this device, which it loads
+    /// next: see [`DeskPageAct::Load`].
+    pub fn page_leads(&self, page: u64, address: String) {
+        self.desk().page_leads(page, &address);
+    }
+
+    /// The web view of a page has this now. To be told as soon as something of the
+    /// page is there, and whenever this changes.
+    pub fn page_said(&self, page: u64, said: DeskPageSaid) -> DeskResponse {
+        self.desk().page_said(page, said)
+    }
+
+    /// Answers [`DeskPageAct::Load`], and tells of a page that broke off while it was
+    /// loaded: nothing answers there, or it is refused for this reason.
+    pub fn page_failed(&self, page: u64, why: Option<String>) -> DeskResponse {
+        self.desk().page_failed(page, why.as_deref())
+    }
+
+    /// The web view is to go to a link that is not where its page is, `by_user` when
+    /// he has just clicked or typed something: it is not to go there itself.
+    pub fn page_goes(&self, page: u64, link: String, by_user: bool) -> DeskResponse {
+        self.desk().page_goes(page, &link, by_user)
+    }
+
+    /// Answers [`DeskPageAct::Find`].
+    pub fn page_found(&self, page: u64, found: bool) {
+        self.desk().page_found(page, found);
+    }
+
+    /// Answers [`DeskPageAct::Tell`] with what is selected in the page.
+    pub fn page_quoted(&self, draft: u64, quote: String) {
+        self.desk().page_quoted(draft, &quote);
+    }
+
+    /// Answers [`DeskEffect::AskPages`], with none when the machine could not say.
+    pub fn set_pages(&self, machine: String, session: Option<String>, pages: Vec<Page>) {
+        self.desk().set_pages(&machine, session.as_deref(), pages);
+    }
+
     /// Answers [`DeskEffect::TakeAlong`] with where the conversation is.
     pub fn took_along(&self, draft: u64, path: String) {
         self.desk().took_along(draft, &path);
@@ -3259,6 +3453,14 @@ fn harness(harness: Harness) -> mphant_desk::Harness {
 #[uniffi::export]
 pub fn config_template() -> String {
     mphant_desk::config::TEMPLATE.to_owned()
+}
+
+/// What of a text leads to a page of the session's machine, to draw as links. An
+/// HTML file only where the text is code: in a sentence its name is mostly just a
+/// name.
+#[uniffi::export]
+pub fn desk_page_spans(text: String, code: bool) -> Vec<DeskPageSpan> {
+    mphant_desk::page_spans(&text, code)
 }
 
 /// Reads keys as the configuration writes them (`<C-w>v`, `super+shift+d`);

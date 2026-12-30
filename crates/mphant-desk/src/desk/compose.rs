@@ -1059,6 +1059,7 @@ impl Desk {
             pane.escaped = false;
             self.want_screen(false);
         }
+        self.type_in_page(false);
         let pane = self.pane();
         if self.has_composer(pane) {
             let vim = self.is_vim();

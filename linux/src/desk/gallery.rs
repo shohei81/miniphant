@@ -142,6 +142,8 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         popup: None,
         follows: true,
         notice: None,
+        page: None,
+        served: None,
     }
 }
 

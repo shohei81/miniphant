@@ -838,7 +838,8 @@ impl App {
             | View::Diff { session, .. }
             | View::Execution { session }
             | View::Subagents { session }
-            | View::Subagent { session, .. } => Some(session),
+            | View::Subagent { session, .. }
+            | View::Page { session, .. } => Some(session),
             View::Empty | View::Help | View::Overview | View::Diagnosis { .. } => None,
         });
 

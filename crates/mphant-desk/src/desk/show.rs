@@ -100,6 +100,8 @@ impl Desk {
                     popup: self.popup(pane),
                     follows: !self.is_chat(pane) || self.popup(pane).is_some(),
                     notice: self.notice(pane),
+                    page: self.page_shown(pane),
+                    served: self.served_shown(pane),
                 }
             })
             .collect();
@@ -159,6 +161,7 @@ impl Desk {
             request: self.joining_shown(),
             asks: self.question_card(),
             hints: self.hints(),
+            pages: self.pages_shown(),
         }
     }
 
@@ -179,6 +182,12 @@ impl Desk {
     }
 
     fn back_shown(&self, window: WindowId) -> Option<WayBack> {
+        // From a page that stands beside its conversation there is nothing to go back
+        // to: it is there.
+        let content = &self.panes[&window].content;
+        if matches!(content, Content::Text(View::Page { .. })) && self.stands_beside(window) {
+            return None;
+        }
         let content = self.way_back(window)?;
         let head = self.head(&Pane::showing(content.clone()));
         let text = match &content {
@@ -234,7 +243,10 @@ impl Desk {
                 Part::Composer
             };
         }
-        if matches!(pane.content, Content::Session(_)) && !self.rests(pane) {
+        let is_here = std::ptr::eq(pane, self.pane());
+        if matches!(pane.content, Content::Session(_)) && !self.rests(pane)
+            || is_here && self.page_is_typed()
+        {
             Part::Terminal
         } else {
             Part::Reading
@@ -283,7 +295,7 @@ impl Desk {
     }
 
     /// The tabs the user was in last, this one first.
-    fn tabs_used(&self) -> Vec<usize> {
+    pub(super) fn tabs_used(&self) -> Vec<usize> {
         let mut used = vec![self.layout.current()];
         for tab in self
             .visited
@@ -421,6 +433,7 @@ impl Desk {
                 return named(self.tr("Empty", "空"));
             }
             Content::Text(View::Help) => return named(pane.listing.title(self.japanese)),
+            Content::Text(View::Page { at, .. }) => return self.page_head(pane, at),
             Content::Text(View::Diagnosis { machine }) => {
                 let name = self.machine(machine).map(|machine| machine.name.clone());
                 return Head {
@@ -637,6 +650,13 @@ impl Desk {
                 self.tr("Find text in {}", "{}の中を検索")
                     .replace("{}", &place(session)),
                 self.tr("Text in the files", "ファイルの中の文字列"),
+            ),
+            Kind::Pages(_) => (
+                self.tr("Open a page", "ページを開く").into(),
+                self.tr(
+                    "Search, or type a port, an address or a path",
+                    "検索、またはポート・アドレス・パスを入力",
+                ),
             ),
             Kind::Machines => (
                 self.tr("Add a machine", "マシンを追加").into(),

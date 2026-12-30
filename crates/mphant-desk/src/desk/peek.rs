@@ -3,41 +3,53 @@
 
 use super::run::Where;
 use super::{Content, Desk, Land, label};
+use crate::links;
 use crate::motion::{Lines, slice};
 use crate::picker::short;
 use crate::{Effect, SessionRef, Target, View};
 
 impl Desk {
     /// `gx`: the link under the cursor of a text or the next on its line; in a
-    /// message the first, or with a number that one.
+    /// message the first, or with a number that one. One to a page of the session's
+    /// machine opens here. From a page itself the browser gets it.
     pub(super) fn open_link_here(&mut self, count: Option<u32>, out: &mut Vec<Effect>) {
+        if self.in_page() {
+            return self.browse(out);
+        }
         let found = if self.reads_text() {
-            let text = self.pane().text.as_ref();
-            text.and_then(|text| {
-                let cursor = text.cursor()?;
-                let line = Lines::text(text, cursor.line);
-                let at = slice(line, 0, cursor.column).len();
-                link(line, Some(at)).map(str::to_string)
-            })
+            self.link_at_cursor(true)
         } else {
             let said = self.said_here().unwrap_or_default();
-            let mut rest = &*said;
-            let mut found = None;
-            for _ in 0..count.unwrap_or(1) {
-                found = link(rest, None);
-                let Some(one) = found else { break };
-                let after = rest.find(one).unwrap_or_default() + one.len();
-                rest = &rest[after..];
-            }
-            found.map(str::to_string)
+            let links = links::named(&said);
+            let number = count.unwrap_or(1).max(1) as usize;
+            links.get(number - 1).map(|link| (*link).to_string())
         };
         match found {
-            Some(link) => out.push(Effect::OpenLink(link)),
+            Some(link) => self.follow_link(&link, Where::Here, out),
             None => {
                 let text = self.tr("No link here", "ここにリンクはありません");
                 self.say(text, false);
             }
         }
+    }
+
+    /// The link the cursor of a text is on, or `else_next` the next address on its
+    /// line.
+    pub(super) fn link_at_cursor(&self, else_next: bool) -> Option<String> {
+        let text = self.pane().text.as_ref()?;
+        let cursor = text.cursor()?;
+        let line = Lines::text(text, cursor.line);
+        let at = slice(line, 0, cursor.column).len();
+        let all = links::all(line);
+        let here = all.iter().find(|link| link.contains(&at));
+        let next = || {
+            let mut web = all
+                .iter()
+                .filter(|link| !links::is_file(&line[(*link).clone()]));
+            web.find(|link| link.start > at)
+        };
+        let found = here.or_else(|| next().filter(|_| else_next))?;
+        Some(line[found.clone()].into())
     }
 
     /// `K`: a step's input and output, what changed in a file, or the facts of a
@@ -110,66 +122,5 @@ impl Desk {
         ];
         let facts: Vec<String> = facts.into_iter().flatten().collect();
         self.say(&facts.join(" · "), false);
-    }
-}
-
-/// The first web address in a text or, with a place in it, the one there.
-fn link(text: &str, at: Option<usize>) -> Option<&str> {
-    let starts = text.match_indices("http").filter(|(start, _)| {
-        let rest = &text[*start..];
-        rest.starts_with("http://") || rest.starts_with("https://")
-    });
-    let mut links = starts.map(|(start, _)| {
-        let rest = &text[start..];
-        let ends = |c: char| c.is_whitespace() || "<>\"`|「」（）、。".contains(c);
-        let whole = &rest[..rest.find(ends).unwrap_or(rest.len())];
-        // Of Markdown and of a sentence, not of the address.
-        let mut link = whole;
-        loop {
-            let shorter = link.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', ']']);
-            let opened = shorter.matches('(').count();
-            let shorter = match shorter.strip_suffix(')') {
-                Some(before) if shorter.matches(')').count() > opened => before,
-                _ => shorter,
-            };
-            if shorter == link {
-                break;
-            }
-            link = shorter;
-        }
-        (start, link)
-    });
-    match at {
-        None => links.next().map(|(_, link)| link),
-        Some(at) => {
-            let all: Vec<_> = links.collect();
-            let here = all
-                .iter()
-                .find(|(start, link)| (*start..start + link.len()).contains(&at));
-            here.or(all.iter().find(|(start, _)| *start > at))
-                .map(|(_, link)| *link)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::link;
-
-    #[test]
-    fn a_link_ends_where_the_sentence_goes_on() {
-        for (text, found) in [
-            ("see https://a.dev/x.", "https://a.dev/x"),
-            ("[docs](https://a.dev/x_(y)) and", "https://a.dev/x_(y)"),
-            ("（https://a.dev/日本）", "https://a.dev/日本"),
-            ("**http://a.dev**", "http://a.dev"),
-        ] {
-            assert_eq!(link(text, None), Some(found));
-        }
-        assert_eq!(link("no https here", None), None);
-        let two = "https://a.dev https://b.dev";
-        assert_eq!(link(two, Some(3)), Some("https://a.dev"));
-        assert_eq!(link(two, Some(13)), Some("https://b.dev"));
-        assert_eq!(link(two, Some(20)), Some("https://b.dev"));
     }
 }

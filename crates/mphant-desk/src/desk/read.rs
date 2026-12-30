@@ -34,7 +34,9 @@ impl Desk {
         } else if command == "read.link" {
             self.open_link_here(count, out);
         } else if command == "read.quote" {
-            self.quote();
+            self.quote(out);
+        } else if self.in_page() {
+            self.read_page(command, count, out);
         } else if command == "read.search" && self.is_live() {
             // What a program shows is searched as text, until one goes back.
             self.begin(Begun::Command("read.search", None), out);
@@ -159,6 +161,9 @@ impl Desk {
             return self.show_group(None);
         }
         let marked = std::mem::take(&mut self.marks);
+        if marked && self.in_page() {
+            self.find_in_page(false, false, out);
+        }
         if !self.is_vim() {
             return self.step_out(marked, out);
         }
@@ -345,7 +350,14 @@ impl Desk {
             .text
             .as_ref()
             .and_then(|text| text.line()?.target.clone());
-        let (view, land) = match (target, pane.content.session().cloned()) {
+        // A line that opens nothing may name a page.
+        if target.is_none()
+            && let Some(link) = self.link_at_cursor(false)
+            && let Some((session, at)) = self.page_of_link(&link)
+        {
+            return self.open_page(session, at, place, out);
+        }
+        let (view, land) = match (target, self.pane().content.session().cloned()) {
             (Some(Target::Session { session }), _) => {
                 return self.go_to_session(session, place, out);
             }
@@ -356,7 +368,7 @@ impl Desk {
             }
             (Some(Target::Folder { path }), Some(session)) => (View::Files { session, path }, None),
             (Some(Target::File { path, line }), Some(session)) => {
-                (View::File { session, path }, line.map(Land::at))
+                return self.open_file(session, path, line, place, out);
             }
             _ => return,
         };
@@ -402,14 +414,28 @@ impl Desk {
     /// Asks what the user has to say to the lines that are selected, or to the
     /// line or the message here. Both go into the message to the agent, which
     /// is sent when the user is through.
-    fn quote(&mut self) {
+    /// Of a page the message gets a picture, and the user writes there.
+    fn quote(&mut self, out: &mut Vec<Effect>) {
+        if self.in_page() {
+            if let Some(to) = self.agent_to_tell() {
+                self.tell_of_page(to, out);
+            }
+            return;
+        }
         let Some(quote) = self.quoted().filter(|quote| !quote.is_empty()) else {
             return;
         };
+        if let Some(to) = self.agent_to_tell() {
+            self.prompt(Asks::Comment { to, quote }, String::new());
+        }
+    }
+
+    /// The agent that gets it, if it can be written to now; else says what helps.
+    pub(super) fn agent_to_tell(&mut self) -> Option<SessionRef> {
         match self.agent_near() {
             Some(to) if self.machine_problem(&to) => {}
             Some(to) if !self.info(&to).is_some_and(|info| info.chat) => self.no_conversation(),
-            Some(to) => self.prompt(Asks::Comment { to, quote }, String::new()),
+            Some(to) => return Some(to),
             None => {
                 let text = self.tr(
                     "{keys} starts an agent in this folder, to send it to",
@@ -418,6 +444,7 @@ impl Desk {
                 self.propose("agent.new", text);
             }
         }
+        None
     }
 
     pub(super) fn add_quote(&mut self, to: SessionRef, quote: &str, comment: &str) {
@@ -542,6 +569,12 @@ impl Desk {
             return false;
         };
         let mut wrapped = false;
+        if self.in_page() {
+            for _ in 0..times.clamp(1, 99) {
+                self.find_in_page(back, false, out);
+            }
+            return true;
+        }
         for _ in 0..times.clamp(1, 999) {
             let found = if self.reads_text() {
                 self.match_in_text(&search, back)
@@ -582,7 +615,9 @@ impl Desk {
         let Some(search) = &self.search else {
             return false;
         };
-        if self.reads_text() {
+        if let Some(found) = self.is_in_page() {
+            found
+        } else if self.reads_text() {
             let text = self.pane().text.as_ref();
             text.is_some_and(|text| text.search(search, Default::default(), false).is_some())
         } else {

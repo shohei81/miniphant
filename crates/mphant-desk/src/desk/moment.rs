@@ -72,6 +72,28 @@ const EMPTY: &[Words] = &[
 const FINDS: Words = ("read.search", "", "find", "検索");
 const ALL_KEYS: Words = ("help.keys", "", "keys", "キー");
 const GOES_BACK: Words = ("read.cancel", "<Esc>", "back", "戻る");
+/// In a page: with the app's keys, with nothing there, and with the page's own.
+const PAGE: &[Words] = &[
+    BACK,
+    TELLS,
+    ("read.type", "", "use the page", "ページを操作"),
+    ("read.reload", "", "reload", "再読み込み"),
+    SEARCHES,
+    KEYS,
+];
+const NO_PAGE: &[Words] = &[
+    BACK,
+    ("read.open", "<CR>", "have it started", "起動を頼む"),
+    ("read.reload", "", "try again", "もう一度試す"),
+    KEYS,
+];
+const IN_PAGE: &[Words] = &[
+    TELLS,
+    ("page.reload", "", "reload", "再読み込み"),
+    FINDS,
+    ALL_KEYS,
+];
+const TELLS: Words = ("read.quote", "", "tell the agent", "エージェントに伝える");
 const PICKER: &[Words] = &[
     ("pick.close", "<Esc>", "close", "閉じる"),
     ("pick.open", "<CR>", "open", "開く"),
@@ -113,6 +135,8 @@ impl Desk {
                 keys.extend(self.keys_for(scope, &[ALL_KEYS]));
                 return keys;
             }
+            Scope::InPage => return self.keys_for(scope, IN_PAGE),
+            Scope::Page => vec![GOES_BACK, NO_PAGE[1], NO_PAGE[2], ALL_KEYS],
             Scope::Card => {
                 let mut keys = self.card_keys();
                 if !self.is_message_empty() {
@@ -207,13 +231,15 @@ impl Desk {
                 let copies = ("read.copy", "", "copy", "コピー");
                 self.keys_for(scope, &[copies, COMMENTS, CANCELS])
             }
+            Scope::Page if self.page_waits(self.layout.focus()) => self.keys_for(scope, NO_PAGE),
+            Scope::Page => self.keys_for(scope, PAGE),
             Scope::Reading if self.reads_text() => self.text_keys(),
             Scope::Reading if self.is_chat(self.pane()) => self.keys_for(scope, MESSAGES),
             Scope::Reading => {
                 let copies = ("read.copy_line", "yy", "copy", "コピー");
                 self.keys_for(scope, &[BACK, OPENS, copies, COMMENTS, KEYS])
             }
-            Scope::Picker => Vec::new(),
+            Scope::InPage | Scope::Picker => Vec::new(),
         };
         let stops = matches!(scope, Scope::Composer) || scope == Scope::Reading;
         if stops && self.may_stop(self.pane()) && !self.sidebar.focused {

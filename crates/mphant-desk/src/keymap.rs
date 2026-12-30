@@ -17,6 +17,11 @@ pub(crate) enum Scope {
     /// In a text, a conversation or an empty window.
     Reading,
     Selecting,
+    /// In a page that does not have the keyboard.
+    Page,
+    /// In one that has it, on the standard keyboard: every other key is the
+    /// page's.
+    InPage,
     /// In the sidebar and the overview.
     List,
     ListSelecting,
@@ -28,11 +33,13 @@ pub(crate) enum Scope {
     Card,
 }
 
-const SCOPES: [Scope; 11] = [
+const SCOPES: [Scope; 13] = [
     Scope::Terminal,
     Scope::Agent,
     Scope::Reading,
     Scope::Selecting,
+    Scope::Page,
+    Scope::InPage,
     Scope::List,
     Scope::ListSelecting,
     Scope::Composer,
@@ -42,6 +49,40 @@ const SCOPES: [Scope; 11] = [
     Scope::Card,
 ];
 
+/// What the keys for texts do in a page that does not have the keyboard.
+const ON_PAGE: [&str; 20] = [
+    "read.down",
+    "read.up",
+    "read.top",
+    "read.bottom",
+    "read.half_down",
+    "read.half_up",
+    "read.page_down",
+    "read.page_up",
+    "read.search",
+    "read.search_back",
+    "read.next_match",
+    "read.previous_match",
+    "read.copy_line",
+    "read.quote",
+    "read.open",
+    "read.link",
+    "read.reload",
+    "read.close",
+    "read.type",
+    "read.cancel",
+];
+
+/// Those of them that count in one that has it.
+const IN_PAGE: [&str; 6] = [
+    "read.quote",
+    "read.reload",
+    "read.next_match",
+    "read.previous_match",
+    "jump.back",
+    "jump.forward",
+];
+
 impl Scope {
     /// The modes whose keys work there, the nearest first.
     pub fn tables(self) -> &'static [Table] {
@@ -49,7 +90,8 @@ impl Scope {
         match self {
             Self::Terminal => &[Terminal],
             Self::Agent | Self::Composer => &[Normal, Terminal],
-            Self::Reading => &[Text, Normal, Terminal],
+            Self::Reading | Self::Page => &[Text, Normal, Terminal],
+            Self::InPage => &[Text, Terminal],
             Self::Selecting => &[Visual, Text, Normal, Terminal],
             Self::List => &[List, Text, Normal, Terminal],
             Self::ListSelecting => &[Visual, List, Text, Normal, Terminal],
@@ -74,6 +116,9 @@ impl Scope {
             return true;
         };
         match name.split('.').next() {
+            _ if self == Self::InPage && table == Table::Text => IN_PAGE.contains(name),
+            Some("page") if table == Table::Text => self == Self::Page,
+            Some("read") if self == Self::Page && !is_own => ON_PAGE.contains(name),
             Some("edit") => self.is_composer(),
             Some("insert") => self.is_composer() || self == Self::Insert,
             Some("pick") => self == Self::Picker,
@@ -218,7 +263,8 @@ impl Keymap {
                 let all = defaults.iter().filter(|(other, _)| other == table);
                 let free = all.map(|(_, bind)| bind).filter(|bind| {
                     !selecting.iter().any(|keys| bind.keys.starts_with(keys))
-                        && (!is_vim || scope.fits(*table, &bind.does, false))
+                        && (!is_vim && scope != Scope::InPage
+                            || scope.fits(*table, &bind.does, false))
                         && (*table != Table::Normal || scope.begins(bind.keys[0], leader))
                         && !hides(at + 1, &bind.keys)
                 });

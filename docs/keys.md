@@ -41,6 +41,9 @@ In terminals, too. A terminal gets every other key, `Ctrl+C` and `Esc` among the
 | Find file | `⌘P` | `Ctrl+Alt+P` | `file.find` |
 | Find text in files | `⇧⌘F` | `Ctrl+Alt+F` | `file.grep` |
 | Changes | `⇧⌘G` | `Ctrl+Shift+G` | `diff.show` |
+| Open a page | `⌘O` | `Ctrl+Alt+O` | `page.open` |
+| Reload the page | `⌘R` | `Ctrl+Shift+R` | `page.reload` |
+| The page as on a phone, or wide | `⌃⌘R` | `Ctrl+Alt+R` | `page.phone` |
 | Conversation or terminal | `⌘E` | `Ctrl+Alt+E` | `agent.chat` |
 | Show or hide sidebar | `⌃⌘S` | `Ctrl+Shift+B` | `sidebar.toggle` |
 | New tab | `⌘T` | `Ctrl+Shift+T` | `tab.new` |
@@ -123,6 +126,15 @@ An arrow with Shift selects, one without leaves the selection.
 | Back to where you were |  | `Alt+←` | `jump.back` |
 | Forward again |  | `Alt+→` | `jump.forward` |
 
+### In a page
+
+A [page](#pages) that is there has the keyboard: letters, arrows, `Return` and `Esc` are
+its own, and so are `⌘C`, `⌘V` and `⌘A`. The keys that work everywhere go on working,
+and so do *Quote to the agent*, *Load again*, *Next match* and *Previous match* from the
+table above. On Linux `Alt+←` and `Alt+→` go back and forward in it, on a Mac `⌘[` and
+`⌘]`. While nothing answers, `Return` asks the agent to start the server and `Esc` goes
+back.
+
 ### In the sidebar
 
 The arrows, `Enter` and `Esc` work as in a text, and a letter looks for a session
@@ -202,7 +214,7 @@ text.
 | `NORMAL` | The composer or an agent's text field is in Normal mode; an agent asks something; you left a terminal; or the window shows a text, messages or the sidebar | The app. In an agent's own text field only what starts with `<leader>` or `<C-w>`; the rest is the agent's |
 | `VISUAL` | You select in a text, a list or the composer | The app |
 | `COMMAND` | You typed `:` | The [line](#the-command-line) |
-| `PROGRAM` | A program has the whole screen: an editor, a pager; or an agent's own screen is open over its conversation | The program, all of them but `<C-\><C-n>`; over a conversation `<C-w>` is the app's, too |
+| `PROGRAM` | A program has the whole screen: an editor, a pager; an agent's own screen is open over its conversation; or you gave the keys to a page | The program, all of them but `<C-\><C-n>`; over a conversation `<C-w>` is the app's, too |
 
 - **Agents** open as conversations, with a text field of the app's own below
   the messages, the same for each of them: the composer. `<leader>ac`
@@ -383,6 +395,35 @@ the lowest that is free, and keeps it as long as it lives, also when you undo it
 
 They open in the window you are in; `q` goes back to the session.
 
+### Pages
+
+What the agent makes for a browser, to look at and to say what is wrong with it: a page
+that a program serves on the session's machine, such as `http://localhost:5173`, or an HTML
+file of its folder.
+
+| Keys | Command | |
+| --- | --- | --- |
+| `<leader>o` | `page.open` | The pages of this session, those of the others on its machine, and the HTML files; or type a port, an address or a path |
+|  | `page.reload` | Load the page here again, or the one beside; `r` in the page |
+|  | `page.back` `.forward` | Back and forward in it, as `<C-o>` and `<C-i>` do first when you are in it |
+
+A page opens beside the conversation when there is room, and in the window that has a page
+of that session already. `Enter`, `gf` and `gx` on a message or a line that names one open it,
+as does a click on the link. In the page the keys are the app's at first:
+
+- `j` `k` `<C-d>` `<C-u>` `gg` `G` scroll, `/` `n` `N` search, `yy` copies the address, and `q`
+  closes it;
+- `i` gives the page the keys, to fill in a form or to turn slides, and `<C-\><C-n>` takes them
+  back. A click into one of its text fields gives them, too;
+- `c` tells the agent: a picture of the page and its address stand in your message, with what is
+  selected in the page as a quote, and you write on in the field;
+- `p` makes it as wide as a phone, and wide again; `gx` opens it in the browser; `Enter` shows
+  the source of an HTML file.
+
+While nothing answers there, `Enter` writes to the agent to start the server again, `r` tries
+again, and the page comes by itself when there is one. A page from a file loads again when the
+agent has changed files.
+
 ### The app
 
 | Keys | Command | |
@@ -537,6 +578,8 @@ clears its screen with `<C-l>`.
 | `<D-[>` `<D-]>` | `jump.back` `.forward` |  |
 | `<D-p>` `<D-S-f>` | `file.find` `.grep` |  |
 | `<D-S-g>` | `diff.show` |  |
+| `<D-o>` `<D-r>` | `page.open` `.reload` |  |
+| `<D-C-r>` | `page.phone` |  |
 | `<D-C-s>` | `sidebar.toggle` |  |
 | `<D-S-p>` | `help.commands` |  |
 | `<D-,>` | `app.settings` |  |
@@ -567,12 +610,13 @@ the composer. The message the keyboard is on is marked.
 | `yy` `Y` | `read.copy_line` | Lines; the message or the step |
 | `yc` | `read.copy_code` | A message's code, with a number that block; what went into a step |
 | `C` | `read.copy_all` | The whole text |
-| `c` | `read.quote` | Say something to the selection, the line or the message, for the agent |
+| `c` | `read.quote` | Say something to the selection, the line or the message, for the agent; in a page [show it to him](#pages) |
 | `za` `zo` `zc` `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | A turn's steps, or a step's input and output; all steps |
-| `<CR>` `gf` | `read.open` | What the line names; the same as `za` on steps; a message's files, with a number that one |
+| `<CR>` `gf` | `read.open` | What the line names; the same as `za` on steps; a message's files or the page it names, with a number that one |
+| `p` | `page.phone` | In a page: as on a phone, and wide again |
 | `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere; from a step the file it read or changed, or the subagents it started |
 | `gd` | `read.follow` | The same in this window |
-| `gx` | `read.link` | The link under the cursor, or the next in the line; in a message with a number that one |
+| `gx` | `read.link` | The link under the cursor, or the next in the line; in a message with a number that one. From a page the browser opens it |
 | `K` | `read.peek` | What stands under the cursor: a step's input and output, what changed in a file, a session's facts |
 | `-` | `read.parent` | The folder above |
 | `r` | `read.reload` | Load it again |

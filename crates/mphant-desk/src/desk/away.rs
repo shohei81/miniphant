@@ -64,7 +64,10 @@ struct At {
 /// meet something else by then.
 fn may_wait(command: &str) -> bool {
     let first = command.split('.').next().unwrap_or_default();
-    matches!(first, "agent" | "terminal" | "file" | "session" | "machine")
+    matches!(
+        first,
+        "agent" | "terminal" | "file" | "page" | "session" | "machine"
+    )
 }
 
 impl Desk {
@@ -521,7 +524,7 @@ impl Desk {
             );
             return Some(self.with_escape(text, &machine.name, ""));
         }
-        if pane.text.is_some() || !pane.content.is_loaded() {
+        if pane.text.is_some() || !pane.content.is_loaded() && !self.page_waits(window) {
             return None;
         }
         let machine = away(&pane.content.session()?.machine)?;

@@ -9,8 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::clock::Instant;
 use crate::{
-    Conversation, Folder, FoundConversation, FoundFolders, ListedFolder, NewWorktree, PickerRow,
-    SessionRef, StartOptions, StripPart, fuzzy, icon,
+    Conversation, Folder, FoundConversation, FoundFolders, ListedFolder, NewWorktree, Page, PageAt,
+    PickerRow, SessionRef, StartOptions, StripPart, fuzzy, icon,
 };
 
 #[derive(Debug)]
@@ -24,12 +24,24 @@ pub(crate) enum Kind {
     Files(SessionRef),
     /// Lines in the files.
     Text(SessionRef),
+    /// Pages: what is served, and HTML files.
+    Pages(Pages),
     /// What is typed after `:`, and all commands.
     Line(Line),
     /// What can be added.
     Machines,
     /// The other terminals that can be imported from.
     Import,
+}
+
+#[derive(Debug)]
+pub(crate) struct Pages {
+    /// The one whose come first.
+    pub session: SessionRef,
+    /// What its machine serves, once that has said so.
+    pub served: Option<Vec<Page>>,
+    /// The HTML files of its folder that were found for the query.
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -56,6 +68,7 @@ pub(crate) enum Go {
         path: String,
         line: Option<u32>,
     },
+    Page(SessionRef, PageAt),
     Command(&'static str),
     /// Runs this line.
     Line(String),

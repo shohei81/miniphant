@@ -249,6 +249,7 @@ impl Desk {
 
     /// A place in words, for lists of them.
     fn told_spot(&self, spot: &Spot) -> String {
+        let address;
         let what = match &spot.content {
             Content::Empty => return self.tr("empty", "空").into(),
             Content::Session(_) => "",
@@ -261,6 +262,10 @@ impl Desk {
                 }
                 View::Overview => self.tr("overview", "一覧"),
                 View::Diagnosis { .. } => self.tr("diagnostics", "診断"),
+                View::Page { at, .. } => {
+                    address = at.shown();
+                    &address
+                }
                 _ => self.tr("keys", "キー"),
             },
         };
@@ -446,8 +451,8 @@ impl Desk {
         }
     }
 
-    /// Where `q` leads from a text: up to what it belongs to. A file, or what
-    /// one subagent does, belongs to the text or the conversation it was opened
+    /// Where `q` leads from a text: up to what it belongs to. A file, a page,
+    /// or what one subagent does, belongs to the text or the conversation it was opened
     /// from, all else of a session to its conversation. What is about no session
     /// leads to the place before.
     fn above(&self, window: WindowId) -> Up {
@@ -457,7 +462,7 @@ impl Desk {
         };
         let is_part = matches!(
             pane.content,
-            Content::Text(View::File { .. } | View::Subagent { .. })
+            Content::Text(View::File { .. } | View::Subagent { .. } | View::Page { .. })
         );
         let own = Content::Session(session.clone());
         let is_above = |content: &Content| {
@@ -550,6 +555,11 @@ impl Desk {
         };
         let to = to.filter(|to| *to != window)?;
         Some(self.panes[&to].content.clone())
+    }
+
+    /// `q` closes the window, and leads to one on show beside it.
+    pub(super) fn stands_beside(&self, window: WindowId) -> bool {
+        matches!(self.above(window), Up::Close(Some(_)))
     }
 
     /// The session a text stands over, whose terminal goes on below it.
@@ -730,7 +740,8 @@ impl Content {
             | View::Diff { session: of, .. }
             | View::Execution { session: of }
             | View::Subagents { session: of }
-            | View::Subagent { session: of, .. },
+            | View::Subagent { session: of, .. }
+            | View::Page { session: of, .. },
         ) = self
             && of == session
         {

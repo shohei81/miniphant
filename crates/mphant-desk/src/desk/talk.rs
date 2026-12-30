@@ -6,8 +6,11 @@ use std::ops::Range;
 use super::run::Where;
 use super::{Content, Desk, Pane};
 use crate::clock::Instant;
+use crate::links;
 use crate::reader::Search;
-use crate::{Block, Effect, Scroll, SessionRef, Step, StepDetail, StepKind, View, WindowId};
+use crate::{
+    Block, Effect, PageAt, Scroll, SessionRef, Step, StepDetail, StepKind, View, WindowId,
+};
 
 /// A place the cursor can be: a block, or one of its steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -157,11 +160,16 @@ impl Desk {
     ) {
         self.changed = Some(Instant::now());
         let all = self.blocks.entry(session.clone()).or_default();
+        let is_known = !all.is_empty();
         let same = same.min(all.len());
         let old = all.split_off(same);
         let is_another = same == 0 && !old.is_empty();
         let changed = [old.first(), blocks.first()].into_iter().flatten();
         let first = changed.map(|block| block.seq).min().unwrap_or(u64::MAX);
+        if is_known {
+            self.edited(session, &old, &blocks);
+        }
+        let all = self.blocks.entry(session.clone()).or_default();
         all.extend(blocks);
         let find = |blocks: &[Block], seq: u64| -> Option<Step> {
             let mut steps = blocks.iter().flat_map(|block| &block.steps);
@@ -294,10 +302,15 @@ impl Desk {
                 self.copy(text, out);
             }
             "read.copy_code" => self.copy_code(here, times as usize, out),
-            "read.open" => match self.file_of(here, times as usize) {
-                Some(path) => self.open_beside(path, out),
-                None => self.fold(None, out),
-            },
+            "read.open" => {
+                if let Some(path) = self.file_of(here, times as usize) {
+                    self.open_beside(path, out);
+                } else if let Some((session, at)) = self.page_said_in(here, times as usize) {
+                    self.open_page(session, at, Where::Here, out);
+                } else {
+                    self.fold(None, out);
+                }
+            }
             "read.right" if self.file_of(here, 1).is_some() => {
                 self.read_talk("read.open", count, out);
             }
@@ -436,10 +449,25 @@ impl Desk {
         Some(block.files[(number - 1).min(last)].path.clone())
     }
 
-    /// To the subagents a step started, or the file it read or changed.
+    /// The page a message names, by its number among those.
+    fn page_said_in(&self, spot: Spot, number: usize) -> Option<(SessionRef, PageAt)> {
+        if spot.step.is_some() || !self.block_and_step(spot)?.0.steps.is_empty() {
+            return None;
+        }
+        let said = self.text_of(spot);
+        let links = links::named(&said).into_iter();
+        let mut pages = links.filter_map(|link| self.page_of_link(link));
+        pages.nth(number.saturating_sub(1))
+    }
+
+    /// To the subagents a step started, or the file it read or changed; from a
+    /// message to the page it names.
     fn lead_on(&mut self, spot: Spot, place: Where, out: &mut Vec<Effect>) {
         let session = self.pane().content.session().cloned();
         let Some(step) = self.block_and_step(spot).and_then(|(_, step)| step) else {
+            if let Some((session, at)) = self.page_said_in(spot, 1) {
+                self.open_page(session, at, place, out);
+            }
             return;
         };
         let has_file = matches!(step.kind, StepKind::Read | StepKind::Edit);
@@ -449,7 +477,7 @@ impl Desk {
             return;
         }
         if let (Some(session), Some(path)) = (session, path) {
-            self.open_view(View::File { session, path }, None, place, out);
+            self.open_file(session, path, None, place, out);
         }
     }
 

@@ -89,6 +89,7 @@ pub(super) fn shows(view: &View) -> Option<&'static str> {
         View::Diagnosis { .. } => Some("info"),
         View::Overview => Some("list-tree"),
         View::Subagents { .. } | View::Subagent { .. } => Some("bot"),
+        View::Page { .. } => Some("globe"),
     }
 }
 

@@ -6,11 +6,12 @@ use super::connect::PAUSE;
 use super::near::Near;
 use super::run::Where;
 use super::start::{PARTS, part_of};
-use super::{Asks, Content, Desk, Land, Over, Prompt, label, with_comment};
+use super::{Asks, Content, Desk, Over, Prompt, label, with_comment};
 use crate::clock::Instant;
 use crate::command::{self, Does, Spec};
 use crate::key::{Code, Key};
 use crate::keymap::Scope;
+use crate::links;
 use crate::picker::{Go, Kind, Line, Picker, Row, Said, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
@@ -287,7 +288,9 @@ impl Desk {
                 self.back_to(*from, place, out);
                 self.marks = true;
                 self.search = Some(Search::new(prompt.text.clone(), *back, false));
-                if !prompt.text.is_empty() {
+                if self.in_page() {
+                    self.find_in_page(*back, true, out);
+                } else if !prompt.text.is_empty() {
                     self.next_match(*back, 1, out);
                 }
             }
@@ -323,6 +326,9 @@ impl Desk {
                 self.back_to(from, &place, out);
                 self.marks = false;
                 self.search = before;
+                if self.in_page() {
+                    self.find_in_page(false, false, out);
+                }
             }
             Asks::Filter { before } => {
                 self.sidebar.filter = before;
@@ -637,6 +643,13 @@ impl Desk {
                 }
             }
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
+            Kind::Pages(list) => {
+                if out.is_some() {
+                    self.find_since = Some(Instant::now());
+                }
+                picker.busy = list.served.is_none() || self.find_since.is_some();
+                picker.rows = self.page_rows(list, &picker.query);
+            }
             Kind::Import => {
                 picker.rows = self.import_rows(&picker.query);
                 picker.busy = self.imports.is_none();
@@ -791,6 +804,7 @@ impl Desk {
         let (session, text) = match &picker.kind {
             Kind::Files(session) => (session.clone(), false),
             Kind::Text(session) => (session.clone(), true),
+            Kind::Pages(list) => (list.session.clone(), false),
             Kind::Sessions | Kind::Past => return self.find_said(out),
             Kind::Line(_) => return self.find_for_line(out),
             Kind::Start(_) => return self.find_folders(out),
@@ -801,7 +815,10 @@ impl Desk {
             ask: self.asks,
             session,
             text,
-            query: picker.query.clone(),
+            query: match picker.kind {
+                Kind::Pages(_) => format!("{} .htm", picker.query).trim().into(),
+                _ => picker.query.clone(),
+            },
         });
     }
 
@@ -848,6 +865,11 @@ impl Desk {
                 picker.rows = rows;
             }
             return;
+        }
+        if let Kind::Pages(list) = &mut picker.kind {
+            let paths = found.into_iter().map(|found| found.path);
+            list.files = paths.filter(|path| links::is_file(path)).collect();
+            return self.refresh_picker();
         }
         let is_text = match picker.kind {
             Kind::Files(_) => false,
@@ -940,12 +962,9 @@ impl Desk {
                 self.resume(picker, machine, conversation, place, out);
             }
             (Go::File { path, line }, Kind::Files(session) | Kind::Text(session)) => {
-                let view = View::File {
-                    session: session.clone(),
-                    path,
-                };
-                self.open_view(view, line.map(Land::at), place, out);
+                self.open_file(session.clone(), path, line, place, out);
             }
+            (Go::Page(session, at), _) => self.open_page(session, at, place, out),
             (Go::Add(candidate), _) => {
                 self.over = Some(Over::Picker(picker));
                 self.add_machine(candidate, out);

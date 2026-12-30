@@ -147,6 +147,9 @@ impl Desk {
         | Click::Subagents { window }
         | Click::File { window, .. }
         | Click::Attachment { window, .. }
+        | Click::Link { window, .. }
+        | Click::Served { window }
+        | Click::StartPage { window }
         | Click::TakeBack { window, .. }
         | Click::Split { window }
         | Click::Back { window }
@@ -176,6 +179,8 @@ impl Desk {
                         Part::Composer => self.write_here(),
                         Part::Terminal => {}
                     }
+                } else if self.in_page() {
+                    self.type_in_page(part == Part::Terminal);
                 } else if part == Part::Terminal {
                     self.thaw();
                 }
@@ -202,10 +207,12 @@ impl Desk {
             Click::Subagents { .. } => self.show_subagents(&mut out),
             Click::File { path, line, .. } => {
                 if let Some(session) = self.pane().content.session().cloned() {
-                    let view = View::File { session, path };
-                    self.open_view(view, line.map(Land::at), Where::Here, &mut out);
+                    self.open_file(session, path, line, Where::Here, &mut out);
                 }
             }
+            Click::Link { link, .. } => self.follow_link(&link, Where::Here, &mut out),
+            Click::Served { .. } => self.click_served(&mut out),
+            Click::StartPage { .. } => self.ask_to_start(&mut out),
             Click::Attachment { path, .. } => self.open_beside(path, &mut out),
             Click::TakeBack { key, .. } => self.take_back(Some(key), &mut out),
             Click::CloseWindow { window } => self.leave_window(window, &mut out),
@@ -347,6 +354,7 @@ impl Desk {
                 self.prompt(Asks::Tab, name.unwrap_or_default().into());
             }
             "tab.move" => self.move_tab(count.map_or(usize::MAX, |to| to as usize)),
+            "jump.back" | "jump.forward" if self.walks_in_page(command == "jump.forward", out) => {}
             "jump.back" | "jump.forward" => self.walk(command == "jump.forward", times, out),
             "mark.set" | "mark.go" => self.await_mark(command),
             "window.wider" => self.layout.grow(true, f64::from(times)),
@@ -480,6 +488,10 @@ impl Desk {
                     let turn = None;
                     self.open_view(View::Diff { session, turn }, None, Where::Here, out);
                 }
+            }
+            "page.open" => self.pick_page(out),
+            "page.reload" | "page.back" | "page.forward" | "page.phone" => {
+                self.work_page(command, out);
             }
             "sidebar.toggle" if self.sidebar.visible => self.hide_sidebar(),
             "sidebar.toggle" => self.sidebar.visible = true,
@@ -706,6 +718,7 @@ impl Desk {
             Content::Text(view) => Some((view.clone(), pane.text.clone(), pane.name.clone())),
             _ => None,
         };
+        let phone = pane.phone;
         let before = self.layout.clone();
         let Some(window) = self.window_for(place) else {
             return;
@@ -720,6 +733,7 @@ impl Desk {
         }
         let pane = self.pane_mut();
         (pane.content, pane.text, pane.name) = (content, text, name);
+        pane.phone = phone;
     }
 
     /// `<C-w>c`: closes what has the keyboard.

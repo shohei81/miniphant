@@ -47,6 +47,7 @@ pub mod import;
 pub mod key;
 mod keymap;
 mod layout;
+mod links;
 mod motion;
 mod near;
 pub mod palette;
@@ -65,6 +66,8 @@ pub use command::CommandInfo;
 pub use config::Options;
 pub use desk::Desk;
 pub use key::{Code, Key};
+pub use links::{PageSpan, page_spans};
+pub use mphant_protocol::Page;
 pub use palette::{Look, Palette, TerminalColors};
 pub use settings::{
     Setting, SettingChoice, SettingGroup, SettingKind, SettingPage, SettingValue, Settings,
@@ -119,6 +122,23 @@ pub enum View {
     /// The conversation of one of them, by its [`Subagent::id`]: to read, not
     /// to write to. It is followed as [`SessionRef::subagent`].
     Subagent { session: SessionRef, id: String },
+    /// A page that a program serves on the session's machine, or an HTML file of
+    /// its folder, in a web view: [`Window::page`]. Where it is changes as the
+    /// user goes on in it.
+    Page { session: SessionRef, at: PageAt },
+}
+
+/// Where a page is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PageAt {
+    /// Its address at the machine, `http://localhost:5173/pricing`.
+    Address(String),
+    /// A file of the session's folder, relative to that.
+    File {
+        path: String,
+        /// The place in it the user went to, `#/7`; empty for its beginning.
+        place: String,
+    },
 }
 
 /// What a key means depends on it; the status line names it.
@@ -142,10 +162,10 @@ pub enum Mode {
 /// The part of a window with the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
-    /// The terminal, which gets what is typed.
+    /// The terminal or the web view, which gets what is typed.
     Terminal,
-    /// The conversation or the text, or a terminal in Normal mode, live or
-    /// [`Window::frozen`].
+    /// The conversation or the text, or a terminal or a page in Normal mode, live
+    /// or [`Window::frozen`].
     Reading,
     /// The app's own field under a conversation, or the question in its
     /// place.
@@ -922,6 +942,21 @@ pub enum Click {
         path: String,
         line: Option<u32>,
     },
+    /// On any other link in what a window shows. One that leads to a page of the
+    /// session's machine opens here, as `gx` does it; the others go to the
+    /// browser.
+    Link {
+        window: WindowId,
+        link: String,
+    },
+    /// On [`Window::served`]: opens the page, or the list of several.
+    Served {
+        window: WindowId,
+    },
+    /// On [`PageTrouble::start`].
+    StartPage {
+        window: WindowId,
+    },
     /// On a character of the composer while the native field is not editing;
     /// `at` in Unicode scalar values. Selects up to there when `extend`.
     Compose {
@@ -1282,6 +1317,15 @@ pub enum Effect {
     /// Opens an address of the web in the browser. Whoever wrote the text it
     /// stands in chose it.
     OpenLink(String),
+    /// Has the web view of a page do something, by [`PageShown::number`]. There is
+    /// one for each of [`Shown::pages`], from the first [`PageAct::Load`] on.
+    Page { page: u64, act: PageAct },
+    /// Asks what programs of a machine serve as pages, for a session alone or all
+    /// of them, then [`Desk::set_pages`] with the same two.
+    AskPages {
+        machine: String,
+        session: Option<String>,
+    },
     /// Opens the configuration file in the user's editor.
     OpenConfig,
     /// Writes the configuration file, which has this text now. It counts
@@ -1405,6 +1449,52 @@ pub enum Unsent {
     Unknown,
 }
 
+/// What the web view of a page is to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageAct {
+    /// Asks the machine's page door for the address that leads there from this
+    /// device, tells it with [`Desk::page_leads`] and loads it. When nothing
+    /// answers, or it is refused: [`Desk::page_failed`]. With `again` what is on
+    /// show loads anew, at the place it is scrolled to.
+    Load {
+        session: SessionRef,
+        at: PageAt,
+        again: bool,
+    },
+    Back,
+    Forward,
+    Scroll(Scroll),
+    /// Goes to the next place with this text, then [`Desk::page_found`]. While it
+    /// is typed (`ahead`) that may be where one is already. An empty text takes the
+    /// mark away.
+    Find {
+        text: String,
+        back: bool,
+        ahead: bool,
+    },
+    /// Takes a picture of what is on show and brings it to the machine of
+    /// `session`, then [`Desk::attached`] with this `draft`; and hands in what is
+    /// selected in the page with [`Desk::page_quoted`]. The page may be off show by
+    /// then.
+    Tell {
+        draft: u64,
+        session: SessionRef,
+    },
+    /// Opens what it shows in the browser, by its address on this device.
+    Browse,
+}
+
+/// What a web view has now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageSaid {
+    /// On this device.
+    pub address: String,
+    pub title: String,
+    /// There is something to go back to in it, and forward.
+    pub back: bool,
+    pub forward: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scroll {
     /// Lines of text, down when positive.
@@ -1449,6 +1539,10 @@ pub struct Shown {
     /// What may follow the keys typed so far. Empty until the user
     /// hesitates ([`Options::hint_ms`]).
     pub hints: Vec<Hint>,
+    /// The pages whose web views the app keeps, on show or not, by
+    /// [`PageShown::number`]: those of the tabs the user was in lately. All others
+    /// go, with whatever runs in them.
+    pub pages: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1565,6 +1659,50 @@ pub struct Window {
     /// The agent shows something of its own that is not here: a line over the
     /// composer. A click on it opens that: [`Click::Screen`].
     pub notice: Option<Message>,
+    /// With [`View::Page`].
+    pub page: Option<PageShown>,
+    /// In a conversation: what is served for its session and not on show beside it,
+    /// by its title or address. A button for [`Click::Served`].
+    pub served: Option<String>,
+}
+
+/// A page in a window. Its head has buttons that run `page.reload`, `page.phone`,
+/// `read.quote` and `read.link`, and in a menu the others of its commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageShown {
+    /// Names its web view, which stays the same wherever the window goes.
+    pub number: u64,
+    /// Its title, else its address.
+    pub title: String,
+    /// At the machine, as one reads it: `localhost:5173/pricing`.
+    pub address: String,
+    /// The same to copy.
+    pub link: String,
+    /// `page.back` and `page.forward` lead somewhere.
+    pub back: bool,
+    pub forward: bool,
+    /// It is as wide as a phone, and is told that it is one.
+    pub phone: bool,
+    /// The web view has it, and is drawn.
+    pub here: bool,
+    /// It is an HTML file: `read.open` shows its source.
+    pub file: bool,
+    /// In place of the page.
+    pub trouble: Option<PageTrouble>,
+}
+
+/// Why there is no page to see, and what helps. It is tried again by itself while
+/// nothing answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageTrouble {
+    pub text: String,
+    /// What the button says that has the agent start its program,
+    /// [`Click::StartPage`], and its key in symbols; empty for none.
+    pub start: Option<String>,
+    pub start_key: String,
+    /// The same of the one that runs `page.reload`.
+    pub again: String,
+    pub again_key: String,
 }
 
 /// A message on its way into a conversation, drawn like one that is in it.
