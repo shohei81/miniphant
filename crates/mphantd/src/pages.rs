@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use anyhow::Result;
 use futures_util::future::join_all;
 use mphant_protocol::Page;
+use mphant_protocol::ask::plain;
 use tokio::task::spawn_blocking;
 
 use crate::{Hub, agents, files};
@@ -22,6 +23,9 @@ use heard::Heard;
 
 /// Programs of our own: what an app listens at leads to another machine.
 const OURS: [&str; 4] = ["mphd", "mph", "miniphant", "Miniphant"];
+
+/// The most characters of a program's name.
+const NAME: usize = 60;
 
 /// How far up an ancestor is looked for that is in a session.
 const DEPTH: usize = 32;
@@ -227,7 +231,8 @@ fn is_work(cwd: &Path, user: &Path) -> bool {
 /// the interpreter.
 fn program(pid: u32) -> String {
     let args = agents::args(pid).unwrap_or_default();
-    called(&args).unwrap_or_else(|| agents::program(pid).unwrap_or_default())
+    let named = called(&args).or_else(|| agents::program(pid));
+    named.map_or_else(String::new, |name| plain(&name, NAME))
 }
 
 fn called(args: &[String]) -> Option<String> {

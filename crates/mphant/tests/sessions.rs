@@ -96,6 +96,11 @@ fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
             let mut pages = vec![
                 page(5173, Some("My shop"), Some("3")),
                 page(8443, None, None),
+                page(
+                    9000,
+                    Some("Good\u{1b}]52;c;ZXZpbA==\u{7} \u{202e}page"),
+                    Some("4"),
+                ),
             ];
             pages.retain(|page| session.is_none() || page.session == session);
             ServerMessage::Pages { id, pages }
@@ -443,12 +448,14 @@ async fn the_pages_of_a_machine_are_listed() {
     let (home, got) = start("pages").await;
     let shop = "http://localhost:5173/  My shop (vite, session 3)\n";
     let other = "https://localhost:8443/  no title (vite)\n";
-    assert_eq!(home.ok(&["pages"]), format!("{shop}{other}"));
+    // What a page calls itself says nothing to the terminal.
+    let evil = "http://localhost:9000/  Good]52;c;ZXZpbA== page (vite, session 4)\n";
+    assert_eq!(home.ok(&["pages"]), format!("{shop}{other}{evil}"));
     assert_eq!(home.ok(&["pages", "3"]), shop);
     let session = Some("3".to_owned());
     let known = false;
     assert_eq!(last(&got), Command::Pages { session, known });
-    assert_eq!(home.ok(&["pages", "4"]), "Nothing serves a page there.\n");
+    assert_eq!(home.ok(&["pages", "1"]), "Nothing serves a page there.\n");
     let listed = home.json(&["pages", "--json", "3"]);
     let page = json!({ "address": "http://localhost:5173/", "port": 5173,
                        "title": "My shop", "program": "vite", "session": "3" });

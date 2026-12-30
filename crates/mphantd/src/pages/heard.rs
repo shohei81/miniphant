@@ -4,6 +4,7 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use mphant_protocol::ask::plain;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
@@ -135,8 +136,7 @@ fn title(answer: &[u8]) -> Option<String> {
         }
         _ => text.into_owned(),
     };
-    let words: Vec<_> = text.split_whitespace().collect();
-    let title: String = decoded(&words.join(" ")).chars().take(TITLE).collect();
+    let title = plain(&decoded(&text), TITLE);
     (!title.is_empty()).then_some(title)
 }
 
@@ -163,7 +163,7 @@ fn decoded(text: &str) -> String {
                         Some(hex) => u32::from_str_radix(hex, 16),
                         None => number.parse(),
                     };
-                    char::from_u32(number.ok()?).filter(|c| !c.is_control())?
+                    char::from_u32(number.ok()?)?
                 }
             };
             Some((sign, after))
@@ -249,6 +249,11 @@ mod tests {
                 "<title lang=\"en\">A &amp; B &#8211; &#x2713; &c;</title>",
                 Some("A & B – ✓ &c;"),
             ),
+            (
+                "<title>A\x1b]52;c;eA==\x07 \u{9b}2J&#x202e;B</title>",
+                Some("A]52;c;eA== 2JB"),
+            ),
+            ("<title>\x1b</title>", None),
             ("<title></title>", None),
             ("<title>cut", None),
             ("{\"title\":1}", None),
