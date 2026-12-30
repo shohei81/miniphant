@@ -1161,8 +1161,11 @@ final class AppModel {
             target: planned.target, quiet: planned.quiet)
         if case .session(let machine, let session) = planned.target {
             let ref = SessionRef(machine: machine, session: session)
-            note.subtitle = [self.session(ref)?.runs, planned.subtitle].compactMap { $0 }
-                .joined(separator: " · ")
+            // One that stays is about other sessions, too.
+            if !planned.stays {
+                note.subtitle = [self.session(ref)?.runs, planned.subtitle].compactMap { $0 }
+                    .joined(separator: " · ")
+            }
             if planned.kind == .waiting, !preferences.hidesContent, let question = asked[ref] {
                 note.title = question.noticeTitle ?? note.title
                 note.question = Self.answerable(question, planned.actions, preferences)
