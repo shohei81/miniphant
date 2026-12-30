@@ -424,6 +424,101 @@ async fn what_the_user_ended_stays_ended() {
     assert!(returned(&laptop).is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_was_left_stays_ended() {
+    let home = Home::new("left");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let left = laptop.open(&home.project(), None).await;
+    let stays = laptop.open(&home.project(), None).await;
+    until_written(&home, |now| !of(now, &stays).is_null()).await;
+    laptop.attach(&left, Some(viewport(80, 24))).await;
+    laptop.write("exit\r").await;
+    let gone = |d: &Device| d.session(&left).is_none();
+    laptop.until("the end of the shell", gone).await;
+    sleep(Duration::from_secs(3)).await;
+    cut_power(&home, hub).await;
+
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    laptop.until("a list", |d| !d.lists.is_empty()).await;
+    let ids: Vec<_> = laptop.lists[0].iter().map(|s| &s.id).collect();
+    assert_eq!(ids, [&stays]);
+}
+
+/// Ends every program in the sessions, and after that the host and the hub, one of
+/// them first and each `apart` from the one before. The hub is told to end or killed.
+async fn shut_down(home: &Home, hub: Hub, host_first: bool, told: bool, apart: Duration) {
+    let all = all_of_host(home).await;
+    let (host, programs) = all.split_at(1);
+    let end = |hub: Hub| match told {
+        true => hub.stop(),
+        false => drop(hub),
+    };
+    kill(programs);
+    sleep(apart).await;
+    if host_first {
+        kill(host);
+        sleep(apart).await;
+        end(hub);
+    } else {
+        end(hub);
+        sleep(apart).await;
+        kill(host);
+    }
+    // The hub may have started another one before its own end came.
+    if mphant_term::running(&home.0).await.unwrap().is_some() {
+        kill(&all_of_host(home).await);
+    }
+}
+
+/// Shuts the computer down in either order of the host and the hub, quickly and
+/// slowly, and starts it again.
+async fn all_are_back_after_a_shutdown(told: bool) {
+    let how = if told { "told" } else { "killed" };
+    for (host_first, apart) in [(true, 50), (false, 50), (true, 500), (false, 500)] {
+        let case = format!("{how}-{host_first}-{apart}");
+        let home = Home::new(&case);
+        let hub = Hub::start(&home).await;
+        let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+        let (works, conversation) = open_and_say(&home, &mut laptop, "web").await;
+        let shell = laptop.open(&home.project(), None).await;
+        laptop.done(prompt(&works, "work")).await;
+        until_written(&home, |now| {
+            of(now, &works)["status"] == "working" && !of(now, &shell).is_null()
+        })
+        .await;
+        drop(laptop);
+        let apart = Duration::from_millis(apart);
+        shut_down(&home, hub, host_first, told, apart).await;
+
+        let hub = Hub::start(&home).await;
+        let mut phone = Device::connect(&home, &hub, "phone", true).await;
+        phone.until("a list", |d| !d.lists.is_empty()).await;
+        let first: Vec<_> = phone.lists[0].iter().map(|s| (&s.id, &s.agent)).collect();
+        assert_eq!(
+            first,
+            [(&works, &Some("claude".into())), (&shell, &None)],
+            "{case}"
+        );
+        phone.until("its agent", |d| is_back(d, &works)).await;
+        let now = phone.session(&works).unwrap();
+        assert_eq!(now.conversation.as_ref(), Some(&conversation), "{case}");
+        phone.until("the notice", |d| !returned(d).is_empty()).await;
+        assert_eq!(returned(&phone)[0].0.cut, ["web"], "{case}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn programs_that_end_before_the_hub_is_told_to_come_back() {
+    all_are_back_after_a_shutdown(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn programs_that_end_before_the_hub_is_killed_come_back() {
+    all_are_back_after_a_shutdown(false).await;
+}
+
 /// Nobody runs a hub, and the host is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn those_that_would_come_back_are_ended_before_any_hub_runs() {
