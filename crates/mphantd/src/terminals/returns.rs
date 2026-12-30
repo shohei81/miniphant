@@ -247,8 +247,6 @@ struct State {
     /// The host whose sessions the user ended all at once, as far as the hub has
     /// heard.
     ended: Option<Mark>,
-    /// Those that are being opened.
-    opening: HashSet<u64>,
     /// Those that somebody waits for.
     wanted: HashSet<u64>,
     bringing: Option<AbortHandle>,
@@ -281,9 +279,11 @@ impl Returns {
         self.state().closed.contains(&id)
     }
 
-    /// Whether the session comes back at this moment.
+    /// Whether a terminal that is there now is the session come back, which the hub
+    /// before this one may have asked for.
     pub fn opens(&self, id: u64) -> bool {
-        self.state().opening.contains(&id)
+        let state = self.state();
+        state.linked && state.all.get(&id).is_some_and(|one| one.away)
     }
 
     /// The number is given out again.
@@ -677,7 +677,6 @@ impl Terminals {
             if let Some(task) = state.bringing.take() {
                 task.abort();
             }
-            state.opening.clear();
             state.host.clone()
         };
         let Some(host) = host else {
@@ -815,7 +814,6 @@ impl Terminals {
                 let is_alone = width == 1;
                 {
                     let mut state = self.0.returns.state();
-                    state.opening.insert(one.id);
                     if let Some(round) = state.round.as_mut().filter(|_| is_alone) {
                         round.opening = Some(one.id);
                     }
@@ -990,7 +988,6 @@ impl Terminals {
     fn came(&self, id: u64, came: Came) {
         {
             let mut state = self.0.returns.state();
-            state.opening.remove(&id);
             state.wanted.remove(&id);
             if let Some(round) = &mut state.round {
                 round.opening = None;

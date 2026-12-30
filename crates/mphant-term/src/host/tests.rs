@@ -388,19 +388,19 @@ async fn a_terminal_has_the_number_again_that_it_had() {
     };
     let first = host.open(shell("true")).await.unwrap();
     exited(&mut events, first).await;
-    // Of two at once, one has it. Nobody has one that nobody had.
+    // However many ask for it, also while it opens, it is there once.
     let (one, other) = tokio::join!(
         host.open(again("sleep 60", first)),
         host.open(again("sleep 60", first))
     );
-    let (one, other) = (one.unwrap(), other.unwrap());
-    assert!(
-        [one, other].contains(&first) && one != other,
-        "{one} {other}"
-    );
-    let new = host.open(again("true", first)).await.unwrap();
+    assert_eq!((one.unwrap(), other.unwrap()), (first, first));
+    let late = host.open(again("sleep 60", first)).await.unwrap();
+    assert_eq!(late, first);
+    let there = running(&home.path).await.unwrap().unwrap().terminals;
+    assert_eq!(there, [first]);
+    // Nobody has one that nobody had.
     let far = host.open(again("true", 99)).await.unwrap();
-    assert_eq!((new, far), (first + 2, first + 3));
+    assert_eq!(far, first + 1);
 }
 
 /// Has the host wait for the next number until it is written here.

@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command as Program;
 use std::time::Duration;
@@ -824,12 +825,70 @@ async fn a_hub_that_is_killed_while_they_come_back_leaves_that_to_the_next() {
     let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
     let back = |d: &Device| all.iter().all(|id| is_back(d, id));
     laptop.until("all to be back", back).await;
-    assert!(laptop.lists.iter().all(|list| list.len() == 6));
     laptop
         .until("the notice", |d| !returned(d).is_empty())
         .await;
     let (what, ..) = returned(&laptop)[0];
     assert_eq!((what.back, &what.cut), (6, &vec!["p0".to_owned()]));
+    every_list_has(&laptop, &all);
+}
+
+/// No list was ever without one of these, or had one twice under another number.
+fn every_list_has(d: &Device, all: &[String]) {
+    for list in &d.lists {
+        let mut ids: Vec<_> = list.iter().map(|s| &s.id).collect();
+        ids.sort();
+        let names: Vec<_> = list.iter().map(|s| (&s.id, &s.name)).collect();
+        assert!(ids.iter().copied().eq(all), "{names:?}");
+    }
+}
+
+/// The host is still about to open two of them for the hub that was killed, as the
+/// next one asks for the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_opens_for_a_hub_that_is_gone_is_not_opened_twice() {
+    let home = Home::new("in-flight");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut all = Vec::new();
+    for n in 0..3 {
+        all.push(open_and_say(&home, &mut laptop, &format!("p{n}")).await.0);
+    }
+    until_written(&home, |now| of(now, &all[2])["said"] == true).await;
+    cut_power(&home, hub).await;
+
+    // The host reads there which numbers it gave out, and waits as long as nobody
+    // writes them.
+    let place = home.0.join("terminals/next");
+    let kept = home.0.join("terminals/kept");
+    fs::rename(&place, &kept).unwrap();
+    let made = Program::new("mkfifo").arg(&place).status();
+    assert!(made.unwrap().success());
+    let hub = Hub::start(&home).await;
+    let mut writes = fs::OpenOptions::new();
+    // Fails until the host reads.
+    writes.write(true).custom_flags(libc::O_NONBLOCK);
+    let mut asked = writes.open(&place);
+    while asked.is_err() {
+        sleep(Duration::from_millis(5)).await;
+        asked = writes.open(&place);
+    }
+    drop(hub);
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    laptop.until("a list", |d| !d.lists.is_empty()).await;
+    sleep(Duration::from_millis(500)).await;
+    let numbers = fs::read(&kept).unwrap();
+    fs::rename(&kept, &place).unwrap();
+    asked.unwrap().write_all(&numbers).unwrap();
+
+    let back = |d: &Device| all.iter().all(|id| is_back(d, id));
+    laptop.until("all to be back", back).await;
+    until_written(&home, |now| now["round"].is_object()).await;
+    laptop.done(prompt(&all[0], "again")).await;
+    every_list_has(&laptop, &all);
+    let there = mphant_term::running(&home.0).await.unwrap().unwrap();
+    assert_eq!(there.terminals.len(), 3, "{:?}", there.terminals);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -524,7 +524,10 @@ impl Terminals {
         };
         let (tree, place) =
             made.map_or((None, folder.clone()), |(tree, place)| (Some(tree), place));
-        let again = self.free_again(new.was.as_deref()).await;
+        // Nobody gets the one of a session that is open, but that session itself.
+        let was = new.was.as_deref();
+        let was = was.filter(|was| back.is_some() || self.terminal(was).is_err());
+        let again = self.free_again(was).await;
         if let (Some(again), None) = (again, back) {
             self.0.returns.begins(again);
         }
