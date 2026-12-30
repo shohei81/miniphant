@@ -30,9 +30,11 @@ sealed interface PagePlace {
     /** The same as short as one reads it. */
     val short: String
 
-    /** Served by a program. */
-    data class Served(override val address: String) : PagePlace {
-        override val short: String get() = address.removePrefix("http://").removeSuffix("/")
+    /** Served by a program at [url]. */
+    data class Served(val url: String) : PagePlace {
+        // The first page of a program has nothing behind its port.
+        override val address: String get() = if (url.count { it == '/' } == 3) url.removeSuffix("/") else url
+        override val short: String get() = address.removePrefix("http://")
     }
 
     /** An HTML file of the session's folder at [path], and what follows it in the address: `#3`. */
@@ -43,7 +45,7 @@ sealed interface PagePlace {
 
     /** For saved state. */
     fun encode(): String = when (this) {
-        is Served -> address
+        is Served -> url
         is InFile -> "$FILE$path\n$rest"
     }
 

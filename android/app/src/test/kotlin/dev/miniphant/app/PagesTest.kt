@@ -62,7 +62,8 @@ class PagesTest {
         val files = setOf(50001)
         assertEquals(PagePlace.InFile("Bild ä/a+b.html", "#/3"), placeOf("http://localhost:50001/Bild%20%C3%A4/a+b.html#/3", files))
         assertEquals(PagePlace.InFile("%zz.html"), placeOf("http://localhost:50001/%zz.html", files))
-        assertEquals("localhost:3000/pricing", placeOf("http://localhost:3000/pricing", files)?.short)
+        assertEquals("localhost:3000/pricing/", placeOf("http://localhost:3000/pricing/", files)?.short)
+        assertEquals("http://localhost:3000", placeOf("http://localhost:3000/", files)?.address)
         assertNull(placeOf("https://example.com/", files))
     }
 

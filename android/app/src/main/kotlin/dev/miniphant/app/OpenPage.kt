@@ -347,7 +347,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     private suspend fun come(of: SessionKey, place: PagePlace): State {
         val door = lead(of.machineId)
         val url = when (place) {
-            is PagePlace.Served -> door.held.address(place.address)
+            is PagePlace.Served -> door.held.address(place.url)
             is PagePlace.InFile -> door.held.file(of.sessionId, place.path).also { files += ownPort(it) ?: return State.Silent } + place.rest
         }
         val web = web ?: make(of.machineId).also { web = it }

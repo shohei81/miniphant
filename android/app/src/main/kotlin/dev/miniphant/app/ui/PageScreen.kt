@@ -389,7 +389,7 @@ fun rememberServed(hubs: HubRepository, session: SessionOf, shows: Boolean, rest
 @Composable
 fun PageChips(page: OpenPage, session: SessionOf, served: List<Served>, onAgain: (() -> Unit)?, onOpen: (PagePlace) -> Unit) {
     val open = page.place?.takeIf { page.session == session.key }
-    val port = (open as? PagePlace.Served)?.let { ownPort(it.address) }
+    val port = (open as? PagePlace.Served)?.let { ownPort(it.url) }
     val others = served.filter { it.port.toInt() != port }
     if (others.isEmpty() && (open == null || onAgain == null)) return
     Row(
