@@ -789,8 +789,9 @@ final class AppModel {
                 stays: notice.stays)
             let machineSnapshot = Self.snapshot(of: machine)
             self.plan { $0.notice(snapshot, on: machineSnapshot) }
-            // Its banner is shown to the user at the app.
-            if self.active { machine.seenNotice(notice.id) }
+            // Its banner is shown to the user at the app. One that stays is there for
+            // the sessions it names, until those were looked at.
+            if self.active, !notice.stays { machine.seenNotice(notice.id) }
             if let session = notice.session,
                 self.inFront.contains(.session(machine: machine.id, session: session))
             {

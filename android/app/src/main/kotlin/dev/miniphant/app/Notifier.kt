@@ -360,8 +360,9 @@ class Notifier(
             .build()
         show(NOTICE_TAG, id, notification)
         notices[key] = id
-        // It shows over the app the user has in front: they have seen it.
-        if (inFront) scope.launch { hubs.seenNotice(machineId, notice.id) }
+        // It shows over the app the user has in front: they have seen it. One that stays is
+        // there for the sessions it names, until those were looked at.
+        if (inFront && !notice.stays) scope.launch { hubs.seenNotice(machineId, notice.id) }
     }
 
     /** The ongoing notification of [HubService]. */
