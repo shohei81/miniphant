@@ -399,6 +399,9 @@ impl State {
         report.over = false;
         report.all = self.all.keys().copied().collect();
         report.restarted |= restarted;
+        // They are opened once more. An agent that ended as it started may have done
+        // so with the host, a moment before the hub heard of that.
+        report.lost.retain(|(id, _)| !self.all.contains_key(id));
         for one in self.all.values_mut() {
             if !one.away && in_turn(one.status) {
                 report.cut.retain(|(id, _)| *id != one.id);

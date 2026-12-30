@@ -108,6 +108,22 @@ fn a_return_that_ends_the_host_is_tried_again_with_one_at_a_time() {
     assert_eq!(state.report.as_ref().unwrap().cut.len(), 1, "named once");
 }
 
+/// Its agent ended with the host, before the hub heard that this was gone.
+#[test]
+fn one_that_is_opened_once_more_is_not_named_as_lost() {
+    let mut state = three();
+    finds(&mut state, mark(200, "monday"), &[]);
+    let agent = || "Claude Code".to_owned();
+    let gone = NotBackWhy::Conversation { agent: agent() };
+    state.stays(1, gone.clone(), title);
+    let (name, why) = ("p2".to_owned(), NotBackWhy::Screen { agent: agent() });
+    let report = state.report.as_mut().unwrap();
+    report.lost.push((2, NotBack { name, why }));
+    finds(&mut state, mark(300, "monday"), &[]);
+    assert_eq!(state.away().len(), 2);
+    assert_eq!(lost(&state), [(1, gone)]);
+}
+
 #[test]
 fn a_host_that_ends_a_second_time_with_nobody_to_blame_ends_the_returns() {
     let mut state = three();
