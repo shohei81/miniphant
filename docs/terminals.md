@@ -75,7 +75,10 @@ name, whether it is pinned, the model and the effort it uses, Vim mode, dark or
 light, when it was used last, and whether it was at work, waited for you or was
 done. Nothing that was said is in it, and nothing of a screen. It is written
 within half a second of a change, whole or not at all, and not while sessions
-rest.
+rest. What was said is in the agents' own files. They leave it to the system when
+those reach the disk, up to half a minute later, so the hub asks for that whenever
+an agent pauses (`fsync`): else a power cut leaves an empty file of a conversation
+that just began.
 
 The file also says which host it is about: its process, when that started, and
 which start of the computer it was. As long as that host lives, it is what counts,

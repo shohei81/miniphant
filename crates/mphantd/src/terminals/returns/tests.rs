@@ -132,6 +132,33 @@ fn a_host_that_lived_long_enough_is_not_held_against_them() {
 }
 
 #[test]
+fn what_was_said_is_kept_as_an_agent_begins_and_as_it_pauses() {
+    let mut state = three();
+    let mut before = state.written().unwrap();
+    let ids = |state: &State, before: &Written| -> Vec<u64> {
+        let paused = paused(&state.written().unwrap(), Some(before));
+        paused.iter().map(|one| one.id).collect()
+    };
+    assert!(ids(&state, &before).is_empty(), "nothing was said since");
+    let all = paused(&before, None);
+    assert_eq!(all.len(), 3, "nobody kept it yet");
+
+    let mut says = |id: u64, status| {
+        let one = state.all.get_mut(&id).unwrap();
+        (one.active, one.status) = (one.active + 1, status);
+        let now = ids(&state, &before);
+        before = state.written().unwrap();
+        now
+    };
+    assert!(says(1, SessionStatus::Working).is_empty(), "it writes on");
+    assert_eq!(says(1, SessionStatus::Blocked), [1]);
+    assert_eq!(says(2, SessionStatus::Done), [2]);
+    state.all.get_mut(&3).unwrap().conversation = Some("c-9".into());
+    state.all.get_mut(&3).unwrap().status = SessionStatus::Working;
+    assert_eq!(ids(&state, &before), [3], "a new conversation");
+}
+
+#[test]
 fn an_agent_that_ends_with_the_computer_was_not_quit() {
     let mut state = three();
     let shell = Again {

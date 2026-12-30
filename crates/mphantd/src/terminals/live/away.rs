@@ -3,6 +3,7 @@
 //! was known of it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
 use std::path::Path;
 
 use mphant_protocol::SessionStatus;
@@ -65,6 +66,22 @@ impl Again {
 
     pub fn known(&self) -> Option<&'static Known> {
         agents::named(self.agent.as_deref()?)
+    }
+
+    /// Has on the disk what was said in it. Agents leave that to the system, which
+    /// may take half a minute: a computer that loses its power by then has an empty
+    /// file of a new conversation.
+    pub fn keep_said(&self, roots: &Roots) {
+        let agent = self.agent.as_deref();
+        let session = agent.zip(self.conversation.as_deref());
+        let reference = Reference {
+            session: session.and_then(|(agent, id)| transcript::by_id(roots, agent, id)),
+            cwd: Some(self.cwd.clone()),
+        };
+        // It is the agent's own: nothing is lost here that it would have kept.
+        if let Some(file) = transcript::file(&reference, roots) {
+            let _ = File::open(file).and_then(|file| file.sync_all());
+        }
     }
 
     /// The labels its terminal had.

@@ -164,6 +164,19 @@ fn write(home: &Path, written: &Written) -> Result<()> {
     Ok(())
 }
 
+/// Those in which something was said since `before`, as soon as their agents pause,
+/// and at once when it was the first.
+fn paused(now: &Written, before: Option<&Written>) -> Vec<Again> {
+    let known = |id: u64| before?.sessions.iter().find(|one| one.id == id);
+    let now = now.sessions.iter().filter(|one| {
+        let was = known(one.id);
+        let began = !was.is_some_and(|was| was.said && was.conversation == one.conversation);
+        let went_on = was.is_none_or(|was| (was.active, was.status) != (one.active, one.status));
+        one.said && !one.away && (began || went_on && one.status != SessionStatus::Working)
+    });
+    now.cloned().collect()
+}
+
 /// The host whose sessions the user ended all at once ([`none_comes_back`]), when
 /// that is the last that was written.
 fn ended(home: &Path) -> Option<Mark> {
@@ -535,6 +548,15 @@ impl Terminals {
         let Some(written) = written.filter(|written| last.as_ref() != Some(written)) else {
             return again;
         };
+        let paused = paused(&written, last.as_ref());
+        if !paused.is_empty() {
+            let roots = self.0.setup.transcripts.clone();
+            spawn_blocking(move || {
+                for one in paused {
+                    one.keep_said(&roots);
+                }
+            });
+        }
         let home = self.0.setup.home.clone();
         let keeps = spawn_blocking(move || {
             let _lock = lock(&home)?;
