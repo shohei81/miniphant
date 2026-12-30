@@ -907,6 +907,14 @@ impl Desk {
         }
     }
 
+    /// What leads out of a page that takes all other keys, `Esc` too: nothing as long as
+    /// one can go back in it. None where there is no such page.
+    pub(super) fn leaves_page(&self, window: WindowId) -> Option<&'static str> {
+        let (.., shows) = self.page_in(window)?;
+        let command = if shows.said.back { "" } else { "jump.back" };
+        shows.is_here().then_some(command)
+    }
+
     /// The way back leads through the page first. False when it has none.
     pub(super) fn walks_in_page(&mut self, forward: bool, out: &mut Vec<Effect>) -> bool {
         if !self.in_page() {
@@ -1128,7 +1136,10 @@ impl Desk {
             let keys = self.keymap.key_of(crate::keymap::Scope::Page, name);
             keys.map_or_else(String::new, |keys| symbols(keys, self.signs()))
         };
-        let again = [key("read.reload"), key("page.reload")];
+        let mut again = [key("read.reload"), key("page.reload")];
+        if !self.is_vim() {
+            again.reverse();
+        }
         Some(PageTrouble {
             text,
             start_key: start

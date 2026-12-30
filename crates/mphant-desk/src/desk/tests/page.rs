@@ -392,7 +392,23 @@ fn on_the_standard_keyboard_the_page_has_the_keys() {
 
     // With nothing there the app has them.
     let mut app = App::browsing().standard();
+    app.desk.set_symbols(true);
+    app.desk.set_area(700.0, 601.0, 10.0, 20.0);
     app.follows("http://localhost:5173");
+    let back = |app: &App| app.window().head.unwrap().back.unwrap().key;
+    app.fails(None);
+    assert_eq!(app.page().trouble.unwrap().again_key, "⌘R");
+    assert_eq!(back(&app), "Esc");
+    // The page takes `Esc`, and goes back in itself first.
+    let page = app.page().number;
+    app.desk.page_said(page, said(SITE, "Shop"));
+    assert_eq!(back(&app), "⌘[");
+    let deeper = PageSaid {
+        back: true,
+        ..said(SITE, "Shop")
+    };
+    app.desk.page_said(page, deeper);
+    assert_eq!(back(&app), "");
     app.fails(None);
     app.keys("<Esc>");
     assert_eq!(app.views(), ["1 chat*"]);

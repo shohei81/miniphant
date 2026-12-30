@@ -155,7 +155,7 @@ struct PageHeadView: View {
             if page.back {
                 button(.chevronLeft, lang.t("Back in the page", "ページを戻る"), "page.back")
             }
-            Icon(page.file ? .code : .globe, size: Size.smallIcon)
+            Icon(.globe, size: Size.smallIcon)
                 .foregroundStyle(window.focused ? theme.ink : theme.secondary)
             if let machine = head.machine { MachineName(machine) }
             NameLine(spacing: Space.x6, tells: !head.detail.isEmpty) {

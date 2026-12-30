@@ -198,15 +198,14 @@ impl Desk {
             _ if head.detail.is_empty() => head.name,
             _ => head.detail,
         };
+        let command = if self.is_vim() {
+            "read.close"
+        } else {
+            self.leaves_page(window).unwrap_or("read.cancel")
+        };
         Some(WayBack {
             text,
-            key: self
-                .keys_of(if self.is_vim() {
-                    "read.close"
-                } else {
-                    "read.cancel"
-                })
-                .unwrap_or_default(),
+            key: self.keys_of(command).unwrap_or_default(),
         })
     }
 

@@ -596,8 +596,8 @@ column, over the composer; what takes the whole screen stands in the middle of t
 window. Nothing behind it is dimmed.
 
 **Page.** The web view fills the window under its head, square. The head is that of a
-window: the way here, then `chevron-left` where the page has one to go back to, `globe`
-(`code` for a file), its title in ink and its address behind it in secondary, cut in its
+window: the way here, then `chevron-left` where the page has one to go back to, `globe`,
+its title in ink and its address behind it in secondary, cut in its
 middle; at the right buttons of 24: `refresh-cw`, `smartphone` for *As on a phone*, in the
 accent while it is on, `message-square` for *Tell the agent*, `ellipsis` for what is
 needed less, `x`. While it loads a line of 2 in `accent` grows along the top of the page.

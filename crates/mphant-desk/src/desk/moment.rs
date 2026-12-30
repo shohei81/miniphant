@@ -87,6 +87,7 @@ const NO_PAGE: &[Words] = &[
     ("read.reload", "", "try again", "もう一度試す"),
     KEYS,
 ];
+const TRIES: Words = ("page.reload", "", "try again", "もう一度試す");
 const IN_PAGE: &[Words] = &[
     TELLS,
     ("page.reload", "", "reload", "再読み込み"),
@@ -136,7 +137,7 @@ impl Desk {
                 return keys;
             }
             Scope::InPage => return self.keys_for(scope, IN_PAGE),
-            Scope::Page => vec![GOES_BACK, NO_PAGE[1], NO_PAGE[2], ALL_KEYS],
+            Scope::Page => vec![GOES_BACK, NO_PAGE[1], TRIES, ALL_KEYS],
             Scope::Card => {
                 let mut keys = self.card_keys();
                 if !self.is_message_empty() {
