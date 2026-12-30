@@ -13,8 +13,11 @@ use mphant_client::{DeviceAdded, Machine, Notice, Observer, Route, Status};
 use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{ChatMessage, Introduced, PROTOCOL_VERSION, Request, ServerMessage};
-use rustls::ServerConfig;
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::client::danger::HandshakeSignatureValid;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime};
+use rustls::server::WebPkiClientVerifier;
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::{DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme};
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -27,6 +30,51 @@ pub const WAIT: Duration = Duration::from_secs(30);
 
 pub type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
+/// Takes whatever key a device shows.
+#[derive(Debug)]
+struct AnyKey;
+
+impl ClientCertVerifier for AnyKey {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![SignatureScheme::ED25519]
+    }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        true
+    }
+}
+
 /// A hub that answers nothing by itself.
 pub struct Hub {
     listener: TcpListener,
@@ -36,6 +84,16 @@ pub struct Hub {
 
 impl Hub {
     pub async fn start() -> Self {
+        Self::with(WebPkiClientVerifier::no_client_auth()).await
+    }
+
+    /// One for devices on other machines, which show their keys:
+    /// [`Hub::login_from_afar`].
+    pub async fn for_others() -> Self {
+        Self::with(Arc::new(AnyKey)).await
+    }
+
+    async fn with(devices: Arc<dyn ClientCertVerifier>) -> Self {
         let generated = rcgen::generate_simple_self_signed(vec!["mphantd".to_owned()]).unwrap();
         let certificate = CertificateDer::from(generated.cert.der().to_vec());
         let key = PrivatePkcs8KeyDer::from(generated.signing_key.serialize_der());
@@ -43,7 +101,7 @@ impl Hub {
         let config = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
-            .with_no_client_auth()
+            .with_client_cert_verifier(devices)
             .with_single_cert(vec![certificate.clone()], key.into())
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -8,6 +8,7 @@ mod hook;
 mod login;
 mod model;
 mod open;
+mod pages;
 mod status;
 mod subagents;
 mod windows;
@@ -90,6 +91,10 @@ const USAGE: &str = "usage: mph <command>
                              print what changed in a session's folder since the last
                              commit, as a patch, or during one of the agent's turns,
                              which --json lists
+  pages [session] [--json]   list what programs serve as web pages on the hub's
+                             machine, for a session, or for all and below the home
+                             folder: the address there, the title, the program and
+                             the session. The apps show them, also from elsewhere
   notify [--json] <title> <body>
                              show a notice on every connected device; run in a
                              session, it is about that session
@@ -123,6 +128,8 @@ files      {path, truncated, entries: [{name, kind, size}]}, or for a file
            {path, size, text}
 diff       {files: [{path, old_path, added, removed, binary, too_large, hunks}],
            turns: [{number, started_at, files}]}
+pages      {pages: [{address, port, title, program, session}]}, title null when
+           it has none, session null for what belongs to none
 notify     {notice: notice}, the notice sent
 notices    {notice: notice}, a line for each
 doctor     {device: {version, protocol, system, now, way, address, ping_us}, hub,
@@ -438,6 +445,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["stop", id] => run(id, |session| Command::Stop { session }).await?,
         ["subagents", ref rest @ ..] => subagents::run(rest).await?,
         ["commands", ref rest @ ..] => commands::run(rest).await?,
+        ["pages", ref rest @ ..] => pages::run(rest).await?,
         ["model", ref rest @ ..] => model::run(rest).await?,
         ["files", ref rest @ ..] => files::files(rest).await?,
         ["diff", ref rest @ ..] => files::diff(rest).await?,
