@@ -167,6 +167,36 @@ impl Reader {
         Ok(target)
     }
 
+    /// `path` as [`path`](Self::path) for a page that was opened from `folder`:
+    /// see [`mphant_protocol::Command::Download`]. A page is not to learn why it
+    /// gets nothing.
+    pub fn for_page(&self, cwd: &str, path: &str, folder: &str) -> Result<PathBuf> {
+        let found = || -> Result<Option<PathBuf>> {
+            let (root, own) = (self.root(cwd)?, inside(cwd, folder)?);
+            let target = self.path(cwd, path)?;
+            let shows = |path: &Path| {
+                let mut parts = path.components();
+                parts.all(|part| match part {
+                    Component::Normal(name) => {
+                        name == ".well-known" || !name.as_encoded_bytes().starts_with(b".")
+                    }
+                    _ => true,
+                })
+            };
+            let is_shown = shows(Path::new(path)) && target.strip_prefix(&root).is_ok_and(shows);
+            let is_beside = if self.user.starts_with(&own) {
+                target.parent() == Some(&own)
+            } else {
+                target.starts_with(&own) || !self.user.starts_with(&root)
+            };
+            Ok((is_shown && is_beside).then_some(target))
+        };
+        match found() {
+            Ok(Some(target)) => Ok(target),
+            _ => refuse!(Why::Missing, "there is no such file for a page"),
+        }
+    }
+
     /// Those of `files`, links resolved, in the folder [`Reader::root`] gave
     /// that [`Reader::path`] refuses for what git says of them.
     pub fn refused<'a>(

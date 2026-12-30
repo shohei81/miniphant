@@ -604,6 +604,7 @@ impl Demo {
                 path,
                 channel,
                 part,
+                ..
             } => {
                 let text = self.with(&session, |_, place| {
                     let own = path.strip_prefix(&format!("{}/", place.folder.path));

@@ -167,9 +167,15 @@ impl Ends {
 }
 
 /// A name another machine gave itself, as it may stand in a list or a
-/// question: one line, without characters that hide or reorder others, at
-/// most [`MAX_NAME`] long. `None` when nothing is left.
+/// question: [`plain`], at most [`MAX_NAME`] long. `None` when nothing is left.
 pub fn shown_name(name: &str) -> Option<String> {
+    let shown = plain(name, MAX_NAME);
+    (!shown.is_empty()).then_some(shown)
+}
+
+/// What somebody else wrote, in one line of `most` characters, without those that
+/// hide or reorder others or say something to a terminal.
+pub fn plain(text: &str, most: usize) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
@@ -177,7 +183,7 @@ pub fn shown_name(name: &str) -> Option<String> {
                 | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
     };
     let mut shown = String::new();
-    for word in name.split_whitespace() {
+    for word in text.split_whitespace() {
         let word = word.chars().filter(|&c| !hidden(c));
         let start = shown.len();
         shown.extend(word);
@@ -185,10 +191,10 @@ pub fn shown_name(name: &str) -> Option<String> {
             shown.insert(start, ' ');
         }
     }
-    if let Some((end, _)) = shown.char_indices().nth(MAX_NAME) {
+    if let Some((end, _)) = shown.char_indices().nth(most) {
         shown.truncate(end);
     }
-    (!shown.is_empty()).then_some(shown)
+    shown
 }
 
 #[cfg(test)]

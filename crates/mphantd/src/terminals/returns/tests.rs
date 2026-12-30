@@ -173,13 +173,55 @@ fn an_agent_that_ends_with_the_computer_was_not_quit() {
         ]
     };
     let start = Instant::now();
+    state.forget(3);
     assert_eq!(state.note(now(), start), Some(LEAVES));
     assert_eq!(state.all[&1].agent.as_deref(), Some("claude"));
-    assert!(!state.all.contains_key(&3), "a session that ends is over");
+    assert!(!state.all.contains_key(&3), "the user closed it");
     let half = LEAVES / 2;
     assert_eq!(state.note(now(), start + half), Some(half));
     assert_eq!(state.note(now(), start + LEAVES), None);
     assert_eq!(state.all[&1].agent, None);
+}
+
+#[test]
+fn a_session_that_ends_with_the_computer_was_not_ended_by_its_user() {
+    let shell = |id: u64| Again {
+        id,
+        cwd: format!("/work/p{id}"),
+        ..Again::default()
+    };
+    let start = Instant::now();
+    let half = LEAVES / 2;
+    let mut state = three();
+    state.forget(3);
+    // First its agent, a second later the shell that had it, and the other one.
+    let left = vec![(1, Some(shell(1))), (2, Some(shell(2)))];
+    state.note(left, start);
+    assert_eq!(state.note(vec![], start + half), Some(LEAVES));
+    let kept = |state: &State| state.written().unwrap().sessions;
+    let agents: Vec<_> = kept(&state).into_iter().map(|one| one.agent).collect();
+    assert_eq!(agents, [Some("claude".into()), Some("claude".into())]);
+    assert_eq!(state.all[&1].status, SessionStatus::Working);
+    assert!(!state.is_open(1), "nobody is told that it is there");
+
+    // The process that held them is gone as well.
+    let mut lost = state;
+    finds(&mut lost, mark(200, "monday"), &[]);
+    assert_eq!(lost.away().len(), 2);
+    assert!(lost.is_open(1) && !lost.all.contains_key(&3));
+
+    // It goes on: they are over, for this hub in a moment and for the next at once.
+    let mut goes_on = three();
+    assert_eq!(goes_on.note(vec![], start), Some(LEAVES));
+    let now = vec![(2, Some(agent(2, SessionStatus::Idle)))];
+    assert_eq!(goes_on.note(now, start + half), Some(half), "opened again");
+    let now = vec![(2, Some(agent(2, SessionStatus::Idle)))];
+    assert_eq!(goes_on.note(now, start + LEAVES), None);
+    assert_eq!(goes_on.all.keys().collect::<Vec<_>>(), [&2]);
+    let mut next = three();
+    next.note(vec![], start);
+    finds(&mut next, mark(100, "monday"), &[]);
+    assert!(next.all.is_empty() && next.report.is_none());
 }
 
 #[test]

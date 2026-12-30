@@ -1735,6 +1735,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "getrandom 0.4.4",
+ "libc",
  "mdns-sd",
  "mphant-protocol",
  "mphant-term",

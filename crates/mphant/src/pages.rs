@@ -2,11 +2,15 @@
 
 use anyhow::Result;
 use mphant_client::replies;
+use mphant_protocol::ask::plain;
 use mphant_protocol::{Command, Page};
 use serde_json::{Value, json};
 
 use crate::explain::misuse;
 use crate::{connect, find, reply, take_json};
+
+/// The most characters of a title.
+const LONGEST: usize = 200;
 
 /// `pages [session] [--json]`, given the words after `pages`.
 pub async fn run(args: &[&str]) -> Result<()> {
@@ -25,7 +29,12 @@ pub async fn run(args: &[&str]) -> Result<()> {
         session,
         known: false,
     };
-    let pages = reply(replies::pages(hub.call(list).await?))?;
+    let mut pages = reply(replies::pages(hub.call(list).await?))?;
+    // Whoever wrote the page called it so, and a hub may be of another version.
+    for page in &mut pages {
+        page.title = page.title.as_deref().map(|title| plain(title, LONGEST));
+        page.program = plain(&page.program, LONGEST);
+    }
     if as_json {
         let pages: Vec<Value> = pages.iter().map(value).collect();
         println!("{}", json!({ "pages": pages }));
