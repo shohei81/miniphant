@@ -234,8 +234,10 @@ for it, and the way there is the client core's (`crates/mphant-client/src/pages.
   else `::1`, and passes on the bytes, whatever they are: so HTTP, TLS and websockets
   work as they are. It never connects to its own ports. Either side sends 256 KiB
   that the other did not take yet at most, so that neither a large upload nor a page
-  that is not read fills any memory, and terminals take turns with all pages
-  together: a key pressed waits for one piece of 32 KiB.
+  that is not read fills any memory. Terminals take turns with all pages and files,
+  and the hub sees by pings how long what it sends is on its way
+  (`crates/mphantd/src/pace.rs`): it has only as much of pages and files under way as
+  keeps the line busy, so that a key waits a tenth of a second behind them at most.
 - **The page finds itself where it is at the machine**, at `http://localhost:` and
   the same port. Cookies, an API on another port and live reload depend on that. On
   Macs, Linux and iPhones the core listens on that port of the device's loopback, for

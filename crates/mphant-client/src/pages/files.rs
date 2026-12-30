@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use mphant_protocol::{Part, Why};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Semaphore;
+use tokio::task::AbortHandle;
 
 use super::http::{Head, decoded, encoded, malformed, say};
 use super::proxy::{same, secret};
@@ -38,6 +39,8 @@ pub(super) struct Site {
     /// What was built to be served from there names its files from `/` on.
     roots: Mutex<BTreeSet<String>>,
     reading: Semaphore,
+    /// What serves it at the port, if something listens there.
+    pub task: Mutex<Option<AbortHandle>>,
 }
 
 /// A port for files that nobody listens at.
@@ -69,6 +72,7 @@ impl Site {
             key: secret(),
             roots: Mutex::default(),
             reading: Semaphore::new(AT_ONCE),
+            task: Mutex::default(),
         }
     }
 

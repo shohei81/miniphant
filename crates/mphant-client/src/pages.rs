@@ -25,7 +25,7 @@ use tokio::io::copy_bidirectional_with_sizes;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 use crate::client::Up;
@@ -88,9 +88,15 @@ struct Inner {
 #[derive(Default)]
 struct Ports {
     /// Where it listens here for a port of the machine.
-    open: BTreeMap<u16, u16>,
+    open: BTreeMap<u16, Listens>,
     /// The sessions whose pages are on show: all their ports are open.
     sessions: HashSet<String>,
+}
+
+/// A port of this device, and what serves it.
+struct Listens {
+    at: u16,
+    task: Option<AbortHandle>,
 }
 
 impl PageDoor {
@@ -237,19 +243,19 @@ impl Inner {
         self.sites.lock().expect("sites lock")
     }
 
-    /// Does `work` as long as the door is open and the client is there.
-    fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
-        if let (Some(tasks), Some(client)) = (self.tasks.upgrade(), self.client.upgrade()) {
-            let gone = client.gone();
-            let work = async move {
-                tokio::select! {
-                    () = gone => {}
-                    () = work => {}
-                }
-            };
-            let mut tasks = tasks.lock().expect("tasks lock");
-            tasks.spawn_on(work, &self.runtime);
-        }
+    /// Does `work` as long as the door is open and the client is there; none when
+    /// they are not.
+    fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) -> Option<AbortHandle> {
+        let (tasks, client) = (self.tasks.upgrade()?, self.client.upgrade()?);
+        let gone = client.gone();
+        let work = async move {
+            tokio::select! {
+                () = gone => {}
+                () = work => {}
+            }
+        };
+        let mut tasks = tasks.lock().expect("tasks lock");
+        Some(tasks.spawn_on(work, &self.runtime))
     }
 
     /// The client once it has a hub, now or soon.
@@ -270,16 +276,22 @@ impl Inner {
     /// here, `elsewhere` if that is of use. Returns where.
     async fn open(self: &Arc<Self>, port: u16, elsewhere: bool) -> io::Result<u16> {
         let _opening = self.opening.lock().await;
-        if let Some(&at) = self.ports().open.get(&port) {
-            return Ok(at);
-        }
-        let listeners = match bind(port).await {
-            Err(_) if elsewhere => bind(0).await?,
-            bound => bound?,
+        let known = self.ports().open.get(&port).map(|open| open.at);
+        let listeners = match known {
+            Some(at) if answers(at).await => return Ok(at),
+            Some(at) => {
+                let dead = self.ports().open.remove(&port);
+                ended(dead.and_then(|dead| dead.task)).await;
+                bind(at).await?
+            }
+            None => match bind(port).await {
+                Err(_) if elsewhere => bind(0).await?,
+                bound => bound?,
+            },
         };
         let at = listeners[0].local_addr()?.port();
-        self.ports().open.insert(port, at);
-        self.spawn(listen(self.clone(), listeners, Leads::Port(port)));
+        let task = self.spawn(listen(self.clone(), listeners, Leads::Port(port)));
+        self.ports().open.insert(port, Listens { at, task });
         Ok(at)
     }
 
@@ -287,12 +299,13 @@ impl Inner {
     /// here is left out: the others would not find it at another.
     async fn open_all(self: &Arc<Self>, pages: &[Page]) {
         for page in pages {
-            let is_shown = {
+            let is_missing = {
                 let ports = self.ports();
                 let session = page.session.as_ref();
                 session.is_some_and(|session| ports.sessions.contains(session))
+                    && !ports.open.contains_key(&page.port)
             };
-            if is_shown {
+            if is_missing {
                 let _ = self.open(page.port, false).await;
             }
         }
@@ -306,22 +319,45 @@ impl Inner {
             .iter()
             .find(|site| site.session == session)
             .cloned();
-        if let Some(site) = known {
-            return Ok(site);
+        // Nobody listens at a port that only the proxy knows.
+        if self.way == DoorWay::Proxy {
+            return Ok(known.unwrap_or_else(|| {
+                let site = Arc::new(Site::new(session, files::made_up_port()));
+                self.sites().push(site.clone());
+                site
+            }));
         }
-        let site = match self.way {
-            DoorWay::Ports => {
+        let (site, listeners) = match known {
+            Some(site) if answers(site.port).await => return Ok(site),
+            Some(site) => {
+                let dead = site.task.lock().expect("task lock").take();
+                ended(dead).await;
+                let listeners = bind(site.port).await?;
+                (site, listeners)
+            }
+            None => {
                 let listeners = bind(0).await?;
                 let port = listeners[0].local_addr()?.port();
                 let site = Arc::new(Site::new(session, port));
-                self.spawn(listen(self.clone(), listeners, Leads::Site(site.clone())));
-                site
+                self.sites().push(site.clone());
+                (site, listeners)
             }
-            // Nobody listens there: only the proxy knows it.
-            DoorWay::Proxy => Arc::new(Site::new(session, files::made_up_port())),
         };
-        self.sites().push(site.clone());
+        let task = self.spawn(listen(self.clone(), listeners, Leads::Site(site.clone())));
+        *site.task.lock().expect("task lock") = task;
         Ok(site)
+    }
+}
+
+/// Ends what listens at a port that the system took away, as iOS does while the app
+/// sleeps.
+async fn ended(task: Option<AbortHandle>) {
+    let Some(task) = task else {
+        return;
+    };
+    task.abort();
+    while !task.is_finished() {
+        sleep(Duration::from_millis(1)).await;
     }
 }
 
@@ -424,4 +460,56 @@ async fn serve(inner: Arc<Inner>, mut stream: TcpStream, leads: Leads) {
 async fn join(stream: &mut TcpStream, mut tunnel: Tunnel) -> io::Result<()> {
     copy_bidirectional_with_sizes(stream, &mut tunnel, PIECE, PIECE).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use mphant_protocol::login::{Login, Reach};
+
+    use super::*;
+
+    struct Deaf;
+
+    impl crate::Observer for Deaf {
+        fn status_changed(&self, _: crate::Status) {}
+        fn machine_changed(&self, _: crate::Machine) {}
+        fn notice(&self, _: crate::Notice) {}
+        fn session_chat_message(&self, _: String, _: mphant_protocol::ChatMessage) {}
+        fn session_chat_cleared(&self, _: String) {}
+        fn notices_seen(&self, _: Vec<u64>) {}
+        fn route_changed(&self, _: Route) {}
+        fn login_changed(&self, _: Login) {}
+        fn device_added(&self, _: crate::DeviceAdded) {}
+        fn introduced(&self, _: Vec<mphant_protocol::Introduced>) {}
+        fn asked(&self, _: Option<crate::WantsIn>) {}
+        fn let_back(&self, _: mphant_protocol::Introduced) {}
+        fn visible(&self, _: Option<String>) {}
+    }
+
+    #[tokio::test]
+    async fn a_port_that_the_system_took_away_is_opened_again() {
+        let nobody = Login {
+            reach: Reach::Local("127.0.0.1:1".parse().unwrap()),
+            fingerprint: [0; 32],
+            secret: [0; 32],
+        };
+        let client = Arc::new(Client::start(nobody, None, Arc::new(Deaf)));
+        let door = client.page_door(DoorWay::Ports);
+        let site = door.inner.site("3").await.unwrap();
+        let port = {
+            let free = bind(0).await.unwrap();
+            free[0].local_addr().unwrap().port()
+        };
+        assert_eq!(door.inner.open(port, false).await.unwrap(), port);
+        // It listens no more and does not know.
+        door._tasks.lock().unwrap().abort_all();
+        while answers(port).await || answers(site.port).await {
+            sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(door.inner.open(port, false).await.unwrap(), port);
+        assert!(answers(port).await);
+        let again = door.inner.site("3").await.unwrap();
+        assert!(Arc::ptr_eq(&site, &again), "pages of it would be strangers");
+        assert!(answers(site.port).await);
+    }
 }
