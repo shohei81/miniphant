@@ -451,6 +451,8 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (PagePlace) -> U
     fun has(vararg words: String?) = words.any { it?.contains(asked, ignoreCase = true) == true }
     fun fits(page: Served) = has(page.title, page.program, pageAddress(page))
     fun choose(place: PagePlace) {
+        // The screen under it may leave with this and come back.
+        query = ""
         onDismiss()
         onOpen(place)
     }

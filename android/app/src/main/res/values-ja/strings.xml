@@ -712,7 +712,7 @@
     <!-- Pages: what programs of the machine serve as web pages, and HTML files. -->
     <string name="pages">ページ</string>
     <string name="pages_search">検索、またはポートやアドレスを入力</string>
-    <string name="pages_others">ほかのセッション</string>
+    <string name="pages_others">ほかのページ</string>
     <string name="pages_none">エージェントに「ページを表示して」と頼むと、ここに出ます。</string>
     <string name="page_reload">再読み込み</string>
     <string name="page_tell">エージェントに伝える</string>

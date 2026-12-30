@@ -727,7 +727,7 @@
     <!-- Pages: what programs of the machine serve as web pages, and HTML files. -->
     <string name="pages">Pages</string>
     <string name="pages_search">Search, or type a port or an address</string>
-    <string name="pages_others">Other sessions</string>
+    <string name="pages_others">Other pages</string>
     <string name="pages_none">Ask the agent to show its page: it appears here.</string>
     <string name="page_reload">Reload</string>
     <string name="page_tell">Tell the agent</string>
