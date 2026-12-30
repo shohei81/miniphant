@@ -9,6 +9,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
 import dev.miniphant.app.Habits
+import dev.miniphant.app.NotificationKind
+import dev.miniphant.app.Notifier
 import dev.miniphant.app.R
 import dev.miniphant.app.SshKeys
 import dev.miniphant.app.UserDevices
@@ -36,7 +38,7 @@ enum class SettingsPage(val key: String) {
 
 /** The settings by what they are about, each with what is chosen there. */
 @Composable
-fun SettingsScreen(appearance: Appearance, habits: Habits, keys: SshKeys, yours: UserDevices, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(appearance: Appearance, habits: Habits, notifier: Notifier, keys: SshKeys, yours: UserDevices, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     Page(top = { DetailBar(stringResource(R.string.settings), onBack) }) { padding ->
         Form(padding) {
             SettingsGroup(label = null) {
@@ -57,7 +59,7 @@ fun SettingsScreen(appearance: Appearance, habits: Habits, keys: SshKeys, yours:
                     SettingsRow(
                         stringResource(R.string.settings_notifications),
                         icon = R.drawable.ic_bell,
-                        second = notificationsNow(habits),
+                        second = notificationsNow(habits, notifier),
                         onClick = { onPage(SettingsPage.Notifications) },
                     )
                 }
@@ -118,7 +120,8 @@ private fun terminalNow(habits: Habits): String {
 }
 
 @Composable
-private fun notificationsNow(habits: Habits): String {
+private fun notificationsNow(habits: Habits, notifier: Notifier): String {
+    if (NotificationKind.Waiting !in rememberAllowed(notifier)) return stringResource(R.string.waiting_off)
     val waiting by habits.tellsWaiting.flow.collectAsStateWithLifecycle()
     val finished by habits.tellsFinished.flow.collectAsStateWithLifecycle()
     val notices by habits.tellsNotices.flow.collectAsStateWithLifecycle()

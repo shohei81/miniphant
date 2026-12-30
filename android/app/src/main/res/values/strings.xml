@@ -123,6 +123,16 @@
 
     <string name="channel_connection">Connection</string>
     <string name="channel_connection_description">Shown while Miniphant stays connected to your machines.</string>
+    <string name="connection_hide">Hide</string>
+    <string name="connection_hide_how">Switch Connection off to hide this. Questions from your agents still arrive.</string>
+    <string name="connection_hide_offer">Hide the notification of the connection for good?</string>
+    <string name="connected_label">While Miniphant is connected</string>
+    <string name="connection_row">Notification “Connection”</string>
+    <string name="connection_shown">Shown</string>
+    <string name="connection_hidden">Hidden</string>
+    <string name="connection_shown_hint">Miniphant stays connected in the background, so that questions arrive at once. Android shows a notification for it. To hide it, switch Connection off there, and leave Waiting on.</string>
+    <string name="connection_hidden_hint">Miniphant stays connected in the background, so that questions arrive at once.</string>
+    <string name="waiting_off">Turn on Waiting in Android’s settings to get the questions of your agents.</string>
     <string name="notification_blocked_title">%1$s is waiting for you</string>
     <string name="notification_finished_title">%1$s finished</string>
     <plurals name="notification_waiting">

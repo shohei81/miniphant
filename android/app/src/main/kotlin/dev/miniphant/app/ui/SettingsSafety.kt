@@ -69,31 +69,12 @@ import uniffi.mphant_ffi.protocolVersion
 fun NotificationsPage(habits: Habits, notifier: Notifier, machines: List<MachineState>, onBack: () -> Unit) {
     val context = LocalContext.current
     val silent by habits.silentMachines.flow.collectAsStateWithLifecycle()
-    // Android has switches of its own, which are read again on every return to the page.
-    var allowed by remember { mutableStateOf(true) }
-    var off by remember { mutableStateOf(emptySet<NotificationKind>()) }
-    LifecycleResumeEffect(Unit) {
-        allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
-        off = NotificationKind.told.filterNot(notifier::allowed).toSet()
-        onPauseOrDispose {}
-    }
-    fun settings(kind: NotificationKind?) = context.startActivity(
-        if (kind == null) {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        } else {
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel)
-        },
-    )
+    // Android has switches of its own.
+    val kinds = rememberAllowed(notifier)
+    val allowed = remember(kinds) { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+    fun settings(kind: NotificationKind?) = context.startActivity(notifier.settings(kind))
     Page(top = { DetailBar(stringResource(R.string.settings_notifications), onBack) }) { padding ->
         Form(padding) {
-            if (!allowed) {
-                Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
-                    FormText(stringResource(R.string.notifications_off))
-                    PillButton(stringResource(R.string.open_settings), onClick = { settings(null) }, small = true)
-                }
-            }
             SettingsGroup(stringResource(R.string.tell_when)) {
                 for ((kind, icon) in listOf(
                     NotificationKind.Waiting to R.drawable.ic_bell_ring,
@@ -104,7 +85,7 @@ fun NotificationsPage(habits: Habits, notifier: Notifier, machines: List<Machine
                     row {
                         val on by setting.flow.collectAsStateWithLifecycle()
                         // Switched off in Android's settings it can only be switched on there.
-                        val refused = allowed && kind in off
+                        val refused = allowed && kind !in kinds
                         SwitchRow(
                             stringResource(kind.label),
                             on && !refused,
@@ -113,6 +94,28 @@ fun NotificationsPage(habits: Habits, notifier: Notifier, machines: List<Machine
                             second = stringResource(if (refused) R.string.notifications_refused else kind.description),
                         )
                     }
+                }
+            }
+            val shown = NotificationKind.Connection in kinds
+            SettingsGroup(stringResource(R.string.connected_label), footer = stringResource(if (shown) R.string.connection_shown_hint else R.string.connection_hidden_hint)) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.connection_row),
+                        icon = R.drawable.ic_bell,
+                        value = stringResource(if (shown) R.string.connection_shown else R.string.connection_hidden),
+                        onClick = { settings(NotificationKind.Connection) },
+                    ) { EndIcon(R.drawable.ic_external_link) }
+                }
+            }
+            if (NotificationKind.Waiting !in kinds) {
+                Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
+                    FormText(stringResource(if (allowed) R.string.waiting_off else R.string.notifications_off), problem = true)
+                    PillButton(
+                        stringResource(R.string.open_settings),
+                        onClick = { settings(NotificationKind.Waiting.takeIf { allowed }) },
+                        Modifier.padding(horizontal = Theme.space.x16),
+                        small = true,
+                    )
                 }
             }
             if (machines.isNotEmpty()) {

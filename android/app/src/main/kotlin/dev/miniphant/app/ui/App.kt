@@ -229,6 +229,8 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
         when (screen) {
             Screen.Home -> HomeScreen(
                 hubs,
+                app.notifier,
+                habits,
                 app.questions,
                 app.drafts,
                 app.newVersions,
@@ -366,7 +368,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
 
             is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onAnywhere = { open(Screen.Anywhere(screen.machine)) }, onDone = { leave() })
 
-            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
+            Screen.Settings -> SettingsScreen(app.appearance, habits, app.notifier, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
 
             is Screen.Setting -> SettingPage(
                 app,

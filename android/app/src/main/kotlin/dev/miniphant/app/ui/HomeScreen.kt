@@ -51,9 +51,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Answer
 import dev.miniphant.app.Asked
 import dev.miniphant.app.Drafts
+import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.NewVersions
+import dev.miniphant.app.Notifier
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.Seen
@@ -113,6 +115,8 @@ class HomeWays(
 @Composable
 fun HomeScreen(
     hubs: HubRepository,
+    notifier: Notifier,
+    habits: Habits,
     questions: Questions,
     drafts: Drafts,
     newVersions: NewVersions,
@@ -163,7 +167,7 @@ fun HomeScreen(
                 }
             }
             page == HomePage.Machines -> MachineCards(hubs, newVersions, machines, ways, padding)
-            else -> Sessions(hubs, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
+            else -> Sessions(hubs, notifier, habits, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
         }
     }
 }
@@ -194,6 +198,8 @@ private class Placed(val machine: MachineState, val session: Session) {
 @Composable
 private fun Sessions(
     hubs: HubRepository,
+    notifier: Notifier,
+    habits: Habits,
     questions: Questions,
     drafts: Drafts,
     newVersions: NewVersions,
@@ -245,7 +251,11 @@ private fun Sessions(
     val arrived = rememberArrived(hubs)
     val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
+    val hiding = rememberHidingOffer(notifier, habits)
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
+        hiding?.let {
+            item(key = "hiding") { it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12)) }
+        }
         update?.let {
             item(key = "update") {
                 it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
