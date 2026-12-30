@@ -295,18 +295,21 @@ async fn a_program_is_sent_no_more_than_it_takes_and_sends_no_more_than_is_read(
 async fn a_program_does_not_choose_how_many_ports_are_open_here() {
     let hub = Hub::for_others().await;
     let (client, ws) = afar(&hub).await;
-    let web = free().await;
+    // Taken together, or the system may give the same one twice.
+    let taken: Vec<_> = (0..42)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let mut more: Vec<_> = taken
+        .iter()
+        .map(|one| one.local_addr().unwrap().port())
+        .collect();
+    drop(taken);
+    let [web, silent] = [more.pop().unwrap(), more.pop().unwrap()];
     let mut pages = vec![page(web, Some("3"))];
     // One took the connection and said nothing.
-    let silent = free().await;
     let said = json!({ "port": silent, "program": "nc", "session": "3", "silent": true });
     pages.push(serde_json::from_value(said).unwrap());
-    let mut more = Vec::new();
-    for _ in 0..40 {
-        let port = free().await;
-        more.push(port);
-        pages.push(page(port, Some("3")));
-    }
+    pages.extend(more.iter().map(|port| page(*port, Some("3"))));
     let programs = Programs::new(Mutex::new(pages));
     let plays = tokio::spawn(plays(ws, programs));
     let door = client.page_door(DoorWay::Ports);
