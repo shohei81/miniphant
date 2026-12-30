@@ -48,8 +48,8 @@ programs:
 
 | | |
 | --- | --- |
-| Here | Every agent the user has, side by side; starting, answering, stopping, ending and going on again; another model, effort or agent for work under way; what waits for the user, on every device; what an agent did and changed, and saying something to it line by line; its real terminal and a shell beside it; a [working tree of its own](terminals.md#starting-a-session) for a session, so that two agents can work in one repository |
-| Not here | A browser, an editor, staging, commits and pull requests: an agent or a shell does them, and there are better programs. Boards, issue trackers and schedules: they plan work, this is where it is done. A market of plugins: the agents have theirs. States a user has to keep up, such as archived or settled: a session that ended is among the earlier conversations by itself |
+| Here | Every agent the user has, side by side; starting, answering, stopping, ending and going on again; another model, effort or agent for work under way; what waits for the user, on every device; what an agent did and changed, and saying something to it line by line; the [pages](#pages) it makes, on the computer and on the phone; its real terminal and a shell beside it; a [working tree of its own](terminals.md#starting-a-session) for a session, so that two agents can work in one repository |
+| Not here | A browser for the web: a page is what an agent made, and every other link goes to the browser one has. An editor, staging, commits and pull requests: an agent or a shell does them, and there are better programs. Boards, issue trackers and schedules: they plan work, this is where it is done. A market of plugins: the agents have theirs. States a user has to keep up, such as archived or settled: a session that ended is among the earlier conversations by itself |
 
 ## The parts
 
@@ -95,8 +95,8 @@ composer's, nobody gets them, and only those that work everywhere count.
 
 ## The protocol
 
-JSON text messages for commands and events, binary messages for terminals and
-files, on one connection; the types and their meaning are in
+JSON text messages for commands and events, binary messages for terminals,
+files and pages, on one connection; the types and their meaning are in
 `crates/mphant-protocol/src/lib.rs`. The rules that hold for all of it:
 
 - A device sends requests with an `id`; the hub answers each exactly once,
@@ -106,7 +106,7 @@ files, on one connection; the types and their meaning are in
   new list before the answer.
 - A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
   status or kind read as "unknown".
-- The hub says in `Welcome` which protocol it speaks. This is protocol **23**. It
+- The hub says in `Welcome` which protocol it speaks. This is protocol **24**. It
   speaks to 17 and later only: a client that meets an older hub says that
   Miniphant must be updated there, and tries again slowly. The hub also names
   its release, which an Android phone then updates itself to
@@ -223,6 +223,49 @@ writes down itself, and its terminal is always one key away.
   message goes out ([terminals.md](terminals.md)). So it works from every device,
   and none of them has to read the other session for it.
 
+### Pages
+
+An agent makes a page and says `http://localhost:5173`, or writes an HTML file. A
+device with control sees both as one does at the machine; the apps have a web view
+for it, and the way there is the client core's (`crates/mphant-client/src/pages.rs`).
+
+- **Connections** (`Connect`, `crates/mphantd/src/connect.rs`). The hub connects a
+  channel of the device's connection to a port of its own loopback, `127.0.0.1` or
+  else `::1`, and passes on the bytes, whatever they are: so HTTP, TLS and websockets
+  work as they are. It never connects to its own ports. Either side sends 256 KiB
+  that the other did not take yet at most, so that neither a large upload nor a page
+  that is not read fills any memory, and terminals take turns with all pages
+  together: a key pressed waits for one piece of 32 KiB.
+- **The page finds itself where it is at the machine**, at `http://localhost:` and
+  the same port. Cookies, an API on another port and live reload depend on that. On
+  Macs, Linux and iPhones the core listens on that port of the device's loopback, for
+  IPv4 and IPv6, and on those of the session's other pages, which it looks for every
+  five seconds while a page is on show. A port that another program of the device has
+  stays with that; the page is at a free one then. When the session is on the same
+  machine nothing listens. WebKit takes no proxy for `localhost`, or this would be one
+  everywhere.
+- **On Android** every app can go to a port of the loopback. There the core is an HTTP
+  proxy with a password made up at each start, which only the app's web view gets. It
+  leads to the machine's loopback and nowhere else. What it answers itself, and not
+  the program, says `Proxy-Status: miniphant`.
+- **HTML files** are served by the core on every device, also on the machine itself, as
+  a page opened as `file://` may load no modules. It fetches them with `Download`, in
+  parts of 2 MiB, so that a long film neither has to fit nor to arrive before it plays.
+  Paths are resolved by the hub, which lets nothing out of the session's folder. What
+  was built to be served from its own folder, such as `dist/index.html`, finds its
+  files there, too. Each session has a port of its own, so that pages do not see what
+  others stored, and it answers only to who has the key that the first address carries
+  and that is a cookie afterwards.
+- **What there is** (`Pages`, `crates/mphantd/src/pages.rs`). When a device asks, and
+  only then, the hub looks which of the user's processes listen on loopback. Counted
+  are those started from a session, by their parents or by what their environment says,
+  or that work in a session's folder, and others that work below the home folder. Each
+  is asked for `/` once, for a second at most, to know whether it speaks HTTP and what
+  its title is.
+- **Open as long as a page is on show**: the ports close when the last web view lets the
+  door go, and with the client. When the connection to the hub breaks, those of the
+  page end; new ones wait ten seconds for it to come back.
+
 ### Connections
 
 From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
@@ -254,7 +297,8 @@ From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
   that have not said yet who they are. A device has 24 connections; all from
   other machines together 48, which leaves this machine's 64 alone. A connection
   has 32 requests worked on at once. For a device 64 MiB of files are held that
-  it did not take yet, on all its connections together.
+  it did not take yet, on all its connections together, and it has 256 connections
+  to [pages](#pages) at once.
 - **Finding it.** A code or a login names the port, up to four addresses, and the
   machine's name on its network, such as `studio.local`. The likeliest address is
   first: that of the network the machine is on, then Tailscale's, those of
@@ -616,6 +660,11 @@ deleted; [upgrading.md](upgrading.md) says which.
   devices out for as long as they go on, but not this machine's own.
 - **Away from home everything hangs on Tailscale**, or on SSH. Without either, a
   device reaches the machine on its own network only.
+- **A page is a program's**, and runs scripts that an agent wrote or a package brought.
+  In the web view it can do no more than in a browser, and as in one it can reach other
+  servers on the machine that let it.
+- **While a page is on show on a computer or an iPhone**, other programs there can go to
+  its port as at the machine itself. An iPhone lets none run beside the app for long.
 - **A device with control is a shell** on the hub's machine. Its login is to
   be kept like an SSH key, and a code while it is open.
 - **Each of the user's devices opens all their machines** and can add and remove

@@ -12,6 +12,7 @@ use std::process::{Command as Program, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mphant_client::pages::DoorWay;
 use mphant_client::ssh::{Auth, Error, Machine, ShellSink};
 use mphant_client::{
     Client, Connection, Device, DeviceKey, KeepAlive, Notice, Observer, Route, Status, Step,
@@ -24,6 +25,8 @@ use mphant_protocol::{
 };
 use mphantd::devices;
 use sshd::Sshd;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
@@ -427,6 +430,41 @@ async fn a_session_and_a_shell_share_a_connection_and_the_session_outlives_it() 
         .expect("the terminal did not come back");
         assert_eq!(remote.sshd.connections(), before + round);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_of_the_machine_comes_over_ssh() {
+    let remote = Remote::new("page");
+    let machine = remote.machine(PATIENT);
+    let join = machine.join("phone", DeviceKind::Phone, QUIET);
+    let login = join.await.unwrap().login;
+    let (events, _statuses) = mpsc::unbounded_channel();
+    let observer = Arc::new(Statuses(events));
+    let client = Arc::new(Client::start_ssh(login, machine, None, observer, PATIENT));
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = server.accept().await.unwrap();
+            // One only looks whether somebody is there.
+            if stream.read(&mut [0; 1024]).await.is_ok_and(|read| read > 0) {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nhere").await;
+            }
+        }
+    });
+    let door = client.page_door(DoorWay::Ports);
+    let address = timeout(WAIT, door.address(&port.to_string())).await;
+    let address = address.unwrap().unwrap().unwrap();
+    // The server itself has the port on this device.
+    assert_ne!(address, format!("http://localhost:{port}/"));
+    let at = address.trim_start_matches("http://").trim_end_matches('/');
+    let mut page = TcpStream::connect(at).await.unwrap();
+    page.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    let mut said = String::new();
+    let read = timeout(WAIT, page.read_to_string(&mut said)).await;
+    read.unwrap().unwrap();
+    assert!(said.ends_with("here"), "{said}");
 }
 
 /// Notices nothing by itself while a test lasts.
