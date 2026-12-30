@@ -265,7 +265,7 @@ something, a row that is itself the button.
 | machines and devices | `laptop`, `monitor`, `server`, `smartphone`, `tablet`; `wifi-off` not reachable |
 | connecting | `qr-code` the code, `camera` scan, `link` a link, `clipboard-paste` paste one, `radio` visible nearby, `waypoints` how a machine is reached, and Tailscale, `globe` an address on the network |
 | questions | `shield` an approval, `shield-alert` a host key, `message-circle-question` a question |
-| a session's views | `square-terminal` terminal, `activity` Execution, `folder` files, `file-diff` changes |
+| a session's views | `square-terminal` terminal, `activity` Execution, `folder` files, `file-diff` changes, `globe` a page |
 | what one does to a session | `plus` new, `pencil` rename, `pin` pin and unpin, `circle-stop` stop, `x` close |
 | windows | `columns-2` split to the right, `rows-2` split below, `maximize-2` zoom, `app-window`, `panels-top-left` tabs, `panel-left` sidebar, `panel-right` when it is on the right |
 | the composer | `plus`, `paperclip` attach, `camera`, `image` photos, `square-slash` commands, `zap` quick prompts, `arrow-up` send. While it stops: a square of 10, radius 3, drawn by the app |
@@ -594,6 +594,17 @@ under a quiet title row (32: the mark and the agent, 12 semibold in secondary; a
 right the keys that lead out of it). What opens in place stands at the bottom of the
 column, over the composer; what takes the whole screen stands in the middle of the
 window. Nothing behind it is dimmed.
+
+**Page.** The web view fills the window under its head, square. The head is that of a
+window: the way here, then `chevron-left` where the page has one to go back to, `globe`
+(`code` for a file), its title in ink and its address behind it in secondary, cut in its
+middle; at the right buttons of 24: `refresh-cw`, `smartphone` for *As on a phone*, in the
+accent while it is on, `message-square` for *Tell the agent*, `ellipsis` for what is
+needed less, `x`. While it loads a line of 2 in `accent` grows along the top of the page.
+As on a phone it stands 390 wide in the middle, a hairline at both sides. Where nothing
+answers a text in the middle says so, with the button that asks the agent to start it,
+and one to try again. What is served for a session is a line under the conversation like
+that of the subagents, with `globe`.
 
 **Empty window.** Our mark, 72 in `pressed`, and under it the keys that start
 something, centred, in two columns: the keys right aligned, and what they do.

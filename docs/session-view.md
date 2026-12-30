@@ -663,6 +663,22 @@ each turn began with: `<leader>ax` on the desktop, the newest last; on the
 phone in the session's menu, the newest first, with a filter by kind. It goes
 back as far as the 1000 messages the hub keeps.
 
+**A page** is what a program of the session's machine serves on its loopback, or an
+HTML file of the session. An address of the machine is a link wherever the apps show
+one: in a message, in code, in a step's output, in a terminal. Under the conversation
+stands what programs of the session serve now (`Command::Pages`). The page opens beside
+the conversation, or in its place where there is little room, in a web view of the
+system that the client core leads to the machine
+([design.md](design.md#pages)), so that it finds itself at the
+address it has there. The desktop apps decide the same way about it
+(`mphant-desk`): the web view lives as long as its window has the page, also behind
+another tab; a file loads anew when the session changed something; where nothing
+answers the app looks again until something does, and offers to ask the agent to start
+it. Links to other addresses of the machine stay in the window, those to the web open
+in the browser. *Tell the agent about it* puts the address, what is selected and a
+picture of the page into the message, and nothing is sent before you send it. A page
+gets no permission and no way into the app, and each machine has cookies of its own.
+
 Markdown is drawn by the apps; formulas and SVG by `mphant-render`, the same
 in all of them: `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` blocks, never
 inside code, and SVG without scripts or anything from outside. What cannot be
