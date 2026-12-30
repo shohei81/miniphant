@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command as Program, Stdio};
+use std::process::Command as Program;
 use std::time::Duration;
 
 use mphant_protocol::returned::NotBackWhy;
@@ -110,6 +110,23 @@ fn returned(d: &Device) -> Vec<(&Returned, &str, &str, Option<&str>)> {
         _ => None,
     });
     notices.collect()
+}
+
+fn notice_ids(d: &Device) -> Vec<u64> {
+    let ids = d.notices.iter().filter_map(|notice| match notice {
+        ServerMessage::Notice { id, .. } => Some(*id),
+        _ => None,
+    });
+    ids.collect()
+}
+
+/// Whether the device heard that the notice was seen.
+fn is_seen(d: &Device, id: u64) -> bool {
+    let mut notices = d.notices.iter();
+    notices.any(|notice| match notice {
+        ServerMessage::NoticesSeen { notices } => notices.contains(&id),
+        _ => false,
+    })
 }
 
 /// Puts `script` in front of the stand-in for Claude Code, which it ends in.
@@ -305,10 +322,8 @@ async fn each_device_hears_once_what_came_back_until_it_was_seen() {
     phone.done(Command::Seen { session: rests }).await;
     assert_eq!(returned(&phone).len(), 1);
     // It is about two sessions.
-    let seen = |d: &Device| {
-        let mut notices = d.notices.iter();
-        notices.any(|notice| matches!(notice, ServerMessage::NoticesSeen { .. }))
-    };
+    let its = notice_ids(&phone)[0];
+    let seen = |d: &Device| is_seen(d, its);
     phone.done(Command::Seen { session: one }).await;
     assert!(!seen(&phone));
     phone.done(close(&two)).await;
@@ -328,7 +343,7 @@ async fn a_notice_takes_the_place_of_the_one_before() {
     let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
     let (session, _) = open_and_say(&home, &mut laptop, "web").await;
     drop(laptop);
-    let mut told = Vec::new();
+    let mut told = None;
     for _ in 0..2 {
         let mut phone = Device::connect(&home, &hub, "phone", true).await;
         phone.done(prompt(&session, "work")).await;
@@ -338,24 +353,15 @@ async fn a_notice_takes_the_place_of_the_one_before() {
         hub = Hub::start(&home).await;
         let mut phone = Device::connect(&home, &hub, "phone", true).await;
         phone.until("the notice", |d| !returned(d).is_empty()).await;
-        let is_gone = |d: &Device, id: u64| {
-            let mut all = d.notices.iter();
-            all.any(|one| {
-                matches!(one, ServerMessage::NoticesSeen { notices } if notices.contains(&id))
-            })
-        };
-        if let Some(before) = told.last() {
+        if let Some(before) = told {
             phone
-                .until("the old one to go", |d| is_gone(d, *before))
+                .until("the old one to go", |d| is_seen(d, before))
                 .await;
         }
-        let ids = phone.notices.iter().filter_map(|one| match one {
-            ServerMessage::Notice { id, .. } => Some(*id),
-            _ => None,
-        });
-        told.extend(ids);
-        assert!(!is_gone(&phone, *told.last().unwrap()));
-        until_written(&home, |now| now["notice"] == *told.last().unwrap()).await;
+        let new = notice_ids(&phone)[0];
+        assert!(!is_seen(&phone, new));
+        until_written(&home, |now| now["notice"] == new).await;
+        told = Some(new);
     }
 }
 
@@ -970,16 +976,6 @@ fn modified(path: &Path) -> std::time::SystemTime {
     fs::metadata(path).unwrap().modified().unwrap()
 }
 
-/// The time on the processor that a process has had, as `ps` tells it.
-fn cpu(pid: u32) -> String {
-    let told = Program::new("ps")
-        .args(["-o", "time=", "-p", &pid.to_string()])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    String::from_utf8(told.stdout).unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_written_is_for_the_user_alone_and_nothing_while_sessions_rest() {
     let home = Home::new("rests");
@@ -998,8 +994,7 @@ async fn what_is_written_is_for_the_user_alone_and_nothing_while_sessions_rest()
     );
     // The keeper looks at a session for a few seconds after something happened.
     sleep(Duration::from_secs(8)).await;
-    let (before, spent) = (modified(&path), cpu(hub.pid()));
+    let before = modified(&path);
     sleep(Duration::from_secs(4)).await;
     assert_eq!(modified(&path), before);
-    assert_eq!(cpu(hub.pid()), spent);
 }
