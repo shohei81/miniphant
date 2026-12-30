@@ -141,6 +141,7 @@ impl Desk {
         self.interrupt(&mut out);
         if let Click::Window { window, .. }
         | Click::Text { window, .. }
+        | Click::Select { window, .. }
         | Click::Block { window, .. }
         | Click::Step { window, .. }
         | Click::Follow { window, .. }
@@ -166,7 +167,15 @@ impl Desk {
             }
             self.focus(*window);
         }
+        if !matches!(click, Click::Divider { .. }) {
+            // The user clicked elsewhere.
+            self.pane_mut().selected = None;
+        }
         match click {
+            Click::Select { seq, text, .. } => {
+                self.click_step(seq, false, &mut out);
+                self.pane_mut().selected = Some(text).filter(|text| !text.is_empty());
+            }
             Click::Window { part, .. } => {
                 if self.has_composer(self.pane()) {
                     match part {

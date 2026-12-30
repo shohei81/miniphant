@@ -127,6 +127,7 @@ fn window(view: View, lines: u32, top: u32, cursor: Option<Position>) -> Window 
         marked: false,
         opened: Vec::new(),
         whole: Vec::new(),
+        selects: false,
         unfolded: Vec::new(),
         frozen: false,
         wrap: false,

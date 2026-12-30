@@ -82,6 +82,7 @@ impl Desk {
                     marked: self.has_mark(id),
                     opened: pane.opened.clone(),
                     whole: pane.whole.clone(),
+                    selects: pane.selected.is_some(),
                     unfolded: pane.unfolded.clone(),
                     frozen: pane.frozen,
                     wrap: self.options().text_wrap && pane.content.has_lines(),
@@ -167,7 +168,8 @@ impl Desk {
     fn has_mark(&self, window: WindowId) -> bool {
         let pane = &self.panes[&window];
         let is_here = window == self.layout.focus() && !self.sidebar.focused;
-        let reads = self.talks(pane) && self.part(pane) == Part::Reading;
+        // What is selected shows by itself where one is.
+        let reads = self.talks(pane) && self.part(pane) == Part::Reading && pane.selected.is_none();
         is_here && reads || self.copied.is_some_and(|(copied, _)| copied == window)
     }
 
@@ -224,7 +226,7 @@ impl Desk {
         }
     }
 
-    fn part(&self, pane: &Pane) -> Part {
+    pub(super) fn part(&self, pane: &Pane) -> Part {
         if self.is_chat(pane) || self.draft_ahead(pane).is_some() {
             return if self.popup(pane).is_some() {
                 Part::Terminal
@@ -262,6 +264,7 @@ impl Desk {
                     None
                 };
                 match selection {
+                    None if self.has_selection() => Mode::Visual,
                     Some(selection) if selection.lines => Mode::VisualLine,
                     Some(_) => Mode::Visual,
                     None => Mode::Normal,
