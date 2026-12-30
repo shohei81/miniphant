@@ -96,6 +96,9 @@ struct Written {
     round: Option<Round>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     report: Option<Report>,
+    /// The notice that told the user the last time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<u64>,
 }
 
 /// Sessions are coming back, or were back less than two minutes ago.
@@ -221,6 +224,7 @@ struct State {
     left: HashMap<u64, Instant>,
     round: Option<Round>,
     report: Option<Report>,
+    notice: Option<u64>,
     /// The host whose sessions the user ended all at once, as far as the hub has
     /// heard.
     ended: Option<Mark>,
@@ -326,6 +330,7 @@ impl State {
             sessions: self.all.values().cloned().collect(),
             round: self.round.clone(),
             report: self.report.clone(),
+            notice: self.notice,
         })
     }
 
@@ -482,6 +487,7 @@ impl Terminals {
             state.host = Some(written.host);
             state.round = written.round;
             state.report = written.report;
+            state.notice = written.notice;
             let sessions = written.sessions.into_iter().filter(|one| one.id > 0);
             state.all = sessions.map(|one| (one.id, one)).collect();
             state.all.clone()
@@ -1019,6 +1025,13 @@ impl Terminals {
             }
         }
         Some((returned, look))
+    }
+
+    /// The user is told by `notice`. Returns the one before, which that replaces.
+    pub fn tells_returned(&self, notice: u64) -> Option<u64> {
+        let before = self.0.returns.state().notice.replace(notice);
+        self.0.returns.stir();
+        before
     }
 
     /// Somebody was told.

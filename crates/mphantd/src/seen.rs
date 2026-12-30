@@ -112,12 +112,17 @@ impl Notices {
         self.standing
             .take_if(|standing| taken.contains(&standing.id));
         for id in &taken {
-            if self.seen.len() == KEPT_NOTICES {
-                self.seen.pop_front();
-            }
-            self.seen.push_back(*id);
+            self.keep_seen(*id);
         }
         taken
+    }
+
+    /// Tells devices that connect that it was seen.
+    fn keep_seen(&mut self, id: u64) {
+        if self.seen.len() == KEPT_NOTICES {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(id);
     }
 }
 
@@ -208,9 +213,24 @@ impl Hub {
         let is_told = told.iter().any(|device| *device != self.own.token_sha256);
         notices.stand(message, id, sessions, told);
         drop(notices);
+        if let Some(before) = self.terminals.tells_returned(id) {
+            self.replaced(before);
+        }
         if is_told {
             self.terminals.told_returned();
         }
+    }
+
+    /// A notice, maybe of the hub before this one, says nothing any more that counts.
+    fn replaced(&self, notice: u64) {
+        let mut notices = self.notices.lock().expect("notices lock");
+        if notices.seen.contains(&notice) {
+            return;
+        }
+        notices.keep_seen(notice);
+        drop(notices);
+        let notices = vec![notice];
+        self.tell(&ServerMessage::NoticesSeen { notices });
     }
 
     /// No device hears any more what came back the last time.

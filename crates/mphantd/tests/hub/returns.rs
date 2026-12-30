@@ -320,6 +320,45 @@ async fn each_device_hears_once_what_came_back_until_it_was_seen() {
     assert!(returned(&late).is_empty());
 }
 
+/// Nobody has looked yet, and the power goes again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_takes_the_place_of_the_one_before() {
+    let home = Home::new("told-anew");
+    let mut hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (session, _) = open_and_say(&home, &mut laptop, "web").await;
+    drop(laptop);
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let mut phone = Device::connect(&home, &hub, "phone", true).await;
+        phone.done(prompt(&session, "work")).await;
+        until_written(&home, |now| of(now, &session)["status"] == "working").await;
+        drop(phone);
+        cut_power(&home, hub).await;
+        hub = Hub::start(&home).await;
+        let mut phone = Device::connect(&home, &hub, "phone", true).await;
+        phone.until("the notice", |d| !returned(d).is_empty()).await;
+        let is_gone = |d: &Device, id: u64| {
+            let mut all = d.notices.iter();
+            all.any(|one| {
+                matches!(one, ServerMessage::NoticesSeen { notices } if notices.contains(&id))
+            })
+        };
+        if let Some(before) = told.last() {
+            phone
+                .until("the old one to go", |d| is_gone(d, *before))
+                .await;
+        }
+        let ids = phone.notices.iter().filter_map(|one| match one {
+            ServerMessage::Notice { id, .. } => Some(*id),
+            _ => None,
+        });
+        told.extend(ids);
+        assert!(!is_gone(&phone, *told.last().unwrap()));
+        until_written(&home, |now| now["notice"] == *told.last().unwrap()).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_the_user_ended_stays_ended() {
     let home = Home::new("ended-stays");
