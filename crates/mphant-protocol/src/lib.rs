@@ -1390,6 +1390,16 @@ pub enum Command {
         /// 24 sends all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<Part>,
+        /// A page asks for it that was opened from this folder, relative to the
+        /// session's and empty for that itself. Whoever wrote the page is not the
+        /// user: nothing on the way to the file may be hidden, in the path asked
+        /// for as in the one it leads to, but `.well-known`. Where the session
+        /// works in the home folder or above it, only what is in the page's own
+        /// folder is read, and of the home folder itself only what lies directly
+        /// in it. All else is answered as if it were not there. From
+        /// [`PROTOCOL_VERSION`] 24 on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
     },
     /// Puts a file of the device on the hub's machine for an agent to read,
     /// e.g. a photo: its `size` bytes, at most [`MAX_TRANSFER_BYTES`],

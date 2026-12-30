@@ -335,7 +335,12 @@ impl Site {
             .await
             .map_err(|e| away(e.to_string()))?;
         let (client, _) = inner.client().await.map_err(|e| away(e.to_string()))?;
-        let part = client.download_part(self.session.clone(), path.to_owned(), Part { from, most });
+        let part = client.download_for_page(
+            self.session.clone(),
+            path.to_owned(),
+            Part { from, most },
+            String::new(),
+        );
         part.await.map_err(|e| away(e.to_string()))?
     }
 }

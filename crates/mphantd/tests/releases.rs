@@ -1249,6 +1249,7 @@ impl Talk {
                 path: "file.txt".into(),
                 channel: 2,
                 part: None,
+                page: None,
             },
             Ask::Read {
                 session: id(),

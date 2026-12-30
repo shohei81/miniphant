@@ -266,18 +266,20 @@ impl Download {
 }
 
 /// Reads the file `path` for a device: one inside the session's folder
-/// `cwd`, or, when it is absolute, any the device may read. With `part` that
-/// alone, and how long the whole file is.
+/// `cwd`, or, when it is absolute, any the device may read. For a page from the
+/// folder `page` it is one that [`Reader::for_page`] gives. With `part` that alone,
+/// and how long the whole file is.
 pub(crate) fn read(
     reader: &Reader,
     cwd: &str,
     path: &str,
     part: Option<Part>,
+    page: Option<&str>,
 ) -> Result<(Vec<u8>, Option<u64>)> {
-    let file = if Path::new(path).is_absolute() {
-        reader.anywhere(path)?
-    } else {
-        reader.path(cwd, path)?
+    let file = match page {
+        Some(folder) => reader.for_page(cwd, path, folder)?,
+        None if Path::new(path).is_absolute() => reader.anywhere(path)?,
+        None => reader.path(cwd, path)?,
     };
     let meta = fs::metadata(&file).with_context(|| format!("cannot read `{path}`"))?;
     if !meta.is_file() {

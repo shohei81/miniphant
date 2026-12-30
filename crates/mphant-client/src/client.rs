@@ -212,6 +212,7 @@ pub(crate) enum Ask {
         session: String,
         path: String,
         part: Option<Part>,
+        page: Option<String>,
         answer: Downloaded,
     },
     /// Of the connection to a program on this channel.
@@ -639,22 +640,26 @@ impl Client {
             session,
             path,
             part: None,
+            page: None,
             answer,
         });
         Ok(whole.await?.map(|file| file.bytes))
     }
 
-    /// Reads a part of such a file, which may be of any size.
-    pub(crate) async fn download_part(
+    /// Reads a part of such a file, which may be of any size, for a page that was
+    /// opened from the folder `page`: see [`Command::Download`].
+    pub(crate) async fn download_for_page(
         &self,
         session: String,
         path: String,
         part: Part,
+        page: String,
     ) -> Reply<FilePart> {
         self.ask(|answer| Ask::Download {
             session,
             path,
             part: Some(part),
+            page: Some(page),
             answer,
         })
         .await
@@ -670,6 +675,10 @@ impl Client {
     /// Leads a web view of this device to the machine's pages. All that ask for
     /// the same way share one; it closes when the last one lets it go. Must be
     /// called inside a Tokio runtime.
+    ///
+    /// The web view needs a store of its own for each hub, for cookies, for what
+    /// pages keep and for their service workers: `http://localhost:5173` is another
+    /// page on another machine, and would else be served by what this one left.
     pub fn page_door(self: &Arc<Self>, way: DoorWay) -> Arc<PageDoor> {
         let mut doors = self.doors.lock().expect("doors lock");
         if let Some(door) = doors.get(&way).and_then(Weak::upgrade) {
@@ -1506,9 +1515,9 @@ async fn pump(
                 Some(Ask::Tunnel(channel, does)) => {
                     tunnels.ask(channel, does, protocol, &mut out);
                 }
-                Some(Ask::Download { session, path, part, answer }) => {
+                Some(Ask::Download { session, path, part, page, answer }) => {
                     let channel = number(next_channel);
-                    let request = out.request(Command::Download { session, path, channel, part });
+                    let request = out.request(Command::Download { session, path, channel, part, page });
                     downloads.0.insert(channel, Download {
                         request,
                         answer,

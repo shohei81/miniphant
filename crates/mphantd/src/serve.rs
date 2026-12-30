@@ -771,6 +771,7 @@ impl Connection {
                 path,
                 channel,
                 part,
+                page,
             } => {
                 let cwd = self
                     .channels
@@ -785,8 +786,9 @@ impl Connection {
                 self.start(async move {
                     let read = async {
                         let room = transfer::room(held, part).await?;
-                        let read =
-                            spawn_blocking(move || transfer::read(&reader, &cwd, &path, part));
+                        let read = spawn_blocking(move || {
+                            transfer::read(&reader, &cwd, &path, part, page.as_deref())
+                        });
                         let (bytes, whole) = read.await??;
                         Ok(Download::new(bytes, whole, room))
                     };
