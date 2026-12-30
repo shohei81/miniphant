@@ -42,6 +42,9 @@ const GATHERS: Duration = Duration::from_millis(300);
 /// How long an agent has to be gone before its session is written down as a shell:
 /// as a computer shuts down, agents may end a moment before the hub does.
 const LEAVES: Duration = Duration::from_secs(2);
+/// How long an agent may take to write what it said last, once it shows that it
+/// pauses.
+const WRITES: Duration = Duration::from_secs(1);
 /// How soon it is tried again to write.
 const AGAIN: Duration = Duration::from_secs(30);
 /// How long the host has to live once the sessions are back, for none of them to be
@@ -551,10 +554,14 @@ impl Terminals {
         let paused = paused(&written, last.as_ref());
         if !paused.is_empty() {
             let roots = self.0.setup.transcripts.clone();
-            spawn_blocking(move || {
-                for one in paused {
-                    one.keep_said(&roots);
-                }
+            tokio::spawn(async move {
+                sleep(WRITES).await;
+                let keeps = spawn_blocking(move || {
+                    for one in paused {
+                        one.keep_said(&roots);
+                    }
+                });
+                let _ = keeps.await;
             });
         }
         let home = self.0.setup.home.clone();
