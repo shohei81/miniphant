@@ -39,8 +39,9 @@ use crate::{agents, files, store};
 const VERSION: u32 = 1;
 /// How long changes are gathered before they are written down.
 const GATHERS: Duration = Duration::from_millis(300);
-/// How long an agent has to be gone before its session is written down as a shell:
-/// as a computer shuts down, agents may end a moment before the hub does.
+/// How long an agent has to be gone before its session is written down as a shell,
+/// and how long a session that nobody closed before it is over: as a computer shuts
+/// down, all programs may end a moment before the hub does.
 const LEAVES: Duration = Duration::from_secs(2);
 /// How long an agent may take to write what it said last, once it shows that it
 /// pauses.
@@ -238,6 +239,8 @@ struct State {
     closed: HashSet<u64>,
     /// Since when an agent is gone from its session.
     left: HashMap<u64, Instant>,
+    /// Since when a session is gone whose programs ended by themselves.
+    exited: HashMap<u64, Instant>,
     round: Option<Round>,
     report: Option<Report>,
     notice: Option<u64>,
@@ -305,7 +308,11 @@ impl State {
         }
         let mut before = std::mem::take(&mut self.all);
         let mut next: Option<Duration> = None;
+        let mut waits = |left: Duration| {
+            next = Some(next.map_or(left, |next| next.min(left)));
+        };
         for (id, one) in now {
+            self.exited.remove(&id);
             let was = before.remove(&id);
             if self.closed.contains(&id) {
                 continue;
@@ -316,13 +323,9 @@ impl State {
             let had = was.filter(|was| was.agent.is_some() && one.agent.is_none());
             match had {
                 Some(was) => {
-                    let since = *self.left.entry(id).or_insert(at);
-                    let left = LEAVES.saturating_sub(at.saturating_duration_since(since));
-                    if left.is_zero() {
-                        self.left.remove(&id);
-                    } else {
+                    if let Some(left) = counts(&mut self.left, id, at) {
                         one = was;
-                        next = Some(next.map_or(left, |next| next.min(left)));
+                        waits(left);
                     }
                 }
                 None => {
@@ -331,7 +334,23 @@ impl State {
             }
             self.all.insert(id, one);
         }
+        // Those that are not there any more.
+        for (id, was) in before {
+            self.left.remove(&id);
+            if self.closed.contains(&id) {
+                self.exited.remove(&id);
+            } else if let Some(left) = counts(&mut self.exited, id, at) {
+                waits(left);
+                let was = Again { away: false, ..was };
+                self.all.insert(id, was);
+            }
+        }
         next
+    }
+
+    /// Whether the session is there or comes back, and did not just end.
+    fn is_open(&self, id: u64) -> bool {
+        self.all.contains_key(&id) && !self.exited.contains_key(&id)
     }
 
     fn written(&self) -> Option<Written> {
@@ -353,6 +372,7 @@ impl State {
     /// The host there is now holds `held`. `title`: what the list calls a session.
     fn found(&mut self, host: Mark, held: &HashSet<u64>, title: impl Fn(&Again) -> String) {
         self.linked = true;
+        self.exited.clear();
         let before = self.host.replace(host.clone());
         match before {
             Some(before) if before != host && held.is_empty() => {
@@ -459,6 +479,17 @@ impl State {
         });
         away
     }
+}
+
+/// How long what ended `since` its first call still counts; none once that is over.
+fn counts(since: &mut HashMap<u64, Instant>, id: u64, at: Instant) -> Option<Duration> {
+    let began = *since.entry(id).or_insert(at);
+    let left = LEAVES.saturating_sub(at.saturating_duration_since(began));
+    if left.is_zero() {
+        since.remove(&id);
+        return None;
+    }
+    Some(left)
 }
 
 /// Where a session goes on, and with which conversation.
@@ -914,6 +945,7 @@ impl Terminals {
         };
         if session != one.id.to_string() {
             // Its number was not to be had.
+            self.0.returns.state().all.remove(&one.id);
             self.remove(one.id, None);
         }
         let Some(known) = one.known() else {
@@ -1033,7 +1065,7 @@ impl Terminals {
         let report = state.report.as_ref().filter(|report| report.over)?;
         let lost = |id: &u64| report.lost.iter().any(|(lost, _)| lost == id);
         let back = report.all.iter();
-        let back = back.filter(|id| state.all.contains_key(id) && !lost(id));
+        let back = back.filter(|id| state.is_open(**id) && !lost(id));
         let name = |(id, name): &(u64, String)| {
             let now = state.all.get(id).map(|one| one.title(&self.0.user));
             now.unwrap_or_else(|| name.clone())
@@ -1048,9 +1080,9 @@ impl Terminals {
         let cut = report.cut.iter().map(|(id, _)| id);
         let mut look: Vec<String> = Vec::new();
         for id in cut.chain(report.lost.iter().map(|(id, _)| id)) {
-            let id = id.to_string();
-            if state.all.keys().any(|there| there.to_string() == id) && !look.contains(&id) {
-                look.push(id);
+            let session = id.to_string();
+            if state.is_open(*id) && !look.contains(&session) {
+                look.push(session);
             }
         }
         Some((returned, look))
