@@ -16,9 +16,11 @@ Miniphant has two parts.
 - **The hub** (`mphd`, with the command line `mph`) runs on the machine
   where your coding agents run: it keeps their terminals, which go on when
   the hub is restarted or updated, and what it needs to remember in
-  `~/.mphant`. It runs on macOS (Apple silicon) and Linux (x86_64, arm64).
-  Install one on every machine you want to work on. The agents themselves
-  (Claude Code, Codex, omp and so on) you install and sign in to as usual.
+  `~/.mphant`. After a restart of the computer it opens your sessions
+  [again](terminals.md#after-a-restart). It runs on macOS (Apple silicon) and
+  Linux (x86_64, arm64). Install one on every machine you want to work on. The
+  agents themselves (Claude Code, Codex, omp and so on) you install and sign in
+  to as usual.
 - **The apps** are windows onto hubs: the Mac app, the Linux app and the
   Android app. An app can be paired with several hubs. A phone, or a laptop
   you only look from, gets just the app.
@@ -497,8 +499,8 @@ would go on without Miniphant.
 mphd terminals stop
 ```
 
-says how many there are, asks, and ends them all (`--yes` does not ask).
-Then:
+says how many there are, asks, and ends them all (`--yes` does not ask). None of
+them comes back by itself. Then:
 
 - **Mac app:** turning off **Run agents on this Mac** in Settings › Devices
   offers the same, stops the hub and removes its launch agent and programs; then

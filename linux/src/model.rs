@@ -269,7 +269,7 @@ pub struct Machine {
     /// them, and refuses more than 32.
     followed: HashSet<String>,
     /// Statuses in the last update; `None` until the first.
-    known: Option<HashMap<String, SessionStatus>>,
+    known: Option<HashMap<String, (SessionStatus, Option<String>)>>,
     /// The finished sessions its hub was told were seen.
     seen: HashSet<String>,
 }
@@ -449,20 +449,23 @@ impl Machine {
         // sidebar without a notification.
         if let Some(known) = &self.known {
             for session in &self.sessions {
-                let before = known.get(&session.id).copied();
-                if before == Some(session.status) {
+                let before = known.get(&session.id);
+                if before.is_some_and(|(status, _)| *status == session.status) {
                     continue;
                 }
+                // One that was cut off, as by a restart of its machine, did not
+                // finish: another run of its agent is there now.
+                let goes_on = before.is_none_or(|(_, run)| *run == session.run);
                 match session.status {
                     SessionStatus::Blocked => changes.waiting.push(session.clone()),
                     // A shell whose command ended is no news.
-                    SessionStatus::Done if session.agent.is_some() => {
+                    SessionStatus::Done if session.agent.is_some() && goes_on => {
                         changes.finished.push(session.clone());
                     }
                     _ => {}
                 }
             }
-            for (id, before) in known {
+            for (id, (before, _)) in known {
                 let now = self.session(id).map(|s| s.status);
                 if now != Some(*before)
                     && matches!(before, SessionStatus::Blocked | SessionStatus::Done)
@@ -475,7 +478,7 @@ impl Machine {
         self.known = Some(
             self.sessions
                 .iter()
-                .map(|s| (s.id.clone(), s.status))
+                .map(|s| (s.id.clone(), (s.status, s.run.clone())))
                 .collect(),
         );
         self.chats
@@ -668,6 +671,24 @@ mod tests {
         assert!(next.settled.is_empty());
         let next = m.apply(update(vec![session("3", None, Done)]));
         assert_eq!(next.settled, ["2"]);
+    }
+
+    #[test]
+    fn an_agent_that_was_cut_off_did_not_finish() {
+        let mut m = Machine::new("m".into(), None);
+        let run = |run: Option<&str>, status| Session {
+            run: run.map(str::to_owned),
+            ..session("1", Some("omp"), status)
+        };
+        use SessionStatus::*;
+        m.apply(update(vec![run(Some("4-1"), Working)]));
+        for now in [None, Some("9-2")] {
+            let next = m.apply(update(vec![run(now, Done)]));
+            assert!(next.finished.is_empty());
+        }
+        m.apply(update(vec![run(Some("9-2"), Working)]));
+        let next = m.apply(update(vec![run(Some("9-2"), Done)]));
+        assert_eq!(next.finished.len(), 1);
     }
 
     #[test]

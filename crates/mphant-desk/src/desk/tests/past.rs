@@ -284,6 +284,29 @@ fn what_ended_while_the_app_was_closed_opens_again() {
     assert_eq!(composer.text, "half a thought");
 }
 
+/// After a restart of the computer it is on the first list, as one whose agent
+/// has not started yet.
+#[test]
+fn what_its_hub_opens_again_was_never_gone() {
+    let mut app = at_work();
+    app.runs("window.vsplit");
+    app.desk.open(mac("2"));
+    let mut machines = app.desk.machines.clone();
+    let starting = |info: &mut SessionInfo| {
+        info.status = Status::Done;
+        (info.model, info.effort, info.program) = (None, None, None);
+    };
+    machines[0].sessions.iter_mut().for_each(starting);
+    let mut away = machines.clone();
+    (away[0].connected, away[0].sessions) = (false, Vec::new());
+    let mut app = App::from(Desk::new(Some(&app.desk.save())));
+    app.machines(away);
+    app.machines(machines);
+    assert_eq!(app.views(), ["1", "2*"]);
+    assert_eq!(app.window().problem, None);
+    assert_eq!(app.runs("session.reopen"), [], "nothing ended");
+}
+
 #[test]
 fn what_is_open_is_not_opened_again() {
     // `omp --continue` in the shell it left behind.

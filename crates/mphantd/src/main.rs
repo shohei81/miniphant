@@ -42,20 +42,23 @@ fn said_awake(when: AwakeWhen) -> &'static str {
 }
 
 /// `mphd terminals stop`: ends the process that holds the terminals, and
-/// every session with it. `yes` when the user need not be asked.
+/// every session with it, also those that would come back after a restart. `yes`
+/// when the user need not be asked.
 async fn stop_terminals(home: &Path, yes: bool) -> Result<()> {
-    let sessions = match mphant_term::running(home).await {
-        Ok(None) => {
-            eprintln!("No session is running.");
-            return Ok(());
-        }
-        Ok(Some(running)) => match running.terminals.len() {
-            1 => "1 session".to_owned(),
-            n => format!("{n} sessions"),
-        },
+    let running = match mphant_term::running(home).await {
+        Ok(running) => Some(running.map_or(Vec::new(), |running| running.terminals)),
         // One of another version is ended all the same, uncounted.
-        Err(e) if e.is::<mphant_term::Incompatible>() => "Every session".to_owned(),
+        Err(e) if e.is::<mphant_term::Incompatible>() => None,
         Err(e) => return Err(e),
+    };
+    let sessions = match running.map(|open| open.len() + mphantd::on_their_way(home, &open)) {
+        Some(0) => {
+            eprintln!("No session is running.");
+            return mphant_term::stop(home).await;
+        }
+        Some(1) => "1 session".to_owned(),
+        Some(n) => format!("{n} sessions"),
+        None => "Every session".to_owned(),
     };
     if !yes {
         let what = format!("{sessions} will end, with the programs running in them.");
@@ -70,6 +73,7 @@ async fn stop_terminals(home: &Path, yes: bool) -> Result<()> {
             bail!("nothing was ended");
         }
     }
+    mphantd::none_comes_back(home)?;
     mphant_term::stop(home).await
 }
 

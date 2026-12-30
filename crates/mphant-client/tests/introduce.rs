@@ -209,6 +209,7 @@ async fn the_app_hears_nothing_of_introductions_a_hub_made_up() {
         session: None,
         title: "t".into(),
         body: "b".into(),
+        returned: None,
     };
     send(&mut ws, &notice).await;
     let first = timeout(WAIT, events.recv()).await.unwrap().unwrap();

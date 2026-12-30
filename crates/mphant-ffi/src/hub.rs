@@ -38,6 +38,9 @@ pub struct Notice {
     pub session: Option<String>,
     pub title: String,
     pub body: String,
+    /// It is about other sessions, too: that this one is on screen does not make
+    /// it seen. The hub tells when it was ([`HubObserver::notices_seen`]).
+    pub stays: bool,
 }
 
 /// Crosses the boundary as its variant plus one message, the `Display` text
@@ -327,11 +330,17 @@ impl Observer for Bridge {
     }
 
     fn notice(&self, notice: mphant_client::Notice) {
+        let stays = notice.returned.is_some();
+        let own = notice
+            .returned
+            .map(|returned| returned.sentences(words::is_japanese()));
+        let (title, body) = own.unwrap_or((notice.title, notice.body));
         self.observer.notice(Notice {
             id: notice.id,
             session: notice.session,
-            title: notice.title,
-            body: notice.body,
+            title,
+            body,
+            stays,
         });
     }
 
