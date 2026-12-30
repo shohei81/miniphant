@@ -68,7 +68,7 @@ import dev.miniphant.app.Drafts
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.OpenPage
 import dev.miniphant.app.PageAsks
-import dev.miniphant.app.Place
+import dev.miniphant.app.PagePlace
 import dev.miniphant.app.R
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.isPage
@@ -105,19 +105,19 @@ fun rememberRoomBeside(): Boolean {
  * to, whose files are in [folder]. With [named] what only names one leads there,
  * too, and not just a link to the machine itself, which leads nowhere else.
  */
-class PageLinks(private val folder: String?, private val named: Boolean, private val onOpen: (Place) -> Unit) {
+class PageLinks(private val folder: String?, private val named: Boolean, private val onOpen: (PagePlace) -> Unit) {
     /** Where [text] leads as a whole. */
-    fun of(text: String): Place? = if (named || ownPort(text) != null) pageLink(text, folder)?.place else null
+    fun of(text: String): PagePlace? = if (named || ownPort(text) != null) pageLink(text, folder)?.place else null
 
     /** The same for what is written as code. */
-    fun ofCode(text: String): Place? = if (isPage(text)) of(text) else null
+    fun ofCode(text: String): PagePlace? = if (isPage(text)) of(text) else null
 
-    fun open(place: Place) = onOpen(place)
+    fun open(place: PagePlace) = onOpen(place)
 
-    fun link(text: String, place: Place, style: SpanStyle) = LinkAnnotation.Url(text, TextLinkStyles(style)) { onOpen(place) }
+    fun link(text: String, place: PagePlace, style: SpanStyle) = LinkAnnotation.Url(text, TextLinkStyles(style)) { onOpen(place) }
 
     /** Every place in [text] that leads to a page, [files] among them; and where. */
-    fun among(text: String, files: Boolean): List<Pair<IntRange, Place>> =
+    fun among(text: String, files: Boolean): List<Pair<IntRange, PagePlace>> =
         pagesIn(text, files).mapNotNull { range -> of(text.substring(range))?.let { range to it } }
 
     /** The same, but whatever is over the screen goes away first: a page opens under it. */
@@ -235,7 +235,7 @@ fun PageScreen(page: OpenPage, drafts: Drafts, session: SessionOf, ways: PageWay
 
 /** What stands in the page's place while there is none. */
 @Composable
-private fun NoPage(page: OpenPage, session: SessionOf, place: Place, onAsk: () -> Unit) {
+private fun NoPage(page: OpenPage, session: SessionOf, place: PagePlace, onAsk: () -> Unit) {
     val context = LocalContext.current
     val machine = session.machine
     val again = @Composable { PillButton(stringResource(R.string.try_again), page::reload) }
@@ -273,7 +273,7 @@ private fun Coming(progress: Int) {
 
 /** Takes what is on show to the agent: its picture, its address and what is selected in it. */
 @Composable
-private fun TellAction(page: OpenPage, drafts: Drafts, session: SessionOf, place: Place, commands: Commands, onTold: () -> Unit) {
+private fun TellAction(page: OpenPage, drafts: Drafts, session: SessionOf, place: PagePlace, commands: Commands, onTold: () -> Unit) {
     val window = LocalActivity.current?.window ?: return
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -309,7 +309,7 @@ private fun TellAction(page: OpenPage, drafts: Drafts, session: SessionOf, place
 }
 
 @Composable
-private fun PageMenu(page: OpenPage, place: Place, ways: PageWays) {
+private fun PageMenu(page: OpenPage, place: PagePlace, ways: PageWays) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     fun then(act: () -> Unit): () -> Unit = {
@@ -329,14 +329,14 @@ private fun PageMenu(page: OpenPage, place: Place, ways: PageWays) {
                 chosen = page.computer,
             )
             MenuItem(stringResource(R.string.page_copy), then { context.copy("Miniphant", place.address) }, icon = R.drawable.ic_copy)
-            if (place is Place.InFile) MenuItem(stringResource(R.string.svg_source), then { ways.source(place.path) }, icon = R.drawable.ic_code_xml)
+            if (place is PagePlace.InFile) MenuItem(stringResource(R.string.svg_source), then { ways.source(place.path) }, icon = R.drawable.ic_code_xml)
         }
     }
 }
 
 /** What a script of the page asks, by the page's name. */
 @Composable
-private fun Asked(asks: PageAsks, place: Place, onAnswer: (Boolean, String) -> Unit) {
+private fun Asked(asks: PageAsks, place: PagePlace, onAnswer: (Boolean, String) -> Unit) {
     var text by remember(asks) { mutableStateOf(asks.given.orEmpty()) }
     Sheet(
         title = stringResource(R.string.page_says, place.short.substringBefore('/').ifEmpty { place.short }),
@@ -387,9 +387,9 @@ fun rememberServed(hubs: HubRepository, session: SessionOf, shows: Boolean, rest
 
 /** Quiet marks over the text field: the page that was left to write about it, and what else is served for the session. */
 @Composable
-fun PageChips(page: OpenPage, session: SessionOf, served: List<Served>, onAgain: (() -> Unit)?, onOpen: (Place) -> Unit) {
+fun PageChips(page: OpenPage, session: SessionOf, served: List<Served>, onAgain: (() -> Unit)?, onOpen: (PagePlace) -> Unit) {
     val open = page.place?.takeIf { page.session == session.key }
-    val port = (open as? Place.Served)?.let { ownPort(it.address) }
+    val port = (open as? PagePlace.Served)?.let { ownPort(it.address) }
     val others = served.filter { it.port.toInt() != port }
     if (others.isEmpty() && (open == null || onAgain == null)) return
     Row(
@@ -398,7 +398,7 @@ fun PageChips(page: OpenPage, session: SessionOf, served: List<Served>, onAgain:
     ) {
         if (open != null && onAgain != null) PageChip(page.title ?: open.short, onAgain)
         for (one in others) {
-            val place = Place.Served(pageAddress(one))
+            val place = PagePlace.Served(pageAddress(one))
             PageChip(one.title ?: place.short) { onOpen(place) }
         }
     }
@@ -432,7 +432,7 @@ private class Offered(val here: List<Served>, val others: List<Served>, val file
  * that are changed.
  */
 @Composable
-fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (Place) -> Unit, onDismiss: () -> Unit) {
+fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (PagePlace) -> Unit, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     val key = session.key
@@ -450,7 +450,7 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (Place) -> Unit,
     val asked = query.trim()
     fun has(vararg words: String?) = words.any { it?.contains(asked, ignoreCase = true) == true }
     fun fits(page: Served) = has(page.title, page.program, pageAddress(page))
-    fun choose(place: Place) {
+    fun choose(place: PagePlace) {
         onDismiss()
         onOpen(place)
     }
@@ -476,7 +476,7 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (Place) -> Unit,
             if (files.isNotEmpty()) {
                 item(key = "files") { SectionHeader(stringResource(R.string.files), Modifier.padding(top = Theme.space.x12)) }
                 items(files, key = { "file/$it" }) { path ->
-                    PageRow(path.substringAfterLast('/'), path.substringBeforeLast('/', "").ifEmpty { null }, iconOfFile(path)) { choose(Place.InFile(path)) }
+                    PageRow(path.substringAfterLast('/'), path.substringBeforeLast('/', "").ifEmpty { null }, iconOfFile(path)) { choose(PagePlace.InFile(path)) }
                 }
             }
             if (typed == null && here.isEmpty() && others.isEmpty() && files.isEmpty()) {
@@ -492,9 +492,9 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (Place) -> Unit,
     }
 }
 
-private fun LazyListScope.served(pages: List<Served>, about: (Served) -> String, onOpen: (Place) -> Unit) {
+private fun LazyListScope.served(pages: List<Served>, about: (Served) -> String, onOpen: (PagePlace) -> Unit) {
     items(pages, key = { "port/${it.port}" }) { page ->
-        val place = Place.Served(pageAddress(page))
+        val place = PagePlace.Served(pageAddress(page))
         PageRow(page.title ?: place.short, listOfNotNull(place.short.takeIf { page.title != null }, about(page)).joinToString(" · "), R.drawable.ic_globe) { onOpen(place) }
     }
 }

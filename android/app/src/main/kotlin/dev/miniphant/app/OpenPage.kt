@@ -154,7 +154,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
 
     var session by mutableStateOf<SessionKey?>(null)
         private set
-    var place by mutableStateOf<Place?>(null)
+    var place by mutableStateOf<PagePlace?>(null)
         private set
     var title by mutableStateOf<String?>(null)
         private set
@@ -206,7 +206,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     private var pesters = 0
 
     /** Shows [place], which the session [of] led to, in place of what was open. */
-    fun open(of: SessionKey, place: Place) {
+    fun open(of: SessionKey, place: PagePlace) {
         if (session != of) {
             close()
             session = of
@@ -313,7 +313,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         reload()
     }
 
-    private fun load(place: Place) {
+    private fun load(place: PagePlace) {
         val of = session ?: return
         if (this.place != place) title = null
         this.place = place
@@ -344,11 +344,11 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     }
 
     /** Loads [place] once, and says what came of it. */
-    private suspend fun come(of: SessionKey, place: Place): State {
+    private suspend fun come(of: SessionKey, place: PagePlace): State {
         val door = lead(of.machineId)
         val url = when (place) {
-            is Place.Served -> door.held.address(place.address)
-            is Place.InFile -> door.held.file(of.sessionId, place.path).also { files += ownPort(it) ?: return State.Silent } + place.rest
+            is PagePlace.Served -> door.held.address(place.address)
+            is PagePlace.InFile -> door.held.file(of.sessionId, place.path).also { files += ownPort(it) ?: return State.Silent } + place.rest
         }
         val web = web ?: make(of.machineId).also { web = it }
         val coming = CompletableDeferred<State>()
@@ -356,7 +356,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         door.pass.loads()
         web.loadUrl(url)
         val came = coming.await()
-        if (came != State.Missing || place !is Place.InFile) return came
+        if (came != State.Missing || place !is PagePlace.InFile) return came
         // Agents name a file without its folder.
         val name = "/${place.path.removePrefix("./")}"
         val there = hubs.findFiles(of, place.path).files.filter { it.endsWith(name) }.singleOrNull() ?: return came
@@ -415,7 +415,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
             .conflate()
             .collect {
                 visible.first { it }
-                if (place is Place.InFile && (state == State.Shown || state == State.Missing)) reload()
+                if (place is PagePlace.InFile && (state == State.Shown || state == State.Missing)) reload()
                 delay(AGAIN_MILLIS)
             }
     }

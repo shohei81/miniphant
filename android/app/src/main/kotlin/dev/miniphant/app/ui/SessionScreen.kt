@@ -54,7 +54,7 @@ import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.OpenPage
-import dev.miniphant.app.Place
+import dev.miniphant.app.PagePlace
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.SentFiles
@@ -99,7 +99,7 @@ class SessionWays(
     val open: (SessionKey) -> Unit,
     val quickPrompts: () -> Unit,
     /** A page that the session leads to. */
-    val page: (Place) -> Unit,
+    val page: (PagePlace) -> Unit,
     /** The page that was left to write about it, while there is one out of sight. */
     val pageAgain: (() -> Unit)?,
     val back: () -> Unit,

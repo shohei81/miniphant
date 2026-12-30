@@ -60,16 +60,16 @@ class PagesTest {
     @Test
     fun a_file_has_its_path_for_a_name_and_not_the_port_it_is_shown_by() {
         val files = setOf(50001)
-        assertEquals(Place.InFile("Bild ä/a+b.html", "#/3"), placeOf("http://localhost:50001/Bild%20%C3%A4/a+b.html#/3", files))
-        assertEquals(Place.InFile("%zz.html"), placeOf("http://localhost:50001/%zz.html", files))
+        assertEquals(PagePlace.InFile("Bild ä/a+b.html", "#/3"), placeOf("http://localhost:50001/Bild%20%C3%A4/a+b.html#/3", files))
+        assertEquals(PagePlace.InFile("%zz.html"), placeOf("http://localhost:50001/%zz.html", files))
         assertEquals("localhost:3000/pricing", placeOf("http://localhost:3000/pricing", files)?.short)
         assertNull(placeOf("https://example.com/", files))
     }
 
     @Test
     fun a_place_comes_back_from_saved_state() {
-        for (place in listOf(Place.Served("https://localhost:3000/a?b|c"), Place.InFile("a|b.html", "#1"), Place.InFile("a.html"))) {
-            assertEquals(place, Place.decode(place.encode()))
+        for (place in listOf(PagePlace.Served("https://localhost:3000/a?b|c"), PagePlace.InFile("a|b.html", "#1"), PagePlace.InFile("a.html"))) {
+            assertEquals(place, PagePlace.decode(place.encode()))
         }
     }
 

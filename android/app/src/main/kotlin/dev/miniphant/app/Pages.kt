@@ -23,7 +23,7 @@ val MachineState.showsPages: Boolean get() = !demo && !readOnly && (snapshot?.pr
 val MachineState.tooOldForPages: Boolean get() = snapshot.let { it != null && it.protocol < LEADS }
 
 /** What a page shows, by the name it has at its machine. */
-sealed interface Place {
+sealed interface PagePlace {
     /** What the agent is told. */
     val address: String
 
@@ -31,12 +31,12 @@ sealed interface Place {
     val short: String
 
     /** Served by a program. */
-    data class Served(override val address: String) : Place {
+    data class Served(override val address: String) : PagePlace {
         override val short: String get() = address.removePrefix("http://").removeSuffix("/")
     }
 
     /** An HTML file of the session's folder at [path], and what follows it in the address: `#3`. */
-    data class InFile(val path: String, val rest: String = "") : Place {
+    data class InFile(val path: String, val rest: String = "") : PagePlace {
         override val address: String get() = path + rest
         override val short: String get() = address
     }
@@ -50,7 +50,7 @@ sealed interface Place {
     companion object {
         private const val FILE = "file\n"
 
-        fun decode(text: String): Place {
+        fun decode(text: String): PagePlace {
             if (!text.startsWith(FILE)) return Served(text)
             val (path, rest) = text.removePrefix(FILE).split('\n', limit = 2)
             return InFile(path, rest)
@@ -58,10 +58,10 @@ sealed interface Place {
     }
 }
 
-val PageLink.place: Place
+val PageLink.place: PagePlace
     get() = when (this) {
-        is PageLink.Page -> Place.Served(address)
-        is PageLink.File -> Place.InFile(path)
+        is PageLink.Page -> PagePlace.Served(address)
+        is PageLink.File -> PagePlace.InFile(path)
     }
 
 /** An address of the machine itself, up to its path. */
@@ -77,9 +77,9 @@ fun ownPort(url: String): Int? {
 }
 
 /** Where the web view is at [url], which has the session's files at one of the ports [files]. */
-fun placeOf(url: String, files: Set<Int>): Place? {
+fun placeOf(url: String, files: Set<Int>): PagePlace? {
     val port = ownPort(url) ?: return null
-    if (port !in files) return Place.Served(url)
+    if (port !in files) return PagePlace.Served(url)
     val path = url.substring(own.find(url)!!.value.length)
     val end = path.indexOfAny(charArrayOf('?', '#')).let { if (it < 0) path.length else it }
     val named = path.substring(0, end).trimStart('/')
@@ -89,7 +89,7 @@ fun placeOf(url: String, files: Set<Int>): Place? {
         // A page may call itself anything.
         named
     }
-    return Place.InFile(read, path.substring(end))
+    return PagePlace.InFile(read, path.substring(end))
 }
 
 /** Where something in a page leads to. */

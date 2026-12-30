@@ -36,7 +36,7 @@ import dev.miniphant.app.Asks
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.MiniphantApp
 import dev.miniphant.app.OpenPage
-import dev.miniphant.app.Place
+import dev.miniphant.app.PagePlace
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.SshShell
 import dev.miniphant.app.Visible
@@ -234,7 +234,7 @@ fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: 
     // Where the page is, for when Android ends the app.
     var pageAt by rememberSaveable { mutableStateOf<String?>(null) }
 
-    fun openPage(session: SessionKey, place: Place) {
+    fun openPage(session: SessionKey, place: PagePlace) {
         backStack.removeAll { it is Screen.Page }
         backStack += Screen.Page(session)
         aside = false
@@ -264,7 +264,7 @@ fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: 
                 page.close()
                 pageAt = null
             }
-            page.session != paged -> pageAt?.let { page.open(paged, Place.decode(it)) } ?: closePage()
+            page.session != paged -> pageAt?.let { page.open(paged, PagePlace.decode(it)) } ?: closePage()
         }
     }
     LaunchedEffect(page) { snapshotFlow { page.place }.collect { place -> if (place != null) pageAt = place.encode() } }
