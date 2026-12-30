@@ -70,7 +70,14 @@ struct WindowsView: View {
                             .frame(width: window.frame.width, height: window.frame.height)
                             .clipped()
                             .offset(x: window.frame.x, y: window.frame.y)
-                        if let head = window.head {
+                        if let head = window.head, let page = window.page {
+                            PageHeadView(
+                                model: model, window: window, head: head, page: page,
+                                marked: shown.windows.count > 1 && shown.hasKeyboard(window)
+                            )
+                            .frame(width: head.frame.width, height: head.frame.height)
+                            .offset(x: head.frame.x, y: head.frame.y)
+                        } else if let head = window.head {
                             DeskHeadView(
                                 head: head, icon: window.view.icon, focused: window.focused,
                                 marked: shown.windows.count > 1 && shown.hasKeyboard(window),
@@ -241,6 +248,10 @@ private struct WindowView: View {
             case .overview: text(lang.t("Overview", "一覧"))
             case .diagnosis: diagnosis
             case .subagents: text(lang.t("Subagents", "サブエージェント"))
+            case .page:
+                if let page = window.page {
+                    PageWindow(model: model, window: window, page: page)
+                }
             }
         }
     }

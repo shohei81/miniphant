@@ -31,6 +31,7 @@ enum Glyph: String, CaseIterable {
     case folder
     case gauge
     case gitBranch = "git-branch"
+    case globe
     case history
     case info
     case keyboard

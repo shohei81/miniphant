@@ -255,7 +255,7 @@ struct StepDetailView: View {
             ? all[...] : end ? all.suffix(Self.lines) : all.prefix(Self.lines)
         let left = all.count - shown.count
         VStack(alignment: .leading, spacing: 0) {
-            Text(patch ? coloured(shown) : AttributedString(shown.joined(separator: "\n")))
+            Text(patch ? coloured(shown) : linked(shown))
                 .mono()
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -279,6 +279,13 @@ struct StepDetailView: View {
                 DetailText(lang.t("The last part of the output", "出力の最後の部分"))
             }
         }
+    }
+
+    /// A server says in its output where it is.
+    private func linked(_ lines: ArraySlice<Substring>) -> AttributedString {
+        var text = AttributedString(lines.joined(separator: "\n"))
+        text.linkPages(in: theme)
+        return text
     }
 
     private func coloured(_ lines: ArraySlice<Substring>) -> AttributedString {

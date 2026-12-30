@@ -153,6 +153,7 @@ private struct WithComposer<Messages: View>: View {
     let terminal: SessionTerminal?
     let room: CGSize
     @ViewBuilder let messages: Messages
+    @Environment(\.appLanguage) private var lang
     @ViewState private var written = Written()
 
     /// The message as it was last on show, for the field while a question has the
@@ -174,6 +175,12 @@ private struct WithComposer<Messages: View>: View {
                 if let activity = window.activity { DeskActivityLine(text: activity) }
                 if let crew = window.subagents {
                     DeskCrewLine(text: crew) { model.desk.click(.subagents(window: window.id)) }
+                }
+                if let served = window.served {
+                    DeskCrewLine(icon: .globe, text: served) {
+                        model.desk.click(.served(window: window.id))
+                    }
+                    .help(lang.t("Open the page", "ページを開く"))
                 }
                 if let notice = window.notice {
                     DeskNoticeLine(notice: notice) { model.desk.click(.screen(window: window.id)) }
@@ -229,7 +236,7 @@ private struct WithComposer<Messages: View>: View {
     /// Three quarters of the window, or all of it beside what stands around.
     private var cardRoom: AskedLayout.Room {
         let lines = CGFloat(
-            [window.activity, window.subagents, window.notice?.text].count { $0 != nil })
+            [window.activity, window.subagents, window.served, window.notice?.text].count { $0 != nil })
         let height = window.frame.height
         return .init(
             usual: height * 0.75,
@@ -296,8 +303,8 @@ extension DeskWindow {
     }
 }
 
-/// One sentence over the top of a terminal, when there is something to say.
-private struct TerminalNote: View {
+/// One sentence over the top of a terminal or a page, when there is something to say.
+struct TerminalNote: View {
     let text: String?
 
     init(_ text: String?) { self.text = text }

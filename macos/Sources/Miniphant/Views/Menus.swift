@@ -87,6 +87,7 @@ struct Menus: Commands {
     private static let views = [
         ["sidebar.toggle", "sidebar.focus", "sidebar.side"],
         ["agent.chat", "agent.steps", "agent.subagents", "diff.show", "file.tree"],
+        ["page.open", "page.reload", "page.back", "page.forward", "page.phone"],
         ["hints.toggle", "text.wrap", "text.numbers", "app.theme"],
     ]
 

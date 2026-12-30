@@ -103,7 +103,7 @@ struct DeskHeadView: View {
 }
 
 /// `‹ 1 miniphant`: where `q` leads. Never cut.
-private struct BackButton: View {
+struct BackButton: View {
     let back: DeskWayBack
     /// There is room for its key.
     let tells: Bool

@@ -1,7 +1,9 @@
 import AppKit
 import ConnectionRules
 import MphantFFI
+import Network
 import Testing
+import WebKit
 
 @testable import HubSession
 @testable import Miniphant
@@ -141,8 +143,54 @@ private final class StartingHub: Hub, @unchecked Sendable {
     override func seen(session: String) async throws {}
     override func route() -> Route? { nil }
     override func reconnect() { reconnects.withLock { $0 += 1 } }
+    let door = Guarded<Door?>(nil)
+    override func pageDoor(way: DoorWay) -> PageDoor { door.withLock { $0! } }
+    override func pages(session: String?) async throws -> [Page] {
+        [Page(port: 5173, https: false, title: "Shop", program: "vite", session: "7")]
+    }
     let reconnects = Guarded(0)
     override func devices() async throws -> [DeviceInfo] { [] }
+}
+
+/// Leads every link to a server of the test, or nowhere.
+private final class Door: PageDoor, @unchecked Sendable {
+    let port = Guarded<UInt16?>(nil)
+    let asked = Guarded<[String]>([])
+
+    override func address(link: String) async throws -> String {
+        asked.withLock { $0.append(link) }
+        guard let port = port.withLock({ $0 }), var url = URLComponents(string: link) else {
+            throw HubError.Refused(message: "Nobody answers.")
+        }
+        url.port = Int(port)
+        return url.string!
+    }
+}
+
+/// Answers every request on loopback with one page.
+private final class Server: Sendable {
+    private let listener: NWListener
+
+    init(_ page: String) throws {
+        let options = NWParameters.tcp
+        options.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: options)
+        let answer =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\n"
+            + "Connection: close\r\n\r\n" + page
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                connection.send(
+                    content: Data(answer.utf8), isComplete: true,
+                    completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: .global())
+    }
+
+    var port: UInt16? { listener.port?.rawValue }
+    func stop() { listener.cancel() }
 }
 
 /// The app with one machine, in a home folder of its own.
@@ -543,4 +591,116 @@ private final class Permission {
     app.connect()
     try await wait { trouble == nil }
     #expect(trouble == nil)
+}
+
+/// The conversation of session `7`, on a machine that leads to pages.
+@MainActor
+private func browsing() async throws -> App {
+    let app = try await App()
+    app.hub.door.withLock { $0 = Door(noHandle: .init()) }
+    app.tell(sessions: [agent("7")], protocol: 24)
+    try await wait { app.machine.session(id: "7") != nil }
+    app.desk.open(SessionRef(machine: app.machine.id, session: "7"))
+    return app
+}
+
+@MainActor
+@Test func aPageOpensFromAMessageAndGoesBackToTheAgentAsAPicture() async throws {
+    let server = try Server(
+        "<title>Shop</title><body style='background:#c00'><p>Total</p>"
+            + "<script>getSelection().selectAllChildren(document.querySelector('p'))</script>")
+    defer { server.stop() }
+    try await wait { server.port != nil }
+    let app = try await browsing()
+    defer { app.close() }
+    let desk = app.desk
+    app.hub.door.withLock { $0?.port.withLock { $0 = server.port } }
+    // It says itself that something is served.
+    try await wait { desk.shown.windows[0].served != nil }
+    #expect(desk.shown.windows[0].served == "Shop")
+
+    desk.click(.link(window: desk.shown.windows[0].id, link: "http://localhost:5173/cart"))
+    #expect(desk.shown.windows.count == 2)
+    let web = try #require(desk.pages.values.first)
+    web.view.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+    try await wait { desk.shown.windows[1].page?.title == "Shop" }
+    let page = try #require(desk.shown.windows[1].page)
+    #expect(page.here && page.address == "localhost:5173/cart")
+
+    desk.run("read.quote")
+    try await wait { desk.shown.windows[0].composer?.attachments.isEmpty == false }
+    let composer = try #require(desk.shown.windows[0].composer)
+    #expect(desk.shown.windows[0].focused && composer.insert)
+    #expect(composer.text == "http://localhost:5173/cart\n> Total\n\n")
+    #expect(composer.attachments.map(\.name) == ["page.png"])
+
+    // A script alone leads nowhere else, and another port of the machine by the door.
+    let door = try #require(app.hub.door.withLock { $0 })
+    _ = try? await web.view.evaluateJavaScript("location.href = 'https://a.invalid/'; 1")
+    _ = try? await web.view.evaluateJavaScript("location.href = 'http://localhost:3000/x'; 1")
+    try await wait { door.asked.withLock { $0.last } == "http://localhost:3000/x" }
+    #expect(door.asked.withLock { $0 } == ["http://localhost:5173/cart", "http://localhost:3000/x"])
+}
+
+@MainActor
+@Test func aPageThatClosesLeavesNothingBehind() async throws {
+    let server = try Server("<title>Shop</title>")
+    defer { server.stop() }
+    try await wait { server.port != nil }
+    let app = try await browsing()
+    defer { app.close() }
+    let desk = app.desk
+    app.hub.door.withLock { $0?.port.withLock { $0 = server.port } }
+    desk.click(.link(window: desk.shown.windows[0].id, link: "http://localhost:5173/"))
+    try await wait { desk.shown.windows[1].page?.here == true }
+    weak let web = desk.pages.values.first
+    weak let view = web?.view
+    weak let door = app.hub.door.withLock { $0 }
+    #expect(web != nil && view != nil && door != nil)
+    // In another tab it goes on.
+    desk.run("tab.new")
+    #expect(desk.pages.count == 1)
+    desk.run("tab.previous")
+    app.hub.door.withLock { $0 = nil }
+    desk.run("window.close")
+    #expect(desk.pages.isEmpty)
+    try await wait { web == nil && view == nil && door == nil }
+    #expect(web == nil && view == nil && door == nil)
+}
+
+@MainActor
+@Test func whereNothingAnswersTheAgentIsAskedToStartIt() async throws {
+    let app = try await browsing()
+    defer { app.close() }
+    let desk = app.desk
+    desk.click(.link(window: desk.shown.windows[0].id, link: "http://localhost:5173/"))
+    try await wait { desk.shown.windows[1].page?.trouble != nil }
+    let trouble = try #require(desk.shown.windows[1].page?.trouble)
+    #expect(trouble.text == "Nothing answers at localhost:5173.")
+    // The server is there after all, and the page comes by itself.
+    let server = try Server("<title>Shop</title>")
+    defer { server.stop() }
+    try await wait { server.port != nil }
+    app.hub.door.withLock { $0?.port.withLock { $0 = server.port } }
+    try await wait { desk.shown.windows[1].page?.here == true }
+    #expect(desk.shown.windows[1].page?.trouble == nil)
+}
+
+@Test func thePictureOfAPageIsAsLargeAsAnAgentCanUse() throws {
+    func image(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage {
+        let context = try #require(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        if noise, let data = context.data {
+            arc4random_buf(data, context.bytesPerRow * height)
+        }
+        return try #require(context.makeImage())
+    }
+    let wide = try #require(PagePicture.fitted(try image(3000, 1500)))
+    #expect(wide.width == 2000 && wide.height == 1000)
+    #expect(PagePicture.fitted(try image(780, 1600))?.height == 1600)
+    #expect(PagePicture.file(of: try image(780, 1600))?.name == "page.png")
+    #expect(PagePicture.file(of: try image(1200, 1200, noise: true))?.name == "page.jpg")
 }

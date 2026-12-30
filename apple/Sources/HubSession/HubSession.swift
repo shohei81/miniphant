@@ -584,6 +584,18 @@ public final class HubSession: Identifiable {
         }
     }
 
+    // MARK: - Pages
+
+    /// What programs of the machine serve as web pages: for a session, or all of them.
+    /// Only for a hub of protocol 24, and with control access.
+    public func pages(session: String?) async throws -> [Page] {
+        try await liveHub().pages(session: session)
+    }
+
+    /// Leads a web view of this device to the machine's pages, by the same ports. It is
+    /// open as long as somebody has it.
+    public func pageDoor() throws -> PageDoor { try liveHub().pageDoor(way: .ports) }
+
     // MARK: - The machine
 
     /// What this device and the hub know of what may be wrong, also while

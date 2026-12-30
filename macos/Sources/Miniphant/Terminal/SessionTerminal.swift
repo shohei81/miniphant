@@ -43,6 +43,8 @@ final class SessionTerminal {
     @ObservationIgnored var onState: ((TerminalState) -> Void)?
     /// Runs before a click reaches the program.
     @ObservationIgnored var onClick: (() -> Void)?
+    /// A link in it was opened; without this the browser opens it.
+    @ObservationIgnored var onLink: ((String) -> Void)?
     /// Runs when the size of a character is known or changed, with its font.
     @ObservationIgnored var onCell: ((CGSize, CTFont?) -> Void)?
 
@@ -100,6 +102,9 @@ final class SessionTerminal {
         surface.onMouseDown = { [weak self] in
             self?.takeBack()
             self?.onClick?()
+        }
+        surface.onLink = { [weak self] link in
+            if let onLink = self?.onLink { onLink(link) } else { WebLink.open(link) }
         }
         self.surface?.close()
         self.surface = surface

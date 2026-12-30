@@ -13,6 +13,8 @@ final class GhosttySurfaceView: NSView {
     var onGrid: (() -> Void)?
     /// Called before a click reaches the program.
     var onMouseDown: (() -> Void)?
+    /// Called with a link that was clicked.
+    var onLink: ((String) -> Void)?
 
     /// Without one, as in tests, the view never starts a surface.
     private let runtime: GhosttyRuntime?
@@ -128,12 +130,11 @@ final class GhosttySurfaceView: NSView {
             let text = String(
                 decoding: UnsafeRawBufferPointer(start: bytes, count: Int(request.len)),
                 as: UTF8.self)
-            // True for the others, too: libghostty would open them itself.
-            if let url = URL(string: text), WebLink.allows(url) {
-                NSWorkspace.shared.open(url)
-            } else {
-                NSSound.beep()
+            // Once libghostty has returned: what comes of it may take this view away.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.onLink?(text) }
             }
+            // For whatever link: libghostty would open it itself.
             return true
         case GHOSTTY_ACTION_RING_BELL:
             NSSound.beep()

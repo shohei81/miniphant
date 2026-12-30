@@ -68,12 +68,15 @@ struct ConversationView: View {
             })
     }
 
-    /// A link of the agent's: a page goes to the browser, and a file of the
-    /// session's folder, `src/a.rs:120`, opens in the window.
+    /// A link of the agent's: a page of the session's machine opens in a window, any
+    /// other in the browser, and a file of the session's folder, `src/a.rs:120`, here.
     private func open(_ url: URL) -> OpenURLAction.Result {
         guard url.scheme == nil || url.isFileURL else {
-            if WebLink.allows(url) { return .systemAction }
-            model.desk.say(WebLink.copy(url))
+            if WebLink.allows(url) {
+                follow(.link(window: window.id, link: url.absoluteString))
+            } else {
+                model.desk.say(WebLink.copy(url))
+            }
             return .handled
         }
         let name = url.isFileURL ? url.path : url.relativeString.removingPercentEncoding ?? ""
@@ -91,8 +94,13 @@ struct ConversationView: View {
                     "コピーしました。「\(path)」はセッションのフォルダの外にあります"))
             return .handled
         }
-        model.desk.click(.file(window: window.id, path: path, line: line))
+        follow(.file(window: window.id, path: path, line: line))
         return .handled
+    }
+
+    /// After the click on the message itself, which gives that the keyboard.
+    private func follow(_ click: DeskClick) {
+        DispatchQueue.main.async { model.desk.click(click) }
     }
 }
 

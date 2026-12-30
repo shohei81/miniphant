@@ -62,6 +62,8 @@ final class DeskModel {
     /// The live terminals, by the window that shows them. Observed, as a
     /// window draws the one it finds here.
     private var terminals: [TerminalKey: SessionTerminal] = [:]
+    /// The web views of the pages, by the numbers the desk gives them.
+    private(set) var pages: [UInt64: PageWeb] = [:]
     /// Sessions started here that their machine has not listed yet.
     private var arriving: Set<SessionRef> = []
     /// The windows that sessions are on their way to, and from which machine.
@@ -646,6 +648,10 @@ final class DeskModel {
             }
             return false
         case .normal, .insert, .program, .visual, .visualLine:
+            if let page = focusedPage, focusedWindow?.part == .terminal {
+                hold(page, in: window)
+                return false
+            }
             guard let terminal = focusedTerminal else {
                 // Where nothing takes text the key would only beep.
                 return !writing
@@ -765,6 +771,12 @@ final class DeskModel {
         return focusedWindowsTerminal
     }
 
+    /// The page in the window with the keyboard, while there is something of it to see.
+    private var focusedPage: PageWeb? {
+        guard let page = focusedWindow?.page, page.here else { return nil }
+        return pages[page.number]
+    }
+
     private var focusedWindowsTerminal: SessionTerminal? {
         guard let window = focusedWindow, case .session(let session, _) = window.view,
             let ref = SessionRef(session)
@@ -815,6 +827,9 @@ final class DeskModel {
         switch effect {
         case .pass(let window, let numbers):
             let events = take(numbers)
+            if let page = shown.windows.first(where: { $0.id == window })?.page {
+                return events.forEach { pages[page.number]?.press($0) }
+            }
             guard let terminal = terminals.first(where: { $0.key.window == window })?.value
             else { return }
             for event in events {
@@ -906,7 +921,11 @@ final class DeskModel {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case .openLink(let link):
-            if let url = URL(string: link), WebLink.allows(url) { NSWorkspace.shared.open(url) }
+            WebLink.open(link)
+        case .page(let page, let act):
+            work(page, act)
+        case .askPages(let machine, let session):
+            askPages(of: machine, session: session)
         case .openConfig:
             openConfig()
         case .writeConfig(let text):
@@ -1271,7 +1290,8 @@ final class DeskModel {
                         carryOut(desk.failed(window: window, problem: problem))
                         return refresh()
                     }
-                case .empty, .session, .execution, .help, .overview, .subagents, .subagent:
+                case .empty, .session, .execution, .help, .overview, .subagents, .subagent,
+                    .page:
                     return
                 }
             } catch {
@@ -1403,6 +1423,7 @@ final class DeskModel {
             connector.stopLooking()
         }
         keepTerminals()
+        keepPages()
         followConversations()
         let held = Set(now.tabs.flatMap(\.held).map(\.window))
         for window in moves.keys where !held.contains(window) {
@@ -1464,8 +1485,87 @@ final class DeskModel {
         terminal.onClick = { [weak self] in
             self?.click(.window(window: key.window, part: .terminal))
         }
+        terminal.onLink = { [weak self] in self?.click(.link(window: key.window, link: $0)) }
         terminal.stage.onWindow = { [weak self] in self?.placeKeyboard() }
         return terminal
+    }
+
+    // MARK: - Pages
+
+    /// The web views of the pages there are, as the settings and the desk have them. All
+    /// others go.
+    private func keepPages() {
+        for number in pages.keys where !shown.pages.contains(number) {
+            pages.removeValue(forKey: number)?.close()
+        }
+        let zoom = CGFloat(options.fontSize ?? Self.usualFont) / CGFloat(Self.usualFont)
+        for window in shown.windows {
+            guard let page = window.page, let web = pages[page.number] else { continue }
+            web.zoom = zoom
+            web.phone = page.phone
+        }
+    }
+
+    private static let usualFont = 13.0
+
+    private func work(_ page: UInt64, _ act: DeskPageAct) {
+        if case .load(let session, let at, let again) = act {
+            guard let machine = app.machine(id: session.machine) else { return }
+            let web = pages[page] ?? PageWeb(machine: machine.id) { [weak self] event in
+                self?.hears(event, of: page)
+            }
+            pages[page] = web
+            return web.load(at, of: session.session, on: machine, again: again)
+        }
+        guard let web = pages[page] else { return }
+        switch act {
+        case .load: break
+        case .back: web.back()
+        case .forward: web.forward()
+        case .scroll(let by): web.scroll(by)
+        case .find(let text, let back, let ahead): web.find(text, back: back, ahead: ahead)
+        case .browse: web.browse()
+        case .tell(let draft, let session):
+            guard let machine = app.machine(id: session.machine) else { return }
+            web.capture { [weak self] image, selected in
+                self?.desk.pageQuoted(draft: draft, quote: selected)
+                self?.refresh()
+                guard let image else { return }
+                Task {
+                    let file = await Task.detached { PagePicture.file(of: image) }.value
+                    if let file { self?.attach([file], to: (draft, machine)) }
+                }
+            }
+        }
+    }
+
+    private func hears(_ event: PageWeb.Event, of page: UInt64) {
+        switch event {
+        case .leads(let address): desk.pageLeads(page: page, address: address)
+        case .said(let said): carryOut(desk.pageSaid(page: page, said: said))
+        case .failed(let why): carryOut(desk.pageFailed(page: page, why: why))
+        case .goes(let link, let byUser):
+            carryOut(desk.pageGoes(page: page, link: link, byUser: byUser))
+        case .found(let found):
+            desk.pageFound(page: page, found: found)
+            refresh()
+        case .pressed:
+            guard let window = shown.windows.first(where: { $0.page?.number == page }) else { return }
+            click(.window(window: window.id, part: window.part))
+        case .writes:
+            guard let window = focusedWindow, window.page?.number == page else { return }
+            click(.window(window: window.id, part: .terminal))
+        case .placed: placeKeyboard()
+        }
+    }
+
+    private func askPages(of id: String, session: String?) {
+        guard let machine = app.machine(id: id) else { return }
+        Task {
+            let pages = (try? await machine.pages(session: session)) ?? []
+            desk.setPages(machine: id, session: session, pages: pages)
+            refresh()
+        }
     }
 
     func arrives(_ session: DeskSessionRef?) -> Bool {
@@ -1516,19 +1616,30 @@ final class DeskModel {
             window.attachedSheet == nil, shown.mode != .prompt, shown.mode != .pick
         else { return }
         if composing {
-            if window.firstResponder === keyboard || window.firstResponder is NSWindow,
+            if window.firstResponder === keyboard || window.firstResponder is NSWindow
+                || window.firstResponder is PageWebView,
                 let field = window.contentView?.composer
             {
                 window.makeFirstResponder(field)
             }
         } else if let terminal = focusedTerminal {
             terminal.focus()
+        } else if let page = focusedPage {
+            // Also while the desk has the keys: what is selected can be copied.
+            hold(page, in: window)
         } else if keyboard.window === window,
             // A selection in a conversation keeps it, to be copied.
-            window.firstResponder is GhosttySurfaceView || window.firstResponder is NSWindow
+            window.firstResponder is GhosttySurfaceView || window.firstResponder is PageWebView
+                || window.firstResponder is NSWindow
         {
             window.makeFirstResponder(keyboard)
         }
+    }
+
+    /// The page's own view has the keyboard.
+    private func hold(_ page: PageWeb, in window: NSWindow) {
+        guard page.view.window === window, window.firstResponder !== page.view else { return }
+        window.makeFirstResponder(page.view)
     }
 
     /// Writes down soon how things are. Not at every key: with what is written
@@ -1585,7 +1696,7 @@ extension DeskView {
         switch self {
         case .session(let session, _), .files(let session, _), .file(let session, _),
             .diff(let session, _), .execution(let session), .subagents(let session),
-            .subagent(let session, _):
+            .subagent(let session, _), .page(let session, _):
             session
         case .empty, .help, .overview, .diagnosis: nil
         }
@@ -1602,6 +1713,7 @@ extension DeskView {
         case .overview: "list-tree"
         case .diagnosis: Glyph.info.rawValue
         case .subagents, .subagent: Glyph.bot.rawValue
+        case .page: Glyph.globe.rawValue
         case .session, .empty: nil
         }
     }
@@ -1613,7 +1725,7 @@ extension DeskView {
         case .session(let session, true), .execution(let session): session
         case .subagent(let session, let id):
             DeskSessionRef(machine: session.machine, session: "\(session.session)/\(id)")
-        case .session, .files, .file, .diff, .empty, .help, .overview, .subagents: nil
+        case .session, .files, .file, .diff, .empty, .help, .overview, .subagents, .page: nil
         }
     }
 }

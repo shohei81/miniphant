@@ -194,3 +194,14 @@ private func bullet(_ text: String, _ more: Markdown.Block...) -> Markdown.Item 
     #expect(Markdown.plainText("**Done**:\n\n`make`  ok", limit: 20) == "Done: make ok")
     #expect(Markdown.plainText("一二三四五", limit: 3) == "一二三…")
 }
+
+/// Agents write the address of a page as code, mostly.
+@Test func whatNamesAPageOfTheMachineIsALink() {
+    func links(_ source: String) -> [String] {
+        Markdown.inline(source).runs.compactMap { $0.link?.absoluteString }
+    }
+    #expect(links("Open `http://localhost:5173` now") == ["http://localhost:5173/"])
+    #expect(links("It runs at localhost:5173。") == ["http://localhost:5173/"])
+    #expect(links("`open out/deck.html` or `slides/a.html`") == ["out/deck.html", "slides/a.html"])
+    #expect(links("I changed index.html, port `5173`, `https://no.link`") == [])
+}

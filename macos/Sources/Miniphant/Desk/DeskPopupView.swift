@@ -68,8 +68,9 @@ struct DeskPopupView<Terminal: View>: View {
     }
 }
 
-/// How many subagents are at work, which leads to them.
+/// How many subagents are at work, or what is served for the session, which leads there.
 struct DeskCrewLine: View {
+    var icon = Glyph.bot
     let text: String
     let action: () -> Void
     @Environment(\.theme) private var theme
@@ -78,7 +79,7 @@ struct DeskCrewLine: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.x8) {
-                Icon(.bot)
+                Icon(icon)
                 Text(text).text(.step).lineLimit(1)
                 Icon(.chevronRight, size: Size.smallIcon)
             }

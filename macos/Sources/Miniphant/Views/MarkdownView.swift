@@ -587,7 +587,36 @@ enum Markdown {
             styled.removeSubrange(blank..<styled.characters.index(after: blank))
         }
         linkAddresses(in: &styled)
+        linkPages(in: &styled)
         return styled
+    }
+
+    /// What names a page of the session's machine is a link: `localhost:5173` without
+    /// more, and in code an address or an HTML file, as agents write them.
+    private static func linkPages(in text: inout AttributedString) {
+        let runs = text.runs.filter { $0.link == nil }
+        for run in runs {
+            let code = run.inlinePresentationIntent?.contains(.code) == true
+            linkPages(in: &text, run.range, code: code)
+        }
+    }
+
+    /// The same in a piece of it, or in output that is no Markdown.
+    static func linkPages(
+        in text: inout AttributedString, _ range: Range<AttributedString.Index>, code: Bool
+    ) {
+        let plain = String(text[range].characters)
+        // Most say nothing of the kind.
+        guard ["localhost:", "0.0.", "[::", ".htm"].contains(where: plain.contains) else { return }
+        for span in deskPageSpans(text: plain, code: code) {
+            let link =
+                URL(string: span.link)
+                ?? span.link.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+                .flatMap(URL.init(string:))
+            let start = text.characters.index(range.lowerBound, offsetBy: Int(span.start))
+            let end = text.characters.index(start, offsetBy: Int(span.end - span.start))
+            text[start..<end].link = link
+        }
     }
 
     /// A blank nobody writes, for `loosened`.
@@ -672,6 +701,18 @@ enum Markdown {
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         return text.count > limit ? text.prefix(limit) + "…" : text
+    }
+}
+
+extension AttributedString {
+    /// Draws the pages of the session's machine that code or an output names as links.
+    @MainActor
+    mutating func linkPages(in theme: Theme) {
+        Markdown.linkPages(in: &self, startIndex..<endIndex, code: false)
+        for run in runs where run.link != nil {
+            self[run.range].underlineStyle = .single
+            self[run.range].foregroundColor = theme.accent
+        }
     }
 }
 
@@ -1375,9 +1416,15 @@ private struct CodeBlockView: View {
         }
     }
 
+    private var linked: AttributedString {
+        var text = AttributedString(code)
+        text.linkPages(in: theme)
+        return text
+    }
+
     private var text: some View {
         ScrollView(.horizontal) {
-            Text(code)
+            Text(linked)
                 .mono()
                 .fixedSize()
                 .padding(.horizontal, Space.x12)
