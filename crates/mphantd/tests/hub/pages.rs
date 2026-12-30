@@ -846,6 +846,19 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
         }
     };
     let list = timeout(WAIT, list).await;
+    // Two sessions work where one was started by neither: it is of both.
+    let beside = [
+        shell(&phone, &elsewhere).await,
+        shell(&phone, &elsewhere).await,
+    ];
+    for session in &beside {
+        let theirs = phone.pages(Some(session.clone())).await.unwrap().unwrap();
+        assert_eq!(theirs.len(), 1);
+        assert_eq!(
+            (theirs[0].port, &theirs[0].session),
+            (three, &Some(session.clone()))
+        );
+    }
     let _ = alone.kill();
     let _ = alone.wait();
     let list = list.expect("not all of them are listed");

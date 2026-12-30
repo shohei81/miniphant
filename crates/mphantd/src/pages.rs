@@ -49,7 +49,9 @@ struct Root {
 /// One that listens, and whose it is.
 struct Found {
     listener: Listener,
-    session: Option<String>,
+    /// The one it was started from, or all that work in its folder, the one used
+    /// last first.
+    sessions: Vec<String>,
 }
 
 impl Hub {
@@ -63,7 +65,8 @@ impl Hub {
         let (user, hub) = (files::home(), self.config.home.clone());
         let mut found = spawn_blocking(move || find(&roots, &user, &hub)).await?;
         found.retain(|_, one| {
-            let is_wanted = session.is_none() || one.session == session;
+            let wants = |session: &String| one.sessions.contains(session);
+            let is_wanted = session.as_ref().is_none_or(wants);
             is_wanted && !self.is_own_port(one.listener.port)
         });
         let before = {
@@ -87,7 +90,7 @@ impl Hub {
         let heard = join_all(heard).await;
         let mut served = self.served.0.lock().expect("served lock");
         let pages = heard.into_iter().filter_map(|(one, heard)| {
-            let Found { listener, session } = one;
+            let Found { listener, sessions } = one;
             // One that is silent may still be starting: it is asked again.
             if heard != Heard::Silence {
                 served.insert(listener.clone(), heard.clone());
@@ -102,7 +105,7 @@ impl Hub {
                 https,
                 title,
                 program: program(listener.pid),
-                session,
+                session: session.clone().or_else(|| sessions.into_iter().next()),
             })
         });
         Ok(pages.collect())
@@ -138,26 +141,29 @@ fn find(roots: &[Root], user: &Path, hub: &Path) -> BTreeMap<u16, Found> {
             continue;
         }
         let cwd = agents::folder(pid);
-        let session = in_session(pid, roots)
-            .or_else(|| noted(pid, roots, socket.as_deref()))
-            .or_else(|| in_folder(cwd.as_deref()?, roots, &user));
-        if session.is_none() && !cwd.is_some_and(|cwd| is_work(&cwd, &user)) {
+        let from = in_session(pid, roots).or_else(|| noted(pid, roots, socket.as_deref()));
+        let sessions = match (from, &cwd) {
+            (Some(session), _) => vec![session],
+            (None, Some(cwd)) => in_folder(cwd, roots, &user),
+            (None, None) => Vec::new(),
+        };
+        if sessions.is_empty() && !cwd.is_some_and(|cwd| is_work(&cwd, &user)) {
             continue;
         }
         for port in ports {
             let listener = Listener { port, pid, started };
             let one = Found {
                 listener,
-                session: session.clone(),
+                sessions: sessions.clone(),
             };
             // A server and those it started may all have the port.
             let first = found.get(&port).is_none_or(|known| {
                 let known = (
-                    known.session.is_none(),
+                    known.sessions.is_empty(),
                     known.listener.started,
                     known.listener.pid,
                 );
-                (one.session.is_none(), started, pid) < known
+                (one.sessions.is_empty(), started, pid) < known
             });
             if first {
                 found.insert(port, one);
@@ -190,21 +196,21 @@ fn noted(pid: u32, roots: &[Root], socket: Option<&Path>) -> Option<String> {
     is_here.then_some(session)
 }
 
-/// The session in whose folder `cwd` is: the one deepest down, and of those in the
-/// same the one used last. In a folder that holds the home folder there is
-/// everybody's work.
-fn in_folder(cwd: &Path, roots: &[Root], user: &Path) -> Option<String> {
-    let mut deepest: Option<(&Path, &str)> = None;
-    for root in roots {
-        let Some(folder) = root.cwd.as_deref() else {
-            continue;
-        };
-        let is_in = cwd.starts_with(folder) && !user.starts_with(folder);
-        if is_in && deepest.is_none_or(|(known, _)| folder != known && folder.starts_with(known)) {
-            deepest = Some((folder, &root.session));
-        }
-    }
-    deepest.map(|(_, session)| session.to_owned())
+/// The sessions in whose folder `cwd` is: of the folder deepest down, in their
+/// order. In a folder that holds the home folder there is everybody's work.
+fn in_folder(cwd: &Path, roots: &[Root], user: &Path) -> Vec<String> {
+    let folder = |root: &Root| {
+        let folder = root.cwd.clone()?;
+        (cwd.starts_with(&folder) && !user.starts_with(&folder)).then_some(folder)
+    };
+    // All of them are above `cwd`, so the longest is the deepest.
+    let Some(deepest) = roots.iter().filter_map(folder).max() else {
+        return Vec::new();
+    };
+    let there = roots
+        .iter()
+        .filter(|root| root.cwd.as_ref() == Some(&deepest));
+    there.map(|root| root.session.clone()).collect()
 }
 
 /// Whether what works in `cwd` is likely something the user started himself. A
@@ -325,14 +331,14 @@ mod tests {
             root("4", "/home/me/web/api"),
         ];
         for (cwd, session) in [
-            ("/home/me/web", Some("2")),
-            ("/home/me/web/src", Some("2")),
-            ("/home/me/web/api/src", Some("4")),
-            ("/home/me/website", None),
-            ("/home/me", None),
+            ("/home/me/web", &["2", "3"][..]),
+            ("/home/me/web/src", &["2", "3"]),
+            ("/home/me/web/api/src", &["4"]),
+            ("/home/me/website", &[]),
+            ("/home/me", &[]),
         ] {
             let found = in_folder(Path::new(cwd), &roots, user);
-            assert_eq!(found.as_deref(), session, "{cwd}");
+            assert_eq!(found, session, "{cwd}");
         }
         assert!(is_work(Path::new("/home/me/other"), user));
         assert!(!is_work(user, user));
