@@ -122,7 +122,8 @@ pub(super) fn malformed() -> io::Error {
     io::Error::new(ErrorKind::InvalidData, "no HTTP")
 }
 
-/// Answers with a sentence and hangs up.
+/// Answers with a sentence and hangs up. `Proxy-Status` tells an app that it is
+/// not the program that says so.
 pub(super) async fn say(
     stream: &mut (impl AsyncWrite + Unpin),
     status: &str,
@@ -132,6 +133,7 @@ pub(super) async fn say(
     head.add("Content-Type", "text/plain; charset=utf-8");
     head.add("Content-Length", sentence.len());
     head.add("Cache-Control", "no-store");
+    head.add("Proxy-Status", "miniphant");
     head.add("Connection", "close");
     let mut answer = head.write();
     answer.extend_from_slice(sentence.as_bytes());

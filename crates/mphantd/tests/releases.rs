@@ -1191,6 +1191,7 @@ impl Talk {
                 session: id(),
                 path: "file.txt".into(),
                 channel: 2,
+                part: None,
             },
             Ask::Read {
                 session: id(),

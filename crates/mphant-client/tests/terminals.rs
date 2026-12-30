@@ -313,7 +313,15 @@ async fn files_go_both_ways() {
             panic!("{:?} instead of a download", asked.command);
         };
         let size = file.len() as u64;
-        send(&mut ws, &ServerMessage::Download { id: asked.id, size }).await;
+        send(
+            &mut ws,
+            &ServerMessage::Download {
+                id: asked.id,
+                size,
+                whole: None,
+            },
+        )
+        .await;
         for piece in file.chunks(MAX_DATA) {
             send_data(&mut ws, channel, piece).await;
         }
@@ -351,7 +359,7 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
                 assert_eq!(asked.command, Command::Usage { zone: None });
                 break;
             }
-            Sent::Credit(..) => panic!("credit for an upload"),
+            other => panic!("{other:?} for an upload"),
         }
     }
     assert!(rest < 32 << 20, "all of it was sent");
@@ -362,7 +370,15 @@ async fn a_refused_upload_stops_and_a_broken_download_says_why() {
             panic!("{:?} instead of a download", asked.command);
         };
         let size = 100;
-        send(&mut ws, &ServerMessage::Download { id: asked.id, size }).await;
+        send(
+            &mut ws,
+            &ServerMessage::Download {
+                id: asked.id,
+                size,
+                whole: None,
+            },
+        )
+        .await;
         send_data(&mut ws, channel, b"half").await;
         let broken = ServerMessage::Detached {
             channel,
@@ -393,7 +409,7 @@ async fn an_upload_nobody_waits_for_stops() {
         match timeout(WAIT, sent(&mut ws)).await.unwrap() {
             Sent::Data(_, bytes) => rest += bytes.len(),
             Sent::Request(asked) => break asked,
-            Sent::Credit(..) => panic!("credit for an upload"),
+            other => panic!("{other:?} for an upload"),
         }
         assert!(rest < size, "all of it was sent");
     };

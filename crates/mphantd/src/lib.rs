@@ -22,6 +22,7 @@ mod folders;
 mod follow;
 mod git;
 mod nearby;
+mod pace;
 mod pages;
 #[cfg(test)]
 #[path = "../../mphant-client/tests/common/program.rs"]

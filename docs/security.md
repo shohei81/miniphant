@@ -34,6 +34,11 @@ Permissions › *Find devices nearby* is on, which it is not at first. It answer
 networks your machine is on, not to the internet. [reach.md](reach.md#what-others-can-see)
 says what others on such a network can see.
 
+While a page of an agent is on show in the app, this device listens too, on its own
+loopback only, where no other machine gets: the page is at the same port as at the
+machine it comes from. On Android, where other apps could go there, it is a proxy with a
+password that only the app knows. The ports close with the page.
+
 ## A lost phone, a device you no longer want
 
 Settings › Devices, its page, **Remove from everywhere**: its connections end, and no
@@ -53,6 +58,10 @@ answers on them. They can also leave out what an agent asks.
   to the machine it is for.
 - Of files, a device sees those of a session's folder, without `.git` and what git
   ignores. A device that only watches sees all that your terminals show.
+- What programs serve on the loopback of a machine, only a device with control sees: they
+  trust whoever is on the machine. Miniphant's own ports are left out.
+- A page runs in a web view apart from the app, without a camera, a microphone or a place,
+  and its cookies stay in the app. Its links to the internet open in your browser.
 
 ## The agents
 

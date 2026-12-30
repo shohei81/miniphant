@@ -43,6 +43,7 @@ mph attach 3                          # its terminal, here; Ctrl-\ Ctrl-n leaves
 mph diff 3                            # what it changed, as a patch
 mph subagents 3                       # the agents it started, and what each does
 mph commands 3                        # what it offers under /
+mph pages 3                           # the web pages it serves, by address and title
 mph usage                             # what is left of the limits of each account
 ```
 
@@ -57,7 +58,7 @@ mph notify "Build" "It is done"       # on every device
 `mphd --version` does for the hub.
 
 **In scripts**: `status`, `sessions`, `agents`, `history`, `inbox`, `read`, `subagents`,
-`commands`, `model`, `files`, `diff`, `notify`, `notices`, `doctor` and `usage` take
+`commands`, `model`, `files`, `diff`, `pages`, `notify`, `notices`, `doctor` and `usage` take
 `--json`; the shapes are in the help. `mph` exits 0 when it did what was asked, 1 when it
 could not, and 2 for a command it does not take, with the reason on standard error.
 

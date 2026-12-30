@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mphant_protocol::{
     AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, NewSession,
-    NewWorktree, Request, ServerMessage, Session, UsageAccount, UsageReading, UsageSpent, UsageSum,
-    UsageWindow,
+    NewWorktree, Page, Request, ServerMessage, Session, UsageAccount, UsageReading, UsageSpent,
+    UsageSum, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -84,6 +84,21 @@ fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
                 },
                 truncated: !nothing,
             }
+        }
+        Command::Pages { session, .. } => {
+            let page = |port, title: Option<&str>, session: Option<&str>| Page {
+                port,
+                https: port == 8443,
+                title: title.map(str::to_owned),
+                program: "vite".into(),
+                session: session.map(str::to_owned),
+            };
+            let mut pages = vec![
+                page(5173, Some("My shop"), Some("3")),
+                page(8443, None, None),
+            ];
+            pages.retain(|page| session.is_none() || page.session == session);
+            ServerMessage::Pages { id, pages }
         }
         Command::Subagents { session } if session == "4" => ServerMessage::Subagents {
             id,
@@ -420,6 +435,24 @@ async fn the_agents_an_agent_started_are_listed() {
         home.ok(&["subagents", "4"]),
         "The agent started no others in this conversation.\n"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_of_a_machine_are_listed() {
+    let (home, got) = start("pages").await;
+    let shop = "http://localhost:5173/  My shop (vite, session 3)\n";
+    let other = "https://localhost:8443/  no title (vite)\n";
+    assert_eq!(home.ok(&["pages"]), format!("{shop}{other}"));
+    assert_eq!(home.ok(&["pages", "3"]), shop);
+    let session = Some("3".to_owned());
+    let known = false;
+    assert_eq!(last(&got), Command::Pages { session, known });
+    assert_eq!(home.ok(&["pages", "4"]), "Nothing serves a page there.\n");
+    let listed = home.json(&["pages", "--json", "3"]);
+    let page = json!({ "address": "http://localhost:5173/", "port": 5173,
+                       "title": "My shop", "program": "vite", "session": "3" });
+    assert_eq!(listed, json!({ "pages": [page] }));
+    assert!(home.failed(&["pages", "9"]).contains("no session `9`"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

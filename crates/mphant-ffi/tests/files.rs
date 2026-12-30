@@ -54,7 +54,7 @@ async fn taken_back(ws: &mut Ws, channel: u32) {
                 assert_eq!(asked.command, Command::Detach { channel });
                 return;
             }
-            Sent::Credit(..) => panic!("credit for an upload"),
+            other => panic!("{other:?} for an upload"),
         }
         assert!(rest < SIZE, "all of it was sent");
     }
