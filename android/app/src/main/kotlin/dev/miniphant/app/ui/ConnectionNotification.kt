@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Habits
@@ -42,14 +44,14 @@ fun rememberHidingOffer(notifier: Notifier, habits: Habits): (@Composable (Modif
     val activity = LocalActivity.current
     val shown = NotificationKind.Connection in rememberAllowed(notifier)
     var offers by rememberSaveable { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (habits.connectionSwiped.value && !habits.hidingOffered.value) {
             habits.hidingOffered.value = true
             offers = true
         }
-        // Folding the phone makes the page anew, which is no leaving.
-        onPauseOrDispose { if (activity?.isChangingConfigurations != true) offers = false }
     }
+    // Folding the phone makes the page anew, which is no leaving.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) offers = false }
     if (!offers || !shown) return null
     return { modifier ->
         CardOf(modifier) {
