@@ -837,6 +837,30 @@ async fn nothing_comes_back_by_itself_once_that_failed_three_times() {
     laptop.open(&home.project(), None).await;
 }
 
+/// Whoever restarts the computer again and again, for an update of it say, has
+/// all of them each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_shut_down_is_held_against_no_session() {
+    let home = Home::new("shut-down");
+    let mut hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (session, _) = open_and_say(&home, &mut laptop, "web").await;
+    until_written(&home, |now| of(now, &session)["said"] == true).await;
+    drop(laptop);
+    for _ in 0..4 {
+        // The programs may be gone a moment before the hub is.
+        kill(&all_of_host(&home).await);
+        hub.stop();
+        let now = written(&home);
+        assert!(now["round"].is_null(), "{now:#}");
+        assert!(!of(&now, &session).is_null(), "{now:#}");
+        hub = Hub::start(&home).await;
+        let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+        laptop.until("the session", |d| is_back(d, &session)).await;
+        until_written(&home, |now| now["round"]["tries"] == 1).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_conversation_that_two_sessions_had_comes_back_in_one() {
     let home = Home::new("shared");

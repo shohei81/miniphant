@@ -229,6 +229,8 @@ struct State {
     /// Those that somebody waits for.
     wanted: HashSet<u64>,
     bringing: Option<AbortHandle>,
+    /// The hub ends, and what is on the disk is for the next one.
+    rests: bool,
 }
 
 impl Returns {
@@ -314,7 +316,7 @@ impl State {
 
     fn written(&self) -> Option<Written> {
         let host = self.host.clone()?;
-        if self.ended.as_ref() == Some(&host) {
+        if self.rests || self.ended.as_ref() == Some(&host) {
             return None;
         }
         Some(Written {
@@ -588,16 +590,12 @@ impl Terminals {
         self.note().await;
     }
 
-    /// The hub is told to end. A host that lived until then was not ended by one of
-    /// its sessions.
+    /// The hub is told to end. Its host ends with the computer then, if it did not
+    /// a moment ago, and not by one of its sessions.
     pub(super) async fn rest(&self) {
-        {
-            let mut state = self.0.returns.state();
-            if state.linked {
-                state.round = None;
-            }
-        }
+        self.0.returns.state().round = None;
         let _ = timeout(SOON, self.note()).await;
+        self.0.returns.state().rests = true;
     }
 
     // ── The host comes and goes ────────────────────────────────────────
