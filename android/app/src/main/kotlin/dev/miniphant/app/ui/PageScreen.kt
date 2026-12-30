@@ -63,7 +63,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Drafts
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.OpenPage
@@ -367,19 +370,20 @@ fun PagePicker(page: OpenPage) {
 
 // ---------------------------------------------------------------- the ways to it
 
-/** What the programs of [session] serve now, asked for when this comes on show and each time the agent is at [rest]. */
+/** What the programs of [session] serve, asked for when this comes on show and each time the agent comes to [rest]. */
 @Composable
 fun rememberServed(hubs: HubRepository, session: SessionOf, shows: Boolean, rest: Boolean): List<Served> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val served by produceState(emptyList<Served>(), session.key, shows, rest) {
-        if (!shows) {
-            value = emptyList()
-            return@produceState
-        }
-        value = try {
-            hubs.pages(session.key.machineId, session.key.sessionId)
-        } catch (_: HubException) {
-            // What there was may be there still.
-            return@produceState
+        if (!shows) value = emptyList()
+        // A turn that begins has changed nothing yet.
+        if (!shows || (!rest && value.isNotEmpty())) return@produceState
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                value = hubs.pages(session.key.machineId, session.key.sessionId)
+            } catch (_: HubException) {
+                // What there was may be there still.
+            }
         }
     }
     return served
