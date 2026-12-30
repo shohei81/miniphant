@@ -145,8 +145,8 @@ val List<MachineState>.standing: Standing
         connected = count { it.status is Status.Connected },
     )
 
-/** The machine's state in a few words, for its card. */
-fun MachineState.state(resources: Resources): String {
+/** The machine's state in a few words, for its card. That it may be asleep is a guess for when it has been [silent] for a while. */
+fun MachineState.state(resources: Resources, silent: Boolean = true): String {
     if (!on) return resources.getString(R.string.machine_off)
     if (pairAgain) return resources.getString(R.string.machine_pair_again)
     val since = awaySince
@@ -160,7 +160,7 @@ fun MachineState.state(resources: Resources): String {
                 silence == Silence.NotAllowed -> resources.getString(R.string.away_not_allowed)
                 silence == Silence.TailscaleOff -> resources.getString(R.string.away_tailscale_off)
                 time == null -> resources.getString(R.string.machine_unreachable)
-                silence == Silence.Asleep -> resources.getString(R.string.away_since_asleep, time)
+                silence == Silence.Asleep && silent -> resources.getString(R.string.away_since_asleep, time)
                 silence == Silence.HomeOnly -> resources.getString(R.string.away_since_home, time)
                 else -> resources.getString(R.string.machine_unreachable_since, time)
             }

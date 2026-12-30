@@ -66,7 +66,6 @@ import dev.miniphant.app.matches
 import dev.miniphant.app.place
 import dev.miniphant.app.runs
 import dev.miniphant.app.spoken
-import dev.miniphant.app.state
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.Session
@@ -599,7 +598,7 @@ private fun MachineHeader(machine: MachineState, onOpen: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
         if (trouble) {
-            Text(machine.state(LocalResources.current), style = Theme.type.label, color = Theme.colors.tertiary)
+            Text(rememberState(machine), style = Theme.type.label, color = Theme.colors.tertiary)
             if (machine.status !is Status.Connecting) {
                 Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
             }

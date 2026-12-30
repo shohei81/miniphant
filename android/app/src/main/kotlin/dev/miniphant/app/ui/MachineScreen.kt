@@ -27,7 +27,6 @@ import dev.miniphant.app.listed
 import dev.miniphant.app.reached
 import dev.miniphant.app.reconnects
 import dev.miniphant.app.shortPath
-import dev.miniphant.app.state
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.StartOptions
@@ -81,7 +80,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
     }
 
     val reached = machine.reached(LocalResources.current)
-    Page(top = { DetailBar(machine.name, ways.back, second = machine.state(LocalResources.current)) }, commands = commands) { padding ->
+    Page(top = { DetailBar(machine.name, ways.back, second = rememberState(machine)) }, commands = commands) { padding ->
         Form(padding) {
             Trouble(machine, yours.shutOut(machine.hub), ways)
             if (machine.demo) DemoCard(ways.addMachine)

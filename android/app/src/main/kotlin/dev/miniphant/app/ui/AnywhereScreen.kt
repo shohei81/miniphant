@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -35,6 +36,7 @@ import dev.miniphant.app.getTailscale
 import dev.miniphant.app.hasTailscale
 import dev.miniphant.app.openAppSettings
 import dev.miniphant.app.openTailscale
+import dev.miniphant.app.state
 import dev.miniphant.app.stepsDone
 import kotlinx.coroutines.delay
 
@@ -43,6 +45,9 @@ private const val TRY_MILLIS = 5_000L
 
 /** How long a machine is silent before a card says so: a phone that changes its network is back within that. */
 private const val SILENT_MILLIS = 5_000L
+
+/** The same where the way is there, and that the machine sleeps is only a guess. */
+private const val GUESS_MILLIS = 20_000L
 
 /**
  * How to reach [machine] away from home, for somebody who has never heard of
@@ -137,18 +142,23 @@ private fun Step(number: Int, title: String, body: String?, done: Boolean, busy:
     }
 }
 
-/** Whether [machine] has been silent for long enough to say so. */
+/** Whether [machine] has been silent for long enough to say why. */
 @Composable
 fun rememberSilent(machine: MachineState): Boolean {
     val since = machine.awaySince.takeIf { machine.silence != null }
-    var silent by remember(since) { mutableStateOf(since != null && System.currentTimeMillis() - since >= SILENT_MILLIS) }
-    LaunchedEffect(since) {
+    val long = if (machine.silence == Silence.Asleep) GUESS_MILLIS else SILENT_MILLIS
+    var silent by remember(since, long) { mutableStateOf(since != null && System.currentTimeMillis() - since >= long) }
+    LaunchedEffect(since, long) {
         if (since == null) return@LaunchedEffect
-        delay((since + SILENT_MILLIS - System.currentTimeMillis()).coerceAtLeast(0))
+        delay((since + long - System.currentTimeMillis()).coerceAtLeast(0))
         silent = true
     }
     return silent
 }
+
+/** What the card of [machine] says of it. */
+@Composable
+fun rememberState(machine: MachineState): String = machine.state(LocalResources.current, rememberSilent(machine))
 
 /** Why nothing comes from [machine], and the button to what helps; [onSetUp] leads to the guide. */
 @Composable

@@ -50,7 +50,6 @@ import dev.miniphant.app.NewVersions
 import dev.miniphant.app.R
 import dev.miniphant.app.agentName
 import dev.miniphant.app.name
-import dev.miniphant.app.state
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.HubException
@@ -146,7 +145,7 @@ private fun MachineCard(machine: MachineState, onSwitch: (Boolean) -> Unit, onOp
             val sessions = machine.sessions.size
             Text(
                 listOfNotNull(
-                    machine.state(LocalResources.current),
+                    rememberState(machine),
                     if (machine.connected) pluralStringResource(R.plurals.sessions_count, sessions, sessions) else null,
                 ).joinToString(" · "),
                 style = Theme.type.second,

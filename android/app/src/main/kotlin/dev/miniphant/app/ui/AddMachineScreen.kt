@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -60,7 +59,6 @@ import dev.miniphant.app.News
 import dev.miniphant.app.R
 import dev.miniphant.app.openAppSettings
 import dev.miniphant.app.permissionsToRequestOnPairing
-import dev.miniphant.app.state
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.EnrollException
 import uniffi.mphant_ffi.LinkException
@@ -466,7 +464,7 @@ private fun Added(machine: MachineState) {
     SettingsRow(
         machine.name,
         icon = machine.icon,
-        second = if (machine.connected) pluralStringResource(R.plurals.sessions_count, sessions, sessions) else machine.state(LocalResources.current),
+        second = if (machine.connected) pluralStringResource(R.plurals.sessions_count, sessions, sessions) else rememberState(machine),
     ) {
         if (machine.connected) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(Theme.size.rowIcon), tint = Theme.colors.added)
     }
