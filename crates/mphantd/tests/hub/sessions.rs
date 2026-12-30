@@ -1230,6 +1230,7 @@ async fn a_file_taken_back_halfway_leaves_nothing() {
             path: "big".into(),
             channel: 3,
             part: None,
+            page: None,
         };
         let answer = laptop.ask(download).await;
         assert!(
@@ -1326,6 +1327,7 @@ async fn files_go_to_the_hub_and_back() {
         path: path.into(),
         channel: 4,
         part: None,
+        page: None,
     };
     let refused = tablet.refused(download(&path)).await;
     assert!(refused.contains("read-only"), "{refused}");
@@ -1809,6 +1811,7 @@ async fn a_conversation_asked_for_again_is_followed_though_the_first_time_failed
         path: "large".into(),
         channel: 3,
         part: None,
+        page: None,
     };
     phone.ask(download).await;
     // It reads nothing while more comes than the network holds, so that it is

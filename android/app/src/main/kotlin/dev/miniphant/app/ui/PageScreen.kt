@@ -86,6 +86,7 @@ import dev.miniphant.app.stepOut
 import dev.miniphant.app.tooOldForPages
 import dev.miniphant.app.withPage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.mphant_ffi.HubException
@@ -400,6 +401,10 @@ fun PagePicker(page: OpenPage) {
 
 // ---------------------------------------------------------------- the ways to it
 
+/** How often a program that says nothing is asked again, each time a little later. */
+private const val TRIES = 4
+private const val SILENT_MILLIS = 3_000L
+
 /** What the programs of [session] serve, asked for when this comes on show and each time the agent comes to [rest]. */
 @Composable
 fun rememberServed(hubs: HubRepository, session: SessionOf, shows: Boolean, rest: Boolean): List<Served> {
@@ -409,10 +414,17 @@ fun rememberServed(hubs: HubRepository, session: SessionOf, shows: Boolean, rest
         // A turn that begins has changed nothing yet.
         if (!shows || (!rest && value.isNotEmpty())) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            try {
-                value = hubs.pages(session.key.machineId, session.key.sessionId)
-            } catch (_: HubException) {
-                // What there was may be there still.
+            // One that has said nothing yet may still be building its page.
+            for (tries in 0 until TRIES) {
+                delay(tries * SILENT_MILLIS)
+                val now = try {
+                    hubs.pages(session.key.machineId, session.key.sessionId)
+                } catch (_: HubException) {
+                    // What there was may be there still.
+                    return@repeatOnLifecycle
+                }
+                value = now.filterNot { it.silent }
+                if (now.none { it.silent }) return@repeatOnLifecycle
             }
         }
     }

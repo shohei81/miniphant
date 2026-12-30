@@ -243,21 +243,45 @@ for it, and the way there is the client core's (`crates/mphant-client/src/pages.
   Macs, Linux and iPhones the core listens on that port of the device's loopback, for
   IPv4 and IPv6, and on those of the session's other pages, which it looks for every
   five seconds while a page is on show. A port that another program of the device has
-  stays with that; the page is at a free one then. When the session is on the same
+  stays with that; the page is at a free one then. The programs of a session choose
+  their ports themselves, so 16 are open for it at most, and only those that answered
+  over HTTP; the one the user asks for always is. When the session is on the same
   machine nothing listens. WebKit takes no proxy for `localhost`, or this would be one
   everywhere.
 - **On Android** every app can go to a port of the loopback. There the core is an HTTP
-  proxy with a password made up at each start, which only the app's web view gets. It
-  leads to the machine's loopback and nowhere else. What it answers itself, and not
+  proxy with a password made up at each start, which only the app's web view gets. The
+  realm it asks in is made up, too: a page can ask for a password as well, and Android
+  tells the app no more than host and realm. It leads to the machine's loopback and nowhere else. What it answers itself, and not
   the program, says `Proxy-Status: miniphant`.
+- **Who comes through** (`crates/mphant-client/src/pages/`). Anybody on a computer can
+  connect to its loopback. So on macOS and Linux the core asks the system whose program
+  is at the other end, and drops whoever is not the user of the app (`owner.rs`). Of
+  what is HTTP/1 each request is read, and is a connection of its own to the program: one
+  with a `Host` that is no name of the loopback is refused, as a site of the internet can
+  have its name lead there, and one with an `Origin` that is none, as a site can have a
+  browser ask. With `Origin: null`, which any site can bring about, only GET and HEAD
+  go on, and no websocket. TLS passes as it is. A connection has ten seconds to say what
+  it wants, and takes one of the 120 places only after it proved that it may. Of those
+  that did not yet, 48 have room; when more come, the one that waits longest goes.
 - **HTML files** are served by the core on every device, also on the machine itself, as
   a page opened as `file://` may load no modules. It fetches them with `Download`, in
   parts of 2 MiB, so that a long film neither has to fit nor to arrive before it plays.
   Paths are resolved by the hub, which lets nothing out of the session's folder. What
   was built to be served from its own folder, such as `dist/index.html`, finds its
-  files there, too. Each session has a port of its own, so that pages do not see what
-  others stored, and it answers only to who has the key that the first address carries
-  and that is a cookie afterwards.
+  files there, too. The pages of each folder have a port of their own, so that they do
+  not see what others stored, and it answers only to who has the key that the first
+  address carries and that is a cookie afterwards. They are at `127.0.0.1` and not at
+  `localhost`, as a browser sends a cookie to all ports of its host.
+- **A page is not the user.** An HTML file can come from anywhere, and it can read what
+  is served beside it and send that away. So the hub reads for it nothing whose path has
+  a part that begins with a dot, as it was asked for or where a link leads, but
+  `.well-known`: not `.env`, `.git` or `.ssh`. What git ignores it does read, as that is
+  where builds are. In a session that works in the home folder or above it, a page has
+  its own folder alone, and one in the home folder itself what lies there beside it. All
+  else is not there for it, without a word why.
+- **Each machine has a store of its own in the web view**, for cookies, for what pages
+  keep and for service workers: `http://localhost:5173` is another page on another
+  machine.
 - **What there is** (`Pages`, `crates/mphantd/src/pages.rs`). When a device asks, and
   only then, the hub looks which of the user's processes listen on loopback. Counted
   are those started from a session, by their parents or by what their environment says,
@@ -669,9 +693,11 @@ deleted; [upgrading.md](upgrading.md) says which.
   device reaches the machine on its own network only.
 - **A page is a program's**, and runs scripts that an agent wrote or a package brought.
   In the web view it can do no more than in a browser, and as in one it can reach other
-  servers on the machine that let it.
-- **While a page is on show on a computer or an iPhone**, other programs there can go to
-  its port as at the machine itself. An iPhone lets none run beside the app for long.
+  servers on the machine that let it. One from a file can read what is in its folder and
+  not hidden, and send it to the internet.
+- **While a page is on show**, other programs of the same user can go to its port as at
+  the machine itself, and on an iPhone other apps, which the system does not tell apart;
+  it lets none run beside the app for long.
 - **A device with control is a shell** on the hub's machine. Its login is to
   be kept like an SSH key, and a code while it is open.
 - **Each of the user's devices opens all their machines** and can add and remove

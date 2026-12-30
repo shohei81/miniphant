@@ -89,7 +89,7 @@ class PagesTest {
 
     @Test
     fun the_password_is_for_the_proxy_alone() {
-        val pass = ProxyPass(DoorProxy(40000u, "miniphant", "secret", realm = "Miniphant 7f3a"))
+        val pass = ProxyPass(DoorProxy(40000u, realm = "Miniphant 7f3a", user = "miniphant", password = "secret"))
         assertFalse(pass.asks("localhost", "Miniphant 7f3a"))
         assertFalse(pass.asks("127.0.0.1", "Miniphant"))
         assertFalse(pass.asks("127.0.0.1", null))

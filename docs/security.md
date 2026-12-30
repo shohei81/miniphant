@@ -35,10 +35,20 @@ networks your machine is on, not to the internet. [reach.md](reach.md#what-other
 says what others on such a network can see.
 
 While a page of an agent is on show in the app, this device listens too, on its own
-loopback only, where no other machine gets: the page is at the same port as at the
-machine it comes from. On Android, where other apps could go there, it is a proxy with a
-password that only the app knows. The ports close with the page, on Android ten minutes
-after it was last seen at the latest.
+loopback only, where no other machine gets. The ports close with the page. Who can go there
+meanwhile:
+
+- **On a Mac and on Linux** your own programs, as at the machine the page comes from.
+  Other users of the computer are turned away.
+- **On Android** nobody: it is a proxy with a password that only the app knows. It closes ten
+  minutes after the page was last seen at the latest.
+- **On an iPhone** other apps, if they run while Miniphant is in front. The system seldom
+  lets them, and tells nobody which app it is that connects. They see what the program
+  shows to anybody at the machine; the files of a session need a key, which they do not
+  have.
+- **A site of the internet** that you have open in a browser on the same device cannot
+  read a page, nor ask for anything in its own name. As at the machine itself, it can
+  have a picture or a script loaded from there without seeing the answer.
 
 ## A lost phone, a device you no longer want
 
@@ -62,7 +72,13 @@ answers on them. They can also leave out what an agent asks.
 - What programs serve on the loopback of a machine, only a device with control sees: they
   trust whoever is on the machine. Miniphant's own ports are left out.
 - A page runs in a web view apart from the app, without a camera, a microphone or a place,
-  and its cookies stay in the app. Its links to the internet open in your browser.
+  and its cookies stay in the app, those of each machine by themselves. Its links to the
+  internet open in your browser.
+- **A page can read** the other files of the session's folder, also those git ignores, and
+  send them to the internet if whoever wrote it wants that. It cannot read what is hidden,
+  such as `.env`, `.git` or `.ssh`, nor anything outside of the folder. When the session
+  works in your home folder, it reads only the folder it is in itself. So open HTML files
+  you do not know as you would run a program you do not know.
 
 ## The agents
 

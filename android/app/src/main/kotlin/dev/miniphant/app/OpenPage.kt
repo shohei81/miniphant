@@ -586,7 +586,8 @@ class OpenPage(private val app: MiniphantApp) : ViewModel() {
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (!request.isForMainFrame) return
             if (response.responseHeaders.orEmpty().none { (name, _) -> name.equals(OWN_ANSWER, ignoreCase = true) }) return
-            ended(if (response.statusCode == 404) State.Missing else State.Silent, request.url.toString())
+            // A file that is not there, or is not for a page; or nobody to ask.
+            ended(if (response.statusCode == 502) State.Silent else State.Missing, request.url.toString())
         }
 
         override fun onPageCommitVisible(view: WebView, url: String) {

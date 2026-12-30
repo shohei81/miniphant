@@ -269,7 +269,8 @@ async fn echoes(there: &str, size: usize) {
         .expect("it never ended")
         .unwrap();
     sends.await.unwrap();
-    let body = &all[b"HTTP/1.1 200 OK\r\n\r\n".len()..];
+    let head = all.windows(4).position(|end| end == b"\r\n\r\n").unwrap();
+    let body = &all[head + 4..];
     assert_eq!(body.len(), size);
     let whole = body
         .chunks(8192)
@@ -727,8 +728,8 @@ async fn html_files_are_served_with_all_that_is_beside_them_and_nothing_else() {
 
     // What was built names its files as if its folder were all there is.
     assert!(get("/assets/app.js").await.starts_with("HTTP/1.1 404"));
-    file("dist/index.html").await;
-    let script = get("/assets/app.js").await;
+    let built = site(&file("dist/index.html").await).await;
+    let script = built("/assets/app.js").await;
     assert!(
         script.contains("text/javascript") && script.ends_with("app()"),
         "{script}"
@@ -741,8 +742,7 @@ async fn html_files_are_served_with_all_that_is_beside_them_and_nothing_else() {
         "/link.html",
     ] {
         let refused = get(out).await;
-        assert!(refused.starts_with("HTTP/1.1 403"), "{out}: {refused}");
-        assert!(!refused.contains("secret\n") && !refused.ends_with("\r\n\r\nsecret"));
+        assert_eq!(answered(&refused), ("404", "Nothing is there."), "{out}");
     }
 
     // The agent changed it.
@@ -876,6 +876,7 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
         title: Some(title.into()),
         program: "serve.py".into(),
         session: session.cloned(),
+        silent: false,
     };
     assert_eq!(*of(one), served(one, "My & shop", Some(&first)));
     assert_eq!(of(two).session.as_ref(), Some(&second));
@@ -884,4 +885,356 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
     assert_eq!(own.iter().map(|page| page.port).collect::<Vec<_>>(), [one]);
     let nobody = phone.pages(Some("99".into())).await.unwrap();
     assert_eq!(nobody.unwrap_err().why, Some(Why::NoSession));
+}
+
+/// The body of an answer, and its status.
+fn answered(answer: &str) -> (&str, &str) {
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((answer, ""));
+    (head.split(' ').nth(1).unwrap_or(head), body)
+}
+
+/// The whole of the first page from `first` on, as a web view with its cookie
+/// has it.
+async fn site(first: &str) -> impl AsyncFn(&str) -> String + use<> {
+    let (_, cookie) = enter(first).await;
+    let first = first.to_owned();
+    async move |path: &str| get_with(&first, path, &cookie).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_from_a_file_reads_nothing_that_is_hidden() {
+    let home = Home::new("hidden");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let folder = home.project();
+    let write = |path: &str, text: &str| {
+        let path = home.user().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("proj/docs/index.html", "docs");
+    write("proj/docs/look.css", "a {}");
+    write("proj/.env", "SECRET");
+    write("proj/.git/config", "SECRET");
+    write("proj/docs/.cache/key", "SECRET");
+    write("proj/.well-known/app.json", "{}");
+    write(".ssh/id_ed25519", "SECRET");
+    write("other.txt", "SECRET");
+    write("deck/index.html", "deck");
+    write("deck/pictures/a.svg", "<svg/>");
+    write("alone.html", "alone");
+    write("alone.css", "b {}");
+    let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, folder.join(at)).unwrap();
+    link(".env", "data");
+    link(".git", "docs/history");
+    let session = shell(&phone, &folder).await;
+
+    let door = phone.page_door(DoorWay::Ports);
+    let file = async |session: &str, path: &str| door.file(session, path).await.unwrap().unwrap();
+    let get = site(&file(&session, "docs/index.html").await).await;
+    assert_eq!(answered(&get("/docs/look.css").await), ("200", "a {}"));
+    assert_eq!(answered(&get("/.well-known/app.json").await), ("200", "{}"));
+    // It does not even learn what is there.
+    let nothing = get("/none.txt").await;
+    assert_eq!(answered(&nothing).0, "404");
+    for hidden in [
+        "/.env",
+        "/%2eenv",
+        "/.git/config",
+        "/docs/.cache/key",
+        "/data",
+        "/docs/history/config",
+        "/.git",
+        "/../.ssh/id_ed25519",
+    ] {
+        assert_eq!(get(hidden).await, nothing, "{hidden}");
+    }
+    // What the user asks for himself is another matter.
+    let own = phone.download(session, ".env".into()).await;
+    assert_eq!(own.unwrap().unwrap(), b"SECRET");
+
+    // In the home folder there is all that he has.
+    let session = shell(&phone, &home.user()).await;
+    let get = site(&file(&session, "deck/index.html").await).await;
+    assert_eq!(
+        answered(&get("/deck/pictures/a.svg").await),
+        ("200", "<svg/>")
+    );
+    for outside in ["/other.txt", "/proj/docs/look.css", "/.ssh/id_ed25519"] {
+        assert_eq!(answered(&get(outside).await).0, "404", "{outside}");
+    }
+    let get = site(&file(&session, "alone.html").await).await;
+    assert_eq!(answered(&get("/alone.css").await), ("200", "b {}"));
+    for outside in [
+        "/deck/index.html",
+        "/proj/docs/look.css",
+        "/.ssh/id_ed25519",
+    ] {
+        assert_eq!(answered(&get(outside).await).0, "404", "{outside}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_from_a_file_is_one_of_the_folder() {
+    let home = Home::new("outside");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let secret = home.user().join("secret.html");
+    fs::write(&secret, "SECRET").unwrap();
+    let session = shell(&phone, &home.project()).await;
+    for way in [DoorWay::Ports, DoorWay::Proxy] {
+        let door = phone.page_door(way);
+        for path in [
+            secret.to_str().unwrap(),
+            "/x.html",
+            "../secret.html",
+            "a/../../secret.html",
+        ] {
+            let refused = door.file(&session, path).await.unwrap();
+            assert_eq!(refused.expect_err(path).why, Some(Why::Outside), "{path}");
+        }
+    }
+}
+
+/// What another user of this computer gets from there, as far as this one may
+/// be another: on GitHub's machines he may, and says so when not.
+fn as_another_user(address: &str, args: &[&str]) -> Option<String> {
+    let run = |program: &[&str]| {
+        let mut sudo = std::process::Command::new("sudo");
+        sudo.args(["-n", "-u", "nobody"]).args(program).output()
+    };
+    if !run(&["true"]).is_ok_and(|tried| tried.status.success()) {
+        eprintln!("not tried as another user: this one may not become him");
+        return None;
+    }
+    let mut curl = vec!["/usr/bin/curl", "-sS", "--max-time", "10", address];
+    curl.extend(args);
+    let got = run(&curl).unwrap();
+    Some(String::from_utf8_lossy(&got.stdout).into_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_user_of_the_computer_comes_through_no_door() {
+    let home = Home::new("others");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let server = Server::start().await;
+    fs::write(home.project().join("a.html"), "mine").unwrap();
+    let session = shell(&phone, &home.project()).await;
+    let door = phone.page_door(DoorWay::Ports);
+    let page = address(&door, &server.port.to_string()).await;
+    let file = door.file(&session, "a.html").await.unwrap().unwrap();
+    // The key is no use to him either.
+    for address in [&page, &file] {
+        if let Some(got) = as_another_user(address, &["-L", "-b", ""]) {
+            assert_eq!(got, "");
+        }
+    }
+    let proxied = phone.page_door(DoorWay::Proxy);
+    let proxy = proxied.proxy().unwrap();
+    let way = format!(
+        "http://{}:{}@127.0.0.1:{}",
+        proxy.user, proxy.password, proxy.port
+    );
+    let there = format!("http://localhost:{}/", server.port);
+    if let Some(got) = as_another_user(&there, &["--proxy", &way]) {
+        assert_eq!(got, "");
+    }
+    assert!(get(&page, "/own").await.contains("/own"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_of_the_internet_asks_nothing_of_a_page() {
+    let home = Home::new("origins");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let server = Server::start().await;
+    let door = phone.page_door(DoorWay::Ports);
+    let there = address(&door, &server.port.to_string()).await;
+    let proxied = phone.page_door(DoorWay::Proxy);
+    let proxy = proxied.proxy().unwrap();
+    let status = async |ask: &str, fields: &str| {
+        let (method, path) = ask.split_once(' ').unwrap();
+        let mut said = Vec::new();
+        for proxied in [false, true] {
+            let mut stream = if proxied {
+                let target = format!("http://localhost:{}{path}", server.port);
+                let ask = format!("{method} {target} HTTP/1.1\r\n{fields}\r\n");
+                through(proxy.port, Some(&proxy.password), &ask).await
+            } else {
+                let mut stream = TcpStream::connect(authority(&there)).await.unwrap();
+                let ask = format!("{method} {path} HTTP/1.1\r\n{fields}\r\n");
+                stream.write_all(ask.as_bytes()).await.unwrap();
+                stream
+            };
+            let mut start = [0; 12];
+            timeout(WAIT, stream.read_exact(&mut start))
+                .await
+                .unwrap()
+                .unwrap();
+            said.push(String::from_utf8_lossy(&start[9..]).into_owned());
+        }
+        assert_eq!(said[0], said[1], "{ask} with {fields}");
+        said.remove(0)
+    };
+    let ws = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    let host = "Host: localhost:5173\r\n";
+    for fields in [
+        "Host: localhost\r\n",
+        "Host: 127.0.0.1:5173\r\nOrigin: http://localhost:3000\r\n",
+        "Host: [::1]:5173\r\nOrigin: https://127.0.0.1\r\n",
+        "Host: shop.localhost\r\nOrigin: http://shop.localhost:5173\r\n",
+        "Host: localhost\r\nOrigin: null\r\n",
+    ] {
+        assert_eq!(status("GET /", fields).await, "200", "{fields}");
+    }
+    let own = format!("{host}Origin: http://localhost:5173\r\n");
+    assert_eq!(
+        status("POST /", &format!("{own}Content-Length: 0\r\n")).await,
+        "200"
+    );
+    assert_eq!(status("GET /ws", &format!("{own}{ws}")).await, "101");
+    assert_eq!(status("GET /ws", &format!("{host}{ws}")).await, "101");
+    for fields in [
+        // A name that leads to this device since a moment ago.
+        "Host: evil.example:5173\r\n",
+        "Host: localhost.evil.example\r\n",
+        "Host: localhost\r\nHost: evil.example\r\n",
+        "Host: localhost\r\nOrigin: https://evil.example\r\n",
+        "Host: localhost\r\nOrigin: http://localhost.evil.example\r\n",
+        "Host: localhost\r\nOrigin: file://\r\n",
+    ] {
+        assert_eq!(status("GET /", fields).await, "403", "{fields}");
+        assert_eq!(status("odd /", fields).await, "403", "{fields}");
+    }
+    let foreign = format!("{host}Origin: https://evil.example\r\n");
+    assert_eq!(
+        status("POST /", &format!("{foreign}Content-Length: 0\r\n")).await,
+        "403"
+    );
+    assert_eq!(status("GET /ws", &format!("{foreign}{ws}")).await, "403");
+    // A frame without an origin is anybody's.
+    let nobodys = format!("{host}Origin: null\r\n");
+    assert_eq!(
+        status("POST /", &format!("{nobodys}Content-Length: 0\r\n")).await,
+        "403"
+    );
+    assert_eq!(status("GET /ws", &format!("{nobodys}{ws}")).await, "403");
+
+    // A browser may ask more on the connection it has, for another site.
+    let mut stream = TcpStream::connect(authority(&there)).await.unwrap();
+    let first = "GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    stream.write_all(first.as_bytes()).await.unwrap();
+    let said = async {
+        let mut said = Vec::new();
+        while !String::from_utf8_lossy(&said).contains("Host: localhost") {
+            assert!(stream.read_buf(&mut said).await.unwrap() > 0);
+        }
+        let second = format!("POST /second HTTP/1.1\r\n{foreign}Content-Length: 0\r\n\r\n");
+        let _ = stream.write_all(second.as_bytes()).await;
+        let _ = stream.read_to_end(&mut said).await;
+        String::from_utf8_lossy(&said).into_owned()
+    };
+    let said = timeout(WAIT, said)
+        .await
+        .expect("the connection stays open");
+    assert!(
+        said.contains("Connection: close") && !said.contains("/second"),
+        "{said}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_of_the_files_is_for_no_page_of_localhost() {
+    let home = Home::new("cookies");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    for folder in ["a", "b"] {
+        fs::create_dir_all(home.project().join(folder)).unwrap();
+        fs::write(home.project().join(folder).join("index.html"), folder).unwrap();
+    }
+    let session = shell(&phone, &home.project()).await;
+    for way in [DoorWay::Ports, DoorWay::Proxy] {
+        let door = phone.page_door(way);
+        let file = async |path: &str| door.file(&session, path).await.unwrap().unwrap();
+        let first = file("a/index.html").await;
+        assert!(first.starts_with("http://127.0.0.1:"), "{first}");
+        // What one stores is not for the other.
+        assert_ne!(authority(&first), authority(&file("b/index.html").await));
+        assert_eq!(authority(&first), authority(&file("./a/index.html").await));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn those_that_only_connect_keep_nobody_out() {
+    let home = Home::new("idle");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let server = Server::start().await;
+    fs::write(home.project().join("a.html"), "mine").unwrap();
+    let session = shell(&phone, &home.project()).await;
+    let ports = phone.page_door(DoorWay::Ports);
+    let page = address(&ports, &server.port.to_string()).await;
+    let file = ports.file(&session, "a.html").await.unwrap().unwrap();
+    let proxied = phone.page_door(DoorWay::Proxy);
+    let proxy = proxied.proxy().unwrap();
+    let mut idle = Vec::new();
+    let at = format!("127.0.0.1:{}", proxy.port);
+    for at in [&at, authority(&page), authority(&file)] {
+        for n in 0..150 {
+            let mut stream = TcpStream::connect(at).await.unwrap();
+            // Some begin and do not go on, and some have no password.
+            if n % 3 == 1 {
+                let _ = stream.write_all(b"GET / HT").await;
+            } else if n % 3 == 2 && at.ends_with(&proxy.port.to_string()) {
+                let _ = stream
+                    .write_all(b"GET http://localhost/ HTTP/1.1\r\n\r\n")
+                    .await;
+            }
+            idle.push(stream);
+        }
+    }
+    let host = format!("localhost:{}", server.port);
+    let ask = format!("GET http://{host}/shop HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    let shown = read_all(through(proxy.port, Some(&proxy.password), &ask).await).await;
+    assert!(shown.contains("</title>/shop"), "{shown}");
+    assert!(get(&page, "/shop").await.contains("</title>/shop"));
+    let get = site(&file).await;
+    assert_eq!(answered(&get("/a.html").await), ("200", "mine"));
+    // And none of them stays.
+    let hang_up = async {
+        for stream in &mut idle {
+            while stream.read(&mut [0; 1024]).await.is_ok_and(|read| read > 0) {}
+        }
+    };
+    timeout(Duration::from_secs(20), hang_up)
+        .await
+        .expect("some wait for ever");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cannot_pass_for_the_proxy() {
+    let home = Home::new("realm");
+    let _hub = Hub::start(&home).await;
+    let phone = phone(&home, true).await;
+    let mut realms = Vec::new();
+    for _ in 0..2 {
+        let door = phone.page_door(DoorWay::Proxy);
+        let port = door.proxy().unwrap().port;
+        let mut stream = through(port, None, "GET http://localhost/ HTTP/1.1\r\n\r\n").await;
+        let mut said = Vec::new();
+        while !said.ends_with(b"\r\n\r\n") {
+            said.push(stream.read_u8().await.unwrap());
+        }
+        let said = String::from_utf8(said).unwrap();
+        let realm = said
+            .split("realm=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        realms.push(realm.to_owned());
+    }
+    assert_ne!(realms[0], realms[1], "a page can know it");
 }
