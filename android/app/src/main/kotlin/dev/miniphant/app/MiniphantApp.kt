@@ -8,7 +8,9 @@ import android.net.Network
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.speak
 
@@ -52,6 +54,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var sshShells: SshShells
         private set
+    lateinit var pageStores: PageStores
+        private set
     val log = ConnectionLog()
 
     /** What the core was told to speak. */
@@ -76,6 +80,10 @@ class MiniphantApp : Application() {
         questions = Questions(hubs::question, hubs::answer, scope)
         notifier = Notifier(speaking, hubs, habits, scope)
         newVersions = newVersions(this)
+        pageStores = PageStores(this)
+        scope.launch(Dispatchers.Main) {
+            hubs.machines.map { machines -> machines.mapTo(HashSet()) { it.id } }.distinctUntilChanged().collect(pageStores::keepOnly)
+        }
         scope.launch {
             hubs.machines.collect { machines ->
                 notifier.machinesChanged(machines)

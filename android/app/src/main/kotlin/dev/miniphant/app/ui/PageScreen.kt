@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -242,6 +243,7 @@ fun PageScreen(page: OpenPage, drafts: Drafts, session: SessionOf, ways: PageWay
         }
     }
     page.asks?.let { Asked(it, place, page::answer) }
+    if (page.signIns.isNotEmpty()) SignIn(place, page::signIn)
 }
 
 /** What stands in the page's place while there is none. */
@@ -359,6 +361,26 @@ private fun Asked(asks: PageAsks, place: PagePlace, onAnswer: (Boolean, String) 
         },
         content = if (asks.given == null) null else ({ PlainField(text, { text = it }, stringResource(R.string.own_answer_hint)) }),
     )
+}
+
+/** A page's server asks who the user is. */
+@Composable
+private fun SignIn(place: PagePlace, onAnswer: (name: String?, password: String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val password = remember { TextFieldState() }
+    Sheet(
+        title = stringResource(R.string.page_sign_in, place.short.substringBefore('/')),
+        onDismiss = { onAnswer(null, "") },
+        buttons = {
+            PillButton(stringResource(R.string.cancel), { onAnswer(null, "") }, Modifier.weight(1f))
+            PillButton(stringResource(R.string.ssh_sign_in), { onAnswer(name, password.text.toString()) }, Modifier.weight(1f), kind = ButtonKind.Primary)
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
+            Field(name, { name = it }, stringResource(R.string.ssh_user))
+            SecretField(password, stringResource(R.string.ssh_password))
+        }
+    }
 }
 
 /** Opens the system's picker when the page asks for a file. It is always there, as the answer may come to another activity than asked. */

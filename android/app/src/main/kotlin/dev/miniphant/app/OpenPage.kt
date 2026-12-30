@@ -1,7 +1,6 @@
 package dev.miniphant.app
 
 import android.annotation.SuppressLint
-import android.app.Application
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
@@ -21,6 +20,7 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerController
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -35,10 +35,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.webkit.Profile
-import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.ScriptHandler
@@ -119,6 +117,14 @@ class PageAsks(val says: String, val given: String?, val choice: Boolean, privat
     }
 }
 
+/** A page asks who the user is, as its server wants it: a name and a password. */
+class PageSignIn(private val host: String, private val realm: String?, private val handler: HttpAuthHandler) {
+    fun asksLike(other: PageSignIn) = host == other.host && realm == other.realm
+
+    /** Without a [name] it is not said. */
+    fun answer(name: String?, password: String = "") = if (name == null) handler.cancel() else handler.proceed(name, password)
+}
+
 /** The files a page asks for: of which [types], and whether it takes [several]. */
 class PageWants(val types: Array<String>, val several: Boolean)
 
@@ -128,7 +134,7 @@ class PageWants(val types: Array<String>, val several: Boolean)
  * turned shows what it showed, with what was typed into it. While no page is
  * open there is neither a way nor a web view.
  */
-class OpenPage(app: Application) : AndroidViewModel(app) {
+class OpenPage(private val app: MiniphantApp) : ViewModel() {
     enum class State {
         Loading,
         Shown,
@@ -149,7 +155,8 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     /** The way to a machine: open as long as [held] is. */
     private class Door(val held: PageDoor, val pass: ProxyPass)
 
-    private val hubs = (app as MiniphantApp).hubs
+    private val hubs = app.hubs
+    private val stores = app.pageStores
     private val proxies get() = ProxyController.getInstance()
 
     var session by mutableStateOf<SessionKey?>(null)
@@ -179,12 +186,15 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     var wants by mutableStateOf<PageWants?>(null)
         private set
 
+    /** Parts of a page may ask at the same time. */
+    var signIns by mutableStateOf(emptyList<PageSignIn>())
+        private set
+
     /** The package that shows pages on this phone, and its name, for one that is [State.Outdated]. */
     val shower: Pair<String, String>
         get() {
-            val context = getApplication<Application>()
-            val found = WebViewCompat.getCurrentWebViewPackage(context)
-            val name = found?.applicationInfo?.loadLabel(context.packageManager)?.toString()
+            val found = WebViewCompat.getCurrentWebViewPackage(app)
+            val name = found?.applicationInfo?.loadLabel(app.packageManager)?.toString()
             return (found?.packageName ?: "com.google.android.webview") to (name ?: "Android System WebView")
         }
 
@@ -192,6 +202,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     private var door: Door? = null
     private var context: MutableContextWrapper? = null
     private var wide: ScriptHandler? = null
+    private var workers: ServiceWorkerController? = null
 
     /** The ports the session's files had. */
     private val files = HashSet<Int>()
@@ -252,6 +263,9 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         drop()
         val was = door ?: return
         door = null
+        // They may outlive the page for a while.
+        workers?.serviceWorkerWebSettings?.blockNetworkLoads = true
+        workers = null
         proxies.clearProxyOverride(Runnable::run) {}
         was.held.destroy()
     }
@@ -260,6 +274,8 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         val was = web ?: return
         asks?.answer(yes = false)
         asks = null
+        signIns.forEach { it.answer(name = null) }
+        signIns = emptyList()
         picked(null)
         wants = null
         web = null
@@ -288,7 +304,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         val web = web ?: return
         if (web.parent !== frame) return
         frame.removeView(web)
-        context?.baseContext = getApplication()
+        context?.baseContext = app
     }
 
     fun reload() {
@@ -352,6 +368,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
             is PagePlace.InFile -> door.held.file(of.sessionId, place.path).also { files += ownPort(it) ?: return State.Silent } + place.rest
         }
         val web = web ?: make(of.machineId).also { web = it }
+        workers?.serviceWorkerWebSettings?.blockNetworkLoads = false
         val coming = CompletableDeferred<State>()
         comes = coming
         door.pass.loads()
@@ -367,7 +384,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
 
     /** Whether the phone's web view can have a proxy for the machine's addresses alone. */
     private fun canLead(): Boolean =
-        WebViewCompat.getCurrentWebViewPackage(getApplication()) != null &&
+        WebViewCompat.getCurrentWebViewPackage(app) != null &&
             WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)
 
@@ -422,18 +439,11 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun make(machineId: String): WebView {
-        val wrapper = MutableContextWrapper(getApplication())
+    private suspend fun make(machineId: String): WebView {
+        val wrapper = MutableContextWrapper(app)
         context = wrapper
         val web = WebView(wrapper)
-        // What pages of one machine keep is not for those of another, though all of them are at localhost.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            WebViewCompat.setProfile(web, machineId)
-            used += machineId
-            val machines = hubs.machines.value.map { it.id }
-            val profiles = ProfileStore.getInstance()
-            for (gone in profiles.allProfileNames - machines.toSet() - used - Profile.DEFAULT_PROFILE_NAME) profiles.deleteProfile(gone)
-        }
+        workers = stores.give(web, machineId)
         web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         web.webViewClient = Visits()
         web.webChromeClient = Chrome()
@@ -455,7 +465,7 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
 
     /** As on a phone, or as on a computer. */
     private fun dress(web: WebView) {
-        val phone = WebSettings.getDefaultUserAgent(getApplication())
+        val phone = WebSettings.getDefaultUserAgent(app)
         web.settings.userAgentString = if (computer) computerAgent(phone) else phone
         if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
             val about = UserAgentMetadata.Builder(WebSettingsCompat.getUserAgentMetadata(web.settings)).setMobile(!computer)
@@ -505,6 +515,14 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
         answeredAt = System.currentTimeMillis()
     }
 
+    /** Answers the first of [signIns], and those that ask the same; null for nobody. */
+    fun signIn(name: String?, password: String = "") {
+        val first = signIns.firstOrNull() ?: return
+        val (same, others) = signIns.partition(first::asksLike)
+        signIns = others
+        same.forEach { it.answer(name, password) }
+    }
+
     /** The system's picker is on its way. */
     fun asked() {
         wants = null
@@ -549,7 +567,12 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
 
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String?) {
             val pass = door?.pass
-            if (pass != null && pass.asks(host)) handler.proceed(pass.proxy.user, pass.proxy.password) else handler.cancel()
+            when {
+                pass != null && pass.asks(host, realm) -> handler.proceed(pass.proxy.user, pass.proxy.password)
+                // The proxy again: it does not take what it was given, or a page has learned how it asks.
+                pass != null && realm == pass.proxy.realm -> handler.cancel()
+                else -> signIns += PageSignIn(host, realm, handler)
+            }
         }
 
         /** What a program of the machine has is one it made itself. */
@@ -633,9 +656,6 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
-        /** The machines whose profile was used since the app started: those cannot be deleted. */
-        val used = HashSet<String>()
-
         /** The types a file field takes, which may be written as endings: `.pdf`. */
         fun typesOf(accepts: Array<String>): Array<String> {
             val types = accepts.flatMap { it.split(',') }.map(String::trim).mapNotNull {

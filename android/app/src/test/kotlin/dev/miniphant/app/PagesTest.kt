@@ -89,17 +89,19 @@ class PagesTest {
 
     @Test
     fun the_password_is_for_the_proxy_alone() {
-        val pass = ProxyPass(DoorProxy(40000u, "miniphant", "secret"))
-        assertFalse(pass.asks("localhost"))
-        assertTrue(pass.asks("127.0.0.1"))
-        // The page behind it asks in the same words, before or after it is there.
-        assertFalse(pass.asks("127.0.0.1"))
+        val pass = ProxyPass(DoorProxy(40000u, "miniphant", "secret", realm = "Miniphant 7f3a"))
+        assertFalse(pass.asks("localhost", "Miniphant 7f3a"))
+        assertFalse(pass.asks("127.0.0.1", "Miniphant"))
+        assertFalse(pass.asks("127.0.0.1", null))
+        assertTrue(pass.asks("127.0.0.1", "Miniphant 7f3a"))
+        // A page behind it that has learned the realm, before or after it is there.
+        assertFalse(pass.asks("127.0.0.1", "Miniphant 7f3a"))
         // What was asked for the first time was given up.
         pass.loads()
-        assertTrue(pass.asks("127.0.0.1"))
+        assertTrue(pass.asks("127.0.0.1", "Miniphant 7f3a"))
         pass.through()
         pass.loads()
-        assertFalse(pass.asks("127.0.0.1"))
+        assertFalse(pass.asks("127.0.0.1", "Miniphant 7f3a"))
     }
 
     @Test

@@ -27,6 +27,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.miniphant.app.ui.App
 import dev.miniphant.app.ui.LocalLocked
 import dev.miniphant.app.ui.LockScreen
@@ -43,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private var requested by mutableStateOf<Request?>(null)
 
     /** Lives on when Android makes the activity anew, as on a phone that is unfolded. */
-    private val page by viewModels<OpenPage>()
+    private val page by viewModels<OpenPage> { viewModelFactory { initializer { OpenPage(application as MiniphantApp) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

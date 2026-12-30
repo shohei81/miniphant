@@ -171,9 +171,10 @@ fun retryPause(tried: Int): Long = if (tried < SOON) 2_000 else 10_000
 private const val SOON = 30
 
 /**
- * Knows when the proxy asks for its password. A page at `127.0.0.1` can ask in
- * the same words, and Android does not say who does: but the proxy asks before
- * anything comes through it, and only once.
+ * Knows when the proxy asks for its password. A page at `127.0.0.1` can ask, too,
+ * and Android does not say which of the two does. The proxy asks in words that
+ * are new each time and that no page knows; and before anything comes through
+ * it, and only once, should one have learned them.
  */
 class ProxyPass(val proxy: DoorProxy) {
     private var asked = false
@@ -189,9 +190,9 @@ class ProxyPass(val proxy: DoorProxy) {
         through = true
     }
 
-    /** Whether it is the proxy that asks at [host] now. */
-    fun asks(host: String): Boolean {
-        if (asked || through || host != HOST) return false
+    /** Whether it is the proxy that asks at [host] now, for [realm]. */
+    fun asks(host: String, realm: String?): Boolean {
+        if (asked || through || host != HOST || realm != proxy.realm) return false
         asked = true
         return true
     }
