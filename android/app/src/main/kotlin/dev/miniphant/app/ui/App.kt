@@ -330,7 +330,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 ),
             )
 
-            is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+            is Screen.Diagnostics -> DiagnosticsScreen(hubs, app.notifier, app.outages, machines.find { it.id == screen.id }, onBack = { leave() })
 
             is Screen.Anywhere -> AnywhereScreen(hubs, app.networks, machines.find { it.id == screen.id }, onBack = { leave() })
 

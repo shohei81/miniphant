@@ -578,7 +578,8 @@ for *Connection*, where it can be switched off; the service and the questions go
 without it. Swiped away, it stays away until the app was opened and left again. There
 is no public way without the service: Android keeps an app that belongs to a device
 running (`CompanionDeviceManager`), but lets only apps built into the phone say
-themselves that the device is there.
+themselves that the device is there. The diagnostics of a machine say what holds the
+connection, and when there was none in the last day.
 
 **iOS** notifies only while the app runs. There is no push for either: only a
 server that holds this project's keys at Apple and Google could send one, and

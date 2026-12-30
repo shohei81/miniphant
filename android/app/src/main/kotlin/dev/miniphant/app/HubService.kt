@@ -13,6 +13,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -46,6 +49,7 @@ class HubService : Service() {
             }
             throw e
         }
+        running.value = true
         scope.launch {
             val manager = NotificationManagerCompat.from(this@HubService)
             var shown: Shown? = null
@@ -81,6 +85,7 @@ class HubService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        running.value = false
         super.onDestroy()
     }
 
@@ -89,6 +94,11 @@ class HubService : Service() {
         // untagged id keeps the two apart.
         private const val NOTIFICATION_ID = 2
         private const val SWIPED = "swiped"
+
+        private val running = MutableStateFlow(false)
+
+        /** Whether it holds the connections now. */
+        val runs: StateFlow<Boolean> = running.asStateFlow()
 
         /** Tells the service that its notification was swiped away. */
         fun swiped(context: Context): PendingIntent =

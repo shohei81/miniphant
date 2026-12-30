@@ -131,6 +131,13 @@
     <string name="connection_shown_hint">質問がすぐに届くように、Miniphantはバックグラウンドで接続を保ちます。その間、Androidが通知を表示します。隠すには、開いた画面で「接続」をオフにし、「回答待ち」はオンのままにしてください。</string>
     <string name="connection_hidden_hint">質問がすぐに届くように、Miniphantはバックグラウンドで接続を保ちます。</string>
     <string name="waiting_off">Androidの設定で「回答待ち」をオンにすると、エージェントからの質問が届きます。</string>
+    <string name="background">バックグラウンド</string>
+    <string name="held_shown">サービスで接続、通知は表示</string>
+    <string name="held_hidden">サービスで接続、通知は非表示</string>
+    <string name="held_by_job">サービスなし、約15分ごとに接続</string>
+    <string name="outages">過去24時間に接続していなかった時間:</string>
+    <string name="outages_none">この端末の記録では、過去24時間ずっと接続</string>
+    <string name="outage_now">現在</string>
     <string name="notification_blocked_title">%1$sがあなたを待っています</string>
     <string name="notification_finished_title">%1$sが完了しました</string>
     <plurals name="notification_waiting">

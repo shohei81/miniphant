@@ -46,6 +46,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var newVersions: NewVersions
         private set
+    lateinit var outages: Outages
+        private set
     lateinit var networks: Networks
         private set
     lateinit var shells: Shells
@@ -76,11 +78,13 @@ class MiniphantApp : Application() {
         questions = Questions(hubs::question, hubs::answer, scope)
         notifier = Notifier(speaking, hubs, habits, scope)
         newVersions = newVersions(this)
+        outages = Outages(getSharedPreferences("outages", MODE_PRIVATE), lastEnd())
         scope.launch {
             hubs.machines.collect { machines ->
                 notifier.machinesChanged(machines)
                 questions.machinesChanged(machines)
                 newVersions.machinesChanged(machines)
+                outages.machinesChanged(machines)
             }
         }
         scope.launch {

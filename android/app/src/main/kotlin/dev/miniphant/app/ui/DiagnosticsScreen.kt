@@ -1,5 +1,7 @@
 package dev.miniphant.app.ui
 
+import android.content.res.Resources
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -21,10 +23,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.HubRepository
+import dev.miniphant.app.HubService
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NotificationKind
+import dev.miniphant.app.Notifier
+import dev.miniphant.app.Outage
+import dev.miniphant.app.Outages
 import dev.miniphant.app.R
 import dev.miniphant.app.describeStatus
+import dev.miniphant.app.language
 import dev.miniphant.app.state
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.diagnosisText
 
@@ -33,7 +43,7 @@ private const val AGAIN_MILLIS = 5_000L
 
 /** What this phone and the machine know of what may be wrong between them and in its sessions, as one text to send along. */
 @Composable
-fun DiagnosticsScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit) {
+fun DiagnosticsScreen(hubs: HubRepository, notifier: Notifier, outages: Outages, machine: MachineState?, onBack: () -> Unit) {
     if (machine == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -41,10 +51,11 @@ fun DiagnosticsScreen(hubs: HubRepository, machine: MachineState?, onBack: () ->
     val japanese = isJapanese()
     var text by remember(machine.id) { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val resources = LocalResources.current
     LaunchedEffect(machine.id, machine.on, machine.status, japanese) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             do {
-                text = hubs.diagnose(machine.id)?.let { diagnosisText(it, japanese) }
+                text = hubs.diagnose(machine.id)?.let { diagnosisText(it, japanese).trimEnd() + "\n\n" + resources.background(notifier, outages.of(machine.id)) }
                 delay(AGAIN_MILLIS)
             } while (text != null)
         }
@@ -70,4 +81,21 @@ fun DiagnosticsScreen(hubs: HubRepository, machine: MachineState?, onBack: () ->
             }
         }
     }
+}
+
+/** What keeps the app connected while nobody looks at it, and when the machine was not connected in the last day. */
+private fun Resources.background(notifier: Notifier, outages: List<Outage>): String {
+    val held = when {
+        !HubService.runs.value -> R.string.held_by_job
+        notifier.allowed(NotificationKind.Connection) -> R.string.held_shown
+        else -> R.string.held_hidden
+    }
+    val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, language)
+    val times = outages.map { outage ->
+        val lasted = DateUtils.formatElapsedTime(((outage.to ?: System.currentTimeMillis()) - outage.from) / 1000)
+        val to = outage.to?.let { format.format(Date(it)) } ?: getString(R.string.outage_now)
+        listOfNotNull("    ${format.format(Date(outage.from))} – $to", lasted, outage.why).joinToString("  ")
+    }
+    val away = "  " + getString(if (times.isEmpty()) R.string.outages_none else R.string.outages)
+    return (listOf(getString(R.string.background), "  " + getString(held), away) + times).joinToString("\n")
 }
