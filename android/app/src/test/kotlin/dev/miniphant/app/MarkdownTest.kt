@@ -41,7 +41,7 @@ class MarkdownTest {
     @Test
     fun an_html_file_is_a_link_and_other_files_are_named() {
         assertEquals(
-            listOf(paragraph(Inline.Link(listOf(text("the slides")), "out/slides.html#3"), text(" from the notes"))),
+            listOf(paragraph(Inline.Link(listOf(text("the slides")), "out/slides.html#3"), text(" from "), text("the notes"))),
             Markdown.parse("[the slides](out/slides.html#3) from [the notes](notes.md)"),
         )
     }
