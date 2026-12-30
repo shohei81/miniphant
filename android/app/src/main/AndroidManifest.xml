@@ -17,8 +17,8 @@
          for apps holding one of a few connectivity permissions; this is the
          one that applies to devices reached over the network. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- Keeps the job that catches up with the machines scheduled after the
-         phone restarts. -->
+    <!-- To connect again after the phone restarted, and to keep the job that
+         catches up with the machines scheduled. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Scanning is optional: a link can also be pasted. -->
@@ -65,10 +65,11 @@
             android:exported="false" />
 
         <receiver
-            android:name=".ReplacedReceiver"
+            android:name=".StartReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

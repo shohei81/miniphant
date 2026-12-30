@@ -4,12 +4,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** The first thing a new version does: it goes on with what the old one did, and leads back whoever asked for it. */
-class ReplacedReceiver : BroadcastReceiver() {
+/**
+ * Connects again after the phone restarted and after an update of the app,
+ * which Android both lets an app start its service for. A new version also
+ * leads back whoever asked for it. An app the user stopped in Android's
+ * settings hears of neither.
+ */
+class StartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        if (!replaced && intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val app = context.applicationContext as MiniphantApp
-        if (app.habits.updateAsked.value != null) {
+        if (replaced && app.habits.updateAsked.value != null) {
             app.habits.updateAsked.value = null
             app.notifier.updated()
         }
