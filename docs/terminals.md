@@ -84,8 +84,9 @@ The file also says which host it is about: its process, when that started, and
 which start of the computer it was. As long as that host lives, it is what counts,
 and a session it has not got any more is over, whoever saw it end. Closing a
 session takes it out of the file before its programs are ended, and so does
-`mphd terminals stop` with all of them. An agent that ends is written down as gone
-only after two seconds, as a computer that shuts down ends agents, too.
+`mphd terminals stop` with all of them. An agent that ends, and a session that ends
+because its programs did, are written down as gone only after two seconds, as a
+computer that shuts down ends programs, too, and maybe before the hub.
 
 | | |
 | --- | --- |
