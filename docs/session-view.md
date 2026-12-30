@@ -660,7 +660,7 @@ shows it for something the user asked for or touched.
 
 On Android an address of the machine's loopback in a text, or an HTML file of the session's
 folder, opens as a page in a web view, whose way to the machine is a proxy with a
-password on this phone ([design.md](design.md)). There is one page at a time, with one
+password on this phone ([design.md](design.md#pages)). There is one page at a time, with one
 web view. It outlives a phone that is turned or unfolded. Out of sight it waits
 for ten minutes as it was left, with the way still open, then both end, and it loads again at the same
 address when it is seen again. When it is closed they end at once. Pages of different

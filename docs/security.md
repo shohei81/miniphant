@@ -37,7 +37,8 @@ says what others on such a network can see.
 While a page of an agent is on show in the app, this device listens too, on its own
 loopback only, where no other machine gets: the page is at the same port as at the
 machine it comes from. On Android, where other apps could go there, it is a proxy with a
-password that only the app knows. The ports close with the page.
+password that only the app knows. The ports close with the page, on Android ten minutes
+after it was last seen at the latest.
 
 ## A lost phone, a device you no longer want
 
