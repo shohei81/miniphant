@@ -31,6 +31,7 @@ fn served(port: u16, title: Option<&str>, session: Option<&str>) -> Page {
         title: title.map(Into::into),
         program: "vite".into(),
         session: session.map(Into::into),
+        silent: false,
     }
 }
 
@@ -623,6 +624,10 @@ fn a_conversation_says_what_is_served_for_it() {
     let pages = vec![
         served(5173, Some("Shop"), Some("1")),
         served(6006, None, Some("1")),
+        Page {
+            silent: true,
+            ..served(5432, None, Some("1"))
+        },
     ];
     app.desk.set_pages("m1", Some("1"), pages);
     assert_eq!(app.window().served.unwrap(), "Shop and 1 more");

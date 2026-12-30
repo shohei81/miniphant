@@ -652,13 +652,16 @@ impl Desk {
             machine: machine.into(),
             session: session.into(),
         };
+        // One that says nothing may be no page: only the list has it, at the end.
+        let is_heard = |page: &Page| !page.silent;
         match session {
             Some(session) => {
-                self.served.insert(of(session), pages);
+                let heard = pages.into_iter().filter(is_heard).collect();
+                self.served.insert(of(session), heard);
             }
             None => {
                 self.served.retain(|of, _| of.machine != machine);
-                for page in &pages {
+                for page in pages.iter().filter(|page| is_heard(page)) {
                     if let Some(session) = &page.session {
                         let its = self.served.entry(of(session)).or_default();
                         its.push(page.clone());
@@ -787,7 +790,8 @@ impl Desk {
             self.tr("Other sessions", "ほかのセッション"),
         );
         let served = list.served.iter().flatten();
-        for page in served {
+        let (silent, heard): (Vec<_>, Vec<_>) = served.partition(|page| page.silent);
+        for page in heard.into_iter().chain(silent) {
             let is_own = page.session.as_deref() == Some(list.session.main());
             let of = page
                 .session
