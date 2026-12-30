@@ -78,7 +78,10 @@ fn only_what_another_host_held_comes_back() {
 #[test]
 fn what_a_hub_that_writes_nothing_left_is_not_opened_beside_it() {
     let mut state = three();
-    finds(&mut state, mark(200, "monday"), &[8]);
+    // They were on their way back then.
+    finds(&mut state, mark(200, "monday"), &[]);
+    assert_eq!(state.away().len(), 3);
+    finds(&mut state, mark(300, "monday"), &[8]);
     assert!(state.all.is_empty() && state.report.is_none());
 }
 

@@ -2637,6 +2637,8 @@ pub(crate) mod tests {
             .expect("the session ends")
             .unwrap();
         assert!(terminals.keys(&id, &["enter".to_owned()], None).is_err());
+        // Nothing is written in the folder once that is.
+        terminals.rest().await;
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -2838,6 +2840,7 @@ done
         };
         let forgotten = timeout(WAIT, forgotten).await;
         forgotten.expect("the terminal keeps it");
+        terminals.rest().await;
         std::fs::remove_dir_all(home).unwrap();
     }
 
