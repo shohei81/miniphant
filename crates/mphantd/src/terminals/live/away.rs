@@ -239,9 +239,13 @@ impl Live {
             (Some(agent), ..) => (
                 agent.name(),
                 agent.conversation_id().map(str::to_owned),
-                agent.vim,
+                agent.vim || agent.in_vim,
             ),
-            (None, Some(noted), _) => (noted.name.as_str(), self.owns(), noted.vim),
+            (None, Some(noted), _) => (
+                noted.name.as_str(),
+                self.owns(),
+                noted.vim || known.is_some_and(|known| known.vim),
+            ),
             (None, None, Some((name, id))) => (name.as_str(), id.clone(), false),
             (None, None, None) => {
                 return Some(Again {

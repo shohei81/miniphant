@@ -101,10 +101,21 @@ const WRAPPERS: &[&str] = &[
 const DEPTH: usize = 4;
 
 /// The model and effort the agent `running` was started with, as far as its
-/// command line says.
-pub(crate) fn given(running: Running) -> Uses {
+/// command line says, and whether the hub had it start in its Vim mode.
+pub(crate) fn given(running: Running) -> (Uses, bool) {
     let args = system::args(running.pid).unwrap_or_default();
-    uses::given(running.agent.name, &args)
+    (uses::given(running.agent.name, &args), in_vim(&args))
+}
+
+/// The setting, and the files with it, that have a harness start in its Vim mode.
+const CODEX_VIM: &str = "tui.vim_mode_default=true";
+const CLAUDE_VIM: &str = "claude-vim.json";
+const OMP_VIM: &str = "omp-vim.yml";
+const AGY_VIM: &str = "agy-vim.json";
+
+fn in_vim(args: &[String]) -> bool {
+    let all = [CODEX_VIM, CLAUDE_VIM, OMP_VIM, AGY_VIM];
+    args.iter().any(|arg| all.contains(&base(arg)))
 }
 
 /// Whether the process `pid` still is an agent, and did not end or become
@@ -442,11 +453,7 @@ pub(crate) fn start(
             if vim {
                 settings["editorMode"] = "vim".into();
             }
-            let path = dir.join(if vim {
-                "claude-vim.json"
-            } else {
-                "claude.json"
-            });
+            let path = dir.join(if vim { CLAUDE_VIM } else { "claude.json" });
             store::write_private(&path, settings.to_string().as_bytes())?;
             give(
                 &mut command,
@@ -457,7 +464,7 @@ pub(crate) fn start(
         }
         "omp" => {
             if vim {
-                let path = dir.join("omp-vim.yml");
+                let path = dir.join(OMP_VIM);
                 store::write_private(&path, b"tui:\n  vimMode: true\n")?;
                 give(
                     &mut command,
@@ -469,7 +476,7 @@ pub(crate) fn start(
             give(&mut command, "-e", EXTENSION, writes("omp", dir, cli)?);
         }
         "pi" => give(&mut command, "-e", EXTENSION, writes("pi", dir, cli)?),
-        "codex" if vim => command.push_str(" -c tui.vim_mode_default=true"),
+        "codex" if vim => command.push_str(&format!(" -c {CODEX_VIM}")),
         "agy" => {
             // These count over the user's own, and are never saved. A server
             // that several share would have the conversation instead of the
@@ -479,7 +486,7 @@ pub(crate) fn start(
                 settings["editorMode"] = "vim".into();
                 settings["vimInsertFirst"] = true.into();
             }
-            let path = dir.join(if vim { "agy-vim.json" } else { "agy.json" });
+            let path = dir.join(if vim { AGY_VIM } else { "agy.json" });
             store::write_private(&path, settings.to_string().as_bytes())?;
             give(
                 &mut command,
@@ -1431,6 +1438,21 @@ exit
         );
         assert!(start("codex", true).argv[4].starts_with("codex -c tui.vim_mode_default=true;"));
         assert!(start("codex", false).argv[4].starts_with("codex;"));
+        // Any hub sees at the process how it was started.
+        let runs = |start: Start| {
+            let mut line = start.argv[4].replace(';', " ");
+            for (name, value) in &start.env {
+                line = line.replace(&format!("\"${name}\""), value);
+            }
+            let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            in_vim(&args)
+        };
+        for name in ["claude", "codex", "omp", "agy"] {
+            assert!(
+                runs(start(name, true)) && !runs(start(name, false)),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

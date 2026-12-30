@@ -170,6 +170,8 @@ pub(super) struct Agent {
     tty: Option<String>,
     /// Its Vim mode was seen to be on.
     vim: bool,
+    /// The hub had it start in that.
+    in_vim: bool,
     /// The model it uses, as it said last.
     model: Option<String>,
     /// What it uses, as a device is told.
@@ -239,6 +241,7 @@ pub(super) fn millis(time: SystemTime) -> u64 {
 impl Agent {
     fn new(running: agents::Running, watched: bool) -> Option<Self> {
         let process = agents::process(running.pid)?;
+        let (uses, in_vim) = agents::given(running);
         Some(Self {
             known: running.agent,
             pid: running.pid,
@@ -246,8 +249,9 @@ impl Agent {
             seen: (Instant::now(), process.age()),
             tty: process.tty,
             vim: false,
+            in_vim,
             model: None,
-            using: Using::new(agents::given(running), millis(process.started)),
+            using: Using::new(uses, millis(process.started)),
             watch: None,
             read: None,
             repeats: false,

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use mphant_protocol::returned::NotBackWhy;
 use mphant_protocol::{
-    Command, NewSession, Returned, Role, ServerMessage, Session, SessionStatus, Why,
+    Command, NewSession, Returned, Role, ServerMessage, Session, SessionStatus, Viewport, Why,
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -692,6 +692,59 @@ async fn a_hub_that_is_killed_while_they_come_back_leaves_that_to_the_next() {
     assert_eq!((what.back, &what.cut), (6, &vec!["p0".to_owned()]));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_comes_back_as_it_was_started_whichever_hub_did_that() {
+    let home = Home::new("as-started");
+    fs::write(home.user().join("signed-in"), "").unwrap();
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let starts = Command::NewSession(NewSession {
+        cwd: home.project().to_str().unwrap().into(),
+        harness: Some("claude".into()),
+        model: Some("opus".into()),
+        effort: Some("high".into()),
+        vim: true,
+        text: Some("hello".into()),
+        viewport: Some(Viewport {
+            dark: false,
+            ..viewport(80, 24)
+        }),
+        ..NewSession::default()
+    });
+    let ServerMessage::SessionOpened { session, .. } = laptop.ask(starts).await else {
+        panic!("it did not start");
+    };
+    until_written(&home, |now| of(now, &session)["said"] == true).await;
+    drop((laptop, hub));
+
+    // The next hub only finds it running.
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let there = |d: &Device| is_back(d, &session);
+    laptop.until("the session", there).await;
+    laptop
+        .done(Command::RenameSession {
+            session: session.clone(),
+            name: Some("Site".into()),
+        })
+        .await;
+    until_written(&home, |now| of(now, &session)["name"] == "Site").await;
+    drop(laptop);
+    cut_power(&home, hub).await;
+
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    laptop.until("the session", |d| is_back(d, &session)).await;
+    let with = fs::read_to_string(home.user().join("started-with")).unwrap();
+    for part in ["--resume ", "claude-vim.json", "--model opus --effort high"] {
+        assert!(with.contains(part), "{with}");
+    }
+    until_written(&home, |now| {
+        of(now, &session)["light"] == true && of(now, &session)["vim"] == true
+    })
+    .await;
+}
+
 /// Kills the host as often as a file says, from where the stand-in runs.
 const KILLER: &str = r#"case "$1" in --version | auth | -p) exec "$HOME/real/claude" "$@" ;; esac
 echo "$2" >>"$HOME/asked-for"
@@ -830,8 +883,8 @@ async fn a_hub_starts_whatever_stands_where_the_sessions_were_written() {
     let path = home.0.join("terminals/sessions.json");
     let whole = on_disk.to_string();
     let mut later = on_disk.clone();
+    // It may mean something else by the same words.
     later["version"] = json!(2);
-    later["sessions"] = json!({ "by": "another way" });
     for text in [&whole[..whole.len() / 2], "", &later.to_string()] {
         fs::write(&path, text).unwrap();
         let hub = Hub::start(&home).await;
