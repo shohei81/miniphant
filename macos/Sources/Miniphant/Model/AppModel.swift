@@ -572,6 +572,7 @@ final class AppModel {
             saveRecords()
         }
         if localMachine == id { localMachine = nil }
+        PageWeb.forget(machine: id)
     }
 
     /// Whether the sessions of a machine show here.

@@ -37,9 +37,9 @@ pub(super) struct Shows {
     number: u64,
     stage: Stage,
     said: PageSaid,
-    /// Where the web view was led, up to the port, and what that is at the machine:
-    /// empty for files.
-    leads: Option<(String, String)>,
+    /// Where the web view was led, up to the port, and what each is at the machine:
+    /// empty for files. It can go back to all of them.
+    leads: Vec<(String, String)>,
     /// `i` gave it the keys.
     typed: bool,
     /// The files have changed since it was loaded.
@@ -72,7 +72,7 @@ impl Shows {
             number,
             stage: Stage::Wanted,
             said: PageSaid::default(),
-            leads: None,
+            leads: Vec::new(),
             typed: false,
             stale: false,
             loaded: Instant::now(),
@@ -542,7 +542,9 @@ impl Desk {
                 _ => String::new(),
             };
             if let Some(shows) = &mut pane.page {
-                shows.leads = Some((origin(address).into(), there));
+                let here = origin(address);
+                shows.leads.retain(|(led, _)| led != here);
+                shows.leads.push((here.into(), there));
             }
         }
     }
@@ -554,13 +556,12 @@ impl Desk {
             && let Content::Text(View::Page { at, .. }) = &mut pane.content
             && let Some(shows) = &mut pane.page
         {
-            if let Some((here, there)) = &shows.leads
-                && let Some(rest) = said.address.strip_prefix(here.as_str())
-                && (rest.is_empty() || rest.starts_with(['/', '?', '#']))
-            {
-                *at = match at {
-                    PageAt::Address(_) => PageAt::Address(format!("{there}{rest}")),
-                    PageAt::File { .. } => file_at(rest),
+            let here = origin(&said.address);
+            if let Some((_, there)) = shows.leads.iter().find(|(led, _)| led == here) {
+                let rest = &said.address[here.len()..];
+                *at = match there.as_str() {
+                    "" => file_at(rest),
+                    there => PageAt::Address(format!("{there}{rest}")),
                 };
             }
             shows.stage = Stage::Here;

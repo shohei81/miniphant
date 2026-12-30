@@ -245,6 +245,14 @@ fn a_page_goes_by_its_address_at_the_machine() {
     app.take(response);
     let to = address("http://localhost:3000/login");
     assert_eq!(app.acts(), [loads(mac("1"), to)]);
+    app.desk.page_leads(page, "http://localhost:62000/login");
+    app.desk
+        .page_said(page, said("http://localhost:62000/login", ""));
+    assert_eq!(app.page().address, "localhost:3000/login");
+    // The web view goes back to the one before by itself.
+    app.desk
+        .page_said(page, said("http://localhost:61000/", "Shop"));
+    assert_eq!(app.page().address, "localhost:5173");
     let web = "https://a.dev/";
     let response = app.desk.page_goes(page, web, false);
     assert_eq!(response.effects, []);

@@ -40,8 +40,10 @@ final class PageWeb: NSObject {
     @ObservationIgnored private var door: PageDoor?
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var watched: [NSKeyValueObservation] = []
-    /// Where the desk's page is on this device, up to the port.
+    /// Where the desk's page is on this device, up to the port, and where those before
+    /// it were, which it can go back to.
     @ObservationIgnored private var led: String?
+    @ObservationIgnored private var known: Set<String> = []
     /// A page has begun to come, and nothing of it is there.
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var said: DeskPageSaid?
@@ -84,6 +86,11 @@ final class PageWeb: NSObject {
         door = nil
     }
 
+    /// What the pages of a machine kept here goes with the machine.
+    static func forget(machine: UUID) {
+        Task { try? await WKWebsiteDataStore.remove(forIdentifier: machine) }
+    }
+
     // MARK: - What the desk asks for
 
     func load(_ at: DeskPageAt, of session: String, on machine: HubSession, again: Bool) {
@@ -116,6 +123,7 @@ final class PageWeb: NSObject {
     private func go(to url: URL, again: Bool) {
         tell(.leads(url.absoluteString))
         led = Self.origin(of: url)
+        if let led { known.insert(led) }
         silenced = false
         asked = 0
         if again, said != nil, let now = view.url, Self.origin(of: now) == led {
@@ -293,7 +301,12 @@ extension PageWeb: WKNavigationDelegate {
         guard frame.isMainFrame else {
             return ["http", "https", "about", "blob", "data"].contains(scheme) ? .allow : .cancel
         }
-        if ["about", "blob"].contains(scheme) || Self.origin(of: url) == led { return .allow }
+        let origin = Self.origin(of: url)
+        if ["about", "blob"].contains(scheme) || origin == led { return .allow }
+        if action.navigationType == .backForward, let origin, known.contains(origin) {
+            led = origin
+            return .allow
+        }
         let method = action.request.httpMethod ?? "GET"
         // A form for another port goes there as it is: it could not be sent again.
         if method != "GET", let host = url.host(), Self.isLoopback(host) { return .allow }
