@@ -810,7 +810,14 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
         taken.local_addr().unwrap().port()
     };
     let (one, two, three) = (free().await, free().await, free().await);
-    let python = |port: u16| format!("python3 -m http.server {port} --bind 127.0.0.1");
+    // Python's own command asks for this machine's name first, which a Mac may
+    // take half a minute over.
+    let script = home.user().join("serve.py");
+    let serves = "import http.server, socketserver, sys\n\
+        handler = http.server.SimpleHTTPRequestHandler\n\
+        socketserver.TCPServer(('127.0.0.1', int(sys.argv[1])), handler).serve_forever()\n";
+    fs::write(&script, serves).unwrap();
+    let python = |port: u16| format!("python3 {} {port}", script.display());
     let run = async |session: &str, line: String| {
         let typed = phone.prompt(session.to_owned(), line).await;
         typed.unwrap().unwrap();
@@ -823,29 +830,25 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
     let elsewhere = home.user().join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     let mut alone = std::process::Command::new("python3")
-        .args([
-            "-m",
-            "http.server",
-            &three.to_string(),
-            "--bind",
-            "127.0.0.1",
-        ])
+        .arg(&script)
+        .arg(three.to_string())
         .current_dir(&elsewhere)
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
     let aside = Server::start().await;
+    let mut last = Vec::new();
     let list = async {
         loop {
-            let mut pages = phone.pages(None).await.unwrap().unwrap();
-            pages.retain(|page| [one, two, three, aside.port].contains(&page.port));
-            if pages.len() == 3 && pages.iter().all(|page| page.title.is_some()) {
-                return pages;
+            last = phone.pages(None).await.unwrap().unwrap();
+            last.retain(|page| [one, two, three, aside.port].contains(&page.port));
+            if last.len() == 3 && last.iter().all(|page| page.title.is_some()) {
+                return;
             }
             sleep(Duration::from_millis(100)).await;
         }
     };
-    let list = timeout(WAIT, list).await;
+    let found = timeout(WAIT, list).await;
     // Two sessions work where one was started by neither: it is of both.
     let beside = [
         shell(&phone, &elsewhere).await,
@@ -861,13 +864,17 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
     }
     let _ = alone.kill();
     let _ = alone.wait();
-    let list = list.expect("not all of them are listed");
+    let list = last;
+    assert!(
+        found.is_ok(),
+        "not all of {one}, {two} and {three}: {list:?}"
+    );
     let of = |port: u16| list.iter().find(|page| page.port == port).unwrap();
     let served = |port, title: &str, session: Option<&String>| Page {
         port,
         https: false,
         title: Some(title.into()),
-        program: "http.server".into(),
+        program: "serve.py".into(),
         session: session.cloned(),
     };
     assert_eq!(*of(one), served(one, "My & shop", Some(&first)));
