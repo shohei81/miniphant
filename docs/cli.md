@@ -10,6 +10,9 @@ mph login                             # once: the hub on this machine
 mph login <link>                      # or another one, with a link from `mphd pair`
 ```
 
+When the hub on this machine does not know `mph` any more, e.g. since you removed it from
+the devices, the next command logs in again by itself.
+
 **Start and find**
 
 ```sh

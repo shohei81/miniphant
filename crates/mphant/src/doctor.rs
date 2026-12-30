@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 use mphant_client::diagnostics::{Diagnosis, HubLink};
-use mphant_client::{Connection, replies};
+use mphant_client::replies;
 use mphant_protocol::Command;
 use serde_json::{Value, json};
 
@@ -30,8 +30,8 @@ pub async fn run(args: &[&str]) -> Result<()> {
 }
 
 async fn diagnose() -> Result<Diagnosis> {
-    let (login, device) = login::login()?;
-    let mut hub = match Connection::open(&login, device.as_ref()).await {
+    let (_, hub) = login::open().await?;
+    let mut hub = match hub {
         Ok(hub) => hub,
         Err(error) => return Ok(Diagnosis::new(HubLink::failed(&error), Err(error))),
     };

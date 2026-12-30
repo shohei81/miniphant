@@ -311,14 +311,18 @@ pub(crate) fn tells_writing(agent: &str) -> bool {
 /// The extension that has omp tell what it writes: the text of each message
 /// as it comes, a few times a second, to one `mph hook omp` that runs as long
 /// as omp does. The prompt too: of a conversation's first turn omp writes
-/// nothing down before it has an answer. Whatever goes wrong there is nothing
-/// to omp. pi takes the same one, with [`PI_SESSION`] in it.
+/// nothing down before it has an answer. omp loads it once more for every
+/// subagent, whose words are not said to the user. Whatever goes wrong there is
+/// nothing to omp. pi takes the same one, with [`PI_SESSION`] in it.
 const WRITES: &str = r#"import { spawn } from "node:child_process";
 const CLI = __CLI__;
 const HARNESS = "__HARNESS__";
 const BEGAN = Date.now().toString(36);
 const PAUSE = 80;
+let loads = 0;
+const isSubagent = (context) => context?.agent?.kind === "sub";
 export default function (pi) {
+  const load = loads++;
   let child, message = 0, index = 0, text = "", timer;
   const tell = (what) => {
     try {
@@ -335,7 +339,7 @@ export default function (pi) {
     clearTimeout(timer);
     timer = undefined;
     if (!text && !(end && index)) return;
-    const name = `${process.pid}-${BEGAN}-${message}`;
+    const name = `${process.pid}-${BEGAN}-${load}-${message}`;
     tell({ message: name, index, text, end: !!end, prompt: !!prompt });
     index += 1;
     text = "";
@@ -345,14 +349,16 @@ export default function (pi) {
     message += 1;
     index = 0;
   };
-  pi.on("message_update", (event) => {
+  pi.on("message_update", (event, context) => {
+    if (isSubagent(context)) return;
     const says = event.assistantMessageEvent;
     if (says?.type === "text_start" && index + text.length > 0) next();
     if (says?.type !== "text_delta" || !says.delta) return;
     text += says.delta;
     timer ??= setTimeout(send, PAUSE);
   });
-  pi.on("message_end", (event) => {
+  pi.on("message_end", (event, context) => {
+    if (isSubagent(context)) return;
     const { role, content } = event.message ?? {};
     if (role === "user") {
       const parts = Array.isArray(content) ? content : [{ type: "text", text: content }];
@@ -360,16 +366,17 @@ export default function (pi) {
     }
     next(role === "user");
   });
+  pi.on("session_shutdown", () => {
+    send();
+    child?.stdin.end();
+    child = undefined;
+  });
 __SESSION__}
 "#;
 
 /// pi tells which conversation it shows, at the start and after `/new`,
 /// `/resume` and `/fork`, each of which loads its extensions anew.
 const PI_SESSION: &str = r#"  pi.on("session_start", (_, ctx) => tell({ session: ctx.sessionManager.getSessionId() }));
-  pi.on("session_shutdown", () => {
-    send();
-    child?.stdin.end();
-  });
 "#;
 
 /// Writes the extension with which `harness` tells what it writes to `cli`,
@@ -1557,6 +1564,90 @@ exit
             assert!(!text.contains("__"), "{text}");
         }
         assert!(pi.contains("session_start") && !omp.contains("session_start"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_extension_tells_nothing_of_subagents_and_ends_its_hook() {
+        // As omp has it: loaded for the agent, for a subagent and once more for
+        // the agent, all in one process.
+        const OMP: &str = r#"import extension from "./extension.mjs";
+const load = () => {
+  const on = {};
+  extension({ on: (event, does) => { on[event] = does; } });
+  return on;
+};
+const says = (on, kind, text) => {
+  const context = { agent: { kind } };
+  for (const event of [{ type: "text_start" }, { type: "text_delta", delta: text }]) {
+    on.message_update({ assistantMessageEvent: event }, context);
+  }
+  on.message_end({ message: { role: "assistant" } }, context);
+};
+const [agent, helper, again] = [load(), load(), load()];
+says(agent, "main", "to the user");
+says(helper, "sub", "to the agent");
+says(again, "main", "to the user again");
+for (const on of [agent, helper, again]) on.session_shutdown();
+"#;
+        let js = ["node", "bun"].into_iter().find(|js| {
+            let version = std::process::Command::new(js).arg("--version").output();
+            version.is_ok_and(|version| version.status.success())
+        });
+        let Some(js) = js else {
+            return eprintln!("neither node nor bun is here to run the extension");
+        };
+        let dir = std::env::temp_dir().join(format!("mphd-told-{}", std::process::id()));
+        let told = dir.join("told");
+        std::fs::create_dir_all(&told).unwrap();
+        // For `mph hook omp`: each writes what it hears to a file of its own, and
+        // names it when that ended.
+        let hook = format!(
+            "#!/bin/sh\ncd '{}' && cat >.$$ && mv .$$ $$\n",
+            told.display()
+        );
+        crate::program::write(&dir.join("mph"), hook);
+        let extension = writes("omp", &dir, &dir.join("mph")).unwrap();
+        std::fs::rename(extension, dir.join("extension.mjs")).unwrap();
+        std::fs::write(dir.join("omp.mjs"), OMP).unwrap();
+        let ran = std::process::Command::new(js)
+            .arg(dir.join("omp.mjs"))
+            .status()
+            .unwrap();
+        assert!(ran.success());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let hooks = loop {
+            let files = std::fs::read_dir(&told).unwrap().map(Result::unwrap);
+            let (going, ended): (Vec<_>, Vec<_>) = files
+                .map(|file| file.path())
+                .partition(|file| file.to_string_lossy().contains("/."));
+            if going.is_empty() && ended.len() >= 2 {
+                break ended;
+            }
+            assert!(std::time::Instant::now() < deadline, "{going:?} {ended:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut said: Vec<(String, String)> = hooks
+            .iter()
+            .flat_map(|file| {
+                let lines = std::fs::read_to_string(file).unwrap();
+                let pieces: Vec<Value> = lines
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                pieces
+            })
+            .filter(|piece| piece["text"] != "")
+            .map(|piece| {
+                let word = |name: &str| piece[name].as_str().unwrap().to_owned();
+                (word("text"), word("message"))
+            })
+            .collect();
+        said.sort();
+        let texts: Vec<&str> = said.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["to the user", "to the user again"]);
+        assert_ne!(said[0].1, said[1].1, "one name is one message to the hub");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
