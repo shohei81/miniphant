@@ -529,10 +529,15 @@ private let reply = """
     #expect(try talk.find("holds").view === paragraph)
     #expect(try talk.find("holds").frame == place, "it does not go away as more is said")
     #expect(talk.selection.range == range && talk.selection.text == "So $a_1$ holds")
+    #expect(talk.below > 100)
     // The desk copied it, or the user pressed Esc.
     talk.said.cursor.selects = false
     try await talk.rest()
     #expect(talk.selection.range == nil)
+    #expect(abs(talk.below) < 1, "the end is followed again")
+    talk.add(60, text: 1)
+    try await talk.rest()
+    #expect(abs(talk.below) < 1)
 }
 
 @MainActor

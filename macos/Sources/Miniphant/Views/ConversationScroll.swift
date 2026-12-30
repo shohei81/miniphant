@@ -31,18 +31,23 @@ final class ConversationScroll {
     /// The end is on show, or will be once it is laid out.
     private(set) var atEnd = true
     /// Something is selected: nobody wants it to move away from under the
-    /// pointer as more is said.
+    /// pointer as more is said. After that the end is followed again, if it was
+    /// before and nobody scrolled since.
     var stays = false {
         didSet {
             guard stays != oldValue else { return }
             if stays {
+                resumes = atEnd
                 atEnd = false
                 keep(reading)
+            } else if resumes {
+                toEnd()
             } else {
                 noticeEnd()
             }
         }
     }
+    private var resumes = false
     /// The user scrolled, or a key did.
     fileprivate var onScroll: (() -> Void)?
 
@@ -125,19 +130,19 @@ final class ConversationScroll {
     // MARK: - Going somewhere
 
     func toEnd() {
-        (atEnd, goal, rest) = (true, nil, 0)
+        (atEnd, goal, rest, resumes) = (true, nil, 0, false)
         move(to: .infinity)
     }
 
     func toTop() {
-        (atEnd, goal, rest) = (false, nil, 0)
+        (atEnd, goal, rest, resumes) = (false, nil, 0, false)
         move(to: -.infinity)
         // Whatever is drawn there now, the top is on show.
         held = nil
     }
 
     func reveal(_ goal: Goal) {
-        (atEnd, held, rest) = (false, nil, 0)
+        (atEnd, held, rest, resumes) = (false, nil, 0, false)
         self.goal = goal
         settle()
     }
@@ -234,7 +239,7 @@ final class ConversationScroll {
     }
 
     fileprivate func userScrolled() {
-        (goal, rest) = (nil, 0)
+        (goal, rest, resumes) = (nil, 0, false)
         keep(reading)
         // Within a line or two counts as at the end.
         atEnd = drawing.part.to == nil && below <= Space.x48

@@ -86,9 +86,12 @@ final class TalkSelection {
     private func set(_ range: ClosedRange<TalkPlace>?) {
         guard range != self.range else { return }
         self.range = range
-        scroll?.stays = range != nil
+        holdStill()
         for view in views.allObjects { view.showSelection() }
     }
+
+    /// Nothing moves under the button either, while it is down.
+    private func holdStill() { scroll?.stays = range != nil || isTracking }
 
     /// The part of a text that is selected.
     func selected(in part: TalkPart, length: Int) -> NSRange? {
@@ -233,6 +236,7 @@ final class TalkSelection {
         } else {
             tell(text)
         }
+        holdStill()
     }
 
     private func stop() {
