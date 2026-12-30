@@ -244,6 +244,8 @@ struct ConversationColumn: View, Equatable {
                     maxWidth: .infinity, minHeight: pane.size.height,
                     alignment: execution ? .top : .bottom
                 )
+                .takesTextPointer()
+                .modifier(Sweeps(talk: talk, scroll: scroll))
                 .coordinateSpace(.named(conversationDocument))
                 .overlayScrollers()
                 .background(
@@ -259,7 +261,7 @@ struct ConversationColumn: View, Equatable {
             // It was copied, or dropped.
             if !selects, !talk.isTracking { talk.clear() }
         }
-        .onDisappear { talk.clear() }
+        .onDisappear { talk.leave() }
         .onChange(of: DrawnRows(rows: rows, open: open)) { old, now in
             // At the end the rows that went out of sight are let go.
             guard !scroll.atEnd else {
@@ -488,6 +490,50 @@ struct ConversationColumn: View, Equatable {
     }
 }
 
+/// Selects from where the pointer goes down beside the texts. A button there
+/// takes it first, and a text by itself.
+private struct Sweeps: ViewModifier {
+    let talk: TalkSelection
+    let scroll: ConversationScroll
+    @GestureState private var isDown = false
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 3, coordinateSpace: .named(conversationDocument))
+                    .updating($isDown) { _, isDown, _ in isDown = true }
+                    .onChanged { drag in
+                        guard let start = scroll.inWindow(drag.startLocation),
+                            let point = scroll.inWindow(drag.location)
+                        else { return }
+                        talk.sweep(from: start, to: point)
+                    }
+                    .onEnded { _ in talk.endSweep() }
+            )
+            // Also when it was taken away.
+            .onChange(of: isDown) { _, isDown in if !isDown { talk.endSweep() } }
+    }
+}
+
+extension View {
+    /// A drag that begins on this selects nothing: it is there to be pressed,
+    /// or a picture.
+    func keepsDrags() -> some View { gesture(DragGesture(minimumDistance: 3)) }
+
+    /// Takes the pointer all over, also beside what is in it, and shows it as
+    /// over a text near the column. What lies on it has its own.
+    fileprivate func takesTextPointer() -> some View {
+        background {
+            let area = Color.clear.contentShape(Rectangle())
+            if #available(macOS 15, *) {
+                area.pointerStyle(.horizontalText)
+            } else {
+                area
+            }
+        }
+    }
+}
+
 /// Keeps the pictures the messages in a view name for as long as it is there.
 private struct KeepsImages: ViewModifier {
     @ViewState private var images: MarkdownImages
@@ -625,7 +671,7 @@ private struct EntryView: View, Equatable {
                         .padding(.vertical, -Space.x8)
                 }
             }
-            .contentShape(Rectangle())
+            .takesTextPointer()
             .simultaneousGesture(TapGesture().onEnded { click(fold: false) })
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isHere ? .isSelected : [])
@@ -790,7 +836,9 @@ private struct UserMessage: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: Space.x6) {
-            if !files.isEmpty { FileTiles(files: files, trailing: true, onOpen: open) }
+            if !files.isEmpty {
+                FileTiles(files: files, trailing: true, onOpen: open).keepsDrags()
+            }
             if !text.isEmpty {
                 Prose(key: .init(content: .plain(text)))
                     .padding(.horizontal, Space.x14)
@@ -816,7 +864,9 @@ private struct WaitingLine: View {
             DetailText(lang.t("Sends once connected", "接続したら送信"))
             IconButton(
                 icon: .undo, label: lang.t("Put back into the message", "入力欄に戻す"),
-                action: takeBack)
+                action: takeBack
+            )
+            .keepsDrags()
         }
     }
 }
@@ -844,6 +894,7 @@ private struct FoldLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keepsDrags()
         .accessibilityLabel(summary)
         .accessibilityValue(open ? lang.t("open", "展開") : lang.t("folded", "折りたたみ"))
     }

@@ -164,6 +164,11 @@ final class ConversationScroll {
         return scroll(by: max(-Space.x48, min(Space.x48, beyond / 2)).rounded(.awayFromZero))
     }
 
+    /// Where a point of the document is in the window.
+    func inWindow(_ point: CGPoint) -> CGPoint? {
+        view?.documentView.map { $0.convert(point, to: nil) }
+    }
+
     private func settle() {
         guard let goal, let frame = frame(of: goal.row) else { return }
         self.goal = nil

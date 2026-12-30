@@ -310,7 +310,8 @@ extension String {
     talk.said.move = .init(goal: .reveal(230), count: 1)
     try await talk.rest()
     talk.scroll(to: talk.offset)
-    #expect(talk.middle.map { (225...235).contains($0) } == true, "\(String(describing: talk.middle))")
+    #expect(
+        talk.middle.map { (225...235).contains($0) } == true, "\(String(describing: talk.middle))")
 
     talk.said.move = .init(goal: .by(.top), count: 2)
     try await talk.rest()
@@ -449,6 +450,41 @@ private let reply = """
     try await talk.rest()
     try talk.select("もう", to: "次も")
     #expect(talk.selected.last == "もう一つ。\n\n送信中\n\n次も")
+}
+
+/// Left of the lines, right of them, between them, above and below: from the
+/// nearest place in a text on.
+@MainActor
+@Test func aDragMayBeginBesideTheTexts() async throws {
+    let talk = try await Talk(0)
+    let all = "First line.\n\nSecond line.\n\nThird line."
+    talk.say(all)
+    try await talk.rest()
+    let (first, second) = (try talk.find("First line.").frame, try talk.find("Second line.").frame)
+    let third = try talk.find("Third line.").frame
+    for left in [5, 20, 60, first.minX - 2] {
+        try talk.drag([
+            CGPoint(x: first.minX - left, y: first.midY), CGPoint(x: second.midX, y: second.midY),
+            CGPoint(x: second.maxX + 100, y: second.midY),
+        ])
+        #expect(talk.selected.last == "First line.\n\nSecond line.", "\(left) left of it")
+        talk.selection.clear()
+    }
+    try talk.drag([
+        CGPoint(x: 895, y: second.midY), CGPoint(x: 700, y: first.midY),
+        CGPoint(x: first.minX - 40, y: first.midY),
+    ])
+    #expect(talk.selected.last == "First line.\n\nSecond line.")
+    // The window's coordinates go upwards.
+    let (above, below) = (CGPoint(x: 5, y: first.maxY + 60), CGPoint(x: 890, y: third.minY - 6))
+    let between = CGPoint(x: 5, y: second.midY)
+    try talk.drag([above, between, below])
+    #expect(talk.selected.last == all)
+    try talk.drag([below, between, above])
+    #expect(talk.selected.last == all)
+    let count = talk.selected.count
+    try talk.drag([above])
+    #expect(talk.selected.count == count && !talk.selection.isTracking)
 }
 
 @MainActor

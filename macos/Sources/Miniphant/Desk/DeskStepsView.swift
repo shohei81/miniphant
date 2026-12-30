@@ -35,6 +35,7 @@ struct DeskStepsView<Detail: View>: View {
                             .frame(width: StepRow.lead)
                     }
                 }
+                .keepsDrags()
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(conversationDocument))
                 } action: {
@@ -300,6 +301,7 @@ struct StepDetailView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .keepsDrags()
             } else if part.cut {
                 DetailText(lang.t("The last part of the output", "出力の最後の部分"))
             }

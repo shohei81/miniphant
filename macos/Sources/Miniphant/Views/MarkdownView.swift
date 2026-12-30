@@ -814,7 +814,7 @@ private struct BlocksView: View {
                 headers: headers, alignments: alignments, rows: rows, formulas: formulas,
                 before: start)
         case .svg(let svg):
-            SVGBlockView(source: svg)
+            SVGBlockView(source: svg).keepsDrags()
         case .math(let latex):
             MathBlockView(formula: .init(latex: latex, display: true), index: start)
         case .image(let alt, let source):
@@ -1258,6 +1258,7 @@ private struct CodeBlockView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keepsDrags()
         .help(lang.t("Copy", "コピー"))
         .accessibilityLabel(
             shown ? lang.t("Copied", "コピーしました") : lang.t("Copy", "コピー"))
@@ -1574,6 +1575,7 @@ private struct ImageBlockView: View {
 
     var body: some View {
         content
+            .keepsDrags()
             .task(id: Request(source: source, asked: asked)) { await load() }
     }
 

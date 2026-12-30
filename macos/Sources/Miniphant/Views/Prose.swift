@@ -125,6 +125,7 @@ final class TalkSelection {
 
     /// A drag: where the button went down, and on what.
     private struct Drag {
+        /// None beside the texts.
         weak var view: ProseView?
         let part: TalkPart
         let down: CGPoint
@@ -134,6 +135,9 @@ final class TalkSelection {
     }
 
     private var drag: Drag?
+    /// Where the pointer went down that drags over the conversation now, on a
+    /// text or beside one.
+    private var swept: CGPoint?
     /// Scrolls on while the pointer rests beyond the edge.
     private var timer: Timer?
     /// Follows the pointer where the text it went down on is drawn no more.
@@ -161,6 +165,35 @@ final class TalkSelection {
             anchor = start
             if unit != .character { set(start) }
         }
+    }
+
+    /// The pointer drags from a point where there is no text: it selects from
+    /// the place next to it on. Told again and again as it moves.
+    func sweep(from start: CGPoint, to point: CGPoint) {
+        if drag == nil, swept != start, let (view, at) = nearest(to: start), let part = view.part {
+            drag = Drag(part: part, down: start, unit: .character, last: start)
+            if NSEvent.modifierFlags.contains(.shift), let range {
+                anchor = anchor ?? range
+            } else {
+                set(nil)
+                let place = TalkPlace(part: part, at: at)
+                anchor = place...place
+            }
+        }
+        swept = start
+        if drag?.view == nil, drag?.down == start { move(to: point) }
+    }
+
+    /// The button that dragged there goes up, or the drag is over otherwise.
+    func endSweep() {
+        if let swept, drag?.view == nil, drag?.down == swept { end() }
+        swept = nil
+    }
+
+    /// The conversation is gone.
+    func leave() {
+        stop()
+        clear()
     }
 
     fileprivate func move(to point: CGPoint) {
