@@ -345,6 +345,8 @@ class Notifier(
         val machine = machines.find { it.id == machineId }
         val session = notice.session?.let { id -> machine?.sessions?.find { it.id == id } }
         val id = noticeIds.incrementAndGet()
+        // One that stays is about other sessions, too.
+        val about = session?.name?.takeUnless { notice.stays }
         val opens = (session?.let { sessionIntent(context, SessionKey(machineId, it.id)) } ?: Intent(context, MainActivity::class.java))
             .putExtra(NOTICE_MACHINE, machineId)
             .putExtra(NOTICE_ID, notice.id.toLong())
@@ -353,7 +355,7 @@ class Notifier(
             .setContentTitle(if (hidden) context.getString(R.string.notify_notices) else notice.title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setSubText(listOfNotNull(session?.name, machine?.name).joinToString(" · ").ifEmpty { null })
+            .setSubText(listOfNotNull(about, machine?.name).joinToString(" · ").ifEmpty { null })
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(activity(opens, id))
             .setAutoCancel(true)
