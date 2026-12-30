@@ -13,6 +13,7 @@ use mphant_client::pages::{DoorWay, PageDoor};
 use mphant_client::{Client, Device, DeviceKey};
 use mphant_protocol::stream::{Frame, WINDOW};
 use mphant_protocol::{Command, Page, ServerMessage, Why};
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
@@ -288,4 +289,45 @@ async fn a_program_is_sent_no_more_than_it_takes_and_sends_no_more_than_is_read(
         "it was cut off"
     );
     assert!(rest.len() <= WINDOW as usize);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_does_not_choose_how_many_ports_are_open_here() {
+    let hub = Hub::for_others().await;
+    let (client, ws) = afar(&hub).await;
+    let web = free().await;
+    let mut pages = vec![page(web, Some("3"))];
+    // One took the connection and said nothing.
+    let silent = free().await;
+    let said = json!({ "port": silent, "program": "nc", "session": "3", "silent": true });
+    pages.push(serde_json::from_value(said).unwrap());
+    let mut more = Vec::new();
+    for _ in 0..40 {
+        let port = free().await;
+        more.push(port);
+        pages.push(page(port, Some("3")));
+    }
+    let programs = Programs::new(Mutex::new(pages));
+    let plays = tokio::spawn(plays(ws, programs));
+    let door = client.page_door(DoorWay::Ports);
+    address(&door, web.to_string()).await;
+    assert!(
+        asks("127.0.0.1", silent).await.is_err(),
+        "nobody knows what it is"
+    );
+    let mut open = Vec::new();
+    for &port in &more {
+        if asks("127.0.0.1", port).await.is_ok() {
+            open.push(port);
+        }
+    }
+    assert_eq!(open.len(), 15, "with the one on show 16");
+    // The user asked for this one, and gets it.
+    let last = more.iter().rfind(|port| !open.contains(port)).unwrap();
+    address(&door, last.to_string()).await;
+    assert_eq!(
+        asks("127.0.0.1", *last).await.unwrap(),
+        format!("I am {last}")
+    );
+    plays.abort();
 }

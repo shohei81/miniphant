@@ -22,6 +22,9 @@ pub struct Page {
     pub program: String,
     /// The session it was started from, or in whose folder it works.
     pub session: Option<String>,
+    /// It has said nothing yet, and may still be building its page.
+    #[uniffi(default = false)]
+    pub silent: bool,
 }
 
 /// The address of a page at its machine, to show, and for
@@ -46,11 +49,14 @@ pub enum DoorWay {
 pub type DoorProxy = pages::DoorProxy;
 
 /// The proxy, on `127.0.0.1` of this device. The web view sends it all that is
-/// for `localhost`, `127.0.0.1` and `[::1]`, and gives user and password when it
-/// asks for them.
+/// for `localhost`, `127.0.0.1` and `[::1]`, and gives user and password to whoever
+/// asks for them with this `realm`, and to nobody else: a page at `127.0.0.1` can ask,
+/// too, and does not know it.
 #[uniffi::remote(Record)]
 pub struct DoorProxy {
     pub port: u16,
+    /// Made up at each start.
+    pub realm: String,
     pub user: String,
     pub password: String,
 }
@@ -95,6 +101,11 @@ impl Hub {
     /// Leads this device's web view to the machine's pages. All that asks shares
     /// one; it closes when the last one lets it go. Keep it as long as a page is
     /// on show, and no longer.
+    ///
+    /// Give the web view a store of its own for each machine
+    /// ([`crate::login_machine_id`]), or one that is not kept, for cookies, for what
+    /// pages keep and for their service workers: `http://localhost:5173` is another
+    /// page on another machine, and would else be served by what this one left.
     pub fn page_door(&self, way: DoorWay) -> Arc<PageDoor> {
         let _runtime = RUNTIME.enter();
         Arc::new(PageDoor(self.client.page_door(way)))
@@ -113,6 +124,8 @@ impl PageDoor {
     }
 
     /// The same for an HTML file of the session's folder, `path` relative to that.
+    /// Refused for an absolute path and one with `..`. The page reads what lies in the
+    /// folder and is not hidden, and in the home folder only what is beside it.
     /// Load the page again when what is in the folder has changed.
     pub async fn file(&self, session: String, path: String) -> Result<String, HubError> {
         let door = self.0.clone();

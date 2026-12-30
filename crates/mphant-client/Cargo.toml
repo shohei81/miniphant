@@ -47,6 +47,10 @@ russh = { version = "=0.67.1", default-features = false, features = ["aws-lc-rs"
 ssh-key = { version = "=0.7.1", default-features = false, features = ["encryption"], optional = true }
 rsa = { version = "=0.10.0", default-features = false, features = ["encoding"], optional = true }
 
+# Whose program connects to a port of this computer.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 # Draws the terminals of the demo.
 mphant-term = { path = "../mphant-term", default-features = false }

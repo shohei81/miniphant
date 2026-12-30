@@ -8,11 +8,18 @@
 //! there too, on a phone with Android, is an HTTP proxy with a password for the
 //! web view alone ([`DoorWay::Proxy`]). Files it serves itself, the same way
 //! everywhere.
+//!
+//! Whoever connects proves first that he may: on a computer that he is the user of
+//! this program, and then with what he asks for, by the password of the proxy or the key
+//! of the files. What a page of the internet has a browser ask is refused.
 
 mod files;
 mod http;
 mod link;
+mod owner;
 mod proxy;
+mod relay;
+mod waiting;
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, ErrorKind};
@@ -21,7 +28,6 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use mphant_protocol::{Command, Page, Why};
-use tokio::io::copy_bidirectional_with_sizes;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
@@ -33,15 +39,21 @@ use crate::replies::{self, Refusal, Reply};
 use crate::tunnel::{self, Tunnel};
 use crate::{Client, Error, Route};
 use files::Site;
+use http::{First, Head};
 use link::Target;
 pub use link::{PageLink, page_link};
 pub use proxy::DoorProxy;
+use waiting::{One, Waiting};
 
 /// How many connections go through one at once; further ones wait. The hub has
 /// room for more than one app of a device.
 const MOST: usize = 120;
 /// What is read of a connection at a time: as much as the hub takes in a piece.
 const PIECE: usize = mphant_protocol::stream::MAX_DATA;
+/// How many ports are open for one session, as its programs choose them.
+const PORTS: usize = 16;
+/// How long somebody who connects has to say what he wants.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// How often it looks which ports a session has, while a page is on show.
 const LOOKS: Duration = Duration::from_secs(5);
 /// How long the first page waits for those beside it, as programs that are asked
@@ -79,8 +91,12 @@ struct Inner {
     /// Held while a port is opened.
     opening: AsyncMutex<()>,
     sites: Mutex<Vec<Arc<Site>>>,
-    /// Room for connections.
+    /// Room for connections of those that may come.
     room: Semaphore,
+    /// Those that did not prove it yet.
+    waiting: Waiting,
+    /// One at a time looks whose a connection is.
+    looks: Semaphore,
     tasks: Weak<Tasks>,
     runtime: Handle,
 }
@@ -96,6 +112,8 @@ struct Ports {
 /// A port of this device, and what serves it.
 struct Listens {
     at: u16,
+    /// Whose it is, when it was opened beside a page of it.
+    beside: Option<String>,
     task: Option<AbortHandle>,
 }
 
@@ -115,6 +133,8 @@ impl PageDoor {
             opening: AsyncMutex::default(),
             sites: Mutex::default(),
             room: Semaphore::new(MOST),
+            waiting: Waiting::default(),
+            looks: Semaphore::new(1),
             tasks: Arc::downgrade(&tasks),
             runtime: Handle::current(),
         });
@@ -158,7 +178,7 @@ impl PageDoor {
         if self.inner.way == DoorWay::Proxy || up.route == Route::Local {
             return Ok(Ok(target.address(https, target.port)));
         }
-        let port = match self.inner.open(target.port, true).await {
+        let port = match self.inner.open(target.port, None).await {
             Ok(port) => port,
             Err(e) => return Ok(Err(e.to_string().into())),
         };
@@ -171,14 +191,22 @@ impl PageDoor {
 
     /// The address to load for an HTML file of the session's folder, `path`
     /// relative to that. What the file names beside it is found as well, and
-    /// nothing outside of the folder. Load it again for what has changed.
+    /// nothing outside of the folder nor anything hidden in it: see
+    /// [`Command::Download`]. Refused for an absolute path and one with `..`. Load it
+    /// again for what has changed.
     pub async fn file(&self, session: &str, path: &str) -> Reply<String> {
+        let Some(path) = inside(path) else {
+            let message = format!("`{path}` is not inside the session's folder");
+            let why = Some(Why::Outside);
+            return Ok(Err(Refusal { message, why }));
+        };
         let (_, up) = self.inner.client().await?;
         if let Err(refusal) = may(&up) {
             return Ok(Err(refusal));
         }
-        Ok(match self.inner.site(session).await {
-            Ok(site) => Ok(site.address(path, self.inner.way)),
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Ok(match self.inner.site(session, folder).await {
+            Ok(site) => Ok(site.address(&path, self.inner.way)),
             Err(e) => Err(e.to_string().into()),
         })
     }
@@ -188,6 +216,13 @@ impl PageDoor {
     pub fn proxy(&self) -> Option<DoorProxy> {
         self.inner.proxy.clone()
     }
+}
+
+/// `path` in its shortest form, if it cannot lead out of a folder.
+fn inside(path: &str) -> Option<String> {
+    let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+    let is_inside = !path.starts_with('/') && parts.clone().all(|part| part != "..");
+    is_inside.then(|| parts.collect::<Vec<_>>().join("/"))
 }
 
 /// Whether this device may see pages of that hub.
@@ -272,9 +307,10 @@ impl Inner {
         Ok(client.tunnel(port))
     }
 
-    /// Listens for `port` of the machine, at the same one or, when that is taken
-    /// here, `elsewhere` if that is of use. Returns where.
-    async fn open(self: &Arc<Self>, port: u16, elsewhere: bool) -> io::Result<u16> {
+    /// Listens for `port` of the machine: at the same one or, when that is taken here,
+    /// at another. `beside` a page of a session on show another is of no use, nor more
+    /// than [`PORTS`] of them. Returns where.
+    async fn open(self: &Arc<Self>, port: u16, beside: Option<&str>) -> io::Result<u16> {
         let _opening = self.opening.lock().await;
         let known = self.ports().open.get(&port).map(|open| open.at);
         let listeners = match known {
@@ -285,44 +321,48 @@ impl Inner {
                 bind(at).await?
             }
             None => match bind(port).await {
-                Err(_) if elsewhere => bind(0).await?,
+                Err(_) if beside.is_none() => bind(0).await?,
                 bound => bound?,
             },
         };
         let at = listeners[0].local_addr()?.port();
         let task = self.spawn(listen(self.clone(), listeners, Leads::Port(port)));
-        self.ports().open.insert(port, Listens { at, task });
+        let beside = beside.map(str::to_owned);
+        self.ports().open.insert(port, Listens { at, beside, task });
         Ok(at)
     }
 
-    /// The same for all `pages` of the sessions on show. One whose port is taken
-    /// here is left out: the others would not find it at another.
+    /// Opens those of `pages` that belong to the sessions on show and are known to be
+    /// pages. One whose port is taken here is left out: the others would not find it
+    /// at another.
     async fn open_all(self: &Arc<Self>, pages: &[Page]) {
-        for page in pages {
-            let is_missing = {
-                let ports = self.ports();
-                let session = page.session.as_ref();
-                session.is_some_and(|session| ports.sessions.contains(session))
-                    && !ports.open.contains_key(&page.port)
+        for page in pages.iter().filter(|page| !page.silent) {
+            let Some(session) = &page.session else {
+                continue;
             };
-            if is_missing {
-                let _ = self.open(page.port, false).await;
+            let is_wanted = {
+                let ports = self.ports();
+                let of_it = |port: &&Listens| port.beside.as_ref() == Some(session);
+                // With the one that the user opened.
+                let has_room = ports.open.values().filter(of_it).count() + 1 < PORTS;
+                let is_new = !ports.open.contains_key(&page.port);
+                has_room && is_new && ports.sessions.contains(session)
+            };
+            if is_wanted {
+                let _ = self.open(page.port, Some(session)).await;
             }
         }
     }
 
-    /// Where the files of a session are served.
-    async fn site(self: &Arc<Self>, session: &str) -> io::Result<Arc<Site>> {
+    /// Where the files of a session are served to the pages in its `folder`.
+    async fn site(self: &Arc<Self>, session: &str, folder: &str) -> io::Result<Arc<Site>> {
         let _opening = self.opening.lock().await;
-        let known = self
-            .sites()
-            .iter()
-            .find(|site| site.session == session)
-            .cloned();
+        let it = |site: &&Arc<Site>| site.session == session && site.folder == folder;
+        let known = self.sites().iter().find(it).cloned();
         // Nobody listens at a port that only the proxy knows.
         if self.way == DoorWay::Proxy {
             return Ok(known.unwrap_or_else(|| {
-                let site = Arc::new(Site::new(session, files::made_up_port()));
+                let site = Arc::new(Site::new(session, folder, files::made_up_port()));
                 self.sites().push(site.clone());
                 site
             }));
@@ -338,7 +378,7 @@ impl Inner {
             None => {
                 let listeners = bind(0).await?;
                 let port = listeners[0].local_addr()?.port();
-                let site = Arc::new(Site::new(session, port));
+                let site = Arc::new(Site::new(session, folder, port));
                 self.sites().push(site.clone());
                 (site, listeners)
             }
@@ -418,7 +458,8 @@ async fn listen(inner: Arc<Inner>, mut listeners: Vec<TcpListener>, leads: Leads
         match accepted {
             Ok((stream, _)) => {
                 let _ = stream.set_nodelay(true);
-                open.spawn(serve(inner.clone(), stream, leads.clone()));
+                let waits = inner.waiting.enter().await;
+                open.spawn(serve(inner.clone(), stream, waits, leads.clone()));
             }
             Err(_) => again(&mut listeners).await,
         }
@@ -438,28 +479,71 @@ async fn again(listeners: &mut [TcpListener]) {
     }
 }
 
-async fn serve(inner: Arc<Inner>, mut stream: TcpStream, leads: Leads) {
-    let Ok(_room) = inner.room.acquire().await else {
-        return;
+async fn serve(inner: Arc<Inner>, mut stream: TcpStream, waits: One, leads: Leads) {
+    let served = async {
+        let Some(asked) = hear(&inner, &mut stream, waits, &leads).await? else {
+            return Ok(());
+        };
+        let _room = inner.room.acquire().await.map_err(io::Error::other)?;
+        match (asked, leads) {
+            (Asked::First(first), Leads::Port(port)) => {
+                let tunnel = inner.tunnel(port).await?;
+                relay::relay(&mut stream, tunnel, first, false).await
+            }
+            (Asked::Request(request, _), Leads::Site(site)) => {
+                site.answer(&inner, &mut stream, &request).await
+            }
+            (Asked::Request(request, sent), _) => {
+                proxy::serve(&inner, &mut stream, request, sent).await
+            }
+            (Asked::First(_), _) => unreachable!("only a port hears that"),
+        }
     };
-    let served = match leads {
-        Leads::Port(port) => match inner.tunnel(port).await {
-            Ok(tunnel) => join(&mut stream, tunnel).await,
-            Err(e) => Err(e),
-        },
-        Leads::Site(site) => site.serve(&inner, &mut stream).await,
-        Leads::Proxy => proxy::serve(&inner, &mut stream).await,
-    };
-    if served.is_err() {
+    if served.await.is_err() {
         // So that half an answer is not taken for a whole one.
         let _ = stream.set_zero_linger();
     }
 }
 
-/// Passes on what comes from either side until both have ended.
-async fn join(stream: &mut TcpStream, mut tunnel: Tunnel) -> io::Result<()> {
-    copy_bidirectional_with_sizes(stream, &mut tunnel, PIECE, PIECE).await?;
-    Ok(())
+/// What somebody wants who may come.
+enum Asked {
+    /// Of a program, whatever it is.
+    First(First),
+    /// Of the proxy or of files, with the password or the key, and what came behind it.
+    Request(Head, Vec<u8>),
+}
+
+/// Hears what is asked for by one that connected. None for one that had his answer; an
+/// error for one that may not come, is too slow, or was here longest while many wait.
+async fn hear(
+    inner: &Inner,
+    stream: &mut TcpStream,
+    waits: One,
+    leads: &Leads,
+) -> io::Result<Option<Asked>> {
+    let asked = async {
+        let look = inner.looks.acquire().await.map_err(io::Error::other)?;
+        if !owner::is_own(stream).await? {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        drop(look);
+        Ok(match leads {
+            Leads::Port(_) => First::read(stream, Vec::new()).await?.map(Asked::First),
+            Leads::Site(site) => {
+                let request = site.hear(stream).await?;
+                request.map(|request| Asked::Request(request, Vec::new()))
+            }
+            Leads::Proxy => {
+                let proxy = inner.proxy.as_ref().expect("the way is a proxy");
+                let request = proxy::hear(proxy, stream).await?;
+                request.map(|(request, sent)| Asked::Request(request, sent))
+            }
+        })
+    };
+    tokio::select! {
+        asked = timeout(PATIENCE, asked) => asked?,
+        () = waits.pressed() => Err(ErrorKind::ConnectionAborted.into()),
+    }
 }
 
 #[cfg(test)]
@@ -495,20 +579,20 @@ mod tests {
         };
         let client = Arc::new(Client::start(nobody, None, Arc::new(Deaf)));
         let door = client.page_door(DoorWay::Ports);
-        let site = door.inner.site("3").await.unwrap();
+        let site = door.inner.site("3", "").await.unwrap();
         let port = {
             let free = bind(0).await.unwrap();
             free[0].local_addr().unwrap().port()
         };
-        assert_eq!(door.inner.open(port, false).await.unwrap(), port);
+        assert_eq!(door.inner.open(port, None).await.unwrap(), port);
         // It listens no more and does not know.
         door._tasks.lock().unwrap().abort_all();
         while answers(port).await || answers(site.port).await {
             sleep(Duration::from_millis(1)).await;
         }
-        assert_eq!(door.inner.open(port, false).await.unwrap(), port);
+        assert_eq!(door.inner.open(port, None).await.unwrap(), port);
         assert!(answers(port).await);
-        let again = door.inner.site("3").await.unwrap();
+        let again = door.inner.site("3", "").await.unwrap();
         assert!(Arc::ptr_eq(&site, &again), "pages of it would be strangers");
         assert!(answers(site.port).await);
     }

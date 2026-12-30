@@ -1,7 +1,6 @@
 //! The files of a session's folder, served to a web view as a web server would:
 //! a page opened as `file://` may load no modules and fetch nothing.
 
-use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::ops::Range;
 use std::sync::Mutex;
@@ -11,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
-use super::http::{Head, decoded, encoded, malformed, say};
+use super::http::{Head, decoded, encoded, is_from_here, malformed, say};
 use super::proxy::{same, secret};
 use super::{DoorWay, Inner};
 use crate::client::FilePart;
@@ -27,17 +26,23 @@ const AT_ONCE: usize = 16;
 /// By what the first address lets the web view in.
 const KEY: &str = "miniphant-key";
 
-/// The files of one session, at a port of their own: to a web view what they keep
-/// is apart from every other page.
+/// What a page is told that asks for what is not there or not for it.
+const NOTHING: &str = "Nothing is there.";
+
+/// The files of one session for the pages in one folder, at a port of their own: to a
+/// web view what they keep is apart from every other page. They are at `127.0.0.1`, as
+/// `localhost` is where programs are, and a browser sends the cookies of a name to all
+/// its ports.
 pub(super) struct Site {
     pub session: String,
+    /// The folder of the pages that were opened, `dist` for `dist/index.html`. What
+    /// was built to be served from there names its files from `/` on. The hub reads
+    /// nothing hidden for them, and in the home folder nothing outside of it.
+    pub folder: String,
     pub port: u16,
     /// Another program of this device could go to the port, too. It is served
     /// only with this, which the web view gets as a cookie with the first page.
     key: String,
-    /// The folders of the pages that were opened, `dist` for `dist/index.html`.
-    /// What was built to be served from there names its files from `/` on.
-    roots: Mutex<BTreeSet<String>>,
     reading: Semaphore,
     /// What serves it at the port, if something listens there.
     pub task: Mutex<Option<AbortHandle>>,
@@ -65,12 +70,12 @@ enum Found {
 }
 
 impl Site {
-    pub(super) fn new(session: &str, port: u16) -> Self {
+    pub(super) fn new(session: &str, folder: &str, port: u16) -> Self {
         Self {
             session: session.to_owned(),
+            folder: folder.to_owned(),
             port,
             key: secret(),
-            roots: Mutex::default(),
             reading: Semaphore::new(AT_ONCE),
             task: Mutex::default(),
         }
@@ -78,54 +83,45 @@ impl Site {
 
     /// Where the file at `path` is for the web view.
     pub(super) fn address(&self, path: &str, way: DoorWay) -> String {
-        let path = path.trim_start_matches("./");
-        if let Some((folder, _)) = path.rsplit_once('/') {
-            let mut roots = self.roots.lock().expect("roots lock");
-            roots.insert(folder.to_owned());
-        }
         let (port, path) = (self.port, encoded(path));
         match way {
-            DoorWay::Ports => format!("http://localhost:{port}/{path}?{KEY}={}", self.key),
-            DoorWay::Proxy => format!("http://localhost:{port}/{path}"),
+            DoorWay::Ports => format!("http://127.0.0.1:{port}/{path}?{KEY}={}", self.key),
+            DoorWay::Proxy => format!("http://127.0.0.1:{port}/{path}"),
         }
     }
 
-    /// Serves one connection to the port itself, as long as it lasts.
-    pub(super) async fn serve(
+    /// Hears a request to the port itself that has the key. The first one has it in
+    /// its address, and is sent on with a cookie.
+    pub(super) async fn hear(
         &self,
-        inner: &Inner,
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    ) -> io::Result<()> {
-        let mut buffer = Vec::new();
-        while let Some(request) = Head::read(stream, &mut buffer).await? {
-            let (_, target, _) = request.parts()?;
-            let given = target.split_once('?').and_then(|(path, query)| {
-                let key = query.strip_prefix(KEY)?.strip_prefix('=')?;
-                same(key, &self.key).then_some(path)
-            });
-            // The page is not to see the key in its address.
-            if let Some(path) = given {
-                let mut answer = Head::new("HTTP/1.1 302 Found");
-                answer.add("Location", path);
-                let (cookie, key) = (self.cookie(), &self.key);
-                answer.add(
-                    "Set-Cookie",
-                    format_args!("{cookie}={key}; Path=/; HttpOnly; SameSite=Lax"),
-                );
-                answer.add("Content-Length", 0);
-                answer.add("Cache-Control", "no-store");
-                stream.write_all(&answer.write()).await?;
-                continue;
-            }
-            if !self.knows(&request) {
-                let sentence = "Open this page in Miniphant.";
-                return say(stream, "403 Forbidden", sentence).await;
-            }
-            if !self.answer(inner, stream, &request).await? {
-                break;
-            }
+    ) -> io::Result<Option<Head>> {
+        let Some(request) = Head::read(stream, &mut Vec::new()).await? else {
+            return Ok(None);
+        };
+        let (_, target, _) = request.parts()?;
+        let given = target.split_once('?').and_then(|(path, query)| {
+            let key = query.strip_prefix(KEY)?.strip_prefix('=')?;
+            same(key, &self.key).then_some(path)
+        });
+        if !is_from_here(&request) || given.is_none() && !self.knows(&request) {
+            let sentence = "Open this page in Miniphant.";
+            say(stream, "403 Forbidden", sentence).await?;
+            return Ok(None);
         }
-        Ok(())
+        // The page is not to see the key in its address.
+        let Some(path) = given else {
+            return Ok(Some(request));
+        };
+        let mut answer = Head::new("HTTP/1.1 302 Found");
+        answer.add("Location", path);
+        let (cookie, key) = (self.cookie(), &self.key);
+        answer.add(
+            "Set-Cookie",
+            format_args!("{cookie}={key}; Path=/; HttpOnly; SameSite=Lax"),
+        );
+        end(stream, answer).await?;
+        Ok(None)
     }
 
     /// Cookies of one host are the same for all its ports.
@@ -142,26 +138,21 @@ impl Site {
         })
     }
 
-    /// Answers one request, and says whether another may follow.
+    /// Answers one request, and hangs up.
     pub(super) async fn answer(
         &self,
         inner: &Inner,
         stream: &mut (impl AsyncWrite + Unpin),
         request: &Head,
-    ) -> io::Result<bool> {
+    ) -> io::Result<()> {
         let (method, target, _) = request.parts()?;
         if method != "GET" && method != "HEAD" {
-            let sentence = "A file is only read.";
-            say(stream, "405 Method Not Allowed", sentence).await?;
-            return Ok(false);
+            return say(stream, "405 Method Not Allowed", "A file is only read.").await;
         }
         let asked = target.split(['?', '#']).next().unwrap_or_default();
         let path = decoded(asked).ok_or_else(malformed)?;
         let path = path.trim_start_matches('/');
         let range = request.get("Range").and_then(Asked::read);
-        let closes = request
-            .get("Connection")
-            .is_some_and(|c| c.eq_ignore_ascii_case("close"));
 
         let mut answer;
         let (path, first, range) = match self.find(inner, path, range).await {
@@ -169,21 +160,18 @@ impl Site {
             Ok(Found::Folder) => {
                 answer = Head::new("HTTP/1.1 301 Moved Permanently");
                 answer.add("Location", format_args!("{asked}/"));
-                return end(stream, answer, closes).await;
+                return end(stream, answer).await;
             }
             Ok(Found::Beyond(whole)) => {
                 answer = Head::new("HTTP/1.1 416 Range Not Satisfiable");
                 answer.add("Content-Range", format_args!("bytes */{whole}"));
-                return end(stream, answer, closes).await;
+                return end(stream, answer).await;
+            }
+            Err(refusal) if refusal.why == Some(Why::Missing) => {
+                return say(stream, "404 Not Found", NOTHING).await;
             }
             Err(refusal) => {
-                let status = match refusal.why {
-                    Some(Why::Missing) => "404 Not Found",
-                    Some(Why::Outside | Why::Denied | Why::WatchOnly) => "403 Forbidden",
-                    _ => "502 Bad Gateway",
-                };
-                say(stream, status, &refusal.message).await?;
-                return Ok(false);
+                return say(stream, "502 Bad Gateway", &refusal.message).await;
             }
         };
         let FilePart { bytes, whole } = first;
@@ -205,17 +193,12 @@ impl Site {
         answer.add("Accept-Ranges", "bytes");
         // The agent changes it any moment.
         answer.add("Cache-Control", "no-store");
-        if closes {
-            answer.add("Connection", "close");
-        }
+        answer.add("Connection", "close");
         stream.write_all(&answer.write()).await?;
         if method == "GET" {
             self.send(inner, stream, &path, sends, bytes, whole).await?;
         }
-        if closes {
-            stream.shutdown().await?;
-        }
-        Ok(!closes)
+        stream.shutdown().await
     }
 
     /// Sends this much of a file, of which `bytes` are the beginning.
@@ -248,7 +231,7 @@ impl Site {
     }
 
     /// The file a page means with `path`: that one, the page of a folder, or one
-    /// below the folder of a page that was opened.
+    /// below the folder of the page.
     async fn find(
         &self,
         inner: &Inner,
@@ -260,7 +243,7 @@ impl Site {
             true => format!("{path}index.html"),
             false => path.to_owned(),
         };
-        let missing = match self.begin(inner, named, range).await {
+        let missing = match self.begin(inner, named.clone(), range).await {
             Err(refusal) if refusal.why == Some(Why::Missing) => refusal,
             found => return found,
         };
@@ -270,15 +253,11 @@ impl Site {
                 return Ok(Found::Folder);
             }
         }
-        let roots = self.roots.lock().expect("roots lock").clone();
-        for root in roots {
-            if !is_folder
-                && let Ok(found) = self.begin(inner, format!("{root}/{path}"), range).await
-            {
-                return Ok(found);
-            }
+        if self.folder.is_empty() {
+            return Err(missing);
         }
-        Err(missing)
+        self.begin(inner, format!("{}/{named}", self.folder), range)
+            .await
     }
 
     /// The beginning of what is asked for of a file.
@@ -339,28 +318,19 @@ impl Site {
             self.session.clone(),
             path.to_owned(),
             Part { from, most },
-            String::new(),
+            self.folder.clone(),
         );
         part.await.map_err(|e| away(e.to_string()))?
     }
 }
 
-/// Answers without a body.
-async fn end(
-    stream: &mut (impl AsyncWrite + Unpin),
-    mut answer: Head,
-    closes: bool,
-) -> io::Result<bool> {
+/// Answers without a body, and hangs up.
+async fn end(stream: &mut (impl AsyncWrite + Unpin), mut answer: Head) -> io::Result<()> {
     answer.add("Content-Length", 0);
     answer.add("Cache-Control", "no-store");
-    if closes {
-        answer.add("Connection", "close");
-    }
+    answer.add("Connection", "close");
     stream.write_all(&answer.write()).await?;
-    if closes {
-        stream.shutdown().await?;
-    }
-    Ok(!closes)
+    stream.shutdown().await
 }
 
 /// The part a request asks for. Of several it gets the whole file.

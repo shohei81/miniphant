@@ -105,6 +105,19 @@ pub(super) fn loopback(host: &str) -> Option<&'static str> {
     KNOWN.iter().find(known).map(|(_, called)| *called)
 }
 
+/// The port of the machine that `host:port` stands for, if it is the machine
+/// itself.
+pub(super) fn own_port(authority: &str, https: bool) -> Option<u16> {
+    let (host, port) = match authority.rfind(':') {
+        Some(colon) if !authority[colon..].contains(']') => {
+            (&authority[..colon], authority[colon + 1..].parse().ok()?)
+        }
+        _ => (authority, super::usual_port(https)),
+    };
+    let own = host.to_ascii_lowercase().ends_with(".localhost") || loopback(host).is_some();
+    own.then_some(port)
+}
+
 /// The path of an HTML file in `folder`, relative to that.
 fn file(link: &str, folder: Option<&str>) -> Option<String> {
     let link = match link.strip_prefix("file://") {
@@ -196,6 +209,23 @@ mod tests {
                 Some(PageLink::File { path }),
                 "{link}"
             );
+        }
+    }
+
+    #[test]
+    fn a_name_is_the_machines_own_or_not() {
+        for (authority, https, leads) in [
+            ("localhost:5173", false, Some(5173)),
+            ("localhost", false, Some(80)),
+            ("[::1]:3000", true, Some(3000)),
+            ("127.0.0.1", true, Some(443)),
+            ("shop.localhost:3000", false, Some(3000)),
+            ("example.com:80", false, None),
+            ("localhost.example.com:80", false, None),
+            ("192.168.0.7:80", false, None),
+            ("localhost:x", false, None),
+        ] {
+            assert_eq!(own_port(authority, https), leads, "{authority}");
         }
     }
 

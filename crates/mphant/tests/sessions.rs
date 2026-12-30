@@ -92,6 +92,7 @@ fn answer(Request { id, command, .. }: Request) -> Vec<Step> {
                 title: title.map(str::to_owned),
                 program: "vite".into(),
                 session: session.map(str::to_owned),
+                silent: false,
             };
             let mut pages = vec![
                 page(5173, Some("My shop"), Some("3")),

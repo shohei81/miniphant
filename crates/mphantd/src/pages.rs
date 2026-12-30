@@ -99,6 +99,7 @@ impl Hub {
             if heard != Heard::Silence {
                 served.insert(listener.clone(), heard.clone());
             }
+            let silent = heard == Heard::Silence;
             let (https, title) = match heard {
                 Heard::Page { https, title } => (https, title),
                 Heard::Silence => (false, None),
@@ -110,6 +111,7 @@ impl Hub {
                 title,
                 program: program(listener.pid),
                 session: session.clone().or_else(|| sessions.into_iter().next()),
+                silent,
             })
         });
         Ok(pages.collect())

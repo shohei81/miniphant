@@ -81,8 +81,13 @@ impl Head {
 
     pub(super) fn get(&self, name: &str) -> Option<&str> {
         let field = self.fields.iter().find(|field| is(field, name))?;
-        let value = std::str::from_utf8(&field[name.len() + 1..]).ok()?;
-        Some(value.trim())
+        value(field, name)
+    }
+
+    /// Each time that it says something of this; none for what is no text.
+    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = Option<&'a str>> {
+        let fields = self.fields.iter().filter(move |field| is(field, name));
+        fields.map(move |field| value(field, name))
     }
 
     pub(super) fn remove(&mut self, name: &str) {
@@ -111,11 +116,75 @@ impl Head {
     }
 }
 
+/// How a connection begins.
+pub(super) enum First {
+    /// With a request, and what came behind its head.
+    Request(Head, Vec<u8>),
+    /// With something that is no HTTP/1, such as TLS.
+    Other(Vec<u8>),
+}
+
+impl First {
+    /// Hears it, of which `came` is there; none when the other side says nothing and
+    /// hangs up.
+    pub(super) async fn read(
+        stream: &mut (impl AsyncRead + Unpin),
+        mut came: Vec<u8>,
+    ) -> io::Result<Option<Self>> {
+        loop {
+            let line = came.split(|&b| b == b'\n').next().unwrap_or_default();
+            let method = line.split(|&b| b == b' ').next().unwrap_or_default();
+            if !method.iter().all(|&b| is_token(b)) || came.len() > LONGEST {
+                return Ok(Some(Self::Other(came)));
+            }
+            if line.len() < came.len() {
+                let version = line.windows(8).any(|part| part == b" HTTP/1.");
+                if !version {
+                    return Ok(Some(Self::Other(came)));
+                }
+                let head = Head::read(stream, &mut came).await?;
+                return Ok(head.map(|head| Self::Request(head, came)));
+            }
+            if stream.read_buf(&mut came).await? == 0 {
+                return Ok((!came.is_empty()).then_some(Self::Other(came)));
+            }
+        }
+    }
+}
+
+/// What the name of a method is made of.
+fn is_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+/// Whether a request comes from a page of a machine itself, or from who typed its
+/// address. A site of the internet can have a browser ask as well: by a name that
+/// leads here since a moment ago, which shows in `Host`, or for its own page, which
+/// shows in `Origin`. One that hides its origin may be any, and only reads.
+pub(super) fn is_from_here(request: &Head) -> bool {
+    let own = |authority: &str| super::link::own_port(authority, false).is_some();
+    let hosts = request.all("Host").all(|host| host.is_some_and(own));
+    let reads = matches!(request.parts(), Ok(("GET" | "HEAD", ..)))
+        && request.all("Upgrade").next().is_none();
+    let origins = request.all("Origin").all(|origin| match origin {
+        Some("null") => reads,
+        Some(origin) => origin.split_once("://").is_some_and(|(_, host)| own(host)),
+        None => false,
+    });
+    hosts && origins
+}
+
 fn is(field: &[u8], name: &str) -> bool {
     let start = field.split_at_checked(name.len());
     start.is_some_and(|(start, rest)| {
         start.eq_ignore_ascii_case(name.as_bytes()) && rest.first() == Some(&b':')
     })
+}
+
+/// What a field of this `name` says, if that is text.
+fn value<'a>(field: &'a [u8], name: &str) -> Option<&'a str> {
+    let value = std::str::from_utf8(&field[name.len() + 1..]).ok()?;
+    Some(value.trim())
 }
 
 pub(super) fn malformed() -> io::Error {
@@ -197,6 +266,33 @@ mod tests {
         assert!(read(b"").await.unwrap().is_none());
         assert!(read(b"GET / HT").await.is_err(), "cut short");
         assert!(read(&vec![b'a'; LONGEST + 9]).await.is_err(), "without end");
+    }
+
+    #[tokio::test]
+    async fn only_what_is_no_http_goes_unheard() {
+        let first = async |came: &[u8]| First::read(&mut &*came, Vec::new()).await.unwrap();
+        let tls = b"\x16\x03\x01\x02\x00\x01\n HTTP/1.1\r\n\r\n";
+        for other in [
+            &tls[..],
+            b"who?",
+            b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+            b"abc",
+        ] {
+            let Some(First::Other(came)) = first(other).await else {
+                panic!("{other:?} is a request");
+            };
+            assert_eq!(came, other);
+        }
+        assert!(first(b"").await.is_none());
+        let odd = b"m-search /a HTTP/1.1\r\nHost: evil.example\r\n\r\nrest";
+        let Some(First::Request(head, rest)) = first(odd).await else {
+            panic!("a page may name its method as it likes");
+        };
+        assert_eq!(
+            (head.get("host"), &*rest),
+            (Some("evil.example"), &b"rest"[..])
+        );
+        assert!(!is_from_here(&head));
     }
 
     #[test]

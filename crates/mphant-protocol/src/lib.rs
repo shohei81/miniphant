@@ -795,6 +795,10 @@ pub struct Page {
     /// it works: of several there the one that was asked for, or used last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// It took the connection and said nothing within a second: it may be
+    /// building its page, or be no server for pages at all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
 }
 
 impl Page {

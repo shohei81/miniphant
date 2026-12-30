@@ -11,22 +11,24 @@ use aws_lc_rs::{constant_time, rand};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use mphant_protocol::hex;
-use tokio::io::{AsyncWriteExt, copy, copy_bidirectional_with_sizes, split};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 
-use super::http::{Head, malformed, say};
-use super::link::loopback;
-use super::{Inner, PIECE, usual_port};
-use crate::tunnel::Tunnel;
+use super::Inner;
+use super::http::{First, Head, is_from_here, malformed, say};
+use super::link::own_port;
+use super::relay::relay;
 
 /// The user's name for the proxy. Browsers want one beside the password.
 const USER: &str = "miniphant";
 
 /// The proxy on this device's loopback, and what it asks for. The password is a
-/// new one each time.
+/// new one each time, and so is the realm it asks in: a page can ask for a password,
+/// too, and is not to get this one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DoorProxy {
     pub port: u16,
+    pub realm: String,
     pub user: String,
     pub password: String,
 }
@@ -43,6 +45,7 @@ pub(super) fn bind() -> io::Result<(DoorProxy, TcpListener)> {
     listener.set_nonblocking(true)?;
     let proxy = DoorProxy {
         port: listener.local_addr()?.port(),
+        realm: format!("{USER}-{}", secret()),
         user: USER.to_owned(),
         password: secret(),
     };
@@ -73,21 +76,27 @@ impl DoorProxy {
     }
 }
 
-/// Serves one connection of the browser.
-pub(super) async fn serve(inner: &Inner, stream: &mut TcpStream) -> io::Result<()> {
-    let proxy = inner.proxy.as_ref().expect("the way is a proxy");
+/// Hears a request of the browser that has the password, and what came behind it.
+pub(super) async fn hear(
+    proxy: &DoorProxy,
+    stream: &mut TcpStream,
+) -> io::Result<Option<(Head, Vec<u8>)>> {
     let mut buffer = Vec::new();
-    let mut request = loop {
+    loop {
         let Some(request) = Head::read(stream, &mut buffer).await? else {
-            return Ok(());
+            return Ok(None);
         };
         if proxy.lets_in(&request) {
-            break request;
+            return Ok(Some((request, buffer)));
         }
         let has_body =
             request.get("Content-Length").is_some() || request.get("Transfer-Encoding").is_some();
         let mut answer = Head::new("HTTP/1.1 407 Proxy Authentication Required");
-        answer.add("Proxy-Authenticate", "Basic realm=\"Miniphant\"");
+        let realm = &proxy.realm;
+        answer.add(
+            "Proxy-Authenticate",
+            format_args!("Basic realm=\"{realm}\""),
+        );
         answer.add("Content-Length", 0);
         // What follows then is no request.
         if has_body {
@@ -95,9 +104,19 @@ pub(super) async fn serve(inner: &Inner, stream: &mut TcpStream) -> io::Result<(
         }
         stream.write_all(&answer.write()).await?;
         if has_body {
-            return stream.shutdown().await;
+            stream.shutdown().await?;
+            return Ok(None);
         }
-    };
+    }
+}
+
+/// Answers a request that has the password. `sent` came behind it.
+pub(super) async fn serve(
+    inner: &Inner,
+    stream: &mut TcpStream,
+    mut request: Head,
+    sent: Vec<u8>,
+) -> io::Result<()> {
     let (method, target, version) = request.parts()?;
     let connects = method == "CONNECT";
     let (authority, path) = if connects {
@@ -109,44 +128,44 @@ pub(super) async fn serve(inner: &Inner, stream: &mut TcpStream) -> io::Result<(
         let rest = &target[scheme.ok_or_else(malformed)?.len()..];
         rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()))
     };
-    let Some(port) = port(authority, connects) else {
+    let Some(port) = own_port(authority, connects) else {
         let sentence = "Only pages of this machine are here.";
         return say(stream, "403 Forbidden", sentence).await;
     };
     if connects {
-        return connect(inner, stream, port, &buffer).await;
+        return connect(inner, stream, port, sent).await;
     }
     let slash = if path.starts_with('/') { "" } else { "/" };
     let first = format!("{method} {slash}{path} {version}");
     request.first = first;
     request.remove("Proxy-Authorization");
     request.remove("Proxy-Connection");
-    if request.get("Upgrade").is_none() {
-        request.set("Connection", "close");
-    }
     let site = inner.sites().iter().find(|site| site.port == port).cloned();
-    if let Some(site) = site {
-        return site.answer(inner, stream, &request).await.map(drop);
-    }
-    buffer.splice(..0, request.write());
-    pass_on(stream, inner.tunnel(port).await?, &buffer).await
-}
-
-/// The port of the machine that `host:port` stands for, if it is the machine
-/// itself.
-fn port(authority: &str, https: bool) -> Option<u16> {
-    let (host, port) = match authority.rfind(':') {
-        Some(colon) if !authority[colon..].contains(']') => {
-            (&authority[..colon], authority[colon + 1..].parse().ok()?)
+    match site {
+        Some(_) if !is_from_here(&request) => {
+            say(
+                stream,
+                "403 Forbidden",
+                "Only pages of this machine ask here.",
+            )
+            .await
         }
-        _ => (authority, usual_port(https)),
-    };
-    let own = host.to_ascii_lowercase().ends_with(".localhost") || loopback(host).is_some();
-    own.then_some(port)
+        Some(site) => site.answer(inner, stream, &request).await,
+        None => {
+            let tunnel = inner.tunnel(port).await?;
+            relay(stream, tunnel, First::Request(request, sent), true).await
+        }
+    }
 }
 
-/// The browser speaks to the program itself from here on. `sent` came already.
-async fn connect(inner: &Inner, stream: &mut TcpStream, port: u16, sent: &[u8]) -> io::Result<()> {
+/// The browser speaks to the program from here on: a websocket, which is a request
+/// of its own, or TLS. `sent` came already.
+async fn connect(
+    inner: &Inner,
+    stream: &mut TcpStream,
+    port: u16,
+    sent: Vec<u8>,
+) -> io::Result<()> {
     let mut tunnel = inner.tunnel(port).await?;
     if let Err(refusal) = tunnel.opened().await {
         return say(stream, "502 Bad Gateway", &refusal.message).await;
@@ -154,61 +173,9 @@ async fn connect(inner: &Inner, stream: &mut TcpStream, port: u16, sent: &[u8]) 
     stream
         .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
         .await?;
-    tunnel.write_all(sent).await?;
-    copy_bidirectional_with_sizes(stream, &mut tunnel, PIECE, PIECE).await?;
-    Ok(())
-}
-
-/// One request, whose head `sent` begins with, and its answer.
-async fn pass_on(stream: &mut TcpStream, mut tunnel: Tunnel, sent: &[u8]) -> io::Result<()> {
-    if let Err(e) = tunnel.write_all(sent).await {
-        return say(stream, "502 Bad Gateway", &e.to_string()).await;
-    }
-    let mut came = Vec::new();
-    let (mut from_browser, mut to_browser) = stream.split();
-    let (mut from_program, mut to_program) = split(tunnel);
-    let asks = async {
-        // The rest of what is sent. A program may answer before the end of it.
-        let asked = copy(&mut from_browser, &mut to_program).await;
-        let _ = to_program.shutdown().await;
-        asked
-    };
-    let answers = async {
-        loop {
-            let mut answer = match Head::read(&mut from_program, &mut came).await {
-                Ok(Some(answer)) => answer,
-                Ok(None) => {
-                    let sentence = "The program hung up without an answer.";
-                    say(&mut to_browser, "502 Bad Gateway", sentence).await?;
-                    return Ok(false);
-                }
-                Err(e) => {
-                    say(&mut to_browser, "502 Bad Gateway", &e.to_string()).await?;
-                    return Ok(false);
-                }
-            };
-            let status = answer.status()?;
-            let goes_on = status == 101;
-            // Or the browser would send the next request the same way.
-            if !goes_on && status >= 200 {
-                answer.remove("Keep-Alive");
-                answer.set("Connection", "close");
-            }
-            to_browser.write_all(&answer.write()).await?;
-            if goes_on || status >= 200 {
-                break;
-            }
-        }
-        to_browser.write_all(&came).await?;
-        copy(&mut from_program, &mut to_browser).await?;
-        to_browser.shutdown().await?;
-        io::Result::Ok(true)
-    };
-    tokio::pin!(asks, answers);
-    tokio::select! {
-        answered = &mut answers => answered.map(drop),
-        // It has all that was asked: its answer is still to come.
-        _ = &mut asks => answers.await.map(drop),
+    match First::read(stream, sent).await? {
+        Some(first) => relay(stream, tunnel, first, true).await,
+        None => Ok(()),
     }
 }
 
@@ -217,26 +184,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_machine_itself_is_behind_the_proxy() {
-        for (authority, https, leads) in [
-            ("localhost:5173", false, Some(5173)),
-            ("localhost", false, Some(80)),
-            ("[::1]:3000", true, Some(3000)),
-            ("127.0.0.1", true, Some(443)),
-            ("shop.localhost:3000", false, Some(3000)),
-            ("example.com:80", false, None),
-            ("localhost.example.com:80", false, None),
-            ("192.168.0.7:80", false, None),
-            ("localhost:x", false, None),
-        ] {
-            assert_eq!(port(authority, https), leads, "{authority}");
-        }
-    }
-
-    #[test]
     fn the_password_is_needed_and_not_shown() {
         let proxy = DoorProxy {
             port: 1,
+            realm: secret(),
             user: USER.into(),
             password: secret(),
         };
