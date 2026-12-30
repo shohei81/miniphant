@@ -88,6 +88,8 @@ final class PageWeb: NSObject {
 
     /// What the pages of a machine kept here goes with the machine.
     static func forget(machine: UUID) {
+        // Where no page was opened yet WebKit has not begun, and breaks off at `remove`.
+        _ = WKWebViewConfiguration()
         Task { try? await WKWebsiteDataStore.remove(forIdentifier: machine) }
     }
 
