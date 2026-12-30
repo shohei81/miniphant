@@ -790,7 +790,7 @@ pub struct Page {
     #[serde(default)]
     pub program: String,
     /// The [`Session::id`] of the one it was started from, or in whose folder
-    /// it works.
+    /// it works: of several there the one that was asked for, or used last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
 }
@@ -1305,7 +1305,8 @@ pub enum Command {
     Connect { port: u16, channel: u32 },
     /// What programs of the user serve over HTTP on this machine's loopback:
     /// those started from a session, or that work in a folder below the home
-    /// folder, or with `session` that one's alone. The hub asks each for its
+    /// folder, or with `session` those of that one alone, which are all that work
+    /// in its folder and were started from no other. The hub asks each for its
     /// page, which takes a second at most. Answered with
     /// [`ServerMessage::Pages`]. Needs control access. From
     /// [`PROTOCOL_VERSION`] 24 on.
