@@ -16,6 +16,7 @@ mod meant;
 mod mention;
 mod model;
 mod once;
+mod returns;
 mod shape;
 mod subagents;
 mod unfold;
@@ -53,8 +54,9 @@ use crate::transcript::Past;
 use crate::trees::Tree;
 use crate::{agents, files, status, transcript, trees, worktree};
 use commands::Offered;
-use live::{Live, Look, Told};
+use live::{Again, Live, Look, Told};
 use meant::{To, Typist};
+pub use returns::{none_comes_back, on_their_way};
 pub(crate) use subagents::parts;
 use window::{Taken, Window};
 pub(crate) use writes::Text;
@@ -179,11 +181,15 @@ struct Inner {
     resuming: tokio::sync::Mutex<()>,
     /// The prompts that came with a key.
     prompted: once::Prompted,
+    /// What it takes to open the sessions again.
+    returns: returns::Returns,
 }
 
 /// The connection to the host, or why there is none.
 enum Link {
     Up(Host),
+    /// There is one in a moment.
+    Soon,
     Down(String),
 }
 
@@ -201,6 +207,16 @@ struct Terminal {
 }
 
 impl Terminal {
+    fn new(id: u64, live: Live) -> Self {
+        Self {
+            id,
+            live: Mutex::new(live),
+            read: watch::Sender::new(()),
+            submitting: tokio::sync::Mutex::new(()),
+            steps: Mutex::default(),
+        }
+    }
+
     fn live(&self) -> MutexGuard<'_, Live> {
         self.live.lock().expect("terminal lock")
     }
@@ -265,10 +281,11 @@ impl Terminals {
             past: Past::new(setup.transcripts.clone()),
             resuming: tokio::sync::Mutex::default(),
             prompted: once::Prompted::default(),
+            returns: returns::Returns::new(),
             setup,
             finder: Arc::new(Finder::new(&user)),
             user,
-            host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
+            host: Mutex::new(Link::Soon),
             terminals: Mutex::default(),
             closed: Mutex::default(),
             list: watch::Sender::new(Arc::from([])),
@@ -283,8 +300,10 @@ impl Terminals {
             shell,
         };
         let this = Self(Arc::new(inner));
+        this.recall().await;
         let (first, there) = oneshot::channel();
         tokio::spawn(this.clone().tend(looks, first));
+        tokio::spawn(this.clone().keep_written());
         tokio::spawn(this.clone().keep());
         tokio::spawn(this.clone().keep_subagents());
         tokio::spawn(this.clone().relearn());
@@ -364,9 +383,19 @@ impl Terminals {
         let session = host.open(open).await?.to_string();
         let mut list = self.sessions();
         let listed = list.wait_for(|list| list.iter().any(|s| s.id == session));
-        let _ = timeout(FIRST, listed)
-            .await
-            .context("the terminal did not open")?;
+        let opened = async {
+            let _ = listed.await;
+            // One that comes back was on the list all the while.
+            let there = |live: &Live| !live.is_away();
+            match self.terminal(&session) {
+                Ok(terminal) => terminal.shows(FIRST, there).await,
+                Err(_) => true,
+            }
+        };
+        let opened = timeout(FIRST, opened).await;
+        if !opened.unwrap_or(false) {
+            bail!("the terminal did not open");
+        }
         Ok(session)
     }
 
@@ -374,7 +403,7 @@ impl Terminals {
     /// Returns its session, and why the text was not sent when it was not.
     pub async fn open(&self, new: NewSession) -> Result<(String, Option<Refused>)> {
         let Some(tree) = &new.worktree else {
-            return self.open_now(new).await;
+            return self.open_now(new, None).await;
         };
         if tree.again {
             let this = self.clone();
@@ -385,7 +414,7 @@ impl Terminals {
         }
         // On its own, so that a device that goes away leaves no half of it.
         let this = self.clone();
-        tokio::spawn(async move { this.open_now(new).await }).await?
+        tokio::spawn(async move { this.open_now(new, None).await }).await?
     }
 
     /// The same in the tree that went with the session `new` goes on from.
@@ -402,26 +431,31 @@ impl Terminals {
             worktree: None,
             ..new
         };
-        let opened = self.open_now(new).await;
+        let opened = self.open_now(new, None).await;
         if let (Err(_), Some(tree)) = (&opened, tree) {
             tree.undo().await;
         }
         opened
     }
 
-    async fn open_now(&self, new: NewSession) -> Result<(String, Option<Refused>)> {
+    /// `back`: what the session was that comes back as this one.
+    async fn open_now(
+        &self,
+        new: NewSession,
+        back: Option<&Again>,
+    ) -> Result<(String, Option<Refused>)> {
         let agent = match &new.harness {
             Some(name) => {
                 Some(agents::named(name).with_context(|| format!("no harness named `{name}`"))?)
             }
             None => None,
         };
-        let host = self.host()?;
+        let host = self.host_soon().await?;
         let mut resuming = None;
         let folder = match &new.resume {
             Some(id) => {
                 resuming = Some(self.0.resuming.lock().await);
-                let folder = self.resumable(agent, id).await?;
+                let folder = self.resumable(agent, id, back.map(|back| back.id)).await?;
                 files::folder(&folder, &self.0.user).map_err(|_| {
                     let said =
                         format!("Make the folder {folder} again to go on with this conversation.");
@@ -432,12 +466,14 @@ impl Terminals {
         };
         // opencode goes on with the model the conversation had, whatever it is
         // started with, and is told once it runs.
-        let told_later = new.resume.is_some() && new.harness.as_deref() == Some("opencode");
+        let told_later =
+            new.resume.is_some() && new.harness.as_deref() == Some("opencode") && back.is_none();
         let (model, effort) = (new.model.as_deref(), new.effort.as_deref());
         let mut chosen = Uses::default();
         let start = match agent {
             Some(agent) => {
-                if new.resume.is_some() && agent.name == "grok" && effort.is_some() {
+                let (offers, resumes) = (&self.0.offers, new.resume.is_some());
+                if resumes && agent.name == "grok" && effort.is_some() && back.is_none() {
                     refuse!(
                         Why::EffortLater {
                             agent: agent.title.to_owned()
@@ -445,7 +481,10 @@ impl Terminals {
                         "Leave the effort out and change it there: Grok Build goes on with the one the conversation had."
                     );
                 }
-                let mut how = self.0.offers.check(agent, model, effort).await?;
+                let mut how = match back {
+                    Some(_) => offers.as_before(agent, model, effort, resumes).await?,
+                    None => offers.check(agent, model, effort).await?,
+                };
                 if told_later {
                     how = Choice::default();
                 }
@@ -465,7 +504,7 @@ impl Terminals {
             }
             None => agents::start_shell(&self.0.shell),
         };
-        let mut labels = BTreeMap::new();
+        let mut labels = back.map(Again::labels).unwrap_or_default();
         if let Some(agent) = agent {
             let given = match &start.session {
                 Some(session) => format!("{} {session}", agent.name),
@@ -486,6 +525,9 @@ impl Terminals {
         let (tree, place) =
             made.map_or((None, folder.clone()), |(tree, place)| (Some(tree), place));
         let again = self.free_again(new.was.as_deref()).await;
+        if let (Some(again), None) = (again, back) {
+            self.0.returns.begins(again);
+        }
         let launched = self.launch(&host, start, place, new.viewport, labels, again);
         let session = match (launched.await, tree) {
             (Err(error), Some(tree)) => {
@@ -495,16 +537,21 @@ impl Terminals {
             (launched, _) => launched?,
         };
         drop(resuming);
-        let this = self.clone();
-        let used = spawn_blocking(move || {
-            files::used(&this.0.setup.home, &folder.to_string_lossy(), unix_now())
-        });
-        if let Err(e) = used.await.map_err(Into::into).flatten() {
-            eprintln!("mphd: {e:#}");
+        if back.is_none() {
+            let this = self.clone();
+            let used = spawn_blocking(move || {
+                files::used(&this.0.setup.home, &folder.to_string_lossy(), unix_now())
+            });
+            if let Err(e) = used.await.map_err(Into::into).flatten() {
+                eprintln!("mphd: {e:#}");
+            }
         }
 
         let terminal = self.terminal(&session)?;
-        terminal.live().chosen = chosen;
+        {
+            let mut live = terminal.live();
+            (live.chosen, live.vim) = (chosen, new.vim);
+        }
         let ready = match agent {
             Some(_) => terminal.shows(STARTUP, Live::ready).await,
             None => terminal.shows(FIRST, Live::printed).await,
@@ -621,9 +668,29 @@ impl Terminals {
         }
     }
 
+    /// The session that has the conversation `id` of `agent` open. `own`: the one
+    /// that comes back with it, before others that would.
+    fn has_open(&self, agent: &agents::Known, id: &str, own: Option<u64>) -> Option<u64> {
+        let all = self.all();
+        let mut others = all.iter().filter(|terminal| Some(terminal.id) != own);
+        let open = others.find(|one| {
+            let live = one.live();
+            let waits = own.is_some() && live.is_away();
+            let has = live.conversation() == Some((agent.name, id));
+            drop(live);
+            has && (!waits || self.0.returns.opens(one.id))
+        });
+        open.map(|open| open.id)
+    }
+
     /// The folder in which `agent` goes on with the conversation `id`, or why
-    /// it cannot.
-    async fn resumable(&self, agent: Option<&'static agents::Known>, id: &str) -> Result<String> {
+    /// it cannot. `own`: the session that does so.
+    async fn resumable(
+        &self,
+        agent: Option<&'static agents::Known>,
+        id: &str,
+        own: Option<u64>,
+    ) -> Result<String> {
         let agent = agent.context("A shell has no conversation to go on with.")?;
         let title = agent.title;
         if !transcript::AGENTS.contains(&agent.name) {
@@ -634,13 +701,10 @@ impl Terminals {
                 "Miniphant does not know how {title} goes on with a conversation."
             );
         }
-        let has =
-            |terminal: &Arc<Terminal>| terminal.live().conversation() == Some((agent.name, id));
-        if let Some(open) = self.all().iter().find(|terminal| has(terminal)) {
+        if let Some(open) = self.has_open(agent, id, own) {
             refuse!(
                 Why::Open,
-                "Go to session {}: it has this conversation open.",
-                open.id
+                "Go to session {open}: it has this conversation open."
             );
         }
         let (this, wanted) = (self.clone(), id.to_owned());
@@ -680,10 +744,13 @@ impl Terminals {
 
     /// Ends the session, with every program in it.
     pub async fn close(&self, session: &str) -> Result<()> {
-        let host = self.host()?;
         let terminal = self.terminal(session)?;
-        self.note_closed(&terminal, false);
-        host.close(terminal.id);
+        let host = self.host_of(&terminal)?;
+        self.forget(terminal.id).await;
+        self.note_closed(&terminal, host.is_none());
+        if let Some(host) = host {
+            host.close(terminal.id);
+        }
         self.remove(terminal.id, None);
         Ok(())
     }
@@ -729,12 +796,13 @@ impl Terminals {
     }
 
     pub fn rename(&self, session: &str, name: Option<String>) -> Result<()> {
-        let host = self.host()?;
         let terminal = self.terminal(session)?;
         let name = name
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
-        host.label(terminal.id, live::NAME, name.as_deref());
+        if let Some(host) = self.host_of(&terminal)? {
+            host.label(terminal.id, live::NAME, name.as_deref());
+        }
         terminal.live().name = name;
         self.publish();
         Ok(())
@@ -742,9 +810,10 @@ impl Terminals {
 
     /// Keeps the session at hand, on every device, or lets it go again.
     pub fn pin(&self, session: &str, on: bool) -> Result<()> {
-        let host = self.host()?;
         let terminal = self.terminal(session)?;
-        host.label(terminal.id, live::PINNED, on.then_some("yes"));
+        if let Some(host) = self.host_of(&terminal)? {
+            host.label(terminal.id, live::PINNED, on.then_some("yes"));
+        }
         terminal.live().pinned = on;
         self.publish();
         Ok(())
@@ -786,6 +855,7 @@ impl Terminals {
     ) -> Result<()> {
         terminal.live().interrupt_reading();
         let _turn = terminal.submitting.lock().await;
+        self.until_back(terminal).await?;
         let text = self.with_mentioned(terminal, text).await?;
         self.submit_now(terminal, &text, meant, mark).await
     }
@@ -1133,14 +1203,7 @@ impl Terminals {
         }
         let terminal = self.terminal(session)?;
         let live = terminal.live();
-        Ok(live
-            .agent
-            .as_ref()
-            .filter(|agent| agent.chats())
-            .map(|agent| transcript::Reference {
-                session: agent.conversation(),
-                cwd: live.cwd.clone(),
-            }))
+        Ok(live.reference(&self.0.setup.transcripts))
     }
 
     /// Hears whenever something may have happened in the session: its terminal
@@ -1211,9 +1274,9 @@ impl Terminals {
     /// Shows the session's terminal to a device. One without `control` only
     /// looks at it, at the size it has.
     pub fn attach(&self, session: &str, viewport: Option<Viewport>, control: bool) -> Result<View> {
-        let host = self.host()?;
-        self.looked(session)?;
         let terminal = self.terminal(session)?;
+        let host = self.host_of(&terminal)?;
+        self.looked(session)?;
         let window = Arc::new(Window::new());
         let view = View {
             terminals: self.clone(),
@@ -1224,9 +1287,9 @@ impl Terminals {
         };
         let mut live = terminal.live();
         // Drawn at the size the terminal has from here on.
-        let settles = view
-            .viewport
-            .is_some_and(|viewport| self.claim(&host, &terminal, &mut live, &window, viewport));
+        let settles = view.viewport.is_some_and(|viewport| {
+            self.claim(host.as_ref(), &terminal, &mut live, &window, viewport)
+        });
         if settles {
             window.wait_for_drawing();
         } else {
@@ -1242,7 +1305,7 @@ impl Terminals {
     /// whether it has that only in a moment.
     fn claim(
         &self,
-        host: &Host,
+        host: Option<&Host>,
         terminal: &Terminal,
         live: &mut Live,
         window: &Arc<Window>,
@@ -1252,10 +1315,18 @@ impl Terminals {
         if live.light == viewport.dark {
             live.light = !viewport.dark;
             let tells = live.screen.set_dark(viewport.dark);
-            if !tells.is_empty() {
-                host.write(terminal.id, tells);
+            if let Some(host) = host {
+                if !tells.is_empty() {
+                    host.write(terminal.id, tells);
+                }
+                host.label(terminal.id, live::LIGHT, live.light.then_some(""));
             }
-            host.label(terminal.id, live::LIGHT, live.light.then_some(""));
+            self.0.returns.stir();
+        }
+        if live.is_away() {
+            // Its program has not drawn anything for another size.
+            live.screen.resize(size(viewport));
+            return false;
         }
         let settles = live.asks_size(size(viewport), window, Instant::now());
         if settles {
@@ -1267,6 +1338,7 @@ impl Terminals {
     /// Comes back once all that was done to the terminals has left this process:
     /// a name, what was typed. To wait for before the hub ends.
     pub async fn done(&self) {
+        self.rest().await;
         if let Ok(host) = self.host() {
             let _ = timeout(SOON, host.written()).await;
         }
@@ -1275,8 +1347,29 @@ impl Terminals {
     fn host(&self) -> Result<Host> {
         match &*self.0.host.lock().expect("host lock") {
             Link::Up(host) => Ok(host.clone()),
+            Link::Soon => bail!("The hub lost its terminals for a moment. Try again."),
             Link::Down(why) => bail!("{why}"),
         }
+    }
+
+    /// The host, once there is one again.
+    async fn host_soon(&self) -> Result<Host> {
+        const PAUSE: Duration = Duration::from_millis(20);
+        let there = async {
+            while matches!(&*self.0.host.lock().expect("host lock"), Link::Soon) {
+                sleep(PAUSE).await;
+            }
+        };
+        let _ = timeout(FIRST, there).await;
+        self.host()
+    }
+
+    /// The host that has the terminal; none for a session without one.
+    fn host_of(&self, terminal: &Terminal) -> Result<Option<Host>> {
+        if terminal.live().is_away() {
+            return Ok(None);
+        }
+        self.host().map(Some)
     }
 
     fn terminal(&self, session: &str) -> Result<Arc<Terminal>> {
@@ -1370,15 +1463,16 @@ impl Terminals {
                     *self.0.host.lock().expect("host lock") = Link::Up(host.clone());
                     self.follow(&host, &mut events, &mut looks, &mut first)
                         .await;
-                    // The sessions stay on the list: they go on, and are
-                    // there again in a moment.
-                    let why = "The hub lost its terminals for a moment. Try again.";
-                    *self.0.host.lock().expect("host lock") = Link::Down(why.to_owned());
+                    // The sessions stay on the list: they go on, or are opened
+                    // again.
+                    *self.0.host.lock().expect("host lock") = Link::Soon;
+                    self.let_go().await;
                     let lost = "the connection to the process that holds them broke off";
                     setup.troubles.note(TroubleKind::Terminals, None, lost);
                     sleep(RECONNECT).await;
                 }
                 Err(e) => {
+                    let is_old = e.is::<Incompatible>();
                     let why = match e.downcast_ref::<Incompatible>() {
                         Some(_) => format!(
                             "The terminals of an older Miniphant are still open: {e}. \
@@ -1391,8 +1485,11 @@ impl Terminals {
                         reported.clone_from(&why);
                         setup.troubles.note(TroubleKind::Terminals, None, &why);
                     }
+                    // Those on their way back come once there is a host.
                     for terminal in self.all() {
-                        self.remove(terminal.id, Some(&why));
+                        if is_old || !terminal.live().is_away() {
+                            self.remove(terminal.id, Some(&why));
+                        }
                     }
                     *self.0.host.lock().expect("host lock") = Link::Down(why);
                     if let Some(first) = first.take() {
@@ -1456,12 +1553,7 @@ impl Terminals {
                     due.insert(id, Instant::now());
                 }
                 Some(HostEvent::Ready) => {
-                    // What ended while nobody listened.
-                    for terminal in self.all() {
-                        if !held.contains(&terminal.id) {
-                            self.remove(terminal.id, None);
-                        }
-                    }
+                    self.found(host, &held);
                     for &id in &held {
                         self.look(host, id, Instant::now());
                     }
@@ -1528,6 +1620,7 @@ impl Terminals {
                         }
                     }
                     self.remove(id, None);
+                    self.0.returns.stir();
                 }
                 Some(HostEvent::Gone) | None => return,
             }
@@ -1537,20 +1630,25 @@ impl Terminals {
     /// Takes over a terminal the host holds.
     fn hold(&self, host: &Host, held: mphant_term::Held) {
         let id = held.id;
+        if self.0.returns.is_closed(id) {
+            // The user ended it while it was opened again.
+            return host.close(id);
+        }
+        let opens = self.0.returns.opens(id);
         let (mut live, answer) = Live::new(held);
         if !answer.is_empty() {
             host.write(id, answer);
         }
         let mut terminals = self.0.terminals.lock().expect("terminals lock");
         if let Some(known) = terminals.get(&id) {
-            // The connection was lost for a moment: the devices still show
-            // it, and see what they missed.
+            // The connection was lost for a moment, or it is opened again: the
+            // devices still show it, and see what they missed.
             let mut before = known.live();
-            live.windows = std::mem::take(&mut before.windows);
-            live.owner = before.owner.take();
-            live.settling = before.settling.take();
-            live.writes = std::mem::take(&mut before.writes);
-            live.turns = std::mem::take(&mut before.turns);
+            live.takes_windows(&mut before);
+            live.takes_back(&mut before);
+            if opens {
+                live.opened(&before, host, id);
+            }
             let state = live.state();
             for window in &live.windows {
                 window.state(state.clone());
@@ -1559,14 +1657,7 @@ impl Terminals {
             *before = live;
             return;
         }
-        let terminal = Terminal {
-            id,
-            live: Mutex::new(live),
-            read: watch::Sender::new(()),
-            submitting: tokio::sync::Mutex::new(()),
-            steps: Mutex::default(),
-        };
-        terminals.insert(id, Arc::new(terminal));
+        terminals.insert(id, Arc::new(Terminal::new(id, live)));
     }
 
     /// Reads the terminal's screen. Returns when to read it again although
@@ -1574,6 +1665,9 @@ impl Terminals {
     fn look(&self, host: &Host, id: u64, now: Instant) -> Option<Duration> {
         let terminal = self.by_id(id)?;
         let mut live = terminal.live();
+        if live.is_away() {
+            return None;
+        }
         let settles = self.settle(host, id, &mut live, now);
         let Look {
             told,
@@ -1599,6 +1693,7 @@ impl Terminals {
         }
         for (key, value) in live.labels() {
             host.label(id, key, value.as_deref());
+            self.0.returns.stir();
         }
         if let Some(Told { from, to }) = told {
             let boundary = live.boundary(from, to, unix_now());
@@ -1995,8 +2090,11 @@ impl View {
         if !self.control {
             bail!("this device is paired read-only");
         }
-        let host = self.terminals.host()?;
         let mut live = self.terminal.live();
+        if live.is_away() {
+            bail!("it is starting");
+        }
+        let host = self.terminals.host()?;
         if live.keeps_back(bytes) {
             live.was_typed();
             return Ok(());
@@ -2008,8 +2106,9 @@ impl View {
             .and_then(std::sync::Weak::upgrade)
             .is_some_and(|owner| Arc::ptr_eq(&owner, &self.window));
         if let Some(viewport) = self.viewport.filter(|_| !owns) {
+            let host = Some(&host);
             self.terminals
-                .claim(&host, &self.terminal, &mut live, &self.window, viewport);
+                .claim(host, &self.terminal, &mut live, &self.window, viewport);
         }
         live.write(&host, self.terminal.id, bytes.to_vec(), None);
         Ok(())
@@ -2021,10 +2120,15 @@ impl View {
             bail!("this device is paired read-only");
         }
         self.viewport = Some(viewport);
-        let host = self.terminals.host()?;
+        let host = self.terminals.host_of(&self.terminal)?;
         let mut live = self.terminal.live();
-        self.terminals
-            .claim(&host, &self.terminal, &mut live, &self.window, viewport);
+        self.terminals.claim(
+            host.as_ref(),
+            &self.terminal,
+            &mut live,
+            &self.window,
+            viewport,
+        );
         Ok(())
     }
 }
@@ -2533,6 +2637,8 @@ pub(crate) mod tests {
             .expect("the session ends")
             .unwrap();
         assert!(terminals.keys(&id, &["enter".to_owned()], None).is_err());
+        // Nothing is written in the folder once that is.
+        terminals.rest().await;
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -2734,6 +2840,7 @@ done
         };
         let forgotten = timeout(WAIT, forgotten).await;
         forgotten.expect("the terminal keeps it");
+        terminals.rest().await;
         std::fs::remove_dir_all(home).unwrap();
     }
 

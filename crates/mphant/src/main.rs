@@ -290,6 +290,7 @@ async fn notices(as_json: bool) -> Result<()> {
             session,
             title,
             body,
+            ..
         } = hub.recv().await?
         {
             let session = session.as_deref();
@@ -333,6 +334,7 @@ async fn notify(title: &str, body: String, as_json: bool) -> Result<()> {
                 session,
                 title,
                 body,
+                ..
             } => heard.push((
                 id,
                 status::notice_json(id, session.as_deref(), &title, &body),

@@ -101,10 +101,21 @@ const WRAPPERS: &[&str] = &[
 const DEPTH: usize = 4;
 
 /// The model and effort the agent `running` was started with, as far as its
-/// command line says.
-pub(crate) fn given(running: Running) -> Uses {
+/// command line says, and whether the hub had it start in its Vim mode.
+pub(crate) fn given(running: Running) -> (Uses, bool) {
     let args = system::args(running.pid).unwrap_or_default();
-    uses::given(running.agent.name, &args)
+    (uses::given(running.agent.name, &args), in_vim(&args))
+}
+
+/// The setting, and the files with it, that have a harness start in its Vim mode.
+const CODEX_VIM: &str = "tui.vim_mode_default=true";
+const CLAUDE_VIM: &str = "claude-vim.json";
+const OMP_VIM: &str = "omp-vim.yml";
+const AGY_VIM: &str = "agy-vim.json";
+
+fn in_vim(args: &[String]) -> bool {
+    let all = [CODEX_VIM, CLAUDE_VIM, OMP_VIM, AGY_VIM];
+    args.iter().any(|arg| all.contains(&base(arg)))
 }
 
 /// Whether the process `pid` still is an agent, and did not end or become
@@ -442,11 +453,7 @@ pub(crate) fn start(
             if vim {
                 settings["editorMode"] = "vim".into();
             }
-            let path = dir.join(if vim {
-                "claude-vim.json"
-            } else {
-                "claude.json"
-            });
+            let path = dir.join(if vim { CLAUDE_VIM } else { "claude.json" });
             store::write_private(&path, settings.to_string().as_bytes())?;
             give(
                 &mut command,
@@ -457,7 +464,7 @@ pub(crate) fn start(
         }
         "omp" => {
             if vim {
-                let path = dir.join("omp-vim.yml");
+                let path = dir.join(OMP_VIM);
                 store::write_private(&path, b"tui:\n  vimMode: true\n")?;
                 give(
                     &mut command,
@@ -469,7 +476,7 @@ pub(crate) fn start(
             give(&mut command, "-e", EXTENSION, writes("omp", dir, cli)?);
         }
         "pi" => give(&mut command, "-e", EXTENSION, writes("pi", dir, cli)?),
-        "codex" if vim => command.push_str(" -c tui.vim_mode_default=true"),
+        "codex" if vim => command.push_str(&format!(" -c {CODEX_VIM}")),
         "agy" => {
             // These count over the user's own, and are never saved. A server
             // that several share would have the conversation instead of the
@@ -479,7 +486,7 @@ pub(crate) fn start(
                 settings["editorMode"] = "vim".into();
                 settings["vimInsertFirst"] = true.into();
             }
-            let path = dir.join(if vim { "agy-vim.json" } else { "agy.json" });
+            let path = dir.join(if vim { AGY_VIM } else { "agy.json" });
             store::write_private(&path, settings.to_string().as_bytes())?;
             give(
                 &mut command,
@@ -719,7 +726,9 @@ pub(crate) fn starts(pid: u32) -> bool {
     system::args(pid).is_none_or(|args| args.iter().any(|arg| arg == "-c"))
 }
 
-pub(crate) use system::{folder, foreground, memory, open_files, process, program, started};
+pub(crate) use system::{
+    boot, born, folder, foreground, memory, open_files, process, program, started,
+};
 
 /// What the system knows of a process.
 #[cfg(target_os = "macos")]
@@ -770,6 +779,33 @@ mod system {
     /// hundreds of times as long to find.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         about(pid).map(|info| start(&info))
+    }
+
+    /// What tells the process from every other one that had its number since the
+    /// system started. None once it has ended.
+    pub(crate) fn born(pid: u32) -> Option<u64> {
+        let info = about(pid)?;
+        Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    /// Another one each time the system starts.
+    pub(crate) fn boot() -> String {
+        let mut id = [0_u8; 64];
+        let mut size = id.len();
+        // SAFETY: the buffer is as large as said, and `size` then says how much
+        // of it was filled.
+        let failed = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                id.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let id = if failed == 0 { &id[..size] } else { &[] };
+        let id = id.split(|&byte| byte == 0).next().unwrap_or_default();
+        String::from_utf8_lossy(id).into_owned()
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {
@@ -1008,6 +1044,20 @@ mod system {
     /// [`Process::started`] alone.
     pub(crate) fn started(pid: u32) -> Option<SystemTime> {
         after(&stat(pid)?).map(start)
+    }
+
+    /// What tells the process from every other one that had its number since the
+    /// system started. None once it has ended, also while nobody has heard of it.
+    pub(crate) fn born(pid: u32) -> Option<u64> {
+        let stat = stat(pid)?;
+        let ended = matches!(stat.first().map(String::as_str), Some("Z" | "X"));
+        stat.get(19)?.parse().ok().filter(|_| !ended)
+    }
+
+    /// Another one each time the system starts.
+    pub(crate) fn boot() -> String {
+        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id");
+        id.unwrap_or_default().trim().to_owned()
     }
 
     pub(crate) fn process(pid: u32) -> Option<Process> {
@@ -1388,6 +1438,21 @@ exit
         );
         assert!(start("codex", true).argv[4].starts_with("codex -c tui.vim_mode_default=true;"));
         assert!(start("codex", false).argv[4].starts_with("codex;"));
+        // Any hub sees at the process how it was started.
+        let runs = |start: Start| {
+            let mut line = start.argv[4].replace(';', " ");
+            for (name, value) in &start.env {
+                line = line.replace(&format!("\"${name}\""), value);
+            }
+            let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            in_vim(&args)
+        };
+        for name in ["claude", "codex", "omp", "agy"] {
+            assert!(
+                runs(start(name, true)) && !runs(start(name, false)),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

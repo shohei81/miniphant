@@ -652,6 +652,7 @@ impl Demo {
                     session,
                     title,
                     body,
+                    returned: None,
                 };
                 self.say(&notice);
                 ServerMessage::Done {

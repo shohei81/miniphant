@@ -105,6 +105,10 @@ Close a window, quit the app: the sessions go on. The computer has to be on for 
 stays awake by itself while an agent works or waits for you
 ([more](install.md#a-computer-that-sleeps)).
 
+Restart the computer, and they are there again once you are logged in: in the same
+windows, each agent with its conversation. What was at work then has stopped. A notice
+names it, and you say how it goes on.
+
 **Add a phone** in the sidebar shows a code to scan. On the same network that is all; from
 anywhere else it takes [Tailscale](reach.md) on the phone and the computer, for now:
 **Use from anywhere** below the code leads you through it. [On the phone](phone.md) says what it can do.

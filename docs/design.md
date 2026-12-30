@@ -26,7 +26,7 @@ person gets on with it:
 | Area | Decision |
 | --- | --- |
 | Agents | Any coding agent that runs in a terminal. It always runs in its own interface there. The apps keep no list of any agent's menus, models or commands: they ask the hub, which asks the agent's own commands or reads its screen, and show the real terminal for the rest. |
-| Terminals | The hub's own. A small process holds them, so agents outlive the hub, its updates and every app ([terminals.md](terminals.md)). |
+| Terminals | The hub's own. A small process holds them, so agents outlive the hub, its updates and every app. After a restart of the computer the hub opens them again, each with its conversation ([terminals.md](terminals.md)). |
 | Hub | `mphd`, one per machine, Rust, one binary, plain files. Everything devices know comes from it. |
 | Keyboard | One model for both desktop apps, in Rust (`crates/mphant-desk`): windows, tabs, keys, commands, pickers, texts with a cursor. The apps draw what it says ([keys.md](keys.md)). |
 | Writing to an agent | One text field in all agents' conversations, with Vim's modes, in the app's own design. The hub puts what is sent into the agent's field. |
@@ -555,6 +555,11 @@ Something you have seen on one device is withdrawn on all of them:
   everywhere, also on a device that was away (`ServerMessage::NoticesSeen` on
   connect).
 
+After a restart of the computer the hub itself gives a notice of the sessions that
+were cut off ([terminals.md](terminals.md#after-a-restart)). An agent that was cut off
+has not finished: its session is done all the same, and no device tells of that, as
+another run of the agent is there (`Session.run`).
+
 The desktop apps play a sound when the configuration names one.
 
 **Android** keeps one connection per hub in a foreground service; there is no
@@ -598,7 +603,7 @@ the project runs none.
 | `awake.json` | [when the computer is kept awake](#keeping-the-computer-awake) |
 | `peer-port` | the TCP port for other machines |
 | `hub-login` | what `mphd pair` signs in to the running hub with; good on this machine only and for as long as that hub runs |
-| `terminals/` | the host's socket and log, and the next session's number |
+| `terminals/` | the host's socket and log, the next session's number, and what it takes to open the sessions again after a restart: `sessions.json` ([more](terminals.md#after-a-restart)) |
 | `recent.json` | the folders sessions were started in |
 | `login` | the login `mph` uses, from `mph login` |
 | `device-key` | the key `mph` has for hubs on other machines |

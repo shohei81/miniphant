@@ -891,6 +891,60 @@ async fn todays_app_goes_on_when_todays_hub_makes_way_for_a_released_one() {
     .await;
 }
 
+/// The hub is updated, and later the computer loses its power: what a released hub
+/// started goes on through the first, and comes back after the second.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "scripts/releases-check.sh brings the released programs"]
+async fn sessions_of_released_hubs_come_back_once_those_are_updated() {
+    each(|release| async move {
+        let mphd = release.join("mphd");
+        let mut studio = Studio::new(&format!("back-{}", version(&release)), &mphd).await;
+        let app = studio.app(&mphd);
+        app.is_there().await;
+        let agent = app.starts(claude(&studio.home.project())).await;
+        app.follows(&agent).await;
+        app.says(&agent, "hello").await;
+        app.reads(
+            &agent,
+            &[(Role::User, "hello"), (Role::Agent, "you said hello")],
+        )
+        .await;
+        let conversation = || app.session(&agent)?.conversation;
+        until("its conversation", || conversation().is_some()).await;
+        let before = conversation();
+
+        studio.off();
+        studio.on(Path::new(TODAY)).await;
+        until("it is written down", || {
+            let place = studio.home.0.join("terminals/sessions.json");
+            let written = fs::read_to_string(place).unwrap_or_default();
+            written.contains(r#""said":true"#)
+        })
+        .await;
+        let host = mphant_term::running(&studio.home.0).await.unwrap().unwrap();
+        // SAFETY: only sends a signal to a process that this test started.
+        unsafe { libc::kill(host.pid as libc::pid_t, libc::SIGKILL) };
+        drop(studio.hub.take());
+
+        studio.on(Path::new(TODAY)).await;
+        app.client.reconnect();
+        app.is_there().await;
+        app.says(&agent, "again").await;
+        let said = [
+            (Role::User, "hello"),
+            (Role::Agent, "you said hello"),
+            (Role::User, "again"),
+            (Role::Agent, "you said again"),
+        ];
+        app.reads(&agent, &said).await;
+        until("the same one", || conversation() == before).await;
+        let new = mphant_term::running(&studio.home.0).await.unwrap().unwrap();
+        assert_ne!(new.pid, host.pid);
+        studio.understood_all();
+    })
+    .await;
+}
+
 /// A released `mph`, on the machine itself or on another.
 struct Mph {
     program: PathBuf,
@@ -1263,6 +1317,7 @@ async fn understands(mph: &Mph, identity: &Identity, message: &ServerMessage) {
             session: None,
             title: "That".into(),
             body: "was all".into(),
+            returned: None,
         };
         for message in [&welcome, message, &notice] {
             let text = serde_json::to_string(message).unwrap();
