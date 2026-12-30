@@ -1,6 +1,7 @@
 package dev.miniphant.app.ui
 
 import android.net.Uri
+import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -216,7 +217,12 @@ fun PageScreen(page: OpenPage, drafts: Drafts, session: SessionOf, ways: PageWay
                         factory = { FrameLayout(it) },
                         modifier = Modifier.fillMaxSize(),
                         onRelease = page::leave,
-                        update = { page.showIn(it, context, dark) },
+                        update = {
+                            page.showIn(it, context, dark)
+                            // Nor does a screen reader find what is not the page.
+                            it.importantForAccessibility =
+                                if (page.state == OpenPage.State.Shown) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        },
                     )
                 }
             }
