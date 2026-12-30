@@ -55,6 +55,7 @@ use crate::dispatch::{failed, permit, serialize};
 use crate::follow::{Change, Followed, History, SessionEvent};
 use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
+use crate::pace::Pace;
 use crate::peer::{self, Admitted, Peer};
 use crate::refusal::refuse;
 use crate::terminals::{Setup, Shown, Terminals, View, unix_now};
@@ -319,6 +320,9 @@ struct Channels {
     /// One of these was served last. They and all others take turns, so that a
     /// terminal waits for one of them at most, however many a page has.
     served_tunnel: bool,
+    /// How much of them and of files goes at once, so that no terminal waits
+    /// behind it.
+    pace: Pace,
 }
 
 impl Channels {
@@ -354,12 +358,16 @@ impl Channels {
     fn poll_turn(&mut self, cx: &mut task::Context<'_>) -> Poll<Message> {
         for tunnel in [!self.served_tunnel, self.served_tunnel] {
             let next = match tunnel {
+                true if !self.pace.has_room() => continue,
                 true => self.tunnels.poll_next(cx),
                 false => self.poll_next(cx),
             };
-            if next.is_ready() {
+            if let Poll::Ready(message) = next {
                 self.served_tunnel = tunnel;
-                return next;
+                if tunnel {
+                    self.pace.sends(message.len());
+                }
+                return Poll::Ready(message);
             }
         }
         Poll::Pending
@@ -369,9 +377,16 @@ impl Channels {
         let last = self.last;
         for turn in [(Excluded(last), Unbounded), (Unbounded, Included(last))] {
             for (&number, channel) in self.open.range_mut(turn) {
+                let is_file = matches!(channel, Channel::Download(_));
+                if is_file && !self.pace.has_room() {
+                    continue;
+                }
                 let Poll::Ready((message, over)) = channel.poll_next(number, cx) else {
                     continue;
                 };
+                if is_file {
+                    self.pace.sends(message.len());
+                }
                 self.last = number;
                 if over {
                     self.open.remove(&number);
@@ -1694,6 +1709,9 @@ impl Hub {
                         let request = serde_json::from_str(&text).context("malformed request")?;
                         connection.command(request).await;
                     }
+                    Some(Ok(Message::Pong(said))) => {
+                        connection.channels.pace.pong(&said, Instant::now().into_std());
+                    }
                     Some(Err(e)) => break gone(e)?,
                     Some(Ok(_)) => {}
                 },
@@ -1754,7 +1772,13 @@ impl Hub {
                     connection.say_ask();
                 }
                 Some(finished) = results.recv(), if idle => connection.finish(finished),
-                message = connection.channels.next(idle) => connection.out.push(message),
+                message = connection.channels.next(idle) => {
+                    connection.out.push(message);
+                    let ping = connection.channels.pace.ping(Instant::now().into_std());
+                    if let Some(ping) = ping {
+                        connection.out.push(Message::Ping(Bytes::copy_from_slice(&ping)));
+                    }
+                }
             }
         };
         let (name, lasted) = (&connection.device.name, since.elapsed().as_secs());
@@ -1981,6 +2005,8 @@ mod tests {
         channels.open.insert(6, Channel::Reading);
         let served = |channels: &mut Channels| -> Vec<u32> {
             std::iter::from_fn(|| {
+                // All of it arrives.
+                channels.pace = Pace::default();
                 let message = channels.next(true).now_or_never()?.into_data();
                 let Some(Frame::Data { channel, .. }) = Frame::read(&message) else {
                     panic!("no data");
