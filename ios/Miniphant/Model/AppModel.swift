@@ -785,11 +785,13 @@ final class AppModel {
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }
             let snapshot = NoticeSnapshot(
-                id: notice.id, title: notice.title, body: notice.body, session: notice.session)
+                id: notice.id, title: notice.title, body: notice.body, session: notice.session,
+                stays: notice.stays)
             let machineSnapshot = Self.snapshot(of: machine)
             self.plan { $0.notice(snapshot, on: machineSnapshot) }
-            // Its banner is shown to the user at the app.
-            if self.active { machine.seenNotice(notice.id) }
+            // Its banner is shown to the user at the app. One that stays is there for
+            // the sessions it names, until those were looked at.
+            if self.active, !notice.stays { machine.seenNotice(notice.id) }
             if let session = notice.session,
                 self.inFront.contains(.session(machine: machine.id, session: session))
             {
@@ -1159,8 +1161,11 @@ final class AppModel {
             target: planned.target, quiet: planned.quiet)
         if case .session(let machine, let session) = planned.target {
             let ref = SessionRef(machine: machine, session: session)
-            note.subtitle = [self.session(ref)?.runs, planned.subtitle].compactMap { $0 }
-                .joined(separator: " · ")
+            // One that stays is about other sessions, too.
+            if !planned.stays {
+                note.subtitle = [self.session(ref)?.runs, planned.subtitle].compactMap { $0 }
+                    .joined(separator: " · ")
+            }
             if planned.kind == .waiting, !preferences.hidesContent, let question = asked[ref] {
                 note.title = question.noticeTitle ?? note.title
                 note.question = Self.answerable(question, planned.actions, preferences)
@@ -1207,8 +1212,8 @@ final class AppModel {
             case .working, .idle, .unknown: .other
             }
         return SessionSnapshot(
-            id: session.id, agent: session.agent.map(agentTitle), name: session.name,
-            title: session.title, status: status)
+            id: session.id, agent: session.agent.map(agentTitle), run: session.run,
+            name: session.name, title: session.title, status: status)
     }
 
     private func respond(

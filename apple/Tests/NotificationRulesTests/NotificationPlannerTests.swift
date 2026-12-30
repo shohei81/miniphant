@@ -177,6 +177,36 @@ private func planner(enabled: Set<NotificationKind> = Set(NotificationKind.allCa
         later.id = 42
         #expect(planner.notice(later, on: mac) == [.seenNotice(machine: mac.id, notice: 42)])
     }
+
+    @Test func aboutSeveralSessionsItStaysUntilTheHubSaysItWasSeen() {
+        var planner = planner()
+        _ = planner.setInFront([target("1")])
+        var several = notice
+        several.stays = true
+        let note = posted(planner.notice(several, on: mac))
+        #expect(note.map(\.target) == [target("1")])
+        #expect(note.map(\.subtitle) == ["studio"])
+        _ = planner.setInFront([])
+        #expect(planner.setInFront([target("1")]).isEmpty)
+        #expect(planner.noticesSeen([41], machine: mac.id) == [.withdraw(["notice/\(m)/41"])])
+    }
+}
+
+@Suite struct CutOff {
+    private func works(_ run: String?, _ status: SessionSnapshot.Status) -> [SessionSnapshot] {
+        var session = session("1", status)
+        session.run = run
+        return [session]
+    }
+
+    @Test func anAgentThatWasCutOffDidNotFinish() {
+        var planner = planner()
+        _ = planner.sessions(works("4-1", .other), on: mac)
+        #expect(planner.sessions(works(nil, .done), on: mac).isEmpty)
+        #expect(planner.sessions(works("9-2", .done), on: mac).isEmpty)
+        _ = planner.sessions(works("9-2", .other), on: mac)
+        #expect(posted(planner.sessions(works("9-2", .done), on: mac)).count == 1)
+    }
 }
 
 @Suite struct Switches {

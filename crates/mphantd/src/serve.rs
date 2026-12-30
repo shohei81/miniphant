@@ -1332,7 +1332,7 @@ impl Hub {
     }
 
     /// The devices that are connected, by the digests of their secrets.
-    fn connected(&self) -> Vec<String> {
+    pub(crate) fn connected(&self) -> Vec<String> {
         let connected = self.connected.lock().expect("connected lock");
         connected.keys().cloned().collect()
     }
@@ -1666,6 +1666,9 @@ impl Hub {
         if let Some(seen) = self.seen_so_far() {
             connection.say(&seen);
         }
+        if let Some(notice) = self.standing_for(&connection.device.token_sha256) {
+            connection.say(&notice);
+        }
         if connection.device.control {
             connection.say_ask();
         }
@@ -1910,6 +1913,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let hub = hub.clone();
         async move { hub.be_seen().await }
     });
+    tokio::spawn(hub.clone().tell_returned());
     if let Err(e) = hub.refresh_awake() {
         eprintln!("mphd: {e:#}");
     }

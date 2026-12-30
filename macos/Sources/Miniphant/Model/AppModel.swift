@@ -1139,7 +1139,8 @@ final class AppModel {
         for case .session(let id, let session) in inFront {
             guard let machine = machine(id: id) else { continue }
             machine.seen(session: session)
-            for shown in notices where shown.machine == id && shown.notice.session == session {
+            for shown in notices
+            where shown.machine == id && shown.notice.session == session && !shown.notice.stays {
                 dismiss(shown)
             }
         }
@@ -1197,8 +1198,8 @@ final class AppModel {
             case .working, .idle, .unknown: .other
             }
         return SessionSnapshot(
-            id: session.id, agent: session.agent, name: session.name, title: session.title,
-            status: status)
+            id: session.id, agent: session.agent, run: session.run, name: session.name,
+            title: session.title, status: status)
     }
 
     /// The file the user's configuration names for what happened, if any.
@@ -1218,7 +1219,8 @@ final class AppModel {
         notices.insert(ShownNotice(machine: machine.id, notice: notice), at: 0)
         if notices.count > 20 { notices.removeLast(notices.count - 20) }
         let snapshot = NoticeSnapshot(
-            id: notice.id, title: notice.title, body: notice.body, session: notice.session)
+            id: notice.id, title: notice.title, body: notice.body, session: notice.session,
+            stays: notice.stays)
         let machineSnapshot = self.snapshot(of: machine)
         plan { $0.notice(snapshot, on: machineSnapshot) }
         frontChanged()

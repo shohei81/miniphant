@@ -14,7 +14,7 @@ use mphant_protocol::Session;
 use super::{App, SettingsPage};
 use crate::conversation::ChatLog;
 use crate::hub::{self, Envelope, Event};
-use crate::l10n::tr;
+use crate::l10n::{japanese, tr};
 use crate::model::{self, Changes, ConnState};
 use crate::notify::{self, Target};
 use crate::sound;
@@ -290,10 +290,15 @@ impl App {
         }
     }
 
-    fn announce_notice(self: &Rc<Self>, machine: &str, machine_name: &str, notice: Notice) {
+    fn announce_notice(self: &Rc<Self>, machine: &str, machine_name: &str, mut notice: Notice) {
         let target = Target::Notice(machine.to_owned(), notice.id, notice.session.clone());
+        // One about several sessions has been seen once the hub says so.
+        let stays = notice.returned.is_some();
+        if let Some(returned) = &notice.returned {
+            (notice.title, notice.body) = returned.sentences(japanese());
+        }
         // Shown in front, in the window of the session it is about: seen.
-        if target.session().is_some_and(|at| self.is_in_front(&at)) {
+        if !stays && target.session().is_some_and(|at| self.is_in_front(&at)) {
             self.say(&format!("{}: {}", notice.title, notice.body), false);
             self.seen_notice(machine, notice.id);
             return;
