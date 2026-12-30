@@ -448,6 +448,11 @@ fn a_search_goes_through_the_page() {
     app.keys("/");
     app.types("tot");
     assert_eq!(app.acts(), [find("tot", false, true)]);
+    assert_eq!(app.shown().status.ruler, "");
+    let page = app.page().number;
+    app.desk.page_found(page, false);
+    assert_eq!(app.shown().status.ruler, "no matches");
+    app.desk.page_found(page, true);
     app.keys("<CR>N");
     assert_eq!(app.acts(), [find("tot", true, false)]);
     app.desk.page_found(app.page().number, false);

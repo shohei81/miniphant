@@ -560,7 +560,13 @@ impl Desk {
         if !matches!(prompt.asks, Asks::Search { .. }) || prompt.text.is_empty() {
             return None;
         }
-        let (at, all) = if self.reads_text() {
+        let (at, all) = if let Some(found) = self.is_in_page() {
+            // A web view tells no more than that.
+            if found {
+                return None;
+            }
+            (0, 0)
+        } else if self.reads_text() {
             self.pane().text.as_ref()?.match_here(search)
         } else {
             self.match_here_in_talk(search)
