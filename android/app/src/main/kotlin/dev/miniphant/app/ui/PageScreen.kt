@@ -80,6 +80,7 @@ import dev.miniphant.app.openStore
 import dev.miniphant.app.ownPort
 import dev.miniphant.app.pagesIn
 import dev.miniphant.app.place
+import dev.miniphant.app.showsPages
 import dev.miniphant.app.stepOut
 import dev.miniphant.app.tooOldForPages
 import dev.miniphant.app.withPage
@@ -201,7 +202,8 @@ fun PageScreen(page: OpenPage, drafts: Drafts, session: SessionOf, ways: PageWay
                     PageMenu(page, place, ways)
                 }
                 // Before the machine has answered there is nothing to measure.
-                Coming(if (page.state == OpenPage.State.Loading && page.progress == 100) BEGUN else page.progress)
+                val asked = page.state == OpenPage.State.Loading && machine.connected && machine.showsPages
+                Coming(if (asked && page.progress == 100) BEGUN else page.progress)
             }
         },
         commands = commands,
