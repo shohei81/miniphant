@@ -391,7 +391,7 @@ private fun Said(message: ChatMessage, modifier: Modifier = Modifier, highlight:
         horizontalAlignment = Alignment.End,
     ) {
         if (message.files.isNotEmpty()) SentTiles(message.files, Modifier.fillMaxWidth())
-        if (message.text.isNotEmpty()) Bubble(highlighted(AnnotatedString(message.text), highlight))
+        if (message.text.isNotEmpty()) Bubble(highlighted(linked(AnnotatedString(message.text)), highlight))
     }
 }
 

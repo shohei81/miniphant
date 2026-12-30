@@ -53,6 +53,8 @@ import dev.miniphant.app.Drafts
 import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.OpenPage
+import dev.miniphant.app.Place
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.SentFiles
@@ -62,6 +64,7 @@ import dev.miniphant.app.describeStatus
 import dev.miniphant.app.folderName
 import dev.miniphant.app.inShort
 import dev.miniphant.app.runs
+import dev.miniphant.app.showsPages
 import dev.miniphant.app.spoken
 import dev.miniphant.app.tellsSubagents
 import dev.miniphant.app.terminal.Terminal
@@ -95,6 +98,10 @@ class SessionWays(
     /** Another session, in place of this one. */
     val open: (SessionKey) -> Unit,
     val quickPrompts: () -> Unit,
+    /** A page that the session leads to. */
+    val page: (Place) -> Unit,
+    /** The page that was left to write about it, while there is one out of sight. */
+    val pageAgain: (() -> Unit)?,
     val back: () -> Unit,
 )
 
@@ -114,6 +121,19 @@ class SessionOf(val machine: MachineState, val key: SessionKey, val current: Ses
 /** The session [key], for a page about it; null once its machine is gone, when [onBack] is called. */
 @Composable
 fun rememberSession(hubs: HubRepository, machine: MachineState?, key: SessionKey, onBack: () -> Unit): SessionOf? {
+    val session = rememberSessionOf(machine, key, onBack) ?: return null
+    // Looked at with the app in front, a session that finished is no news on any device.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, session.current?.status) {
+        if (session.current?.status != SessionStatus.DONE) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { hubs.seen(key) }
+    }
+    return session
+}
+
+/** The same for what does not show how the session goes. */
+@Composable
+fun rememberSessionOf(machine: MachineState?, key: SessionKey, onBack: () -> Unit): SessionOf? {
     if (machine == null) {
         // The machine was removed, e.g. before a notification about it was tapped.
         LaunchedEffect(Unit) { onBack() }
@@ -123,12 +143,6 @@ fun rememberSession(hubs: HubRepository, machine: MachineState?, key: SessionKey
     // Keeps the title in place after the session ends.
     val lastSeen = remember { Ref<Session>() }
     if (current != null) lastSeen.value = current
-    // Looked at with the app in front, a session that finished is no news on any device.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(key, current?.status) {
-        if (current?.status != SessionStatus.DONE) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { hubs.seen(key) }
-    }
     return SessionOf(machine, key, current, lastSeen.value)
 }
 
@@ -149,6 +163,10 @@ fun SessionScreen(
     machine: MachineState?,
     key: SessionKey,
     ways: SessionWays,
+    page: OpenPage,
+    /** The field is to be opened, until [onWriting]. */
+    writes: Boolean,
+    onWriting: () -> Unit,
 ) {
     val session = rememberSession(hubs, machine, key, ways.back) ?: return
     val commands = rememberCommands()
@@ -175,7 +193,7 @@ fun SessionScreen(
         ) { SessionMenu(hubs, session, commands, ways, steps = null, conversation = false) }
         return
     }
-    ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways, goOn)
+    ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways, goOn, page, writes, onWriting)
 }
 
 /**
@@ -233,6 +251,7 @@ private fun SessionMenu(
     var open by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var closing by rememberSaveable { mutableStateOf(false) }
+    var pages by rememberSaveable { mutableStateOf(false) }
     val current = session.current
     val key = session.key
     fun then(act: () -> Unit): () -> Unit = {
@@ -277,6 +296,9 @@ private fun SessionMenu(
                 enabled = session.known?.repo != null,
                 value = changes?.takeIf { it.files > 0u }?.let { { Counts(it.added.toInt(), it.removed.toInt()) } },
             )
+            if (session.machine.showsPages) {
+                MenuItem(stringResource(R.string.pages), then { pages = true }, icon = R.drawable.ic_globe, enabled = session.usable)
+            }
             if (!conversation) {
                 MenuItem(
                     stringResource(R.string.new_shell_here),
@@ -309,6 +331,7 @@ private fun SessionMenu(
             MenuItem(stringResource(R.string.close), then { closing = true }, icon = R.drawable.ic_x, enabled = session.usable, danger = true)
         }
     }
+    if (pages) PagesSheet(hubs, session, ways.page, onDismiss = { pages = false })
     if (renaming && current != null) {
         RenameSession(current, onDismiss = { renaming = false }) { chosen ->
             renaming = false
@@ -488,6 +511,9 @@ private fun ConversationScreen(
     commands: Commands,
     ways: SessionWays,
     goOn: Pair<String, () -> Unit>?,
+    page: OpenPage,
+    writes: Boolean,
+    onWriting: () -> Unit,
 ) {
     val machine = session.machine
     val key = session.key
@@ -629,6 +655,8 @@ private fun ConversationScreen(
             focus.requestFocus()
             keyboard?.show()
         }
+        val crowded = rememberCrowded()
+        val served = rememberServed(hubs, session, shows = machine.showsPages && session.usable, rest = !working)
         val files = remember(key) { SessionFiles(hubs, key) }
         val sentFiles = remember(key) { FilesOf(sent, key) }
         CompositionLocalProvider(LocalFiles provides files, LocalFilesOf provides sentFiles) {
@@ -726,6 +754,13 @@ private fun ConversationScreen(
                                 onWrite = { write("$it ") },
                                 Modifier.weight(1f, fill = false),
                             )
+                            if (!crowded) PageChips(page, session, served, ways.pageAgain, ways.page)
+                            LaunchedEffect(writes) {
+                                if (!writes) return@LaunchedEffect
+                                onWriting()
+                                focus.requestFocus()
+                                keyboard?.show()
+                            }
                             val picker = rememberPicker(drafts, commands) { uris ->
                                 for (uri in uris) drafts.attach(draft, machine.id, uri, commands::report)
                             }

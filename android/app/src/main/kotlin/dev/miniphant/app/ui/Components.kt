@@ -305,7 +305,7 @@ fun Capsule(modifier: Modifier = Modifier, content: @Composable RowScope.() -> U
 /** The way back, alone in its capsule. */
 @Composable
 fun BackButton(onBack: () -> Unit, @DrawableRes icon: Int = R.drawable.ic_arrow_left) {
-    Capsule { IconAction(icon, stringResource(R.string.back), onBack) }
+    Capsule { IconAction(icon, stringResource(if (icon == R.drawable.ic_x) R.string.close else R.string.back), onBack) }
 }
 
 /**
@@ -710,6 +710,12 @@ fun Modifier.textWidth(width: Dp): Modifier = width(width * LocalDensity.current
 @Composable
 fun Line(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(with(LocalDensity.current) { 1.toDp() }).background(Theme.colors.line))
+}
+
+/** Between two halves of the screen. */
+@Composable
+fun VerticalLine() {
+    Box(Modifier.fillMaxHeight().width(with(LocalDensity.current) { 1.toDp() }).background(Theme.colors.line))
 }
 
 // ---------------------------------------------------------------- controls
@@ -1280,7 +1286,7 @@ fun Well(
         val breaks = wraps && command && highlight == null
         val body = @Composable {
             Text(
-                highlighted(AnnotatedString(if (breaks) breaking(text) else text), highlight),
+                highlighted(linked(AnnotatedString(if (breaks) breaking(text) else text)), highlight),
                 Modifier
                     .then(if (breaks) Modifier.readAs(text) else Modifier)
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -1484,7 +1490,7 @@ fun LowerSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
                     .background(Theme.colors.fillPressed, Round),
             )
         },
-        content = { CompositionLocalProvider(LocalDensity provides density) { content() } },
+        content = { CompositionLocalProvider(LocalDensity provides density) { OverPages(onDismiss) { content() } } },
     )
 }
 

@@ -21,3 +21,9 @@ internal fun <T> keptWhenLeaving(stack: List<T>, screen: T): Int {
 /** A restored stack with [root] at its bottom, as every stack has. */
 internal fun <T> rooted(stack: List<T>, root: T): List<T> =
     if (stack.firstOrNull() == root) stack else listOf(root) + stack.filter { it != root }
+
+/** The [stack] cut down to the [conversation] with the [page] over it: what led to the page from there is left. A conversation nobody came by is over the root. */
+internal fun <T> overConversation(stack: List<T>, conversation: T, page: T): List<T> {
+    val at = stack.lastIndexOf(conversation)
+    return (if (at < 0) stack.take(1) + conversation else stack.take(at + 1)) + page
+}

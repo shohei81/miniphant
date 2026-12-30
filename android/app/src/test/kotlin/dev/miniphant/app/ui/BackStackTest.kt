@@ -39,4 +39,12 @@ class BackStackTest {
         assertEquals(listOf("home"), rooted(emptyList(), "home"))
         assertEquals(listOf("home", "bot"), rooted(listOf("home", "bot"), "home"))
     }
+
+    @Test
+    fun writing_about_a_page_leads_to_its_conversation() {
+        assertEquals(listOf("home", "chat", "page"), overConversation(listOf("home", "chat", "files", "page"), "chat", "page"))
+        assertEquals(listOf("home", "chat", "page"), overConversation(listOf("home", "chat", "page", "source"), "chat", "page"))
+        // Its changes were opened from the list.
+        assertEquals(listOf("home", "chat", "page"), overConversation(listOf("home", "changes", "page"), "chat", "page"))
+    }
 }

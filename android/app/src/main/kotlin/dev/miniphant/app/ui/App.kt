@@ -1,28 +1,48 @@
 package dev.miniphant.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Asks
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.MiniphantApp
+import dev.miniphant.app.OpenPage
+import dev.miniphant.app.Place
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.SshShell
 import dev.miniphant.app.Visible
 import dev.miniphant.app.main
 import dev.miniphant.app.of
+import dev.miniphant.app.showsPages
 import uniffi.mphant_ffi.Status
 
 /** The pages of a session behind its conversation. */
@@ -41,6 +61,12 @@ private sealed interface Screen {
     data class Session(val key: SessionKey) : Screen
 
     data class SessionPart(val part: Part, val key: SessionKey) : Screen
+
+    /** The page that is open, which the session led to. It stands over the screen under it, or beside it. */
+    data class Page(val key: SessionKey) : Screen
+
+    /** The text of a file of the session. */
+    data class Source(val key: SessionKey, val path: String) : Screen
 
     /** The conversation of a subagent: [key] is its own, below its session's. */
     data class Subagent(val key: SessionKey) : Screen
@@ -95,6 +121,18 @@ private sealed interface Screen {
             is SetUp -> "set-up|${key.machineId}|${key.sessionId}"
             is Subagent -> "subagent|${key.machineId}|${key.sessionId}"
             is SessionPart -> "${part.key}|${key.machineId}|${key.sessionId}"
+            is Page -> "page|${key.machineId}|${key.sessionId}"
+            is Source -> "source|${key.machineId}|${key.sessionId}|$path"
+        }
+
+    /** The session it is about, whose pages it can lead to. */
+    val session: SessionKey?
+        get() = when (this) {
+            is Session -> key
+            is SessionPart -> key
+            is Subagent -> key.main
+            is Source -> key
+            else -> null
         }
 
     companion object {
@@ -118,6 +156,8 @@ private sealed interface Screen {
                 "session" -> Session(key())
                 "set-up" -> SetUp(key())
                 "subagent" -> Subagent(key())
+                "page" -> Page(key())
+                "source" -> Source(SessionKey(parts[1], parts[2].substringBefore('|')), parts[2].substringAfter('|'))
                 // Also a screen an earlier version had.
                 else -> Home
             }
@@ -140,14 +180,22 @@ sealed interface Request {
 
 /** The whole UI: a back stack of screens over Home. */
 @Composable
-fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
+fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: () -> Unit) {
     val hubs = app.hubs
     val habits = app.habits
     val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf<Screen>(Screen.Home) }
-    var page by rememberSaveable { mutableStateOf(HomePage.Sessions) }
+    var homePage by rememberSaveable { mutableStateOf(HomePage.Sessions) }
     val savedStates = rememberSaveableStateHolder()
     val machines by hubs.machines.collectAsStateWithLifecycle()
-    val screen = backStack.last()
+
+    // A page is one of the screens, but beside another where there is room.
+    val screen = backStack.last { it !is Screen.Page }
+    val pageIndex = backStack.indexOfLast { it is Screen.Page }
+    val paged = (backStack.getOrNull(pageIndex) as? Screen.Page)?.key
+    // The user is with the conversation beside the page, or left the page to write about it.
+    var aside by rememberSaveable { mutableStateOf(false) }
+    val beside = paged != null && paged == screen.session && rememberRoomBeside()
+    val covers = paged != null && !beside && !aside && pageIndex == backStack.lastIndex
 
     // A screen's saved state can only be dropped for good once the screen has
     // left the composition; before that, the holder may still have a copy
@@ -183,11 +231,51 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
     }
     BackHandler(enabled = backStack.size > 1) { leave() }
 
+    // Where the page is, for when Android ends the app.
+    var pageAt by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun openPage(session: SessionKey, place: Place) {
+        backStack.removeAll { it is Screen.Page }
+        backStack += Screen.Page(session)
+        aside = false
+        page.open(session, place)
+        pageAt = place.encode()
+    }
+
+    fun closePage() {
+        backStack.removeAll { it is Screen.Page }
+    }
+
+    // The session whose field is to be opened, until it was.
+    var writes by remember { mutableStateOf<SessionKey?>(null) }
+
+    /** To the conversation of the page's [session], to write there. */
+    fun write(session: SessionKey) {
+        val next = overConversation(backStack, Screen.Session(session), Screen.Page(session))
+        left += (backStack - next.toSet()).map(Screen::encode)
+        backStack.clear()
+        backStack += next
+        aside = true
+        writes = session
+    }
+    LaunchedEffect(paged) {
+        when {
+            paged == null -> {
+                page.close()
+                pageAt = null
+            }
+            page.session != paged -> pageAt?.let { page.open(paged, Place.decode(it)) } ?: closePage()
+        }
+    }
+    LaunchedEffect(page) { snapshotFlow { page.place }.collect { place -> if (place != null) pageAt = place.encode() } }
+    // Before what is on the screens, whose own ways back come first.
+    BackHandler(enabled = (beside || covers) && pageIndex == backStack.lastIndex) { if (aside || !page.goBack()) closePage() }
+    PagePicker(page)
 
     /** The machine that was just added over Home, whatever led there. */
     fun connected(machine: String, meant: String?) {
         back(to = 1)
-        page = HomePage.Sessions
+        homePage = HomePage.Sessions
         open(Screen.Connected(machine, meant.takeIf { it != machine }))
     }
 
@@ -199,7 +287,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
     LaunchedEffect(requested) {
         when (requested) {
             null -> return@LaunchedEffect
-            is Request.Session -> if (backStack.last() != Screen.Session(requested.key)) show(requested.key)
+            is Request.Session -> if (screen != Screen.Session(requested.key)) show(requested.key) else aside = true
             is Request.Link -> {
                 if (backStack.last() !is Screen.AddMachine) open(Screen.AddMachine())
                 offered = requested.link
@@ -208,10 +296,10 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
         onRequestShown()
     }
 
-    LifecycleResumeEffect(screen, page) {
+    LifecycleResumeEffect(screen, homePage, covers) {
         app.notifier.setVisible(
-            when (screen) {
-                Screen.Home -> Visible.Sessions.takeIf { page == HomePage.Sessions }
+            if (covers) null else when (screen) {
+                Screen.Home -> Visible.Sessions.takeIf { homePage == HomePage.Sessions }
                 is Screen.Session -> Visible.Detail(screen.key)
                 is Screen.SetUp -> Visible.Detail(screen.key)
                 is Screen.SessionPart -> Visible.Detail(screen.key).takeIf { screen.part == Part.Screen }
@@ -225,160 +313,190 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
         onPauseOrDispose { app.notifier.inFront = false }
     }
 
-    savedStates.SaveableStateProvider(screen.encode()) {
-        when (screen) {
-            Screen.Home -> HomeScreen(
-                hubs,
-                app.questions,
-                app.drafts,
-                app.newVersions,
-                machines,
-                page,
-                { page = it },
-                HomeWays(
-                    session = { open(Screen.Session(it)) },
-                    terminal = { open(Screen.Session(app.shells.of(it))) },
-                    agentScreen = { open(Screen.SessionPart(Part.Screen, it)) },
-                    changes = { open(Screen.SessionPart(Part.Changes, it)) },
-                    machine = { open(Screen.Machine(it)) },
-                    anywhere = { open(Screen.Anywhere(it)) },
-                    newSession = { open(Screen.NewSession(it)) },
-                    newSessionFor = {
-                        carried = it
-                        open(Screen.NewSession())
-                    },
-                    addMachine = { open(Screen.AddMachine()) },
-                    demo = {
-                        hubs.addDemo()
-                        page = HomePage.Sessions
-                    },
-                    settings = { open(Screen.Settings) },
-                    earlier = { open(Screen.Earlier(it)) },
-                ),
-            )
+    val session = screen.session
+    val folder = machines.find { it.id == session?.machineId }?.sessions?.find { it.id == session?.sessionId }?.cwd
+    val shows = machines.find { it.id == session?.machineId }?.showsPages == true
+    val links = remember(session, folder, shows) { session?.let { PageLinks(folder, named = shows) { place -> openPage(it, place) } } }
+    Row(Modifier.fillMaxSize()) {
+        if (!covers) {
+            Beside(WindowInsetsSides.End.takeIf { beside }, onTouch = { aside = true }) {
+                CompositionLocalProvider(LocalPageLinks provides links) {
+                    savedStates.SaveableStateProvider(screen.encode()) {
+                        when (screen) {
+                            Screen.Home -> HomeScreen(
+                                hubs,
+                                app.questions,
+                                app.drafts,
+                                app.newVersions,
+                                machines,
+                                homePage,
+                                { homePage = it },
+                                HomeWays(
+                                    session = { open(Screen.Session(it)) },
+                                    terminal = { open(Screen.Session(app.shells.of(it))) },
+                                    agentScreen = { open(Screen.SessionPart(Part.Screen, it)) },
+                                    changes = { open(Screen.SessionPart(Part.Changes, it)) },
+                                    machine = { open(Screen.Machine(it)) },
+                                    anywhere = { open(Screen.Anywhere(it)) },
+                                    newSession = { open(Screen.NewSession(it)) },
+                                    newSessionFor = {
+                                        carried = it
+                                        open(Screen.NewSession())
+                                    },
+                                    addMachine = { open(Screen.AddMachine()) },
+                                    demo = {
+                                        hubs.addDemo()
+                                        homePage = HomePage.Sessions
+                                    },
+                                    settings = { open(Screen.Settings) },
+                                    earlier = { open(Screen.Earlier(it)) },
+                                ),
+                            )
 
-            is Screen.NewSession -> NewSessionScreen(
-                hubs,
-                habits,
-                machines,
-                on = screen.machine,
-                at = screen.folder,
-                onOpened = { opened ->
-                    carried?.let { app.drafts.move(it, opened) }
-                    carried = null
-                    show(opened)
-                },
-                onSetUp = { open(Screen.SetUp(it)) },
-                onBack = {
-                    carried = null
-                    leave()
-                },
-            )
+                            is Screen.NewSession -> NewSessionScreen(
+                                hubs,
+                                habits,
+                                machines,
+                                on = screen.machine,
+                                at = screen.folder,
+                                onOpened = { opened ->
+                                    carried?.let { app.drafts.move(it, opened) }
+                                    carried = null
+                                    show(opened)
+                                },
+                                onSetUp = { open(Screen.SetUp(it)) },
+                                onBack = {
+                                    carried = null
+                                    leave()
+                                },
+                            )
 
-            is Screen.Earlier -> EarlierScreen(hubs, habits, machines, screen.query, onOpened = ::show, onBack = { leave() })
+                            is Screen.Earlier -> EarlierScreen(hubs, habits, machines, screen.query, onOpened = ::show, onBack = { leave() })
 
-            is Screen.SetUp -> SetUpScreen(app, machines, screen.key, onBack = { leave() })
+                            is Screen.SetUp -> SetUpScreen(app, machines, screen.key, onBack = { leave() })
 
-            is Screen.Session -> SessionScreen(
-                hubs,
-                app.questions,
-                habits,
-                app.drafts,
-                app.sent,
-                machines.find { it.id == screen.key.machineId },
-                screen.key,
-                SessionWays(
-                    terminal = { open(Screen.Session(app.shells.of(screen.key))) },
-                    agentScreen = { open(Screen.SessionPart(Part.Screen, screen.key)) },
-                    execution = { open(Screen.SessionPart(Part.Execution, screen.key)) },
-                    subagents = { open(Screen.SessionPart(Part.Subagents, screen.key)) },
-                    subagent = { open(Screen.Subagent(screen.key.of(it))) },
-                    files = { open(Screen.SessionPart(Part.Files, screen.key)) },
-                    changes = { open(Screen.SessionPart(Part.Changes, screen.key)) },
-                    open = ::show,
-                    quickPrompts = { open(Screen.Setting(SettingsPage.QuickPrompts)) },
-                    back = { leave() },
-                ),
-            )
+                            is Screen.Session -> SessionScreen(
+                                hubs,
+                                app.questions,
+                                habits,
+                                app.drafts,
+                                app.sent,
+                                machines.find { it.id == screen.key.machineId },
+                                screen.key,
+                                SessionWays(
+                                    terminal = { open(Screen.Session(app.shells.of(screen.key))) },
+                                    agentScreen = { open(Screen.SessionPart(Part.Screen, screen.key)) },
+                                    execution = { open(Screen.SessionPart(Part.Execution, screen.key)) },
+                                    subagents = { open(Screen.SessionPart(Part.Subagents, screen.key)) },
+                                    subagent = { open(Screen.Subagent(screen.key.of(it))) },
+                                    files = { open(Screen.SessionPart(Part.Files, screen.key)) },
+                                    changes = { open(Screen.SessionPart(Part.Changes, screen.key)) },
+                                    open = ::show,
+                                    quickPrompts = { open(Screen.Setting(SettingsPage.QuickPrompts)) },
+                                    page = { openPage(screen.key, it) },
+                                    pageAgain = { aside = false }.takeIf { !beside && paged == screen.key },
+                                    back = { leave() },
+                                ),
+                                page,
+                                writes = writes == screen.key,
+                                onWriting = { writes = null },
+                            )
 
-            is Screen.SessionPart -> SessionPart(app, machines, screen, onSubagent = { open(Screen.Subagent(screen.key.of(it))) }, onBack = { leave() })
+                            is Screen.Source -> SourceScreen(app, machines, screen, onBack = { leave() })
 
-            is Screen.Subagent -> SubagentScreen(
-                hubs,
-                habits,
-                app.sent,
-                machines.find { it.id == screen.key.machineId },
-                screen.key,
-                onSubagent = { open(Screen.Subagent(screen.key.main.of(it))) },
-                onBack = { leave() },
-            )
+                            // Never the screen itself: it stands over one, or beside it.
+                            is Screen.Page -> Unit
 
-            is Screen.Machine -> MachineScreen(
-                hubs,
-                machines.find { it.id == screen.id },
-                MachineWays(
-                    opened = ::show,
-                    newSession = { open(Screen.NewSession(screen.id, it)) },
-                    connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
-                    addMachine = { open(Screen.AddMachine()) },
-                    sshShell = { open(Screen.SshShell(screen.id)) },
-                    diagnostics = { open(Screen.Diagnostics(screen.id)) },
-                    anywhere = { open(Screen.Anywhere(screen.id)) },
-                    back = { leave() },
-                ),
-            )
+                            is Screen.SessionPart -> SessionPart(app, machines, screen, onSubagent = { open(Screen.Subagent(screen.key.of(it))) }, onBack = { leave() })
 
-            is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+                            is Screen.Subagent -> SubagentScreen(
+                                hubs,
+                                habits,
+                                app.sent,
+                                machines.find { it.id == screen.key.machineId },
+                                screen.key,
+                                onSubagent = { open(Screen.Subagent(screen.key.main.of(it))) },
+                                onBack = { leave() },
+                            )
 
-            is Screen.Anywhere -> AnywhereScreen(hubs, app.networks, machines.find { it.id == screen.id }, onBack = { leave() })
+                            is Screen.Machine -> MachineScreen(
+                                hubs,
+                                machines.find { it.id == screen.id },
+                                MachineWays(
+                                    opened = ::show,
+                                    newSession = { open(Screen.NewSession(screen.id, it)) },
+                                    connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
+                                    addMachine = { open(Screen.AddMachine()) },
+                                    sshShell = { open(Screen.SshShell(screen.id)) },
+                                    diagnostics = { open(Screen.Diagnostics(screen.id)) },
+                                    anywhere = { open(Screen.Anywhere(screen.id)) },
+                                    back = { leave() },
+                                ),
+                            )
 
-            is Screen.SshShell -> {
-                val signIn = hubs.sshOf(screen.id)
-                val machine = machines.find { it.id == screen.id }
-                if (signIn == null || machine == null) {
-                    LaunchedEffect(Unit) { leave() }
-                } else {
-                    SshTerminalScreen(app.sshShells, habits, SshShell(signIn), machine.name, onBack = { leave() })
+                            is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+
+                            is Screen.Anywhere -> AnywhereScreen(hubs, app.networks, machines.find { it.id == screen.id }, onBack = { leave() })
+
+                            is Screen.SshShell -> {
+                                val signIn = hubs.sshOf(screen.id)
+                                val machine = machines.find { it.id == screen.id }
+                                if (signIn == null || machine == null) {
+                                    LaunchedEffect(Unit) { leave() }
+                                } else {
+                                    SshTerminalScreen(app.sshShells, habits, SshShell(signIn), machine.name, onBack = { leave() })
+                                }
+                            }
+
+                            is Screen.AddMachine -> AddMachineScreen(
+                                hubs,
+                                app.newVersions,
+                                offered,
+                                onOfferedShown = { offered = null },
+                                onConnected = { connected(it, screen.again) },
+                                onSsh = { open(Screen.OverSsh(null)) },
+                                onBack = { leave() },
+                            )
+
+                            is Screen.OverSsh -> OverSshScreen(
+                                app.phone,
+                                habits,
+                                app.sshKeys,
+                                app.sshShells,
+                                signIn = screen.machine?.let(hubs::sshOf),
+                                go = machines.find { it.id == screen.machine }?.status is Status.HubStopped,
+                                onAdd = { connected(hubs.add(it.joined, it.name, it.ssh), screen.machine) },
+                                onImportKey = { open(Screen.Setting(SettingsPage.ImportKey)) },
+                                onBack = { leave() },
+                            )
+
+                            is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onAnywhere = { open(Screen.Anywhere(screen.machine)) }, onDone = { leave() })
+
+                            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
+
+                            is Screen.Setting -> SettingPage(
+                                app,
+                                machines,
+                                screen.page,
+                                onPage = { open(Screen.Setting(it)) },
+                                onDevice = { open(Screen.Device(it)) },
+                                onAddMachine = { open(Screen.AddMachine()) },
+                                onBack = { leave() },
+                            )
+
+                            is Screen.Device -> DeviceScreen(hubs, screen.id, onBack = { leave() })
+                        }
+                    }
                 }
             }
-
-            is Screen.AddMachine -> AddMachineScreen(
-                hubs,
-                app.newVersions,
-                offered,
-                onOfferedShown = { offered = null },
-                onConnected = { connected(it, screen.again) },
-                onSsh = { open(Screen.OverSsh(null)) },
-                onBack = { leave() },
-            )
-
-            is Screen.OverSsh -> OverSshScreen(
-                app.phone,
-                habits,
-                app.sshKeys,
-                app.sshShells,
-                signIn = screen.machine?.let(hubs::sshOf),
-                go = machines.find { it.id == screen.machine }?.status is Status.HubStopped,
-                onAdd = { connected(hubs.add(it.joined, it.name, it.ssh), screen.machine) },
-                onImportKey = { open(Screen.Setting(SettingsPage.ImportKey)) },
-                onBack = { leave() },
-            )
-
-            is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onAnywhere = { open(Screen.Anywhere(screen.machine)) }, onDone = { leave() })
-
-            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
-
-            is Screen.Setting -> SettingPage(
-                app,
-                machines,
-                screen.page,
-                onPage = { open(Screen.Setting(it)) },
-                onDevice = { open(Screen.Device(it)) },
-                onAddMachine = { open(Screen.AddMachine()) },
-                onBack = { leave() },
-            )
-
-            is Screen.Device -> DeviceScreen(hubs, screen.id, onBack = { leave() })
+        }
+        val led = paged?.takeIf { beside || covers }?.let { rememberSessionOf(machines.find { machine -> machine.id == it.machineId }, it, ::closePage) }
+        if (led != null) {
+            if (beside) VerticalLine()
+            Beside(WindowInsetsSides.Start.takeIf { beside }, onTouch = { aside = false }) {
+                val ways = PageWays(write = { write(led.key) }, source = { open(Screen.Source(led.key, it)) }, close = ::closePage)
+                PageScreen(page, app.drafts, led, ways, keyboard = !aside)
+            }
         }
     }
 
@@ -404,6 +522,31 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
     }
     val (hub, sharing) = yours.unasked ?: return
     SharingSheet(hubs, hub, nameOf(hub).orEmpty(), sharing, onDone = {})
+}
+
+/** One of the two halves of a wide screen, or all of it. The insets at the side of the other one, [inner], are not its own. */
+@Composable
+private fun RowScope.Beside(inner: WindowInsetsSides?, onTouch: () -> Unit, content: @Composable () -> Unit) {
+    val touched by rememberUpdatedState(if (inner == null) null else onTouch)
+    Box(
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(if (inner != null) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(inner)) else Modifier)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touched?.invoke()
+                    }
+                }
+            },
+    ) { content() }
+}
+
+@Composable
+private fun SourceScreen(app: MiniphantApp, machines: List<MachineState>, screen: Screen.Source, onBack: () -> Unit) {
+    val session = rememberSession(app.hubs, machines.find { it.id == screen.key.machineId }, screen.key, onBack) ?: return
+    FilePage(app.hubs, app.sent, session, screen.path, onBack)
 }
 
 @Composable

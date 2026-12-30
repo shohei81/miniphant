@@ -18,6 +18,9 @@ private const val JOINER = '\u2060'
 /** Lets a line end where it stands. */
 private const val BREAK = '\u200B'
 
+/** Whether [char] is one of the marks [breaking] puts in. */
+internal fun isMark(char: Char): Boolean = char == JOINER || char == BREAK
+
 /** How long a piece of code in a sentence may be to stay on one line. */
 private const val SHORT = 24
 
@@ -56,7 +59,7 @@ fun Selectable(content: @Composable () -> Unit) {
         object : Clipboard by clipboard {
             override suspend fun setClipEntry(clipEntry: ClipEntry?) {
                 val text = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-                val clean = text?.filter { it != JOINER && it != BREAK }
+                val clean = text?.filterNot(::isMark)
                 clipboard.setClipEntry(if (clean == null || clean == text) clipEntry else ClipEntry(ClipData.newPlainText("Miniphant", clean)))
             }
         }

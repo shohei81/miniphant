@@ -30,6 +30,23 @@ class MarkdownTest {
     }
 
     @Test
+    fun an_address_of_the_machine_ends_where_japanese_goes_on() {
+        val address = "http://localhost:5173/a"
+        assertEquals(
+            listOf(paragraph(Inline.Link(listOf(text(address)), address), text("を開いてください。"))),
+            Markdown.parse("${address}を開いてください。"),
+        )
+    }
+
+    @Test
+    fun an_html_file_is_a_link_and_other_files_are_named() {
+        assertEquals(
+            listOf(paragraph(Inline.Link(listOf(text("the slides")), "out/slides.html#3"), text(" from the notes"))),
+            Markdown.parse("[the slides](out/slides.html#3) from [the notes](notes.md)"),
+        )
+    }
+
+    @Test
     fun an_unfinished_reply_shows_as_far_as_it_goes() {
         // What a streaming agent has sent so far: the fence and the emphasis are still open.
         assertEquals(

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import dev.miniphant.app.HubRepository
+import dev.miniphant.app.Place
 import dev.miniphant.app.R
 import dev.miniphant.app.SentFiles
 import dev.miniphant.app.SessionKey
@@ -122,7 +123,11 @@ private fun FilesPane(hubs: HubRepository, key: SessionKey, connected: Boolean, 
             else -> folder = folder.substringBeforeLast('/', "")
         }
     }
+    val links = LocalPageLinks.current
     fun open(path: String, at: Int? = null) {
+        // It is looked at as a page; one that a line was found in is read.
+        val page = links?.of(path)
+        if (at == null && page is Place.InFile) return links.open(page)
         opened = path
         line = at
     }
@@ -396,7 +401,7 @@ private fun SourceLines(text: String, line: Int?) {
                             textAlign = TextAlign.End,
                         )
                     }
-                    Text(content, Modifier.weight(1f), style = Theme.type.terminal)
+                    Text(linked(AnnotatedString(content)), Modifier.weight(1f), style = Theme.type.terminal)
                 }
             }
         }

@@ -9,6 +9,7 @@ coroutines = "1.11.0"
 jna = "5.19.1"
 junit = "4.13.2"
 lifecycle = "2.11.1"
+webkit = "1.18.0"
 zxing = "3.5.4"
 
 [libraries]
@@ -21,6 +22,7 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 androidx-core = { module = "androidx.core:core-ktx", version.ref = "core" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 # UniFFI's Kotlin bindings call the Rust library through JNA and expose its
 # async functions as coroutines.
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
