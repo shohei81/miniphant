@@ -427,8 +427,8 @@ private fun PageChip(name: String, onClick: () -> Unit) {
     }
 }
 
-/** What the list of pages has: what is served for the session, what else is, and the session's HTML files. */
-private class Offered(val here: List<Served>, val others: List<Served>, val files: List<String>)
+/** What the list of pages has: what is served for the session, what else is, and the session's HTML files; [whole] once all of it was asked for. */
+private class Offered(val here: List<Served>, val others: List<Served> = emptyList(), val files: List<String> = emptyList(), val whole: Boolean = false)
 
 /**
  * The pages there are, to choose from or to type one: a port, an address or
@@ -442,11 +442,14 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (PagePlace) -> U
     val key = session.key
     val offered by produceState<Offered?>(null, key) {
         try {
-            val (here, others) = hubs.pages(key.machineId, null).partition { it.session == key.sessionId }
-            value = Offered(here, others, emptyList())
+            val here = hubs.pages(key.machineId, key.sessionId)
+            value = Offered(here)
+            val own = here.map { it.port }
+            val others = hubs.pages(key.machineId, null).filter { it.port !in own }
+            value = Offered(here, others)
             val changed = if (session.known?.repo == null) emptySet() else hubs.changes(key, null).files.mapTo(HashSet()) { it.path }
             val files = hubs.findFiles(key, ".htm").files.filter(::isPage)
-            value = Offered(here, others, files.sortedBy { it !in changed })
+            value = Offered(here, others, files.sortedBy { it !in changed }, whole = true)
         } catch (e: HubException) {
             problem = e.message
         }
@@ -489,7 +492,7 @@ fun PagesSheet(hubs: HubRepository, session: SessionOf, onOpen: (PagePlace) -> U
                 item(key = "none") {
                     when {
                         problem != null -> Problem(problem.orEmpty())
-                        offered == null -> Loading(stringResource(R.string.new_session_reading))
+                        offered?.whole != true -> Loading(stringResource(R.string.new_session_reading))
                         else -> Note(stringResource(if (asked.isEmpty()) R.string.pages_none else R.string.search_none))
                     }
                 }
