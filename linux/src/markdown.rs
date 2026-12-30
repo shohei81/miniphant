@@ -16,6 +16,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::desk::icon::{self, Icon};
 use crate::desk::theme::{self, Theme, bytes};
 use crate::l10n::tr;
+use crate::selecting::{self, Part, Text};
 
 /// Fetches an image by its path as written, and answers now or later, with
 /// none when there is no such image.
@@ -594,6 +595,11 @@ impl Markdown {
         self.imp().source.borrow().clone()
     }
 
+    /// Its texts that can be selected, in order. `gap`: before the first.
+    pub fn texts(&self, gap: &str) -> Vec<Part> {
+        self.imp().texts(gap)
+    }
+
     /// Whether something in it is fetched or drawn after it is on show.
     pub fn has_pictures(&self) -> bool {
         self.imp().has_pictures()
@@ -702,7 +708,31 @@ fn gap(before: &Block, block: &Block) -> i32 {
     }
 }
 
+/// What is copied of a label, from one character to another: a formula as it
+/// was written.
+pub fn copied(label: &gtk::Label, from: usize, to: usize) -> String {
+    let line = label.parent().and_downcast::<Line>();
+    line.map_or_else(
+        || label.text().chars().take(to).skip(from).collect(),
+        |line| line.imp().selected(from, to),
+    )
+}
+
 impl Block {
+    /// The mark of the item it begins, as plain text.
+    fn mark(&self) -> String {
+        let is_list = |level: &&Level| matches!(level, Level::List(_));
+        let depth = self.nesting.iter().filter(is_list).count();
+        let mark = match self.marker {
+            None => return String::new(),
+            Some(Marker::Bullet) => "• ".to_owned(),
+            Some(Marker::Number(number)) => format!("{number}. "),
+            Some(Marker::Task(true)) => "[x] ".to_owned(),
+            Some(Marker::Task(false)) => "[ ] ".to_owned(),
+        };
+        "  ".repeat(depth.saturating_sub(1)) + &mark
+    }
+
     /// Whether its look is more than what style sheets say, so that another
     /// theme or screen needs it made anew.
     fn is_drawn(&self) -> bool {
@@ -1370,6 +1400,41 @@ mod imp {
                 view.append(&widget);
                 shown.push((block, widget));
             }
+        }
+
+        pub(super) fn texts(&self, first: &str) -> Vec<Part> {
+            let blocks = self.blocks.borrow();
+            let mut texts = Vec::new();
+            for (index, (block, widget)) in blocks.iter().enumerate() {
+                let before = index.checked_sub(1).map(|index| &blocks[index].0);
+                let joins = before.is_some_and(|before| super::gap(before, block) == 4);
+                let columns = match &block.content {
+                    Content::Table { rows, .. } => rows.first().map_or(1, Vec::len).max(1),
+                    _ => 1,
+                };
+                for (cell, label) in selecting::labels(widget).into_iter().enumerate() {
+                    let gap = match cell {
+                        0 if texts.is_empty() => first,
+                        0 if joins => "\n",
+                        0 => "\n\n",
+                        cell if cell % columns == 0 => "\n",
+                        _ => "\t",
+                    };
+                    texts.push(Part::Text(Text {
+                        label,
+                        gap: gap.to_owned(),
+                        mark: if cell == 0 {
+                            block.mark()
+                        } else {
+                            String::new()
+                        },
+                    }));
+                }
+                if let Content::Formula(latex) = &block.content {
+                    texts.push(Part::Source(format!("$${latex}$$")));
+                }
+            }
+            texts
         }
 
         pub(super) fn has_pictures(&self) -> bool {

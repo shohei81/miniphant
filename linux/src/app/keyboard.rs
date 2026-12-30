@@ -183,6 +183,13 @@ impl App {
         self.desk.borrow().options().keyboard == Keyboard::Standard
     }
 
+    /// The pointer selected something in the conversation that has the keyboard.
+    fn selects_in_conversation(&self) -> bool {
+        let shown = self.shown.borrow();
+        let mut windows = shown.iter().flat_map(|shown| &shown.windows);
+        windows.any(|window| window.focused && window.selects)
+    }
+
     /// A letter is no key of the app's own pages with the standard keyboard.
     fn is_text(&self, key: Key) -> bool {
         let is_letter = matches!(key.code, Code::Char(c) if c != ' ');
@@ -288,6 +295,15 @@ impl App {
         // Switches an input method on and off, which the field knows.
         if writing.is_some() && inserts && press.key.is_some_and(|key| key == Key::ctrl(' ')) {
             return Proceed;
+        }
+        // As in a terminal: Vim's keyboard has a meaning for Ctrl+C.
+        if press
+            .key
+            .is_some_and(|key| copies(key) && key.code == Code::Char('C'))
+            && self.selects_in_conversation()
+        {
+            self.run("read.copy");
+            return Stop;
         }
         // With the standard keyboard, Ctrl+C copies what is selected.
         if let Some(talk) = writing.filter(|_| inserts)

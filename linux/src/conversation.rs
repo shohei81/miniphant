@@ -21,6 +21,7 @@ use crate::desk::tiles;
 use crate::l10n::{japanese, tr};
 use crate::markdown::{self, LoadImage, Markdown};
 use crate::reel::{Content, Reel};
+use crate::selecting::{self, Rows, Selecting, Selects, Text};
 use crate::widgets;
 
 /// Between what was said and done.
@@ -624,10 +625,10 @@ fn summary(steps: &[Rc<ChatMessage>], took_ms: Option<u64>) -> String {
 
 impl Content for Row {
     /// The number of the block or the step, and which of its rows this is.
-    type Key = (u64, u8);
+    type Key = Key;
     type Made = Made;
 
-    fn key(&self) -> (u64, u8) {
+    fn key(&self) -> Key {
         match &self.kind {
             Kind::Message(_) => (self.block, 0),
             Kind::Turn(_) => (self.block, 1),
@@ -704,6 +705,8 @@ pub enum Act<'a> {
     TakeBack(u64),
     /// Scrolled: the block or the step that is in the middle now.
     Middle(u64),
+    /// Selected this text with the pointer, up to that block or step.
+    Select { seq: u64, text: String },
     /// Came to something a screen reader is to say, or it is new there.
     Say(&'a str),
 }
@@ -744,6 +747,78 @@ pub struct Conversation {
     agent: RefCell<String>,
     /// The cursor came to something a screen reader has not said yet.
     unsaid: Cell<bool>,
+    selecting: Selecting<Key>,
+    /// The desk knows of what is selected.
+    selects: Cell<bool>,
+}
+
+/// The number of the block or the step, and which of its rows this is.
+type Key = (u64, u8);
+
+/// What is on its way stands after everything else.
+const ON_ITS_WAY: Key = (u64::MAX, 0);
+
+impl Selects for Conversation {
+    type Key = Key;
+
+    fn selecting(&self) -> &Selecting<Key> {
+        &self.selecting
+    }
+
+    fn root(&self) -> &gtk::ScrolledWindow {
+        &self.root
+    }
+
+    fn roll(&self) -> &gtk::Widget {
+        self.rows.roll.upcast_ref()
+    }
+
+    fn rows(&self) -> Rows<Key> {
+        let mut rows = Vec::new();
+        self.rows.each(|row, made| {
+            let parts = match (made, &row.kind) {
+                (
+                    Some(Made {
+                        body: Body::Reply(reply),
+                        ..
+                    }),
+                    _,
+                ) => reply.texts("\n\n"),
+                (Some(made), _) => texts_in(&made.block),
+                (None, Kind::Message(message)) if message.role != Role::Stopped => {
+                    vec![selecting::Part::Source(message.text.clone())]
+                }
+                (None, _) => Vec::new(),
+            };
+            rows.push((row.key(), parts));
+        });
+        rows.push((ON_ITS_WAY, texts_in(self.outgoing.upcast_ref())));
+        rows
+    }
+
+    fn scroll_by(&self, by: f64) -> bool {
+        self.rows.scroll(by)
+    }
+
+    fn hold(&self) {
+        self.rows.stay();
+    }
+
+    fn selected(&self, text: String, (seq, _): Key) {
+        self.selects.set(true);
+        (self.acts)(Act::Select { seq, text });
+    }
+}
+
+/// The texts of a row that is no reply: each on lines of its own.
+fn texts_in(widget: &gtk::Widget) -> Vec<selecting::Part> {
+    let labels = selecting::labels(widget).into_iter().enumerate();
+    let texts = labels.map(|(index, label)| Text {
+        label,
+        gap: if index == 0 { "\n\n" } else { "\n" }.to_owned(),
+        mark: String::new(),
+    });
+    texts.map(selecting::Part::Text).collect()
 }
 
 /// What the desk adds to what was said: where its cursor is and what is open.
@@ -810,7 +885,7 @@ impl Conversation {
         let outgoing = widgets::vbox(GAP);
         outgoing.set_margin_top(GAP);
         outgoing.set_visible(false);
-        Rc::new_cyclic(|view: &Weak<Self>| {
+        let view = Rc::new_cyclic(|view: &Weak<Self>| {
             let (makes, moves) = (view.clone(), view.clone());
             let ends = [note.clone().upcast(), outgoing.clone().upcast()];
             let rows = Reel::new(
@@ -854,8 +929,18 @@ impl Conversation {
                 name: RefCell::default(),
                 agent: RefCell::new(tr("Agent", "エージェント").to_owned()),
                 unsaid: Cell::new(false),
+                selecting: Selecting::default(),
+                selects: Cell::new(false),
             }
-        })
+        });
+        selecting::watch(&view);
+        let weak = Rc::downgrade(&view);
+        view.rows.draw_over(move |snapshot| {
+            if let Some(view) = weak.upgrade() {
+                selecting::draw(&*view, snapshot);
+            }
+        });
+        view
     }
 
     /// What has the keyboard while it is read.
@@ -896,6 +981,11 @@ impl Conversation {
         if *self.sent.borrow() != window.outgoing {
             self.show_outgoing(&window.outgoing);
         }
+        if self.selects.replace(window.selects) && !window.selects && !self.selecting.is_dragging()
+        {
+            // It was copied, or dropped.
+            selecting::clear(&**self);
+        }
         let now = Some((log.revision, running));
         let is_new = self.log.replace(now) != now;
         if !is_new && self.marks.borrow().are(window, reading, detail) {
@@ -926,7 +1016,8 @@ impl Conversation {
         self.told.set(None);
         let said = last_said(&log.messages);
         let said_before = self.said.replace(said);
-        if said_before != said {
+        // Nobody wants what is selected to go away.
+        if said_before != said && !self.selecting.has_any() {
             // What comes of it is at the end.
             self.to_end(said_before.is_some());
         }
@@ -1574,6 +1665,8 @@ mod tests {
         told: Rc<Cell<Option<u64>>>,
         /// [`Act::Say`].
         said: Rc<RefCell<Vec<String>>>,
+        /// [`Act::Select`].
+        selected: Rc<RefCell<Vec<String>>>,
         log: ChatLog,
         desk: Window,
         window: gtk::Window,
@@ -1588,10 +1681,12 @@ mod tests {
             };
             let told = Rc::new(Cell::new(None));
             let said = Rc::<RefCell<Vec<String>>>::default();
-            let (tells, says) = (told.clone(), said.clone());
+            let selected = Rc::<RefCell<Vec<String>>>::default();
+            let (tells, says, selects) = (told.clone(), said.clone(), selected.clone());
             let view = Conversation::new(images, false, move |act| match act {
                 Act::Middle(seq) => tells.set(Some(seq)),
                 Act::Say(words) => says.borrow_mut().push(words.to_owned()),
+                Act::Select { text, .. } => selects.borrow_mut().push(text),
                 _ => {}
             });
             let window = gtk::Window::new();
@@ -1602,6 +1697,7 @@ mod tests {
                 view,
                 told,
                 said,
+                selected,
                 log: log(messages),
                 desk,
                 window,
@@ -1651,6 +1747,23 @@ mod tests {
                 .map(|bounds| bounds.y())
                 .collect();
             places.len() > 1 && places.is_sorted()
+        }
+
+        /// Drags from the beginning of one text to the end of another.
+        fn drag(&self, from: &str, to: &str) -> String {
+            let place = |text: &str| {
+                let labels = self.labels().into_iter();
+                let mut found = labels.filter(|label| label.text() == text && label.is_mapped());
+                let bounds = found.next().expect("it is on show");
+                bounds.compute_bounds(&self.view.root).unwrap()
+            };
+            let (from, to) = (place(from), place(to));
+            selecting::press(&self.view, from.x() + 1.0, from.center().y());
+            selecting::go_on(&self.view, to.x().into(), to.center().y().into());
+            let end = f64::from(to.x() + to.width() + 9.0);
+            selecting::go_on(&self.view, end, to.center().y().into());
+            selecting::end(&self.view);
+            self.selected.borrow().last().cloned().unwrap_or_default()
         }
 
         /// Where a text is in the window, when it is on show.
@@ -1793,6 +1906,31 @@ mod tests {
         assert!(open.place("code 60").is_none());
         let selected = find().and_then(|label| label.selection_bounds());
         assert_eq!(selected, Some((0, 4)));
+    }
+
+    #[gtk::test]
+    fn a_drag_selects_from_any_text_to_any_other() {
+        let answer = "# 結果\n\n原因は**順番**です。\n\n- 一つ目\n  - 入れ子\n- `code`\n\n\
+                      | 名前 | 値 |\n| --- | --- |\n| a | 一 |\n\n```\nlet a;\nlet b;\n```\n\n終わり";
+        let mut open = Open::new(vec![
+            message(1, Role::User, "見て"),
+            message(2, Role::Agent, answer),
+        ]);
+        let all = "見て\n\n結果\n\n原因は順番です。\n\n• 一つ目\n  • 入れ子\n• code\n\n\
+                   名前\t値\na\t一\n\nlet a;\nlet b;\n\n終わり";
+        assert_eq!(open.drag("見て", "終わり"), all);
+        assert_eq!(open.drag("入れ子", "入れ子"), "入れ子", "without its mark");
+        // It stays while more is said, which does not lead to the end.
+        open.desk.selects = true;
+        open.show();
+        open.log.apply(message(3, Role::Agent, "More\n\n"));
+        open.show();
+        settle();
+        assert!(open.view.selecting.has_any());
+        // It was copied, or the user pressed Esc.
+        open.desk.selects = false;
+        open.show();
+        assert!(!open.view.selecting.has_any());
     }
 
     #[gtk::test]

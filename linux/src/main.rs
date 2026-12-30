@@ -20,6 +20,7 @@ mod model;
 mod notify;
 mod panes;
 mod reel;
+mod selecting;
 mod settings;
 mod sheets;
 mod sidebar;

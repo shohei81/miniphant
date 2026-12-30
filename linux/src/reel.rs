@@ -168,6 +168,11 @@ impl<C: Content> Reel<C> {
         reel
     }
 
+    /// Has something drawn over the rows, each time they are drawn.
+    pub fn draw_over(&self, draw: impl Fn(&gtk::Snapshot) + 'static) {
+        let _ = self.roll.imp().over.set(Box::new(draw));
+    }
+
     // ── The rows ───────────────────────────────────────────────────────
 
     pub fn len(&self) -> usize {
@@ -223,6 +228,13 @@ impl<C: Content> Reel<C> {
             if let Some(made) = &slot.made {
                 act(&slot.content, made);
             }
+        }
+    }
+
+    /// All rows in order, also those without a widget.
+    pub fn each(&self, mut act: impl FnMut(&C, Option<&C::Made>)) {
+        for slot in &*self.slots.borrow() {
+            act(&slot.content, slot.made.as_ref());
         }
     }
 
@@ -687,6 +699,8 @@ mod imp {
 
     use super::*;
 
+    type Draw = Box<dyn Fn(&gtk::Snapshot)>;
+
     #[derive(glib::Properties)]
     #[properties(wrapper_type = super::Roll)]
     pub struct Roll {
@@ -700,6 +714,8 @@ mod imp {
         vscroll_policy: Cell<gtk::ScrollablePolicy>,
         /// Called with the size it is laid out with.
         pub laid: OnceCell<Box<dyn Fn(i32, i32)>>,
+        /// Draws over the rows.
+        pub over: OnceCell<Draw>,
     }
 
     impl Default for Roll {
@@ -710,6 +726,7 @@ mod imp {
                 hscroll_policy: Cell::new(gtk::ScrollablePolicy::Minimum),
                 vscroll_policy: Cell::new(gtk::ScrollablePolicy::Minimum),
                 laid: OnceCell::new(),
+                over: OnceCell::new(),
             }
         }
     }
@@ -741,6 +758,13 @@ mod imp {
             match orientation {
                 gtk::Orientation::Horizontal => (0, talk::column(i32::MAX), -1, -1),
                 _ => (0, 0, -1, -1),
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            self.parent_snapshot(snapshot);
+            if let Some(over) = self.over.get() {
+                over(snapshot);
             }
         }
 

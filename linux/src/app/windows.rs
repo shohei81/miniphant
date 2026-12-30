@@ -903,6 +903,7 @@ impl App {
                 Act::File(path) => app.click(Click::Attachment { window, path }),
                 Act::Follow(seq) => app.click(Click::Follow { window, seq }),
                 Act::TakeBack(key) => app.click(Click::TakeBack { window, key }),
+                Act::Select { seq, text } => app.click(Click::Select { window, seq, text }),
                 Act::Say(words) => widgets::announce(&app.window, words),
                 Act::Middle(seq) => {
                     app.desk.borrow_mut().scrolled(window, seq);
