@@ -310,7 +310,8 @@ class OpenPage(app: Application) : AndroidViewModel(app) {
     fun showAsOnComputer(on: Boolean) {
         computer = on
         web?.let(::dress)
-        reload()
+        // Not a reload, which would keep how near it was.
+        place?.let(::load)
     }
 
     private fun load(place: PagePlace) {
