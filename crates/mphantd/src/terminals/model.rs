@@ -89,6 +89,10 @@ impl Terminals {
             terminal.live().interrupt_reading();
             // Until all of it is done: what is sent next is for the new model.
             let turn = terminal.submitting.lock().await;
+            if let Err(e) = this.until_back(&terminal).await {
+                let _ = tells.send(Err(e));
+                return;
+            }
             let to = match terminal.live().addressed(meant.as_ref()) {
                 Ok(To::Agent(meant)) => meant,
                 Ok(To::Shell) => {

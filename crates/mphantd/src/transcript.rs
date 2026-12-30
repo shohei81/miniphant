@@ -46,7 +46,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::terminals::Text;
 use find::locate;
-pub(crate) use find::{Found, Writer, find, id_of};
+pub(crate) use find::{Found, Writer, by_id, find, id_of};
 use live::Live;
 pub(crate) use markdown::markdown;
 use messages::Transcript;

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use mphant_client::{Connection, Received};
+use mphant_protocol::login::Login;
 use mphant_protocol::stream::{Frame, WINDOW};
 use mphant_protocol::{
     AgentAccount, Changes, ChatMessage, Command, FileBody, Harness, MAX_TRANSFER_BYTES,
@@ -23,13 +24,17 @@ use tokio::time::{sleep, timeout};
 
 use crate::common::{Home, Hub, WAIT, at, pair, program};
 
-const CHANNEL: u32 = 7;
+pub const CHANNEL: u32 = 7;
 
 /// A device as an app is one: it keeps the list of sessions, draws the
 /// terminal it shows, and gives the hub room for more as it does.
 pub struct Device {
+    login: Login,
     hub: Connection,
     pub sessions: Vec<Session>,
+    /// Every list it was sent, and every notice.
+    pub lists: Vec<Vec<Session>>,
+    pub notices: Vec<ServerMessage>,
     /// What the emulator of each channel shows, and its state.
     screens: HashMap<u32, (Screen, TerminalState)>,
     detached: Vec<(u32, Option<String>)>,
@@ -45,7 +50,10 @@ impl Device {
         let login = at(&hub.addr, pair(&home.0, name, control));
         Self {
             hub: Connection::open(&login, None).await.unwrap(),
+            login,
             sessions: Vec::new(),
+            lists: Vec::new(),
+            notices: Vec::new(),
             screens: HashMap::new(),
             detached: Vec::new(),
             chat: Vec::new(),
@@ -53,6 +61,11 @@ impl Device {
             reads: true,
             taken: 0,
         }
+    }
+
+    /// Comes again after its connection broke off.
+    pub async fn reconnect(&mut self) {
+        self.hub = Connection::open(&self.login, None).await.unwrap();
     }
 
     /// Takes the next thing from the hub; returns a command's answer.
@@ -79,7 +92,13 @@ impl Device {
             Received::Credit { .. } | Received::End { .. } => return None,
         };
         match message {
-            ServerMessage::Sessions { sessions, .. } => self.sessions = sessions,
+            ServerMessage::Sessions { sessions, .. } => {
+                self.lists.push(sessions.clone());
+                self.sessions = sessions;
+            }
+            message @ (ServerMessage::Notice { .. } | ServerMessage::NoticesSeen { .. }) => {
+                self.notices.push(message);
+            }
             ServerMessage::Terminal { channel, state } => {
                 let size = Size {
                     cols: state.cols,
@@ -213,6 +232,11 @@ impl Device {
         self.until(text, |d| d.has_row(text)).await;
     }
 
+    /// The state of the terminal it shows.
+    pub fn state(&self) -> Option<&TerminalState> {
+        self.screens.get(&CHANNEL).map(|(_, state)| state)
+    }
+
     fn has_row(&self, text: &str) -> bool {
         self.screens
             .get(&CHANNEL)
@@ -229,7 +253,7 @@ impl Device {
     }
 }
 
-fn viewport(cols: u16, rows: u16) -> Viewport {
+pub fn viewport(cols: u16, rows: u16) -> Viewport {
     Viewport {
         cols,
         rows,

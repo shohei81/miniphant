@@ -15,7 +15,7 @@ use mphant_protocol::login::{Address, Login, Reach};
 use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
     AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, MeantFor,
-    PROMPT_KEY_LASTS, Part, ServerMessage, Session, Viewport, Why,
+    PROMPT_KEY_LASTS, Part, Returned, ServerMessage, Session, Viewport, Why,
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -110,6 +110,9 @@ pub struct Notice {
     pub session: Option<String>,
     pub title: String,
     pub body: String,
+    /// The hub itself says that sessions came back, for an app to say in its own
+    /// language. It is about all of them, and the hub tells when it was seen.
+    pub returned: Option<Returned>,
 }
 
 /// A device that was paired with the hub just now.
@@ -1344,8 +1347,8 @@ async fn pump(
                             terminals.detached(channel, reason);
                         }
                     }
-                    ServerMessage::Notice { id, session, title, body } => {
-                        observer.notice(Notice { id, session, title, body });
+                    ServerMessage::Notice { id, session, title, body, returned } => {
+                        observer.notice(Notice { id, session, title, body, returned });
                     }
                     ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
                     ServerMessage::Reach(address) => {

@@ -340,13 +340,8 @@ pub(crate) fn find(
         return found(shown, Some(ConversationFrom::Screen));
     }
     let before = current;
-    let current = current.cloned().or_else(|| {
-        let id = writer.given?;
-        match writer.agent {
-            "omp" => omp_path(&roots.omp, id).map(|path| reference("omp", "path", &path)),
-            agent => Some(reference(agent, "id", id)),
-        }
-    });
+    let current = current.cloned();
+    let current = current.or_else(|| by_id(roots, writer.agent, writer.given?));
     let mut there = candidates(roots, writer);
     there.retain(|one| !taken.contains(&one.session.value));
     let titled: Vec<AgentSession> = there
@@ -362,6 +357,14 @@ pub(crate) fn find(
         () => Some(ConversationFrom::Newest),
     };
     found(session, from)
+}
+
+/// The conversation that `agent` keeps under `id`.
+pub(crate) fn by_id(roots: &Roots, agent: &str, id: &str) -> Option<AgentSession> {
+    match agent {
+        "omp" => omp_path(&roots.omp, id).map(|path| reference("omp", "path", &path)),
+        agent => Some(reference(agent, "id", id)),
+    }
 }
 
 /// Which of `found` is the conversation of `writer`.

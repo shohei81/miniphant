@@ -43,7 +43,8 @@ like Neovim.
   replies have their formulas, tables and pictures drawn. Each still runs in its own
   interface, in a real terminal, one key away.
 - **Sessions that go on.** A small hub on each computer keeps them. Close the app,
-  update it, restart the hub: nothing stops.
+  update it, restart the hub: nothing stops. Restart the computer: they come back where
+  they stood, each agent with its conversation.
 - **All your computers in one window.** Nearby, over Tailscale or over SSH. Add one
   once, and all your devices have it.
 - **Your phone.** Read a session as a conversation, answer from the notification,

@@ -43,6 +43,7 @@ mod worktree;
 mod written;
 
 pub use serve::run;
+pub use terminals::{none_comes_back, on_their_way};
 
 use std::collections::HashMap;
 use std::ffi::OsString;

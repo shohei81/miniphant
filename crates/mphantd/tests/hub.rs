@@ -15,6 +15,8 @@ mod pages;
 mod pairing;
 #[path = "hub/prompts.rs"]
 mod prompts;
+#[path = "hub/returns.rs"]
+mod returns;
 #[path = "hub/sessions.rs"]
 mod sessions;
 #[path = "hub/subagents.rs"]

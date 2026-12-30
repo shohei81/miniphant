@@ -5,14 +5,19 @@
 //! for one about a session, when that session was on screen after it came
 //! ([`Command::Seen`]).
 //!
+//! The one that says which sessions came back ([`Hub::tell_returned`]) is kept for
+//! devices that connect later, as after a restart all of them do.
+//!
 //! [`Command::Seen`]: mphant_protocol::Command::Seen
 //! [`Command::SeenNotice`]: mphant_protocol::Command::SeenNotice
 
-use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use mphant_protocol::ServerMessage;
+use tokio::time::{Instant, sleep_until};
 
 use crate::Hub;
 
@@ -22,6 +27,9 @@ const MAX_BODY: usize = 4000;
 /// Notices remembered as unseen, and as seen for devices that connect.
 const KEPT_NOTICES: usize = 64;
 
+/// How long devices are told that sessions came back.
+const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The notices the hub sent, as far as it remembers them.
 pub(crate) struct Notices {
     next: u64,
@@ -29,6 +37,19 @@ pub(crate) struct Notices {
     unseen: VecDeque<(u64, Option<String>)>,
     /// Seen, oldest first.
     seen: VecDeque<u64>,
+    standing: Option<Standing>,
+}
+
+/// A notice that each device hears once, whenever it connects.
+struct Standing {
+    id: u64,
+    message: ServerMessage,
+    until: Instant,
+    /// The digests of those that heard it.
+    told: HashSet<String>,
+    /// The sessions it names that nobody has looked at since. After the last of
+    /// them it has been seen.
+    unseen: Vec<String>,
 }
 
 impl Notices {
@@ -42,7 +63,29 @@ impl Notices {
             next: millis.max(1),
             unseen: VecDeque::new(),
             seen: VecDeque::new(),
+            standing: None,
         }
+    }
+
+    /// Keeps `message` for devices that connect later. A day later nobody hears it
+    /// any more.
+    fn stand(&mut self, message: ServerMessage, id: u64, unseen: Vec<String>, told: Vec<String>) {
+        self.standing = Some(Standing {
+            id,
+            message,
+            until: Instant::now() + STANDS,
+            told: told.into_iter().collect(),
+            unseen,
+        });
+    }
+
+    /// Nobody needs to look at the sessions any more that `is_done` picks. Returns
+    /// the notice if it named no other one.
+    fn looked(&mut self, is_done: impl Fn(&str) -> bool) -> Option<u64> {
+        let standing = self.standing.as_mut()?;
+        let before = standing.unseen.len();
+        standing.unseen.retain(|session| !is_done(session));
+        (before > 0 && standing.unseen.is_empty()).then_some(standing.id)
     }
 
     /// The id of a notice being sent now.
@@ -66,13 +109,20 @@ impl Notices {
             }
             !picked
         });
+        self.standing
+            .take_if(|standing| taken.contains(&standing.id));
         for id in &taken {
-            if self.seen.len() == KEPT_NOTICES {
-                self.seen.pop_front();
-            }
-            self.seen.push_back(*id);
+            self.keep_seen(*id);
         }
         taken
+    }
+
+    /// Tells devices that connect that it was seen.
+    fn keep_seen(&mut self, id: u64) {
+        if self.seen.len() == KEPT_NOTICES {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(id);
     }
 }
 
@@ -105,8 +155,111 @@ impl Hub {
             session,
             title: title.to_owned(),
             body,
+            returned: None,
         });
         Ok(id)
+    }
+
+    /// Tells the devices once what became of the sessions whenever the process that
+    /// held them was gone, those that connect later as well.
+    pub(crate) async fn tell_returned(self: Arc<Self>) {
+        let mut returns = self.terminals.returns();
+        let mut list = self.terminals.sessions();
+        // They may be back already.
+        returns.mark_changed();
+        loop {
+            let until = {
+                let notices = self.notices.lock().expect("notices lock");
+                notices.standing.as_ref().map(|standing| standing.until)
+            };
+            let over = async {
+                match until {
+                    Some(until) => sleep_until(until).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                changed = returns.changed() => match changed {
+                    Ok(()) => self.say_returned(),
+                    Err(_) => return,
+                },
+                _ = list.changed(), if until.is_some() => {
+                    let now = list.borrow_and_update().clone();
+                    self.looked(|session| now.iter().all(|one| one.id != session));
+                }
+                () = over => self.unsay_returned(),
+            }
+        }
+    }
+
+    fn say_returned(&self) {
+        let Some((returned, sessions)) = self.terminals.returned() else {
+            return;
+        };
+        self.unsay_returned();
+        let (title, body) = returned.sentences(false);
+        let mut notices = self.notices.lock().expect("notices lock");
+        let id = notices.issue(None);
+        let message = ServerMessage::Notice {
+            id,
+            session: sessions.first().cloned(),
+            title,
+            body,
+            returned: Some(returned),
+        };
+        // Under the lock, so that no device hears it twice.
+        self.tell(&message);
+        let told = self.connected();
+        let is_told = told.iter().any(|device| *device != self.own.token_sha256);
+        notices.stand(message, id, sessions, told);
+        drop(notices);
+        if let Some(before) = self.terminals.tells_returned(id) {
+            self.replaced(before);
+        }
+        if is_told {
+            self.terminals.told_returned();
+        }
+    }
+
+    /// A notice, maybe of the hub before this one, says nothing any more that counts.
+    fn replaced(&self, notice: u64) {
+        let mut notices = self.notices.lock().expect("notices lock");
+        if notices.seen.contains(&notice) {
+            return;
+        }
+        notices.keep_seen(notice);
+        drop(notices);
+        let notices = vec![notice];
+        self.tell(&ServerMessage::NoticesSeen { notices });
+    }
+
+    /// No device hears any more what came back the last time.
+    fn unsay_returned(&self) {
+        let standing = self.notices.lock().expect("notices lock").standing.take();
+        if let Some(Standing { id: over, .. }) = standing {
+            self.see(|id, _| id == over);
+        }
+    }
+
+    /// What a device that connects now has not heard yet of sessions that came back.
+    pub(crate) fn standing_for(&self, device: &str) -> Option<ServerMessage> {
+        let message = {
+            let mut notices = self.notices.lock().expect("notices lock");
+            let standing = notices.standing.as_mut()?;
+            let is_new = standing.told.insert(device.to_owned());
+            is_new.then(|| standing.message.clone())?
+        };
+        if device != self.own.token_sha256 {
+            self.terminals.told_returned();
+        }
+        Some(message)
+    }
+
+    fn looked(&self, is_done: impl Fn(&str) -> bool) {
+        let seen = self.notices.lock().expect("notices lock").looked(is_done);
+        if let Some(seen) = seen {
+            self.seen_notice(seen);
+        }
     }
 
     fn known(&self, session: &str) -> Result<()> {
@@ -126,6 +279,7 @@ impl Hub {
     pub(crate) fn seen(&self, session: &str) -> Result<()> {
         self.terminals.seen(session)?;
         self.see(|_, about| about == Some(session));
+        self.looked(|one| one == session);
         Ok(())
     }
 
