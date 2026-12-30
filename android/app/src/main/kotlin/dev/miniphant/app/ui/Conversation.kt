@@ -2,7 +2,6 @@ package dev.miniphant.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,11 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -339,48 +337,40 @@ private fun Message(message: ChatMessage, modifier: Modifier = Modifier, highlig
     }
 }
 
-/** A reply. A long press offers Copy, which copies it as Markdown. */
+/** A reply. A long press selects in it, and what it offers then can copy all of it, as Markdown. */
 @Composable
 private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
-    var offering by remember { mutableStateOf(false) }
     val copy = stringResource(R.string.copy)
+    val all = stringResource(R.string.copy_reply)
     val source by rememberUpdatedState(text)
-    Box(modifier) {
-        MarkdownText(
-            text,
-            // A gesture alone, as a screen reader takes what can be pressed for one thing.
-            Modifier.fillMaxWidth().pointerInput(Unit) {
-                detectTapGestures(
-                    onLongPress = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        offering = true
-                    },
-                )
-            },
-            highlight = highlight,
-            first = Modifier.semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction(copy) {
-                        context.copy(copy, source)
-                        true
-                    },
-                )
-            },
-        )
-        Menu(offering, onDismiss = { offering = false }) {
-            MenuItem(
-                copy,
-                onClick = {
-                    offering = false
-                    context.copy(copy, text)
+    Box(
+        modifier.appendTextContextMenuComponents {
+            item(key = CopyReply, label = all) {
+                context.copy(all, source)
+                close()
+            }
+        },
+    ) {
+        Selectable {
+            MarkdownText(
+                text,
+                Modifier.fillMaxWidth(),
+                highlight = highlight,
+                first = Modifier.semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(copy) {
+                            context.copy(copy, source)
+                            true
+                        },
+                    )
                 },
-                icon = R.drawable.ic_copy,
             )
         }
     }
 }
+
+private object CopyReply
 
 /** Something the user said, under what they sent along with it. */
 @Composable

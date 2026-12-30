@@ -21,6 +21,12 @@ private const val BREAK = '\u200B'
 /** Whether [char] is one of the marks [breaking] puts in. */
 internal fun isMark(char: Char): Boolean = char == JOINER || char == BREAK
 
+/** At the end of a text, not seen: what follows is copied on the same line, after a space. */
+const val THEN_SPACE = '\u2063'
+
+/** The same, after a tab. */
+const val THEN_TAB = '\u2064'
+
 /** How long a piece of code in a sentence may be to stay on one line. */
 private const val SHORT = 24
 
@@ -51,7 +57,13 @@ fun breakingInText(code: String): String =
 /** Has a screen reader read the text as it is written, without the marks of [breaking]. */
 fun Modifier.readAs(text: String): Modifier = semantics { contentDescription = text }
 
-/** Text that can be selected, and copied without the marks of [breaking]. */
+/** What is copied of a selected [text]: without the marks of [breaking], and with what stands on one line on one line. */
+fun copied(text: String): String = text
+    .replace("$THEN_SPACE\n", " ")
+    .replace("$THEN_TAB\n", "\t")
+    .filter { !isMark(it) && it != THEN_SPACE && it != THEN_TAB }
+
+/** Text that can be selected, and is copied as [copied] has it. */
 @Composable
 fun Selectable(content: @Composable () -> Unit) {
     val clipboard = LocalClipboard.current
@@ -59,7 +71,7 @@ fun Selectable(content: @Composable () -> Unit) {
         object : Clipboard by clipboard {
             override suspend fun setClipEntry(clipEntry: ClipEntry?) {
                 val text = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-                val clean = text?.filterNot(::isMark)
+                val clean = text?.let(::copied)
                 clipboard.setClipEntry(if (clean == null || clean == text) clipEntry else ClipEntry(ClipData.newPlainText("Miniphant", clean)))
             }
         }

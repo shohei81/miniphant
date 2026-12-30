@@ -103,6 +103,7 @@
 
     <string name="stop">Stop</string>
     <string name="copy">Copy</string>
+    <string name="copy_reply">Copy all</string>
     <string name="copied">Copied</string>
 
     <string name="search">Search</string>

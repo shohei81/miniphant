@@ -29,7 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,6 +87,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -229,13 +230,14 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = M
                         ) {
                             // The selector keeps the sign from being drawn as a coloured picture.
                             val box = done?.let { if (it) "☑\uFE0E" else "☐\uFE0E" }
+                            val marker = box ?: block.first?.let { "${it + index}." } ?: "•"
                             Text(
-                                box ?: block.first?.let { "${it + index}." } ?: "•",
+                                marker + THEN_SPACE,
                                 Modifier
                                     .widthIn(min = Theme.space.x20)
                                     .padding(end = Theme.space.x4)
                                     // A box says whether it is ticked, and a dot nothing.
-                                    .then(if (box != null || block.first == null) Modifier.clearAndSetSemantics {} else Modifier),
+                                    .then(if (box != null || block.first == null) Modifier.clearAndSetSemantics {} else Modifier.readAs(marker)),
                                 style = style,
                             )
                             if (line != null) Prose(line, style, highlight = itemHighlight) else Blocks(item, style, highlight = itemHighlight, first = own)
@@ -285,26 +287,26 @@ private fun CodeBlock(block: Block.Code, highlight: Highlight?, modifier: Modifi
             horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                block.language?.uppercase() ?: stringResource(R.string.code_label),
-                Modifier.weight(1f),
-                style = Theme.type.label,
-                color = Theme.colors.secondary,
-                maxLines = 1,
-            )
+            Box(Modifier.weight(1f)) {
+                DisableSelection {
+                    Text(
+                        block.language?.uppercase() ?: stringResource(R.string.code_label),
+                        style = Theme.type.label,
+                        color = Theme.colors.secondary,
+                        maxLines = 1,
+                    )
+                }
+            }
             CopyAction(stringResource(R.string.copy)) { context.copy("Miniphant", block.text) }
         }
-        val body = @Composable {
-            Text(
-                highlighted(linked(AnnotatedString(block.text)), highlight),
-                Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = Theme.space.x12, end = Theme.space.x12, bottom = Theme.space.x10),
-                style = Theme.type.code,
-                softWrap = false,
-            )
-        }
-        SelectionContainer(content = body)
+        Text(
+            highlighted(linked(AnnotatedString(block.text)), highlight),
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(start = Theme.space.x12, end = Theme.space.x12, bottom = Theme.space.x10),
+            style = Theme.type.code,
+            softWrap = false,
+        )
     }
 }
 
@@ -346,6 +348,7 @@ private fun TableBlock(block: Block.Table, highlight: Highlight?) {
                                 }
                                 .padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
                             found[index].getOrNull(column),
+                            then = if (column < columns - 1) THEN_TAB.toString() else "",
                         )
                     }
                 }
@@ -381,9 +384,9 @@ private fun TableBlock(block: Block.Table, highlight: Highlight?) {
     }
 }
 
-/** Words with their formulas among them. */
+/** Words with their formulas among them. [then] says how what follows is copied. */
 @Composable
-private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = Modifier, highlight: Highlight? = null) {
+private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = Modifier, highlight: Highlight? = null, then: String = "") {
     val code = Theme.colors.fill
     val accent = Theme.colors.accent
     val density = LocalDensity.current
@@ -409,8 +412,8 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = 
     // A screen reader has the formulas as they are written, and code without the marks that say where a line may end.
     val spoken = remember(inlines) { Markdown.plain(inlines) }
     Text(
-        highlighted(text, highlight),
-        if (spoken == text.text) modifier else modifier.readAs(spoken),
+        highlighted(text, highlight).let { if (then.isEmpty()) it else it + AnnotatedString(then) },
+        if (spoken == text.text && then.isEmpty()) modifier else modifier.readAs(spoken),
         style = style,
         inlineContent = drawn,
     )
@@ -455,13 +458,20 @@ private fun FormulaBlock(latex: String, style: TextStyle) {
         return
     }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Image(
-            drawing.image,
-            stringResource(R.string.math_source, latex),
+        // A text of one drawing, so that it is selected with the others and copied as it is written.
+        Text(
+            remember(latex) { buildAnnotatedString { appendInlineContent(latex, "$$${latex}$$") } },
             Modifier
                 .horizontalScroll(rememberScrollState())
                 .padding(vertical = Theme.space.x4)
-                .requiredSize(drawing.width.dp, drawing.height.dp),
+                .readAs(stringResource(R.string.math_source, latex)),
+            style = style.copy(lineHeight = TextUnit.Unspecified),
+            softWrap = false,
+            inlineContent = mapOf(
+                latex to InlineTextContent(
+                    with(density) { Placeholder(drawing.width.dp.toSp(), drawing.height.dp.toSp(), PlaceholderVerticalAlign.TextCenter) },
+                ) { Image(drawing.image, null, Modifier.requiredSize(drawing.width.dp, drawing.height.dp)) },
+            ),
         )
     }
 }
@@ -761,7 +771,7 @@ fun Zoomed(image: ImageBitmap, description: String?, onDismiss: () -> Unit) {
     }
 }
 
-/** What a formula stands for in a text it is drawn into. */
+/** What a formula stands for in a text that is searched, where it is found by nothing. */
 private const val DRAWN = "\uFFFD"
 
 /** What a search finds of [inlines]: the words, not the formulas. */
@@ -809,7 +819,7 @@ private fun AnnotatedString.Builder.append(inlines: List<Inline>, look: Look) {
             }
 
             is Inline.Formula -> if (inline in look.drawn) {
-                appendInlineContent(inline.latex, DRAWN)
+                appendInlineContent(inline.latex, if (look.exact) DRAWN else "$${inline.latex}$")
             } else {
                 withStyle(mono) { append(inline.latex) }
             }

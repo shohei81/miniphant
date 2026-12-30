@@ -103,6 +103,7 @@
 
     <string name="stop">停止</string>
     <string name="copy">コピー</string>
+    <string name="copy_reply">全文をコピー</string>
     <string name="copied">コピーしました</string>
 
     <string name="search">検索</string>
