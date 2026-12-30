@@ -144,6 +144,7 @@ private struct Clicked {
     }
     let column = ConversationColumn(
         entries: Entry.grouping(said, running: false), cursor: ConversationCursor(), move: nil,
+        talk: TalkSelection(),
         actions: ConversationActions(
             click: { if case .block(_, 1, let fold) = $0 { folds.append(fold) } },
             scrolled: { _ in }, detail: { _ in nil }, picture: { _ in nil }))

@@ -30,6 +30,19 @@ final class ConversationScroll {
 
     /// The end is on show, or will be once it is laid out.
     private(set) var atEnd = true
+    /// Something is selected: nobody wants it to move away from under the
+    /// pointer as more is said.
+    var stays = false {
+        didSet {
+            guard stays != oldValue else { return }
+            if stays {
+                atEnd = false
+                keep(reading)
+            } else {
+                noticeEnd()
+            }
+        }
+    }
     /// The user scrolled, or a key did.
     fileprivate var onScroll: (() -> Void)?
 
@@ -141,6 +154,16 @@ final class ConversationScroll {
         return true
     }
 
+    /// Scrolls towards a point of the window that is beyond its edge, the
+    /// faster the further away it is. Whether that moved anything.
+    func follow(_ point: CGPoint) -> Bool {
+        guard let clip = view?.contentView else { return false }
+        let at = clip.convert(point, from: nil).y
+        let beyond = at < shown.minY ? at - shown.minY : max(0, at - shown.maxY)
+        guard beyond != 0 else { return false }
+        return scroll(by: max(-Space.x48, min(Space.x48, beyond / 2)).rounded(.awayFromZero))
+    }
+
     private func settle() {
         guard let goal, let frame = frame(of: goal.row) else { return }
         self.goal = nil
@@ -196,7 +219,7 @@ final class ConversationScroll {
 
     /// The end is followed once it is on show, whatever brought it there.
     private func noticeEnd() {
-        if !settles, goal == nil, drawing.part.to == nil, below <= 0 { atEnd = true }
+        if !settles, !stays, goal == nil, drawing.part.to == nil, below <= 0 { atEnd = true }
     }
 
     /// The document or the view around it has another size.
