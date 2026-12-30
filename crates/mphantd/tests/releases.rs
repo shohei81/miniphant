@@ -909,7 +909,9 @@ async fn sessions_of_released_hubs_come_back_once_those_are_updated() {
             &[(Role::User, "hello"), (Role::Agent, "you said hello")],
         )
         .await;
-        let before = app.session(&agent).unwrap();
+        let conversation = || app.session(&agent)?.conversation;
+        until("its conversation", || conversation().is_some()).await;
+        let before = conversation();
 
         studio.off();
         studio.on(Path::new(TODAY)).await;
@@ -935,8 +937,7 @@ async fn sessions_of_released_hubs_come_back_once_those_are_updated() {
             (Role::Agent, "you said again"),
         ];
         app.reads(&agent, &said).await;
-        let after = app.session(&agent).unwrap();
-        assert_eq!(after.conversation, before.conversation);
+        until("the same one", || conversation() == before).await;
         let new = mphant_term::running(&studio.home.0).await.unwrap().unwrap();
         assert_ne!(new.pid, host.pid);
         studio.understood_all();
