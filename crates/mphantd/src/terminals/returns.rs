@@ -55,6 +55,9 @@ const CALM: Duration = Duration::from_secs(120);
 /// for: its disk may come after the hub.
 const DISKS: Duration = Duration::from_secs(30);
 const LOOKS: Duration = Duration::from_secs(1);
+/// For how long it is tried again to open a session where that failed for a reason
+/// that is not its own.
+const TRIES: Duration = Duration::from_secs(10);
 /// How long a session that comes back alone has the host for itself, so that what
 /// it does to it is not laid to the next one.
 const ALONE: Duration = Duration::from_secs(3);
@@ -505,8 +508,11 @@ struct Berth {
 enum Came {
     Back,
     Stays(NotBackWhy),
-    /// It was closed meanwhile, or the host is gone.
+    /// It was closed meanwhile, or ended at once.
     Nowhere,
+    /// The host or the hub failed: the host is gone, which the hub hears in a moment,
+    /// or there were too many files or programs. That says nothing of the session.
+    Later(anyhow::Error),
 }
 
 impl Terminals {
@@ -776,22 +782,34 @@ impl Terminals {
         let began = Instant::now();
         let mut berths: HashMap<u64, Berth> = HashMap::new();
         let mut taken: HashSet<u64> = HashSet::new();
+        // Since when opening them fails, and when it did last.
+        let mut failed: HashMap<u64, (Instant, Instant)> = HashMap::new();
         let mut opening = JoinSet::new();
         loop {
             let (waiting, width) = {
                 let state = self.0.returns.state();
                 (state.away(), state.width())
             };
-            let waiting = waiting.into_iter().filter(|one| !taken.contains(&one.id));
+            let mut waits = false;
+            let waiting = waiting.into_iter().filter(|one| {
+                let rests = failed.get(&one.id);
+                let rests = rests.is_some_and(|(_, last)| last.elapsed() < LOOKS);
+                let is_left = !taken.contains(&one.id);
+                waits |= is_left && rests;
+                is_left && !rests
+            });
             let waiting: Vec<Again> = waiting.collect();
             let unknown = waiting.iter().filter(|one| !berths.contains_key(&one.id));
-            let mut waits = false;
             for (id, berth) in self.berths(unknown.cloned().collect()).await {
                 match berth {
                     Ok(berth) => {
                         berths.insert(id, berth);
                     }
                     Err(NotBackWhy::Folder { .. }) if began.elapsed() < DISKS => waits = true,
+                    // Not found may be not read: too many files open, a locked database.
+                    Err(NotBackWhy::Conversation { .. }) if began.elapsed() < TRIES => {
+                        waits = true;
+                    }
                     Err(why) => {
                         taken.insert(id);
                         self.stays(id, why);
@@ -830,7 +848,7 @@ impl Terminals {
                     if is_alone {
                         sleep(ALONE).await;
                     }
-                    (one.id, came)
+                    (one, came)
                 });
             }
             if opening.is_empty() && !waits {
@@ -838,10 +856,24 @@ impl Terminals {
             }
             tokio::select! {
                 Some(done) = opening.join_next() => {
-                    let Ok((id, came)) = done else {
+                    let Ok((one, came)) = done else {
                         continue;
                     };
-                    self.came(id, came);
+                    let came = match came {
+                        Came::Later(error) => {
+                            let now = Instant::now();
+                            let (first, last) = failed.entry(one.id).or_insert((now, now));
+                            *last = now;
+                            if now - *first < TRIES {
+                                taken.remove(&one.id);
+                                self.failed();
+                                continue;
+                            }
+                            Came::Stays(self.why(&error, &one))
+                        }
+                        came => came,
+                    };
+                    self.came(one.id, came);
                 }
                 () = sleep(LOOKS), if waits => {}
             }
@@ -920,9 +952,7 @@ impl Terminals {
         let Some(terminal) = self.by_id(one.id) else {
             return Came::Nowhere;
         };
-        let (Ok(host), size) = (self.host(), terminal.live().screen.size()) else {
-            return Came::Nowhere;
-        };
+        let size = terminal.live().screen.size();
         let new = NewSession {
             cwd: berth.folder,
             harness: one.agent.clone(),
@@ -940,8 +970,11 @@ impl Terminals {
         };
         let session = match self.open_now(new, Some(one)).await {
             Ok((session, _)) => session,
-            // Its host is gone, or the user ended everything.
-            Err(_) if host.is_lost() || self.by_id(one.id).is_none() => return Came::Nowhere,
+            // The user ended it, or everything.
+            Err(_) if self.by_id(one.id).is_none() => return Came::Nowhere,
+            Err(e) if matches!(refusal::why(&e), None | Some(Why::Missing)) => {
+                return Came::Later(e);
+            }
             Err(e) => return Came::Stays(self.why(&e, one)),
         };
         if session != one.id.to_string() {
@@ -985,6 +1018,14 @@ impl Terminals {
                 self.0.setup.troubles.note(kind, Some(&session), why);
                 NotBackWhy::Other
             }
+        }
+    }
+
+    /// Opening the last one failed, and is tried again. The host lived on, so that it
+    /// did not end by that.
+    fn failed(&self) {
+        if let Some(round) = &mut self.0.returns.state().round {
+            round.opening = None;
         }
     }
 

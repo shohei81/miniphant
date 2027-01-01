@@ -99,7 +99,10 @@ computer that shuts down ends programs, too, and maybe before the hub.
 Its folder may be on a disk that comes later than the hub: it is waited for, for
 half a minute. A session whose folder, agent or conversation is gone does not come
 back, and keeps no other waiting. What was said in it is among *Earlier
-conversations*.
+conversations*. A conversation that is not found is looked for again for ten seconds.
+Where opening one fails for a reason that is not its own, as with too many files
+open, it is tried again for ten seconds; when the host ended meanwhile, it comes back
+with the next one.
 
 **One notice** says what became of them, with the names of those that were at work
 or had a question open, and of those that are not back, with the reason. There is
