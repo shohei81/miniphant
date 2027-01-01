@@ -299,7 +299,7 @@ private fun CodeBlock(block: Block.Code, highlight: Highlight?, modifier: Modifi
             }
             CopyAction(stringResource(R.string.copy)) { context.copy("Miniphant", block.text) }
         }
-        Text(
+        LinkText(
             highlighted(linked(AnnotatedString(block.text)), highlight),
             Modifier
                 .horizontalScroll(rememberScrollState())
@@ -411,7 +411,7 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = 
     }
     // A screen reader has the formulas as they are written, and code without the marks that say where a line may end.
     val spoken = remember(inlines) { Markdown.plain(inlines) }
-    Text(
+    LinkText(
         highlighted(text, highlight).let { if (then.isEmpty()) it else it + AnnotatedString(then) },
         if (spoken == text.text && then.isEmpty()) modifier else modifier.readAs(spoken),
         style = style,

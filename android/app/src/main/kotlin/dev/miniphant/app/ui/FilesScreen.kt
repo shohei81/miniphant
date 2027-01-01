@@ -401,7 +401,7 @@ private fun SourceLines(text: String, line: Int?) {
                             textAlign = TextAlign.End,
                         )
                     }
-                    Text(linked(AnnotatedString(content)), Modifier.weight(1f), style = Theme.type.terminal)
+                    LinkText(linked(AnnotatedString(content)), Modifier.weight(1f), style = Theme.type.terminal)
                 }
             }
         }

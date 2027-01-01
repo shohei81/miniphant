@@ -396,7 +396,7 @@ private fun Bubble(text: AnnotatedString) {
             .background(Theme.colors.bubble)
             .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
     ) {
-        SelectionContainer { Text(text, Modifier.semantics { contentDescription = spoken }, style = Theme.type.body) }
+        SelectionContainer { LinkText(text, Modifier.semantics { contentDescription = spoken }, style = Theme.type.body) }
     }
 }
 
