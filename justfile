@@ -31,7 +31,7 @@ changed from="origin/main":
 rust-check: && feature-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
+    scripts/rust-test.sh
 
 # Run this tree with the versions people have: today's app on every released hub,
 # every released `mph` on today's hub, and machines that are updated or put back

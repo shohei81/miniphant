@@ -69,15 +69,31 @@ jobs:
         run: rustup toolchain install
       - if: contains(env.PARTS, 'rust-check')
         uses: Swatinem/rust-cache@v2
+      # Has the tests of all crates run side by side (scripts/rust-test.sh).
+      - if: contains(env.PARTS, 'rust-check')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
       # The tests start an sshd of their own, and look at open ports with lsof.
       - if: contains(env.PARTS, 'rust-check')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server lsof
       - if: contains(env.PARTS, 'rust-check')
         run: just rust-check
-      # With every released version at the other end. Comes with rust-check only,
-      # which built most of it.
-      - if: contains(env.PARTS, 'releases-check')
-        run: just releases-check
+
+  # With every released version at the other end.
+  releases:
+    name: With the released versions (ubuntu-24.04)
+    needs: parts
+    if: contains(needs.parts.outputs.parts, 'releases-check')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: extractions/setup-just@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
+      - run: just releases-check
 
   android-app:
     name: Android app (ubuntu-24.04)
@@ -147,6 +163,9 @@ jobs:
         with:
           path: macos/vendor
           key: ghostty-${{ hashFiles('macos/core.sh') }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
       - uses: extractions/setup-just@v4
         id: ready
       # Each runs whatever became of the one before, so that one run tells all.
@@ -155,7 +174,7 @@ jobs:
       - if: ${{ !cancelled() && steps.ready.conclusion == 'success' && contains(env.PARTS, 'rust-check') }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() && steps.ready.conclusion == 'success' && contains(env.PARTS, 'rust-check') }}
-        run: cargo test --workspace --locked
+        run: scripts/rust-test.sh
       - if: ${{ !cancelled() && steps.ready.conclusion == 'success' && contains(env.PARTS, 'mac-check') }}
         run: just mac-check
       - if: ${{ !cancelled() && steps.ready.conclusion == 'success' && contains(env.PARTS, 'ios-check') }}

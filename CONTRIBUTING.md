@@ -38,7 +38,7 @@ those that your changes can break.
 
 | Recipe | Checks | Needs, besides Rust and `just` |
 | --- | --- | --- |
-| `rust-check` | formatting, clippy with warnings denied and the tests of the workspace; the client core with each app's features alone | OpenSSH's `sshd`, `lsof` |
+| `rust-check` | formatting, clippy with warnings denied and the tests of the workspace; the client core with each app's features alone | OpenSSH's `sshd`, `lsof`; with [cargo-nextest](https://nexte.st) the tests run side by side, in less than half the time |
 | `releases-check` | this tree with every released version since 0.1.9 at the other end | the network, for the programs of the releases, each once; without it, those fetched before |
 | `scripts-test` | the helper scripts, and what goes into a hub archive | Python 3 |
 | `icons-check` | that every app has the icons of `design/icons` | Python 3 |

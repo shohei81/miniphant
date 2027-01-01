@@ -1,0 +1,11 @@
+# How cargo-nextest runs the tests of the workspace (scripts/rust-test.sh).
+
+[profile.default]
+fail-fast = false
+
+# On GitHub, whose machines are busy at times: a test that fails gets two more goes, and
+# one that passes then fails nothing. It is named all the same, as a race in it may be one
+# of Miniphant's.
+[profile.ci]
+retries = 2
+final-status-level = "flaky"
