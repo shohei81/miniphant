@@ -1218,7 +1218,7 @@ impl Hub {
     }
 
     /// The devices that are connected, by the digests of their secrets.
-    pub(crate) fn connected(&self) -> Vec<String> {
+    fn connected(&self) -> Vec<String> {
         let connected = self.connected.lock().expect("connected lock");
         connected.keys().cloned().collect()
     }
@@ -1501,6 +1501,7 @@ impl Hub {
         let mut found = self.peer.address();
         let mut events = self.events.subscribe();
         let mut session_events = self.session_events.subscribe();
+        let mut stands = self.stands();
         let mut added = self.added.subscribe();
         let mut let_back = self.let_back.subscribe();
         let (finished, mut results) = mpsc::channel(8);
@@ -1602,6 +1603,11 @@ impl Hub {
                     Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", connection.device.name),
                     Err(RecvError::Closed) => return Ok(()),
                 },
+                Ok(()) = stands.changed(), if idle => {
+                    if let Some(notice) = self.standing_for(&connection.device.token_sha256) {
+                        connection.say(&notice);
+                    }
+                }
                 event = session_events.recv() => match event {
                     Ok(event) => connection.follow(event),
                     Err(RecvError::Lagged(_)) if !connection.following.is_empty() => {

@@ -336,6 +336,41 @@ async fn each_device_hears_once_what_came_back_until_it_was_seen() {
     assert!(returned(&late).is_empty());
 }
 
+/// The notice comes at any moment of their connecting.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_that_come_as_the_notice_does_hear_it_once() {
+    let home = Home::new("told-meanwhile");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (session, _) = open_and_say(&home, &mut laptop, "web").await;
+    laptop.done(prompt(&session, "work")).await;
+    until_written(&home, |now| of(now, &session)["status"] == "working").await;
+    drop(laptop);
+    cut_power(&home, hub).await;
+    before_claude(&home, GATE);
+    let gate = home.user().join("gate");
+    fs::write(&gate, "").unwrap();
+
+    let hub = Hub::start(&home).await;
+    let come = async {
+        let mut all = Vec::new();
+        for n in 0..60 {
+            if n == 10 {
+                fs::remove_file(&gate).unwrap();
+            }
+            all.push(Device::connect(&home, &hub, &format!("d{n}"), true).await);
+        }
+        all
+    };
+    for mut device in come.await {
+        device
+            .until("the notice", |d| !returned(d).is_empty())
+            .await;
+        device.ask(Command::StartOptions).await;
+        assert_eq!(returned(&device).len(), 1);
+    }
+}
+
 /// Nobody has looked yet, and the power goes again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_notice_takes_the_place_of_the_one_before() {
