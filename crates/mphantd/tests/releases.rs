@@ -39,6 +39,8 @@ use mphantd::identity::Identity;
 use pty::Pty;
 use serde_json::Value;
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
+use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::Message;
@@ -56,14 +58,21 @@ const KEEPS_NUMBERS: u32 = 22;
 const FINDS_FOLDERS: u32 = 23;
 const HAS_PAGES: u32 = 24;
 
-/// Runs `check` for every release at once, and names each it fails for.
+/// Runs `check` for every release at once, each on a thread of its own, and names
+/// each it fails for. A check waits for the programs it runs: on the threads of the
+/// runtime, the more releases there are, the fewer were left for the apps in here,
+/// until one did not get to its handshake with a hub within ten seconds.
 async fn each<F>(check: impl Fn(PathBuf) -> F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
     let folders = std::env::var_os(RELEASES).expect("run by scripts/releases-check.sh");
     let checks: Vec<_> = std::env::split_paths(&folders)
-        .map(|folder| (version(&folder), tokio::spawn(check(folder))))
+        .map(|folder| {
+            let (version, check) = (version(&folder), check(folder));
+            let runtime = Handle::current();
+            (version, spawn_blocking(move || runtime.block_on(check)))
+        })
         .collect();
     assert!(!checks.is_empty());
     let mut failed = Vec::new();
