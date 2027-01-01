@@ -4,8 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -204,11 +204,10 @@ fun Conversation(
         modifier.fillMaxWidth().pointerInput(list) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                var tapped = false
-                val long = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    tapped = waitForUpOrCancellation(PointerEventPass.Initial) != null
-                } == null
-                if (long) {
+                val long = awaitLongPressOrCancellation(down.id)
+                // Else it is up again, or scrolls.
+                val tapped = long == null && currentEvent.changes.none { it.pressed }
+                if (long != null) {
                     following = false
                     held = list.keyAt(size.height - down.position.y)
                 } else if (tapped && held != null) {
