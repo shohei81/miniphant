@@ -100,6 +100,7 @@ struct SubagentsPage: View {
     let model: AppModel
     let session: Session
     let open: OpenSession
+    let place: RowPlace
 
     private static let deepest = 4
 
@@ -115,7 +116,9 @@ struct SubagentsPage: View {
                     } else if subagents.all == nil {
                         LoadingLine(text: "Reading the subagents…").padding(Space.x16)
                     }
-                    RowList(rows: SubagentBranch.tree(of: subagents.all ?? [])) { row($0) }
+                    RowList(rows: SubagentBranch.tree(of: subagents.all ?? []), place: place) {
+                        row($0)
+                    }
                 }
             }
         }
@@ -197,8 +200,7 @@ struct SubagentPage: View {
     let open: OpenSession
     /// Its own (`Subagent.id`).
     let id: String
-    @ViewState private var search = ConversationSearch()
-    @ViewState private var step: OpenedStep?
+    @Bindable var state: SubagentState
 
     private var conversation: String { "\(session.id)/\(id)" }
     private var connected: Bool { machine.state == .connected }
@@ -212,14 +214,14 @@ struct SubagentPage: View {
                     state: model.stateText(of: machine), connecting: machine.state == .connecting)
             }
             ConversationView(
-                runs: nil, working: one?.status == .working, chat: chat, search: search,
+                runs: nil, working: one?.status == .working, chat: chat, search: state.search,
                 opensSteps: model.preferences.opensSteps,
-                openStep: { step = OpenedStep(id: $0.seq) })
+                openStep: { state.step = OpenedStep(id: $0.seq) }, reading: state.reading)
         }
         .environment(\.agentWaits, false)
         .toolbar {
             HeaderItem(.topBarTrailing) {
-                Capsules { IconButton(.search, "Search") { search.isOpen = true } }
+                Capsules { IconButton(.search, "Search") { state.search.isOpen = true } }
             }
         }
         .page(
@@ -228,11 +230,11 @@ struct SubagentPage: View {
         )
         .task(id: connected) { model.follow(id, of: open.ref, on: machine) }
         .watchesSubagents(of: session, open, model)
-        .sheet(item: $step) { step in
+        .sheet(item: $state.step) { step in
             if let message = chat.messages.first(where: { $0.seq == step.id }) {
                 StepSheet(
                     model: model, session: session, open: open, conversation: conversation,
-                    step: message)
+                    step: message, from: .subagent(open.ref, id: id))
             }
         }
     }

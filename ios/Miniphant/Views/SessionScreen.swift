@@ -31,20 +31,29 @@ struct SessionPage: View {
                 case .execution:
                     ExecutionPage(
                         model: model, session: session, open: open,
-                        chat: machine.sessionChat(for: session.id)
+                        chat: machine.sessionChat(for: session.id),
+                        state: open.state(of: screen) { ExecutionState() }
                     )
                 case .subagents:
-                    SubagentsPage(model: model, session: session, open: open)
+                    SubagentsPage(
+                        model: model, session: session, open: open,
+                        place: open.state(of: screen) { RowPlace() })
                 case .subagent(_, let id):
                     SubagentPage(
-                        model: model, machine: machine, session: session, open: open, id: id)
+                        model: model, machine: machine, session: session, open: open, id: id,
+                        state: open.state(of: screen) { SubagentState() })
                 case .files:
-                    FilesView(machine: machine, session: session)
+                    FilesView(
+                        machine: machine, session: session,
+                        state: open.state(of: screen) { FilesState() })
                 case .changes:
-                    DiffView(machine: machine, session: session)
+                    DiffView(
+                        machine: machine, session: session,
+                        state: open.state(of: screen) { ChangesState() })
                 default:
                     SessionTerminalPage(
-                        model: model, machine: machine, session: session, open: open)
+                        model: model, machine: machine, session: session, open: open,
+                        screen: screen)
                 }
             } else {
                 Color.clear
@@ -80,10 +89,12 @@ struct SessionMenu: View {
                     dialogs.run { try await model.openShell(beside: session, on: machine) }
                 }
                 .disabled(!controls)
-                Button("Agent’s screen", symbol: .appWindow) { model.path.append(.terminal(ref)) }
+                Button("Agent’s screen", symbol: .appWindow) {
+                    model.open(.terminal(ref), from: .session(ref))
+                }
                 let messages = machine.sessionChat(for: session.id).messages
                 Button {
-                    model.path.append(.execution(ref))
+                    model.open(.execution(ref), from: .session(ref))
                 } label: {
                     Text("Execution")
                     // Nothing to count until the conversation was read.
@@ -92,7 +103,7 @@ struct SessionMenu: View {
                 }
                 if machine.hubProtocol >= 21 {
                     Button {
-                        model.path.append(.subagents(ref))
+                        model.open(.subagents(ref), from: .session(ref))
                     } label: {
                         Text("Subagents")
                         if session.subagents > 0 { Text(verbatim: "\(session.subagents)") }
@@ -100,9 +111,11 @@ struct SessionMenu: View {
                     }
                 }
             }
-            Button("Files", symbol: .folder) { model.path.append(.files(ref)) }
+            Button("Files", symbol: .folder) {
+                model.open(.files(ref), from: .session(ref))
+            }
             Button {
-                model.path.append(.changes(ref))
+                model.open(.changes(ref), from: .session(ref))
             } label: {
                 Text("Changes")
                 if let changes = session.changes, changes.files > 0 {
@@ -139,6 +152,7 @@ struct SessionMenu: View {
         }
         .plainMenu()
         .accessibilityLabel("Actions for \(session.name)")
+        .asksToClose(ref, dialogs) { model.closed($0) }
     }
 }
 
@@ -163,6 +177,7 @@ final class SessionDialogs {
     fileprivate struct Target {
         let machine: HubSession
         let session: Session
+        var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
     }
 
     fileprivate var renamed: Target?
@@ -193,11 +208,11 @@ final class SessionDialogs {
 
 private struct SessionDialogsModifier: ViewModifier {
     @Bindable var dialogs: SessionDialogs
-    let ended: () -> Void
+    let ended: (SessionRef) -> Void
 
     func body(content: Content) -> some View {
         content
-            .alert("Rename session", isPresented: isSet(\.renamed)) {
+            .alert("Rename session", isPresented: renames) {
                 TextField("Name", text: $dialogs.name)
                 Button("Cancel", role: .cancel) {}
                 Button("Save") {
@@ -211,9 +226,28 @@ private struct SessionDialogsModifier: ViewModifier {
             } message: {
                 Text("Leave empty to use the folder’s name.")
             }
-            .confirmationDialog(
-                "Close \(dialogs.closed?.session.name ?? "")?", isPresented: isSet(\.closed),
-                titleVisibility: .visible
+            .modifier(ClosesSession(dialogs: dialogs, ref: nil, ended: ended))
+    }
+
+    private var renames: Binding<Bool> {
+        Binding(
+            get: { dialogs.renamed != nil },
+            set: { if !$0 { dialogs.renamed = nil } })
+    }
+}
+
+/// Asks whether to end a session: on an iPad at `ref`'s own row or menu, which
+/// the question points at, on a phone once for the whole page.
+private struct ClosesSession: ViewModifier {
+    let dialogs: SessionDialogs
+    /// `nil` is the page.
+    let ref: SessionRef?
+    let ended: (SessionRef) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .asks(
+                "Close \(dialogs.closed?.session.name ?? "")?", isPresented: asks, at: ref != nil
             ) {
                 if dialogs.closed?.session.worktree == true {
                     Button("End and keep its working tree", role: .destructive) { close() }
@@ -233,22 +267,29 @@ private struct SessionDialogsModifier: ViewModifier {
         dialogs.run {
             try await target.machine.close(
                 session: target.session.id, removingWorktree: removingWorktree)
-            ended()
+            ended(target.ref)
         }
     }
 
-    private func isSet(
-        _ target: ReferenceWritableKeyPath<SessionDialogs, SessionDialogs.Target?>
-    ) -> Binding<Bool> {
+    private var asks: Binding<Bool> {
         Binding(
-            get: { dialogs[keyPath: target] != nil },
-            set: { if !$0 { dialogs[keyPath: target] = nil } })
+            get: { dialogs.closed.map { ref == nil || ref == $0.ref } ?? false },
+            set: { if !$0 { dialogs.closed = nil } })
     }
 }
 
 extension View {
-    func sessionDialogs(_ dialogs: SessionDialogs, ended: @escaping () -> Void = {}) -> some View {
+    func sessionDialogs(_ dialogs: SessionDialogs, ended: @escaping (SessionRef) -> Void)
+        -> some View
+    {
         modifier(SessionDialogsModifier(dialogs: dialogs, ended: ended))
+    }
+
+    /// Where the question whether to end the session points at on an iPad.
+    func asksToClose(
+        _ ref: SessionRef, _ dialogs: SessionDialogs, ended: @escaping (SessionRef) -> Void
+    ) -> some View {
+        modifier(ClosesSession(dialogs: dialogs, ref: ref, ended: ended))
     }
 }
 
@@ -310,7 +351,7 @@ private struct ConversationPage: View {
                 if let message = steps.first(where: { $0.seq == step.id }) {
                     StepSheet(
                         model: model, session: session, open: open, conversation: session.id,
-                        step: message)
+                        step: message, from: .session(ref))
                 }
             }
             .sheet(isPresented: $showsAgent) {
@@ -324,7 +365,9 @@ private struct ConversationPage: View {
         VStack(spacing: Space.x8) {
             if !connected {
                 ConnectionLine(
-                    state: model.stateText(of: machine), connecting: machine.state == .connecting)
+                    state: model.stateText(of: machine), connecting: machine.state == .connecting
+                )
+                .measured(Size.conversation + 2 * Space.x16)
             }
             ConversationView(
                 runs: session.runs, working: session.status == .working,
@@ -337,19 +380,22 @@ private struct ConversationPage: View {
                     ? nil
                     : { message in Task { await model.takeBack(message, to: ref, on: machine) } },
                 subagents: session.subagents == 0
-                    ? nil : (session.subagents, { model.path.append(.subagents(ref)) }),
+                    ? nil : (session.subagents, { model.open(.subagents(ref), from: .session(ref)) }),
                 openStep: { step = OpenedStep(id: $0.seq) })
             if let failure = dialogs.failure ?? draft.problem {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
+                    .measured(Size.conversation + 2 * Space.x16)
             }
             if showsCard {
-                card
+                card.measured(Size.conversation + 2 * Space.x16)
             } else {
                 ComposerView(
-                    model: model, machine: machine, session: session, draft: draft,
+                    model: model, machine: machine, session: session, open: open, draft: draft,
                     about: about, stops: session.isInTurn(live.state), send: send, run: run,
                     stop: { dialogs.run { try await machine.stop(session: session.id) } },
-                    openAgent: { showsAgent = true })
+                    openAgent: { showsAgent = true }
+                )
+                .measured(Size.conversation + 2 * Space.x16)
             }
         }
         .toolbar {
@@ -371,15 +417,22 @@ private struct ConversationPage: View {
         .page {
             PageTitle(agent: session.agent, name: session.name, detail: session.headerDetail)
         }
-        .sessionDialogs(dialogs) { model.path = [] }
-        .measuresTerminal(live, fontSize: model.preferences.terminalFontSize, room: $room)
+        .sessionDialogs(dialogs) { model.closed($0) }
+        .measuresTerminal(
+            live, fontSize: model.preferences.terminalFontSize, room: $room,
+            counts: !showsTerminal && !(AgentSheet.hasOwnSize && sheetShown.wrappedValue)
+        )
         .showsLive(
             open, colors: ground.terminal, connected: connected,
             renewals: model.renewals[machine.id] ?? 0
         )
         .onAppear(perform: letGo)
         .onChange(of: sheetShown.wrappedValue) { _, shown in if !shown { letGo() } }
+        .onChange(of: showsTerminal) { letGo() }
     }
+
+    /// The agent's own screen stands beside this or over it.
+    private var showsTerminal: Bool { model.path.contains(.terminal(ref)) }
 
     private var card: some View {
         QuestionCard(
@@ -387,7 +440,7 @@ private struct ConversationPage: View {
             room: room.height * 0.85 - 2 * Space.x16,
             showsScreen: {
                 if dialog == nil {
-                    model.path.append(.terminal(ref))
+                    model.open(.terminal(ref), from: .session(ref))
                 } else {
                     open.wantsDialog = true
                 }
@@ -452,7 +505,7 @@ private struct ConversationPage: View {
 
     /// Nobody sees the terminal here any more, unless its own page came up.
     private func letGo() {
-        if live.fits, model.path.last == .session(ref) { live.fitUnseen() }
+        if live.fits, !showsTerminal { live.fitUnseen() }
     }
 
     /// Submits the message to the agent, once there is a connection; it comes

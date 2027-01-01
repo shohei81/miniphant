@@ -2155,6 +2155,16 @@
         }
       }
     },
+    "Hide the list" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一覧を隠す"
+          }
+        }
+      }
+    },
     "Holds for the next key" : {
       "localizations" : {
         "ja" : {
@@ -4673,6 +4683,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "セッションを表示"
+          }
+        }
+      }
+    },
+    "Show the list" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一覧を表示"
           }
         }
       }

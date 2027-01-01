@@ -85,6 +85,8 @@ struct AwayCard: View {
     let model: AppModel
     let machine: HubSession
     let silence: Silence
+    /// The page it is on; `nil` in the list.
+    var from: Screen?
     @ViewState private var isSilent = false
 
     var body: some View {
@@ -100,7 +102,7 @@ struct AwayCard: View {
                     case .tailscaleOff:
                         Button("Open Tailscale", action: openTailscale).buttonStyle(.pill(.primary))
                     case .homeOnly:
-                        Button("Set it up") { model.path.append(.anywhere(machine.id)) }
+                        Button("Set it up") { model.open(.anywhere(machine.id), from: from) }
                             .buttonStyle(.pill(.primary))
                     }
                 }

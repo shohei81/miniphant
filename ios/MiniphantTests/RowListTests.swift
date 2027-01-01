@@ -166,4 +166,74 @@ struct RowListTests {
         #expect(view.indexPathsForVisibleItems.min() == first)
         #expect(try #require(view.rowLayout.frame(of: 0)).width == 700)
     }
+
+    /// In the middle of a long answer, while the edge of the window is dragged.
+    @Test func narrowedBitByBitItShowsTheSameWords() throws {
+        view.frame = CGRect(x: 0, y: 0, width: 813, height: 500)
+        show([Line(id: 0, words: 5), Line(id: 1, words: 6000), Line(id: 2, words: 2000)])
+        func read() throws -> CGFloat {
+            let frame = try #require(view.rowLayout.frame(of: 1))
+            return (view.contentOffset.y - frame.minY) / frame.height
+        }
+        for _ in 0..<5 {
+            let frame = try #require(view.rowLayout.frame(of: 1))
+            view.contentOffset.y = frame.minY + 0.3 * frame.height
+            settle()
+        }
+        let before = try read()
+        #expect(abs(before - 0.3) < 0.02)
+        for width in stride(from: 800, to: 400, by: -13) {
+            view.frame.size.width = CGFloat(width)
+            view.layoutIfNeeded()
+            // As the system does for its own animation of the change.
+            view.contentOffset.y -= 64
+            view.layoutIfNeeded()
+        }
+        settle()
+        #expect(abs(try read() - before) < 0.02)
+    }
+
+    /// Also when its rows are as high as before.
+    @Test(arguments: [(3, 813.0, 566.0), (3, 566, 813), (200, 813, 566), (200, 566, 813)])
+    func atItsEndItStaysThereWhenItGetsAnotherWidth(_ count: Int, _ from: Double, _ to: Double) {
+        view.frame = CGRect(x: 0, y: 0, width: from, height: 400)
+        show(count == 3 ? (0..<3).map { Line(id: $0, words: 0, isOpen: true) } : lines(0..<200))
+        #expect(isAtEnd)
+        view.frame.size.width = to
+        settle()
+        #expect(isAtEnd)
+    }
+
+    /// Its page is made anew in a column of another width, where the rows come
+    /// only once they were read.
+    @Test func madeAnewItGoesOnWhereItWas() throws {
+        let place = RowPlace()
+        view.place = place
+        show(lines(0..<200))
+        scroll(by: -2500)
+        settle()
+        let first = try #require(view.indexPathsForVisibleItems.min())
+        let other = RowSource<Line, LineView>()
+        other.view.frame = CGRect(x: 0, y: 0, width: 560, height: 500)
+        other.view.keepsEnd = true
+        other.view.place = place
+        for lines in [lines(900..<901), lines(0..<200)] {
+            other.show(lines, in: EnvironmentValues()) { LineView(line: $0) }
+            for _ in 0..<8 { other.view.layoutIfNeeded() }
+        }
+        #expect(other.view.indexPathsForVisibleItems.min() == first)
+    }
+
+    @Test func leftAtItsEndItIsAtItsEndAgain() {
+        let place = RowPlace()
+        view.place = place
+        show(lines(0..<200))
+        #expect(place.row == nil)
+        scroll(by: -900)
+        settle()
+        #expect(place.row != nil)
+        scroll(by: 900)
+        settle()
+        #expect(place.row == nil)
+    }
 }

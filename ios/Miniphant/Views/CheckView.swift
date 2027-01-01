@@ -44,6 +44,7 @@ struct CheckView: View {
                     .disabled(found == nil && failure == nil)
             }
             .padding(Space.x16)
+            .measured(Size.form + 2 * Space.x16)
         }
         .page(String(localized: "Connection"), detail: name)
         .task(id: round) {
@@ -73,7 +74,7 @@ struct CheckView: View {
     private var name: String { model.name(of: machine) }
 
     private var connectAgain: some View {
-        Button("Connect again") { model.connectAgain(machine) }.buttonStyle(.pill(.primary))
+        Button("Connect again") { model.connectAgain(machine, from: .check(machine.id)) }.buttonStyle(.pill(.primary))
     }
 
     @ViewBuilder

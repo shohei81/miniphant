@@ -179,8 +179,7 @@ struct ConversationView: View {
     /// How many subagents are at work, and the way to them.
     var subagents: (count: UInt32, open: () -> Void)?
     let openStep: (ChatMessage) -> Void
-    /// The folded steps that are not as `opensSteps` has them.
-    @ViewState private var turned: Set<ChatEntry.ID> = []
+    @ViewState var reading = ConversationReading()
     @ViewState private var grouping = Grouping()
 
     /// What may take messages that were sent out of sight.
@@ -204,6 +203,7 @@ struct ConversationView: View {
                 found: current.flatMap(row(among: entries)),
                 margins: UIEdgeInsets(
                     top: 0, left: Space.x16, bottom: Space.x12, right: Space.x16),
+                most: Size.conversation, place: reading.place,
                 dismissesKeyboard: .interactive
             ) { row in
                 content(of: row, current: current)
@@ -308,9 +308,13 @@ struct ConversationView: View {
 
     private func open(_ entry: ChatEntry) -> Binding<Bool> {
         Binding(
-            get: { turned.contains(entry.id) != opensSteps },
+            get: { reading.turned.contains(entry.id) != opensSteps },
             set: {
-                if $0 != opensSteps { turned.insert(entry.id) } else { turned.remove(entry.id) }
+                if $0 != opensSteps {
+                    reading.turned.insert(entry.id)
+                } else {
+                    reading.turned.remove(entry.id)
+                }
             })
     }
 
@@ -343,6 +347,7 @@ struct ConversationView: View {
         .padding(.leading, Space.x16)
         .padding(.trailing, Space.x4)
         .padding(.vertical, Space.x6)
+        .measured(Size.conversation + 2 * Space.x16)
     }
 }
 

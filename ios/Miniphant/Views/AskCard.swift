@@ -75,7 +75,7 @@ struct AskOverlay: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // Not to be tapped away: that would leave the other side waiting.
-            Color.black.opacity(0.4).ignoresSafeArea().accessibilityHidden(true)
+            Theme.scrim.ignoresSafeArea().accessibilityHidden(true)
             if let asked = model.card {
                 ViewThatFits(in: .vertical) {
                     card(asked)

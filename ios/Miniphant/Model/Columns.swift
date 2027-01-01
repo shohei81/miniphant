@@ -24,11 +24,14 @@ struct Columns: Equatable {
 
     static let listWidth: CGFloat = 320
 
+    /// Whether the window is large enough for more than one.
+    static func hasRoom(_ window: CGSize) -> Bool { window.width >= 700 && window.height >= 500 }
+
     /// `hasMachines`: without any there is no list to stand anywhere.
     init(
         path: [Screen], window: CGSize, listIsAway: Bool = false, hasMachines: Bool = true
     ) {
-        isOne = window.width < 700 || window.height < 500 || !hasMachines
+        isOne = !Self.hasRoom(window) || !hasMachines
         let end = path.firstIndex(where: \.isSession).map { $0 + 1 } ?? path.count
         let standsBeside = !isOne && window.width >= 900 && end < path.count
         main = standsBeside ? Array(path[..<end]) : path

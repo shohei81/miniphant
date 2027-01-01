@@ -6,24 +6,9 @@ import SwiftUI
 /// their questions to be answered in place, then all by machine.
 struct HomeView: View {
     let model: AppModel
-    @ViewState private var query = ""
-    @ViewState private var filter = SessionFilter.all
-    /// The one machine shown, when the user narrowed the list to it.
-    @ViewState private var only: UUID?
-    /// The waiting session whose card is open; the first until another is.
-    @ViewState private var opened: SessionRef?
     @ViewState private var dialogs = SessionDialogs()
     /// The height of the list.
     @ViewState private var room: CGFloat = 0
-
-    private var machines: [HubSession] {
-        model.shown.filter { only == nil || $0.id == only }
-    }
-
-    /// Whether what waits stands in cards of its own.
-    private var showsWaiting: Bool { filter == .all || filter == .waiting }
-
-    private var narrowed: Bool { !query.isEmpty || filter != .all }
 
     var body: some View {
         if model.machines.isEmpty {
@@ -36,7 +21,7 @@ struct HomeView: View {
                     )
                 ) {
                     Button {
-                        model.path.append(.addMachine(nil))
+                        model.open(.addMachine(nil))
                     } label: {
                         HStack(spacing: Space.x8) {
                             Icon(.plus)
@@ -53,10 +38,17 @@ struct HomeView: View {
     }
 
     private var list: some View {
-        List {
+        @Bindable var list = model.list
+        let machines = model.listedMachines
+        let waiting = model.listedWaiting
+        return List {
             Group {
-                FieldBox(placeholder: "Search", text: $query, searches: true)
-                    .padding(.top, Space.x4)
+                FieldBox(
+                    placeholder: "Search", text: $list.query, searches: true,
+                    keys: Keys(model: model, front: .list)
+                )
+                .padding(.top, Space.x4)
+                .keepsPlace(list.place)
                 filters.padding(.top, Space.x12).padding(.bottom, Space.x4)
                 if let failure = dialogs.failure {
                     ErrorLine(text: failure).padding(.top, Space.x8)
@@ -69,16 +61,16 @@ struct HomeView: View {
                 ForEach(model.stranded, id: \.self) { ref in
                     StrandedCard(model: model, ref: ref).padding(.top, Space.x8)
                 }
-                if showsWaiting { needsYou }
+                needsYou(waiting)
                 if model.shown.isEmpty {
                     Button("Choose machines to show") { model.page = .machines }
                         .buttonStyle(.smallPill).padding(.vertical, Space.x16)
-                } else if narrowed, !(showsWaiting && !waiting.isEmpty),
-                    machines.allSatisfy({ listed($0).isEmpty })
+                } else if list.isNarrowed, waiting.isEmpty,
+                    machines.allSatisfy({ model.listed(on: $0).isEmpty })
                 {
                     VStack(alignment: .leading, spacing: Space.x12) {
                         Text("No matches").type(.control).foregroundStyle(Theme.secondary)
-                        Button("Show all sessions") { (query, filter) = ("", .all) }
+                        Button("Show all sessions") { (list.query, list.filter) = ("", .all) }
                             .buttonStyle(.smallPill)
                     }
                     .padding(.vertical, Space.x16)
@@ -98,59 +90,52 @@ struct HomeView: View {
                 Color.clear.onChange(of: list.size.height, initial: true) { room = $1 }
             }
         }
-        .sessionDialogs(dialogs)
+        .sessionDialogs(dialogs) { model.closed($0) }
     }
 
     // MARK: - Narrowing down
 
     private var filters: some View {
-        HStack(spacing: Space.x6) {
+        @Bindable var list = model.list
+        return HStack(spacing: Space.x6) {
             // They pass under the edge where the type is large.
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Space.x6) {
                     ForEach(SessionFilter.allCases, id: \.self) { filter in
                         Chip(
-                            label: String(localized: filter.title), selected: self.filter == filter
+                            label: String(localized: filter.title), selected: list.filter == filter
                         ) {
-                            self.filter = filter
+                            list.filter = filter
                         }
                     }
                 }
             }
             if model.shown.count > 1 {
                 Menu {
-                    Picker("Machines", selection: $only) {
+                    Picker("Machines", selection: $list.only) {
                         Text("All machines").tag(UUID?.none)
                         ForEach(model.shown) { machine in
                             Text(verbatim: model.name(of: machine)).tag(UUID?.some(machine.id))
                         }
                     }
                 } label: {
-                    ChipLabel(symbol: .server, leads: .chevronDown, selected: only != nil)
+                    ChipLabel(symbol: .server, leads: .chevronDown, selected: list.only != nil)
                 }
                 .plainMenu()
                 .accessibilityLabel(
-                    only.flatMap(model.machine(id:)).map(model.name(of:))
+                    list.only.flatMap(model.machine(id:)).map(model.name(of:))
                         ?? String(localized: "All machines"))
             }
         }
-        .sensoryFeedback(.selection, trigger: filter)
+        .sensoryFeedback(.selection, trigger: list.filter)
     }
 
     // MARK: - What waits
 
-    private var waiting: [SessionRef] {
-        model.waiting.filter { ref in
-            (only == nil || ref.machine == only)
-                && model.session(ref)?.matches(query) == true
-        }
-    }
-
     @ViewBuilder
-    private var needsYou: some View {
-        let waiting = waiting
+    private func needsYou(_ waiting: [SessionRef]) -> some View {
         if !waiting.isEmpty {
-            let first = opened.flatMap { waiting.contains($0) ? $0 : nil } ?? waiting[0]
+            let first = model.list.opened.flatMap { waiting.contains($0) ? $0 : nil } ?? waiting[0]
             HStack(spacing: Space.x8) {
                 Text("Needs you").type(.captionStrong).foregroundStyle(Theme.ink)
                 Text(verbatim: "\(waiting.count)").type(.caption).foregroundStyle(Theme.secondary)
@@ -165,7 +150,7 @@ struct HomeView: View {
                         model: model, machine: machine, session: session,
                         reader: model.reader(for: ref), isOpen: ref == first,
                         room: room * 0.75,
-                        unfold: { opened = ref }
+                        unfold: { model.list.opened = ref }
                     )
                     .padding(.bottom, Space.x8)
                 }
@@ -177,7 +162,7 @@ struct HomeView: View {
     /// looked for here.
     private var earlier: some View {
         Button {
-            model.path.append(.earlier(query: query))
+            model.open(.earlier(query: model.list.query))
         } label: {
             HStack(spacing: Space.x12) {
                 Icon(.history).foregroundStyle(Theme.secondary)
@@ -195,21 +180,11 @@ struct HomeView: View {
 
     // MARK: - By machine
 
-    /// The pinned ones come first. Those that wait stand above already, unless
-    /// the machine is gone.
-    private func listed(_ machine: HubSession) -> [Session] {
-        let shown = machine.sessions.filter {
-            filter.admits($0.status) && $0.matches(query)
-                && ($0.status != .blocked || machine.state != .connected || !showsWaiting)
-        }
-        return shown.filter(\.pinned) + shown.filter { !$0.pinned }
-    }
-
     @ViewBuilder
     private func section(_ machine: HubSession) -> some View {
-        let sessions = listed(machine)
+        let sessions = model.listed(on: machine)
         let allWait = sessions.isEmpty && !machine.sessions.isEmpty && machine.state == .connected
-        if !sessions.isEmpty || !narrowed && !allWait {
+        if !sessions.isEmpty || !model.list.isNarrowed && !allWait {
             HStack(spacing: Space.x8) {
                 Icon(model.symbol(of: machine), size: 16)
                 Text(verbatim: model.name(of: machine)).type(.caption)
@@ -230,7 +205,7 @@ struct HomeView: View {
                 Group {
                     if machine.control {
                         Button("Start a session") {
-                            model.path.append(.newSession(machine: machine.id, folder: nil))
+                            model.open(.newSession(machine: machine.id, folder: nil))
                         }
                         .buttonStyle(.smallPill)
                     } else {
@@ -251,14 +226,19 @@ struct HomeView: View {
     private func row(_ session: Session, on machine: HubSession) -> some View {
         let ref = SessionRef(machine: machine.id, session: session.id)
         let controls = machine.control && machine.state == .connected
+        let isOpen = !model.columns.isOne && model.current == ref
         return Button {
-            model.path.append(.session(ref))
+            model.open(.session(ref))
         } label: {
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                SessionRow(session: session, mark: Mark.of(session, now: context.date))
+                SessionRow(
+                    session: session, mark: Mark.of(session, now: context.date),
+                    isNarrow: !model.columns.isOne)
             }
         }
-        .buttonStyle(SessionRowStyle())
+        .buttonStyle(SessionRowStyle(isOpen: isOpen))
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .asksToClose(ref, dialogs) { model.closed($0) }
         .contextMenu {
             PinButton(session: session, machine: machine, dialogs: dialogs).disabled(!controls)
             // A shell is its terminal already.
@@ -268,7 +248,7 @@ struct HomeView: View {
                 }
                 .disabled(!controls)
             }
-            Button("Changes", symbol: .fileDiff) { model.path += [.session(ref), .changes(ref)] }
+            Button("Changes", symbol: .fileDiff) { model.open(.session(ref), .changes(ref)) }
             Section {
                 Button("Rename", symbol: .pencil) { dialogs.rename(session, on: machine) }
                 Button("Close", symbol: .x, role: .destructive) {
@@ -295,7 +275,7 @@ struct HomeView: View {
                 }
             }
             Button {
-                model.path += [.session(ref), .changes(ref)]
+                model.open(.session(ref), .changes(ref))
             } label: {
                 Image(symbol: .fileDiff).accessibilityLabel("Changes")
             }
@@ -393,7 +373,7 @@ private struct SessionChoice: View {
                     CardGroup {
                         Button {
                             dismiss()
-                            model.path.append(.newSession(machine: nil, folder: nil))
+                            model.open(.newSession(machine: nil, folder: nil))
                             model.carried = ref
                         } label: {
                             CardRow(symbol: .plus, title: String(localized: "New session")) {
@@ -424,7 +404,7 @@ private struct SessionChoice: View {
         Button {
             dismiss()
             model.move(ref, to: session.id, on: machine)
-            model.path.append(.session(SessionRef(machine: machine.id, session: session.id)))
+            model.open(.session(SessionRef(machine: machine.id, session: session.id)))
         } label: {
             SessionRow(session: session, mark: Mark.of(session, now: .now))
                 .padding(.horizontal, Space.x16)
@@ -436,6 +416,8 @@ private struct SessionChoice: View {
 private struct SessionRow: View {
     let session: Session
     let mark: Mark
+    /// In the narrow column beside what is open.
+    var isNarrow = false
 
     var body: some View {
         HStack(spacing: Space.x12) {
@@ -445,7 +427,7 @@ private struct SessionRow: View {
                     Text(verbatim: session.name).type(.contentStrong).foregroundStyle(Theme.ink)
                     if session.pinned { Icon(.pin, size: 14).foregroundStyle(Theme.tertiary) }
                 }
-                Text(verbatim: session.about).type(.control).foregroundStyle(Theme.secondary)
+                Text(verbatim: session.about(briefly: isNarrow)).type(.control).foregroundStyle(Theme.secondary)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
@@ -464,8 +446,18 @@ private struct SessionRow: View {
 }
 
 struct SessionRowStyle: ButtonStyle {
+    /// It is what stands beside the list.
+    var isOpen = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            .padding(.horizontal, Space.x8)
+            .background(
+                isOpen ? Theme.fill : Theme.clear,
+                in: RoundedRectangle(cornerRadius: Radius.field)
+            )
+            .answersPointer(RoundedRectangle(cornerRadius: Radius.field))
+            .padding(.horizontal, -Space.x8)
     }
 }
 
@@ -482,12 +474,14 @@ private struct WaitingCard: View {
     let unfold: () -> Void
 
     private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
+    /// It is what stands beside the list.
+    private var isShown: Bool { !model.columns.isOne && model.current == ref }
 
     var body: some View {
         Group {
             if isOpen { card } else { line }
         }
-        .panel()
+        .panel(isShown && !isOpen ? Theme.fill : Theme.raised)
         .task(id: model.active) {
             guard model.active else { return }
             await reader.read { try await machine.question(session: session.id) }
@@ -498,7 +492,7 @@ private struct WaitingCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: Space.x10) {
             Button {
-                model.path.append(.session(ref))
+                model.open(.session(ref))
             } label: {
                 HStack(spacing: Space.x8) {
                     AgentMark(agent: session.agent, size: 16).foregroundStyle(Theme.ink)
@@ -511,13 +505,16 @@ private struct WaitingCard: View {
                     }
                 }
                 .lineLimit(1)
+                .padding(.vertical, Space.x6)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SessionRowStyle(isOpen: isShown))
+            .padding(.vertical, -Space.x6)
             .accessibilityHint("Opens the session")
+            .accessibilityAddTraits(isShown ? .isSelected : [])
             QuestionCard(
                 machine: machine, session: session, reader: reader, compact: true,
-                room: room, showsScreen: { model.path += [.session(ref), .terminal(ref)] })
+                room: room, showsScreen: { model.open(.session(ref), .terminal(ref)) })
         }
         .padding(.horizontal, Space.x16)
         .padding(.vertical, Space.x14)

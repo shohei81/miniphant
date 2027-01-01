@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 import ImageIO
 import MphantFFI
 import Observation
@@ -168,6 +169,21 @@ final class Draft {
         let attachment = Attachment(name: file.name, data: file.data, picture: file.picture)
         attachments.append(attachment)
         send(attachment, to: machine, upload: upload)
+    }
+
+    /// Attaches what was chosen, or says what to do when that cannot be.
+    func take(
+        _ result: Result<PickedFile, PickedFile.Failure>, named name: String,
+        to machine: HubSession
+    ) -> String? {
+        switch result {
+        case .success(let file): attach(file, to: machine.id, upload: machine.upload)
+        case .failure(.unreadable):
+            return String(localized: "Choose \(name) again. It could not be read.")
+        case .failure(.tooLarge):
+            return String(localized: "Choose a file of up to 32 MB. \(name) is larger.")
+        }
+        return nil
     }
 
     /// Sends the file's bytes to the machine, again after a failure.

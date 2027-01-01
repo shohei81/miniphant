@@ -950,3 +950,44 @@ committed, that a machine is not known.
 there is something to do. Loading is a spinner before the line it belongs to.
 An error is one sentence in danger under the thing that failed, and what can be done
 about it stands in it or beside it.
+
+### Wide screens
+
+An iPad, a tablet and a window of theirs show more than one column. Which ones follows
+from the size of the app's window in points (Android: dp), never from the kind of device:
+
+| window | columns |
+| --- | --- |
+| narrower than 700, or lower than 500 | one, as on a phone, whichever way that is held |
+| from 700 | the list, 320, and what is open |
+| from 900 | the same; while something stands beside a session, those two alone, half each |
+| from 1280 | the list, and both of them, half each of the rest |
+
+- **The list** is the first page of the phones, with its header: sessions, or machines.
+  What is open has the fill, radius 12, 8 beyond the row's text at both sides; a card,
+  too. A tap shows the other one at once, without a movement.
+- **What stands beside a session** is what is opened from it: a shell, the agent's
+  screen, changes, files, execution, subagents. Opening another takes its place. Where
+  there is no room beside, it is pushed over the conversation.
+- On the ground, divided by a hairline over the whole height, as the
+  [desktop's window](#the-desktop-window).
+- **Headers** as on the phones, one a column. The first page of a column has no arrow.
+  The middle column has `panel-left` at its left, which puts the list away and brings
+  it back; where the list only made room, it comes over what is open, which then lies
+  under the scrim, until something is chosen or the scrim is tapped. While the list is
+  not in sight, the dot in attention on that button says that a session waits. The
+  column beside a session has `x`, which closes it. What is pushed has the arrow, and goes
+  back in its column alone.
+- **Measures.** A conversation, its composer and its card are 700 wide at most; cards
+  and forms 640; what stands alone in the middle of an empty page 480: each in the middle
+  of its column. Files, changes and terminals have all of theirs. Without a machine there
+  is one column of 480 in the middle of the window.
+- **Nothing open**: the session that was open last; else our own mark, 72 in `pressed`,
+  and *New session*, small, under it.
+- **Nothing is lost** when the window gets another size: what is half written, the line
+  one reads, an open step, a folder of the files, a terminal. A terminal takes the size
+  of its column.
+- **Sheets** have the system's size for such a screen, one with a live terminal the larger
+  one. What asks before something ends points at the row or button it came from; a tap
+  beside it is *Cancel*.
+- **A pointer** lights a button or a row as it does the system's own.

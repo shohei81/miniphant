@@ -52,6 +52,8 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
     private var returns = 0
     /// Whether the end is kept in sight as the program goes on.
     private var follows = true
+    /// Whether it is still to go to where the user was, in the column before.
+    private var comesBack = false
     /// What a drag asked of a program without history, short of a whole line.
     private var dragged: CGFloat = 0
 
@@ -61,6 +63,8 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
 
     init(live: LiveTerminal) {
         self.live = live
+        follows = !live.isAway
+        comesBack = live.isAway
         super.init(frame: .zero)
         delegate = self
         input.typing = self
@@ -146,6 +150,10 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
             let y = grid.following(
                 cursor: cursor(in: lines)?.row, content: size.height, height: bounds.height)
             if contentOffset.y != y { contentOffset.y = y }
+        } else if comesBack, bounds.height > 0, !lines.isEmpty {
+            comesBack = false
+            contentOffset.y = max(
+                size.height - bounds.height - live.below * grid.cell.height, 0)
         }
         placeCanvas()
         canvas.setNeedsDisplay()
@@ -199,7 +207,9 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
         guard isTracking || isDecelerating else { return }
         // Within a line of the end is the end.
         follows = contentOffset.y >= contentSize.height - bounds.height - grid.cell.height
-        if area == nil, live.isAway == follows { live.isAway = !follows }
+        guard area == nil else { return }
+        if live.isAway == follows { live.isAway = !follows }
+        live.below = (contentSize.height - bounds.height - contentOffset.y) / grid.cell.height
     }
 
     // MARK: - Touch

@@ -68,17 +68,16 @@ struct DevicesPage: View {
         }
         .page(String(localized: "Your devices"))
         .task(id: model.active) { if model.active { await model.refreshDevices() } }
-        .confirmationDialog("Leave your devices?", isPresented: $leaves, titleVisibility: .visible)
-        {
-            Button("Leave", role: .destructive) {
-                leaving = true
-                Task {
-                    await devices.leave()
-                    leaving = false
-                }
+        .modifier(asksToLeave(at: false))
+    }
+
+    private func asksToLeave(at control: Bool) -> AsksToLeave {
+        AsksToLeave(isAsked: $leaves, at: control) {
+            leaving = true
+            Task {
+                await devices.leave()
+                leaving = false
             }
-        } message: {
-            Text("This phone loses the machines it shares with them. They keep theirs.")
         }
     }
 
@@ -136,11 +135,27 @@ struct DevicesPage: View {
                             ) { if leaving { Spinner() } }
                         }
                         .disabled(leaving)
+                        .modifier(asksToLeave(at: true))
                     }
                 }
             }
         }
         .buttonStyle(.cardRow)
+    }
+}
+
+/// Asks before this phone goes its own way, `at` its button or for the page.
+private struct AsksToLeave: ViewModifier {
+    @Binding var isAsked: Bool
+    let at: Bool
+    let leave: () -> Void
+
+    func body(content: Content) -> some View {
+        content.asks("Leave your devices?", isPresented: $isAsked, at: at) {
+            Button("Leave", role: .destructive, action: leave)
+        } message: {
+            Text("This phone loses the machines it shares with them. They keep theirs.")
+        }
     }
 }
 

@@ -18,13 +18,15 @@ extension Session {
     var runs: String { agent.map(agentTitle) ?? String(localized: "Shell") }
 
     /// What is under its name in a list: what it is about, while there is
-    /// something, else what runs there and where.
-    var about: String {
+    /// something, else what runs there and where; `briefly` only where, as its
+    /// mark says what runs.
+    func about(briefly: Bool = false) -> String {
         if status == .blocked { return String(localized: "Waits for you") }
         if let title, !title.isEmpty, title != name {
             return title.map(asLetter).joined()
         }
         if status == .working { return String(localized: "Working") }
+        if briefly, let place { return place }
         return [runs, place].compactMap { $0 }.joined(separator: " · ")
     }
 
