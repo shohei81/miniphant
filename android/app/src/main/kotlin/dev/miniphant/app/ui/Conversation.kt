@@ -2,6 +2,9 @@ package dev.miniphant.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +113,18 @@ fun Conversation(
         snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
             if (!scrolling) following = !list.canScrollBackward
         }
+    }
+    // The message a long press selected in. Its text stays under the finger from
+    // then on, also when the agent goes on. A selection ends by itself only with
+    // a tap in its own message: with one elsewhere, and once it is out of sight,
+    // it is ended here, or what it offers would stand over other text.
+    var held by remember { mutableStateOf<Any?>(null) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(held) {
+        val message = held ?: return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.none { it.key == message } }.first { it }
+        focus.clearFocus()
+        held = null
     }
     val query = search.looking
     LaunchedEffect(messages.lastOrNull(), below, moved) {
@@ -183,7 +201,22 @@ fun Conversation(
     // written grows upwards and its last line stays in view.
     val newestFirst = messages.asReversed()
     LazyColumn(
-        modifier.fillMaxWidth(),
+        modifier.fillMaxWidth().pointerInput(list) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val long = awaitLongPressOrCancellation(down.id)
+                // Else it is up again, or scrolls.
+                val tapped = long == null && currentEvent.changes.none { it.pressed }
+                if (long != null) {
+                    following = false
+                    held = list.keyAt(size.height - down.position.y)
+                } else if (tapped && held != null) {
+                    if (list.keyAt(size.height - down.position.y) != held) focus.clearFocus()
+                    held = null
+                    following = !list.canScrollBackward
+                }
+            }
+        },
         state = list,
         contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x12),
         reverseLayout = true,
@@ -214,6 +247,12 @@ fun Conversation(
             }
         }
     }
+}
+
+/** What stands [up] from the lower end of a list that is laid out from there. */
+private fun LazyListState.keyAt(up: Float): Any? {
+    val at = layoutInfo.viewportStartOffset + up
+    return layoutInfo.visibleItemsInfo.find { at >= it.offset && at < it.offset + it.size }?.key
 }
 
 /** Whether [now] differs from [before] only in the words of messages. */
@@ -341,6 +380,7 @@ private fun Message(message: ChatMessage, modifier: Modifier = Modifier, highlig
 @Composable
 private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     val copy = stringResource(R.string.copy)
     val all = stringResource(R.string.copy_reply)
     val source by rememberUpdatedState(text)
@@ -349,6 +389,7 @@ private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
             item(key = CopyReply, label = all) {
                 context.copy(all, source)
                 close()
+                focus.clearFocus()
             }
         },
     ) {
@@ -396,7 +437,7 @@ private fun Bubble(text: AnnotatedString) {
             .background(Theme.colors.bubble)
             .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
     ) {
-        SelectionContainer { Text(text, Modifier.semantics { contentDescription = spoken }, style = Theme.type.body) }
+        SelectionContainer { LinkText(text, Modifier.semantics { contentDescription = spoken }, style = Theme.type.body) }
     }
 }
 

@@ -1285,7 +1285,7 @@ fun Well(
     ) {
         val breaks = wraps && command && highlight == null
         val body = @Composable {
-            Text(
+            LinkText(
                 highlighted(linked(AnnotatedString(if (breaks) breaking(text) else text)), highlight),
                 Modifier
                     .then(if (breaks) Modifier.readAs(text) else Modifier)
