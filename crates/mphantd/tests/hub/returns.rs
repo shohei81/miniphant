@@ -789,14 +789,14 @@ async fn one_that_cannot_come_back_keeps_nobody_back_and_is_named() {
     sleep(Duration::from_secs(2)).await;
     fs::rename(home.user().join("not-yet"), home.user().join("late")).unwrap();
     laptop.until("the late one", |d| is_back(d, &late)).await;
-    until_written(&home, |now| {
-        now["report"].is_null() && now["round"]["tries"] == 1
-    })
-    .await;
     laptop
         .until("the notice", |d| !returned(d).is_empty())
         .await;
     laptop.ask(Command::StartOptions).await;
+    until_written(&home, |now| {
+        now["report"].is_null() && now["round"]["tries"] == 1
+    })
+    .await;
     let (what, _, body, _) = returned(&laptop)[0];
     let mut lost: Vec<_> = what
         .lost
