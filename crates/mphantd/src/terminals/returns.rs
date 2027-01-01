@@ -1095,9 +1095,15 @@ impl Terminals {
         before
     }
 
-    /// Somebody was told.
-    pub fn told_returned(&self) {
-        self.0.returns.state().report = None;
+    /// Somebody heard `notice`. What came after that is still to be told.
+    pub fn told_returned(&self, notice: u64) {
+        {
+            let mut state = self.0.returns.state();
+            if state.notice != Some(notice) {
+                return;
+            }
+            state.report.take_if(|report| report.over);
+        }
         self.0.returns.stir();
     }
 }

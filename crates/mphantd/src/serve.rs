@@ -496,6 +496,8 @@ struct Connection {
     /// one this device heard of last.
     asks: watch::Receiver<Option<(u64, ServerMessage)>>,
     asking: Option<u64>,
+    /// The last notice of sessions that came back that went out here.
+    noticed: Option<u64>,
     /// While the device wants this machine seen by those nearby.
     visible: Option<Hold>,
     /// It comes from this machine.
@@ -533,6 +535,18 @@ impl Connection {
             machine: self.hub.config.machine.clone(),
             sessions,
         });
+    }
+
+    /// Says what became of the sessions after a restart, and asks for a sign that it
+    /// was heard: every client answers a ping once it has read what came before it.
+    fn say_returned(&mut self, arrives: bool) {
+        let device = &self.device.token_sha256;
+        let notice = self.hub.standing_for(device, arrives, &mut self.noticed);
+        if let Some((id, notice)) = notice {
+            self.say(&notice);
+            self.out
+                .push(Message::Ping(id.to_be_bytes().to_vec().into()));
+        }
     }
 
     fn say_address(&mut self) {
@@ -1524,6 +1538,7 @@ impl Hub {
             member: false,
             asks: self.asks.subscribe(),
             asking: None,
+            noticed: None,
             here: matches!(origin, Origin::Here(_)),
             visible: None,
             finished,
@@ -1545,9 +1560,7 @@ impl Hub {
         if let Some(seen) = self.seen_so_far() {
             connection.say(&seen);
         }
-        if let Some(notice) = self.standing_for(&connection.device.token_sha256) {
-            connection.say(&notice);
-        }
+        connection.say_returned(true);
         if connection.device.control {
             connection.say_ask();
         }
@@ -1593,6 +1606,12 @@ impl Hub {
                         let request = serde_json::from_str(&text).context("malformed request")?;
                         connection.command(request).await;
                     }
+                    Some(Ok(Message::Pong(said))) => {
+                        if let Ok(id) = said[..].try_into() {
+                            let device = &connection.device.token_sha256;
+                            self.heard_returned(device, u64::from_be_bytes(id));
+                        }
+                    }
                     Some(Err(e)) => break gone(e)?,
                     Some(Ok(_)) => {}
                 },
@@ -1603,11 +1622,7 @@ impl Hub {
                     Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", connection.device.name),
                     Err(RecvError::Closed) => return Ok(()),
                 },
-                Ok(()) = stands.changed(), if idle => {
-                    if let Some(notice) = self.standing_for(&connection.device.token_sha256) {
-                        connection.say(&notice);
-                    }
-                }
+                Ok(()) = stands.changed(), if idle => connection.say_returned(false),
                 event = session_events.recv() => match event {
                     Ok(event) => connection.follow(event),
                     Err(RecvError::Lagged(_)) if !connection.following.is_empty() => {
