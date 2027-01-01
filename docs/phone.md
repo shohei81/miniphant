@@ -34,6 +34,8 @@ The phone apps are made for touch, and have the sessions of all your machines.
   it touched, with the output.
 - **Notifications** say when an agent waits or is done. A question that fits is answered
   from there; a longer one opens the app, which shows all of it.
+  While it is connected, Android shows a notification that says so. **Hide** on it leads to
+  the page where you switch it off; questions still arrive.
 - **A computer** with an agent at work, or one that waits for you, stays awake for the
   phone, unless its lid is closed ([more](install.md#a-computer-that-sleeps)). To start
   work on it at any time, choose **When plugged in** there.

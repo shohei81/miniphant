@@ -1,12 +1,10 @@
 package dev.miniphant.app
 
 import android.app.ForegroundServiceStartNotAllowedException
-import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -16,8 +14,9 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -28,13 +27,6 @@ import kotlinx.coroutines.launch
  */
 class HubService : Service() {
     private val scope = MainScope()
-
-    /** How often the user switched the app's notifications off or on in Android's settings. */
-    private val switched = MutableStateFlow(0)
-    private var receives = false
-    private val switches = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = switched.update { it + 1 }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -57,38 +49,43 @@ class HubService : Service() {
             }
             throw e
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            receives = true
-            ContextCompat.registerReceiver(
-                this,
-                switches,
-                IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-        }
+        running.value = true
         scope.launch {
             val manager = NotificationManagerCompat.from(this@HubService)
-            var shown: Triple<Standing, LanguageChoice, Int>? = null
-            combine(app.hubs.machines, app.appearance.language.flow, switched, ::Triple).collect { (machines, language, switched) ->
-                // Android drops it while notifications are off, and does not bring it back.
-                val now = Triple(machines.standing, language, switched)
+            var shown: Shown? = null
+            val notifier = app.notifier
+            combine(app.hubs.machines, app.appearance.language.flow, notifier.switched, notifier.swiped) { machines, language, switched, swiped ->
+                machines to Shown(machines.standing, language, switched, swiped)
+            }.collect { (machines, now) ->
                 if (machines.none { it.active }) {
                     stopSelf()
+                } else if (now.swiped) {
+                    shown = null
                 } else if (now != shown && manager.areNotificationsEnabled()) {
-                    manager.notify(NOTIFICATION_ID, app.notifier.connection(machines.standing))
+                    manager.notify(NOTIFICATION_ID, notifier.connection(machines.standing))
                     shown = now
                 }
             }
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    /** What the notification depends on. Android drops it while it is [switched] off, and does not bring it back. */
+    private data class Shown(val standing: Standing, val language: LanguageChoice, val switched: Int, val swiped: Boolean)
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == SWIPED) {
+            val app = application as MiniphantApp
+            app.notifier.swiped.value = true
+            app.habits.connectionSwiped.value = true
+        }
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         scope.cancel()
-        if (receives) unregisterReceiver(switches)
+        running.value = false
         super.onDestroy()
     }
 
@@ -96,6 +93,16 @@ class HubService : Service() {
         // Notifier posts its own notifications under id 1 with a tag; an
         // untagged id keeps the two apart.
         private const val NOTIFICATION_ID = 2
+        private const val SWIPED = "swiped"
+
+        private val running = MutableStateFlow(false)
+
+        /** Whether it holds the connections now. */
+        val runs: StateFlow<Boolean> = running.asStateFlow()
+
+        /** Tells the service that its notification was swiped away. */
+        fun swiped(context: Context): PendingIntent =
+            PendingIntent.getService(context, 0, Intent(context, HubService::class.java).setAction(SWIPED), PendingIntent.FLAG_IMMUTABLE)
 
         /** Must be called while the app is in the foreground. */
         fun start(context: Context) {

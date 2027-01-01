@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
         if (isChangingConfigurations) return
         // From here on Android may end the app at any time.
         (application as MiniphantApp).drafts.keep()
+        (application as MiniphantApp).notifier.swiped.value = false
         val lock = (application as MiniphantApp).lock
         lock.left()
         // At once, as nothing is drawn any more until the user is back.

@@ -1,22 +1,31 @@
 package dev.miniphant.app
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.RemoteViews
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Choice
 import uniffi.mphant_ffi.Joining
@@ -153,6 +162,14 @@ class Notifier(
     /** Notices seen somewhere, so that one arriving after the news is not shown. The hub repeats at most 64. */
     private val seenNotices = LinkedHashSet<Pair<String, ULong>>()
 
+    private val switches = MutableStateFlow(0)
+
+    /** Counts how often the user switched notifications or a kind of them on or off in Android's settings. */
+    val switched: StateFlow<Int> = switches.asStateFlow()
+
+    /** The user swiped the ongoing notification away: it stays away until they were in the app again. */
+    val swiped = MutableStateFlow(false)
+
     /** The app is in front: what it notifies about now shows over it and counts as seen. */
     @Volatile
     var inFront = false
@@ -161,6 +178,14 @@ class Notifier(
         nameChannels()
         for (channel in goneChannels) manager.deleteNotificationChannel(channel)
         scope.launch { habits.locks.flow.drop(1).collect { postAllAgain() } }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = switches.update { it + 1 }
+            }
+            val changes = IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+            changes.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+            ContextCompat.registerReceiver(context.applicationContext, receiver, changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
     }
 
     /** Android's settings list them in the language they were last named in. */
@@ -186,6 +211,16 @@ class Notifier(
     fun allowed(kind: NotificationKind): Boolean =
         manager.areNotificationsEnabled() &&
             manager.getNotificationChannelCompat(kind.channel)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
+
+    /** Android's own page for [kind], or for all notifications of the app. */
+    fun settings(kind: NotificationKind?): Intent =
+        if (kind == null) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel)
+        }
 
     /** Whether the user wants to be told about [kind] on [machineId]. */
     private fun wants(kind: NotificationKind, machineId: String): Boolean =
@@ -377,13 +412,15 @@ class Notifier(
             } else {
                 resources.getQuantityString(R.plurals.notification_watching, sessions, sessions)
             }
+        val reached = resources.getQuantityString(R.plurals.notification_machines, machines, connected, machines)
+        val hides = activity(settings(NotificationKind.Connection).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), requestCode = 0)
         return builder(NotificationKind.Connection)
             .setContentTitle(title)
-            .setContentText(
-                resources.getQuantityString(R.plurals.notification_machines, machines, connected, machines),
-            )
+            .setContentText(reached)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reached + "\n" + context.getString(R.string.connection_hide_how)))
             .setContentIntent(activity(Intent(context, MainActivity::class.java), requestCode = 0))
-            .setOngoing(true)
+            .addAction(NotificationCompat.Action.Builder(null, context.getString(R.string.connection_hide), hides).build())
+            .setDeleteIntent(HubService.swiped(context))
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()

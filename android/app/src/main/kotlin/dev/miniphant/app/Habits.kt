@@ -72,6 +72,10 @@ class Habits(context: Context) {
     /** The machines nothing is told about, by their ids on this phone. */
     val silentMachines = stored.names("silent-machines")
 
+    /** Whether the user ever swiped the notification of the connection away, and was then offered to hide it for good. */
+    val connectionSwiped = stored.flag("connection-swiped", false)
+    val hidingOffered = stored.flag("hiding-offered", false)
+
     /** Whether notifications say only that there is something. */
     val hidesContent = stored.flag("hide-content", false)
 

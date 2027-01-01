@@ -51,9 +51,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.Answer
 import dev.miniphant.app.Asked
 import dev.miniphant.app.Drafts
+import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.NewVersions
+import dev.miniphant.app.Notifier
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
 import dev.miniphant.app.Seen
@@ -66,7 +68,6 @@ import dev.miniphant.app.matches
 import dev.miniphant.app.place
 import dev.miniphant.app.runs
 import dev.miniphant.app.spoken
-import dev.miniphant.app.state
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.Session
@@ -114,6 +115,8 @@ class HomeWays(
 @Composable
 fun HomeScreen(
     hubs: HubRepository,
+    notifier: Notifier,
+    habits: Habits,
     questions: Questions,
     drafts: Drafts,
     newVersions: NewVersions,
@@ -164,7 +167,7 @@ fun HomeScreen(
                 }
             }
             page == HomePage.Machines -> MachineCards(hubs, newVersions, machines, ways, padding)
-            else -> Sessions(hubs, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
+            else -> Sessions(hubs, notifier, habits, questions, drafts, newVersions, machines.filter { it.on }, commands, ways, onMachines = { onPage(HomePage.Machines) }, padding)
         }
     }
 }
@@ -195,6 +198,8 @@ private class Placed(val machine: MachineState, val session: Session) {
 @Composable
 private fun Sessions(
     hubs: HubRepository,
+    notifier: Notifier,
+    habits: Habits,
     questions: Questions,
     drafts: Drafts,
     newVersions: NewVersions,
@@ -246,7 +251,11 @@ private fun Sessions(
     val arrived = rememberArrived(hubs)
     val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
+    val hiding = rememberHidingOffer(notifier, habits)
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
+        hiding?.let {
+            item(key = "hiding") { it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12)) }
+        }
         update?.let {
             item(key = "update") {
                 it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12))
@@ -599,7 +608,7 @@ private fun MachineHeader(machine: MachineState, onOpen: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
         if (trouble) {
-            Text(machine.state(LocalResources.current), style = Theme.type.label, color = Theme.colors.tertiary)
+            Text(rememberState(machine), style = Theme.type.label, color = Theme.colors.tertiary)
             if (machine.status !is Status.Connecting) {
                 Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
             }

@@ -325,6 +325,8 @@ fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: 
                         when (screen) {
                             Screen.Home -> HomeScreen(
                                 hubs,
+                app.notifier,
+                habits,
                                 app.questions,
                                 app.drafts,
                                 app.newVersions,
@@ -434,7 +436,7 @@ fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: 
                                 ),
                             )
 
-                            is Screen.Diagnostics -> DiagnosticsScreen(hubs, machines.find { it.id == screen.id }, onBack = { leave() })
+            is Screen.Diagnostics -> DiagnosticsScreen(hubs, app.notifier, app.outages, machines.find { it.id == screen.id }, onBack = { leave() })
 
                             is Screen.Anywhere -> AnywhereScreen(hubs, app.networks, machines.find { it.id == screen.id }, onBack = { leave() })
 
@@ -472,7 +474,7 @@ fun App(app: MiniphantApp, page: OpenPage, requested: Request?, onRequestShown: 
 
                             is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onAnywhere = { open(Screen.Anywhere(screen.machine)) }, onDone = { leave() })
 
-                            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
+            Screen.Settings -> SettingsScreen(app.appearance, habits, app.notifier, app.sshKeys, hubs.yours, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
 
                             is Screen.Setting -> SettingPage(
                                 app,
