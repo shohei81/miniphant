@@ -332,6 +332,15 @@ extension String {
     #expect(abs(talk.below) < 1)
 }
 
+/// As AppKit does to every scroll view when WebKit begins and a mouse is attached.
+@MainActor
+@Test func aScrollerTakesNoRoomFromAConversation() async throws {
+    let talk = try await Talk(100)
+    let width = talk.view.contentView.frame.width
+    talk.view.scrollerStyle = .legacy
+    #expect(talk.view.scrollerStyle == .overlay && talk.view.contentView.frame.width == width)
+}
+
 @MainActor
 @Test func anotherSessionIsShownFromItsEnd() async throws {
     let talk = try await Talk(1000)

@@ -754,14 +754,16 @@ private struct OverlayScrollers: NSViewRepresentable {
     }
 
     final class Probe: NSView {
+        private var watched: NSKeyValueObservation?
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
-            guard window != nil else { return }
-            // A scroll view takes the system's style again whenever that changes.
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(styleChanged),
-                name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+            // AppKit gives a scroll view the system's style again when that changes,
+            // when the app goes from light to dark, and when WebKit begins, which it
+            // tells nobody of. Put right at once, nothing is laid out in between.
+            watched = enclosingScrollView?.observe(\.scrollerStyle) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.apply() }
+            }
             apply()
         }
 
@@ -769,17 +771,6 @@ private struct OverlayScrollers: NSViewRepresentable {
             guard let scrollView = enclosingScrollView, scrollView.scrollerStyle != .overlay
             else { return }
             scrollView.scrollerStyle = .overlay
-        }
-
-        /// It does the same when the app goes from light to dark.
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            styleChanged()
-        }
-
-        /// After the scroll view has followed the change itself.
-        @objc private func styleChanged() {
-            Task { @MainActor [weak self] in self?.apply() }
         }
     }
 }
