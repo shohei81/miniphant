@@ -5,6 +5,7 @@ struct MiniphantApp: App {
     @ViewState private var model: AppModel
     @ViewState private var lock: AppLock
     @ViewState private var asks = AskWindow()
+    @UIApplicationDelegateAdaptor private var menus: MenuMaker
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -32,5 +33,6 @@ struct MiniphantApp: App {
                     if !locked { model.active = phase == .active }
                 }
         }
+        .commands { Menus(model: model) }
     }
 }

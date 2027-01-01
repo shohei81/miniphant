@@ -409,6 +409,7 @@ extension View {
 private struct FileSheet: View {
     let text: FileText
     let file: URL
+    @ViewState private var reading = FileReading()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -419,7 +420,7 @@ private struct FileSheet: View {
                 ShareLink(item: file) { IconSpot(symbol: .share, size: 20) }
                     .accessibilityLabel("Share")
             }
-            FileTextView(file: text, path: text.path)
+            FileTextView(file: text, path: text.path, reading: reading)
         }
         .sheetPage(detents: [.large])
     }

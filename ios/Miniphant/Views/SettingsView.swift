@@ -577,6 +577,7 @@ private struct CardList<Content: View>: View {
             .contentMargins(.top, Space.x8, for: .scrollContent)
             .listSectionSpacing(Space.x20)
             .environment(\.defaultMinListRowHeight, Size.row)
+            .measured(Size.form + 2 * Space.x16)
     }
 }
 
@@ -1101,14 +1102,29 @@ private struct SshKeyPage: View {
                         destructive: true)
                 }
                 .buttonStyle(.cardRow)
+                .modifier(asksToDelete(at: true))
             }
         }
         .page(key.name)
-        .confirmationDialog("Delete this key", isPresented: $deletes, titleVisibility: .visible) {
-            Button("Delete this key", role: .destructive) {
-                model.path.removeAll { $0 == .settings(.sshKey(key.id)) }
-                model.keys.remove(key)
-            }
+        .modifier(asksToDelete(at: false))
+    }
+
+    private func asksToDelete(at control: Bool) -> AsksToDelete {
+        AsksToDelete(isAsked: $deletes, at: control) {
+            model.path.removeAll { $0 == .settings(.sshKey(key.id)) }
+            model.keys.remove(key)
+        }
+    }
+}
+
+private struct AsksToDelete: ViewModifier {
+    @Binding var isAsked: Bool
+    let at: Bool
+    let delete: () -> Void
+
+    func body(content: Content) -> some View {
+        content.asks("Delete this key", isPresented: $isAsked, at: at) {
+            Button("Delete this key", role: .destructive, action: delete)
         } message: {
             Text("Machines that know only this key no longer let this phone in.")
         }
@@ -1261,7 +1277,7 @@ private struct LogPage: View {
     var body: some View {
         VStack(spacing: 0) {
             if log.entries.isEmpty { EmptyLine(text: "No entries") }
-            RowList(rows: log.entries.reversed()) { entry in
+            RowList(rows: log.entries.reversed(), most: Size.form) { entry in
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text(verbatim: entry.machine).type(.captionStrong).foregroundStyle(

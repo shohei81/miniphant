@@ -2,29 +2,119 @@ import HubSession
 import MphantFFI
 import SwiftUI
 
-/// The two lists, sessions and machines, and whatever was opened over them.
+/// The two lists, sessions and machines, and whatever was opened over them: in
+/// one column or, where there is room for more, side by side (`Columns`).
 struct RootView: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        NavigationStack(path: $model.path) {
-            Group {
-                switch model.page {
-                case .sessions: HomeView(model: model)
-                case .machines: MachinesView(model: model)
+        let columns = model.columns
+        ZStack(alignment: .leading) {
+            HStack(spacing: 0) {
+                main(columns)
+                if let first = columns.beside.first {
+                    Hairline(vertical: true).ignoresSafeArea()
+                    beside(first)
+                        // Another page there begins anew.
+                        .id(first)
                 }
             }
-            .page(back: nil) { EmptyView() }
-            .toolbar { header }
-            .navigationDestination(for: Screen.self) { ScreenView(model: model, screen: $0) }
+            .padding(.leading, columns.showsList ? Columns.listWidth : 0)
+            .accessibilityHidden(model.peeks)
+            if !columns.isOne { list(columns) }
+        }
+        .background { Rectangle().fill(Theme.background).ignoresSafeArea() }
+        .background {
+            GeometryReader { window in
+                Color.clear.onChange(of: window.size, initial: true) { _, size in
+                    var change = Transaction()
+                    change.disablesAnimations = true
+                    withTransaction(change) { model.window = size }
+                }
+            }
+            .ignoresSafeArea()
         }
         .dressed(model.preferences)
-        .onChange(of: model.path) { model.frontChanged() }
+        .onChange(of: columns.inSight) { model.frontChanged() }
+        .onChange(of: model.awaited, initial: true) { _, last in
+            if let last { model.open(.session(last)) }
+        }
         .onChange(of: model.devices.untold) { before, now in
             for news in now where !before.contains(news) {
                 AccessibilityNotification.Announcement(News.text(of: news)).post()
             }
         }
+    }
+
+    /// The same one whatever stands beside it, so that nothing on its pages is
+    /// lost when the window gets another number of columns.
+    private func main(_ columns: Columns) -> some View {
+        NavigationStack(
+            path: Binding {
+                model.columns.main
+            } set: {
+                model.path = model.columns.path(main: $0)
+            }
+        ) {
+            Group {
+                if columns.isOne { lists } else { QuietPage(model: model) }
+            }
+            .navigationDestination(for: Screen.self) { ScreenView(model: model, screen: $0) }
+        }
+        .frame(maxWidth: model.machines.isEmpty && Columns.hasRoom(model.window)
+                ? Size.alone : .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func beside(_ first: Screen) -> some View {
+        NavigationStack(
+            path: Binding {
+                Array(model.columns.beside.dropFirst())
+            } set: {
+                model.path = model.columns.path(beside: [first] + $0)
+            }
+        ) {
+            ScreenView(model: model, screen: first)
+                .navigationDestination(for: Screen.self) { ScreenView(model: model, screen: $0) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The column of the list. Put away it is still there, with all that was
+    /// looked for in it.
+    private func list(_ columns: Columns) -> some View {
+        let shown = columns.showsList || model.peeks
+        return ZStack(alignment: .leading) {
+            if model.peeks {
+                Theme.scrim.ignoresSafeArea()
+                    .onTapGesture { model.peeks = false }
+                    .accessibilityElement()
+                    .accessibilityLabel("Close")
+                    .accessibilityAddTraits(.isButton)
+                    .transition(.opacity)
+            }
+            HStack(spacing: 0) {
+                NavigationStack { lists }
+                Hairline(vertical: true).ignoresSafeArea()
+            }
+            .frame(width: Columns.listWidth)
+            .offset(x: shown ? 0 : -2 * Columns.listWidth)
+            .disabled(!shown)
+            .accessibilityHidden(!shown)
+        }
+        .animation(still ? nil : .snappy(duration: 0.25), value: model.peeks)
+    }
+
+    private var lists: some View {
+        Group {
+            switch model.page {
+            case .sessions: HomeView(model: model)
+            case .machines: MachinesView(model: model)
+            }
+        }
+        .page(back: nil) { EmptyView() }
+        .toolbar { header }
     }
 
     @ToolbarContentBuilder
@@ -37,15 +127,56 @@ struct RootView: View {
                 switch model.page {
                 case .sessions:
                     IconButton(.plus, "New session") {
-                        model.path.append(.newSession(machine: nil, folder: nil))
+                        model.open(.newSession(machine: nil, folder: nil))
                     }
                     .disabled(model.coming.isEmpty)
                 case .machines:
-                    IconButton(.plus, "Add a machine") { model.path.append(.addMachine(nil)) }
+                    IconButton(.plus, "Add a machine") { model.open(.addMachine(nil)) }
                 }
-                IconButton(.settings, "Settings") { model.path.append(.settings(.root)) }
+                IconButton(.settings, "Settings") { model.open(.settings(.root)) }
             }
         }
+    }
+}
+
+/// Beside the list while nothing is open.
+private struct QuietPage: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: Space.x24) {
+            Icon(.miniphant, size: 72).foregroundStyle(Theme.fillPressed)
+            Button {
+                model.open(.newSession(machine: nil, folder: nil))
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Icon(.plus, size: 18)
+                    Text("New session")
+                }
+            }
+            .buttonStyle(.smallPill)
+            .disabled(model.coming.isEmpty)
+        }
+        .page(back: nil) { EmptyView() }
+        .toolbar {
+            HeaderItem(.topBarLeading) { Capsules { ListButton(model: model) } }
+        }
+    }
+}
+
+/// Puts the list beside the sessions away and brings it back. While it is not
+/// in sight the button says that a session waits.
+struct ListButton: View {
+    let model: AppModel
+
+    var body: some View {
+        let shown = model.columns.showsList || model.peeks
+        IconButton(.panelLeft, shown ? "Hide the list" : "Show the list") { model.toggleList() }
+            .overlay(alignment: .topTrailing) {
+                if !shown, !model.waiting.isEmpty {
+                    Dot(color: Theme.attention).padding(Space.x8).allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -150,6 +281,11 @@ private struct ScreenView: View {
     let screen: Screen
 
     var body: some View {
+        page.environment(\.column, Column(place: model.columns.place(of: screen), model: model))
+    }
+
+    @ViewBuilder
+    private var page: some View {
         switch screen {
         case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
             .changes(let ref), .subagents(let ref), .subagent(let ref, _):

@@ -38,6 +38,7 @@ struct MachinesView: View {
                     .padding(.horizontal, Space.x16)
                     .padding(.top, Space.x8)
                     .padding(.bottom, Space.x16)
+                    .keepsPlace(model.list.place)
                 }
                 .refreshable {
                     model.reconnectAll()
@@ -47,7 +48,7 @@ struct MachinesView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomButton {
-                model.path.append(.addMachine(nil))
+                model.open(.addMachine(nil))
             } label: {
                 Icon(.plus)
                 Text("Add a machine")
@@ -90,6 +91,7 @@ private struct MachineCard: View {
     var body: some View {
         let off = model.isOff(machine)
         let name = model.name(of: machine)
+        let isOpen = !model.columns.isOne && model.path.first == .machine(machine.id)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.x12) {
                 Icon(model.ssh(of: machine) == nil ? .laptop : .server).foregroundStyle(Theme.ink)
@@ -113,10 +115,12 @@ private struct MachineCard: View {
         .padding(.bottom, Space.x16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel(Theme.card)
-        .onTapGesture { model.path.append(.machine(machine.id)) }
+        .panel(isOpen ? Theme.fill : Theme.card)
+        .answersPointer(RoundedRectangle(cornerRadius: Radius.panel))
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .onTapGesture { model.open(.machine(machine.id)) }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Open \(name)") { model.path.append(.machine(machine.id)) }
+        .accessibilityAction(named: "Open \(name)") { model.open(.machine(machine.id)) }
     }
 
     private func state(off: Bool) -> String {
@@ -234,6 +238,8 @@ struct MachinePage: View {
                             symbol: .trash, title: String(localized: "Remove from this phone"),
                             destructive: true)
                     }
+                    .modifier(
+                        AsksToRemove(model: model, machine: machine, isAsked: $removes, at: true))
                     if isShared {
                         Button {
                             removesEverywhere = true
@@ -243,6 +249,10 @@ struct MachinePage: View {
                                 title: String(localized: "Remove from all my devices"),
                                 destructive: true)
                         }
+                        .modifier(
+                            AsksToRemoveEverywhere(
+                                model: model, machine: machine, isAsked: $removesEverywhere,
+                                at: true))
                     }
                 }
                 .buttonStyle(.cardRow)
@@ -260,33 +270,10 @@ struct MachinePage: View {
         } message: {
             Text("Only on this phone. Leave empty to use the machine’s own name.")
         }
-        .confirmationDialog(
-            "Remove \(model.name(of: machine))?", isPresented: $removes, titleVisibility: .visible
-        ) {
-            Button("Remove from this phone", role: .destructive) {
-                model.path.removeAll { $0.machine == machine.id }
-                model.remove(machine)
-            }
-        } message: {
-            if isShared {
-                Text("Your other devices keep it. To have it here again, add it with a code.")
-            } else {
-                Text(
-                    "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
-                )
-            }
-        }
-        .confirmationDialog(
-            "Remove \(model.name(of: machine)) from all your devices?",
-            isPresented: $removesEverywhere, titleVisibility: .visible
-        ) {
-            // The page goes with the machine.
-            Button("Remove from all my devices", role: .destructive) {
-                model.devices.removeMachine(id)
-            }
-        } message: {
-            Text("None of them opens its sessions any more, which go on there.")
-        }
+        .modifier(AsksToRemove(model: model, machine: machine, isAsked: $removes, at: false))
+        .modifier(
+            AsksToRemoveEverywhere(
+                model: model, machine: machine, isAsked: $removesEverywhere, at: false))
         .sheet(isPresented: $trusts) {
             if case .hostKeyChanged(let key, let fingerprint) = machine.state {
                 HostKeySheet(
@@ -303,7 +290,7 @@ struct MachinePage: View {
     private var reached: some View {
         if let ssh = model.ssh(of: machine) {
             Button {
-                model.connectAgain(machine)
+                model.connectAgain(machine, from: .machine(machine.id))
             } label: {
                 CardRow(
                     symbol: .waypoints, title: String(localized: "How it is reached"),
@@ -333,7 +320,8 @@ struct MachinePage: View {
                     }
                 }
             } else if shutOut == nil, let silence = model.silence(of: machine) {
-                AwayCard(model: model, machine: machine, silence: silence)
+                AwayCard(
+                    model: model, machine: machine, silence: silence, from: .machine(machine.id))
             } else if shutOut == nil, case .retrying(_, let trouble) = machine.state {
                 LoadingLine(text: trouble.reconnecting)
             } else if machine.state == .connected, !machine.control {
@@ -342,7 +330,7 @@ struct MachinePage: View {
                         "Watching only. To type from here, connect again with a code for May type."
                     )
                     .type(.control).foregroundStyle(Theme.secondary)
-                    Button("Connect again") { model.connectAgain(machine) }.buttonStyle(.pill)
+                    Button("Connect again") { model.connectAgain(machine, from: .machine(machine.id)) }.buttonStyle(.pill)
                 }
             } else if let trouble = shutOut ?? machine.trouble {
                 VStack(alignment: .leading, spacing: Space.x12) {
@@ -350,7 +338,7 @@ struct MachinePage: View {
                     if case .hostKeyChanged = machine.state {
                         Button("Compare the fingerprint") { trusts = true }.buttonStyle(.pill)
                     } else if machine.needsConnecting {
-                        Button("Connect again") { model.connectAgain(machine) }
+                        Button("Connect again") { model.connectAgain(machine, from: .machine(machine.id)) }
                             .buttonStyle(.pill)
                     } else if machine.state == .hubStopped {
                         Button(action: startHub) {
@@ -409,6 +397,52 @@ struct MachinePage: View {
     }
 }
 
+/// Asks before this phone forgets a machine, `at` its button or for the page.
+private struct AsksToRemove: ViewModifier {
+    let model: AppModel
+    let machine: HubSession
+    @Binding var isAsked: Bool
+    let at: Bool
+
+    func body(content: Content) -> some View {
+        content.asks("Remove \(model.name(of: machine))?", isPresented: $isAsked, at: at) {
+            Button("Remove from this phone", role: .destructive) {
+                model.path.removeAll { $0.machine == machine.id }
+                model.remove(machine)
+            }
+        } message: {
+            if model.devices.isShared(model.machineId(of: machine) ?? "") {
+                Text("Your other devices keep it. To have it here again, add it with a code.")
+            } else {
+                Text(
+                    "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
+                )
+            }
+        }
+    }
+}
+
+private struct AsksToRemoveEverywhere: ViewModifier {
+    let model: AppModel
+    let machine: HubSession
+    @Binding var isAsked: Bool
+    let at: Bool
+
+    func body(content: Content) -> some View {
+        content.asks(
+            "Remove \(model.name(of: machine)) from all your devices?", isPresented: $isAsked,
+            at: at
+        ) {
+            // The page goes with the machine.
+            Button("Remove from all my devices", role: .destructive) {
+                model.devices.removeMachine(model.machineId(of: machine) ?? "")
+            }
+        } message: {
+            Text("None of them opens its sessions any more, which go on there.")
+        }
+    }
+}
+
 /// What this phone and the machine know of what may be wrong between them and
 /// in its sessions, as one text to send along.
 struct DiagnosticsPage: View {
@@ -438,6 +472,7 @@ struct DiagnosticsPage: View {
                 }
             }
             .padding(Space.x16)
+            .measured(Size.form + 2 * Space.x16)
         }
         .page(String(localized: "Diagnostics"), detail: model.name(of: machine))
         .toolbar {

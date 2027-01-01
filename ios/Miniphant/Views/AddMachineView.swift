@@ -385,6 +385,7 @@ private struct MiddlePage<Actions: View>: View {
             }
             .padding(.horizontal, Space.x16)
             .padding(.bottom, 40)
+            .measured(Size.alone)
             .containerRelativeFrame(.vertical)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -528,6 +529,7 @@ struct ConnectedPage: View {
             .padding(.horizontal, Space.x16)
             .padding(.top, 72)
             .padding(.bottom, Space.x24)
+            .measured(Size.form + 2 * Space.x16)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomButton {

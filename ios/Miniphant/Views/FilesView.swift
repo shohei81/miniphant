@@ -9,31 +9,27 @@ import UIKit
 struct FilesView: View {
     let machine: HubSession
     let session: Session
-    @ViewState private var searches = false
-    @ViewState private var path = ""
+    let state: FilesState
     @ViewState private var folder: Folder?
-    @ViewState private var opened: OpenedFile?
     @ViewState private var failure: String?
 
-    private struct OpenedFile: Equatable {
-        let path: String
-        var line: UInt32?
-    }
+    private var path: String { state.path }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if searches {
-                FileSearch(machine: machine, session: session, close: { searches = false }) {
-                    path = (($0 as NSString).deletingLastPathComponent)
-                    opened = OpenedFile(path: $0, line: $1)
-                    searches = false
+            if state.searches {
+                FileSearch(machine: machine, session: session, state: state) {
+                    state.path = (($0 as NSString).deletingLastPathComponent)
+                    state.opened = FilesState.Opened(path: $0, line: $1)
+                    state.searches = false
                 }
             } else {
                 breadcrumb
                 Hairline()
-                if let opened {
+                if let opened = state.opened {
                     FileView(
-                        machine: machine, session: session, path: opened.path, line: opened.line
+                        machine: machine, session: session, path: opened.path, line: opened.line,
+                        reading: state.reading
                     )
                     .id(opened.path)
                 } else {
@@ -48,7 +44,7 @@ struct FilesView: View {
         }
         .toolbar {
             HeaderItem(.topBarTrailing) {
-                Capsules { IconButton(.search, "Search files", size: 20) { searches = true } }
+                Capsules { IconButton(.search, "Search files", size: 20) { state.searches = true } }
             }
         }
     }
@@ -58,7 +54,7 @@ struct FilesView: View {
             if let failure { ErrorLine(text: failure).padding(Space.x16) }
             if let folder {
                 if folder.entries.isEmpty { EmptyLine(text: "Empty folder") }
-                RowList(rows: folder.entries, margins: .zero) { entry in
+                RowList(rows: folder.entries, margins: .zero, place: state.place) { entry in
                     Button {
                         open(entry)
                     } label: {
@@ -78,7 +74,7 @@ struct FilesView: View {
     }
 
     private var breadcrumb: some View {
-        let parts = (opened?.path ?? path).split(separator: "/").map(String.init)
+        let parts = (state.opened?.path ?? path).split(separator: "/").map(String.init)
         let line = HStack(spacing: Space.x4) {
             crumb(
                 session.cwd.map(FolderSearch.name(of:)) ?? session.name, to: "",
@@ -104,8 +100,8 @@ struct FilesView: View {
     private func crumb(_ name: String, to target: String, last: Bool) -> some View {
         Button(name) {
             guard !last else { return }
-            opened = nil
-            path = target
+            state.opened = nil
+            state.path = target
         }
         .buttonStyle(.plain)
         .foregroundStyle(last ? Theme.ink : Theme.secondary)
@@ -113,7 +109,11 @@ struct FilesView: View {
 
     private func open(_ entry: FileEntry) {
         let target = path.isEmpty ? entry.name : "\(path)/\(entry.name)"
-        if entry.kind == .folder { path = target } else { opened = OpenedFile(path: target) }
+        if entry.kind == .folder {
+            state.path = target
+        } else {
+            state.opened = FilesState.Opened(path: target)
+        }
     }
 
     private func load() async {
@@ -157,6 +157,7 @@ struct WholeFileSheet: View {
     let machine: HubSession
     let session: Session
     let path: String
+    @ViewState private var reading = FileReading()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -166,7 +167,7 @@ struct WholeFileSheet: View {
             ) {
                 Icon(.file(path)).foregroundStyle(Theme.secondary)
             }
-            FileView(machine: machine, session: session, path: path, line: nil)
+            FileView(machine: machine, session: session, path: path, line: nil, reading: reading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .sheetPage(detents: [.large])
@@ -182,6 +183,7 @@ private struct FileView: View {
     let path: String
     /// The line to start at, for one found by its text.
     let line: UInt32?
+    let reading: FileReading
     @ViewState private var file: FileText?
     @ViewState private var picture: UIImage?
     @ViewState private var failure: String?
@@ -216,7 +218,7 @@ private struct FileView: View {
                 .buttonStyle(.pill)
                 .padding(Space.x16)
             } else if let file, case .text = file.body {
-                FileTextView(file: file, path: path, line: line)
+                FileTextView(file: file, path: path, line: line, reading: reading)
             } else if let file, file.size > PickedFile.largest {
                 EmptyLine(text: "Open it on its machine: it is larger than 32 MB.")
             } else if let other {
@@ -300,13 +302,14 @@ struct FileTextView: View {
     /// On the machine: relative to the session's folder, or absolute.
     let path: String
     var line: UInt32?
-    @ViewState private var showsSource = false
+    let reading: FileReading
     private let lines: [String]
 
-    init(file: FileText, path: String, line: UInt32? = nil) {
+    init(file: FileText, path: String, line: UInt32? = nil, reading: FileReading) {
         self.file = file
         self.path = path
         self.line = line
+        self.reading = reading
         lines =
             if case .text(let text) = file.body {
                 text.split(separator: "\n", omittingEmptySubsequences: false).map {
@@ -327,14 +330,17 @@ struct FileTextView: View {
         let drawn = isMarkdown || suffix == "svg"
         VStack(alignment: .trailing, spacing: 0) {
             if drawn {
-                Button(showsSource ? "Preview" : "Source") { showsSource.toggle() }
+                Button(reading.showsSource ? "Preview" : "Source") {
+                    reading.showsSource.toggle()
+                }
                     .type(.control).foregroundStyle(Theme.secondary)
                     .padding(.horizontal, Space.x16).frame(minHeight: Size.field)
             }
-            if drawn, !showsSource, line == nil {
+            if drawn, !reading.showsSource, line == nil {
                 ScrollView {
                     MarkdownView(source: isMarkdown ? text : "```svg\n\(text)\n```")
                         .padding(Space.x16)
+                        .keepsPlace(reading.drawn)
                 }
                 // Pictures in it are named from where the file is.
                 .transformEnvironment(\.sessionFiles) {
@@ -371,9 +377,12 @@ struct FileTextView: View {
                 }
                 .padding(Space.x12)
                 .frame(minWidth: width, alignment: .leading)
+                .keepsPlace(reading.source)
             }
+            // A short one stands at the top of an iPad's tall page, not in its middle.
+            .defaultScrollAnchor(UIDevice.current.userInterfaceIdiom == .pad ? .topLeading : nil)
             .onAppear {
-                if let line { reader.scrollTo(Int(line) - 1, anchor: UnitPoint(x: 0, y: 0.4)) }
+                if let line, reading.source.above == 0 { reader.scrollTo(Int(line) - 1, anchor: UnitPoint(x: 0, y: 0.4)) }
             }
         }
     }
@@ -406,10 +415,8 @@ private struct FoundLine: Identifiable {
 private struct FileSearch: View {
     let machine: HubSession
     let session: Session
-    let close: () -> Void
+    @Bindable var state: FilesState
     let open: (String, UInt32?) -> Void
-    @ViewState private var query = ""
-    @ViewState private var inText = false
     @ViewState private var files: FoundFiles?
     @ViewState private var found: FoundText?
     @ViewState private var failure: String?
@@ -423,23 +430,24 @@ private struct FileSearch: View {
         VStack(spacing: 0) {
             HStack(spacing: Space.x4) {
                 FieldBox(
-                    placeholder: "Search files", text: $query, searches: true, takesKeyboard: true)
-                IconButton(.x, "Close search", size: 20, action: close)
+                    placeholder: "Search files", text: $state.query, searches: true,
+                    takesKeyboard: true)
+                IconButton(.x, "Close search", size: 20) { state.searches = false }
             }
             .padding(.leading, Space.x16)
             .padding(.trailing, Space.x4)
             .padding(.top, Space.x4)
             Segments(
                 options: [(false, String(localized: "Names")), (true, String(localized: "Text"))],
-                selection: $inText
+                selection: $state.searchesText
             )
             .padding(.horizontal, Space.x16)
             .padding(.vertical, Space.x8)
             if let failure { ErrorLine(text: failure).padding(Space.x16) }
-            Group { if inText { matches } else { names } }
+            Group { if state.searchesText { matches } else { names } }
                 .frame(maxHeight: .infinity, alignment: .top)
         }
-        .task(id: Request(query: query, inText: inText)) { await search() }
+        .task(id: Request(query: state.query, inText: state.searchesText)) { await search() }
     }
 
     @ViewBuilder
@@ -494,7 +502,8 @@ private struct FileSearch: View {
     }
 
     private func search() async {
-        let words = query.trimmingCharacters(in: .whitespaces)
+        let inText = state.searchesText
+        let words = state.query.trimmingCharacters(in: .whitespaces)
         if inText, words.isEmpty {
             found = nil
             return

@@ -47,6 +47,9 @@ enum Theme {
     static let onInk = background
     static let clear = Token { _ in nil }
 
+    /// Over what a question or the list has come before.
+    static let scrim = Color.black.opacity(0.4)
+
     /// Under what floats over other content.
     static func shadow(_ scheme: ColorScheme) -> Color {
         Color(white: 0, opacity: scheme == .dark ? 0.30 : 0.10)
@@ -122,6 +125,11 @@ enum Size {
     static var hairline: CGFloat { 1 / max(UITraitCollection.current.displayScale, 1) }
     /// What your message leaves free at the left at least.
     static let bubbleIndent: CGFloat = 56
+    /// How wide things get in a wide window: a conversation, cards and forms,
+    /// and the one column there is without a machine.
+    static let conversation: CGFloat = 700
+    static let form: CGFloat = 640
+    static let alone: CGFloat = 480
 }
 
 /// The sizes text has. All of them grow with the text size of the phone, or

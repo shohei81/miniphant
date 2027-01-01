@@ -11,6 +11,7 @@ struct ComposerView: View {
     let model: AppModel
     let machine: HubSession
     let session: Session
+    let open: OpenSession
     @Bindable var draft: Draft
     /// What the agent says of itself: its model, its mode.
     var about: [String] = []
@@ -39,7 +40,9 @@ struct ComposerView: View {
     private var writesCommand: Bool { enabled && connected && AgentView.isCommand(draft.text) }
 
     var body: some View {
-        let offers = writesCommand ? AgentView.offers(draft.text, among: commands) : []
+        let offers =
+            writesCommand && open.declined != draft.text
+            ? AgentView.offers(draft.text, among: commands) : []
         VStack(spacing: Space.x8) {
             if !offers.isEmpty {
                 CommandOffers(written: draft.text, commands: offers, run: run) {
@@ -57,6 +60,9 @@ struct ComposerView: View {
             else { return }
             commands = list
         }
+        .takesKeys(
+            Keys(model: model, front: .screen(.session(open.ref))), has: focused
+        ) { focused = true }
     }
 
     private var card: some View {
@@ -83,7 +89,8 @@ struct ComposerView: View {
             MessageField(
                 text: $draft.text, focused: $focused, returnSends: model.preferences.returnSends,
                 send: { if canSend { send() } },
-                pastePictures: { pictures in Task { await attach(pictures) } }
+                pastePictures: { pictures in Task { await attach(pictures) } },
+                takeFiles: { files in Task { failure = await draft.take(files, to: machine) } }
             )
             .overlay(alignment: .topLeading) {
                 if draft.text.isEmpty {
@@ -292,15 +299,7 @@ struct ComposerView: View {
                 return .failure(error)
             }
         }.value
-        switch result {
-        case .success(let file):
-            failure = nil
-            draft.attach(file, to: machine.id, upload: machine.upload)
-        case .failure(.unreadable):
-            failure = String(localized: "Choose \(name) again. It could not be read.")
-        case .failure(.tooLarge):
-            failure = String(localized: "Choose a file of up to 32 MB. \(name) is larger.")
-        }
+        failure = draft.take(result, named: name, to: machine)
     }
 
     // MARK: - Sending

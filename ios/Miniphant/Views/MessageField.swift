@@ -13,6 +13,8 @@ struct MessageField: UIViewRepresentable {
     var returnSends = false
     let send: () -> Void
     let pastePictures: ([UIImage]) -> Void
+    /// What was dropped on it that is no text.
+    let takeFiles: ([DroppedFile]) -> Void
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.textScale) private var textScale
     @Environment(\.palette) private var palette
@@ -25,6 +27,7 @@ struct MessageField: UIViewRepresentable {
     func makeUIView(context: Context) -> Field {
         let field = Field()
         field.delegate = context.coordinator
+        field.textDropDelegate = context.coordinator
         field.backgroundColor = .clear
         field.textContainerInset = .zero
         field.textContainer.lineFragmentPadding = 0
@@ -63,7 +66,7 @@ struct MessageField: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UITextDropDelegate {
         var field: MessageField
 
         init(_ field: MessageField) { self.field = field }
@@ -80,6 +83,26 @@ struct MessageField: UIViewRepresentable {
             guard field.returnSends, text == "\n", view.markedTextRange == nil else { return true }
             field.send()
             return false
+        }
+
+        /// A text file is attached as any other: only what was selected
+        /// somewhere is written out.
+        func textDroppableView(
+            _ view: any UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest
+        ) -> UITextDropProposal {
+            let proposal = drop.suggestedProposal
+            if DroppedFile.isOne(of: drop.dropSession.items.map(\.itemProvider)) {
+                proposal.dropPerformer = .delegate
+            }
+            return proposal
+        }
+
+        func textDroppableView(
+            _ view: any UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest
+        ) {
+            let providers = drop.dropSession.items.map(\.itemProvider)
+            guard DroppedFile.isOne(of: providers) else { return }
+            field.takeFiles(DroppedFile.reading(providers))
         }
     }
 

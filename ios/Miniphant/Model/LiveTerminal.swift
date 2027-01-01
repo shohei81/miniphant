@@ -28,6 +28,8 @@ final class LiveTerminal: TerminalTyping {
 
     /// Whether the user looks at what scrolled away, not at the end.
     var isAway = false
+    /// How many lines under what is in sight there are then.
+    @ObservationIgnored var below: CGFloat = 0
     /// Grows each time the end is asked for.
     private(set) var returns = 0
 

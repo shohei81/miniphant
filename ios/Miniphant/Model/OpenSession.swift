@@ -20,11 +20,27 @@ final class OpenSession {
     /// card asks the same.
     var hidesDialog = false
     var wantsDialog = false
+    /// What was written when the user closed the commands offered for it.
+    var declined: String?
+    /// What the user did on each of its pages.
+    @ObservationIgnored private var pages: [Screen: AnyObject] = [:]
 
     init(_ ref: SessionRef, on machine: HubSession) {
         self.ref = ref
         self.machine = machine
         last = machine.session(id: ref.session)
+    }
+
+    func state<State: AnyObject>(of screen: Screen, _ make: () -> State) -> State {
+        if let state = pages[screen] as? State { return state }
+        let state = make()
+        pages[screen] = state
+        return state
+    }
+
+    /// A page that was left begins anew the next time.
+    func forget(but path: [Screen]) {
+        pages = pages.filter { path.contains($0.key) }
     }
 
     func close() {

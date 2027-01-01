@@ -9,7 +9,7 @@ which stops before anything leaves the machine, or on GitHub by
 `.github/workflows/release.yml`, which a pushed tag starts and which leaves a
 draft release. Signing is optional in both: without the owner's keys the Mac
 app is ad-hoc signed, and the APK is signed with the debug key and named
-`…-debug-signed.apk`. Each of GitHub's runners makes a debug key of its own, so
+`…-debug-signed.apk`. The iPhone and iPad app is never signed. Each of GitHub's runners makes a debug key of its own, so
 such an APK never installs over the one before it, and macOS takes every
 ad-hoc signed version for another app and asks for its permissions again.
 
@@ -84,7 +84,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    ```
 
    It checks the same things, then builds every file into `dist/<version>`
-   (the disk image and macOS hub archive, the APK, both Flatpaks in Docker,
+   (the disk image and macOS hub archive, the APK, the iPhone and iPad app, which
+   needs Xcode, both Flatpaks in Docker,
    the Linux hub archives with `cargo zigbuild`, the source archive,
    `install.sh`, the filled-in formula and cask, `SHA256SUMS`). Notarizing
    takes a few minutes per submission, two submissions (the app, then the
@@ -95,7 +96,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    signatures, the hardened runtime, no entitlements, and for a
    Developer ID build the stapled tickets and Gatekeeper's verdict), the
    archives' contents, architectures and glibc floor, the APK's signature,
-   version and native libraries, the formula and cask. It fails on a
+   version and native libraries, the iPhone and iPad app's (for devices, for both, not
+   signed, asking for what `site/altstore.json` says), the formula and cask. It fails on a
    notarized image whose cask still says the app is unsigned.
    The bundle for Google Play is no file of the release: `release-all.sh` leaves
    it beside the directory, as `dist/Miniphant-<version>.aab`, and the workflow
@@ -137,7 +139,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    git -C /tmp/homebrew-tap push
    ```
 
-8. **The landing page.** `site/build.sh` (qrencode) makes
+8. **The landing page**, once the release is published: it has the versions AltStore
+   offers as updates. `site/build.sh` (qrencode, jq) makes
    what the `gh-pages` branch holds, `install.sh` included, so the installer
    users pipe into `sh` changes with the release:
 
@@ -212,7 +215,7 @@ cannot read, and leaves no field out that one needs.
 `just`, rustup with the targets `x86_64-unknown-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `aarch64-linux-android` and
 `x86_64-linux-android`, `cargo-ndk`, `cargo-zigbuild` and `zig`, Docker
-(running), a JDK 17 or later (it uses Homebrew's `openjdk@21` when
+(running), Xcode with the iOS SDK and XcodeGen, a JDK 17 or later (it uses Homebrew's `openjdk@21` when
 `JAVA_HOME` is unset), and an Android SDK with an NDK and build tools.
 
 `just check`, by itself, needs less: a Mac with the Command Line Tools and

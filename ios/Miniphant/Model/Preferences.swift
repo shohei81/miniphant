@@ -81,6 +81,15 @@ final class Preferences {
     @ObservationIgnored var lastMachine: UUID? {
         didSet { keep(lastMachine?.uuidString, .lastMachine) }
     }
+    /// The session open last, which opens beside the list by itself.
+    var lastSession: SessionRef? {
+        didSet {
+            guard lastSession != oldValue else { return }
+            keep(try? JSONEncoder().encode(lastSession), .lastSession)
+        }
+    }
+    /// The user put the list beside the sessions away.
+    var listIsAway: Bool { didSet { keep(listIsAway, .listIsAway) } }
 
     /// What the machines this phone signs in to over SSH call it. A login of
     /// the same name takes the place of the one before, so two phones of one
@@ -97,7 +106,7 @@ final class Preferences {
         case terminalFontSize, terminalKeepsSize, keyRow, keepsScreenOn, shells
         case notificationsOff, mutedMachines
         case locksApp, hidesContent
-        case drafts, started, lastMachine, deviceMark
+        case drafts, started, lastMachine, lastSession, listIsAway, deviceMark
     }
 
     init(_ defaults: UserDefaults = .standard) {
@@ -142,6 +151,9 @@ final class Preferences {
             defaults.data(forKey: Key.started.rawValue)
             .flatMap { try? JSONDecoder().decode(StartMemory.self, from: $0) } ?? StartMemory()
         lastMachine = text(.lastMachine).flatMap(UUID.init)
+        lastSession = defaults.data(forKey: Key.lastSession.rawValue)
+            .flatMap { try? JSONDecoder().decode(SessionRef.self, from: $0) }
+        listIsAway = flag(.listIsAway, false)
         deviceName = "\(UIDevice.current.name) \(Self.mark(in: defaults))"
     }
 

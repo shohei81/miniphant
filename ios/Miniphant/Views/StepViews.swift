@@ -106,6 +106,8 @@ struct StepSheet: View {
     /// The one it is in: the session's, or a subagent's.
     let conversation: String
     let step: ChatMessage
+    /// The page it is opened on.
+    let from: Screen
     @Environment(\.dismiss) private var dismiss
     @Environment(\.agentWaits) private var waits
     @ViewState private var detail: StepDetail?
@@ -132,7 +134,7 @@ struct StepSheet: View {
                     if let ids = step.step?.subagents, !ids.isEmpty {
                         StartedSubagents(ids: ids, subagents: open.subagents) {
                             dismiss()
-                            model.path.append(.subagent(open.ref, id: $0))
+                            model.open(.subagent(open.ref, id: $0), from: from)
                         }
                         .watchesSubagents(of: session, open, model)
                     }
@@ -295,25 +297,25 @@ struct ExecutionPage: View {
     let session: Session
     let open: OpenSession
     let chat: ChatLog
-    @ViewState private var filter = StepFilter.all
-    @ViewState private var opened: OpenedStep?
+    @Bindable var state: ExecutionState
     @Environment(\.agentWaits) private var waits
 
     var body: some View {
         let running = chat.messages.filter { $0.role == .action && !$0.done }
         let turns = ExecutionTurn.grouping(
-            chat.messages.filter { $0.done || $0.role != .action }, by: filter)
-        RowList(rows: rows(running: running, turns)) { row in
+            chat.messages.filter { $0.done || $0.role != .action }, by: state.filter)
+        RowList(rows: rows(running: running, turns), place: state.place) { row in
             content(of: row).padding(.top, spaceAbove(row))
         }
         .page(
             String(localized: "Execution"),
             detail: "\(session.name) · \(stepCount(chat.messages))"
         )
-        .sheet(item: $opened) { opened in
+        .sheet(item: $state.opened) { opened in
             if let step = chat.messages.first(where: { $0.seq == opened.id }) {
                 StepSheet(
-                    model: model, session: session, open: open, conversation: session.id, step: step
+                    model: model, session: session, open: open, conversation: session.id, step: step,
+                    from: .execution(open.ref)
                 )
             }
         }
@@ -325,14 +327,15 @@ struct ExecutionPage: View {
             HStack(spacing: Space.x6) {
                 ForEach(StepFilter.shown, id: \.self) { filter in
                     Chip(
-                        label: filter.title, symbol: filter.symbol, selected: self.filter == filter
+                        label: filter.title, symbol: filter.symbol, selected: state.filter == filter
                     ) {
-                        self.filter = filter
+                        state.filter = filter
                     }
                 }
+                let filter = state.filter
                 let other = !StepFilter.shown.contains(filter)
                 Menu {
-                    Picker("More kinds", selection: $filter) {
+                    Picker("More kinds", selection: $state.filter) {
                         ForEach(StepFilter.more, id: \.self) { filter in
                             if let symbol = filter.symbol {
                                 Label {
@@ -355,12 +358,12 @@ struct ExecutionPage: View {
             }
         }
         .scrollClipDisabled()
-        .sensoryFeedback(.selection, trigger: filter)
+        .sensoryFeedback(.selection, trigger: state.filter)
     }
 
     private func now(_ step: ChatMessage) -> some View {
         Button {
-            opened = OpenedStep(id: step.seq)
+            state.opened = OpenedStep(id: step.seq)
         } label: {
             VStack(alignment: .leading, spacing: Space.x4) {
                 HStack(spacing: Space.x10) {
@@ -451,7 +454,7 @@ struct ExecutionPage: View {
         case .nothing: nothing
         case .turn(let turn): heading(turn)
         // Under each other their lines are one.
-        case .step(let step, _): Timeline(steps: [step]) { opened = OpenedStep(id: $0.seq) }
+        case .step(let step, _): Timeline(steps: [step]) { state.opened = OpenedStep(id: $0.seq) }
         }
     }
 
@@ -459,10 +462,10 @@ struct ExecutionPage: View {
     private var nothing: some View {
         if chat.loaded {
             VStack(alignment: .leading, spacing: Space.x20) {
-                Text(filter == .all ? "No steps" : "No steps of this kind")
+                Text(state.filter == .all ? "No steps" : "No steps of this kind")
                     .type(.control).foregroundStyle(Theme.secondary)
-                if filter != .all {
-                    Button("Show all steps") { filter = .all }.buttonStyle(.smallPill)
+                if state.filter != .all {
+                    Button("Show all steps") { state.filter = .all }.buttonStyle(.smallPill)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

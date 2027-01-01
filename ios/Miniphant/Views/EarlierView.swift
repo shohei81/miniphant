@@ -44,7 +44,8 @@ struct EarlierView: View {
             FieldBox(placeholder: "Search", text: $query, searches: true)
                 .padding(.horizontal, Space.x16)
                 .padding(.vertical, Space.x8)
-            RowList(rows: rows(titled, words, listing)) { content(of: $0) }
+                .measured(Size.form + 2 * Space.x16)
+            RowList(rows: rows(titled, words, listing), most: Size.form) { content(of: $0) }
         }
         .page(String(localized: "Earlier conversations"))
         .task(id: listing) { await read(listing) }

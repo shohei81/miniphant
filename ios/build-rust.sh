@@ -10,9 +10,20 @@
 # without Xcode, but crates/mphant-client's TLS (rustls on aws-lc-rs)
 # compiles C, and cc-rs asks xcrun for the iphoneos and iphonesimulator SDKs
 # to do that; with the Command Line Tools alone it stops there.
+#
+#   ios/build-rust.sh [--device]    with --device for devices alone
 set -eu
 
 targets="aarch64-apple-ios aarch64-apple-ios-sim"
+sdks="iphoneos iphonesimulator"
+case "${1:-}" in
+"") ;;
+--device) targets=aarch64-apple-ios sdks=iphoneos ;;
+*)
+    echo "usage: ios/build-rust.sh [--device]" >&2
+    exit 2
+    ;;
+esac
 # Keep in step with deploymentTarget in project.yml.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
@@ -27,7 +38,7 @@ repo=$(dirname "$here")
 target_dir=$cargo_target
 generated=$here/Generated
 
-for sdk in iphoneos iphonesimulator; do
+for sdk in $sdks; do
     xcrun --sdk "$sdk" --show-sdk-path >/dev/null 2>&1 || {
         echo "build-rust.sh: the $sdk SDK is missing. Install Xcode, then run" >&2
         echo "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" >&2
@@ -73,9 +84,10 @@ mv "$generated/bindgen/mphant_ffiFFI.modulemap" "$generated/include/module.modul
 mv "$generated/bindgen/mphant_ffiFFI.h" "$generated/headers/"
 rm -r "$generated/bindgen"
 
-xcodebuild -create-xcframework \
-    -library "$target_dir/aarch64-apple-ios/release/libmphant_ffi.a" -headers "$generated/headers" \
-    -library "$target_dir/aarch64-apple-ios-sim/release/libmphant_ffi.a" -headers "$generated/headers" \
-    -output "$generated/MphantFFI.xcframework"
+set --
+for target in $targets; do
+    set -- "$@" -library "$target_dir/$target/release/libmphant_ffi.a" -headers "$generated/headers"
+done
+xcodebuild -create-xcframework "$@" -output "$generated/MphantFFI.xcframework"
 rm -rf "$generated/headers"
 echo "Built $generated/MphantFFI.xcframework"

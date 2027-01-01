@@ -93,6 +93,11 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # In Japanese in Miniphant/InfoPlist.xcstrings.
         NSCameraUsageDescription: Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.
         NSFaceIDUsageDescription: Miniphant asks for Face ID to open the app when you lock it.
@@ -105,8 +110,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID)
-        # Phone first: iPhone only; an iPad runs it as an iPhone app.
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad.
+        TARGETED_DEVICE_FAMILY: "1,2"
   MiniphantTests:
     type: bundle.unit-test
     platform: iOS

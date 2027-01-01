@@ -8,6 +8,7 @@ struct SessionTerminalPage: View {
     let machine: HubSession
     let session: Session
     let open: OpenSession
+    let screen: Screen
     @ViewState private var dialogs = SessionDialogs()
     @Environment(\.ground) private var ground
 
@@ -24,7 +25,7 @@ struct SessionTerminalPage: View {
             }
             TerminalScreen(
                 live: live, preferences: model.preferences,
-                controls: machine.control, connected: machine.state == .connected)
+                keys: Keys(model: model, front: .screen(screen)), controls: machine.control, connected: machine.state == .connected)
         }
         .toolbar {
             HeaderItem(.topBarTrailing) {
@@ -45,7 +46,7 @@ struct SessionTerminalPage: View {
                 detail: [session.runs, live.state.map { "\($0.cols) × \($0.rows)" }]
                     .compactMap { $0 }.joined(separator: " · "))
         }
-        .sessionDialogs(dialogs) { model.path = [] }
+        .sessionDialogs(dialogs) { model.closed($0) }
         .showsLive(
             open, colors: ground.terminal, connected: machine.state == .connected,
             renewals: model.renewals[machine.id] ?? 0
@@ -71,7 +72,9 @@ struct SshTerminalPage: View {
     var body: some View {
         VStack(spacing: Space.x8) {
             TerminalScreen(
-                live: shell.live, preferences: preferences, controls: true, connected: true)
+                live: shell.live, preferences: preferences,
+                keys: Keys(model: model, front: .screen(.sshTerminal(shell))), controls: true,
+                connected: true)
             if shell.live.problem != nil {
                 Button("Open again") { opened += 1 }
                     .buttonStyle(.pill)
@@ -129,6 +132,7 @@ final class ScreenLight {
 struct TerminalScreen: View {
     let live: LiveTerminal
     @Bindable var preferences: Preferences
+    let keys: Keys
     let controls: Bool
     let connected: Bool
     @ViewState private var typing = false
@@ -176,6 +180,7 @@ struct TerminalScreen: View {
             }
         }
         .measuresTerminal(live, fontSize: preferences.terminalFontSize, room: $room)
+        .takesKeys(keys, has: typing) { typing = controls }
         .onAppear { ScreenLight.shared.keep(preferences.keepsScreenOn, for: id) }
         .onDisappear { ScreenLight.shared.keep(false, for: id) }
     }
@@ -241,9 +246,10 @@ private struct MeasuresTerminal: ViewModifier {
     let live: LiveTerminal
     let fontSize: CGFloat
     @Binding var room: CGSize
-
-    /// The row of keys under the terminal.
-    private static let below = Size.key + 2 * Space.x6
+    /// Nobody else shows it.
+    let counts: Bool
+    /// What is under the terminal.
+    let below: CGFloat
 
     func body(content: Content) -> some View {
         // As if no keyboard were in the way: showing it must not change the
@@ -258,13 +264,14 @@ private struct MeasuresTerminal: ViewModifier {
             .ignoresSafeArea(.keyboard)
         }
         .onChange(of: fontSize) { measured() }
+        .onChange(of: counts) { measured() }
     }
 
     private func measured() {
-        guard room.width > 0 else { return }
+        guard room.width > 0, counts else { return }
         let grid = TerminalGrid(cell: TerminalFont(size: fontSize).cell)
         let (cols, rows) = grid.fitting(
-            CGSize(width: room.width, height: room.height - Self.below))
+            CGSize(width: room.width, height: room.height - below))
         live.measured(ScreenSize(cols: cols, rows: rows))
     }
 }
@@ -300,10 +307,13 @@ private struct ShowsLive: ViewModifier {
 }
 
 extension View {
-    func measuresTerminal(_ live: LiveTerminal, fontSize: CGFloat, room: Binding<CGSize>)
-        -> some View
-    {
-        modifier(MeasuresTerminal(live: live, fontSize: fontSize, room: room))
+    func measuresTerminal(
+        _ live: LiveTerminal, fontSize: CGFloat, room: Binding<CGSize>, counts: Bool = true,
+        over below: CGFloat = Size.key + 2 * Space.x6
+    ) -> some View {
+        modifier(
+            MeasuresTerminal(
+                live: live, fontSize: fontSize, room: room, counts: counts, below: below))
     }
 
     func showsLive(

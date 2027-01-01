@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 import ImageIO
 import MphantFFI
 import Observation
@@ -170,6 +171,31 @@ final class Draft {
         send(attachment, to: machine, upload: upload)
     }
 
+    /// Attaches what was chosen, or says what to do when that cannot be.
+    func take(
+        _ result: Result<PickedFile, PickedFile.Failure>, named name: String,
+        to machine: HubSession
+    ) -> String? {
+        switch result {
+        case .success(let file): attach(file, to: machine.id, upload: machine.upload)
+        case .failure(.unreadable):
+            return String(localized: "Choose \(name) again. It could not be read.")
+        case .failure(.tooLarge):
+            return String(localized: "Choose a file of up to 32 MB. \(name) is larger.")
+        }
+        return nil
+    }
+
+    /// The same for what was dragged in, in its order.
+    func take(_ files: [DroppedFile], to machine: HubSession) async -> String? {
+        var problem: String?
+        for file in files {
+            let name = file.name ?? String(localized: "Photo") + " \(attachments.count + 1)"
+            problem = take(await file.read(name), named: name, to: machine) ?? problem
+        }
+        return problem
+    }
+
     /// Sends the file's bytes to the machine, again after a failure.
     func send(_ attachment: Attachment, to machine: UUID, upload: @escaping Upload) {
         guard let data = attachment.data else { return }
@@ -205,6 +231,13 @@ struct PickedFile: Sendable {
 
     enum Failure: Error {
         case unreadable, tooLarge
+    }
+
+    /// Under another name, with the ending it has.
+    func named(_ name: String) -> PickedFile {
+        let ending = (self.name as NSString).pathExtension
+        let hasIt = ending.isEmpty || (name as NSString).pathExtension.lowercased() == ending.lowercased()
+        return PickedFile(name: hasIt ? name : "\(name).\(ending)", data: data, picture: picture)
     }
 
     /// The largest file the hub takes (`MAX_TRANSFER_BYTES`).

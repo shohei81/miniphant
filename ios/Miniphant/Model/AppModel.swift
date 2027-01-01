@@ -23,14 +23,30 @@ final class AppModel {
     private var records: [UUID: MachineRecord] = [:]
 
     /// Which list is shown when nothing is open over it.
-    var page = HomePage.sessions
+    var page = HomePage.sessions {
+        didSet { if page != oldValue { list = SessionList() } }
+    }
+    private(set) var list = SessionList()
     /// What was opened over the lists.
     var path: [Screen] = [] {
         didSet {
             closeSessions()
             if !path.contains(where: \.startsSession) { carried = nil }
+            if let last = current { preferences.lastSession = last }
+            peeks = false
+            front = columns.inSight.last.map(Front.screen) ?? .list
         }
     }
+    /// The size of the app's window.
+    var window = CGSize.zero {
+        didSet { if columns.isOne || columns.fitsList { peeks = false } }
+    }
+    /// The list is over what took its room.
+    var peeks = false
+    /// Where an attached keyboard's keys go.
+    var front = Front.list
+    /// What takes the keyboard as soon as it is there.
+    var called: Front?
     /// True while the app is in front; set from the scene's phase.
     var active = true {
         didSet {
@@ -555,15 +571,17 @@ final class AppModel {
     }
 
     /// The page on which a machine is connected again, the way it was.
-    func connectAgain(_ machine: HubSession) {
-        path.append(ssh(of: machine) == nil ? .addMachine(machine.id) : .connectOverSsh(machine.id))
+    func connectAgain(_ machine: HubSession, from screen: Screen? = nil) {
+        open(
+            ssh(of: machine) == nil ? .addMachine(machine.id) : .connectOverSsh(machine.id),
+            from: screen)
     }
 
     /// `mphant://pair/…`, from the camera app or anywhere else. The page asks
     /// before it is taken.
     func open(_ url: URL) {
         invitation = url.absoluteString
-        path = [.addMachine(nil)]
+        open(.addMachine(nil))
     }
 
     private func append(_ machine: HubSession, record: MachineRecord) {
@@ -1016,7 +1034,9 @@ final class AppModel {
         }
         followed.formIntersection(path)
         let wanted = Set(path.compactMap(\.session))
-        for (ref, open) in opened where !wanted.contains(ref) {
+        for (ref, open) in opened {
+            open.forget(but: path)
+            guard !wanted.contains(ref) else { continue }
             open.close()
             opened[ref] = nil
         }
@@ -1033,11 +1053,55 @@ final class AppModel {
 
     // MARK: - Navigation
 
+    /// What stands side by side now.
+    var columns: Columns {
+        Columns(
+            path: path, window: window, listIsAway: preferences.listIsAway,
+            hasMachines: !machines.isEmpty)
+    }
+
+    /// The session that is open, with whatever was opened from it.
+    var current: SessionRef? { path.first(where: \.isSession)?.session }
+
+    /// Opens `screens` from `screen`, in place of what was opened from there
+    /// before; from the list, in place of everything.
+    func open(_ screens: Screen..., from screen: Screen? = nil) {
+        let path = path.opening(screens, from: screen)
+        // Beside the list a page is there without a movement.
+        var change = Transaction()
+        change.disablesAnimations = !columns.isOne && path.first != self.path.first
+        withTransaction(change) { self.path = path }
+    }
+
+    /// The session open last, once its machine has listed it, where nothing is
+    /// open and there is room for it beside the list.
+    var awaited: SessionRef? {
+        guard !columns.isOne, path.isEmpty, let last = preferences.lastSession,
+            let machine = machine(id: last.machine), !isOff(machine), session(last) != nil
+        else { return nil }
+        return last
+    }
+
+    /// The user has closed the session: where the one it stands beside is in
+    /// sight, too, that stays.
+    func closed(_ ref: SessionRef) {
+        path =
+            columns.isOne && path.last?.session == ref
+            ? [] : Array(path.prefix { $0.session != ref })
+        if preferences.lastSession == ref { preferences.lastSession = nil }
+    }
+
+    /// Puts the list away or brings it back; where there is no room for it, it
+    /// comes over what is open.
+    func toggleList() {
+        if columns.fitsList { preferences.listIsAway.toggle() } else { peeks.toggle() }
+    }
+
     /// Shows a session just started, in place of the screen it was started
     /// from.
     func sessionOpened(_ session: String, on machine: HubSession) {
         if let carried { move(carried, to: session, on: machine) }
-        path = [.session(SessionRef(machine: machine.id, session: session))]
+        open(.session(SessionRef(machine: machine.id, session: session)))
     }
 
     /// Shows the terminal an agent is set up in, over the page it was asked
@@ -1086,15 +1150,22 @@ final class AppModel {
             shells[ref] = shell
             preferences.shells = shells
         }
-        if path.last != .session(ref) { path.append(.session(ref)) }
-        path.append(.session(SessionRef(machine: machine.id, session: shell)))
+        let beside = Screen.session(SessionRef(machine: machine.id, session: shell))
+        if path.contains(.session(ref)) {
+            open(beside, from: .session(ref))
+        } else {
+            open(.session(ref), beside)
+        }
     }
 
     /// What the user has in front of them, so they are not notified about
     /// it as well.
     private var inFront: Set<NotificationTarget> {
-        guard active, let ref = path.last?.session else { return [] }
-        return [.session(machine: ref.machine, session: ref.session)]
+        guard active else { return [] }
+        return Set(
+            columns.inSight.compactMap(\.session).map {
+                .session(machine: $0.machine, session: $0.session)
+            })
     }
 
     /// Runs when the screen in front may have changed.
@@ -1224,7 +1295,7 @@ final class AppModel {
             plan { $0.opened(id) }
             guard case .session(let machine, let session) = target else { return }
             let ref = SessionRef(machine: machine, session: session)
-            path = [.session(ref)]
+            open(.session(ref))
             // Then only the agent's own screen has it.
             if response == .showAll, asked[ref]?.cut == true { path.append(.terminal(ref)) }
         case .answer(let index, let words):

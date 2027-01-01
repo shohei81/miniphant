@@ -16,6 +16,10 @@ struct RowList<Row: Identifiable, Content: View>: View where Row.ID: Sendable {
     var found: Row.ID?
     /// Around all of the rows.
     var margins = UIEdgeInsets(top: 0, left: Space.x16, bottom: Space.x24, right: Space.x16)
+    /// How wide the rows get in a window with columns, in the middle.
+    var most = CGFloat.infinity
+    /// Where one is in it, for when its page is made anew in another column.
+    var place: RowPlace?
     var dismissesKeyboard = UIScrollView.KeyboardDismissMode.onDrag
     @ViewBuilder let content: (Row) -> Content
 
@@ -32,7 +36,10 @@ struct RowList<Row: Identifiable, Content: View>: View where Row.ID: Sendable {
 
         func updateUIView(_ view: RowsView, context: Context) {
             view.keepsEnd = list.keepsEnd
+            view.place = list.place
             view.rowLayout.margins = list.margins
+            view.rowLayout.most =
+                context.environment.column?.isWide == true ? list.most : .infinity
             view.keyboardDismissMode = list.dismissesKeyboard
             context.coordinator.refreshes(with: context.environment.refresh)
             context.coordinator.show(list.rows, in: context.environment, list.content)
@@ -147,10 +154,25 @@ final class RowsView: UICollectionView {
     let rowLayout = RowLayout()
     var keepsEnd = false
     private var isAtEnd = true
-    /// The heights of the rows and of the room for them.
-    private var settled = CGSize.zero
+    /// Where one is, for the list that is made in this one's place.
+    var place: RowPlace?
+    /// Whether it is still to go to where the list before it was left.
+    private var resumes = true
+    private var held: Held?
+    /// The size of the rows and of the room for them.
+    private var settled = (content: CGSize.zero, room: CGSize.zero)
     /// As near as counts as the end.
     private static let near: CGFloat = 24
+
+    /// What is read while the width changes, which may take several steps. The
+    /// system moves the rows then, too, in steps of its own.
+    private struct Held {
+        /// `nil` is the end.
+        let row: AnyHashable?
+        /// How much of it is above.
+        let part: CGFloat
+        let until = CACurrentMediaTime() + 0.5
+    }
 
     init() {
         super.init(frame: .zero, collectionViewLayout: rowLayout)
@@ -173,32 +195,66 @@ final class RowsView: UICollectionView {
     }
 
     override func layoutSubviews() {
-        if rowLayout.width != bounds.width { turned() }
-        super.layoutSubviews()
-        rowLayout.first = rowLayout.row(endingAfter: contentOffset.y)
-        let now = CGSize(width: contentSize.height, height: bounds.height)
-        guard now != settled else {
-            isAtEnd = end - contentOffset.y <= Self.near
-            return
+        if rowLayout.width != bounds.width {
+            if rowLayout.width > 0 { held = reading.map { Held(row: $0.row, part: $0.part) } }
+            rowLayout.width = bounds.width
         }
-        settled = now
-        // Under a finger it stays where that is.
-        if keepsEnd, isAtEnd, !isTracking { contentOffset.y = end }
+        super.layoutSubviews()
+        guard bounds.height > 0 else { return }
+        resume()
+        if isTracking { held = nil }
+        if let held {
+            UIView.performWithoutAnimation { stay(at: held) }
+            // Only now: while an edge is dragged the app may stand still.
+            if CACurrentMediaTime() > held.until { self.held = nil }
+        }
+        rowLayout.first = rowLayout.row(endingAfter: contentOffset.y)
+        let now = (content: contentSize, room: bounds.size)
+        if now == settled {
+            isAtEnd = end - contentOffset.y <= Self.near
+        } else {
+            settled = now
+            // Under a finger it stays where that is.
+            if keepsEnd, isAtEnd, !isTracking { contentOffset.y = end }
+        }
+        if let place, !resumes, let reading { (place.row, place.read) = reading }
     }
 
-    /// Of another width, every row has another height: the first one in sight is
-    /// read on at as much of it.
-    private func turned() {
+    /// The first row in sight and how much of it is above; no row at the end of
+    /// a list that keeps that in sight.
+    private var reading: (row: AnyHashable?, part: CGFloat)? {
+        if let held { return (held.row, held.part) }
+        if keepsEnd, isAtEnd { return (nil, 0) }
         let first = rowLayout.first
-        let before = rowLayout.frame(of: first)
-        rowLayout.width = bounds.width
-        guard !(keepsEnd && isAtEnd), let before, let top = rowLayout.frame(of: first)?.minY
-        else { return }
-        let read = (contentOffset.y - before.minY) / before.height
-        contentOffset.y = top
-        super.layoutSubviews()
-        guard let now = rowLayout.frame(of: first) else { return }
-        contentOffset.y = max(min(now.minY + read * now.height, end), start)
+        guard let frame = rowLayout.frame(of: first), frame.height > 0 else { return nil }
+        return (rowLayout.ids[first], (contentOffset.y - frame.minY) / frame.height)
+    }
+
+    private func stay(at held: Held) {
+        guard let row = held.row else {
+            isAtEnd = true
+            return contentOffset.y = end
+        }
+        guard let index = rowLayout.ids.firstIndex(of: row) else { return }
+        isAtEnd = false
+        // How high it and the rows after it are is known once they were there.
+        for _ in 0..<4 {
+            guard let frame = rowLayout.frame(of: index) else { return }
+            rowLayout.first = index
+            let there = max(min(frame.minY + held.part * frame.height, end), start)
+            if abs(contentOffset.y - there) < 0.5 { return }
+            contentOffset.y = there
+            super.layoutSubviews()
+        }
+    }
+
+    /// Goes back to where the list before this one was left, once that row is
+    /// there; not when the user has moved on meanwhile.
+    private func resume() {
+        guard resumes, !isTracking, let row = place?.row else { return resumes = false }
+        guard rowLayout.ids.contains(row), let read = place?.read else { return }
+        resumes = false
+        held = Held(row: row, part: read)
     }
 
     /// Changes the rows; the first one in sight stays where it is, unless the
@@ -217,6 +273,7 @@ final class RowsView: UICollectionView {
     }
 
     func bringToMiddle(_ index: Int) {
+        held = nil
         isAtEnd = false
         rowLayout.first = index
         // How high the rows around it are is known once they were there.
@@ -236,13 +293,14 @@ final class RowLayout: UICollectionViewLayout {
     var margins = UIEdgeInsets.zero {
         didSet { if margins != oldValue { arrange() } }
     }
-    var width: CGFloat = 0 {
-        didSet {
-            guard width != oldValue else { return }
-            heights = [:]
-            arrange()
-        }
+    /// How wide the rows get.
+    var most = CGFloat.infinity {
+        didSet { if most != oldValue { arrange() } }
     }
+    var width: CGFloat = 0 {
+        didSet { if width != oldValue { arrange() } }
+    }
+    /// As they were last, maybe in another width: nearer than a guess.
     private var heights: [AnyHashable: CGFloat] = [:]
     /// Where each row begins, and where the last one ends.
     private var tops: [CGFloat] = [0]
@@ -274,10 +332,10 @@ final class RowLayout: UICollectionViewLayout {
 
     func frame(of index: Int) -> CGRect? {
         guard ids.indices.contains(index) else { return nil }
+        let row = min(max(width - margins.left - margins.right, 0), most)
         return CGRect(
-            x: margins.left, y: tops[index],
-            width: max(width - margins.left - margins.right, 0),
-            height: tops[index + 1] - tops[index])
+            x: margins.left + (width - margins.left - margins.right - row) / 2, y: tops[index],
+            width: row, height: tops[index + 1] - tops[index])
     }
 
     override var collectionViewContentSize: CGSize {

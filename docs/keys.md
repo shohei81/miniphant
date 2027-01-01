@@ -15,6 +15,11 @@ If you used Miniphant before there was a choice, you have Vim's as ever.
 
 ## The standard keyboard
 
+An iPad and an iPhone with a keyboard have the Mac's keys for what they can do, in the
+menu bar and on the list that `⌘` shows while it is held: `⌘N`, `⌥⌘N`, `⌘K`, `⌘J`, `⌘F`,
+`⌘P`, `⇧⌘G`, `⌘E`, `⌃⌘S`, `⌘[`, `⌘,`, `⌘W`, `⌥⌘←` `⌥⌘→` from column to column and `⌥⌘↑` `⌥⌘↓`
+from session to session. `Return` there is as *Conversation* in Settings has it.
+
 Letters are always text: no letter runs anything, wherever you are. What the app
 does has the keys other apps use for it, and the menu and *All commands* have
 everything there is. These are all the keys; `F1` lists them in the app. The last

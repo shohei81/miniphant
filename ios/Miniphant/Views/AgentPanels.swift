@@ -70,6 +70,11 @@ struct AgentSheet: View {
     @Binding var typing: Bool
     let touched: () -> Void
     let close: () -> Void
+    @ViewState private var room = CGSize.zero
+
+    /// On an iPad it is a window over the page, and the terminal is as large as
+    /// that; on a phone it covers the page, whose size the terminal has.
+    static var hasOwnSize: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     /// The header and the row of keys.
     private static let around: CGFloat =
@@ -85,6 +90,8 @@ struct AgentSheet: View {
                 touched: touched
             )
             .allowsHitTesting(controls)
+            .measuresTerminal(
+                live, fontSize: fontSize, room: $room, counts: Self.hasOwnSize, over: 0)
             Hairline()
             KeyRow(live: live, keys: keys, touched: touched)
                 .disabled(!controls)
@@ -104,8 +111,14 @@ struct AgentSheet: View {
         let detents: Set<PresentationDetent>
         @Environment(\.palette) private var palette
 
+        /// As wide as the system has it: a terminal needs that.
+        @ViewBuilder
+        private func sized(_ content: Content) -> some View {
+            if #available(iOS 18.0, *) { content.presentationSizing(.page) } else { content }
+        }
+
         func body(content: Content) -> some View {
-            content.sheetPage(detents: detents)
+            sized(content).sheetPage(detents: detents)
                 .presentationBackground(Color(hex: palette.background))
         }
     }

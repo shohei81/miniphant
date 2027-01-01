@@ -217,6 +217,7 @@ struct EmptyPage<Actions: View>: View {
         }
         .padding(.horizontal, Space.x16)
         .padding(.bottom, 40)
+        .measured(Size.alone)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -478,6 +479,7 @@ struct CardButtonStyle: ButtonStyle {
         configuration.label
             .opacity(enabled ? 1 : 0.5)
             .background(configuration.isPressed ? Theme.fillPressed : Theme.clear)
+            .answersPointer(RoundedRectangle(cornerRadius: Radius.field))
     }
 }
 
@@ -497,6 +499,7 @@ struct RowStyle: ButtonStyle {
             )
             .opacity(enabled ? 1 : 0.5)
             .contentShape(Rectangle())
+            .answersPointer(RoundedRectangle(cornerRadius: Radius.field))
     }
 }
 
@@ -510,6 +513,7 @@ struct CardPage<Content: View>: View {
                 .padding(.horizontal, Space.x16)
                 .padding(.top, Space.x8)
                 .padding(.bottom, Space.x24)
+                .measured(Size.form + 2 * Space.x16)
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -559,6 +563,7 @@ struct PillStyle: ButtonStyle {
                 in: RoundedRectangle(cornerRadius: Radius.field)
             )
             .contentShape(RoundedRectangle(cornerRadius: Radius.field))
+            .answersPointer(RoundedRectangle(cornerRadius: Radius.field))
     }
 
     private var foreground: Theme.Token {
@@ -617,6 +622,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) { IconSpot(symbol: symbol, size: size) }
             .buttonStyle(.plain)
+            .answersPointer(Circle())
             .accessibilityLabel(label)
     }
 }
@@ -704,6 +710,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) { ChipLabel(label: label, symbol: symbol, selected: selected) }
             .buttonStyle(.plain)
+            .answersPointer(Capsule())
     }
 }
 
@@ -715,6 +722,7 @@ struct FieldBox: View {
     var searches = false
     /// It came up to be written into.
     var takesKeyboard = false
+    var keys: Keys?
     var submit: () -> Void = {}
     @FocusState private var focused: Bool
 
@@ -731,6 +739,7 @@ struct FieldBox: View {
                 .onSubmit(submit)
                 .focused($focused)
                 .onAppear { if takesKeyboard { focused = true } }
+                .takesKeys(keys, has: focused) { focused = true }
             if searches, !text.isEmpty {
                 Button {
                     text = ""
@@ -826,11 +835,74 @@ struct Counts: View {
     }
 }
 
-/// A full-width hairline.
+/// A hairline over the full width, or the full height.
 struct Hairline: View {
+    var vertical = false
+
     var body: some View {
-        Rectangle().fill(Theme.line).frame(height: Size.hairline)
+        Rectangle().fill(Theme.line)
+            .frame(width: vertical ? Size.hairline : nil, height: vertical ? nil : Size.hairline)
     }
+}
+
+/// Where a page stands, and the app it belongs to.
+struct Column: Equatable {
+    let place: Columns.Place
+    let model: AppModel
+
+    static func == (one: Column, other: Column) -> Bool { one.place == other.place }
+
+    /// Whether the page has room at its sides.
+    var isWide: Bool { place != .only }
+}
+
+private struct ColumnKey: EnvironmentKey {
+    static let defaultValue: Column? = nil
+}
+
+extension EnvironmentValues {
+    /// `nil` in the lists.
+    var column: Column? {
+        get { self[ColumnKey.self] }
+        set { self[ColumnKey.self] = newValue }
+    }
+}
+
+private struct Measured: ViewModifier {
+    let most: CGFloat
+    @Environment(\.column) private var column
+
+    func body(content: Content) -> some View {
+        let most = column?.isWide == true ? most : nil
+        content.frame(maxWidth: most).frame(maxWidth: most == nil ? nil : .infinity)
+    }
+}
+
+extension View {
+    /// Asks before something that cannot be undone. On an iPad the question
+    /// points at the button or row it came from (`at`), on a phone it belongs to
+    /// the page: each place has it, and one of the two shows it.
+    @ViewBuilder
+    func asks<Answers: View, Message: View>(
+        _ title: LocalizedStringKey, isPresented: Binding<Bool>, at control: Bool,
+        @ViewBuilder answers: () -> Answers, @ViewBuilder message: () -> Message
+    ) -> some View {
+        if control == (UIDevice.current.userInterfaceIdiom == .pad) {
+            confirmationDialog(
+                title, isPresented: isPresented, titleVisibility: .visible, actions: answers,
+                message: message)
+        } else {
+            self
+        }
+    }
+
+    /// Under a pointer it is lit as the system's buttons are.
+    func answersPointer(_ shape: some Shape) -> some View {
+        contentShape(.hoverEffect, shape).hoverEffect(.highlight)
+    }
+
+    /// No wider than `most` and in the middle, in a window with columns.
+    func measured(_ most: CGFloat) -> some View { modifier(Measured(most: most)) }
 }
 
 /// The arrow back to where the page came from, or the cross that leaves it.
@@ -841,15 +913,20 @@ struct BackButton: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Capsules { IconButton(symbol, "Back") { if let goBack { goBack() } else { dismiss() } } }
+        IconButton(symbol, "Back") { if let goBack { goBack() } else { dismiss() } }
     }
 }
 
 /// The app's own arrow in place of the system's switches the swipe from the
 /// edge off with it; this switches it on again.
 private struct SwipesBack: UIViewControllerRepresentable {
+    /// Of its column.
+    let isFirst: Bool
+
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.isFirst = isFirst
+    }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         override func viewDidAppear(_ animated: Bool) {
@@ -857,9 +934,11 @@ private struct SwipesBack: UIViewControllerRepresentable {
             navigationController?.interactivePopGestureRecognizer?.delegate = self
         }
 
+        var isFirst = false
+
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             // On the first page there is nowhere to go, and trying hangs.
-            (navigationController?.viewControllers.count ?? 0) > 1
+            !isFirst && (navigationController?.viewControllers.count ?? 0) > 1
         }
 
         /// Not only once nothing below wants the touch any more.
@@ -876,20 +955,48 @@ private struct Page<Title: View>: ViewModifier {
     let goBack: (() -> Void)?
     let title: Title
     @Environment(\.palette) private var palette
+    @Environment(\.column) private var column
+
+    private var isFirst: Bool {
+        switch column?.place {
+        case .main(let isFirst), .beside(let isFirst): isFirst
+        case .only, nil: false
+        }
+    }
 
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Rectangle().fill(Theme.background).ignoresSafeArea() }
-            .background { SwipesBack().frame(width: 0, height: 0).accessibilityHidden(true) }
+            .background {
+                SwipesBack(isFirst: isFirst).frame(width: 0, height: 0).accessibilityHidden(true)
+            }
             .toolbarBackground(Color(hex: palette.background), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden()
             .toolbar {
-                if let back { HeaderItem(.topBarLeading) { BackButton(symbol: back, goBack: goBack) } }
+                if let back { HeaderItem(.topBarLeading) { leading(back) } }
                 ToolbarItem(placement: .principal) { title }
             }
+    }
+
+    /// The first page of a column came from nowhere: it has the button of the
+    /// list, and beside a session the cross that closes the column.
+    @ViewBuilder
+    private func leading(_ back: Symbol) -> some View {
+        switch (column?.place, column?.model) {
+        case (.main, let model?):
+            Capsules {
+                ListButton(model: model)
+                if !isFirst || back == .x || goBack != nil {
+                    BackButton(symbol: back, goBack: goBack)
+                }
+            }
+        case (.beside(isFirst: true), let model?):
+            Capsules { IconButton(.x, "Close") { model.closeBeside() } }
+        default: Capsules { BackButton(symbol: back, goBack: goBack) }
+        }
     }
 }
 
@@ -955,7 +1062,9 @@ struct HeaderItem<Content: View>: ToolbarContent {
 extension View {
     /// A menu's label as it is drawn, without the room and the tint a button
     /// of the system's puts around it.
-    func plainMenu() -> some View { menuStyle(.button).buttonStyle(.plain) }
+    func plainMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).answersPointer(Capsule())
+    }
 }
 
 /// The one thing a page is for, at its bottom, where a thumb is.
@@ -969,6 +1078,7 @@ struct BottomButton<Label: View>: View {
             .buttonStyle(.pill(kind))
             .padding(.horizontal, Space.x16)
             .padding(.vertical, Space.x8)
+            .measured(Size.form + 2 * Space.x16)
             .background(Theme.background)
     }
 }

@@ -73,6 +73,7 @@ enum Symbol: String, CaseIterable, Sendable {
     case monitor
     case monitorSmartphone = "monitor-smartphone"
     case palette
+    case panelLeft = "panel-left"
     case paperclip
     case pencil
     case pin

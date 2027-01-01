@@ -7,12 +7,9 @@ import SwiftUI
 struct DiffView: View {
     let machine: HubSession
     let session: Session
-    @ViewState private var turn: UInt32?
+    let state: ChangesState
     @ViewState private var changes: Changes?
     @ViewState private var failure: String?
-    @ViewState private var folded: Set<String> = []
-    /// The file that is read whole.
-    @ViewState private var opened: String?
 
     /// Read again when another turn is chosen, and when the agent stops.
     private struct Request: Equatable {
@@ -24,23 +21,23 @@ struct DiffView: View {
     var body: some View {
         VStack(spacing: 0) {
             bar
-            RowList(rows: rows, margins: .zero) { row(of: $0) }
+            RowList(rows: rows, margins: .zero, place: state.place) { row(of: $0) }
                 .refreshable { await load() }
         }
         .task(
             id: Request(
-                turn: turn, working: session.status == .working,
+                turn: state.turn, working: session.status == .working,
                 connected: machine.state == .connected)
         ) { await load() }
         .page(String(localized: "Changes"), detail: detail)
         .sheet(
             isPresented: Binding {
-                opened != nil
+                state.opened != nil
             } set: {
-                if !$0 { opened = nil }
+                if !$0 { state.opened = nil }
             }
         ) {
-            if let opened { WholeFileSheet(machine: machine, session: session, path: opened) }
+            if let opened = state.opened { WholeFileSheet(machine: machine, session: session, path: opened) }
         }
     }
 
@@ -48,7 +45,7 @@ struct DiffView: View {
         if let failure { return [.failure(failure)] }
         guard let changes else { return [.loading] }
         if changes.files.isEmpty { return [.nothing] }
-        return changes.files.flatMap { DiffRow.rows(of: $0, folded: folded.contains($0.path)) }
+        return changes.files.flatMap { DiffRow.rows(of: $0, folded: state.folded.contains($0.path)) }
     }
 
     @ViewBuilder
@@ -58,8 +55,8 @@ struct DiffView: View {
         case .nothing: EmptyLine(text: "No changes")
         case .loading: LoadingLine(text: "Reading the changes").padding(Space.x16)
         case .file(let file):
-            FileHeader(file: file, folded: folded.contains(file.path)) {
-                folded.formSymmetricDifference([file.path])
+            FileHeader(file: file, folded: state.folded.contains(file.path)) {
+                state.folded.formSymmetricDifference([file.path])
             }
         case .binary: EmptyLine(text: "A binary file")
         case .hunk(let file, let hunk):
@@ -74,7 +71,7 @@ struct DiffView: View {
             // Long lines wrap: a phone is too narrow to cut them.
             DiffLineView(line: file.hunks[hunk].lines[line])
         case .more(let file):
-            Button("Open the file: it has more changes") { opened = file.path }
+            Button("Open the file: it has more changes") { state.opened = file.path }
                 .buttonStyle(.smallPill)
                 .padding(.horizontal, Space.x16)
                 .padding(.vertical, Space.x8)
@@ -88,14 +85,14 @@ struct DiffView: View {
     private var bar: some View {
         HStack(spacing: Space.x8) {
             Menu {
-                Button("Working tree") { turn = nil }
+                Button("Working tree") { state.turn = nil }
                 ForEach((changes?.turns ?? []).reversed(), id: \.number) { turn in
-                    Button(Self.label(of: turn)) { self.turn = turn.number }
+                    Button(Self.label(of: turn)) { state.turn = turn.number }
                 }
             } label: {
                 ChipLabel(
-                    label: label, symbol: turn == nil ? .fileDiff : .messageSquare,
-                    leads: .chevronDown, selected: turn != nil)
+                    label: label, symbol: state.turn == nil ? .fileDiff : .messageSquare,
+                    leads: .chevronDown, selected: state.turn != nil)
             }
             .plainMenu()
             Spacer(minLength: 0)
@@ -110,7 +107,7 @@ struct DiffView: View {
     }
 
     private var label: String {
-        guard let turn else { return String(localized: "Working tree") }
+        guard let turn = state.turn else { return String(localized: "Working tree") }
         return changes?.turns.first { $0.number == turn }.map(Self.label(of:)) ?? "\(turn)"
     }
 
@@ -124,7 +121,7 @@ struct DiffView: View {
 
     private func load() async {
         do {
-            changes = try await machine.changes(session: session.id, turn: turn)
+            changes = try await machine.changes(session: session.id, turn: state.turn)
             failure = nil
         } catch {
             if !Task.isCancelled { failure = error.userMessage }
