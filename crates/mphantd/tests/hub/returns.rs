@@ -929,6 +929,110 @@ fn every_list_has(d: &Device, all: &[String]) {
     }
 }
 
+/// The host has the number of the next terminal from a file, and fails as long as
+/// that makes no sense: no session is to blame for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_the_host_fails_to_open_is_tried_again() {
+    let home = Home::new("host-fails");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (one, _) = open_and_say(&home, &mut laptop, "one").await;
+    let (two, _) = open_and_say(&home, &mut laptop, "two").await;
+    let all = [one, two];
+    until_written(&home, |now| of(now, &all[1])["said"] == true).await;
+    cut_power(&home, hub).await;
+    let place = home.0.join("terminals/next");
+    let numbers = fs::read(&place).unwrap();
+    fs::write(&place, "none").unwrap();
+
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    until_written(&home, |now| now["round"]["tries"] == 1).await;
+    sleep(Duration::from_secs(2)).await;
+    fs::write(&place, numbers).unwrap();
+    let back = |d: &Device| all.iter().all(|id| is_back(d, id));
+    laptop.until("both to be back", back).await;
+    until_written(&home, |now| now["report"].is_null()).await;
+    laptop.ask(Command::StartOptions).await;
+    every_list_has(&laptop, &all);
+    assert!(returned(&laptop).is_empty());
+}
+
+/// What asks the host to open one breaks off a moment before the hub hears that the
+/// host is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_opens_as_the_host_goes_comes_with_the_next_one() {
+    let home = Home::new("host-goes");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut all = Vec::new();
+    for n in 0..3 {
+        all.push(open_and_say(&home, &mut laptop, &format!("p{n}")).await.0);
+    }
+    until_written(&home, |now| of(now, &all[2])["said"] == true).await;
+    cut_power(&home, hub).await;
+
+    // The host waits with the first two as long as nobody writes there.
+    let place = home.0.join("terminals/next");
+    let kept = home.0.join("terminals/kept");
+    fs::rename(&place, &kept).unwrap();
+    let made = Program::new("mkfifo").arg(&place).status();
+    assert!(made.unwrap().success());
+    let hub = Hub::start(&home).await;
+    let mut writes = fs::OpenOptions::new();
+    // Fails until the host reads.
+    writes.write(true).custom_flags(libc::O_NONBLOCK);
+    let mut asked = writes.open(&place);
+    while asked.is_err() {
+        sleep(Duration::from_millis(5)).await;
+        asked = writes.open(&place);
+    }
+    let host = all_of_host(&home).await[0];
+    // From here on nobody answers who is asked for the third.
+    let socket = home.0.join("terminals/host.sock");
+    fs::remove_file(&socket).unwrap();
+    let nobody = tokio::net::UnixListener::bind(&socket).unwrap();
+    let numbers = fs::read(&kept).unwrap();
+    fs::rename(&kept, &place).unwrap();
+    asked.unwrap().write_all(&numbers).unwrap();
+    let (asks, _) = timeout(WAIT, nobody.accept()).await.unwrap().unwrap();
+    drop(asks);
+    sleep(Duration::from_millis(300)).await;
+    drop(nobody);
+    kill(&[host]);
+
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    until_written(&home, |now| now["round"]["tries"] == 2).await;
+    let back = |d: &Device| all.iter().all(|id| is_back(d, id));
+    laptop.until("all to be back", back).await;
+    until_written(&home, |now| now["report"].is_null()).await;
+    laptop.ask(Command::StartOptions).await;
+    every_list_has(&laptop, &all);
+    assert!(returned(&laptop).is_empty());
+}
+
+/// What an agent kept cannot be read for a moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_is_not_found_at_once_is_looked_for_again() {
+    let home = Home::new("looks-again");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (one, _) = open_and_say(&home, &mut laptop, "one").await;
+    until_written(&home, |now| of(now, &one)["said"] == true).await;
+    cut_power(&home, hub).await;
+    let projects = home.user().join(".claude/projects");
+    let hidden = home.user().join("hidden");
+    fs::rename(&projects, &hidden).unwrap();
+
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    until_written(&home, |now| now["round"]["tries"] == 1).await;
+    sleep(Duration::from_secs(2)).await;
+    let _ = fs::remove_dir_all(&projects);
+    fs::rename(&hidden, &projects).unwrap();
+    laptop.until("it to be back", |d| is_back(d, &one)).await;
+}
+
 /// The host is still about to open two of them for the hub that was killed, as the
 /// next one asks for the same.
 #[tokio::test(flavor = "multi_thread")]

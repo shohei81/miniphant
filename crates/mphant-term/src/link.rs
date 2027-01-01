@@ -237,11 +237,6 @@ impl Host {
         self.pid
     }
 
-    /// Whether the connection is lost.
-    pub fn is_lost(&self) -> bool {
-        self.orders.is_closed()
-    }
-
     /// Opens a terminal and returns its id: one that was never used before,
     /// unless it was asked for [`again`](Open::again).
     /// Does not wait for the hub to take events.
