@@ -89,7 +89,8 @@ struct ComposerView: View {
             MessageField(
                 text: $draft.text, focused: $focused, returnSends: model.preferences.returnSends,
                 send: { if canSend { send() } },
-                pastePictures: { pictures in Task { await attach(pictures) } }
+                pastePictures: { pictures in Task { await attach(pictures) } },
+                takeFiles: { files in Task { failure = await draft.take(files, to: machine) } }
             )
             .overlay(alignment: .topLeading) {
                 if draft.text.isEmpty {

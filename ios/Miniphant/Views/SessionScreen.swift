@@ -398,6 +398,9 @@ private struct ConversationPage: View {
                 .measured(Size.conversation + 2 * Space.x16)
             }
         }
+        .takesFiles(when: machine.control && connected) { files in
+            Task { draft.problem = await draft.take(files, to: machine) }
+        }
         .toolbar {
             HeaderItem(.topBarTrailing) {
                 Capsules {

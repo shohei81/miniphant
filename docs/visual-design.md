@@ -992,3 +992,5 @@ from the size of the app's window in points (Android: dp), never from the kind o
   beside it is *Cancel*.
 - **A pointer** lights a button or a row as it does the system's own. **Keys** are those of
   [the standard keyboard](keys.md#the-standard-keyboard), in the system's menus.
+- **Dragged in**, a picture or a file goes into the message. While it is over the
+  conversation that has a line of 2 in `accent`, radius 16, 4 inside its edge.
