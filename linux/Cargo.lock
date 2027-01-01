@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "miniphant-linux"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "async-channel",
  "getrandom 0.4.4",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-client"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-desk"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "mphant-client",
  "mphant-protocol",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-protocol"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-render"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "imagesize",
  "ratex-font",
@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-term"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "alacritty_terminal",
  "unicode-width",
