@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -125,6 +126,14 @@ fun Conversation(
         snapshotFlow { list.layoutInfo.visibleItemsInfo.none { it.key == message } }.first { it }
         focus.clearFocus()
         held = null
+    }
+    // What is under the messages would hold the list at its end: it is told where
+    // the message stands before it is laid out with what is new.
+    DisposableEffect(messages.lastOrNull()?.seq, below) {
+        val item = held?.let { message -> list.layoutInfo.visibleItemsInfo.find { it.key == message } }
+        val at = messages.indexOfLast { it.seq.toLong() == held }
+        if (item != null && at >= 0 && !list.isScrollInProgress) list.requestScrollToItem(below + messages.lastIndex - at, -item.offset)
+        onDispose {}
     }
     val query = search.looking
     LaunchedEffect(messages.lastOrNull(), below, moved) {
@@ -234,7 +243,7 @@ fun Conversation(
             }
             val fold = folds[at]
             val grows = remember { message.role == ChatRole.AGENT && !message.done }
-            Column((if (grows) Modifier.clipToBounds().then(GrowsDown(list, below + index)) else Modifier).padding(top = gap)) {
+            Column((if (grows) Modifier.clipToBounds().then(GrowsDown(list, below + index, stays = held != null)) else Modifier).padding(top = gap)) {
                 if (fold == null) {
                     Message(message, highlight = highlight)
                 } else {
