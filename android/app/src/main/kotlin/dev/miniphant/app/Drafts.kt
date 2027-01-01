@@ -451,12 +451,12 @@ class Drafts(
         return named ?: uri.lastPathSegment ?: context.getString(R.string.photo_name)
     }
 
-    /** Where the camera app puts the next photo; photos taken before are gone once they were sent. */
-    fun photoFile(): File {
+    /** Where the camera app puts the next photo, or the picture [name] of a page goes; those taken before are gone once they were sent. */
+    fun photoFile(name: String = "photo-${System.currentTimeMillis()}.jpg"): File {
         val folder = File(context.cacheDir, "photos").apply { mkdirs() }
         val old = System.currentTimeMillis() - DAY_MILLIS
         folder.listFiles()?.filter { it.lastModified() < old }?.forEach(File::delete)
-        return File(folder, "photo-${System.currentTimeMillis()}.jpg")
+        return File(folder, name)
     }
 
     private companion object {

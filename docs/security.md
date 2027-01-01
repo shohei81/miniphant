@@ -40,7 +40,8 @@ meanwhile:
 
 - **On a Mac and on Linux** your own programs, as at the machine the page comes from.
   Other users of the computer are turned away.
-- **On Android** nobody: it is a proxy with a password that only the app knows.
+- **On Android** nobody: it is a proxy with a password that only the app knows. It closes ten
+  minutes after the page was last seen at the latest.
 - **On an iPhone** other apps, if they run while Miniphant is in front. The system seldom
   lets them, and tells nobody which app it is that connects. They see what the program
   shows to anybody at the machine; the files of a session need a key, which they do not

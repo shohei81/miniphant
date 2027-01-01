@@ -1,14 +1,11 @@
 package dev.miniphant.app
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import androidx.core.net.toUri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,10 +63,4 @@ fun Context.openTailscale() {
 }
 
 /** Opens its page in the store, or on the web for a phone without one. */
-fun Context.getTailscale() {
-    try {
-        startActivity(Intent(Intent.ACTION_VIEW, "market://details?id=$TAILSCALE_APP".toUri()))
-    } catch (_: ActivityNotFoundException) {
-        startActivity(Intent(Intent.ACTION_VIEW, "https://tailscale.com/download/android".toUri()))
-    }
-}
+fun Context.getTailscale() = openStore(TAILSCALE_APP, web = "https://tailscale.com/download/android")

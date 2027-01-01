@@ -883,6 +883,19 @@ answer block by block, as what has no room on the screen is not read with the re
 is told what it does not come to by itself: what an agent asks, that one finished and
 how its answer begins, and what was answered. A swipe and a drag are actions of the row.
 
+**Pages.** What a program of the machine serves, and the session's HTML files. A link or an
+address in a text opens one, as does the list under *Pages* in the menu (`globe`): what is
+typed there, a port, an address or a path, then what is served for this session, for others,
+and the files. On one column it covers the conversation. From 640 by 480 on it stands beside
+it, each a half with a hairline between. Its header is thin: `x`, the title with the
+address under it, *Reload* (`refresh-cw`), *Tell the agent* (`message-square`) and the menu:
+back, forward, *As on a computer* (`monitor`, 1280 wide), the address to copy, a file's source.
+While it loads, a line of 2 in `secondary` grows on the header's hairline. The system's back goes back
+in the page, then closes it. *Tell the agent* puts its picture, what is selected in it and its
+address into the composer and opens the keyboard; the page waits as a chip over the
+composer, as does whatever else is served for the session: `globe` (14) and the title, 13 in
+`secondary`, on the fill, 32 tall in a row of 48.
+
 **Subagents.** While some are at work, the conversation's foot has a row with `bot` and
 how many, which leads to them; so does the menu, after Execution. Their page is a tree,
 each under the one that started it and 16 further in, those at work first: a spinner,

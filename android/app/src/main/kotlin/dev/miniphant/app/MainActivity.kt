@@ -9,6 +9,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +27,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.miniphant.app.ui.App
 import dev.miniphant.app.ui.LocalLocked
 import dev.miniphant.app.ui.LockScreen
@@ -40,6 +43,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     /** What a notification or a link asked for, until the UI has gone there. */
     private var requested by mutableStateOf<Request?>(null)
+
+    /** Lives on when Android makes the activity anew, as on a phone that is unfolded. */
+    private val page by viewModels<OpenPage> { viewModelFactory { initializer { OpenPage(application as MiniphantApp) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -102,7 +108,7 @@ class MainActivity : ComponentActivity() {
                     val shownDark = Theme.colors.dark
                     LaunchedEffect(shownDark, background) { dress(shownDark, background.toArgb()) }
                     CompositionLocalProvider(LocalLocked provides locked) {
-                        App(app, requested, onRequestShown = { requested = null })
+                        App(app, page, requested, onRequestShown = { requested = null })
                     }
                     if (locked) LockScreen(app.lock)
                     LaunchedEffect(locked) { veil(locked) }

@@ -100,7 +100,9 @@ import dev.miniphant.app.Markdown.Inline
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.decodePicture
+import dev.miniphant.app.isPage
 import dev.miniphant.app.isPicture
+import dev.miniphant.app.ownPort
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -140,7 +142,8 @@ val LocalFiles = staticCompositionLocalOf { Files { null } }
  * Shows Markdown as plain text on the background, in [style]. Headings are
  * heavier, code is monospace in a bordered card with a language label and
  * copy button, links are accent-underlined. Tables scroll sideways;
- * formulas, SVG and images are drawn. Links open in the browser.
+ * formulas, SVG and images are drawn. Links open in the browser, those to
+ * the session's machine and its HTML files as pages of the app.
  */
 @Composable
 fun MarkdownText(
@@ -293,7 +296,7 @@ private fun CodeBlock(block: Block.Code, highlight: Highlight?, modifier: Modifi
         }
         val body = @Composable {
             Text(
-                highlighted(AnnotatedString(block.text), highlight),
+                highlighted(linked(AnnotatedString(block.text)), highlight),
                 Modifier
                     .horizontalScroll(rememberScrollState())
                     .padding(start = Theme.space.x12, end = Theme.space.x12, bottom = Theme.space.x10),
@@ -389,7 +392,8 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, modifier: Modifier = 
     // Until it is set, and when it cannot be, a formula stands as it is written.
     val written = remember(inlines) { formulasIn(inlines) }
     val formulas = written.mapNotNull { formula -> rememberFormula(formula.latex, false, size, color)?.let { formula to it } }.toMap()
-    val text = remember(inlines, formulas, code, accent, highlight == null) { styled(inlines, code, accent, formulas.keys, exact = highlight != null) }
+    val links = LocalPageLinks.current
+    val text = remember(inlines, formulas, code, accent, links, highlight == null) { styled(inlines, Look(code, accent, formulas.keys, links, exact = highlight != null)) }
     val drawn = formulas.entries.associate { (formula, drawing) ->
         formula.latex to InlineTextContent(
             // As tall as it stands above the line of the text; what hangs below it is drawn into the space between lines.
@@ -613,6 +617,12 @@ private fun Drawn(
 @Composable
 fun Picture(url: String, alt: String, modifier: Modifier = Modifier) {
     val files = LocalFiles.current
+    val links = LocalPageLinks.current
+    val served = links?.of(url).takeIf { ownPort(url) != null }
+    if (links != null && served != null) {
+        PillButton(stringResource(R.string.open_named, alt.ifBlank { served.short }), onClick = { links.open(served) }, modifier, small = true)
+        return
+    }
     // Loading one from the network tells its server that this was read, so it is loaded only when asked for.
     val host = remember(url) { url.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }?.let { it.toUri().host } }
     var asked by rememberSaveable(url) { mutableStateOf(false) }
@@ -702,7 +712,7 @@ fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             bars.isAppearanceLightNavigationBars = !dark
         }
         CompositionLocalProvider(LocalDensity provides density) {
-            Box(Modifier.fillMaxSize().background(Theme.colors.background)) { content() }
+            Box(Modifier.fillMaxSize().background(Theme.colors.background)) { OverPages(onDismiss, content) }
         }
     }
 }
@@ -757,36 +767,51 @@ private const val DRAWN = "\uFFFD"
 /** What a search finds of [inlines]: the words, not the formulas. */
 private fun shown(inlines: List<Inline>): String = Markdown.plain(inlines.filter { it !is Inline.Formula })
 
-/** [exact] leaves code as it is written, for a search to be found in it. */
-private fun styled(inlines: List<Inline>, code: Color, accent: Color, drawn: Set<Inline.Formula>, exact: Boolean): AnnotatedString =
-    buildAnnotatedString { append(inlines, code, accent, drawn, exact) }
+/** How words are written: [drawn] are the formulas there is a drawing of; [exact] leaves code as it is written, for a search to be found in it. */
+private class Look(val code: Color, val accent: Color, val drawn: Set<Inline.Formula>, val links: PageLinks?, val exact: Boolean) {
+    val link = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
 
-private fun AnnotatedString.Builder.append(inlines: List<Inline>, code: Color, accent: Color, drawn: Set<Inline.Formula>, exact: Boolean) {
+    /** Inside of a link, which has no other in it. */
+    fun inLink() = Look(code, accent, drawn, links = null, exact)
+}
+
+private fun styled(inlines: List<Inline>, look: Look): AnnotatedString = buildAnnotatedString { append(inlines, look) }
+
+private fun AnnotatedString.Builder.append(inlines: List<Inline>, look: Look) {
+    val mono = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.86.em, background = look.code)
+    val links = look.links
     for (inline in inlines) {
         when (inline) {
-            is Inline.Text -> append(inline.text)
+            is Inline.Text -> append(if (links == null) AnnotatedString(inline.text) else linked(AnnotatedString(inline.text), links, look.link, files = true))
 
-            is Inline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.86.em, background = code)) {
-                append(if (exact) inline.text else breakingInText(inline.text))
+            is Inline.Code -> {
+                val words = if (look.exact) inline.text else breakingInText(inline.text)
+                val page = links?.ofCode(inline.text)
+                withStyle(mono) {
+                    if (links == null || page == null) append(words) else withLink(links.link(inline.text, page, look.link)) { append(words) }
+                }
             }
 
-            is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline.children, code, accent, drawn, exact) }
+            is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline.children, look) }
 
-            is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline.children, code, accent, drawn, exact) }
+            is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline.children, look) }
 
-            is Inline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                append(inline.children, code, accent, drawn, exact)
-            }
+            is Inline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inline.children, look) }
 
             is Inline.Link -> {
-                val link = TextLinkStyles(SpanStyle(color = accent, textDecoration = TextDecoration.Underline))
-                withLink(LinkAnnotation.Url(inline.url, link)) { append(inline.children, code, accent, drawn, exact) }
+                val page = links?.of(inline.url)
+                when {
+                    links != null && page != null -> withLink(links.link(inline.url, page, look.link)) { append(inline.children, look.inLink()) }
+                    // A file that is no page here is only named.
+                    isPage(inline.url) && "://" !in inline.url -> append(inline.children, look)
+                    else -> withLink(LinkAnnotation.Url(inline.url, TextLinkStyles(look.link))) { append(inline.children, look.inLink()) }
+                }
             }
 
-            is Inline.Formula -> if (inline in drawn) {
+            is Inline.Formula -> if (inline in look.drawn) {
                 appendInlineContent(inline.latex, DRAWN)
             } else {
-                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.86.em, background = code)) { append(inline.latex) }
+                withStyle(mono) { append(inline.latex) }
             }
 
             // Only where it cannot stand on its own, such as in a table.

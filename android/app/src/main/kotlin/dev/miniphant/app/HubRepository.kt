@@ -28,6 +28,7 @@ import uniffi.mphant_ffi.Conversation
 import uniffi.mphant_ffi.DeviceAdded
 import uniffi.mphant_ffi.DeviceInfo
 import uniffi.mphant_ffi.Diagnosis
+import uniffi.mphant_ffi.DoorWay
 import uniffi.mphant_ffi.EnrollException
 import uniffi.mphant_ffi.Enrolled
 import uniffi.mphant_ffi.FileText
@@ -49,6 +50,8 @@ import uniffi.mphant_ffi.MachineUsage
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.OwnDevice
+import uniffi.mphant_ffi.Page
+import uniffi.mphant_ffi.PageDoor
 import uniffi.mphant_ffi.PromptListener
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Route
@@ -633,6 +636,14 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun download(session: SessionKey, path: String): ByteArray =
         hub(session.machineId).download(session.sessionId, path)
+
+    /** What programs serve as web pages on the machine, for [session] alone or all of it. The machine asks each for its title, so ask only for what is on show. */
+    @Throws(HubException::class)
+    suspend fun pages(machineId: String, session: String?): List<Page> = hub(machineId).pages(session)
+
+    /** The way from this phone's web view to the machine's pages. It is open until the result is destroyed. */
+    @Throws(HubException::class)
+    fun pageDoor(machineId: String): PageDoor = hub(machineId).pageDoor(DoorWay.PROXY)
 
     /** Puts a file on the machine for an agent to read and returns where it is there. */
     @Throws(HubException::class)

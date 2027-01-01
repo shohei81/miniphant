@@ -723,4 +723,27 @@
     <string name="anywhere_try_body">Leave this page open for a moment.</string>
     <string name="anywhere_step_done">Done</string>
     <string name="anywhere_done">Leave Tailscale on here and there: %1$s works from anywhere now.</string>
+
+    <!-- Pages: what programs of the machine serve as web pages, and HTML files. -->
+    <string name="pages">Pages</string>
+    <string name="pages_search">Search, or type a port or an address</string>
+    <string name="pages_others">Other pages</string>
+    <string name="pages_none">Ask the agent to show its page: it appears here.</string>
+    <string name="page_reload">Reload</string>
+    <string name="page_tell">Tell the agent</string>
+    <string name="page_forward">Forward</string>
+    <string name="page_computer">As on a computer</string>
+    <string name="page_copy">Copy the address</string>
+    <string name="page_silent">Nothing answers at %1$s.</string>
+    <string name="page_ask_start">Ask the agent to start it</string>
+    <!-- Written into the text field, for the agent. -->
+    <string name="page_start_words">Start the server for %1$s again.</string>
+    <string name="page_stopped">Load it again? The page stopped.</string>
+    <string name="page_update_machine">Update Miniphant on %1$s to open this page here.</string>
+    <string name="page_update_shower">Update %1$s to open pages here.</string>
+    <!-- Over what a script of the page at this address says or asks. -->
+    <string name="page_says">%1$s says</string>
+    <string name="page_yes">OK</string>
+    <!-- The page at this address asks for a name and a password. -->
+    <string name="page_sign_in">Sign in to %1$s</string>
 </resources>

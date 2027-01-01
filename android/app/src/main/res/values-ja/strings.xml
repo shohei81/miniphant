@@ -708,4 +708,27 @@
     <string name="anywhere_try_body">このページを少しの間開いたままにしてください。</string>
     <string name="anywhere_step_done">完了</string>
     <string name="anywhere_done">両方でTailscaleをオンのままにしてください。どこからでも%1$sを使えます。</string>
+
+    <!-- Pages: what programs of the machine serve as web pages, and HTML files. -->
+    <string name="pages">ページ</string>
+    <string name="pages_search">検索、またはポートやアドレスを入力</string>
+    <string name="pages_others">ほかのページ</string>
+    <string name="pages_none">エージェントに「ページを表示して」と頼むと、ここに出ます。</string>
+    <string name="page_reload">再読み込み</string>
+    <string name="page_tell">エージェントに伝える</string>
+    <string name="page_forward">進む</string>
+    <string name="page_computer">パソコンの幅で表示</string>
+    <string name="page_copy">アドレスをコピー</string>
+    <string name="page_silent">%1$s から応答がありません。</string>
+    <string name="page_ask_start">エージェントに起動を頼む</string>
+    <!-- Written into the text field, for the agent. -->
+    <string name="page_start_words">%1$s のサーバーをもう一度起動して。</string>
+    <string name="page_stopped">もう一度読み込みますか？ページが停止しました。</string>
+    <string name="page_update_machine">%1$sのMiniphantを更新すると、このページをここで開けます。</string>
+    <string name="page_update_shower">%1$sを更新すると、ページをここで開けます。</string>
+    <!-- Over what a script of the page at this address says or asks. -->
+    <string name="page_says">%1$s からのメッセージ</string>
+    <string name="page_yes">OK</string>
+    <!-- The page at this address asks for a name and a password. -->
+    <string name="page_sign_in">%1$s にサインイン</string>
 </resources>

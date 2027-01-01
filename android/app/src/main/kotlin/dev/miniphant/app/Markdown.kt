@@ -345,7 +345,8 @@ object Markdown {
                     }
 
                     c == 'h' && !wordBefore && url.matchesAt(text, at) -> {
-                        val address = url.matchAt(text, at)!!.value
+                        // One of the machine itself ends where Japanese goes on without a space.
+                        val address = addressAt(text, at) ?: url.matchAt(text, at)!!.value
                         flush()
                         out += Inline.Link(listOf(Inline.Text(address)), address)
                         at += address.length
@@ -406,6 +407,7 @@ object Markdown {
         /** The `[text](address)` that opens at [at], or its text alone where it leads to a file, and the index after it. */
         private fun link(text: String, at: Int): Pair<List<Inline>, Int>? {
             val (label, address, end) = target(text, at) ?: return null
+            if (isPage(address)) return listOf(Inline.Link(inline(label), address)) to end
             if (address.isNotEmpty() && scheme.find(address) == null) return inline(label) to end
             // Nothing but ordinary web and mail links is made tappable.
             if (!address.startsWith("https://") && !address.startsWith("http://") && !address.startsWith("mailto:")) {

@@ -658,6 +658,17 @@ On Android nobody sees the terminal behind a conversation. It is made larger whe
 the hub could not read the agent in it, and has the phone's size only while a sheet
 shows it for something the user asked for or touched.
 
+On Android an address of the machine's loopback in a text, or an HTML file of the session's
+folder, opens as a page in a web view, whose way to the machine is a proxy with a
+password on this phone ([design.md](design.md#pages)). There is one page at a time, with one
+web view. It outlives a phone that is turned or unfolded. Out of sight it waits
+for ten minutes as it was left, with the way still open, then both end, and it loads again at the same
+address when it is seen again. When it is closed they end at once. Each machine
+has a store of its own for cookies, storage and service workers, which goes when the
+machine is removed; a web view too old for that keeps them for one machine at a time,
+and no service workers. A page of files loads again when the session's changes are told
+anew and when the agent ends its turn.
+
 **Execution** is the same conversation with the steps alone, under the message
 each turn began with: `<leader>ax` on the desktop, the newest last; on the
 phone in the session's menu, the newest first, with a filter by kind. It goes
