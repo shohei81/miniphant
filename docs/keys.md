@@ -94,7 +94,9 @@ the keyboard.
 
 ### In conversations, files and changes
 
-An arrow with Shift selects, one without leaves the selection.
+An arrow with Shift selects, one without leaves the selection. In a conversation on
+a Mac the mouse does: from any text to any other, also over several messages. Two clicks
+select a word, three a paragraph.
 
 | | On a Mac | On Linux | Command |
 | --- | --- | --- | --- |
@@ -532,7 +534,9 @@ one back. A click opens one in a window beside the conversation.
 
 ## Visual mode
 
-While something is selected, motions extend it and operators take it. Besides those:
+While something is selected, motions extend it and operators take it. In a conversation
+on a Mac the mouse selects, from any text to any other: `y` copies that as plain text, as
+`⌘C` does, `c` quotes it and `Esc` drops it. Besides those:
 
 | Keys | Command | |
 | --- | --- | --- |

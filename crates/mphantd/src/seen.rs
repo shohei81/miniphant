@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use mphant_protocol::ServerMessage;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
 use crate::Hub;
@@ -38,14 +39,17 @@ pub(crate) struct Notices {
     /// Seen, oldest first.
     seen: VecDeque<u64>,
     standing: Option<Standing>,
+    /// Marked when there is another one that stands: each connection takes it
+    /// itself ([`Hub::standing_for`]).
+    stands: watch::Sender<()>,
 }
 
-/// A notice that each device hears once, whenever it connects.
+/// A notice that each device hears, whenever it connects.
 struct Standing {
     id: u64,
     message: ServerMessage,
     until: Instant,
-    /// The digests of those that heard it.
+    /// The digests of those that heard it for sure ([`Hub::heard_returned`]).
     told: HashSet<String>,
     /// The sessions it names that nobody has looked at since. After the last of
     /// them it has been seen.
@@ -64,19 +68,21 @@ impl Notices {
             unseen: VecDeque::new(),
             seen: VecDeque::new(),
             standing: None,
+            stands: watch::Sender::new(()),
         }
     }
 
-    /// Keeps `message` for devices that connect later. A day later nobody hears it
-    /// any more.
-    fn stand(&mut self, message: ServerMessage, id: u64, unseen: Vec<String>, told: Vec<String>) {
+    /// Has each device hear `message` once, those that connect later as well. A day
+    /// later nobody hears it any more.
+    fn stand(&mut self, message: ServerMessage, id: u64, unseen: Vec<String>) {
         self.standing = Some(Standing {
             id,
             message,
             until: Instant::now() + STANDS,
-            told: told.into_iter().collect(),
+            told: HashSet::new(),
             unseen,
         });
+        self.stands.send_replace(());
     }
 
     /// Nobody needs to look at the sessions any more that `is_done` picks. Returns
@@ -207,18 +213,18 @@ impl Hub {
             body,
             returned: Some(returned),
         };
-        // Under the lock, so that no device hears it twice.
-        self.tell(&message);
-        let told = self.connected();
-        let is_told = told.iter().any(|device| *device != self.own.token_sha256);
-        notices.stand(message, id, sessions, told);
+        let before = self.terminals.tells_returned(id);
+        notices.stand(message, id, sessions);
         drop(notices);
-        if let Some(before) = self.terminals.tells_returned(id) {
+        if let Some(before) = before {
             self.replaced(before);
         }
-        if is_told {
-            self.terminals.told_returned();
-        }
+    }
+
+    /// Tells when there may be something new for [`Self::standing_for`].
+    pub(crate) fn stands(&self) -> watch::Receiver<()> {
+        let notices = self.notices.lock().expect("notices lock");
+        notices.stands.subscribe()
     }
 
     /// A notice, maybe of the hub before this one, says nothing any more that counts.
@@ -241,18 +247,39 @@ impl Hub {
         }
     }
 
-    /// What a device that connects now has not heard yet of sessions that came back.
-    pub(crate) fn standing_for(&self, device: &str) -> Option<ServerMessage> {
-        let message = {
-            let mut notices = self.notices.lock().expect("notices lock");
-            let standing = notices.standing.as_mut()?;
-            let is_new = standing.told.insert(device.to_owned());
-            is_new.then(|| standing.message.clone())?
-        };
-        if device != self.own.token_sha256 {
-            self.terminals.told_returned();
+    /// What a connection of `device` is to hear now of sessions that came back, with
+    /// the number of the notice. `last` is the one this connection was given before.
+    /// One that `arrives` hears nothing that its device heard already; all that are
+    /// there as the notice comes hear it, as one of them may be about to end.
+    pub(crate) fn standing_for(
+        &self,
+        device: &str,
+        arrives: bool,
+        last: &mut Option<u64>,
+    ) -> Option<(u64, ServerMessage)> {
+        let notices = self.notices.lock().expect("notices lock");
+        let standing = notices.standing.as_ref()?;
+        if last.replace(standing.id) == Some(standing.id)
+            || arrives && standing.told.contains(device)
+        {
+            return None;
         }
-        Some(message)
+        Some((standing.id, standing.message.clone()))
+    }
+
+    /// The device answered after it was given the notice, so that it heard it. One
+    /// whose connection was dead or ended at once did not.
+    pub(crate) fn heard_returned(&self, device: &str, notice: u64) {
+        {
+            let mut notices = self.notices.lock().expect("notices lock");
+            let standing = notices.standing.as_mut();
+            if let Some(standing) = standing.filter(|standing| standing.id == notice) {
+                standing.told.insert(device.to_owned());
+            }
+        }
+        if device != self.own.token_sha256 {
+            self.terminals.told_returned(notice);
+        }
     }
 
     fn looked(&self, is_done: impl Fn(&str) -> bool) {

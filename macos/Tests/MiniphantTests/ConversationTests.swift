@@ -10,6 +10,7 @@ import Testing
 private final class Talk {
     @Observable final class Said {
         var entries: [Entry] = []
+        var sent: [DeskOutgoing] = []
         var move: DeskModel.ConversationMove?
         var cursor = ConversationCursor()
         var composer: CGFloat = 60
@@ -18,6 +19,8 @@ private final class Talk {
 
     private struct Shown: View {
         let said: Said
+        let selection: TalkSelection
+        let selected: (String, UInt64) -> Void
         let scrolled: (UInt64) -> Void
         let arrival: () -> UInt64?
         let picture: (String) async -> Data?
@@ -25,9 +28,10 @@ private final class Talk {
         var body: some View {
             VStack(spacing: 0) {
                 ConversationColumn(
-                    entries: said.entries, cursor: said.cursor, move: said.move,
+                    entries: said.entries, sent: said.sent, cursor: said.cursor, move: said.move,
+                    talk: selection,
                     actions: ConversationActions(
-                        click: { _ in }, scrolled: scrolled, arrival: arrival,
+                        click: { _ in }, selected: selected, scrolled: scrolled, arrival: arrival,
                         detail: { _ in nil }, picture: picture)
                 )
                 .of(said.session)
@@ -38,6 +42,9 @@ private final class Talk {
     }
 
     let said = Said()
+    let selection = TalkSelection()
+    /// What the desk was told is selected.
+    private(set) var selected: [String] = []
     /// What the desk was told is in the middle.
     private(set) var middle: UInt64?
     /// Where the next conversation is to begin.
@@ -61,7 +68,10 @@ private final class Talk {
             backing: .buffered, defer: true)
         add(count)
         let host = NSHostingView(
-            rootView: Shown(said: said) { [weak self] in
+            rootView: Shown(said: said, selection: selection) { [weak self] text, _ in
+                self?.selected.append(text)
+                self?.said.cursor.selects = true
+            } scrolled: { [weak self] in
                 self?.middle = $0
             } arrival: { [weak self] in
                 defer { self?.arrival = nil }
@@ -144,6 +154,49 @@ private final class Talk {
         } else {
             said.cursor.opened = [step]
         }
+    }
+
+    /// The text on show with these words in it, and where they are in the window.
+    func find(_ words: String) throws -> (view: ProseView, frame: CGRect) {
+        func all(in view: NSView) -> [ProseView] {
+            (view as? ProseView).map { [$0] } ?? view.subviews.flatMap(all)
+        }
+        let all = all(in: view)
+        let view = try #require(
+            all.first { $0.styled.string == words }
+                ?? all.first { $0.styled.string.contains(words) })
+        let range = (view.styled.string as NSString).range(of: words)
+        return (view, view.convert(try #require(view.frames(of: range).first), to: nil))
+    }
+
+    /// Presses the button on a point of the window, drags to others, and lets go.
+    func drag(_ points: [CGPoint], clicks: Int = 1, _ flags: NSEvent.ModifierFlags = []) throws {
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: clicks, pressure: 1))
+        }
+        window.sendEvent(try event(.leftMouseDown, points[0]))
+        for point in points.dropFirst() {
+            window.sendEvent(try event(.leftMouseDragged, point))
+        }
+        window.sendEvent(try event(.leftMouseUp, points.last!))
+    }
+
+    /// From before some words to behind others.
+    func select(_ from: String, to: String) throws {
+        let (start, end) = (try find(from).frame, try find(to).frame)
+        try drag([
+            CGPoint(x: start.minX + 1, y: start.midY), CGPoint(x: end.midX, y: end.midY),
+            CGPoint(x: end.maxX - 1, y: end.midY),
+        ])
     }
 
     /// Everything on show, as it is drawn.
@@ -257,7 +310,8 @@ extension String {
     talk.said.move = .init(goal: .reveal(230), count: 1)
     try await talk.rest()
     talk.scroll(to: talk.offset)
-    #expect(talk.middle.map { (225...235).contains($0) } == true, "\(String(describing: talk.middle))")
+    #expect(
+        talk.middle.map { (225...235).contains($0) } == true, "\(String(describing: talk.middle))")
 
     talk.said.move = .init(goal: .by(.top), count: 2)
     try await talk.rest()
@@ -320,24 +374,197 @@ extension String {
     #expect(talk.read == ["one a.png", "one a.png", "another a.png"])
 }
 
-/// Someone may be selecting it, and an answer grows many times a second.
+private let reply = """
+    # 調査の結果
+
+    原因は `placeKeyboard()` の**順番**です。
+
+    - 一つ目 with words
+      - 入れ子
+    1. 最初
+
+    | 名前 | 値 |
+    | --- | --- |
+    | alpha | 一 |
+
+    ```swift
+    let a = 1
+    let b = 2
+    ```
+
+    数式 $a_1$ を含む文。
+
+    $$
+    b_2
+    $$
+
+    最後です。
+    """
+
 @MainActor
-@Test func aParagraphIsLeftAloneWhileTheNextIsWritten() async throws {
-    func find(in view: NSView) -> NSTextView? {
-        view as? NSTextView ?? view.subviews.lazy.compactMap(find).first
-    }
+@Test func aDragSelectsFromAnyTextOfAConversationToAnyOther() async throws {
     let talk = try await Talk(0)
+    talk.say(reply)
+    try await talk.rest()
+    try talk.select("調査", to: "最後")
+    #expect(
+        talk.selected == [
+            """
+            調査の結果
+
+            原因は placeKeyboard() の順番です。
+
+            • 一つ目 with words
+              • 入れ子
+            1. 最初
+
+            名前\t値
+            alpha\t一
+
+            let a = 1
+            let b = 2
+
+            数式 $a_1$ を含む文。
+
+            $$b_2$$
+
+            最後
+            """
+        ])
+    // Upwards, inside one text, and on to the next message.
+    try talk.select("alpha", to: "順番")
+    #expect(
+        talk.selected.last
+            == "です。\n\n• 一つ目 with words\n  • 入れ子\n1. 最初\n\n名前\t値")
+    try talk.select("with", to: "words")
+    #expect(talk.selected.last == "with words")
+    talk.say("もう一つ。")
+    try await talk.rest()
+    try talk.select("最後", to: "もう")
+    #expect(talk.selected.last == "最後です。\n\nもう")
+    // What is on its way has a key, which may be any number.
+    talk.said.sent = [
+        DeskOutgoing(key: .max, text: "送信中", files: [], waits: false),
+        DeskOutgoing(key: 1, text: "次も", files: [], waits: false),
+    ]
+    try await talk.rest()
+    try talk.select("もう", to: "次も")
+    #expect(talk.selected.last == "もう一つ。\n\n送信中\n\n次も")
+}
+
+/// Left of the lines, right of them, between them, above and below: from the
+/// nearest place in a text on.
+@MainActor
+@Test func aDragMayBeginBesideTheTexts() async throws {
+    let talk = try await Talk(0)
+    let all = "First line.\n\nSecond line.\n\nThird line."
+    talk.say(all)
+    try await talk.rest()
+    let (first, second) = (try talk.find("First line.").frame, try talk.find("Second line.").frame)
+    let third = try talk.find("Third line.").frame
+    for left in [5, 20, 60, first.minX - 2] {
+        try talk.drag([
+            CGPoint(x: first.minX - left, y: first.midY), CGPoint(x: second.midX, y: second.midY),
+            CGPoint(x: second.maxX + 100, y: second.midY),
+        ])
+        #expect(talk.selected.last == "First line.\n\nSecond line.", "\(left) left of it")
+        talk.selection.clear()
+    }
+    try talk.drag([
+        CGPoint(x: 895, y: second.midY), CGPoint(x: 700, y: first.midY),
+        CGPoint(x: first.minX - 40, y: first.midY),
+    ])
+    #expect(talk.selected.last == "First line.\n\nSecond line.")
+    // The window's coordinates go upwards.
+    let (above, below) = (CGPoint(x: 5, y: first.maxY + 60), CGPoint(x: 890, y: third.minY - 6))
+    let between = CGPoint(x: 5, y: second.midY)
+    try talk.drag([above, between, below])
+    #expect(talk.selected.last == all)
+    try talk.drag([below, between, above])
+    #expect(talk.selected.last == all)
+    let count = talk.selected.count
+    try talk.drag([above])
+    #expect(talk.selected.count == count && !talk.selection.isTracking)
+}
+
+@MainActor
+@Test func twoClicksTakeAWordAndThreeATextAndOneTakesNothing() async throws {
+    let talk = try await Talk(0)
+    talk.say("Some words here.\n\nAnd more of them.")
+    try await talk.rest()
+    let words = try talk.find("words").frame
+    let at = CGPoint(x: words.midX, y: words.midY)
+    try talk.drag([at], clicks: 2)
+    #expect(talk.selected.last == "words")
+    let more = try talk.find("more").frame
+    try talk.drag([at, CGPoint(x: more.midX, y: more.midY)], clicks: 2)
+    #expect(talk.selected.last == "words here.\n\nAnd more")
+    try talk.drag([at], clicks: 3)
+    #expect(talk.selected.last == "Some words here.")
+    try talk.drag([CGPoint(x: more.midX, y: more.midY)], .shift)
+    #expect(talk.selected.last?.hasPrefix("Some words here.\n\nAnd ") == true)
+    let count = talk.selected.count
+    try talk.drag([at])
+    #expect(talk.selected.count == count && talk.selection.range == nil)
+}
+
+/// An answer grows many times a second.
+@MainActor
+@Test func whatIsSelectedStaysWhileMoreIsWritten() async throws {
+    let talk = try await Talk(0)
+    talk.add(60, text: 1)
     let text = "So $a_1$ holds, see [it](b.c).\n\n"
     talk.say(text + "Then")
-    try await talk.until { find(in: talk.view) != nil }
-    let paragraph = try #require(find(in: talk.view))
-    paragraph.setSelectedRange(NSRange(location: 0, length: 4))
+    try await talk.rest()
+    let paragraph = try talk.find("holds").view
+    try talk.select("So", to: "holds")
+    let range = try #require(talk.selection.range)
     for word in ["Then we", "Then we take $b_2$", "Then we take $b_2$ too.\n\n- One"] {
         talk.say(text + word, more: true)
         try await talk.rest()
     }
-    #expect(find(in: talk.view) === paragraph)
-    #expect(paragraph.selectedRange() == NSRange(location: 0, length: 4))
+    let place = try talk.find("holds").frame
+    talk.add(60, text: 1)
+    try await talk.rest()
+    #expect(try talk.find("holds").view === paragraph)
+    #expect(try talk.find("holds").frame == place, "it does not go away as more is said")
+    #expect(talk.selection.range == range && talk.selection.text == "So $a_1$ holds")
+    #expect(talk.below > 100)
+    // The desk copied it, or the user pressed Esc.
+    talk.said.cursor.selects = false
+    try await talk.rest()
+    #expect(talk.selection.range == nil)
+    #expect(abs(talk.below) < 1, "the end is followed again")
+    talk.add(60, text: 1)
+    try await talk.rest()
+    #expect(abs(talk.below) < 1)
+}
+
+@MainActor
+@Test func aTextAndItsLinksAreThereForVoiceOver() async throws {
+    let talk = try await Talk(0)
+    talk.say("# Title\n\nSee [the page](https://a.b) and $x$.")
+    try await talk.rest()
+    let title = try talk.find("Title").view
+    #expect(title.accessibilityRole()?.rawValue == "AXHeading")
+    let text = try talk.find("See").view
+    #expect(text.accessibilityValue() as? String == "See the page and $x$.")
+    weak var link = text.accessibilityChildren()?.first as? NSAccessibilityElement
+    #expect(link?.accessibilityLabel() == "the page")
+}
+
+/// The numbers the texts are drawn with are those they are copied by.
+@MainActor
+@Test func theTextsOfAMessageAreCountedAsTheyAreDrawn() async throws {
+    let talk = try await Talk(0)
+    talk.say(reply)
+    try await talk.rest()
+    let texts = Markdown.texts(of: Markdown.document(reply), seq: 0)
+    for (index, text) in texts.enumerated() {
+        let words = text.text().string
+        guard !words.contains("$$"), !words.contains("\u{FFFC}") else { continue }
+        #expect(try talk.find(words).view.part == .init(seq: 0, index: index), "\(words)")
+    }
 }
 
 /// `count`: more than a window shows, and less.

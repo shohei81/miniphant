@@ -296,6 +296,14 @@ impl Desk {
             "read.search" => self.ask_search(false),
             "read.search_back" => self.ask_search(true),
             "read.next_match" | "read.previous_match" => self.match_again(command, count, out),
+            "read.copy" | "read.copy_line" if self.pane().selected.is_some() => {
+                let text = self.pane().selected.clone().unwrap_or_default();
+                // As in Vim, `y` ends it; elsewhere it stays.
+                if self.is_vim() {
+                    self.pane_mut().selected = None;
+                }
+                self.copy(text, out);
+            }
             "read.copy" | "read.copy_line" => {
                 let text = self.text_of(here);
                 self.copied = Some((window, Instant::now()));
@@ -551,9 +559,7 @@ impl Desk {
         let pane = self.pane_mut();
         pane.reading = true;
         let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
-        let spot = self
-            .spots(self.pane())
-            .find(|spot| spot.step.is_some() && spot.seq(blocks) == seq);
+        let spot = self.spots(self.pane()).find(|spot| spot.seq(blocks) == seq);
         if let Some(spot) = spot {
             self.put(self.layout.focus(), spot);
             if open {

@@ -62,8 +62,9 @@ pub struct Open {
     pub cwd: PathBuf,
     pub size: Size,
     pub labels: BTreeMap<String, String>,
-    /// The id of a terminal that has exited, for this one to have. It gets a
-    /// new one when that is not free, and from older hosts.
+    /// The id of a terminal that has exited, for this one to have. When there is
+    /// one with it, that is the answer and nothing is started, but by older hosts,
+    /// which give a new id.
     pub again: Option<u64>,
 }
 

@@ -104,7 +104,8 @@ conversations*.
 **One notice** says what became of them, with the names of those that were at work
 or had a question open, and of those that are not back, with the reason. There is
 none when nothing was cut off and all are back. It leads to the first of them. As
-devices connect only later, each hears it once as it does so, until each session it
+devices connect only later, each hears it once as it does so (it has heard it once it
+answers the ping that goes with it, on any of its connections), until each session it
 names was looked at or ended, it was opened somewhere, a day is over, or a later one
 takes its place.
 `ServerMessage::Notice` has the same in `returned`, for the apps to say in their own

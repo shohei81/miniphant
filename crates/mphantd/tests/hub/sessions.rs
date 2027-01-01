@@ -68,6 +68,11 @@ impl Device {
         self.hub = Connection::open(&self.login, None).await.unwrap();
     }
 
+    /// One more connection with the same login.
+    pub async fn another(&self) -> Connection {
+        Connection::open(&self.login, None).await.unwrap()
+    }
+
     /// Takes the next thing from the hub; returns a command's answer.
     async fn step(&mut self) -> Option<ServerMessage> {
         let message = match self.hub.receive().await.unwrap() {

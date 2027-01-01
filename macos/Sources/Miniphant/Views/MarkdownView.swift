@@ -594,28 +594,30 @@ enum Markdown {
     /// What names a page of the session's machine is a link: `localhost:5173` without
     /// more, and in code an address or an HTML file, as agents write them.
     private static func linkPages(in text: inout AttributedString) {
-        let runs = text.runs.filter { $0.link == nil }
-        for run in runs {
-            let code = run.inlinePresentationIntent?.contains(.code) == true
-            linkPages(in: &text, run.range, code: code)
+        for run in text.runs where run.link == nil {
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+            for page in pages(in: String(text[run.range].characters), code: isCode) {
+                let start = text.characters.index(
+                    run.range.lowerBound, offsetBy: page.range.lowerBound)
+                let end = text.characters.index(start, offsetBy: page.range.count)
+                text[start..<end].link = page.link
+            }
         }
     }
 
-    /// The same in a piece of it, or in output that is no Markdown.
-    static func linkPages(
-        in text: inout AttributedString, _ range: Range<AttributedString.Index>, code: Bool
-    ) {
-        let plain = String(text[range].characters)
+    /// The pages of the session's machine that a text names, each by its characters.
+    /// `code`: all of it is a name or a command, and no output.
+    static func pages(in text: String, code: Bool) -> [(range: Range<Int>, link: URL)] {
         // Most say nothing of the kind.
-        guard ["localhost:", "0.0.", "[::", ".htm"].contains(where: plain.contains) else { return }
-        for span in deskPageSpans(text: plain, code: code) {
+        guard ["localhost:", "0.0.", "[::", ".htm"].contains(where: text.contains) else {
+            return []
+        }
+        return deskPageSpans(text: text, code: code).compactMap { span in
             let link =
                 URL(string: span.link)
                 ?? span.link.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
                 .flatMap(URL.init(string:))
-            let start = text.characters.index(range.lowerBound, offsetBy: Int(span.start))
-            let end = text.characters.index(start, offsetBy: Int(span.end - span.start))
-            text[start..<end].link = link
+            return link.map { (Int(span.start)..<Int(span.end), $0) }
         }
     }
 
@@ -704,15 +706,91 @@ enum Markdown {
     }
 }
 
-extension AttributedString {
-    /// Draws the pages of the session's machine that code or an output names as links.
-    @MainActor
-    mutating func linkPages(in theme: Theme) {
-        Markdown.linkPages(in: &self, startIndex..<endIndex, code: false)
-        for run in runs where run.link != nil {
-            self[run.range].underlineStyle = .single
-            self[run.range].foregroundColor = theme.accent
+// MARK: - What can be selected
+
+extension Markdown {
+    /// How many texts of a block one can select in.
+    private static func count(_ block: Block) -> Int {
+        switch block {
+        case .paragraph, .heading, .code, .math: 1
+        case .table(let headers, _, let rows): headers.count * (rows.count + 1)
+        case .list(let items): items.reduce(0) { $0 + $1.blocks.reduce(0) { $0 + count($1) } }
+        case .quote(let blocks): blocks.reduce(0) { $0 + count($1) }
+        case .svg, .image, .rule: 0
         }
+    }
+
+    /// The number of the first text of each block.
+    fileprivate static func starts(of blocks: [Block], after before: Int) -> [Int] {
+        var next = before
+        return blocks.map { block in
+            defer { next += count(block) }
+            return next
+        }
+    }
+
+    fileprivate static func starts(of items: [Item], after before: Int) -> [Int] {
+        var next = before
+        return items.map { item in
+            defer { next += item.blocks.reduce(0) { $0 + count($1) } }
+            return next
+        }
+    }
+
+    /// The texts of a message, in the order and by the numbers `MarkdownView`
+    /// draws them with, as they are copied.
+    @MainActor
+    static func texts(of document: Document, seq: UInt64) -> [TalkText] {
+        var texts: [TalkText] = []
+        func add(
+            _ content: Prose.Key.Content, _ gap: String, _ mark: String
+        ) {
+            texts.append(
+                TalkText(part: .init(seq: seq, index: texts.count), gap: gap, mark: mark) {
+                    ProseView.styled(.init(content: content), theme: .light, scale: 1).0
+                })
+        }
+        func inline(_ text: String) -> Prose.Key.Content {
+            .inline(text, formulas: formulas(in: text, of: document.formulas))
+        }
+        /// `depth`: in how many lists; `mark`: that of the item they begin.
+        func add(_ blocks: [Block], depth: Int, mark: String, gap first: String) {
+            for (index, block) in blocks.enumerated() {
+                let mark = index == 0 ? mark : ""
+                let gap = index == 0 ? first : depth > 0 ? "\n" : "\n\n"
+                switch block {
+                case .paragraph(let text), .heading(_, let text): add(inline(text), gap, mark)
+                case .code(_, let text): add(.code(text), gap, mark)
+                case .math(let latex):
+                    add(.plain(Formula(latex: latex, display: true).source), gap, mark)
+                case .table(let headers, _, let rows):
+                    for (row, cells) in ([headers] + rows).enumerated() {
+                        for (column, cell) in cells.enumerated() {
+                            add(
+                                inline(cell), column > 0 ? "\t" : row > 0 ? "\n" : gap,
+                                row + column == 0 ? mark : "")
+                        }
+                    }
+                case .quote(let blocks): add(blocks, depth: depth, mark: mark, gap: gap)
+                case .list(let items):
+                    for (number, item) in items.enumerated() {
+                        let sign =
+                            switch item.marker {
+                            case .bullet: "• "
+                            case .number(let number): number + " "
+                            case .task(let done): done ? "[x] " : "[ ] "
+                            }
+                        add(
+                            item.blocks, depth: depth + 1,
+                            mark: String(repeating: "  ", count: depth) + sign,
+                            gap: number == 0 ? gap : "\n")
+                    }
+                case .svg, .image, .rule: break
+                }
+            }
+        }
+        add(document.blocks, depth: 0, mark: "", gap: "\n\n")
+        return texts
     }
 }
 
@@ -720,63 +798,67 @@ extension AttributedString {
 
 /// Renders a message's Markdown: text, headings, lists, code, tables,
 /// formulas, SVG and images, each in the piece that suits it. Links go to the
-/// environment's `openURL`; pictures of the session come from its
+/// environment's `openURL`; what is selected is the environment's
+/// `talkSelection`; pictures of the session come from its
 /// `markdownImages`.
 struct MarkdownView: View {
     let document: Markdown.Document
 
     var body: some View {
         BlocksView(blocks: document.blocks, formulas: document.formulas)
-            .textSelection(.enabled)
     }
 }
 
 private struct BlocksView: View {
     let blocks: [Markdown.Block]
     let formulas: [Markdown.Formula]
+    /// How many texts of the message come before them.
+    var before = 0
     var quiet = false
     var spacing = Space.x8
     @Environment(\.theme) private var theme
 
     var body: some View {
+        let starts = Markdown.starts(of: blocks, after: before)
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                view(for: block, first: index == 0)
+                view(for: block, first: index == 0, at: starts[index])
             }
         }
     }
 
     @ViewBuilder
-    private func view(for block: Markdown.Block, first: Bool) -> some View {
+    private func view(for block: Markdown.Block, first: Bool, at start: Int) -> some View {
         switch block {
         case .paragraph(let text):
-            InlineText(text: text, formulas: formulas, quiet: quiet)
+            InlineText(text: text, formulas: formulas, index: start, quiet: quiet)
         case .heading(let level, let text):
             InlineText(
-                text: text, formulas: formulas, size: Self.headingSize(level), heavy: true,
-                quiet: quiet
+                text: text, formulas: formulas, index: start, size: Self.headingSize(level),
+                heavy: true, quiet: quiet, heading: true
             )
             .padding(.top, first ? 0 : level <= 2 ? Space.x8 : Space.x4)
-            .accessibilityAddTraits(.isHeader)
         case .code(let language, let text):
-            CodeBlockView(language: language, code: text)
+            CodeBlockView(language: language, code: text, index: start)
         case .table(let headers, let alignments, let rows):
             TableBlockView(
-                headers: headers, alignments: alignments, rows: rows, formulas: formulas)
+                headers: headers, alignments: alignments, rows: rows, formulas: formulas,
+                before: start)
         case .svg(let svg):
-            SVGBlockView(source: svg)
+            SVGBlockView(source: svg).keepsDrags()
         case .math(let latex):
-            MathBlockView(formula: .init(latex: latex, display: true))
+            MathBlockView(formula: .init(latex: latex, display: true), index: start)
         case .image(let alt, let source):
             ImageBlockView(alt: alt, source: source)
         case .list(let items):
+            let starts = Markdown.starts(of: items, after: start)
             VStack(alignment: .leading, spacing: Space.x4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    ItemView(item: item, formulas: formulas, quiet: quiet)
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    ItemView(item: item, formulas: formulas, before: starts[index], quiet: quiet)
                 }
             }
         case .quote(let blocks):
-            BlocksView(blocks: blocks, formulas: formulas, quiet: true)
+            BlocksView(blocks: blocks, formulas: formulas, before: start, quiet: true)
                 .padding(.leading, Space.x14)
                 .overlay(alignment: .leading) {
                     Rectangle().fill(theme.line).frame(width: Space.x2)
@@ -799,6 +881,7 @@ private struct BlocksView: View {
 private struct ItemView: View {
     let item: Markdown.Item
     let formulas: [Markdown.Formula]
+    let before: Int
     let quiet: Bool
     @Environment(\.theme) private var theme
     @Environment(\.appLanguage) private var lang
@@ -808,7 +891,7 @@ private struct ItemView: View {
             marker
                 .frame(minWidth: Space.x16, alignment: .trailing)
             BlocksView(
-                blocks: item.blocks, formulas: formulas,
+                blocks: item.blocks, formulas: formulas, before: before,
                 quiet: quiet || item.marker == .task(done: true), spacing: Space.x4)
         }
     }
@@ -837,273 +920,34 @@ private struct ItemView: View {
 /// on its baseline. SwiftUI leaves it alone while others are written, as it can
 /// compare all it holds; an object made with each would always be another.
 private struct InlineText: View {
-    private let text: String
-    private let formulas: ArraySlice<Markdown.Formula>
-    private let size: CGFloat
-    private let heavy: Bool
-    private let quiet: Bool
-    @Environment(\.theme) private var theme
+    private let key: Prose.Key
+    private let index: Int
 
-    /// `formulas`: those of the whole message.
+    /// `formulas`: those of the whole message. `index`: the how manieth of its
+    /// texts it is.
     init(
-        text: String, formulas: [Markdown.Formula], size: CGFloat = TextStyle.chat.size,
-        heavy: Bool = false, quiet: Bool = false
+        text: String, formulas: [Markdown.Formula], index: Int, size: CGFloat = TextStyle.chat.size,
+        heavy: Bool = false, quiet: Bool = false, alignment: NSTextAlignment = .natural,
+        fills: Bool = true, heading: Bool = false
     ) {
-        self.text = text
-        self.formulas = Markdown.formulas(in: text, of: formulas)
-        self.size = size
-        self.heavy = heavy
-        self.quiet = quiet
+        key = .init(
+            content: .inline(text, formulas: Markdown.formulas(in: text, of: formulas)),
+            size: size, heavy: heavy, quiet: quiet, alignment: alignment, fills: fills,
+            heading: heading)
+        self.index = index
     }
 
-    var body: some View {
-        let color = quiet ? theme.secondary : theme.ink
-        if Markdown.hasFormula(text) {
-            FormulaLine(
-                key: .init(text: text, formulas: formulas, size: size, heavy: heavy, quiet: quiet))
-        } else {
-            Text(marked(Markdown.inline(text)))
-                .font(.system(size: size, weight: heavy ? .semibold : .regular))
-                .foregroundStyle(color)
-                .lineSpacing(TextStyle.chat.leading)
-                .padding(.vertical, TextStyle.chat.leading / 2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// Inline code on a fill, links underlined in the accent.
-    private func marked(_ text: AttributedString) -> AttributedString {
-        var text = text
-        for run in text.runs {
-            if run.inlinePresentationIntent?.contains(.code) == true {
-                text[run.range].font = Font(theme.mono.sized((size - 1.5).rounded(.down)).font())
-                text[run.range].backgroundColor = theme.fill
-            }
-            if run.link != nil {
-                text[run.range].underlineStyle = .single
-                text[run.range].foregroundColor = theme.accent
-            }
-        }
-        return text
-    }
+    var body: some View { Prose(key: key, index: index) }
 }
 
-/// Where the first line of a platform view's text stands, which SwiftUI does
-/// not ask such a view for: written as it is measured, read as it is placed.
-private final class Baseline: @unchecked Sendable {
-    var first: CGFloat = 0
-}
-
-private struct FormulaLine: View {
-    let key: FormulaText.Key
-    @ViewState private var baseline = Baseline()
-
-    var body: some View {
-        FormulaText(
-            parts: Markdown.parts(Markdown.inline(key.text), formulas: key.formulas), key: key,
-            baseline: baseline
-        )
-        .alignmentGuide(.firstTextBaseline) { [baseline] _ in baseline.first }
-    }
-}
-
-/// Text with formulas in it. SwiftUI's own text can hold a picture but not
-/// tell a click on it, so this is the platform's text view, set like the rest.
-private struct FormulaText: NSViewRepresentable {
-    struct Key: Equatable {
-        let text: String
-        let formulas: ArraySlice<Markdown.Formula>
-        let size: CGFloat
-        let heavy: Bool
-        let quiet: Bool
-    }
-
-    let parts: [Markdown.Part<AttributedString>]
-    let key: Key
-    let baseline: Baseline
-    @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var scale
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.openURL) private var openURL
-
-    func makeNSView(context: Context) -> FormulaTextView { FormulaTextView() }
-
-    func updateNSView(_ view: FormulaTextView, context: Context) {
-        view.open = { openURL($0) }
-        view.copiedText = lang.t("Copied", "コピーしました")
-        view.copyHint = lang.t("Click to copy the formula", "クリックで数式をコピー")
-        view.linkTextAttributes = [
-            .foregroundColor: NSColor(theme.accent),
-            .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand,
-        ]
-        guard view.key != key || view.theme != theme || view.scale != scale else { return }
-        view.key = key
-        view.theme = theme
-        view.scale = scale
-        view.textStorage?.setAttributedString(styled)
-    }
-
-    func sizeThatFits(
-        _ proposal: ProposedViewSize, nsView: FormulaTextView, context: Context
-    ) -> CGSize? {
-        let size = nsView.size(width: proposal.width ?? .infinity)
-        baseline.first = nsView.firstBaseline
-        return size
-    }
-
-    private var styled: NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = TextStyle.chat.leading
-        let color = NSColor(key.quiet ? theme.secondary : theme.ink)
-        let font = NSFont.systemFont(ofSize: key.size, weight: key.heavy ? .semibold : .regular)
-        let result = NSMutableAttributedString()
-        for part in parts {
-            switch part {
-            case .text(let text):
-                for run in text.runs {
-                    var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
-                    let intent = run.inlinePresentationIntent ?? []
-                    var traits: NSFontTraitMask = []
-                    if intent.contains(.stronglyEmphasized) { traits.insert(.boldFontMask) }
-                    if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
-                    attributes[.font] =
-                        traits.isEmpty
-                        ? font : NSFontManager.shared.convert(font, toHaveTrait: traits)
-                    if intent.contains(.code) {
-                        attributes[.font] = theme.mono.sized((key.size - 1.5).rounded(.down)).font()
-                        attributes[.backgroundColor] = NSColor(theme.fill)
-                    }
-                    if intent.contains(.strikethrough) {
-                        attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    }
-                    if let link = run.link { attributes[.link] = link }
-                    result.append(
-                        NSAttributedString(
-                            string: String(text[run.range].characters), attributes: attributes))
-                }
-            case .formula(let formula):
-                if let drawing = Drawings.math(
-                    formula, size: key.size, color: key.quiet ? theme.secondary : theme.ink,
-                    scale: scale)
-                {
-                    let attachment = NSTextAttachment()
-                    attachment.attachmentCell = FormulaCell(drawing, formula: formula)
-                    result.append(NSAttributedString(attachment: attachment))
-                } else {
-                    result.append(
-                        NSAttributedString(
-                            string: formula.source,
-                            attributes: [
-                                .font: theme.mono.sized((key.size - 1.5).rounded(.down)).font(),
-                                .foregroundColor: color, .backgroundColor: NSColor(theme.fill),
-                            ]))
-                }
-            }
-        }
-        result.addAttribute(
-            .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: result.length))
-        return result
-    }
-}
-
-private final class FormulaTextView: NSTextView, NSTextViewDelegate {
-    var key: FormulaText.Key?
-    var theme: Theme?
-    var scale: CGFloat = 0
-    var open: (URL) -> Void = { _ in }
-    var copiedText = ""
-    var copyHint = "" {
-        didSet { toolTip = copyHint }
-    }
-
-    init() {
-        let storage = NSTextStorage()
-        let layout = NSLayoutManager()
-        let container = NSTextContainer(size: .zero)
-        container.lineFragmentPadding = 0
-        layout.addTextContainer(container)
-        storage.addLayoutManager(layout)
-        super.init(frame: .zero, textContainer: container)
-        isEditable = false
-        isSelectable = true
-        drawsBackground = false
-        isVerticallyResizable = false
-        isHorizontallyResizable = false
-        // The same space above and below as SwiftUI's text has here.
-        textContainerInset = NSSize(width: 0, height: TextStyle.chat.leading / 2)
-        delegate = self
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
-
-    /// From the top, for the width last asked for.
-    var firstBaseline: CGFloat {
-        guard let layoutManager, layoutManager.numberOfGlyphs > 0 else { return 0 }
-        return textContainerInset.height
-            + layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).minY
-            + layoutManager.location(forGlyphAt: 0).y
-    }
-
-    func size(width: CGFloat) -> CGSize {
-        guard let textContainer, let layoutManager else { return .zero }
-        textContainer.size = NSSize(
-            width: width.isFinite ? width : 100_000, height: .greatestFiniteMagnitude)
-        layoutManager.ensureLayout(for: textContainer)
-        let used = layoutManager.usedRect(for: textContainer)
-        return CGSize(
-            width: ceil(used.width), height: ceil(used.height) + textContainerInset.height * 2)
-    }
-
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
-        guard let url = link as? URL else { return false }
-        open(url)
-        return true
-    }
-
-    func textView(
-        _ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol,
-        in frame: NSRect, at index: Int
-    ) {
-        guard let cell = cell as? FormulaCell else { return }
-        Clipboard.put(cell.formula.source)
-        let note = NSHostingView(rootView: Themed { CopiedNote(text: copiedText) })
-        note.setFrameSize(note.fittingSize)
-        note.setFrameOrigin(
-            CGPoint(
-                x: max(0, min(frame.midX - note.frame.width / 2, bounds.width - note.frame.width)),
-                y: frame.midY - note.frame.height / 2))
-        addSubview(note)
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            note.removeFromSuperview()
-        }
-    }
-
-    /// A formula is copied as its source, not as a picture's place.
-    override func copy(_ sender: Any?) {
-        guard let textStorage else { return }
-        var text = ""
-        for range in selectedRanges.map(\.rangeValue) {
-            textStorage.enumerateAttribute(.attachment, in: range) { value, part, _ in
-                let cell = (value as? NSTextAttachment)?.attachmentCell as? FormulaCell
-                text +=
-                    cell?.formula.source ?? (textStorage.string as NSString).substring(with: part)
-            }
-        }
-        if !text.isEmpty { Clipboard.put(text) }
-    }
-}
-
-private final class FormulaCell: NSTextAttachmentCell {
-    let formula: Markdown.Formula
+final class FormulaCell: NSTextAttachmentCell {
     private let drawing: Drawing
 
-    init(_ drawing: Drawing, formula: Markdown.Formula) {
+    /// Nothing when it cannot be drawn.
+    init?(_ formula: Markdown.Formula, size: CGFloat, color: Color, scale: CGFloat) {
+        guard let drawing = Drawings.math(formula, size: size, color: color, scale: scale)
+        else { return nil }
         self.drawing = drawing
-        self.formula = formula
         super.init(imageCell: drawing.image)
         setAccessibilityLabel(formula.latex)
     }
@@ -1127,14 +971,14 @@ private final class FormulaCell: NSTextAttachmentCell {
 }
 
 @MainActor
-private enum Clipboard {
+enum Clipboard {
     static func put(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 }
 
-private struct CopiedNote: View {
+struct CopiedNote: View {
     let text: String
     @Environment(\.theme) private var theme
 
@@ -1294,6 +1138,7 @@ extension Theme {
 
 private struct MathBlockView: View {
     let formula: Markdown.Formula
+    let index: Int
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
 
@@ -1303,10 +1148,14 @@ private struct MathBlockView: View {
         {
             PictureView(image: drawing.image)
                 .modifier(CopiesSource(source: formula.source, label: formula.latex))
+                .background {
+                    Prose(
+                        key: .init(content: .plain(formula.source), hidden: true), index: index)
+                }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Space.x4)
         } else {
-            CodeBlockView(language: "latex", code: formula.latex)
+            CodeBlockView(language: "latex", code: formula.latex, index: index)
         }
     }
 }
@@ -1377,6 +1226,8 @@ private struct PictureView: View {
 private struct CodeBlockView: View {
     let language: String?
     let code: String
+    /// Without one it is not among what can be selected.
+    var index: Int?
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
     @ViewState private var copied = 0
@@ -1416,17 +1267,11 @@ private struct CodeBlockView: View {
         }
     }
 
-    private var linked: AttributedString {
-        var text = AttributedString(code)
-        text.linkPages(in: theme)
-        return text
-    }
-
     private var text: some View {
         ScrollView(.horizontal) {
-            Text(linked)
-                .mono()
+            Prose(key: .init(content: .code(code)), index: index ?? 0)
                 .fixedSize()
+                .transformEnvironment(\.talkSeq) { if index == nil { $0 = nil } }
                 .padding(.horizontal, Space.x12)
                 .padding(.bottom, Space.x10)
                 .overlayScrollers()
@@ -1444,6 +1289,7 @@ private struct CodeBlockView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keepsDrags()
         .help(lang.t("Copy", "コピー"))
         .accessibilityLabel(
             shown ? lang.t("Copied", "コピーしました") : lang.t("Copy", "コピー"))
@@ -1457,6 +1303,7 @@ private struct TableBlockView: View {
     let alignments: [TableAlignment]
     let rows: [[String]]
     let formulas: [Markdown.Formula]
+    let before: Int
     @Environment(\.theme) private var theme
     @ViewState private var room: CGFloat = 0
 
@@ -1465,12 +1312,15 @@ private struct TableBlockView: View {
         ScrollView(.horizontal) {
             TableLayout(columns: headers.count, room: room) {
                 ForEach(headers.indices, id: \.self) { column in
-                    cell(headers[column], column: column, header: true, last: rows.isEmpty)
+                    cell(
+                        headers[column], column: column, index: before + column, header: true,
+                        last: rows.isEmpty)
                 }
                 ForEach(rows.indices, id: \.self) { row in
                     ForEach(headers.indices, id: \.self) { column in
                         cell(
-                            rows[row][column], column: column, header: false,
+                            rows[row][column], column: column,
+                            index: before + (row + 1) * headers.count + column, header: false,
                             last: row == rows.count - 1)
                     }
                 }
@@ -1484,20 +1334,22 @@ private struct TableBlockView: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
     }
 
-    private func cell(_ text: String, column: Int, header: Bool, last: Bool) -> some View {
-        let (side, words): (Alignment, SwiftUI.TextAlignment) =
+    private func cell(
+        _ text: String, column: Int, index: Int, header: Bool, last: Bool
+    ) -> some View {
+        let (side, words): (Alignment, NSTextAlignment) =
             switch alignments[column] {
-            case .leading: (.topLeading, .leading)
+            case .leading: (.topLeading, .natural)
             case .center: (.top, .center)
-            case .trailing: (.topTrailing, .trailing)
+            case .trailing: (.topTrailing, .right)
             }
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             // Code is set smaller; a row's first lines still stand on one line.
             Text(verbatim: "\u{200B}").text(.body).accessibilityHidden(true)
             InlineText(
-                text: text, formulas: formulas, size: TextStyle.body.size, heavy: header)
+                text: text, formulas: formulas, index: index, size: TextStyle.body.size,
+                heavy: header, alignment: words, fills: false)
         }
-        .multilineTextAlignment(words)
         .padding(.horizontal, Space.x12)
         .padding(.vertical, Space.x4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side)
@@ -1754,6 +1606,7 @@ private struct ImageBlockView: View {
 
     var body: some View {
         content
+            .keepsDrags()
             .task(id: Request(source: source, asked: asked)) { await load() }
     }
 

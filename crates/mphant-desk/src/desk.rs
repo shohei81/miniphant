@@ -423,6 +423,8 @@ struct Pane {
     block: Option<u64>,
     /// The step of it the cursor is on.
     step: Option<u64>,
+    /// What the pointer selected in a conversation.
+    selected: Option<String>,
     unfolded: Vec<u64>,
     /// Steps whose input and output are on show.
     opened: Vec<u64>,
@@ -1619,8 +1621,14 @@ impl Desk {
                 if let Some(text) = &mut pane.text {
                     text.unselect();
                 }
+                pane.selected = None;
                 pane.split &= window == focus;
             }
+        }
+        let pane = &self.panes[&focus];
+        if pane.selected.is_some() && (!self.talks(pane) || self.part(pane) != crate::Part::Reading)
+        {
+            self.pane_mut().selected = None;
         }
         self.focused = focus;
         if self.visited.first() != Some(&focus) {

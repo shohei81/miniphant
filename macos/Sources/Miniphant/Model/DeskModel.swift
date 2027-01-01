@@ -95,6 +95,8 @@ final class DeskModel {
     @ObservationIgnored private var wait: Task<Void, Never>?
     /// Holds the keyboard while neither a terminal nor a field does.
     @ObservationIgnored let keyboard = KeyboardHolder()
+    /// What the pointer selected last.
+    @ObservationIgnored private var pointed = ""
 
     private struct TerminalKey: Hashable {
         let window: UInt32
@@ -144,6 +146,7 @@ final class DeskModel {
     /// Once the window is up: the configuration, and from here on every key.
     func start() {
         guard monitor == nil else { return }
+        keyboard.desk = self
         setLanguage()
         NotificationCenter.default.addObserver(
             forName: GhosttyRuntime.appearanceDidChange, object: nil, queue: .main
@@ -515,6 +518,22 @@ final class DeskModel {
         if case .session = click { app.welcoming = false }
         carryOut(desk.click(click: click))
     }
+    /// The pointer selected this in a window's conversation.
+    func select(_ text: String, to seq: UInt64, in window: UInt32) {
+        pointed = text
+        click(.select(window: window, seq: seq, text: text))
+    }
+
+    /// Whether that is still selected where the keyboard is.
+    fileprivate var selects: Bool { focusedWindow?.selects == true }
+
+    /// What ⌘C and the menu do with it: it stays selected, whatever the keyboard.
+    fileprivate func copySelected() {
+        guard selects else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pointed, forType: .string)
+    }
+
     func typed(_ text: String) { carryOut(desk.typed(text: text)) }
     func open(_ ref: SessionRef) {
         app.welcoming = false
@@ -1628,9 +1647,10 @@ final class DeskModel {
             // Also while the desk has the keys: what is selected can be copied.
             hold(page, in: window)
         } else if keyboard.window === window,
-            // A selection in a conversation keeps it, to be copied.
             window.firstResponder is GhosttySurfaceView || window.firstResponder is PageWebView
                 || window.firstResponder is NSWindow
+                // What is selected in a conversation is copied by the menu, too.
+                || selects && window.firstResponder is ComposerText
         {
             window.makeFirstResponder(keyboard)
         }
@@ -1677,7 +1697,15 @@ extension NSView {
 
 /// Has the keyboard while no terminal and no field does. The keys go to the
 /// desk before they get here, so what arrives is dropped without a beep.
-final class KeyboardHolder: NSView {
+final class KeyboardHolder: NSView, NSUserInterfaceValidations {
+    weak var desk: DeskModel?
+
+    @objc func copy(_ sender: Any?) { desk?.copySelected() }
+
+    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action != #selector(copy(_:)) || desk?.selects == true
+    }
+
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {}
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

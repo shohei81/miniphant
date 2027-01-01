@@ -35,6 +35,7 @@ struct DeskStepsView<Detail: View>: View {
                             .frame(width: StepRow.lead)
                     }
                 }
+                .keepsDrags()
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(conversationDocument))
                 } action: {
@@ -220,21 +221,54 @@ struct StepDetailView: View {
     /// How many lines of each part are shown at first.
     private static let lines = Int(stepLines())
 
+    /// What went in, or what came out.
+    struct Part {
+        /// What of it is on show.
+        let text: String
+        let patch: Bool
+        /// It is the end that shows, as that tells how it went; what went in is
+        /// read from its start.
+        let end: Bool
+        /// How many lines more there are.
+        let left: Int
+        /// Even the hub has only the end of it.
+        let cut: Bool
+
+        init(_ text: String, patch: Bool = false, end: Bool = false, cut: Bool = false, whole: Bool)
+        {
+            let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+            let shown =
+                whole || all.count <= lines
+                ? all[...] : end ? all.suffix(lines) : all.prefix(lines)
+            self.text = shown.joined(separator: "\n")
+            left = all.count - shown.count
+            (self.patch, self.end, self.cut) = (patch, end, cut)
+        }
+    }
+
+    static func parts(of step: DeskStep, _ detail: StepDetail, whole: Bool) -> [Part] {
+        var parts: [Part] = []
+        let command = step.kind == .run
+        if command || !detail.input.isEmpty {
+            parts.append(
+                Part(
+                    command ? "$ " + detail.input : detail.input, patch: step.kind == .edit,
+                    whole: whole))
+        }
+        // That an edit went well its patch says already.
+        if let output = detail.output, !output.isEmpty, step.kind != .edit || step.failed {
+            parts.append(Part(output, end: true, cut: detail.cut, whole: whole))
+        }
+        return parts
+    }
+
     var body: some View {
         if let detail {
             VStack(alignment: .leading, spacing: Space.x8) {
-                let command = step.kind == .run
-                if command || !detail.input.isEmpty {
-                    part(
-                        command ? "$ " + detail.input : detail.input, patch: step.kind == .edit,
-                        // The end of an output tells how it went; what went in
-                        // is read from its start.
-                        end: false, cut: false)
-                }
-                // That an edit went well its patch says already.
-                if let output = detail.output, !output.isEmpty, step.kind != .edit || step.failed {
-                    if !detail.input.isEmpty { Line() }
-                    part(output, patch: false, end: true, cut: detail.cut)
+                let parts = Self.parts(of: step, detail, whole: whole)
+                ForEach(parts.indices, id: \.self) { index in
+                    if index > 0 { Line() }
+                    view(of: parts[index], at: index)
                 }
             }
             .padding(.horizontal, Space.x12)
@@ -246,26 +280,18 @@ struct StepDetailView: View {
         }
     }
 
-    /// `cut`: even the hub has only the end of it.
-    @ViewBuilder
-    private func part(_ text: String, patch: Bool, end: Bool, cut: Bool) -> some View {
-        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let shown =
-            whole || all.count <= Self.lines
-            ? all[...] : end ? all.suffix(Self.lines) : all.prefix(Self.lines)
-        let left = all.count - shown.count
+    private func view(of part: Part, at index: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(patch ? coloured(shown) : linked(shown))
-                .mono()
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if left > 0 {
+            Prose(
+                key: .init(content: .code(part.text, patch: part.patch), fills: true),
+                index: index)
+            if part.left > 0 {
                 Button(action: more) {
                     HStack {
                         Text(
-                            end
-                                ? lang.t("\(left) more lines above", "上にあと\(left)行")
-                                : lang.t("\(left) more lines", "あと\(left)行"))
+                            part.end
+                                ? lang.t("\(part.left) more lines above", "上にあと\(part.left)行")
+                                : lang.t("\(part.left) more lines", "あと\(part.left)行"))
                         Spacer()
                         KeyLabel(keys: "⏎")
                     }
@@ -275,33 +301,10 @@ struct StepDetailView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if cut {
+                .keepsDrags()
+            } else if part.cut {
                 DetailText(lang.t("The last part of the output", "出力の最後の部分"))
             }
         }
-    }
-
-    /// A server says in its output where it is.
-    private func linked(_ lines: ArraySlice<Substring>) -> AttributedString {
-        var text = AttributedString(lines.joined(separator: "\n"))
-        text.linkPages(in: theme)
-        return text
-    }
-
-    private func coloured(_ lines: ArraySlice<Substring>) -> AttributedString {
-        var text = AttributedString()
-        for (index, line) in lines.enumerated() {
-            var part = AttributedString(index == 0 ? line : "\n" + line)
-            // The names of the file before and after say what the step's row does.
-            let quiet = line.hasPrefix("--- ") || line.hasPrefix("+++ ")
-            switch quiet ? "@" : line.first {
-            case "+": part.foregroundColor = theme.added
-            case "-", "−": part.foregroundColor = theme.removed
-            case "@": part.foregroundColor = theme.tertiary
-            default: break
-            }
-            text += part
-        }
-        return text
     }
 }

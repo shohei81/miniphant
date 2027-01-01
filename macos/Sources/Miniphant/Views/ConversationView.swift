@@ -17,6 +17,7 @@ struct ConversationView: View {
 
     @Environment(\.appLanguage) private var lang
     @ViewState private var known = KnownEntries()
+    @ViewState private var talk = TalkSelection()
 
     var body: some View {
         let chat = machine.sessionChat(for: ref.session)
@@ -39,7 +40,7 @@ struct ConversationView: View {
                     cursor: ConversationCursor(
                         window, hasKeyboard: model.desk.shown.hasKeyboard(window)),
                     move: model.desk.moves[window.id],
-                    execution: execution, alone: alone, actions: actions
+                    execution: execution, alone: alone, talk: talk, actions: actions
                 )
                 .of(ref)
             }
@@ -48,7 +49,7 @@ struct ConversationView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(
             TapGesture().onEnded {
-                model.desk.click(.window(window: window.id, part: .reading))
+                click(.window(window: window.id, part: .reading))
             }
         )
         .onChange(of: known.blocks, initial: true) { _, blocks in
@@ -57,9 +58,16 @@ struct ConversationView: View {
         .environment(\.openURL, OpenURLAction(handler: open))
     }
 
+    private func click(_ click: DeskClick) {
+        // To have let go of what one selected is none.
+        if !talk.hasJustSelected { model.desk.click(click) }
+    }
+
     private var actions: ConversationActions {
         ConversationActions(
-            click: { model.desk.click($0) },
+            click: click,
+            selected: { model.desk.select($0, to: $1, in: window.id) },
+            quote: { model.desk.run("read.quote") },
             scrolled: { model.desk.scrolled(window.id, to: $0) },
             arrival: { model.desk.arrival(in: window.id) },
             detail: { model.desk.detail(of: $0, in: ref) },
@@ -127,6 +135,9 @@ private final class KnownEntries {
 /// What the column tells the desk, and asks it.
 struct ConversationActions {
     let click: (DeskClick) -> Void
+    /// The pointer selected this text, up to that message or step.
+    var selected: (_ text: String, _ seq: UInt64) -> Void = { _, _ in }
+    var quote: () -> Void = {}
     /// The block or step in the middle now.
     let scrolled: (UInt64) -> Void
     /// The one a conversation begins at that has just come into its window,
@@ -150,6 +161,8 @@ struct ConversationCursor: Equatable {
     var unfolded: [UInt64] = []
     var opened: [UInt64] = []
     var whole: [UInt64] = []
+    /// What the pointer selected is still selected.
+    var selects = false
 }
 
 extension ConversationCursor {
@@ -159,7 +172,7 @@ extension ConversationCursor {
             shows: window.marked && window.focused && window.part == .reading,
             hasKeyboard: hasKeyboard,
             block: window.block, step: window.step, unfolded: window.unfolded,
-            opened: window.opened, whole: window.whole)
+            opened: window.opened, whole: window.whole, selects: window.selects)
     }
 }
 
@@ -174,6 +187,7 @@ struct ConversationColumn: View, Equatable {
     var move: DeskModel.ConversationMove?
     var execution = false
     var alone = false
+    let talk: TalkSelection
     let actions: ConversationActions
 
     @ViewState private var scroll = ConversationScroll()
@@ -198,6 +212,7 @@ struct ConversationColumn: View, Equatable {
     var body: some View {
         let rows = rows
         let drawn = drawn(of: rows)
+        let _ = prepareSelection()
         GeometryReader { pane in
             ScrollView {
                 VStack(spacing: 0) {
@@ -216,6 +231,7 @@ struct ConversationColumn: View, Equatable {
                                     UserMessage(
                                         text: message.text, files: message.files.map(TileFile.init)
                                     ) { show($0.path) }
+                                    .environment(\.talkSeq, seq(of: message))
                                     if message.waits {
                                         WaitingLine {
                                             actions.click(
@@ -236,6 +252,8 @@ struct ConversationColumn: View, Equatable {
                     maxWidth: .infinity, minHeight: pane.size.height,
                     alignment: execution ? .top : .bottom
                 )
+                .takesTextPointer()
+                .modifier(Sweeps(talk: talk, scroll: scroll))
                 .coordinateSpace(.named(conversationDocument))
                 .overlayScrollers()
                 .background(
@@ -246,6 +264,12 @@ struct ConversationColumn: View, Equatable {
             }
             .clipped()
         }
+        .environment(\.talkSelection, talk)
+        .onChange(of: cursor.selects) { _, selects in
+            // It was copied, or dropped.
+            if !selects, !talk.isTracking { talk.clear() }
+        }
+        .onDisappear { talk.leave() }
         .onChange(of: DrawnRows(rows: rows, open: open)) { old, now in
             // At the end the rows that went out of sight are let go.
             guard !scroll.atEnd else {
@@ -276,6 +300,62 @@ struct ConversationColumn: View, Equatable {
             arrive()
         }
         .onChange(of: entries.last?.id) { arrive() }
+    }
+
+    // MARK: - What is selected
+
+    /// Those on their way stand after all others, in their order. Their keys are
+    /// any numbers.
+    private func seq(of message: DeskOutgoing) -> UInt64 {
+        .max - UInt64(sent.count) + UInt64(sent.firstIndex { $0.key == message.key } ?? 0)
+    }
+
+    private func prepareSelection() {
+        talk.scroll = scroll
+        talk.texts = texts
+        talk.onSelect = actions.selected
+        talk.onQuote = actions.quote
+        talk.onClick = { seq in
+            let window = cursor.window
+            if let entry = entries.last(where: { $0.id <= seq }), seq <= entry.lastStep ?? entry.id
+            {
+                actions.click(
+                    entry.message == nil
+                        ? .step(window: window, seq: seq, open: false)
+                        : .block(window: window, seq: seq, fold: false))
+            } else {
+                actions.click(.window(window: window, part: .reading))
+            }
+        }
+    }
+
+    /// All that can be selected, also what is not drawn now.
+    private func texts() -> [TalkText] {
+        func plain(_ text: String, seq: UInt64) -> TalkText {
+            TalkText(part: .init(seq: seq, index: 0)) { NSAttributedString(string: text) }
+        }
+        return entries.flatMap { entry -> [TalkText] in
+            guard let message = entry.message else {
+                guard isOpen(entry) else { return [] }
+                return entry.block.steps.filter { cursor.opened.contains($0.seq) }.flatMap { step in
+                    actions.detail(step.seq).map { detail in
+                        StepDetailView.parts(
+                            of: step, detail, whole: cursor.whole.contains(step.seq)
+                        ).enumerated().map { index, part in
+                            TalkText(
+                                part: .init(seq: step.seq, index: index),
+                                gap: index == 0 ? "\n\n" : "\n"
+                            ) { NSAttributedString(string: part.text) }
+                        }
+                    } ?? []
+                }
+            }
+            return switch message.role {
+            case .agent: Markdown.texts(of: entry.document, seq: entry.id)
+            case .user, .problem: [plain(message.text, seq: entry.id)]
+            case .stopped, .action: []
+            }
+        } + sent.map { plain($0.text, seq: seq(of: $0)) }
     }
 
     // MARK: - What is drawn
@@ -418,6 +498,50 @@ struct ConversationColumn: View, Equatable {
     }
 }
 
+/// Selects from where the pointer goes down beside the texts. A button there
+/// takes it first, and a text by itself.
+private struct Sweeps: ViewModifier {
+    let talk: TalkSelection
+    let scroll: ConversationScroll
+    @GestureState private var isDown = false
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 3, coordinateSpace: .named(conversationDocument))
+                    .updating($isDown) { _, isDown, _ in isDown = true }
+                    .onChanged { drag in
+                        guard let start = scroll.inWindow(drag.startLocation),
+                            let point = scroll.inWindow(drag.location)
+                        else { return }
+                        talk.sweep(from: start, to: point)
+                    }
+                    .onEnded { _ in talk.endSweep() }
+            )
+            // Also when it was taken away.
+            .onChange(of: isDown) { _, isDown in if !isDown { talk.endSweep() } }
+    }
+}
+
+extension View {
+    /// A drag that begins on this selects nothing: it is there to be pressed,
+    /// or a picture.
+    func keepsDrags() -> some View { gesture(DragGesture(minimumDistance: 3)) }
+
+    /// Takes the pointer all over, also beside what is in it, and shows it as
+    /// over a text near the column. What lies on it has its own.
+    fileprivate func takesTextPointer() -> some View {
+        background {
+            let area = Color.clear.contentShape(Rectangle())
+            if #available(macOS 15, *) {
+                area.pointerStyle(.horizontalText)
+            } else {
+                area
+            }
+        }
+    }
+}
+
 /// Keeps the pictures the messages in a view name for as long as it is there.
 private struct KeepsImages: ViewModifier {
     @ViewState private var images: MarkdownImages
@@ -543,6 +667,7 @@ private struct EntryView: View, Equatable {
 
     var body: some View {
         content
+            .environment(\.talkSeq, entry.id)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isHere {
@@ -554,7 +679,7 @@ private struct EntryView: View, Equatable {
                         .padding(.vertical, -Space.x8)
                 }
             }
-            .contentShape(Rectangle())
+            .takesTextPointer()
             .simultaneousGesture(TapGesture().onEnded { click(fold: false) })
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isHere ? .isSelected : [])
@@ -617,7 +742,7 @@ private struct EntryView: View, Equatable {
         case .problem:
             // The harness's own words; what to do about it happens in its
             // terminal.
-            ErrorLine(message: message.text, style: .chat)
+            Prose(key: .init(content: .plain(message.text, danger: true), fills: true))
         case .stopped:
             DetailText(lang.t("You stopped it here", "ここで停止しました"))
         case .action:
@@ -636,6 +761,7 @@ private struct DetailOfStep: View {
 
     var body: some View {
         StepDetailView(step: step, detail: detail(step.seq), whole: whole, more: more)
+            .environment(\.talkSeq, step.seq)
     }
 }
 
@@ -718,11 +844,11 @@ private struct UserMessage: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: Space.x6) {
-            if !files.isEmpty { FileTiles(files: files, trailing: true, onOpen: open) }
+            if !files.isEmpty {
+                FileTiles(files: files, trailing: true, onOpen: open).keepsDrags()
+            }
             if !text.isEmpty {
-                Text(text)
-                    .text(.chat)
-                    .textSelection(.enabled)
+                Prose(key: .init(content: .plain(text)))
                     .padding(.horizontal, Space.x14)
                     .padding(.vertical, Space.x8)
                     .background(theme.bubble, in: RoundedRectangle(cornerRadius: Radius.panel))
@@ -746,7 +872,9 @@ private struct WaitingLine: View {
             DetailText(lang.t("Sends once connected", "接続したら送信"))
             IconButton(
                 icon: .undo, label: lang.t("Put back into the message", "入力欄に戻す"),
-                action: takeBack)
+                action: takeBack
+            )
+            .keepsDrags()
         }
     }
 }
@@ -774,6 +902,7 @@ private struct FoldLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keepsDrags()
         .accessibilityLabel(summary)
         .accessibilityValue(open ? lang.t("open", "展開") : lang.t("folded", "折りたたみ"))
     }

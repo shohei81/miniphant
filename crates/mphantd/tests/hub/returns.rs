@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command as Program;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use mphant_protocol::{
     Command, NewSession, Returned, Role, ServerMessage, Session, SessionStatus, Viewport, Why,
 };
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::common::{Home, Hub, WAIT, program};
 use crate::sessions::{CHANNEL, Device, prompt, viewport};
@@ -316,6 +317,8 @@ async fn each_device_hears_once_what_came_back_until_it_was_seen() {
     tablet
         .until("the notice", |d| !returned(d).is_empty())
         .await;
+    // It has read on, which tells that it heard.
+    phone.ask(Command::StartOptions).await;
     until_written(&home, |now| now["report"].is_null()).await;
     // It came by a broken connection, and hears nothing new.
     phone.reconnect().await;
@@ -333,6 +336,89 @@ async fn each_device_hears_once_what_came_back_until_it_was_seen() {
     late.until("a list", |d| !d.lists.is_empty()).await;
     late.ask(Command::StartOptions).await;
     assert!(returned(&late).is_empty());
+}
+
+/// The notice comes at any moment of their connecting.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_that_come_as_the_notice_does_hear_it_once() {
+    let home = Home::new("told-meanwhile");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (session, _) = open_and_say(&home, &mut laptop, "web").await;
+    laptop.done(prompt(&session, "work")).await;
+    until_written(&home, |now| of(now, &session)["status"] == "working").await;
+    drop(laptop);
+    cut_power(&home, hub).await;
+    before_claude(&home, GATE);
+    let gate = home.user().join("gate");
+    fs::write(&gate, "").unwrap();
+
+    let hub = Hub::start(&home).await;
+    let come = async {
+        let mut all = Vec::new();
+        for n in 0..60 {
+            if n == 10 {
+                fs::remove_file(&gate).unwrap();
+            }
+            all.push(Device::connect(&home, &hub, &format!("d{n}"), true).await);
+        }
+        all
+    };
+    for mut device in come.await {
+        device
+            .until("the notice", |d| !returned(d).is_empty())
+            .await;
+        device.ask(Command::StartOptions).await;
+        assert_eq!(returned(&device).len(), 1);
+    }
+}
+
+/// A phone looks whether it also reaches the hub another way, and has two
+/// connections for a while when its network changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_connection_of_a_device_takes_no_notice_from_another() {
+    let home = Home::new("told-twice");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let (session, _) = open_and_say(&home, &mut laptop, "web").await;
+    laptop.done(prompt(&session, "work")).await;
+    until_written(&home, |now| of(now, &session)["status"] == "working").await;
+    drop(laptop);
+    cut_power(&home, hub).await;
+    before_claude(&home, GATE);
+    let gate = home.user().join("gate");
+    fs::write(&gate, "").unwrap();
+
+    let hub = Hub::start(&home).await;
+    let mut phone = Device::connect(&home, &hub, "phone", true).await;
+    // These read nothing, as a connection that is dead or about to end.
+    let others = [phone.another().await, phone.another().await];
+    phone.reconnect().await;
+    phone.until("a list", |d| !d.lists.is_empty()).await;
+    fs::remove_file(&gate).unwrap();
+    until_written(&home, |now| now["notice"].is_u64()).await;
+    sleep(Duration::from_millis(300)).await;
+    drop(others);
+    // Nobody heard it yet: it is kept, and told to one that comes now.
+    assert_eq!(written(&home)["report"]["over"], true);
+    let mut late = phone.another().await;
+    let heard = async {
+        loop {
+            if let ServerMessage::Notice { .. } = late.recv().await.unwrap() {
+                break;
+            }
+        }
+    };
+    timeout(WAIT, heard).await.expect("the one that came late");
+    drop(late);
+
+    phone.until("the notice", |d| !returned(d).is_empty()).await;
+    phone.ask(Command::StartOptions).await;
+    until_written(&home, |now| now["report"].is_null()).await;
+    assert_eq!(returned(&phone).len(), 1, "once on this connection");
+    phone.reconnect().await;
+    phone.ask(Command::StartOptions).await;
+    assert_eq!(returned(&phone).len(), 1, "the device has heard it");
 }
 
 /// Nobody has looked yet, and the power goes again.
@@ -710,6 +796,7 @@ async fn one_that_cannot_come_back_keeps_nobody_back_and_is_named() {
     laptop
         .until("the notice", |d| !returned(d).is_empty())
         .await;
+    laptop.ask(Command::StartOptions).await;
     let (what, _, body, _) = returned(&laptop)[0];
     let mut lost: Vec<_> = what
         .lost
@@ -824,12 +911,70 @@ async fn a_hub_that_is_killed_while_they_come_back_leaves_that_to_the_next() {
     let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
     let back = |d: &Device| all.iter().all(|id| is_back(d, id));
     laptop.until("all to be back", back).await;
-    assert!(laptop.lists.iter().all(|list| list.len() == 6));
     laptop
         .until("the notice", |d| !returned(d).is_empty())
         .await;
     let (what, ..) = returned(&laptop)[0];
     assert_eq!((what.back, &what.cut), (6, &vec!["p0".to_owned()]));
+    every_list_has(&laptop, &all);
+}
+
+/// No list was ever without one of these, or had one twice under another number.
+fn every_list_has(d: &Device, all: &[String]) {
+    for list in &d.lists {
+        let mut ids: Vec<_> = list.iter().map(|s| &s.id).collect();
+        ids.sort();
+        let names: Vec<_> = list.iter().map(|s| (&s.id, &s.name)).collect();
+        assert!(ids.iter().copied().eq(all), "{names:?}");
+    }
+}
+
+/// The host is still about to open two of them for the hub that was killed, as the
+/// next one asks for the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_opens_for_a_hub_that_is_gone_is_not_opened_twice() {
+    let home = Home::new("in-flight");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut all = Vec::new();
+    for n in 0..3 {
+        all.push(open_and_say(&home, &mut laptop, &format!("p{n}")).await.0);
+    }
+    until_written(&home, |now| of(now, &all[2])["said"] == true).await;
+    cut_power(&home, hub).await;
+
+    // The host reads there which numbers it gave out, and waits as long as nobody
+    // writes them.
+    let place = home.0.join("terminals/next");
+    let kept = home.0.join("terminals/kept");
+    fs::rename(&place, &kept).unwrap();
+    let made = Program::new("mkfifo").arg(&place).status();
+    assert!(made.unwrap().success());
+    let hub = Hub::start(&home).await;
+    let mut writes = fs::OpenOptions::new();
+    // Fails until the host reads.
+    writes.write(true).custom_flags(libc::O_NONBLOCK);
+    let mut asked = writes.open(&place);
+    while asked.is_err() {
+        sleep(Duration::from_millis(5)).await;
+        asked = writes.open(&place);
+    }
+    drop(hub);
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    laptop.until("a list", |d| !d.lists.is_empty()).await;
+    sleep(Duration::from_millis(500)).await;
+    let numbers = fs::read(&kept).unwrap();
+    fs::rename(&kept, &place).unwrap();
+    asked.unwrap().write_all(&numbers).unwrap();
+
+    let back = |d: &Device| all.iter().all(|id| is_back(d, id));
+    laptop.until("all to be back", back).await;
+    until_written(&home, |now| now["round"].is_object()).await;
+    laptop.done(prompt(&all[0], "again")).await;
+    every_list_has(&laptop, &all);
+    let there = mphant_term::running(&home.0).await.unwrap().unwrap();
+    assert_eq!(there.terminals.len(), 3, "{:?}", there.terminals);
 }
 
 #[tokio::test(flavor = "multi_thread")]

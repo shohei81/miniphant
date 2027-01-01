@@ -648,6 +648,66 @@ fn the_message_under_the_cursor_is_marked_while_they_have_the_keyboard() {
 }
 
 #[test]
+fn what_the_pointer_selected_in_a_conversation_is_a_selection_like_any_other() {
+    let mut app = talking();
+    app.keys("i<Esc>");
+    let select = |text: &str| Click::Select {
+        window: 1,
+        seq: 35,
+        text: text.into(),
+    };
+    app.clicks(select("終わり"));
+    let window = app.window();
+    assert!(window.selects && !window.marked);
+    assert_eq!(window.block, Some(35), "the cursor goes along");
+    assert_eq!(app.shown().mode, Mode::Visual);
+    app.keys("y");
+    assert_eq!(app.copied(), "終わり");
+    assert!(!app.window().selects);
+
+    app.clicks(select("終わり"));
+    app.keys("<Esc>");
+    assert!(!app.window().selects);
+    assert_eq!(app.shown().mode, Mode::Normal);
+
+    app.clicks(select("two\nlines"));
+    app.keys("c");
+    app.types("why?");
+    app.keys("<CR>");
+    assert!(!app.window().selects);
+    let text = app.window().composer.unwrap().text;
+    assert!(text.starts_with("> two\n> lines\n"), "{text}");
+
+    // One clicks elsewhere, or writes.
+    app.clicks(select("終わり"));
+    app.clicks(Click::Block {
+        window: 1,
+        seq: 38,
+        fold: false,
+    });
+    assert!(!app.window().selects);
+    app.clicks(select("終わり"));
+    app.keys("i");
+    assert!(!app.window().selects);
+}
+
+#[test]
+fn escape_drops_what_the_pointer_selected_before_it_stops_the_agent() {
+    let mut app = talking();
+    app.desk.configure("keyboard = \"standard\"\n");
+    app.clicks(Click::Select {
+        window: 1,
+        seq: 35,
+        text: "one".into(),
+    });
+    app.keys("<C-c>");
+    assert_eq!(app.copied(), "one");
+    assert!(app.window().selects, "it stays, as in any app");
+    assert_eq!(app.keys("<Esc>"), []);
+    assert!(!app.window().selects);
+}
+
+#[test]
 fn enter_on_a_message_with_files_opens_them_beside_it() {
     let mut app = talking();
     let mut sent = block(40, true, "これは？");

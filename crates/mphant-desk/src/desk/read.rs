@@ -125,12 +125,21 @@ impl Desk {
 
     pub(super) fn has_selection(&self) -> bool {
         self.sidebar.anchor.is_some()
+            || !self.sidebar.focused && self.pane().selected.is_some()
             || self.reads_text()
                 && self
                     .pane()
                     .text
                     .as_ref()
                     .is_some_and(|text| text.selection().is_some())
+    }
+
+    fn unselect(&mut self) {
+        let pane = self.pane_mut();
+        pane.selected = None;
+        if let Some(text) = &mut pane.text {
+            text.unselect();
+        }
     }
 
     /// Sessions are selected, in the sidebar or the overview.
@@ -152,9 +161,7 @@ impl Desk {
             return;
         }
         if self.has_selection() {
-            if let Some(text) = &mut self.pane_mut().text {
-                text.unselect();
-            }
+            self.unselect();
             return;
         }
         if self.in_overview() && self.group.is_some() {
@@ -451,9 +458,7 @@ impl Desk {
         self.add_to_draft(to.clone(), &with_comment(quote, comment));
         // It is seen and sent there.
         self.chats.insert(to.clone(), true);
-        if let Some(text) = &mut self.pane_mut().text {
-            text.unselect();
-        }
+        self.unselect();
         let name = self.info(&to).map(label).unwrap_or_default();
         let text = self.tr(
             "Added to your message to {}",
@@ -493,7 +498,7 @@ impl Desk {
     fn quoted(&self) -> Option<String> {
         let pane = self.pane();
         if !self.reads_text() {
-            let text = self.said_here()?;
+            let text = pane.selected.clone().or_else(|| self.said_here())?;
             let lines: Vec<_> = text.lines().map(|line| format!("> {line}")).collect();
             return Some(lines.join("\n"));
         }

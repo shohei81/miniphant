@@ -746,6 +746,15 @@ pub enum DeskClick {
         column: u32,
         extend: bool,
     },
+    /// What the pointer selected in a conversation, as plain text: a selection
+    /// like that of Visual mode. The app draws it for as long as
+    /// [`DeskWindow::selects`].
+    Select {
+        window: u32,
+        /// The message or step it ends in, where the cursor goes.
+        seq: u64,
+        text: String,
+    },
     /// On a block of a conversation; `fold` when on its fold line.
     Block {
         window: u32,
@@ -1474,6 +1483,8 @@ pub struct DeskWindow {
     /// Whether to draw where the cursor is in a conversation: its messages have
     /// the keyboard, or something there was just copied.
     pub marked: bool,
+    /// What [`DeskClick::Select`] told of is still selected.
+    pub selects: bool,
     /// The blocks that are unfolded, by their `seq`. Those that cannot be
     /// folded are not among them.
     pub unfolded: Vec<u64>,

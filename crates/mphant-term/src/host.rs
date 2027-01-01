@@ -131,7 +131,7 @@ struct State {
     hubs: u64,
     /// Terminals that are not among them yet.
     opening: usize,
-    /// The ids some of those have again.
+    /// The ids some of those are to have again.
     again: BTreeSet<u64>,
     /// Closed terminals whose programs have not all ended.
     ending: usize,
@@ -263,9 +263,18 @@ impl Keeper {
                 labels,
                 again,
             } => {
+                if let Some(id) = again
+                    && !self.reserve(id).await
+                {
+                    return Reply::Opened(id);
+                }
                 let keeper = self.clone();
                 let open = move || keeper.open(&argv, &env, &cwd, size, labels, again);
                 let opened = spawn_blocking(open).await;
+                if let Some(id) = again {
+                    self.state().again.remove(&id);
+                    self.changed.send_replace(());
+                }
                 match opened.map_err(Into::into).flatten() {
                     Ok(id) => Reply::Opened(id),
                     Err(error) => Reply::Failed(format!("{error:#}")),
@@ -287,6 +296,26 @@ impl Keeper {
         }
     }
 
+    /// Sees to it that nobody else opens the terminal `id` until this one is there.
+    /// False when it is there already: a hub that was killed right after it asked
+    /// for it does not know, nor does the next one, which asks for it again.
+    async fn reserve(&self, id: u64) -> bool {
+        let mut changed = self.changed.subscribe();
+        loop {
+            changed.borrow_and_update();
+            {
+                let mut state = self.state();
+                if state.terminals.contains_key(&id) {
+                    return false;
+                }
+                if state.again.insert(id) {
+                    return true;
+                }
+            }
+            let _ = changed.changed().await;
+        }
+    }
+
     /// Opens a terminal: see [`crate::Host::open`]. Blocks while the number is
     /// written down and the program started.
     fn open(
@@ -298,20 +327,16 @@ impl Keeper {
         labels: BTreeMap<String, String>,
         again: Option<u64>,
     ) -> Result<u64> {
-        let again = {
+        {
             let mut state = self.state();
             if state.leaving {
                 bail!("the terminal host is about to end");
             }
             state.opening += 1;
-            again.filter(|id| !state.terminals.contains_key(id) && state.again.insert(*id))
-        };
+        }
         let started = self.start(argv, env, cwd, size, again);
         let mut state = self.state();
         state.opening -= 1;
-        if let Some(again) = again {
-            state.again.remove(&again);
-        }
         let opened = started.and_then(|(id, pty)| {
             self.hold(&mut state, id, pty, size, labels)?;
             Ok(id)
