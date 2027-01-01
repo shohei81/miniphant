@@ -146,6 +146,10 @@ dependencies {
     }
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
+    constraints {
+        // The app has no fragments. CameraX brings 1.1.0 along, which Google Play calls outdated.
+        implementation(libs.androidx.fragment)
+    }
 
     testImplementation(libs.junit)
 }
