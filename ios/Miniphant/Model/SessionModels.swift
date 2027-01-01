@@ -103,6 +103,10 @@ enum Screen: Hashable {
         }
     }
 
+    var isSession: Bool {
+        if case .session = self { true } else { false }
+    }
+
     var startsSession: Bool {
         if case .newSession = self { true } else { false }
     }
