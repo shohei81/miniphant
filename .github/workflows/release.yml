@@ -8,6 +8,9 @@ name: Release
 # and the APK debug-signed, and the files say so. docs/releasing.md lists
 # the secrets.
 #
+# What a run by hand built from the very commit a tag names is not built again: a
+# release is built while its checks run, and its tag then only gathers the files.
+#
 # What does not change between releases (the crates, VTE, Gradle's downloads)
 # comes from caches. A tag reads those of main, which a dry run fills; what a
 # tag would save, nobody could read.
@@ -28,8 +31,30 @@ env:
   VERSION: ${{ inputs.version || github.ref_name }}
 
 jobs:
+  built:
+    name: What is built already
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs" \
+            -f event=workflow_dispatch -f status=success -f head_sha="$GITHUB_SHA" \
+            --jq '.workflow_runs[0].id // empty')
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+          echo "${run:+The files are those of run $run.}" >>"$GITHUB_STEP_SUMMARY"
+
   mac:
     name: Mac app and hub (arm64)
+    needs: built
+    if: needs.built.outputs.run == ''
     # The system ci.yml checks the app on; the Swift of macos-15 is too old.
     runs-on: macos-26
     env:
@@ -96,6 +121,8 @@ jobs:
 
   hub-linux:
     name: Hub (Linux x86_64 and arm64)
+    needs: built
+    if: needs.built.outputs.run == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -131,6 +158,8 @@ jobs:
 
   app-linux:
     name: Linux app (Flatpak, ${{ matrix.arch }})
+    needs: built
+    if: needs.built.outputs.run == ''
     strategy:
       # What fails on one says whether the other is broken as well.
       fail-fast: false
@@ -173,6 +202,8 @@ jobs:
 
   android:
     name: Android APK
+    needs: built
+    if: needs.built.outputs.run == ''
     runs-on: ubuntu-24.04
     env:
       ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -237,6 +268,8 @@ jobs:
   # account (docs/install.md, On an iPhone or iPad).
   ios:
     name: iPhone and iPad app
+    needs: built
+    if: needs.built.outputs.run == ''
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
@@ -259,10 +292,13 @@ jobs:
 
   release:
     name: Draft release
-    needs: [mac, hub-linux, app-linux, android, ios]
+    needs: [built, mac, hub-linux, app-linux, android, ios]
+    # Also when nothing had to be built.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -270,6 +306,8 @@ jobs:
           path: assets
           pattern: "!google-play"
           merge-multiple: true
+          run-id: ${{ needs.built.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Source, installer, Homebrew
         run: |
