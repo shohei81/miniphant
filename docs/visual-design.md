@@ -965,7 +965,8 @@ from the size of the app's window in points (Android: dp), never from the kind o
 
 - **The list** is the first page of the phones, with its header: sessions, or machines.
   What is open has the fill, radius 12, 8 beyond the row's text at both sides; a card,
-  too. A tap shows the other one at once, without a movement.
+  too. A tap shows the other one at once, without a movement. A row's second line
+  leaves out the agent's name, which its mark says: there is less room for it.
 - **What stands beside a session** is what is opened from it: a shell, the agent's
   screen, changes, files, execution, subagents. Opening another takes its place. Where
   there is no room beside, it is pushed over the conversation.
