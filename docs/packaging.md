@@ -14,6 +14,7 @@ the procedure. A release has:
 | --- | --- |
 | `Miniphant-1.2.3.dmg` | The Mac app (Apple silicon), carrying the hub and `mph`. |
 | `Miniphant-1.2.3.apk` | The Android app; `-debug-signed` in the name when no release key was given. |
+| `Miniphant-1.2.3.ipa` | The iPhone and iPad app, without a signature ([below](#the-iphone-and-ipad-app)). |
 | `Miniphant-1.2.3-linux-x86_64.flatpak`, `…-linux-arm64.flatpak` | The Linux app, a Flatpak bundle on the GNOME runtime. |
 | `miniphant-hub-1.2.3-macos-arm64.tar.gz` | `mphd` and `mph` for a Mac without the app. |
 | `miniphant-hub-1.2.3-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The same for Linux. |
@@ -332,6 +333,21 @@ scan. Once one phone has done that, the others install it without a question. So
 each release goes through a trial phone before anybody's own
 ([releasing.md](releasing.md#checklist), step 10).
 
+## The iPhone and iPad app
+
+`packaging/ios/release.sh` builds it for devices and packs it as
+`Miniphant-<version>.ipa`, a zip with `Payload/Miniphant.app`. It has no signature: one
+of ours would count on our own devices alone. What installs it, such as AltStore, signs
+it with its user's Apple account, and gives it an identifier of that account's. A free
+account's signature holds for 7 days; AltStore renews it.
+
+AltStore and SideStore learn of a version from
+<https://shohei81.github.io/miniphant/altstore.json>, which `site/build.sh` makes of
+`site/altstore.json` and every release on GitHub that has an `.ipa`, the latest first.
+AltStore refuses an app that asks for a permission its source does not name:
+`verify-release.sh` compares the two. A new `…UsageDescription` in `ios/project.yml`
+goes into `site/altstore.json`, too.
+
 ## Building a release on a Mac
 
 `packaging/release-all.sh <version>` runs these steps; the release
@@ -340,6 +356,7 @@ Each build takes the tag as `MPH_VERSION`, e.g. `v1.2.3`.
 
 ```sh
 packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg and the macOS hub archive
+packaging/ios/release.sh              # packaging/ios/out/Miniphant-<version>.ipa; needs Xcode and XcodeGen
 cd android && ./build-rust.sh && ./gradlew assembleApkRelease bundlePlayRelease   # the APK, and the bundle for Google Play
 ```
 

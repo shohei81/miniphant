@@ -106,7 +106,7 @@ fi
 
 apk=Miniphant-$v.apk
 [ -f "$dir/$apk" ] || apk=Miniphant-$v-debug-signed.apk
-expected="Miniphant-$v.dmg $apk Miniphant-$v-linux-x86_64.flatpak Miniphant-$v-linux-arm64.flatpak
+expected="Miniphant-$v.dmg $apk Miniphant-$v.ipa Miniphant-$v-linux-x86_64.flatpak Miniphant-$v-linux-arm64.flatpak
 miniphant-hub-$v-macos-arm64.tar.gz miniphant-hub-$v-linux-x86_64.tar.gz miniphant-hub-$v-linux-arm64.tar.gz
 miniphant-$v.tar.gz install.sh miniphant.rb miniphant-app.rb SHA256SUMS"
 
@@ -275,6 +275,48 @@ if has "$apk"; then
     else
         skip "no Android build tools or Java: the signature is not checked"
     fi
+fi
+
+if has "Miniphant-$v.ipa"; then
+    echo "iPhone and iPad app"
+    unzip -q "$dir/Miniphant-$v.ipa" -d "$work/ipa"
+    app=$work/ipa/Payload/Miniphant.app
+    [ "$(cd "$work/ipa" && echo ./* ./*/*)" = "./Payload ./Payload/Miniphant.app" ] && ok "Payload/Miniphant.app" ||
+        bad "has something else than Payload/Miniphant.app"
+    # In the order of the keys, as JSON; python3 reads a property list on Linux, too.
+    plist() {
+        python3 - "$app/Info.plist" "$@" <<'PY'
+import json, plistlib, sys
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+print(" ".join(json.dumps(info.get(key), separators=(",", ":")) for key in sys.argv[2:]))
+PY
+    }
+    plist_is() { # <key> <its value as JSON>
+        got=$(plist "$1" 2>/dev/null || true)
+        [ "$got" = "$2" ] && ok "$1 $got" || bad "$1 is $got, not $2"
+    }
+    plist_is CFBundleIdentifier '"dev.miniphant.ios"'
+    plist_is CFBundleShortVersionString "\"$v\""
+    # site/build.sh tells AltStore so for every version.
+    plist_is CFBundleVersion '"1"'
+    plist_is MinimumOSVersion '"17.0"'
+    plist_is UIDeviceFamily '[1,2]'
+    plist_is CFBundleSupportedPlatforms '["iPhoneOS"]'
+    file "$app/Miniphant" | grep -q 'Mach-O 64-bit.*arm64' && ok "for devices" ||
+        bad "Miniphant: $(file -b "$app/Miniphant")"
+    [ ! -e "$app/_CodeSignature" ] && [ ! -e "$app/embedded.mobileprovision" ] && ok "no signature" ||
+        bad "signed, which only one developer's devices would take"
+    # AltStore refuses an app that asks for something its source does not name.
+    python3 - "$app/Info.plist" "$repo/site/altstore.json" <<'PY' && ok "AltStore is told what it asks for" ||
+import json, plistlib, sys
+with open(sys.argv[1], "rb") as file:
+    asks = {key: value for key, value in plistlib.load(file).items() if key.endswith("UsageDescription")}
+with open(sys.argv[2]) as file:
+    told = json.load(file)["apps"][0]["appPermissions"]["privacy"]
+sys.exit(asks != told)
+PY
+        bad "site/altstore.json names other permissions than the app's"
 fi
 
 for arch in x86_64 arm64; do

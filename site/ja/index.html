@@ -228,6 +228,20 @@
           <p>0.1.7以前を使っている場合は、先にアンインストールし、入れた後でつなぎ直してください。それより後のバージョンには、上書きでインストールできます。</p>
           <p>入れたら、パソコンのMiniphantで<b>スマートフォンを追加</b>を選び、表示されたコードを読み取ります。</p>
         </div>
+        <div class="card" id="iphone">
+          <h3>iPhoneとiPad</h3>
+          <p class="sub">iOS・iPadOS 17以降。Appleの有料アカウントは要りません。</p>
+          <p>Miniphantは<b>AltStore</b>から入れます。自分のApple Accountでアプリを入れられる、無料のアプリです。最初の1回だけ、MacかWindowsのパソコンと15分ほどの時間が必要です。</p>
+          <p><b>1.</b> AltStoreを入れます（<a
+              href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos">Macから</a>・<a
+              href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows">Windowsから</a>、英語）。「設定
+            › プライバシーとセキュリティ」で<b>デベロッパモード</b>もオンにします。</p>
+          <p><b>2.</b> iPhoneかiPadでこのボタンを押し、Miniphantの横の<b>Free</b>を押します。</p>
+          <p class="actions"><a class="btn"
+              href="altstore://source?url=https://shohei81.github.io/miniphant/altstore.json">AltStoreに追加</a></p>
+          <p>こうして入れたアプリは、Appleの決まりで7日ごとに更新が必要です。パソコンの電源が入っていて同じネットワークにあれば、AltStoreが期限の前に自動で更新します。新しいバージョンもAltStoreに届きます。<a
+              href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#on-an-iphone-or-ipad">詳しい手順と、ほかの入れ方（英語）</a></p>
+        </div>
         <div class="card">
           <h3>Linux</h3>
           <p class="sub">x86_64またはarm64。アプリはFlatpakです。</p>
@@ -239,12 +253,6 @@
           <div class="code"><code>brew trust --tap shohei81/tap</code><code>brew install --cask
               shohei81/tap/miniphant-app</code><code>brew install shohei81/tap/miniphant</code></div>
           <p>1行目は、Homebrew 7で公式以外のtapを使うために必要です。2行目がアプリ、3行目がハブだけです。</p>
-        </div>
-        <div class="card">
-          <h3>iPhone</h3>
-          <p class="sub">自分でビルドする方向けです。</p>
-          <p>iOSアプリはソースコードだけを公開しています。XcodeとXcodeGenでビルドし、シミュレータか、無料のPersonal Teamで自分のiPhoneに入れます。実機ではまだ試していません。手順は<a
-              href="https://github.com/shohei81/miniphant/blob/main/ios/README.md">README</a>にあります。</p>
         </div>
         <div class="card">
           <h3>ソースから</h3>

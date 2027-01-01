@@ -1,11 +1,12 @@
 # Miniphant for iOS
 
-The phone app, in SwiftUI, with the features and the structure of the Android
-app and the look of [docs/visual-design.md](../docs/visual-design.md).
-Unsigned: it is meant for the simulator, and for a phone with a free personal
-team.
+The app for iPhone and iPad, in SwiftUI, with the features and the structure of the
+Android app and the look of [docs/visual-design.md](../docs/visual-design.md). Every
+release has it as `Miniphant-<version>.ipa`, without a signature:
+[docs/install.md](../docs/install.md#on-an-iphone-or-ipad) says how it gets onto a
+device with a free Apple account. This page is for those who build it.
 
-**The app has never been run on a phone.** There is no Xcode on the Mac it was
+**The app has never been run on a device.** There is no Xcode on the Mac it was
 written on. What was done:
 
 - `just ios-typecheck` type-checks the sources and the tests against Mac
@@ -128,6 +129,14 @@ It has the pages, the order and the words of the Android app. One icon family
 - **While the agent works**, its answer is a message that grows, with what it
   says it does under it. The list stays at its end if it was there, and stays
   put if the user had scrolled away.
+- **On an iPad**, and in any window large enough, the list stands at the left and what
+  is open at the right; a shell, the agent's screen, changes, files, execution and
+  subagents stand beside their conversation where there is room for both
+  ([Wide screens](../docs/visual-design.md#wide-screens)). The list can be put away. The
+  app opens with the session that was open last. With a keyboard it has the keys of
+  the Mac app ([docs/keys.md](../docs/keys.md#the-standard-keyboard)), which the menu bar
+  and holding `⌘` list; an iPhone with a keyboard has them as well. Pictures and files
+  dragged from another app go into the message.
 - **When the agent asks**, one card everywhere, in the conversation, in *Needs
   you* and as the buttons of a notification: an approval with its command and
   its answers as buttons, a question with its answers to choose from, or in
@@ -196,6 +205,13 @@ could send one, and the project runs none
 ([docs/design.md](../docs/design.md), Notifications).
 
 ## How it is put together
+
+`AppModel.path` is the one list of what is open. `Columns` makes out from it and the
+size of the window what stands side by side, and `RootView` shows that: a
+`NavigationStack` for the list, one for what is open and one for what stands beside a
+session, or a single one where there is room for one column only. The middle one is the
+same in every case, so that its pages keep what the user did on them. What stands beside
+is made anew when it changes its column, and keeps its state in `OpenSession`.
 
 | Path | What |
 | --- | --- |
@@ -300,13 +316,13 @@ What to look at first, since none of it was ever tried: typing Japanese into
 the terminal, reading with VoiceOver, scanning a code, and another network
 meanwhile.
 
-### On a phone, with a free personal team
+### On a device, with a free personal team
 
 1. Xcode › Settings › Accounts: add your Apple ID. It shows a "Personal
    Team"; its id is the `DEVELOPMENT_TEAM` below (also in Keychain Access,
    in the "Apple Development" certificate's organizational unit, once Xcode
    made one).
-2. On the iPhone: connect it, trust the Mac, and turn on Settings › Privacy &
+2. On the iPhone or iPad: connect it, trust the Mac, and turn on Settings › Privacy &
    Security › Developer Mode (it restarts).
 3. Build and install, with a bundle id of your own (a free team cannot use
    one another team registered):
@@ -323,7 +339,7 @@ meanwhile.
 
    Or open `ios/Miniphant.xcodeproj`, choose the team under the Miniphant
    target's Signing & Capabilities, and Run.
-4. On the iPhone: Settings › General › VPN & Device Management › trust the
+4. On the device: Settings › General › VPN & Device Management › trust the
    developer. A free team's profile lasts 7 days; build and install again
    after that.
 

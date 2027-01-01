@@ -21,8 +21,8 @@ Miniphant has two parts.
   Linux (x86_64, arm64). Install one on every machine you want to work on. The
   agents themselves (Claude Code, Codex, omp and so on) you install and sign in
   to as usual.
-- **The apps** are windows onto hubs: the Mac app, the Linux app and the
-  Android app. An app can be paired with several hubs. A phone, or a laptop
+- **The apps** are windows onto hubs: the Mac app, the Linux app, the
+  Android app and the one for iPhone and iPad. An app can be paired with several hubs. A phone, or a laptop
   you only look from, gets just the app.
 
 The Mac app carries a hub of its own and offers to run it, so on a Mac the
@@ -34,6 +34,7 @@ app alone is enough. The Linux app does not: install the hub beside it.
 | A Linux desktop you code on | The hub and the Flatpak app, with the installer |
 | A server or a headless Mac | The hub alone: the installer with `--no-app`, or Homebrew |
 | An Android phone | The APK |
+| An iPhone or iPad | The app, through [AltStore](#on-an-iphone-or-ipad) |
 
 ## On a Mac
 
@@ -170,6 +171,53 @@ needs Android 12 or later, and Settings › About switches it off.
 updates itself from 0.1.11 on. It installs over the one you have and keeps its
 pairings. Only 0.1.7 and earlier were signed with other keys: uninstall those
 first, and connect the phone again afterwards.
+
+## On an iPhone or iPad
+
+Miniphant is not in the App Store. It comes through **AltStore**, a free app that
+installs others with your own Apple account. An account as everybody has it does; no
+paid one is needed. You need a Mac or a Windows computer, a cable for the first time,
+and iOS or iPadOS 17 or later. It takes about a quarter of an hour, once.
+
+**1. AltStore.** On the computer, install AltServer and have it put AltStore on the
+iPhone or iPad, as AltStore's own page shows for
+[a Mac](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos) and for
+[Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows). It
+asks for your Apple account, and sends it to Apple alone. On the iPhone or iPad then
+
+- **trust yourself**: Settings › General › VPN & Device Management, your account,
+  **Trust**;
+- turn on **Developer Mode**: Settings › Privacy & Security, at the very end. The device
+  starts anew and asks once more. Apple wants that of every app that does not come
+  from its store.
+
+**2. Miniphant.** On the iPhone or iPad open
+[this link](https://shohei81.github.io/miniphant/#iphone) and tap **Add to AltStore**, or
+in AltStore open **Sources**, tap `+` and paste
+
+```
+https://shohei81.github.io/miniphant/altstore.json
+```
+
+Then tap **Free** beside Miniphant. New versions come as updates in AltStore, under
+**My Apps**.
+
+**3. Connect it**, as [any phone](#a-phone).
+
+**It runs for 7 days at a time.** That is how long Apple lets an app live that was
+signed with a free account. AltStore renews it by itself before that, while the computer
+with AltServer is on and in the same network; **Refresh All** under **My Apps** does it
+at once. If it did run out, the same button brings it back with everything in it. Apple
+allows three such apps on a device, AltStore among them.
+
+**Without AltStore.** [SideStore](https://sidestore.io) takes the same address and renews
+apps without a computer. `Miniphant-<version>.ipa` of the
+[latest release](https://github.com/shohei81/miniphant/releases) is the app itself, for
+any program that installs such files: it is not signed, and that program has to do it.
+With Xcode on a Mac you can [build it](../ios/README.md) instead.
+
+This way has not been tried on a device yet:
+[say what goes wrong](https://github.com/shohei81/miniphant/issues).
 
 ## The installer's options
 

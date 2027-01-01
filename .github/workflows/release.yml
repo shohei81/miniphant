@@ -233,9 +233,33 @@ jobs:
           name: google-play
           path: play/*.aab
 
+  # Without a signature: whatever installs it signs it with its user's own Apple
+  # account (docs/install.md, On an iPhone or iPad).
+  ios:
+    name: iPhone and iPad app
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Build the app
+        env:
+          MPH_VERSION: ${{ env.VERSION }}
+          MPH_OUT: ${{ runner.temp }}/out
+        run: packaging/ios/release.sh
+      - name: Check the files
+        run: packaging/verify-release.sh --partial "$VERSION" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: ${{ runner.temp }}/out/*
+
   release:
     name: Draft release
-    needs: [mac, hub-linux, app-linux, android]
+    needs: [mac, hub-linux, app-linux, android, ios]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

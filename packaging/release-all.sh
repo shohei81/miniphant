@@ -13,6 +13,7 @@
 #      variables are set);
 #    - Miniphant-<v>.apk, or Miniphant-<v>-debug-signed.apk without a
 #      release key (android/app/build.gradle.kts says where it looks);
+#    - Miniphant-<v>.ipa, without a signature (packaging/ios/release.sh);
 #    - Miniphant-<v>-linux-{x86_64,arm64}.flatpak, in Docker;
 #    - miniphant-hub-<v>-linux-{x86_64,arm64}.tar.gz, with cargo zigbuild
 #      against glibc 2.28;
@@ -101,6 +102,9 @@ need cargo-ndk "cargo install --locked cargo-ndk"
 need cargo-zigbuild "cargo install --locked cargo-zigbuild"
 need zig "https://ziglang.org/download"
 need docker "Docker Desktop"
+need xcodegen "brew install xcodegen"
+xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 ||
+    problem "no iOS SDK: Xcode, not the Command Line Tools alone (GitHub builds a release without it)"
 if command -v docker >/dev/null && ! docker info >/dev/null 2>&1; then
     problem "Docker is installed but not running"
 fi
@@ -222,6 +226,11 @@ if heavy "$apk" "android/build-rust.sh and ./gradlew assembleApkRelease bundlePl
     play=$(dirname "$out")/Miniphant-$name.aab
     cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$play"
     packaging/verify-release.sh --play "$version" "$play"
+fi
+
+step "iPhone and iPad app"
+if heavy "Miniphant-$version.ipa" "packaging/ios/release.sh"; then
+    MPH_VERSION=$tag MPH_OUT=$out packaging/ios/release.sh
 fi
 
 step "Linux app"

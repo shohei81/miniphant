@@ -48,7 +48,8 @@ The phone apps are made for touch, and have the sessions of all your machines.
 - **Android** 8 or later: [Google Play, as a tester, or the APK](install.md#on-android).
   From then on it follows your machines and updates itself
   ([more](install.md#on-android)).
-- **iPhone**: [build it with Xcode](../ios/README.md).
+- **iPhone and iPad**, iOS 17 or later: [through AltStore](install.md#on-an-iphone-or-ipad),
+  with a free Apple account. Each new version comes as an update there.
 
 **Add a phone** in the sidebar on a computer, or `mphd pair` on a server, shows the code to scan
 ([step by step](install.md#a-phone)).
