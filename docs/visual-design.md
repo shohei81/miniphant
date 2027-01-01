@@ -990,4 +990,5 @@ from the size of the app's window in points (Android: dp), never from the kind o
 - **Sheets** have the system's size for such a screen, one with a live terminal the larger
   one. What asks before something ends points at the row or button it came from; a tap
   beside it is *Cancel*.
-- **A pointer** lights a button or a row as it does the system's own.
+- **A pointer** lights a button or a row as it does the system's own. **Keys** are those of
+  [the standard keyboard](keys.md#the-standard-keyboard), in the system's menus.

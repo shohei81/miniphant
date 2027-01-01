@@ -1055,6 +1055,16 @@
         }
       }
     },
+    "Back, one step" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1つ戻る"
+          }
+        }
+      }
+    },
     "Before your first message" : {
       "localizations" : {
         "ja" : {
@@ -1645,6 +1655,16 @@
         }
       }
     },
+    "Conversation or terminal" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話とターミナルを切り替え"
+          }
+        }
+      }
+    },
     "Copied" : {
       "localizations" : {
         "ja" : {
@@ -1935,6 +1955,26 @@
         }
       }
     },
+    "Find file" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを探す"
+          }
+        }
+      }
+    },
+    "Find session" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションを探す"
+          }
+        }
+      }
+    },
     "Find the others with the search" : {
       "localizations" : {
         "ja" : {
@@ -2115,6 +2155,26 @@
         }
       }
     },
+    "Go" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動"
+          }
+        }
+      }
+    },
+    "Go left" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左へ"
+          }
+        }
+      }
+    },
     "Go on" : {
       "localizations" : {
         "ja" : {
@@ -2131,6 +2191,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "止まったところから続けて。"
+          }
+        }
+      }
+    },
+    "Go right" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右へ"
           }
         }
       }
@@ -3041,12 +3111,42 @@
         }
       }
     },
+    "New terminal" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいターミナル"
+          }
+        }
+      }
+    },
     "Next match" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "次の一致"
+          }
+        }
+      }
+    },
+    "Next session" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のセッション"
+          }
+        }
+      }
+    },
+    "Next session that waits" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待っている次のセッション"
           }
         }
       }
@@ -3801,6 +3901,16 @@
         }
       }
     },
+    "Previous session" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前のセッション"
+          }
+        }
+      }
+    },
     "Private key" : {
       "localizations" : {
         "ja" : {
@@ -4547,6 +4657,16 @@
         }
       }
     },
+    "Session" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション"
+          }
+        }
+      }
+    },
     "Sessions" : {
       "localizations" : {
         "ja" : {
@@ -4603,6 +4723,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定"
+          }
+        }
+      }
+    },
+    "Settings…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定…"
           }
         }
       }
@@ -4673,6 +4803,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "すべての手順を表示"
+          }
+        }
+      }
+    },
+    "Show or hide the list" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一覧を表示・隠す"
           }
         }
       }
