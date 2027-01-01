@@ -617,10 +617,40 @@
     },
     "Add this line to ~/.ssh/authorized_keys on a machine. The private half never leaves the phone." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add this line to ~/.ssh/authorized_keys on a machine. The private half never leaves the iPad."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add this line to ~/.ssh/authorized_keys on a machine. The private half never leaves the phone."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この行をマシンの ~/.ssh/authorized_keys に加えてください。秘密鍵がこのスマートフォンから出ることはありません。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "この行をマシンの ~/.ssh/authorized_keys に加えてください。秘密鍵がこのiPadから出ることはありません。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "この行をマシンの ~/.ssh/authorized_keys に加えてください。秘密鍵がこのスマートフォンから出ることはありません。"
+                }
+              }
+            }
           }
         }
       }
@@ -637,10 +667,40 @@
     },
     "Add this phone’s line to ~/.ssh/authorized_keys on %@, or use the password once. It did not take the key." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add this iPad’s line to ~/.ssh/authorized_keys on %@, or use the password once. It did not take the key."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add this phone’s line to ~/.ssh/authorized_keys on %@, or use the password once. It did not take the key."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンの行を%1$@の ~/.ssh/authorized_keys に加えるか、一度だけパスワードを使ってください。鍵が受け付けられませんでした。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadの行を%1$@の ~/.ssh/authorized_keys に加えるか、一度だけパスワードを使ってください。鍵が受け付けられませんでした。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンの行を%1$@の ~/.ssh/authorized_keys に加えるか、一度だけパスワードを使ってください。鍵が受け付けられませんでした。"
+                }
+              }
+            }
           }
         }
       }
@@ -1028,9 +1088,21 @@
     "Away from its network, turn on Tailscale here." : {
       "localizations" : {
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "別のネットワークからは、このスマートフォンでTailscaleをオンにしてください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "別のネットワークからは、このiPadでTailscaleをオンにしてください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "別のネットワークからは、このスマートフォンでTailscaleをオンにしてください。"
+                }
+              }
+            }
           }
         }
       }
@@ -1197,6 +1269,24 @@
     },
     "Check that %@ is on and that this phone reaches its network, then try again. It did not answer." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Check that %@ is on and that this iPad reaches its network, then try again. It did not answer."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Check that %@ is on and that this phone reaches its network, then try again. It did not answer."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1437,10 +1527,40 @@
     },
     "Compare this fingerprint with the machine’s own, then trust it. It is the first time this phone meets %@. If the key ever changes, Miniphant stops there." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Compare this fingerprint with the machine’s own, then trust it. It is the first time this iPad meets %@. If the key ever changes, Miniphant stops there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Compare this fingerprint with the machine’s own, then trust it. It is the first time this phone meets %@. If the key ever changes, Miniphant stops there."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フィンガープリントをマシン側と見比べてから信頼してください。このスマートフォンが%1$@に接続するのは初めてです。あとで変わった場合、Miniphantは接続を止めます。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "フィンガープリントをマシン側と見比べてから信頼してください。このiPadが%1$@に接続するのは初めてです。あとで変わった場合、Miniphantは接続を止めます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "フィンガープリントをマシン側と見比べてから信頼してください。このスマートフォンが%1$@に接続するのは初めてです。あとで変わった場合、Miniphantは接続を止めます。"
+                }
+              }
+            }
           }
         }
       }
@@ -1477,30 +1597,120 @@
     },
     "Connect it again with a new code. Its login is not on this phone." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again with a new code. Its login is not on this iPad."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again with a new code. Its login is not on this phone."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しいコードで接続し直してください。ログイン情報がこのスマートフォンにありません。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "新しいコードで接続し直してください。ログイン情報がこのiPadにありません。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "新しいコードで接続し直してください。ログイン情報がこのスマートフォンにありません。"
+                }
+              }
+            }
           }
         }
       }
     },
     "Connect it again: the machine no longer knows this phone." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again: the machine no longer knows this iPad."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again: the machine no longer knows this phone."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続し直してください。マシンにこのスマートフォンの登録がなくなっています。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "接続し直してください。マシンにこのiPadの登録がなくなっています。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "接続し直してください。マシンにこのスマートフォンの登録がなくなっています。"
+                }
+              }
+            }
           }
         }
       }
     },
     "Connect it again: this phone was removed on %@, in Settings › Devices." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again: this iPad was removed on %@, in Settings › Devices."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connect it again: this phone was removed on %@, in Settings › Devices."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続し直してください。このスマートフォンは%1$@の「設定 › デバイス」で削除されました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "接続し直してください。このiPadは%1$@の「設定 › デバイス」で削除されました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "接続し直してください。このスマートフォンは%1$@の「設定 › デバイス」で削除されました。"
+                }
+              }
+            }
           }
         }
       }
@@ -1557,6 +1767,24 @@
     },
     "Connecting to %@ from the network this phone is on now…" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connecting to %@ from the network this iPad is on now…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Connecting to %@ from the network this phone is on now…"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1637,10 +1865,40 @@
     },
     "Control: this phone can type into sessions, start and close them." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Control: this iPad can type into sessions, start and close them."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Control: this phone can type into sessions, start and close them."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "制御: このスマートフォンはセッションへの入力、開始、終了ができます。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "制御: このiPadはセッションへの入力、開始、終了ができます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "制御: このスマートフォンはセッションへの入力、開始、終了ができます。"
+                }
+              }
+            }
           }
         }
       }
@@ -2017,10 +2275,40 @@
     },
     "Fit to this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fit to this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fit to this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンに合わせる"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadに合わせる"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンに合わせる"
+                }
+              }
+            }
           }
         }
       }
@@ -2117,10 +2405,40 @@
     },
     "Get Tailscale on this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Get Tailscale on this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Get Tailscale on this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンにTailscaleを入れる"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadにTailscaleを入れる"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンにTailscaleを入れる"
+                }
+              }
+            }
           }
         }
       }
@@ -2307,10 +2625,40 @@
     },
     "In the agents’ own text fields, for sessions this phone starts" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In the agents’ own text fields, for sessions this iPad starts"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In the agents’ own text fields, for sessions this phone starts"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンから始めたセッションで、エージェント自身の入力欄に使います"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadから始めたセッションで、エージェント自身の入力欄に使います"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンから始めたセッションで、エージェント自身の入力欄に使います"
+                }
+              }
+            }
           }
         }
       }
@@ -2477,20 +2825,80 @@
     },
     "Its sessions go on. Only this phone forgets it." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its sessions go on. Only this iPad forgets it."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its sessions go on. Only this phone forgets it."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッションは続きます。このスマートフォンの登録だけが消えます。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "セッションは続きます。このiPadの登録だけが消えます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "セッションは続きます。このスマートフォンの登録だけが消えます。"
+                }
+              }
+            }
           }
         }
       }
     },
     "Its sessions go on. Removed from this phone alone, it does not come back by itself." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its sessions go on. Removed from this iPad alone, it does not come back by itself."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its sessions go on. Removed from this phone alone, it does not come back by itself."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッションは続きます。このスマートフォンからだけ削除した場合、自動では戻りません。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "セッションは続きます。このiPadからだけ削除した場合、自動では戻りません。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "セッションは続きます。このスマートフォンからだけ削除した場合、自動では戻りません。"
+                }
+              }
+            }
           }
         }
       }
@@ -2873,6 +3281,24 @@
     },
     "Machines that know only this key no longer let this phone in." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Machines that know only this key no longer let this iPad in."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Machines that know only this key no longer let this phone in."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2883,10 +3309,40 @@
     },
     "Made on this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Made on this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Made on this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンで作成"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadで作成"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンで作成"
+                }
+              }
+            }
           }
         }
       }
@@ -3343,10 +3799,40 @@
     },
     "Notifications from Miniphant reach this phone." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Notifications from Miniphant reach this iPad."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Notifications from Miniphant reach this phone."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Miniphantの通知がこのスマートフォンに届きます。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Miniphantの通知がこのiPadに届きます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Miniphantの通知がこのスマートフォンに届きます。"
+                }
+              }
+            }
           }
         }
       }
@@ -3373,20 +3859,80 @@
     },
     "On %@, run mphd distrust, then add it again. %@ removed this phone there." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On %1$@, run mphd distrust, then add it again. %2$@ removed this iPad there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On %1$@, run mphd distrust, then add it again. %2$@ removed this phone there."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。%2$@がこのスマートフォンを外しました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。%2$@がこのiPadを外しました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。%2$@がこのスマートフォンを外しました。"
+                }
+              }
+            }
           }
         }
       }
     },
     "On %@, run mphd distrust, then add it again. This phone was removed there." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On %@, run mphd distrust, then add it again. This iPad was removed there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On %@, run mphd distrust, then add it again. This phone was removed there."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。このスマートフォンは%1$@で外されました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。このiPadは%1$@で外されました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@で mphd distrust を実行してから、もう一度追加してください。このスマートフォンは%1$@で外されました。"
+                }
+              }
+            }
           }
         }
       }
@@ -3403,10 +3949,40 @@
     },
     "On a computer, run “ssh-keygen -p -f <file>”, then import the key again. That writes it in a form this phone reads." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On a computer, run “ssh-keygen -p -f <file>”, then import the key again. That writes it in a form this iPad reads."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "On a computer, run “ssh-keygen -p -f <file>”, then import the key again. That writes it in a form this phone reads."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コンピュータで「ssh-keygen -p -f <ファイル>」を実行してから、もう一度読み込んでください。このスマートフォンで読める形式になります。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "コンピュータで「ssh-keygen -p -f <ファイル>」を実行してから、もう一度読み込んでください。このiPadで読める形式になります。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "コンピュータで「ssh-keygen -p -f <ファイル>」を実行してから、もう一度読み込んでください。このスマートフォンで読める形式になります。"
+                }
+              }
+            }
           }
         }
       }
@@ -3453,20 +4029,80 @@
     },
     "Only on this phone. Leave empty to use the machine’s own name." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Only on this iPad. Leave empty to use the machine’s own name."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Only on this phone. Leave empty to use the machine’s own name."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォン内のみ。空にするとマシン自身の名前を使用します。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPad内のみ。空にするとマシン自身の名前を使用します。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォン内のみ。空にするとマシン自身の名前を使用します。"
+                }
+              }
+            }
           }
         }
       }
     },
     "Only this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Only this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Only this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンだけ"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadだけ"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンだけ"
+                }
+              }
+            }
           }
         }
       }
@@ -3989,10 +4625,40 @@
     },
     "Reached %@: the same machine this phone was connected to, by the certificate it showed." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Reached %@: the same machine this iPad was connected to, by the certificate it showed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Reached %@: the same machine this phone was connected to, by the certificate it showed."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@につながりました。証明書により、このスマートフォンが接続していたマシンと同じであることを確認しました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@につながりました。証明書により、このiPadが接続していたマシンと同じであることを確認しました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@につながりました。証明書により、このスマートフォンが接続していたマシンと同じであることを確認しました。"
+                }
+              }
+            }
           }
         }
       }
@@ -4019,10 +4685,40 @@
     },
     "Read-only: this phone can watch and read. To type, connect again with a code for May type." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Read-only: this iPad can watch and read. To type, connect again with a code for May type."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Read-only: this phone can watch and read. To type, connect again with a code for May type."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み取り専用: このスマートフォンは閲覧と読み取りができます。入力するには、「操作」のコードで接続し直してください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "読み取り専用: このiPadは閲覧と読み取りができます。入力するには、「操作」のコードで接続し直してください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "読み取り専用: このスマートフォンは閲覧と読み取りができます。入力するには、「操作」のコードで接続し直してください。"
+                }
+              }
+            }
           }
         }
       }
@@ -4299,10 +4995,40 @@
     },
     "Remove from this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove from this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove from this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンから削除"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadから削除"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンから削除"
+                }
+              }
+            }
           }
         }
       }
@@ -4489,6 +5215,24 @@
     },
     "Scan the code of Add a phone on a computer of yours and say there that this phone is yours. A machine added on one of your devices is then on all of them." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Scan the code of Add a phone on a computer of yours and say there that this iPad is yours. A machine added on one of your devices is then on all of them."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Scan the code of Add a phone on a computer of yours and say there that this phone is yours. A machine added on one of your devices is then on all of them."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -4889,10 +5633,40 @@
     },
     "Sign in to servers with a key of this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Sign in to servers with a key of this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Sign in to servers with a key of this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンの鍵でサーバーにサインイン"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadの鍵でサーバーにサインイン"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンの鍵でサーバーにサインイン"
+                }
+              }
+            }
           }
         }
       }
@@ -5259,10 +6033,40 @@
     },
     "That this phone is on its network. To reach it from anywhere, set that up." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "That this iPad is on its network. To reach it from anywhere, set that up."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "That this phone is on its network. To reach it from anywhere, set that up."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンが同じネットワークにあること。どこからでもつなぐには、その設定をしてください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadが同じネットワークにあること。どこからでもつなぐには、その設定をしてください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンが同じネットワークにあること。どこからでもつなぐには、その設定をしてください。"
+                }
+              }
+            }
           }
         }
       }
@@ -5349,10 +6153,40 @@
     },
     "The link gives this phone access to it. Go on only if it comes from a machine of your own." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The link gives this iPad access to it. Go on only if it comes from a machine of your own."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The link gives this phone access to it. Go on only if it comes from a machine of your own."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このリンクで、このスマートフォンからマシンに接続できるようになります。自分のマシンのリンクの場合だけ続けてください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このリンクで、このiPadからマシンに接続できるようになります。自分のマシンのリンクの場合だけ続けてください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このリンクで、このスマートフォンからマシンに接続できるようになります。自分のマシンのリンクの場合だけ続けてください。"
+                }
+              }
+            }
           }
         }
       }
@@ -5469,10 +6303,40 @@
     },
     "This is not the machine this phone was connected to: its certificate is another. Either Miniphant was set up anew there, or something else answers in its place. Check the machine before you connect it again." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This is not the machine this iPad was connected to: its certificate is another. Either Miniphant was set up anew there, or something else answers in its place. Check the machine before you connect it again."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This is not the machine this phone was connected to: its certificate is another. Either Miniphant was set up anew there, or something else answers in its place. Check the machine before you connect it again."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンが接続していたマシンではありません。証明書が異なります。Miniphantを入れ直したか、別の何かが代わりに応答しています。マシンを確認してから接続し直してください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadが接続していたマシンではありません。証明書が異なります。Miniphantを入れ直したか、別の何かが代わりに応答しています。マシンを確認してから接続し直してください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンが接続していたマシンではありません。証明書が異なります。Miniphantを入れ直したか、別の何かが代わりに応答しています。マシンを確認してから接続し直してください。"
+                }
+              }
+            }
           }
         }
       }
@@ -5519,60 +6383,240 @@
     },
     "This phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォン"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォン"
+                }
+              }
+            }
           }
         }
       }
     },
     "This phone is offline" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad is offline"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone is offline"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンはオフラインです"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadはオフラインです"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンはオフラインです"
+                }
+              }
+            }
           }
         }
       }
     },
     "This phone loses the machines it shares with them. They keep theirs." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad loses the machines it shares with them. They keep theirs."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone loses the machines it shares with them. They keep theirs."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ほかのデバイスと一緒に使っていたマシンは、このスマートフォンから消えます。ほかのデバイスではそのまま使えます。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ほかのデバイスと一緒に使っていたマシンは、このiPadから消えます。ほかのデバイスではそのまま使えます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ほかのデバイスと一緒に使っていたマシンは、このスマートフォンから消えます。ほかのデバイスではそのまま使えます。"
+                }
+              }
+            }
           }
         }
       }
     },
     "This phone was removed by %@." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad was removed by %@."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone was removed by %@."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンは%1$@から外されました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadは%1$@から外されました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンは%1$@から外されました。"
+                }
+              }
+            }
           }
         }
       }
     },
     "This phone was removed from your devices." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad was removed from your devices."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone was removed from your devices."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンは自分のデバイスから外されました。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadは自分のデバイスから外されました。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンは自分のデバイスから外されました。"
+                }
+              }
+            }
           }
         }
       }
     },
     "This phone’s key" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad’s key"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This phone’s key"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンの鍵"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadの鍵"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンの鍵"
+                }
+              }
+            }
           }
         }
       }
@@ -5589,20 +6633,80 @@
     },
     "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "To end this iPad's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシン側でもこのスマートフォンの接続を終わらせるには、マシンの「設定 › デバイス」で削除するか、「mphd revoke」を実行してください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "マシン側でもこのiPadの接続を終わらせるには、マシンの「設定 › デバイス」で削除するか、「mphd revoke」を実行してください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "マシン側でもこのスマートフォンの接続を終わらせるには、マシンの「設定 › デバイス」で削除するか、「mphd revoke」を実行してください。"
+                }
+              }
+            }
           }
         }
       }
     },
     "To end this phone's access, remove it on %@ in Settings › Devices." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "To end this iPad's access, remove it on %@ in Settings › Devices."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "To end this phone's access, remove it on %@ in Settings › Devices."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンの接続を終わらせるには、%1$@の「設定 › デバイス」で削除してください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadの接続を終わらせるには、%1$@の「設定 › デバイス」で削除してください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンの接続を終わらせるには、%1$@の「設定 › デバイス」で削除してください。"
+                }
+              }
+            }
           }
         }
       }
@@ -5690,9 +6794,21 @@
     "Turn on Tailscale here" : {
       "localizations" : {
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンでTailscaleをオンに"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadでTailscaleをオンに"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンでTailscaleをオンに"
+                }
+              }
+            }
           }
         }
       }
@@ -5799,10 +6915,40 @@
     },
     "Update Miniphant on this phone" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Update Miniphant on this iPad"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Update Miniphant on this phone"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンのMiniphantを更新"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このiPadのMiniphantを更新"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "このスマートフォンのMiniphantを更新"
+                }
+              }
+            }
           }
         }
       }
@@ -5859,10 +7005,40 @@
     },
     "Use it once to add this phone’s key" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Use it once to add this iPad’s key"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Use it once to add this phone’s key"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一度だけ使って、このスマートフォンの鍵を追加する"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "一度だけ使って、このiPadの鍵を追加する"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "一度だけ使って、このスマートフォンの鍵を追加する"
+                }
+              }
+            }
           }
         }
       }
@@ -5969,10 +7145,40 @@
     },
     "What answers there. It is not the machine this phone was connected to, and nothing was sent to it." : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "What answers there. It is not the machine this iPad was connected to, and nothing was sent to it."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "What answers there. It is not the machine this phone was connected to, and nothing was sent to it."
+                }
+              }
+            }
+          }
+        },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "応答している相手。このスマートフォンが接続していたマシンではないため、何も送信していません。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "応答している相手。このiPadが接続していたマシンではないため、何も送信していません。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "応答している相手。このスマートフォンが接続していたマシンではないため、何も送信していません。"
+                }
+              }
+            }
           }
         }
       }
@@ -6170,9 +7376,21 @@
     "Your other devices keep it. To have it here again, add it with a code." : {
       "localizations" : {
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ほかのデバイスではそのまま使えます。このスマートフォンでまた使うには、コードで追加してください。"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ほかのデバイスではそのまま使えます。このiPadでまた使うには、コードで追加してください。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ほかのデバイスではそのまま使えます。このスマートフォンでまた使うには、コードで追加してください。"
+                }
+              }
+            }
           }
         }
       }
