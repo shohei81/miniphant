@@ -65,6 +65,9 @@ enum Found {
     },
     /// It is a folder with a page in it, and is to be named as one.
     Folder,
+    /// It is the page at this path, and is to be asked for there: what the app shows
+    /// and tells the agent of a page is the path in its address.
+    Page(String),
     /// No part of the file is where the request says. It is this long.
     Beyond(u64),
 }
@@ -162,6 +165,12 @@ impl Site {
                 answer.add("Location", format_args!("{asked}/"));
                 return end(stream, answer).await;
             }
+            Ok(Found::Page(path)) => {
+                answer = Head::new("HTTP/1.1 302 Found");
+                let query = target.find('?').map_or("", |at| &target[at..]);
+                answer.add("Location", format_args!("/{}{query}", encoded(&path)));
+                return end(stream, answer).await;
+            }
             Ok(Found::Beyond(whole)) => {
                 answer = Head::new("HTTP/1.1 416 Range Not Satisfiable");
                 answer.add("Content-Range", format_args!("bytes */{whole}"));
@@ -256,8 +265,11 @@ impl Site {
         if self.folder.is_empty() {
             return Err(missing);
         }
-        self.begin(inner, format!("{}/{named}", self.folder), range)
-            .await
+        let found = self.begin(inner, format!("{}/{named}", self.folder), range);
+        Ok(match found.await? {
+            Found::File { path, .. } if kind(&path).starts_with("text/html") => Found::Page(path),
+            found => found,
+        })
     }
 
     /// The beginning of what is asked for of a file.

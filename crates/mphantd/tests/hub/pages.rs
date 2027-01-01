@@ -686,6 +686,7 @@ async fn html_files_are_served_with_all_that_is_beside_them_and_nothing_else() {
     fs::write(folder.join("talk/index.html"), "<title>Talk</title>").unwrap();
     fs::write(folder.join("talk/a b.css"), "a {}").unwrap();
     fs::write(folder.join("dist/index.html"), "built").unwrap();
+    fs::write(folder.join("dist/about us.html"), "about").unwrap();
     fs::write(folder.join("dist/assets/app.js"), "app()").unwrap();
     fs::write(home.user().join("secret.html"), "secret").unwrap();
     std::os::unix::fs::symlink(home.user().join("secret.html"), folder.join("link.html")).unwrap();
@@ -734,6 +735,16 @@ async fn html_files_are_served_with_all_that_is_beside_them_and_nothing_else() {
         script.contains("text/javascript") && script.ends_with("app()"),
         "{script}"
     );
+    // A page of it is at the path of its file, which the app shows and tells the agent.
+    for (asked, file) in [
+        ("/", "/dist/index.html"),
+        ("/about%20us.html?a=1", "/dist/about%20us.html?a=1"),
+    ] {
+        let moved = built(asked).await;
+        let to = format!("302 Found\r\nLocation: {file}\r\n");
+        assert!(moved.contains(&to), "{asked}: {moved}");
+    }
+    assert!(built("/dist/about%20us.html").await.ends_with("about"));
 
     for out in [
         "/../secret.html",
