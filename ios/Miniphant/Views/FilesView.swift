@@ -379,6 +379,8 @@ struct FileTextView: View {
                 .frame(minWidth: width, alignment: .leading)
                 .keepsPlace(reading.source)
             }
+            // A short one stands at the top, not in the middle.
+            .defaultScrollAnchor(.topLeading)
             .onAppear {
                 if let line, reading.source.above == 0 { reader.scrollTo(Int(line) - 1, anchor: UnitPoint(x: 0, y: 0.4)) }
             }

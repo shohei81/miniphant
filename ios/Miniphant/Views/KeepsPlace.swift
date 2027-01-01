@@ -13,7 +13,8 @@ private struct PlaceKeeper: UIViewRepresentable {
         private let place: ScrollPlace
         private weak var scroll: UIScrollView?
         private var heard: [NSKeyValueObservation] = []
-        /// Until it is where it was left, or the user has moved on.
+        /// For its first second, or until the user scrolls: SwiftUI, too, sets
+        /// where a new scroll view begins.
         private var resumes: Bool
 
         init(_ place: ScrollPlace) {
@@ -42,6 +43,9 @@ private struct PlaceKeeper: UIViewRepresentable {
                 },
             ]
             resume()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.resumes = false
+            }
         }
 
         /// Content that is made as one scrolls grows on the way there.
@@ -53,13 +57,12 @@ private struct PlaceKeeper: UIViewRepresentable {
             guard most > -inset.top else { return }
             let reached = CGPoint(x: place.left - inset.left, y: min(wanted, most))
             if scroll.contentOffset != reached { scroll.contentOffset = reached }
-            if wanted <= most { resumes = false }
         }
 
         private func note() {
             guard let scroll, scroll.window != nil, scroll.contentSize.height > 0 else { return }
             if scroll.isTracking { resumes = false }
-            guard !resumes else { return }
+            guard !resumes else { return resume() }
             let inset = scroll.adjustedContentInset
             place.above = max(scroll.contentOffset.y + inset.top, 0) / scroll.contentSize.height
             place.left = max(scroll.contentOffset.x + inset.left, 0)
