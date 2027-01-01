@@ -32,6 +32,11 @@ The phone apps are made for touch, and have the sessions of all your machines.
 - **Its menu** leads to its terminal, with a row for Esc, Tab, Ctrl and the arrows, to its
   files and changes, and to **Execution**: every command the agent ran and every file
   it touched, with the output.
+- **A page an agent serves**, such as `http://localhost:5173`, and an HTML file it wrote
+  open with a tap on their name in the Android app, or from **Pages** in the menu. The
+  speech bubble over a page puts its picture and its address into your message. On an
+  unfolded phone the page stands beside the conversation. It needs Miniphant 0.1.21 on the
+  computer, too.
 - **Notifications** say when an agent waits or is done. A question that fits is answered
   from there; a longer one opens the app, which shows all of it.
   While it is connected, Android shows a notification that says so. **Hide** on it leads to
