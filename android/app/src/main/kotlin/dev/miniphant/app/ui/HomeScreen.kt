@@ -252,6 +252,8 @@ private fun Sessions(
     val update = newVersions.card()
     val yours by hubs.yours.state.collectAsStateWithLifecycle()
     val hiding = rememberHidingOffer(notifier, habits)
+    // The list keeps what was at its top there, and would leave it above the screen.
+    LaunchedEffect(hiding != null) { if (hiding != null) list.scrollToItem(0) }
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
         hiding?.let {
             item(key = "hiding") { it(Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x12)) }
