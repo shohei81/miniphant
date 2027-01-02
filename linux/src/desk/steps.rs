@@ -11,7 +11,7 @@ use mphant_desk::{Step, StepDetail, StepKind, steps};
 use super::icon::{self, Icon};
 use super::{Counts, label, set_class, theme};
 use crate::l10n::{japanese, tr};
-use crate::widgets;
+use crate::{markdown, widgets};
 
 pub struct StepRow {
     /// With its part of the line that all of them stand on.
@@ -30,6 +30,8 @@ pub struct StepRow {
     /// The number of `step`, for a click.
     seq: Rc<Cell<u64>>,
     open: Drawn,
+    /// Opens a page that its output names.
+    linked: Rc<dyn Fn(&str)>,
 }
 
 /// What a row is drawn with below it.
@@ -44,10 +46,12 @@ enum Drawn {
 
 impl StepRow {
     /// `pressed` gets the number of the step when it is clicked, `followed`
-    /// when the subagents it started are wanted.
+    /// when the subagents it started are wanted, `linked` the address of a page in
+    /// what it says.
     pub fn new(
         pressed: impl Fn(u64) + 'static,
         followed: impl Fn(u64) + 'static,
+        linked: impl Fn(&str) + 'static,
         step: &Step,
     ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -107,6 +111,7 @@ impl StepRow {
             step: step.clone(),
             seq,
             open: Drawn::Nothing,
+            linked: Rc::new(linked),
         };
         row.draw();
         row
@@ -192,7 +197,8 @@ impl StepRow {
             goes_on,
         } = below(self.step.kind, detail, is_whole);
         if !input.is_empty() {
-            let block = code(&input);
+            let block = code();
+            block.set_text(&input);
             if self.step.kind == StepKind::Edit {
                 paint_patch(&block);
                 theme::watch(&block, paint_patch);
@@ -200,7 +206,10 @@ impl StepRow {
             self.detail.append(&block);
         }
         if !output.is_empty() {
-            self.detail.append(&code(output));
+            let block = code();
+            let linked = self.linked.clone();
+            markdown::write_code(&block, output, move |link| linked(link));
+            self.detail.append(&block);
         }
         if note.is_empty() {
             return;
@@ -285,9 +294,8 @@ pub fn spoken_below(kind: StepKind, detail: &StepDetail, is_whole: bool) -> Stri
     parts.collect::<Vec<_>>().join("\n")
 }
 
-fn code(text: &str) -> gtk::Label {
+fn code() -> gtk::Label {
     let block = label(&["desk-step-code"], pango::EllipsizeMode::None);
-    block.set_text(text);
     crate::widgets::wrap(&block);
     block.set_selectable(true);
     block.set_focusable(false);
@@ -360,7 +368,7 @@ mod tests {
             title: format!("Step {seq}"),
             ..Step::default()
         };
-        let mut row = StepRow::new(move |seq| told.set(seq), |_| (), &step(1));
+        let mut row = StepRow::new(move |seq| told.set(seq), |_| (), |_| (), &step(1));
         let controllers = row.line.observe_controllers();
         let click = controllers.item(0).and_downcast::<gtk::GestureClick>();
         let click = click.expect("a row is clicked");

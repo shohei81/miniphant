@@ -31,13 +31,18 @@ LINUX_APP = ["--manifest-path", "linux/Cargo.toml"]
 TERMS = re.compile(r"(licen[cs]e|copying|copyright|notice|unlicense)", re.I)
 LINE = "=" * 72
 # Crates that come without the text of their terms: who holds the copyright, as
-# https://github.com/madsmtm/objc2/blob/main/LICENSE-MIT.txt and
-# https://github.com/erweixin/RaTeX/blob/main/LICENSE have it.
+# https://github.com/madsmtm/objc2/blob/main/LICENSE-MIT.txt,
+# https://github.com/erweixin/RaTeX/blob/main/LICENSE and
+# https://gitlab.gnome.org/World/Rust/webkit6-rs/-/blob/main/LICENSE have it.
 MIT = {
     **dict.fromkeys(["block2", "objc2", "objc2-encode"], "Copyright 2026 Mads Marquart"),
     **dict.fromkeys(
         ["ratex-font", "ratex-katex-fonts", "ratex-layout", "ratex-lexer", "ratex-parser", "ratex-types"],
         "Copyright (c) erweixin",
+    ),
+    **dict.fromkeys(
+        ["javascriptcore6", "javascriptcore6-sys", "webkit6", "webkit6-sys"],
+        "Copyright (c) 2023 World / Rust",
     ),
 }
 MIT_TEXT = """The MIT License

@@ -15,6 +15,8 @@ tried is at the end.
 | Keys to a program | Written by `mphant_term::keys`, not by VTE. | VTE does not know the kitty keyboard protocol, by which agents tell Shift+Enter from Enter. |
 | Input methods | One `GtkIMMulticontext` of the app's own (`src/input.rs`), off while an agent's text field is in Normal mode and wherever the app has the keyboard. | VTE's own cannot be switched off, nor asked whether it composes. On Wayland an input method gets the keys before the app does, so Normal mode only works with it off. Keys are read on a Latin layout: one the user has, or else the US one. The same goes for a command's name after `:`, up to its first space (`src/desk/picker.rs`). |
 | Conversation | The app's own field for every agent (`src/desk/talk.rs`), a native text view with the desk's Vim keys over it. What the agent opens itself is its real terminal, the same VTE widget clipped to those rows (`Clip` in `src/panes.rs`), in a popup over the conversation. | One field in the app's design, whatever the agent's looks like, with nothing of the agent's lost. The terminal has the size of the popup's inside, so a popup never cuts a row. |
+| Pages | WebKitGTK 6.0 (`webkit6` 0.6), made when the first page is opened (`src/page/web.rs`). The client core listens at the page's own port of this computer's loopback (`DoorWay::Ports`). What pages keep is in memory, for each machine apart. | It is the web view of GNOME, and its runtime and Debian have it. WebKitGTK could also go through the core's proxy with a password, but takes one for all addresses or none: the fonts and pictures a page has from the internet would go there as well. The browser, which *Open in the browser* leads to, has the same way at a port. |
+| WebKit's sandbox | It stays on. Outside of a Flatpak the app tries bubblewrap once before the first page (`src/page/sandbox.rs`), and says what to allow where that fails. | Where bubblewrap may make no user namespaces, WebKitGTK ends the whole app. |
 | Long conversations | Only the messages and steps near the window are widgets (`src/reel.rs`). How tall the others are is measured while there is nothing else to do, so the scrollbar is right and what is on show never moves. | An agent runs for days, and each message is a dozen widgets: 10,000 steps took 550 MB and four seconds to open. `GtkListView` guesses the heights of what it has not shown, and does not stay at the end of a text that grows. |
 | Colours | The theme chosen in the settings, one of the app's or a file of the user's; `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. With an opacity below 1 the ground of the window lets the desktop through; what stands on it stays legible. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. GTK cannot blur what is behind a window, so the setting for it is not shown here. |
 | Settings | `mphant_desk` tells every setting as data; `src/settings/pages.rs` makes rows of it and `src/form.rs` draws them and works them from the keyboard. What is changed is written into the configuration file, whose comments stay. | One source for both apps and for the file. The first start (`src/welcome.rs`) has the same rows. |
@@ -123,12 +125,18 @@ The files of other terminals are read only to import from them
 
 ```sh
 cd linux
-cargo build --release            # needs GTK 4.18, libadwaita 1.7, VTE 0.80 (gtk4)
+cargo build --release            # needs GTK 4.18, libadwaita 1.7, VTE 0.80 (gtk4), WebKitGTK 6.0
 target/release/miniphant
 ```
 
-Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev`, and
-`libgtk-4-media-gstreamer gstreamer1.0-plugins-good` to hear sounds.
+Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
+libwebkitgtk-6.0-dev`, and `libgtk-4-media-gstreamer gstreamer1.0-plugins-good` to
+hear sounds.
+
+Pages open in the app where programs may make user namespaces, as on Debian. If one says
+that they are to be allowed: `sysctl kernel.unprivileged_userns_clone=1` on a Debian where
+that was turned off, `sysctl kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu. The
+Flatpak needs neither.
 
 Without a Linux desktop, in a container:
 
@@ -140,6 +148,7 @@ linux/test/container.sh test/talk.sh      # what waits to be sent, and subagents
 linux/test/container.sh test/flow.sh      # what one types by habit, and the ways back
 linux/test/container.sh test/pointer.sh   # a click on whatever takes one
 linux/test/container.sh test/select.sh    # selecting in a conversation, and copying it
+linux/test/container.sh test/pages.sh     # a site of Vite's and slides beside a conversation
 linux/test/container.sh test/heard.sh     # what a screen reader gets of it
 linux/test/container.sh test/first.sh     # the first start, the settings
 linux/test/container.sh test/devices.sh   # three computers whose apps know each other

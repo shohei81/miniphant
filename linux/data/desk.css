@@ -883,6 +883,37 @@ button.desk-head-button:hover {
   color: var(--ink);
 }
 
+button.desk-head-button.on {
+  color: var(--accent);
+}
+
+button.desk-head-button:disabled {
+  opacity: 0.4;
+}
+
+/* A page, and what stands in its place while nothing answers. */
+.desk-page-view.phone {
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.desk-page-trouble {
+  padding: 24px;
+  background: var(--bg);
+}
+
+progressbar.desk-page-progress>trough {
+  min-height: 2px;
+  border-radius: 0;
+  background: none;
+}
+
+progressbar.desk-page-progress>trough>progress {
+  min-height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
 /* The status line. */
 
 .desk-status {
@@ -1137,13 +1168,17 @@ button.desk-empty-command:hover {
 }
 
 .md-text link,
-.md-heading link {
+.md-heading link,
+.md-code-text link,
+.desk-step-code link {
   color: var(--accent);
   text-decoration: none;
 }
 
 .md-text link:hover,
-.md-heading link:hover {
+.md-heading link:hover,
+.md-code-text link:hover,
+.desk-step-code link:hover {
   text-decoration: underline;
 }
 

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bookings</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>A room by the sea</h1>
+      <p>Eleven rooms, a garden and the last train home.</p>
+    </header>
+    <main>
+      <form id="book">
+        <label>Your name <input id="name" name="name" autocomplete="off" /></label>
+        <label>Nights <input id="nights" name="nights" value="2" /></label>
+        <button type="submit">Book</button>
+      </form>
+      <p>
+        <a id="next" href="/?two">Second page</a> ·
+        <a id="own" href="/?window" target="_blank">In a window of its own</a> ·
+        <a id="other" href="http://localhost:8000/">Another port</a> ·
+        <a id="web" href="https://example.com/">The internet</a>
+      </p>
+      <section id="rooms"></section>
+    </main>
+  </body>
+</html>

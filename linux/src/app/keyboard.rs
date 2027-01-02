@@ -198,6 +198,9 @@ impl App {
 
     fn key_pressed(self: &Rc<Self>, event: gdk::Event) -> glib::Propagation {
         use glib::Propagation::{Proceed, Stop};
+        if self.is_passed(&event) {
+            return Proceed;
+        }
         if self.retyping.borrow_mut().holds(&event) {
             return Stop;
         }
@@ -300,10 +303,20 @@ impl App {
         if press
             .key
             .is_some_and(|key| copies(key) && key.code == Code::Char('C'))
-            && self.selects_in_conversation()
         {
-            self.run("read.copy");
-            return Stop;
+            let page = self
+                .shown
+                .borrow()
+                .as_ref()
+                .and_then(|s| self.page_with_keys(s));
+            if let Some((page, _)) = page {
+                page.copy();
+                return Stop;
+            }
+            if self.selects_in_conversation() {
+                self.run("read.copy");
+                return Stop;
+            }
         }
         // With the standard keyboard, Ctrl+C copies what is selected.
         if let Some(talk) = writing.filter(|_| inserts)
@@ -325,12 +338,17 @@ impl App {
                 return Stop;
             }
         }
-        let (terminal, composer, mode) = {
+        let (terminal, composer, page, mode) = {
             let shown = self.shown.borrow();
             let Some(shown) = shown.as_ref() else {
                 return Proceed;
             };
-            (self.typing_into(shown), self.composer(shown), shown.mode)
+            (
+                self.typing_into(shown),
+                self.composer(shown),
+                self.page_with_keys(shown),
+                shown.mode,
+            )
         };
         // A command's name is letters as in Normal mode, whatever is typed.
         if mode == Mode::Pick
@@ -359,6 +377,13 @@ impl App {
             }
             return Stop;
         }
+        if let Some((page, is_typed)) = page {
+            if is_typed {
+                page.is_used();
+                return Proceed;
+            }
+            return Stop;
+        }
         if let Some(terminal) = terminal
             && !of_the_window(&terminal, &press)
         {
@@ -367,8 +392,15 @@ impl App {
         Stop
     }
 
-    /// Hands keys the desk held to a window's terminal.
+    /// Hands keys the desk held to a window's terminal or its page.
     pub(super) fn pass(&self, window: WindowId, events: &[u64]) {
+        if self.has_page(window) {
+            let mut held = self.held.borrow_mut();
+            let presses = events.iter().filter_map(|number| held.take(*number));
+            let events: Vec<gdk::Event> = presses.map(|press| press.event).collect();
+            drop(held);
+            return self.pass_to_page(events);
+        }
         let Some(pane) = self.session_pane(window) else {
             return;
         };

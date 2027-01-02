@@ -144,6 +144,8 @@ fi
 # volume.
 options=(--tmpfs /target/cargo/registry/src)
 [[ ! -t 1 ]] || options+=(-e CARGO_TERM_COLOR=always)
+# WebKit makes sandboxes of its own.
+[[ $1 != test/pages.sh ]] || options+=(--privileged)
 run docker run --rm --init --name "$container" "${options[@]}" \
     -v "$sources" -v "$volume:/target" -w /src/linux "$image" "$@"
 

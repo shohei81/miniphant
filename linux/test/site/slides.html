@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Rooms by the sea</title>
+    <style>
+      :root { color-scheme: light dark; font: 20px/1.4 system-ui, sans-serif; }
+      body { margin: 0; }
+      section { display: grid; place-content: center; height: 100vh; text-align: center; }
+      section:nth-child(even) { background: light-dark(#e3efee, #14302f); }
+      h2 { font-size: 2.2rem; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <section><h2>Rooms by the sea</h2><p>first draft</p></section>
+    <section><h2>Who comes</h2><p>first draft</p></section>
+    <section><h2>What they pay</h2><p>first draft</p></section>
+    <script>
+      const say = (what) => fetch(`http://localhost:8000/said?${encodeURIComponent(what)}`, { mode: "no-cors" });
+      const draft = document.querySelector("p").textContent;
+      addEventListener("load", () => setTimeout(() => say(`slides ${draft} at ${Math.round(scrollY / innerHeight)}`), 300));
+    </script>
+  </body>
+</html>

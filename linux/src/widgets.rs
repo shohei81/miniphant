@@ -230,6 +230,19 @@ fn menu(items: Vec<MenuItem>) -> gtk::Popover {
     popover
 }
 
+/// Opens a menu under a button.
+pub fn open_menu(from: &gtk::Button, items: Vec<MenuItem>) {
+    let popover = menu(items);
+    popover.set_parent(from);
+    popover.set_halign(gtk::Align::End);
+    popover.connect_closed(|popover| {
+        // What was chosen is still to be done.
+        let popover = popover.clone();
+        gtk::glib::idle_add_local_once(move || popover.unparent());
+    });
+    popover.popup();
+}
+
 /// Something that opened over the window, and had the keyboard, has closed:
 /// the next key is for what had it before.
 pub fn give_keyboard_back(from: &impl IsA<gtk::Widget>) {
@@ -421,9 +434,11 @@ impl Sheet {
     /// A Cancel button that closes the sheet.
     pub fn cancel(&self, text_of: &str) -> gtk::Button {
         let cancel = pill(text_of, Pill::Normal);
-        let dialog = self.dialog.clone();
+        let dialog = self.dialog.downgrade();
         cancel.connect_clicked(move |_| {
-            dialog.close();
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
         });
         self.actions.append(&cancel);
         cancel

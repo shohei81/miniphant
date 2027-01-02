@@ -12,6 +12,9 @@ transcript. It answers by itself:
                  words of one's own
     long         answers with many lines
     full         says that its context is nearly full
+    page         says where the page it made is served, and where its slides are;
+                 in Japanese with `page ja`
+    slides       writes those, `slides/index.html`, anew
     agents       starts subagents, which go on after its answer; `end` ends
                  them
     /model       opens a picker in place, /config one on the whole screen
@@ -60,6 +63,8 @@ $$\sum_{i=1}^{n} \frac{c_i}{k} \le t \le \max_i c_i + \frac{1}{k}\sum_{i=1}^{n} 
 
 > 残りは README の更新だけです。
 """
+PAGE = {"en": "The page runs at http://localhost:5173. The talk is in `slides/index.html`.",
+        "ja": "ページは http://localhost:5173 で開けます。スライドは `slides/index.html` です。"}
 TESTS = "\n".join(["   Compiling mphantd v0.1.6", "    Finished `test` profile in 27.18s", "running 28 tests",
                    *(f"test link::case_{i} ... ok" for i in range(1, 29)),
                    "test result: ok. 28 passed; 0 failed; finished in 9.41s"])
@@ -337,6 +342,30 @@ class Agent:
             return
         if text in ("agents", "end"):
             self.start_crew() if text == "agents" else self.end_crew()
+            return
+        if text in ("page", "page ja"):
+            call = f"toolu_{uuid.uuid4().hex[:16]}"
+            given = {"command": "npx vite", "description": "Start the site"}
+            self.note("assistant", [{"type": "tool_use", "id": call, "name": "Bash", "input": given}])
+            said = "VITE ready in 240 ms\n\n  ➜  Local:   http://localhost:5173/"
+            self.note("user", [{"type": "tool_result", "tool_use_id": call, "content": said}])
+            answer = PAGE["ja" if "ja" in text else "en"]
+            self.note("assistant", [{"type": "text", "text": answer}])
+            self.lines += [answer, ""]
+            return
+        if text == "slides":
+            path = os.path.abspath("slides/index.html")
+            old = open(path).read()
+            new = old.replace("first draft", "second draft")
+            call = f"toolu_{uuid.uuid4().hex[:16]}"
+            given = {"file_path": path, "old_string": "first draft", "new_string": "second draft"}
+            self.note("assistant", [{"type": "tool_use", "id": call, "name": "Edit", "input": given}])
+            self.work(1, "Working")
+            with open(path, "w") as file:
+                file.write(new)
+            self.note("user", [{"type": "tool_result", "tool_use_id": call, "content": "The file was updated."}])
+            self.note("assistant", [{"type": "text", "text": "The slides are new."}])
+            self.lines += ["The slides are new.", ""]
             return
         if text == "full":
             said = {"role": "assistant", "model": "opus", "content": [{"type": "text", "text": "So much."}],

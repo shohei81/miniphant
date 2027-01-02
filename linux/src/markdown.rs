@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -11,6 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
 use mphant_render::Picture;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::desk::icon::{self, Icon};
@@ -208,7 +210,7 @@ impl Reader {
             }
             Event::Code(code) => match &mut self.image {
                 Some((_, description)) => description.push_str(&code),
-                None => self.push(Span::Code(code.into_string())),
+                None => self.code_words(&code),
             },
             Event::SoftBreak | Event::HardBreak => self.breaks = true,
             Event::Html(html) | Event::InlineHtml(html) => {
@@ -429,21 +431,41 @@ impl Reader {
 
     /// Text without anything but bare addresses in it, which become links.
     fn words(&mut self, text: &str) {
-        let mut rest = text;
-        if !self.open.iter().any(|s| matches!(s, Style::Link(_))) {
-            while let Some((at, length)) = address(rest) {
-                if at > 0 {
-                    self.push(Span::Text(rest[..at].to_owned()));
-                }
-                let link = &rest[at..at + length];
-                self.style(Style::Link(link.to_owned()));
-                self.push(Span::Text(link.to_owned()));
-                self.end(TagEnd::Link);
-                rest = &rest[at + length..];
+        let links = if self.in_link() {
+            Vec::new()
+        } else {
+            addresses(text)
+        };
+        self.linked(text, links, Span::Text);
+    }
+
+    /// The same for code, in which only pages and HTML files of the session are links.
+    fn code_words(&mut self, text: &str) {
+        let links = if self.in_link() {
+            Vec::new()
+        } else {
+            pages(text, true)
+        };
+        self.linked(text, links, Span::Code);
+    }
+
+    fn in_link(&self) -> bool {
+        self.open.iter().any(|s| matches!(s, Style::Link(_)))
+    }
+
+    fn linked(&mut self, text: &str, links: Vec<(Range<usize>, String)>, span: fn(String) -> Span) {
+        let mut done = 0;
+        for (at, address) in links {
+            if at.start > done {
+                self.push(span(text[done..at.start].to_owned()));
             }
+            self.style(Style::Link(address));
+            self.push(span(text[at.clone()].to_owned()));
+            self.end(TagEnd::Link);
+            done = at.end;
         }
-        if !rest.is_empty() {
-            self.push(Span::Text(rest.to_owned()));
+        if done < text.len() {
+            self.push(span(text[done..].to_owned()));
         }
     }
 
@@ -481,6 +503,69 @@ impl Reader {
             marker: self.marker.take(),
         });
     }
+}
+
+/// What of a text leads to a page of the session's machine, and where. `code`: all of it
+/// is a name or a command, and no output.
+fn pages(text: &str, code: bool) -> Vec<(Range<usize>, String)> {
+    // Most say nothing of the kind.
+    let named = ["localhost:", "0.0.", "[::", ".htm"];
+    if !named.iter().any(|name| text.contains(name)) {
+        return Vec::new();
+    }
+    let starts = text.grapheme_indices(true).map(|(at, _)| at);
+    let starts: Vec<usize> = starts.chain([text.len()]).collect();
+    let spans = mphant_desk::page_spans(text, code).into_iter();
+    spans
+        .map(|span| {
+            let at = starts[span.start as usize]..starts[span.end as usize];
+            (at, span.link)
+        })
+        .collect()
+}
+
+/// The same with all web addresses, in order.
+fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut found = pages(text, false);
+    let mut from = 0;
+    while let Some((at, length)) = address(&text[from..]) {
+        let at = from + at..from + at + length;
+        from = at.end;
+        if found
+            .iter()
+            .all(|(other, _)| other.end <= at.start || at.end <= other.start)
+        {
+            found.push((at.clone(), text[at].to_owned()));
+        }
+    }
+    found.sort_unstable_by_key(|(at, _)| at.start);
+    found
+}
+
+/// Writes code or what a program said into a label. The pages of the session's machine
+/// in it are links: a server says there where it is.
+pub fn write_code(label: &gtk::Label, text: &str, open: impl Fn(&str) + 'static) {
+    let links = pages(text, false);
+    if links.is_empty() {
+        return label.set_text(text);
+    }
+    let mut markup = String::new();
+    let mut done = 0;
+    for (at, address) in links {
+        markup.push_str(&glib::markup_escape_text(&text[done..at.start]));
+        markup.push_str("<a href=\"");
+        markup.push_str(&glib::markup_escape_text(&address));
+        markup.push_str("\">");
+        markup.push_str(&glib::markup_escape_text(&text[at.clone()]));
+        markup.push_str("</a>");
+        done = at.end;
+    }
+    markup.push_str(&glib::markup_escape_text(&text[done..]));
+    label.set_markup(&markup);
+    label.connect_activate_link(move |_, address| {
+        open(address);
+        glib::Propagation::Stop
+    });
 }
 
 /// Where the first bare web address in a text is, and its length: as far as
@@ -799,7 +884,7 @@ impl Block {
                 heading.update_property(&[gtk::accessible::Property::Level(*level)]);
                 heading.upcast()
             }
-            Content::Code { language, text } => code_block(text, language),
+            Content::Code { language, text } => code_block(text, language, &look.on_link),
             Content::Table { alignments, rows } => table(alignments, rows, look),
             Content::Formula(latex) => {
                 let colour = if quoted {
@@ -815,7 +900,7 @@ impl Block {
                         drawing.set_halign(gtk::Align::Center);
                         with_copy(&drawing, latex, latex)
                     }
-                    None => code_block(latex, "latex"),
+                    None => code_block(latex, "latex", &look.on_link),
                 }
             }
             Content::Svg(source) => svg(source, look),
@@ -883,8 +968,14 @@ fn line_of(prose: &Prose, class: &str, quoted: bool, look: &Look) -> Line {
 }
 
 /// Code scrolls sideways rather than wrap. Its language stands over it.
-fn code_block(code: &str, language: &str) -> gtk::Widget {
-    let label = gtk::Label::new(Some(code));
+fn code_block(code: &str, language: &str, on_link: &OnLink) -> gtk::Widget {
+    let label = gtk::Label::new(None);
+    let on_link = on_link.clone();
+    write_code(&label, code, move |address| {
+        if let Some(open) = &*on_link.borrow() {
+            open(address);
+        }
+    });
     label.set_xalign(0.0);
     label.set_selectable(true);
     label.set_focusable(false);
@@ -1024,6 +1115,7 @@ fn svg(source: &str, look: &Look) -> gtk::Widget {
 
     let (weak, source) = (place.downgrade(), source.to_owned());
     let (palette, scale) = (look.theme.drawing(), look.scale);
+    let on_link = look.on_link.clone();
     glib::spawn_future_local(async move {
         let text = source.clone();
         let drawn = gio::spawn_blocking(move || {
@@ -1037,7 +1129,7 @@ fn svg(source: &str, look: &Look) -> gtk::Widget {
                     if let Some(block) = place.first_child() {
                         place.remove(&block);
                     }
-                    place.append(&code_block(&source, "svg"));
+                    place.append(&code_block(&source, "svg", &on_link));
                 }
             }
         }
@@ -1167,20 +1259,27 @@ impl Line {
             match span {
                 Span::Text(part) => {
                     let part = part.replace(GAP, "\u{fffd}");
-                    let beside_code = |index: Option<usize>| {
-                        matches!(index.and_then(|at| prose.0.get(at)), Some(Span::Code(_)))
+                    // Code can be a link.
+                    let is_link = |span: &&Span| {
+                        matches!(
+                            span,
+                            Span::Open(Style::Link(_)) | Span::Close(Style::Link(_))
+                        )
                     };
+                    let is_code = |span: Option<&Span>| matches!(span, Some(Span::Code(_)));
+                    let after_code = is_code(prose.0[..index].iter().rev().find(|s| !is_link(s)));
+                    let before_code = is_code(prose.0[index + 1..].iter().find(|s| !is_link(s)));
                     // The fill of code takes from the space beside it.
                     let wider = "<span letter_spacing=\"3072\"> </span>";
                     let mut middle = part.as_str();
                     if let Some(rest) = middle.strip_prefix(' ')
-                        && beside_code(index.checked_sub(1))
+                        && after_code
                     {
                         markup.push_str(wider);
                         middle = rest;
                     }
                     let before = middle.strip_suffix(' ');
-                    match before.filter(|_| beside_code(Some(index + 1))) {
+                    match before.filter(|_| before_code) {
                         Some(rest) => {
                             markup.push_str(&glib::markup_escape_text(rest));
                             markup.push_str(wider);
@@ -1195,7 +1294,12 @@ impl Line {
                     markup.push_str("\">");
                     markup.push_str(&glib::markup_escape_text(part));
                     markup.push_str("</span>");
-                    code.push((text.len(), text.len() + part.len()));
+                    let (from, to) = (text.len(), text.len() + part.len());
+                    match code.last_mut() {
+                        // A link begins or ends within it.
+                        Some((_, end)) if *end == from => *end = to,
+                        _ => code.push((from, to)),
+                    }
                     text.push_str(part);
                 }
                 Span::Formula(latex) => {
@@ -1900,6 +2004,11 @@ mod tests {
         of("[here](https://b.example)", "https://b.example");
         assert_eq!(linked("only https:// so far"), None);
         assert_eq!(linked("`https://a.example`"), None);
+        // A page of the session's machine, as agents write it.
+        of("It runs at localhost:5173/x.", "http://localhost:5173/x");
+        of("`http://localhost:5173/x`", "http://localhost:5173/x");
+        of("「`slides/図.html`」", "slides/図.html");
+        assert_eq!(linked("slides/index.html is done"), None);
     }
 
     #[test]

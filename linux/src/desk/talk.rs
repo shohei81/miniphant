@@ -47,6 +47,21 @@ pub fn inside(width: i32, height: i32) -> (i32, i32) {
     )
 }
 
+/// A quiet line that leads somewhere, and its words.
+fn leading(icon: &str) -> (gtk::Button, gtk::Label) {
+    let line = gtk::Button::new();
+    line.add_css_class("desk-crew");
+    line.set_focusable(false);
+    line.set_halign(gtk::Align::Start);
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&Icon::new(icon, icon::SMALL));
+    let words = label(&[], pango::EllipsizeMode::End);
+    content.append(&words);
+    content.append(&Icon::new("chevron-right", 14));
+    line.set_child(Some(&content));
+    (line, words)
+}
+
 pub struct Talk {
     pub root: gtk::Widget,
     place: Place,
@@ -57,6 +72,8 @@ pub struct Talk {
     activity: gtk::Label,
     /// How many subagents are at work.
     crew: gtk::Label,
+    /// What is served for the session, to open beside it.
+    served: gtk::Label,
     notice: gtk::Box,
     noticed: RefCell<Option<Message>>,
     mark: Icon,
@@ -82,16 +99,9 @@ impl Talk {
         activity.set_accessible_role(gtk::AccessibleRole::Status);
         doing.append(&activity);
 
-        let crew_line = gtk::Button::new();
-        crew_line.add_css_class("desk-crew");
-        crew_line.set_focusable(false);
-        crew_line.set_halign(gtk::Align::Start);
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        content.append(&Icon::new("bot", icon::SMALL));
-        let crew = label(&[], pango::EllipsizeMode::End);
-        content.append(&crew);
-        content.append(&Icon::new("chevron-right", 14));
-        crew_line.set_child(Some(&content));
+        let (crew_line, crew) = leading("bot");
+        let (served_line, served) = leading("globe");
+        served_line.set_tooltip_text(Some(tr("Open the page", "ページを開く")));
 
         // That the agent shows something of its own, and the key that opens it.
         let notice_line = gtk::Button::new();
@@ -138,6 +148,7 @@ impl Talk {
             messages: messages.clone().upcast(),
             activity: doing.upcast(),
             crew: crew_line.clone().upcast(),
+            served: served_line.clone().upcast(),
             notice: notice_line.clone().upcast(),
             composer: composer.root.clone().upcast(),
             question: question.root.clone(),
@@ -159,6 +170,7 @@ impl Talk {
             offers,
             activity,
             crew,
+            served,
             notice,
             noticed: RefCell::default(),
             mark,
@@ -177,6 +189,17 @@ impl Talk {
                 let window = talk.window.get();
                 talk.click(Click::Subagents { window });
             }
+        });
+        let weak = Rc::downgrade(&talk);
+        served_line.connect_clicked(move |_| {
+            // It goes once the page is there: not while it is still at work.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(talk) = weak.upgrade() {
+                    let window = talk.window.get();
+                    talk.click(Click::Served { window });
+                }
+            });
         });
         let weak = Rc::downgrade(&talk);
         notice_line.connect_clicked(move |_| {
@@ -285,12 +308,17 @@ impl Talk {
         let doing = window.activity.as_deref();
         self.activity.set_text(doing.unwrap_or(""));
         parts.activity.set_visible(doing.is_some());
-        let crew = window.subagents.as_deref().unwrap_or("");
-        if self.crew.text() != crew {
-            self.crew.set_text(crew);
-            crate::widgets::name(&parts.crew, crew);
+        for (line, label, says) in [
+            (&parts.crew, &self.crew, &window.subagents),
+            (&parts.served, &self.served, &window.served),
+        ] {
+            let text = says.as_deref().unwrap_or("");
+            if label.text() != text {
+                label.set_text(text);
+                crate::widgets::name(line, text);
+            }
+            line.set_visible(says.is_some());
         }
-        parts.crew.set_visible(window.subagents.is_some());
         if *self.noticed.borrow() != window.notice {
             if let Some(notice) = &window.notice {
                 super::sentence(&self.notice, &notice.text, &notice.keys);
@@ -514,6 +542,7 @@ mod place {
         pub messages: gtk::Widget,
         pub activity: gtk::Widget,
         pub crew: gtk::Widget,
+        pub served: gtk::Widget,
         pub notice: gtk::Widget,
         pub composer: gtk::Widget,
         pub question: Asked,
@@ -523,11 +552,12 @@ mod place {
 
     impl Parts {
         /// The last one on top.
-        pub fn all(&self) -> [&gtk::Widget; 8] {
+        pub fn all(&self) -> [&gtk::Widget; 9] {
             [
                 &self.messages,
                 &self.activity,
                 &self.crew,
+                &self.served,
                 &self.notice,
                 &self.composer,
                 self.question.upcast_ref(),
@@ -592,7 +622,8 @@ mod place {
             // From the bottom up; the messages get what is left.
             let bottom = height - MARGIN;
             let mut top = bottom;
-            let over: i32 = [&parts.notice, &parts.crew, &parts.activity]
+            let lines = [&parts.notice, &parts.served, &parts.crew, &parts.activity];
+            let over: i32 = lines
                 .into_iter()
                 .filter(|part| part.should_layout())
                 .map(|part| tall(part, wide) + GAP)
@@ -601,6 +632,7 @@ mod place {
                 &parts.composer,
                 parts.question.upcast_ref(),
                 &parts.notice,
+                &parts.served,
                 &parts.crew,
                 &parts.activity,
             ] {

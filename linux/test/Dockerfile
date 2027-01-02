@@ -1,7 +1,7 @@
 # Debian 13 with what the Linux app needs, which linux/test/container.sh
 # builds and runs; the whole file also builds the app's Flatpak.
 FROM debian:trixie-slim AS app
-# Rust, GTK 4, libadwaita and VTE, and a virtual display: enough to lint the
+# Rust, GTK 4, libadwaita, VTE and WebKitGTK, and a virtual display: enough to lint the
 # app and to run its tests. The packages are listed in a file of their own,
 # which the CI job installs from too.
 COPY check-packages /tmp/
@@ -22,7 +22,7 @@ ENV CARGO_HOME=/target/cargo CARGO_TARGET_DIR=/target \
 # The tools that drive and photograph the app, an input method to type
 # Japanese with, and a sound server to hear what it plays.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates curl file git procps python3 \
+        ca-certificates curl file git procps python3 nodejs npm \
         libgtk-4-media-gstreamer gstreamer1.0-plugins-good gstreamer1.0-pulseaudio \
         xclip xdotool x11-utils imagemagick dbus dbus-x11 at-spi2-core \
         python3-pyatspi gir1.2-atspi-2.0 \

@@ -73,8 +73,10 @@ answers on them. They can also leave out what an agent asks.
 - What programs serve on the loopback of a machine, only a device with control sees: they
   trust whoever is on the machine. Miniphant's own ports are left out.
 - A page runs in a web view apart from the app, without a camera, a microphone or a place,
-  and its cookies stay in the app, those of each machine by themselves. On an iPhone and an
-  iPad they are gone when the app ends. Its links to the internet open in your browser.
+  and its cookies stay in the app, those of each machine by themselves. On Linux, an iPhone
+  and an iPad they are gone when the app ends. Its links to the internet open in your browser.
+- On Linux WebKit has each page in a sandbox: bubblewrap makes it, in the Flatpak the system
+  that runs the app. Where a system allows no sandbox, no page opens in the app.
 - **A page can read** the other files of the session's folder, also those git ignores, and
   send them to the internet if whoever wrote it wants that. It cannot read what is hidden,
   such as `.env`, `.git` or `.ssh`, nor anything outside of the folder. When the session

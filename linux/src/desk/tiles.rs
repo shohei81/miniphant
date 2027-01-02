@@ -136,10 +136,13 @@ fn show_picture(tile: &gtk::Button, picture: &gdk::Texture) {
     let small = snapshot.to_paintable(Some(&size));
     let shown = gtk::Picture::new();
     shown.set_paintable(small.as_ref());
-    shown.set_can_shrink(false);
+    // By itself a picture is as tall as fits the width of all tiles.
+    let place = gtk::Overlay::new();
+    place.set_size_request(size.width() as i32, HEIGHT);
+    place.add_overlay(&shown);
     tile.set_overflow(gtk::Overflow::Hidden);
     tile.remove_css_class("file");
-    tile.set_child(Some(&shown));
+    tile.set_child(Some(&place));
 }
 
 /// How wide a picture's tile is: in the picture's proportions, but neither a
@@ -160,6 +163,17 @@ pub fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gtk::test]
+    fn a_tall_picture_makes_no_tall_tile() {
+        let bytes = gtk::glib::Bytes::from_owned(vec![0; 100 * 300 * 4]);
+        let format = gdk::MemoryFormat::R8g8b8a8;
+        let picture = gdk::MemoryTexture::new(100, 300, format, &bytes, 400);
+        let tile = gtk::Button::new();
+        show_picture(&tile, picture.upcast_ref());
+        let (_, tall, ..) = tile.measure(gtk::Orientation::Vertical, 800);
+        assert!(tall < 2 * HEIGHT, "{tall}");
+    }
 
     #[test]
     fn a_tile_keeps_a_pictures_proportions_within_bounds() {

@@ -419,6 +419,7 @@ impl App {
         }
         self.withdraw(id, machine.sessions.iter().map(|s| s.id.as_str()));
         drop(machine);
+        self.stores.borrow_mut().remove(id);
         if let Err(why) = self.logins.remove(id) {
             self.say(&why, true);
         }

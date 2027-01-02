@@ -246,8 +246,9 @@ for it, and the way there is the client core's (`crates/mphant-client/src/pages.
   stays with that; the page is at a free one then. The programs of a session choose
   their ports themselves, so 16 are open for it at most, and only those that answered
   over HTTP; the one the user asks for always is. When the session is on the same
-  machine nothing listens. WebKit takes no proxy for `localhost`, or this would be one
-  everywhere.
+  machine nothing listens. WebKit on a Mac and an iPhone takes no proxy for `localhost`, or
+  this would be one everywhere. WebKitGTK does, but then also for what a page has from the
+  internet, where that one does not lead.
 - **On Android** every app can go to a port of the loopback. There the core is an HTTP
   proxy with a password made up at each start, which only the app's web view gets. The
   realm it asks in is made up, too: a page can ask for a password as well, and Android

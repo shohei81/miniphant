@@ -138,11 +138,11 @@ word, three a paragraph.
 ### In a page
 
 A [page](#pages) that is there has the keyboard: letters, arrows, `Return` and `Esc` are
-its own, and so are `⌘C`, `⌘V` and `⌘A`. The keys that work everywhere go on working,
-and so do *Quote to the agent*, *Load again*, *Next match* and *Previous match* from the
-table above. On Linux `Alt+←` and `Alt+→` go back and forward in it, on a Mac `⌘[` and
-`⌘]`. While nothing answers, `Return` asks the agent to start the server and `Esc` goes
-back.
+its own, and so are `⌘C`, `⌘V` and `⌘A`, on Linux `Ctrl+C`, `Ctrl+V` and `Ctrl+A`. The keys
+that work everywhere go on working, and so do *Quote to the agent*, *Load again*, *Next
+match* and *Previous match* from the table above. On Linux `Alt+←` and `Alt+→` go back and
+forward in it, on a Mac `⌘[` and `⌘]`. While nothing answers, `Return` asks the agent to
+start the server and `Esc` goes back.
 
 ### In the sidebar
 

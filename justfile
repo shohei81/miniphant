@@ -53,8 +53,8 @@ feature-check:
     cargo clippy --locked -p mphant-term --no-default-features --lib -- -D warnings
 
 # Check the Linux app (its own Cargo workspace): formatting, lint and tests.
-# On Linux with the GTK 4.18, libadwaita 1.7 and VTE headers, and a display
-# or xvfb-run for the tests; without them formatting alone. On a Mac in a
+# On Linux with the headers of GTK 4.18, libadwaita 1.7, VTE and WebKitGTK, and
+# a display or xvfb-run for the tests; without them formatting alone. On a Mac in a
 # container, for which Docker Desktop runs as long as needed.
 [doc("Format, lint and test the Linux app; on a Mac in a container.")]
 linux-check:
@@ -64,9 +64,9 @@ linux-check:
         exec linux/test/container.sh
     fi
     if ! command -v pkg-config >/dev/null \
-        || ! pkg-config --exists 'gtk4 >= 4.18' 'libadwaita-1 >= 1.7' vte-2.91-gtk4; then
+        || ! pkg-config --exists 'gtk4 >= 4.18' 'libadwaita-1 >= 1.7' vte-2.91-gtk4 webkitgtk-6.0; then
         (cd linux && cargo fmt --all --check)
-        echo "linux-check: skipping clippy and tests of linux/ (they need GTK 4.18, libadwaita 1.7 and VTE)"
+        echo "linux-check: skipping clippy and tests of linux/ (they need GTK 4.18, libadwaita 1.7, VTE and WebKitGTK)"
         echo "linux-check: linux/test/container.sh runs them in a container"
     else
         linux/test/check.sh

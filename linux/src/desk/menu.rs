@@ -21,6 +21,13 @@ const VIEW: Groups = &[
         "diff.show",
         "file.tree",
     ],
+    &[
+        "page.open",
+        "page.reload",
+        "page.back",
+        "page.forward",
+        "page.phone",
+    ],
     &["hints.toggle", "text.wrap", "text.numbers", "app.theme"],
 ];
 const GO: Groups = &[

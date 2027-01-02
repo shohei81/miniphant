@@ -25,7 +25,7 @@ use crate::desk::talk::{self, Talk};
 use crate::desk::text::TextView;
 use crate::l10n::tr;
 use crate::markdown::LoadImage;
-use crate::model::ConnState;
+use crate::model::{ConnState, Machine};
 use crate::panes::{Clip, Grid, INSET, Stage};
 use crate::terminal::{Change, Terminal};
 use crate::widgets;
@@ -69,15 +69,15 @@ pub(super) struct SessionPane {
 }
 
 /// A sentence over a window, e.g. why its machine is not reached.
-struct Note {
-    root: gtk::Box,
+pub(super) struct Note {
+    pub root: gtk::Box,
     spinner: Icon,
     icon: Icon,
     text: gtk::Label,
 }
 
 impl Note {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let root = widgets::hbox(8);
         root.add_css_class("note");
         root.set_can_target(false);
@@ -97,12 +97,13 @@ impl Note {
     }
 
     /// `comes`: it goes away by itself in a moment.
-    fn say(&self, text: &str, comes: bool) {
+    pub fn show(&self, text: &str, comes: bool) {
         if self.text.text() != text {
             self.text.set_text(text);
         }
         self.spinner.set_visible(comes);
         self.icon.set_visible(!comes);
+        set_class(&self.root, "trouble", !comes);
     }
 }
 
@@ -181,8 +182,9 @@ impl App {
             shown
                 .windows
                 .iter()
-                .any(|w| w.id == *id && session_of(w).is_none())
+                .any(|w| w.id == *id && session_of(w).is_none() && w.page.is_none())
         });
+        self.keep_pages(shown);
         // Before those on show are asked for: the hub has room for so many.
         self.leave_conversations(shown);
         for window in &shown.windows {
@@ -211,12 +213,7 @@ impl App {
                     self.show_diagnosis(window, keyed(window));
                 }
                 View::Diagnosis { .. } => self.show_empty(window, false),
-                View::Page { .. } => {
-                    let trouble = window.page.as_ref().and_then(|page| page.trouble.as_ref());
-                    let mut window = window.clone();
-                    window.problem = window.problem.or(trouble.map(|one| one.text.clone()));
-                    self.show_empty(&window, false);
-                }
+                View::Page { .. } => self.show_page(window),
                 View::Files { .. }
                 | View::File { .. }
                 | View::Diff { .. }
@@ -249,6 +246,8 @@ impl App {
             // One alone has no other to be told from.
             let is_told = keyed(window) && shown.windows.len() > 1;
             heads[at].1.show(window, head, is_told);
+            let page = window.page.as_ref();
+            heads[at].1.show_page(page, |command| self.keys_of(command));
         }
     }
 
@@ -505,6 +504,13 @@ impl App {
         session: &SessionRef,
     ) -> Rc<SessionPane> {
         let terminal = self.new_terminal(session);
+        let weak = Rc::downgrade(self);
+        terminal.on_link(move |link| {
+            if let Some(app) = weak.upgrade() {
+                let link = link.to_owned();
+                app.follow_soon(Click::Link { window, link });
+            }
+        });
         Rc::new_cyclic(|pane: &std::rc::Weak<SessionPane>| {
             let (app, back) = (Rc::downgrade(self), pane.clone());
             let stage = Stage::new(move |width, height| {
@@ -686,17 +692,9 @@ impl App {
             if let Some(session) = session {
                 terminal.set_name(&session.name);
             }
-            let comes = machine.is_some_and(|m| m.state == ConnState::Connecting);
-            let note = match machine.map(|m| (m, &m.state)) {
-                None => String::new(),
-                Some((_, ConnState::Connected)) => terminal.detached().unwrap_or_default(),
-                Some((_, ConnState::Connecting)) => tr("Connecting", "接続しています").to_owned(),
-                Some((_, ConnState::Outdated(why) | ConnState::Untrusted(why))) => why.clone(),
-                Some((machine, _)) => {
-                    let needs = machine.needs();
-                    needs.unwrap_or_else(|| machine.reconnecting())
-                }
-            };
+            let away = machine.and_then(away);
+            let detached = || terminal.detached().filter(|_| machine.is_some());
+            let (note, comes) = away.unwrap_or_else(|| (detached().unwrap_or_default(), false));
             (chat && session.is_some_and(|s| s.chat), note, comes)
         };
         let turns = terminal.set_follows(window.follows);
@@ -756,8 +754,7 @@ impl App {
         }
         // Its text takes its place, not its ground.
         pane.clip.set_opacity(if window.frozen { 0.0 } else { 1.0 });
-        pane.note.say(&note, comes);
-        set_class(&pane.note.root, "trouble", !comes);
+        pane.note.show(&note, comes);
         pane.stage
             .set_note((!note.is_empty()).then_some(pane.note.root.upcast_ref()));
     }
@@ -930,19 +927,31 @@ impl App {
         }
     }
 
-    /// A link in a conversation: a file opens in a window here, an address in
-    /// the browser.
+    /// A link in a conversation: a file of the session and a page of its machine open in
+    /// a window here, any other address in the browser.
     fn open_link(self: &Rc<Self>, window: WindowId, session: &SessionRef, link: &str) {
         let cwd = self
             .state
             .borrow()
             .session(session)
             .and_then(|(_, s)| s.cwd.clone());
-        if let Some((path, line)) = file_link(link, cwd.as_deref()) {
-            self.click(Click::File { window, path, line });
-        } else {
-            widgets::open_link(link, Some(self.window.upcast_ref()));
-        }
+        self.follow_soon(match file_link(link, cwd.as_deref()) {
+            Some((path, line)) => Click::File { window, path, line },
+            None => Click::Link {
+                window,
+                link: link.into(),
+            },
+        });
+    }
+
+    /// After the press on what it is in, which gives that the keyboard.
+    fn follow_soon(self: &Rc<Self>, click: Click) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(app) = weak.upgrade() {
+                app.click(click);
+            }
+        });
     }
 
     /// Pictures a message names in the session's folder, through its hub.
@@ -1120,6 +1129,9 @@ impl App {
             .windows
             .iter()
             .filter_map(|window| {
+                if let Some(page) = self.page_place(window) {
+                    return Some((page, window.frame));
+                }
                 let widget = match (session_of(window), panes.get(&window.id)) {
                     (Some(session), _) => {
                         self.kept_pane(window.id, session)?.stage.clone().upcast()
@@ -1151,6 +1163,7 @@ impl App {
             });
             places.push((line, handle(divider)));
         }
+        places.extend(self.pages_off_show(shown));
         places
     }
 
@@ -1341,6 +1354,17 @@ fn conversation_of(window: &Window) -> Option<SessionRef> {
         View::Subagent { session, id } => Some(session.subagent(id)),
         _ => None,
     }
+}
+
+/// Why a machine is not reached, and whether it is in a moment.
+pub(super) fn away(machine: &Machine) -> Option<(String, bool)> {
+    let why = match &machine.state {
+        ConnState::Connected => return None,
+        ConnState::Connecting => tr("Connecting", "接続しています").to_owned(),
+        ConnState::Outdated(why) | ConnState::Untrusted(why) => why.clone(),
+        _ => machine.needs().unwrap_or_else(|| machine.reconnecting()),
+    };
+    Some((why, machine.state == ConnState::Connecting))
 }
 
 /// What a window is the text of, for a screen reader.

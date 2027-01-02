@@ -687,7 +687,7 @@ HTML file of the session. An address of the machine is a link wherever the apps 
 one: in a message, in code, in a step's output, in a terminal. Under the conversation
 stands what programs of the session serve now (`Command::Pages`). The page opens beside
 the conversation, or in its place where there is little room, in a web view of the
-system that the client core leads to the machine
+system (WebKit, on Linux WebKitGTK) that the client core leads to the machine
 ([design.md](design.md#pages)), so that it finds itself at the
 address it has there. The desktop apps decide the same way about it
 (`mphant-desk`): the web view lives as long as its window has the page, also behind
@@ -696,7 +696,8 @@ answers the app looks again until something does, and offers to ask the agent to
 it. Links to other addresses of the machine stay in the window, those to the web open
 in the browser. *Tell the agent about it* puts the address, what is selected and a
 picture of the page into the message, and nothing is sent before you send it. A page
-gets no permission and no way into the app, and each machine has cookies of its own.
+gets no permission and no way into the app, and each machine has cookies of its own, which
+on Linux go when the app ends.
 
 Markdown is drawn by the apps; formulas and SVG by `mphant-render`, the same
 in all of them: `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` blocks, never

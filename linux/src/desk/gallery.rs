@@ -1171,7 +1171,7 @@ fn timeline() -> gtk::Widget {
         page.set_property(margin, 24);
     }
     for step in &steps {
-        let mut row = StepRow::new(|_| (), |_| (), step);
+        let mut row = StepRow::new(|_| (), |_| (), |_| (), step);
         let detail = match step.seq {
             2 => Some(&patch),
             4 => Some(&test),

@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#fbf8f3, #1a1816);
+  --ink: light-dark(#2b2622, #eee7df);
+  --accent: light-dark(#0b6e6e, #6cc4c0);
+  --head: 18rem;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+header {
+  display: grid;
+  align-content: end;
+  min-height: var(--head);
+  padding: 2rem;
+  background: var(--accent);
+  color: var(--ground);
+}
+
+h1 {
+  margin: 0;
+  font-size: 2.4rem;
+}
+
+main {
+  max-width: 44rem;
+  padding: 2rem;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: end;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+article {
+  padding: 1rem 0;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+a {
+  color: var(--accent);
+}

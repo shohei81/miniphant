@@ -14,8 +14,8 @@ use mphant_client::{Client, Refusal};
 use mphant_desk::trouble::Trouble;
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
-    Model, PageAct, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail,
-    Subagent, SubagentStatus, Text, TextLine, Unsent, View, WindowId, palette,
+    Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Subagent,
+    SubagentStatus, Text, TextLine, Unsent, View, WindowId, palette,
 };
 use mphant_protocol::{
     AgentAccount, Command, FileBody, MAX_TRANSFER_BYTES, NewSession, NewWorktree, ServerMessage,
@@ -69,11 +69,11 @@ fn save(name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
 /// A message that files are uploaded for: they belong to it wherever it is
 /// once they are there.
 #[derive(Clone)]
-struct Message {
+pub(super) struct Message {
     /// [`mphant_desk::Composer::draft`].
-    draft: u64,
+    pub draft: u64,
     /// Of the machine its agent is on.
-    client: Arc<Client>,
+    pub client: Arc<Client>,
 }
 
 impl App {
@@ -612,43 +612,6 @@ impl App {
         });
     }
 
-    /// There is no web view here yet: the browser shows the page.
-    fn work_page(self: &Rc<Self>, page: u64, act: PageAct) {
-        match act {
-            PageAct::Load { .. } => {
-                let text = tr("Open in the browser: gx", "ブラウザで開く: gx");
-                let response = self.desk.borrow_mut().page_failed(page, Some(text));
-                self.respond(response);
-            }
-            PageAct::Browse => {
-                let shown = self.desk.borrow().shown();
-                let mut pages = shown.windows.into_iter().filter_map(|window| window.page);
-                if let Some(page) = pages.find(|one| one.number == page) {
-                    crate::widgets::open_link(&page.link, Some(self.window.upcast_ref()));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn ask_pages(self: &Rc<Self>, machine: String, session: Option<String>) {
-        let command = Command::Pages {
-            session: session.clone(),
-            known: false,
-        };
-        let of = machine.clone();
-        self.call(&machine, command, move |app, answer| {
-            let pages = match answer {
-                Ok(ServerMessage::Pages { pages, .. }) => pages,
-                _ => Vec::new(),
-            };
-            let mut desk = app.desk.borrow_mut();
-            desk.set_pages(&of, session.as_deref(), pages);
-            drop(desk);
-            app.changed();
-        });
-    }
-
     fn ask_commands(self: &Rc<Self>, session: SessionRef) {
         let command = Command::AgentCommands {
             session: session.session.clone(),
@@ -804,7 +767,7 @@ impl App {
 
     /// Puts a file that goes with a message on the machine of its session,
     /// for the agent to read.
-    fn upload(self: &Rc<Self>, message: Message, name: String, data: Vec<u8>) {
+    pub(super) fn upload(self: &Rc<Self>, message: Message, name: String, data: Vec<u8>) {
         let Message { draft, client } = message;
         let size = data.len() as u64;
         let task = self.rt.spawn({

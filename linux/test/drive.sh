@@ -72,7 +72,8 @@ other_terminals() {
 }
 
 run_app() {
-    PATH="$HOME/bin:$PATH" "$bin/miniphant" >>/tmp/app.log 2>&1 &
+    # shellcheck disable=SC2086 # a command and its arguments
+    PATH="$HOME/bin:$PATH" ${MPHANT_APP:-$bin/miniphant} >>/tmp/app.log 2>&1 &
     app=$!
     trap 'kill $app 2>/dev/null || true' EXIT
     window=$(timeout 30 xdotool search --sync --onlyvisible --name Miniphant | head -1)

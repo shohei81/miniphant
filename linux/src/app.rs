@@ -9,6 +9,7 @@ mod events;
 mod here;
 mod keyboard;
 mod machines;
+mod pages;
 mod setup;
 mod updates;
 mod windows;
@@ -59,6 +60,7 @@ use crate::welcome::Welcome;
 use crate::{actions, config, import, settings, sidebar, store, widgets};
 use here::Here;
 use keyboard::{Held, Retyping};
+use pages::Paged;
 use updates::Updates;
 use windows::{Pane, SessionPane};
 
@@ -273,6 +275,16 @@ pub struct App {
     thumbnails: RefCell<HashMap<(SessionRef, String), gtk::gdk::Texture>>,
     /// The windows on show that are no session's.
     panes: RefCell<HashMap<WindowId, Pane>>,
+    /// The pages whose web views the desk keeps, on show or not, by their number.
+    pages: RefCell<HashMap<u64, Rc<Paged>>>,
+    /// What the pages of each machine keep.
+    stores: RefCell<HashMap<MachineId, webkit6::NetworkSession>>,
+    /// Keys that the desk held for a page and that go to it now.
+    passed: RefCell<Vec<gtk::gdk::Event>>,
+    /// WebKit can make its sandbox here; not known before the first page.
+    sandboxed: Cell<bool>,
+    /// By how much the user's font is larger than the desktop's.
+    zoom: Cell<f64>,
     /// The windows that sessions are on their way to, and from which machine.
     starts: RefCell<HashMap<WindowId, MachineId>>,
     /// The sessions of every tab's windows, on show or not, so that each is
@@ -394,6 +406,11 @@ impl App {
             own_look: Cell::new(saved.own_look),
             thumbnails: RefCell::default(),
             panes: RefCell::default(),
+            pages: RefCell::default(),
+            stores: RefCell::default(),
+            passed: RefCell::default(),
+            sandboxed: Cell::new(false),
+            zoom: Cell::new(1.0),
             starts: RefCell::default(),
             sessions: RefCell::default(),
             handed: RefCell::default(),
@@ -1031,7 +1048,13 @@ impl App {
         let wanted: gtk::Widget = match (&terminal, field) {
             (Some(terminal), _) => terminal.vte.clone().upcast(),
             (None, Some(field)) => field.upcast(),
-            (None, None) => (self.reader(shown)).unwrap_or_else(|| ui.area.clone().upcast()),
+            (None, None) => match self.page_with_keys(shown) {
+                Some((page, is_typed)) => {
+                    page.set_typed(is_typed);
+                    page.view.clone().upcast()
+                }
+                None => (self.reader(shown)).unwrap_or_else(|| ui.area.clone().upcast()),
+            },
         };
         if now.as_ref() != Some(&wanted) {
             wanted.grab_focus();
@@ -1385,6 +1408,11 @@ impl App {
             font.set_family(family);
         }
         font.set_size((worn.font_size * f64::from(gtk::pango::SCALE)) as i32);
+        self.zoom.set(if size > 0.0 {
+            worn.font_size / size
+        } else {
+            1.0
+        });
         theme::set(&worn.palette, worn.opacity, &font);
         if *self.colors.borrow() != worn.colors || self.opacity.get() != worn.opacity {
             self.colors.replace(worn.colors);

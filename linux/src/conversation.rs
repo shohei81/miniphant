@@ -1238,10 +1238,12 @@ impl Conversation {
                 (fold.line.clone().upcast(), Body::Fold(fold))
             }
             Kind::Step { message, runs, .. } => {
-                let (press, follow) = (self.acts.clone(), self.acts.clone());
+                let (press, follow, link) =
+                    (self.acts.clone(), self.acts.clone(), self.acts.clone());
                 let row = StepRow::new(
                     move |step| press(Act::Step(step)),
                     move |step| follow(Act::Follow(step)),
+                    move |address| link(Act::Link(address)),
                     &step(message, *runs),
                 );
                 (row.root.clone().upcast(), Body::Step(Box::new(row.into())))

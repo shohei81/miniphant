@@ -135,7 +135,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - run: android/check.sh test${{ matrix.app }}DebugUnitTest lint${{ matrix.app }}Debug assemble${{ matrix.app }}Debug
 
-  # In Debian 13, whose GTK, libadwaita and VTE are the oldest the app
+  # In Debian 13, whose GTK, libadwaita, VTE and WebKitGTK are the oldest the app
   # supports; what linux/test/container.sh runs elsewhere.
   linux-app:
     name: Linux app (Debian 13)
@@ -146,7 +146,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Install GTK, libadwaita, VTE, Xvfb and rustup
+      - name: Install GTK, libadwaita, VTE, WebKitGTK, Xvfb and rustup
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive xargs apt-get install -y --no-install-recommends <linux/test/check-packages

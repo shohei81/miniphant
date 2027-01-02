@@ -135,6 +135,7 @@ fn rgba(color: u32) -> gdk::RGBA {
 }
 
 type Changed = Box<dyn Fn(&Rc<Terminal>, Change)>;
+type Opens = Box<dyn Fn(&str)>;
 
 pub struct Terminal {
     pub session: SessionRef,
@@ -159,6 +160,7 @@ pub struct Terminal {
     /// It is not shown any more, and why.
     detached: RefCell<Option<String>>,
     changed: Changed,
+    on_link: RefCell<Option<Opens>>,
 }
 
 impl Terminal {
@@ -193,6 +195,7 @@ impl Terminal {
             generation: Cell::new(0),
             detached: RefCell::new(None),
             changed: Box::new(changed),
+            on_link: RefCell::default(),
         });
         terminal.set_metrics(metrics);
         terminal.set_colors(colors, solid);
@@ -205,6 +208,11 @@ impl Terminal {
         });
         terminal.open_links();
         terminal
+    }
+
+    /// A link in it was opened; without this the browser opens it.
+    pub fn on_link(&self, action: impl Fn(&str) + 'static) {
+        *self.on_link.borrow_mut() = Some(Box::new(action));
     }
 
     /// Shows the session on a machine's connection, unless it already is.
@@ -519,6 +527,9 @@ impl Terminal {
                 .or_else(|| terminal.vte.check_match_at(x, y).0);
             if let Some(link) = link {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(open) = &*terminal.on_link.borrow() {
+                    return open(&link);
+                }
                 let parent = terminal.vte.root().and_downcast::<gtk::Window>();
                 crate::widgets::open_link(&link, parent.as_ref());
             }

@@ -18,6 +18,7 @@ mod localhub;
 mod markdown;
 mod model;
 mod notify;
+mod page;
 mod panes;
 mod reel;
 mod selecting;
