@@ -99,17 +99,17 @@ func whatIsToBeAllowedIsNeverCut(width: CGFloat) {
 @Test func theDeskHearsWhenAllOfACommandWasRead() async throws {
     var ends: [Bool] = []
     let short = Asked(code: "ls", width: 302, height: 640) { ends.append($0) }
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait { !ends.isEmpty }
     #expect(ends == [true])
     ends = []
     let code = String(repeating: "echo ", count: 400)
     let long = Asked(code: code, width: 302, height: 640) { ends.append($0) }
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait { !ends.isEmpty }
     #expect(ends == [false])
     let text = try #require(long.scrollers.first)
     text.contentView.scroll(to: NSPoint(x: 0, y: long.scrolled[0].whole))
     text.reflectScrolledClipView(text.contentView)
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait { ends.count > 1 }
     #expect(ends == [false, true])
 }
 

@@ -112,12 +112,6 @@ private func message(_ seq: UInt64, _ text: String) -> ChatMessage {
             == ["Review @session:4", "I read @session:9", "Review @session:4"])
 }
 
-/// Returns once it is so, or gives up after a few seconds.
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<200 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}
-
 @MainActor
 @Test(arguments: [true, false])
 func aHistoryFromBeforeTheChatWasClearedIsNotShown(shown: Bool) async throws {

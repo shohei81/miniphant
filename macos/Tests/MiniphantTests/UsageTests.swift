@@ -135,12 +135,6 @@ private func connected() async throws -> (CountingHub, HubSession) {
     return (hub, machine)
 }
 
-/// Returns once it is so, or gives up after a few seconds.
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<200 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}
-
 @MainActor
 @Test func aMachineIsAskedForItsUsageOnceAnIntervalHoweverOftenThatBegins() async throws {
     let desk = try await connected()

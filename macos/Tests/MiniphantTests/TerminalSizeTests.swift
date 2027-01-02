@@ -52,8 +52,3 @@ final class AskedPipe: TerminalPipe {
     #expect(pipe.followed.withLock { $0 } == [true])
     terminal.close()
 }
-
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<200 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}

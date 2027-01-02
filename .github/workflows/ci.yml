@@ -101,10 +101,16 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
       - run: just releases-check
 
+  # The APK and the app of Google Play, each with all that `just android-check` does.
   android-app:
-    name: Android app (ubuntu-24.04)
+    name: Android app (${{ matrix.app }}, ubuntu-24.04)
     needs: parts
     if: contains(needs.parts.outputs.parts, 'android-check')
+    strategy:
+      # What fails in one says whether the other is broken as well.
+      fail-fast: false
+      matrix:
+        app: [Apk, Play]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -116,8 +122,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      - uses: extractions/setup-just@v4
-      - run: just android-check
+      - run: android/check.sh test${{ matrix.app }}DebugUnitTest lint${{ matrix.app }}Debug assemble${{ matrix.app }}Debug
 
   # In Debian 13, whose GTK, libadwaita and VTE are the oldest the app
   # supports; what linux/test/container.sh runs elsewhere.

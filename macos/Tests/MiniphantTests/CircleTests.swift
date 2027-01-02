@@ -126,12 +126,6 @@ private func login(_ number: Int) -> String {
     return "mphant://login/\(text.replacingOccurrences(of: "=", with: ""))"
 }
 
-/// Returns once it is so, or gives up after a few seconds.
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<300 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}
-
 @MainActor
 @Test func aMachineAnotherDeviceSharesIsKeptAndConnected() async throws {
     let app = try App()

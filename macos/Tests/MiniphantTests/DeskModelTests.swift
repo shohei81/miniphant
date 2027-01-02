@@ -266,12 +266,6 @@ private struct App {
     }
 }
 
-/// Returns once it is so, or gives up after a few seconds.
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<300 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}
-
 private func agent(_ id: String) -> Session {
     Session(
         id: id, agent: "claude", name: "site", status: .idle, title: nil, cwd: "/home/me/site",
@@ -639,7 +633,8 @@ private func browsing() async throws -> App {
     _ = try? await web.view.evaluateJavaScript("location.href = 'https://a.invalid/'; 1")
     _ = try? await web.view.evaluateJavaScript("location.href = 'http://localhost:3000/x'; 1")
     try await wait { door.asked.withLock { $0.last } == "http://localhost:3000/x" }
-    #expect(door.asked.withLock { $0 } == ["http://localhost:5173/cart", "http://localhost:3000/x"])
+    #expect(
+        door.asked.withLock { $0 } == ["http://localhost:5173/cart", "http://localhost:3000/x"])
 }
 
 @MainActor

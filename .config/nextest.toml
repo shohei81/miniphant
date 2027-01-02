@@ -10,4 +10,6 @@ test-threads = 16
 # of Miniphant's.
 [profile.ci]
 retries = 2
+# With four cores, more at once has some run out of time.
+test-threads = 8
 final-status-level = "flaky"

@@ -52,12 +52,6 @@ private func machine(_ hub: Hub) throws -> HubSession {
     return machine
 }
 
-/// Returns once it is so, or gives up after a few seconds.
-@MainActor
-private func wait(until isSo: () -> Bool) async throws {
-    for _ in 0..<200 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-}
-
 @MainActor
 @Test(arguments: [true, false])
 func anAgentPutAwayStaysOutOfTheNextOnesSetUp(opens: Bool) async throws {
