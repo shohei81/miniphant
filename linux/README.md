@@ -133,10 +133,11 @@ Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
 libwebkitgtk-6.0-dev`, and `libgtk-4-media-gstreamer gstreamer1.0-plugins-good` to
 hear sounds.
 
-Pages open in the app where programs may make user namespaces, as on Debian. If one says
-that they are to be allowed: `sysctl kernel.unprivileged_userns_clone=1` on a Debian where
-that was turned off, `sysctl kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu. The
-Flatpak needs neither.
+Pages open in the app where programs may make user namespaces, as on Debian. Where they may
+not, as on Ubuntu, the Flatpak opens them all the same. A build of your own needs
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0` there, which takes that protection
+from every program on the computer, and `sysctl kernel.unprivileged_userns_clone=1` on a
+Debian where it was turned off.
 
 Without a Linux desktop, in a container:
 

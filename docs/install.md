@@ -152,7 +152,7 @@ you. Google Play keeps it up to date. Only after 12 people have stayed in the te
 days may it be opened to everybody, so this helps, too.
 
 **Or the APK**, without an account. Download it on the phone and open it:
-[Miniphant-0.1.22.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.22/Miniphant-0.1.22.apk)
+[Miniphant-0.1.23.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.23/Miniphant-0.1.23.apk)
 (the [landing page](https://shohei81.github.io/miniphant/#download) has a
 QR code for it). Android asks you to allow installing apps from your
 browser; allow it for this install. Google Play Protect may add that it has not
@@ -227,7 +227,7 @@ or set the variable beside each.
 
 | Option | Variable | Default |
 | --- | --- | --- |
-| `--version v0.1.22` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
+| `--version v0.1.23` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
 | `--app`, `--no-app` | `MINIPHANT_APP=yes\|no` | Yes on a Mac and on a Linux desktop |
 | `--app-dir DIR` | `MINIPHANT_APP_DIR` | `/Applications`, or `~/Applications` |
 | `--bin DIR` | `MINIPHANT_BIN` | `~/.local/bin` |
