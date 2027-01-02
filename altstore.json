@@ -18,6 +18,16 @@
       "category": "developer",
       "versions": [
         {
+          "version": "0.1.22",
+          "buildVersion": "1",
+          "date": "2027-01-02T04:53:39Z",
+          "localizedDescription": "github.com/shohei81/miniphant/releases/tag/v0.1.22",
+          "downloadURL": "https://github.com/shohei81/miniphant/releases/download/v0.1.22/Miniphant-0.1.22.ipa",
+          "size": 9671112,
+          "sha256": "5b671da8ccbb66e28fb2e947148761a4e0f5896d98db484c85c099ac7e50e372",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.21",
           "buildVersion": "1",
           "date": "2027-01-02T00:06:03Z",

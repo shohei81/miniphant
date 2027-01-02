@@ -139,7 +139,7 @@
 
       <h3>作ったページを、会話の横で見る</h3>
       <p>
-        エージェントが作ったWebページやスライドを、会話の横に表示します。MacとAndroidのスマートフォンで使え、別のパソコンで動いているページも開けます。ボタンひとつでページの画像がメッセージに入るので、直してほしいところをそのまま伝えられます。
+        エージェントが作ったWebページやスライドを、会話の横に表示します。Mac、iPad、スマートフォンで使え、別のパソコンで動いているページも開けます。ボタンひとつでページの画像がメッセージに入るので、直してほしいところをそのまま伝えられます。
       </p>
 
       <h3>アプリを閉じても、止まらない</h3>
@@ -202,7 +202,7 @@
     <section class="text" id="download">
       <h2>ダウンロード</h2>
       <p>
-        MacでもLinuxでも、次の1行でハブとアプリが入ります。画面のないサーバーにはハブだけが入ります。ハブはエージェントを動かすパソコンに、スマートフォンにはアプリだけを入れます。今はまだ開発の初期で、公開しているのはプレリリース版です（最新は0.1.21）。うまく動かないことがあれば、<a
+        MacでもLinuxでも、次の1行でハブとアプリが入ります。画面のないサーバーにはハブだけが入ります。ハブはエージェントを動かすパソコンに、スマートフォンにはアプリだけを入れます。今はまだ開発の初期で、公開しているのはプレリリース版です（最新は0.1.22）。うまく動かないことがあれば、<a
           href="https://github.com/shohei81/miniphant/issues">教えてください</a>（日本語で大丈夫です）。</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>ダウンロードしたファイルをチェックサムで確かめ、あなたのユーザーにだけインストールします。オプションや、スマートフォンとほかのパソコンのつなぎ方は、<a
@@ -215,7 +215,7 @@
           <p class="sub">Appleシリコン、macOS 14以降。ハブと<code>mph</code>コマンドもアプリに入っています。</p>
           <p>ターミナルで上の1行を実行すると、「アプリケーション」にMiniphantが入ります。開いて<b>このMacでエージェントを動かす</b>をオンにし、<b>はじめる</b>を押してフォルダを選びます。</p>
           <p><a
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.21/Miniphant-0.1.21.dmg">ディスクイメージ</a>をダウンロードして、Miniphantを「アプリケーション」にドラッグすることもできます。この場合はAppleの確認を受けていないため、最初の1回はmacOSが開くのを止めます。一度開こうとしてから、「システム設定
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.22/Miniphant-0.1.22.dmg">ディスクイメージ</a>をダウンロードして、Miniphantを「アプリケーション」にドラッグすることもできます。この場合はAppleの確認を受けていないため、最初の1回はmacOSが開くのを止めます。一度開こうとしてから、「システム設定
             › プライバシーとセキュリティ」で<b>このまま開く</b>を選んでください（macOS 14では、Controlキーを押しながらクリックして「開く」を選びます）。</p>
         </div>
         <div class="card" id="phone">
@@ -227,7 +227,7 @@
           </p>
           <p><b>または、APKを入れる。</b>アカウントは要りません。</p>
           <p class="actions"><a class="btn"
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.21/Miniphant-0.1.21.apk">APKをダウンロード</a>
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.22/Miniphant-0.1.22.apk">APKをダウンロード</a>
           </p>
           <img class="qr" src="../apk-qr.svg" width="132" height="132" alt="APKをダウンロードするためのQRコード">
           <p>スマートフォンでこのQRコードを読み取ってファイルを開き、ブラウザからのインストールを許可します。Google
@@ -239,7 +239,8 @@
         <div class="card" id="iphone">
           <h3>iPhoneとiPad</h3>
           <p class="sub">iOS・iPadOS 17以降。Appleの有料アカウントは要りません。</p>
-          <p>Miniphantは<b>AltStore</b>から入れます。自分のApple Accountでアプリを入れられる、無料のアプリです。最初の1回だけ、MacかWindowsのパソコンと15分ほどの時間が必要です。</p>
+          <p>Miniphantは<b>AltStore</b>から入れます。自分のApple Accountでアプリを入れられる、無料のアプリです。最初の1回だけ、MacかWindowsのパソコンと15分ほどの時間が必要です。
+          </p>
           <p><b>1.</b> AltStoreを入れます（<a
               href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos">Macから</a>・<a
               href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows">Windowsから</a>、英語）。「設定
@@ -247,8 +248,10 @@
           <p><b>2.</b> iPhoneかiPadでこのボタンを押し、Miniphantの横の<b>Free</b>を押します。</p>
           <p class="actions"><a class="btn"
               href="altstore://source?url=https://shohei81.github.io/miniphant/altstore.json">AltStoreに追加</a></p>
-          <p>こうして入れたアプリは、Appleの決まりで7日ごとに更新が必要です。パソコンの電源が入っていて同じネットワークにあれば、AltStoreが期限の前に自動で更新します。新しいバージョンもAltStoreに届きます。<a
-              href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#on-an-iphone-or-ipad">詳しい手順と、ほかの入れ方（英語）</a></p>
+          <p>
+            こうして入れたアプリは、Appleの決まりで7日ごとに更新が必要です。パソコンの電源が入っていて同じネットワークにあれば、AltStoreが期限の前に自動で更新します。新しいバージョンもAltStoreに届きます。<a
+              href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#on-an-iphone-or-ipad">詳しい手順と、ほかの入れ方（英語）</a>
+          </p>
         </div>
         <div class="card">
           <h3>Linux</h3>
