@@ -103,6 +103,9 @@ targets:
         # In Japanese in Miniphant/InfoPlist.xcstrings.
         NSCameraUsageDescription: Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.
         NSFaceIDUsageDescription: Miniphant asks for Face ID to open the app when you lock it.
+        # A page never hears it. The user may take a video with the system's camera for
+        # a page's file field, and iOS ends an app that does not say this.
+        NSMicrophoneUsageDescription: Miniphant records sound when you take a video for a page that asks for a file.
         NSLocalNetworkUsageDescription: Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only.
         # Looked for only to hear from iOS whether the local network is allowed.
         NSBonjourServices: [_miniphant._udp]

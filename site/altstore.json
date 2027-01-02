@@ -22,7 +22,8 @@
         "privacy": {
           "NSCameraUsageDescription": "Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.",
           "NSFaceIDUsageDescription": "Miniphant asks for Face ID to open the app when you lock it.",
-          "NSLocalNetworkUsageDescription": "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only."
+          "NSLocalNetworkUsageDescription": "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only.",
+          "NSMicrophoneUsageDescription": "Miniphant records sound when you take a video for a page that asks for a file."
         }
       }
     }

@@ -32,7 +32,7 @@
       <h1>プライバシーポリシー</h1>
       <p class="lead">Miniphantにはサーバーもアカウントもありません。やり取りはあなたのデバイスとパソコンの間だけで行われ、Miniphantの開発者には届きません。</p>
       <p>
-        対象は、Android、Mac、LinuxのMiniphantアプリと、パソコンで動くハブ（<code>mphd</code>とコマンド<code>mph</code>）です。広告、利用状況の分析、追跡の仕組みは入っていません。
+        対象は、Android、iPhone、iPad、Mac、LinuxのMiniphantアプリと、パソコンで動くハブ（<code>mphd</code>とコマンド<code>mph</code>）です。広告、利用状況の分析、追跡の仕組みは入っていません。
       </p>
       <p class="fine">最終更新: 2027年1月2日</p>
     </section>
@@ -49,6 +49,9 @@
         </li>
       </ul>
       <p>Androidのバックアップと新しいスマートフォンへの移行では、これらはすべて対象外です。</p>
+      <p>
+        <b>iPhoneとiPad</b>でも、保存するものは同じです。違いは次のとおりです。パソコンに接続するための情報は、iOSのキーチェーンに、その端末専用として保存します。端末のバックアップには、設定と未送信のメッセージが入り、ログイン情報は入りません。キャッシュはiOSが消すことがあります。
+      </p>
     </section>
 
     <section class="text">
@@ -107,6 +110,19 @@
     </section>
 
     <section class="text">
+      <h2>iPhoneとiPadのアプリの権限と目的</h2>
+      <p>どれも、最初に必要になったときにiOSが許可を求めます。許可しなくても、使える機能が減るだけで、アプリは動きます。</p>
+      <ul class="list">
+        <li><b>カメラ</b>: パソコンに表示されたコードを端末の中で読み取り、メッセージに付ける写真を撮ります。許可しない場合は、リンクを貼り付けて接続できます。</li>
+        <li><b>通知</b>: エージェントが待っていることや、終わったことを知らせます。</li>
+        <li><b>ローカルネットワーク</b>: 同じネットワークのパソコンに接続します。Tailscale経由なら不要です。</li>
+        <li><b>Face ID</b>: 「<b>アプリをロック</b>」をオンにしたときだけ使います。確認はiOSが行い、アプリには結果だけが伝わります。</li>
+        <li><b>マイク</b>: ファイルを求めるページのために動画を撮るときだけ使います。ページに渡るのは撮った動画だけで、マイクの音は渡りません。</li>
+      </ul>
+      <p>位置情報と連絡先へのアクセスは求めません。写真とファイルは、あなたが選んだものだけを受け取ります。インストールに使うAltStoreなどには、それぞれのプライバシーポリシーがあります。</p>
+    </section>
+
+    <section class="text">
       <h2>MacとLinuxのアプリの権限と目的</h2>
       <ul class="list">
         <li><b>Mac</b>: 通知と、ほかのパソコンに接続するためのローカルネットワークを使います。エージェントとシェルはあなたの権限で動くため、それらがフォルダを開くとmacOSが許可を求めることがあります。</li>
@@ -119,14 +135,17 @@
     <section class="text">
       <h2>すべて消す方法</h2>
       <ul class="list">
-        <li><b>スマートフォン</b>: Miniphantをアンインストールしてください。保存した内容もすべて消えます。</li>
+        <li><b>スマートフォン</b>:
+          Miniphantをアンインストールしてください。保存した内容もすべて消えます。ただし、iPhoneとiPadのキーチェーンにある接続用の情報は、iOSが残します。ほかのアプリからは読めず、次の手順で使えなくなります。
+        </li>
         <li><b>パソコンに残るスマートフォンの登録</b>: パソコンのMiniphantで「設定 ›
           デバイス」を開き、そのスマートフォンを選んで「<b>すべてのマシンから外す</b>」を押してください。アプリがない場合は、<code>mphd
             revoke</code>にスマートフォンの名前を付けて実行します。SSHの鍵で接続していた場合は、<code>~/.ssh/authorized_keys</code>からその行も消してください。</li>
         <li><b>パソコンのすべて</b>: インストール手順の<a
             href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#updating-and-removing">Updating and
             removing</a>（英語）に従って削除し、<code>~/.mphant</code>と<code>~/.config/miniphant</code>を消してください。Macでは<code>~/Library/Application
-            Support/dev.miniphant.Miniphant</code>も消し、<code>defaults delete dev.miniphant.Miniphant</code>を実行してください。</li>
+            Support/dev.miniphant.Miniphant</code>も消し、<code>defaults delete dev.miniphant.Miniphant</code>を実行してください。
+        </li>
       </ul>
       <p>ほかの場所にコピーはないため、開発者に削除を依頼する必要はありません。エージェントの会話はエージェントのもので、そのまま残ります。</p>
     </section>
