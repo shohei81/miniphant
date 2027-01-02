@@ -33,9 +33,9 @@
       <h1>Privacy policy</h1>
       <p class="lead">Miniphant has no server and no account. What you do in it stays between your own devices and
         computers, and none of it reaches the people who make Miniphant.</p>
-      <p>This is about the Miniphant apps for Android, Mac and Linux, and about the hub: the part that runs on your
-        computer, <code>mphd</code> with its command <code>mph</code>. They contain no advertising, no analytics and
-        nothing that tracks you.</p>
+      <p>This is about the Miniphant apps for Android, iPhone, iPad, Mac and Linux, and about the hub: the part that
+        runs on your computer, <code>mphd</code> with its command <code>mph</code>. They contain no advertising, no
+        analytics and nothing that tracks you.</p>
       <p class="fine">Last changed on 2 January 2027.</p>
     </section>
 
@@ -55,6 +55,9 @@
             in notifications</b> leaves it out.</li>
       </ul>
       <p>Android’s backup and the move to a new phone leave all of this out.</p>
+      <p>On an <b>iPhone or iPad</b> it is the same but for this: what lets it into your computers lies in the Keychain
+        of iOS, for this device alone. A backup of the device has your settings and the messages you have not sent, and
+        none of your logins. iOS may clear the cache.</p>
     </section>
 
     <section class="text">
@@ -70,7 +73,8 @@
           is in <code>~/Library/Logs</code>, on Linux in the system’s journal.</li>
         <li><b>By the apps</b>: the logins of your computers, in files that only your user can read; settings, the
           layout of windows, and messages you have not sent. On a Mac they are in <code>~/Library/Application
-            Support/dev.miniphant.Miniphant</code> and in the app’s preferences, on Linux in the app’s own data folder. If the
+            Support/dev.miniphant.Miniphant</code> and in the app’s preferences, on Linux in the app’s own data folder.
+          If the
           Mac app crashes, its terminal component writes a report to <code>~/.local/state/ghostty/crash</code>, which
           stays on that Mac.</li>
         <li><b>By your agents</b>: Claude Code, Codex and others keep their conversations themselves. The hub reads them
@@ -116,7 +120,8 @@
         <li><b>Internet and state of the network</b>: to reach your computers, and to connect again when the network
           changes.</li>
         <li><b>Running in the background and after a restart</b>: to stay connected to your computers, so that a
-          question reaches you while the app is closed. Android shows a notification meanwhile, which you can switch off.</li>
+          question reaches you while the app is closed. Android shows a notification meanwhile, which you can switch
+          off.</li>
         <li><b>Fingerprint, face or screen lock</b>: only if you turn on <b>Lock the app</b>. Android checks it, and the
           app hears no more than yes or no.</li>
         <li><b>Installing apps</b>, only in the APK from this site: to update itself. You are asked before the first
@@ -124,6 +129,25 @@
       </ul>
       <p>The app does not ask for your location, microphone, contacts or all your files. Of photos and files it gets
         those you choose.</p>
+    </section>
+
+    <section class="text">
+      <h2>What the iPhone and iPad app may do, and why</h2>
+      <p>iOS asks you about each when it is first needed. The app works without them, with less.</p>
+      <ul class="list">
+        <li><b>Camera</b>: to scan the code your computer shows, on the device itself, and to take a photo for a
+          message.
+          Without it, paste a link.</li>
+        <li><b>Notifications</b>: to tell you that an agent waits or is done.</li>
+        <li><b>Local network</b>: to reach your computer on the same network. Over Tailscale it is not needed.</li>
+        <li><b>Face ID</b>: only if you turn on <b>Lock the app</b>. iOS checks it, and the app hears no more than yes
+          or
+          no.</li>
+        <li><b>Microphone</b>: only when you take a video for a page that asks for a file. The page gets the video, and
+          never the microphone.</li>
+      </ul>
+      <p>The app does not ask for your location or contacts. Of photos and files it gets those you choose. AltStore, or
+        what else you install it with, has a privacy policy of its own.</p>
     </section>
 
     <section class="text">
@@ -140,7 +164,8 @@
     <section class="text">
       <h2>How to have it all gone</h2>
       <ul class="list">
-        <li><b>On the phone</b>: uninstall Miniphant. All it kept there goes with it.</li>
+        <li><b>On the phone</b>: uninstall Miniphant. All it kept there goes with it. Only what is in the Keychain of an
+          iPhone or iPad iOS keeps, where no other app can read it; the next step makes it useless.</li>
         <li><b>On your computer, what it knows of the phone</b>: open Settings › Devices, choose the phone, then
           <b>Remove from everywhere</b>. Without an app, run <code>mphd revoke</code> with the phone’s name. If the
           phone signed in with a key over SSH, also delete its line from <code>~/.ssh/authorized_keys</code>.
