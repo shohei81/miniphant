@@ -1226,6 +1226,10 @@ mod system {
     /// Its arguments, the program's name first.
     pub(crate) fn args(pid: u32) -> Option<Vec<String>> {
         let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        // For a moment the system has none of a program that only begins.
+        if line.is_empty() {
+            return None;
+        }
         let line = line.strip_suffix(b"\0").unwrap_or(&line);
         let args = line.split(|&b| b == 0);
         Some(
@@ -1759,6 +1763,25 @@ for (const on of [agent, helper, again]) on.session_shutdown();
         assert_eq!(texts, ["to the user", "to the user again"]);
         assert_ne!(said[0].1, said[1].1, "one name is one message to the hub");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_shell_of_which_nothing_can_be_read_is_not_the_one_left_behind() {
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", "read -r _"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(shell.stdin.take());
+        // Until somebody asks how it ended, the system reads of it as it does of one
+        // that only begins.
+        let mut ended = std::mem::MaybeUninit::uninit();
+        let how = libc::WEXITED | libc::WNOWAIT;
+        // SAFETY: only writes how it ended where it is told to.
+        let waited = unsafe { libc::waitid(libc::P_PID, shell.id(), ended.as_mut_ptr(), how) };
+        assert_eq!(waited, 0);
+        assert_eq!((args(shell.id()), starts(shell.id())), (None, true));
+        shell.wait().unwrap();
     }
 
     #[test]
