@@ -542,6 +542,15 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
     found
 }
 
+/// Tells a screen reader of a label's links before it asks for the label. GTK enters the
+/// label twice when it asks first, and the app ends with the next question after the label
+/// is gone.
+fn links_first(label: &gtk::Label) {
+    label.connect_realize(|label| {
+        label.first_accessible_child();
+    });
+}
+
 /// Writes code or what a program said into a label. The pages of the session's machine
 /// in it are links: a server says there where it is.
 pub fn write_code(label: &gtk::Label, text: &str, open: impl Fn(&str) + 'static) {
@@ -562,6 +571,7 @@ pub fn write_code(label: &gtk::Label, text: &str, open: impl Fn(&str) + 'static)
     }
     markup.push_str(&glib::markup_escape_text(&text[done..]));
     label.set_markup(&markup);
+    links_first(label);
     label.connect_activate_link(move |_, address| {
         open(address);
         glib::Propagation::Stop
@@ -1357,6 +1367,9 @@ impl Line {
                 attributes.insert(shape);
             }
             label.set_attributes(Some(&attributes));
+        }
+        if markup.contains("<a href=") {
+            links_first(label);
         }
         let on_link = look.on_link.clone();
         label.connect_activate_link(move |_, address| match &*on_link.borrow() {

@@ -80,8 +80,8 @@ impl App {
         Some(pages.get(&number)?.pane.root.clone().upcast())
     }
 
-    /// The pages that wait behind what is on show. They stay in the window: GTK 4.24 ends
-    /// the app when a screen reader asks for a web view that is in none.
+    /// The pages that wait behind what is on show. They stay in the window: GTK
+    /// complains of a web view that left it and comes back while a screen reader listens.
     pub(super) fn pages_off_show(&self, shown: &Shown) -> Vec<(gtk::Widget, Rect)> {
         let windows = shown.windows.iter();
         let on_show: Vec<u64> = windows
