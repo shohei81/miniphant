@@ -18,6 +18,16 @@
       "category": "developer",
       "versions": [
         {
+          "version": "0.1.23",
+          "buildVersion": "1",
+          "date": "2027-01-02T09:42:28Z",
+          "localizedDescription": "github.com/shohei81/miniphant/releases/tag/v0.1.23",
+          "downloadURL": "https://github.com/shohei81/miniphant/releases/download/v0.1.23/Miniphant-0.1.23.ipa",
+          "size": 9666780,
+          "sha256": "7de7d0a66f760f8fe73637e55d0eaee92e33691754cd3cd9607897d8ea10c59e",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.22",
           "buildVersion": "1",
           "date": "2027-01-02T04:53:39Z",
@@ -43,7 +53,8 @@
         "privacy": {
           "NSCameraUsageDescription": "Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.",
           "NSFaceIDUsageDescription": "Miniphant asks for Face ID to open the app when you lock it.",
-          "NSLocalNetworkUsageDescription": "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only."
+          "NSLocalNetworkUsageDescription": "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only.",
+          "NSMicrophoneUsageDescription": "Miniphant records sound when you take a video for a page that asks for a file."
         }
       }
     }
