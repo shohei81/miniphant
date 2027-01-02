@@ -48,22 +48,6 @@
           }
         }
       }
-    },
-    "NSMicrophoneUsageDescription" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Miniphant records sound when you take a video for a page that asks for a file."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルを求めるページのために動画を撮るとき、音声を録音するために使います。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"
