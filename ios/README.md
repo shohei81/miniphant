@@ -153,6 +153,13 @@ It has the pages, the order and the words of the Android app. One icon family
 - **Files** to browse, search and read, a large one after a tap, and to open in
   another app where they are no text; **Changes** of the working tree or of one
   turn.
+- **Pages**: an address on the machine's loopback, such as `http://localhost:5173`, or an
+  HTML file opens in the app from a message, a step, a file or a terminal, and from *Pages*
+  in the session's menu, which also takes a port, an address or a path. What is served for
+  the session is a chip over the composer. *Tell the agent* puts a picture of what is seen,
+  the address and what is selected into the message. A page tries again by itself while
+  nothing answers, and one from a file loads again when the agent changed it. It gets
+  no permission and opens no other app; a tap on a link to the web leads to the browser.
 - **Settings**: Appearance (automatic, light or dark, in Miniphant's own
   colours on White, Paper, Graphite, Midnight or Black, or in those of a theme
   such as Tokyo Night, terminals included; the text's size), Agents,
@@ -165,7 +172,7 @@ It has the pages, the order and the words of the Android app. One icon family
 
 Behind another app the connections stay for as long as iOS lets this one run,
 about half a minute; then they are closed, and made again when the app is
-back.
+back. A page that is open gets its port back with them.
 
 **What is asked again and again.** Sessions, conversations and terminals come
 from the hub by themselves. Only this has to be asked for:
@@ -176,6 +183,7 @@ from the hub by themselves. Only this has to be asked for:
 | What is left of the agents' limits, and what was paid by key | Machines | every minute |
 | What the subagents of a session do | their list, their conversations and the step that started them | every 2 seconds while one is at work, else once and when their number changes |
 | What may be wrong with a machine | its *Diagnostics* | 5 seconds after each answer |
+| What the session's programs serve | its conversation | when it comes on show and when the agent ends its turn |
 | What a session can be started with | New session | every second until the machine has heard from all its agents |
 
 Each is asked for only while it is on show, and at once when it comes back: not
@@ -212,6 +220,10 @@ size of the window what stands side by side, and `RootView` shows that: a
 session, or a single one where there is room for one column only. The middle one is the
 same in every case, so that its pages keep what the user did on them. What stands beside
 is made anew when it changes its column, and keeps its state in `OpenSession`.
+
+`OpenPage` is the one page that is open: its web view, and the way to its machine. The model
+has it, so that it goes from column to column and stays while the user writes about it. What
+a page may do is in there and in `../apple/Sources/PageRules`, which the Mac app has, too.
 
 | Path | What |
 | --- | --- |

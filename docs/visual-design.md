@@ -894,7 +894,10 @@ While it loads, a line of 2 in `secondary` grows on the header's hairline. The s
 in the page, then closes it. *Tell the agent* puts its picture, what is selected in it and its
 address into the composer and opens the keyboard; the page waits as a chip over the
 composer, as does whatever else is served for the session: `globe` (14) and the title, 13 in
-`secondary`, on the fill, 32 tall in a row of 48.
+`secondary`, on the fill, 32 tall in a row of 48. On an iPhone and an iPad the swipe from the
+edge goes back in the page, then closes it. From 600 points on a page on an iPad offers *As on
+a phone* (`smartphone`, 390 wide with a hairline at both sides) in the place of *As on a
+computer*.
 
 **Subagents.** While some are at work, the conversation's foot has a row with `bot` and
 how many, which leads to them; so does the menu, after Execution. Their page is a tree,
@@ -992,7 +995,7 @@ from the size of the app's window in points (Android: dp), never from the kind o
   too. A tap shows the other one at once, without a movement. A row's second line
   leaves out the agent's name, which its mark says: there is less room for it.
 - **What stands beside a session** is what is opened from it: a shell, the agent's
-  screen, changes, files, execution, subagents. Opening another takes its place. Where
+  screen, changes, files, execution, subagents, a page. Opening another takes its place. Where
   there is no room beside, it is pushed over the conversation.
 - On the ground, divided by a hairline over the whole height, as the
   [desktop's window](#the-desktop-window).

@@ -669,6 +669,14 @@ machine is removed; a web view too old for that keeps them for one machine at a 
 and no service workers. A page of files loads again when the session's changes are told
 anew and when the agent ends its turn.
 
+On an iPhone and an iPad it is the same, but for the way: the core listens on the page's own
+port there. A page that is left for something else, or to write about it, waits for ten
+minutes with its port open, and one that is closed ends at once. When iOS puts the app to
+sleep, the connections of the page end. Back in front, the port is opened again as soon as
+the machine is there, and the page goes on as it was; one that iOS ended meanwhile, or that
+was left for longer, loads again where the user was in it. Cookies, storage and service
+workers are kept for each machine apart, and only until the app ends.
+
 **Execution** is the same conversation with the steps alone, under the message
 each turn began with: `<leader>ax` on the desktop, the newest last; on the
 phone in the session's menu, the newest first, with a filter by kind. It goes

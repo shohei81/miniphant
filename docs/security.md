@@ -42,10 +42,11 @@ meanwhile:
   Other users of the computer are turned away.
 - **On Android** nobody: it is a proxy with a password that only the app knows. It closes ten
   minutes after the page was last seen at the latest.
-- **On an iPhone** other apps, if they run while Miniphant is in front. The system seldom
-  lets them, and tells nobody which app it is that connects. They see what the program
-  shows to anybody at the machine; the files of a session need a key, which they do not
-  have.
+- **On an iPhone and an iPad** other apps, if they run while Miniphant is in front. The
+  system seldom lets them, and tells nobody which app it is that connects. They see what the
+  program shows to anybody at the machine; the files of a session need a key, which they do
+  not have. The ports close ten minutes after the page was last seen at the latest, and
+  nobody gets through them while iOS has Miniphant asleep.
 - **A site of the internet** that you have open in a browser on the same device cannot
   read a page, nor ask for anything in its own name. As at the machine itself, it can
   have a picture or a script loaded from there without seeing the answer.
@@ -72,8 +73,8 @@ answers on them. They can also leave out what an agent asks.
 - What programs serve on the loopback of a machine, only a device with control sees: they
   trust whoever is on the machine. Miniphant's own ports are left out.
 - A page runs in a web view apart from the app, without a camera, a microphone or a place,
-  and its cookies stay in the app, those of each machine by themselves. Its links to the
-  internet open in your browser.
+  and its cookies stay in the app, those of each machine by themselves. On an iPhone and an
+  iPad they are gone when the app ends. Its links to the internet open in your browser.
 - **A page can read** the other files of the session's folder, also those git ignores, and
   send them to the internet if whoever wrote it wants that. It cannot read what is hidden,
   such as `.env`, `.git` or `.ssh`, nor anything outside of the folder. When the session
