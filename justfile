@@ -28,10 +28,13 @@ changed from="origin/main":
     scripts/check.sh "{{just_executable()}}" $parts
 
 # Format, lint and test the Rust workspace.
-rust-check: && feature-check
+rust-check: rust-lint
+    scripts/rust-test.sh
+
+# What of that runs none of it.
+rust-lint: && feature-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    scripts/rust-test.sh
 
 # Run this tree with the versions people have: today's app on every released hub,
 # every released `mph` on today's hub, and machines that are updated or put back

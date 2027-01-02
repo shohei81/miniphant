@@ -52,9 +52,9 @@ jobs:
           echo "parts=$parts" >>"$GITHUB_OUTPUT"
           echo "Since \`$FROM\`: ${parts:-nothing that a check is for}" >>"$GITHUB_STEP_SUMMARY"
 
-  # Linux is where a hub on a server runs.
-  rust-linux:
-    name: Hub, command line and client core (ubuntu-24.04)
+  # What runs none of the programs.
+  lint:
+    name: Scripts, icons and clippy (ubuntu-24.04)
     needs: parts
     if: >-
       contains(needs.parts.outputs.parts, 'rust-check') || contains(needs.parts.outputs.parts, 'scripts-test')
@@ -75,16 +75,27 @@ jobs:
         run: rustup toolchain install
       - if: contains(env.PARTS, 'rust-check')
         uses: Swatinem/rust-cache@v2
-      # Has the tests of all crates run side by side (scripts/rust-test.sh).
       - if: contains(env.PARTS, 'rust-check')
-        uses: taiki-e/install-action@v2
+        run: just rust-lint
+
+  # Linux is where a hub on a server runs.
+  rust-linux:
+    name: Hub, command line and client core (ubuntu-24.04)
+    needs: parts
+    if: contains(needs.parts.outputs.parts, 'rust-check')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Has the tests of all crates run side by side.
+      - uses: taiki-e/install-action@v2
         with:
           tool: nextest
       # The tests start an sshd of their own, and look at open ports with lsof.
-      - if: contains(env.PARTS, 'rust-check')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server lsof
-      - if: contains(env.PARTS, 'rust-check')
-        run: just rust-check
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server lsof
+      - run: scripts/rust-test.sh
 
   # With every released version at the other end.
   releases:
