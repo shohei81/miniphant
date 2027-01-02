@@ -43,7 +43,7 @@ like Neovim.
   replies have their formulas, tables and pictures drawn. Each still runs in its own
   interface, in a real terminal, one key away.
 - **You see what they make.** A page an agent serves, or slides it wrote, open beside the
-  conversation: on the Mac, and on a phone with Android, whichever computer they run on.
+  conversation: on the Mac, an iPad and your phone, whichever computer they run on.
   One click puts the page's picture into your message, to say what should change.
 - **Sessions that go on.** A small hub on each computer keeps them. Close the app,
   update it, restart the hub: nothing stops. Restart the computer: they come back where
