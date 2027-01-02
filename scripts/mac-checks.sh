@@ -5,7 +5,7 @@
 #
 # GitHub has no Mac free for one job in three, and takes a quarter of an hour where it
 # has. This works in a checkout of its own, ~/Library/Caches/miniphant-checks, which keeps
-# what was built for the next time (about 7 GB, free to be deleted), and behind everything
+# what was built for the next time (5 to 13 GB, free to be deleted), and behind everything
 # else the Mac has to do. What became of it stands beside the commit on GitHub.
 set -euo pipefail
 
@@ -27,6 +27,10 @@ fi
 cd "$tree"
 git checkout --quiet --force --detach "$commit"
 git clean -fdq
+# Cargo keeps what every commit before was built of.
+if [[ -d target && $(du -sk target | cut -f1) -gt $((8 * 1024 * 1024)) ]]; then
+    rm -rf target
+fi
 
 says() { # <state> <words>
     gh api --silent "repos/{owner}/{repo}/statuses/$commit" \
